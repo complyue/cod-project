@@ -1,8 +1,12 @@
-# Collections and builtin containers
+# Collection interfaces and bundled collections
 
-Design revision 33 · 2026-12-02 · Source design draft
+<a id="collections-and-builtin-containers"></a>
+
+Design revision 34 · 2026-12-02 · Source design draft
 
 ## Design authority
+
+R34 uses the term *bundled collections* and opens the [fulfillment catalog review](#first-interface-review-the-fulfillment-catalog) under P-814. The r33 array, ownership, map-key and raw readiness contracts are **continued**. The operations in the review are candidates. [Design discussion](../CHANGELOG.md#h-bundled-collections-20261202)
 
 R33 adopts the [raw readiness assertion](ConstructionAndAcquisition.md#raw-places-and-explicit-readiness-assertions) for the StringTable example. P-814 continues for the collection design work. P-816 specifies the author’s responsibility. [User decision](../CHANGELOG.md#h-raw-readiness-assertion-20261202)
 
@@ -71,9 +75,15 @@ At r7 [D-30-ARRAY-POLICY](DesignAuthorityRegistry.md#d-30-array-policy) assigns 
 - The confirmed instance is the exception aggregate’s independently owned members and read-only enumeration. Its confirmation covers that instance. General collection conformance, operation names, storage layout, native lowering and ABI remain unqualified. [H-DEFER-MEMBER-TAKE-20261118](../CHANGELOG.md#h-defer-member-take-20261118)
 - The visitor mutation rule applies to indirect calls. Acceptance checks owner identity after compaction. The wider visitor contract remains pending. [Engineering review](../CHANGELOG.md#k-collection-visitor-proof-20261118)
 
+## Collection vocabulary
+
+A **bundled collection** is an ordinary CoD library implementation distributed with CoD. A **collection interface** describes the operations its callers can rely on. A bundled module, another library or an application can provide an implementation. For example, a linked deque can implement push and pop entirely in CoD using ordinary links, owner-scoped allocation and references. Its name and operations need no deque-specific compiler or runtime intrinsic. The booter already contains a linked deque written in CoD. [Deque source](../applications/cod-booter/src/Deque.cod)
+
+Use **builtin** for forms whose semantics CoD defines directly, such as the one-dimensional named array. A bundled collection may use that array or a general language facility such as `raw` storage. Bundling describes how the module is distributed. It implies neither pre-import into a module nor a particular implementation of the underlying storage. [Language-defined forms](#language-defined-forms-used-by-collections)
+
 ## Workloads for the collection design
 
-Design the collection interfaces and their builtin or library providers together. Start each focused design PR with a consumer, a call it needs to make, and an observable result that distinguishes two plausible contracts. The table is a work plan. Several of its consumers already appear in the project; the operations proposed for them still need design.
+Design the interfaces alongside their bundled and application-provided implementations. Start each focused design PR with a consumer, a call it needs to make, and an observable result that distinguishes two plausible contracts. The table is a work plan. Several of its consumers already appear in the project; the operations proposed for them still need design.
 
 | Interface or collection | Consumer and distinguishing observation |
 | --- | --- |
@@ -90,7 +100,22 @@ Apply this explicitly to cleanup failures. The [existing exception aggregate](Ex
 
 For each interface, write the smallest signatures that serve its consumer and identify which concrete collections supply them. Specify element and index domains, mutation and observation, order, owner and access of a returned item, and what survives failure or early exit where those affect the example. Keep explicit the distinction between a language builtin, a bundled CoD collection and an application or other library provider. Use element-mode specialization or a structural owner requirement where two callers actually need different behavior. For example, an ordinary fixed-size read-only column has no reason to require a reuse manager.
 
-After the family-head PR merges, develop these workloads in focused design PRs. Start with the shared fulfillment catalog so that the sequence, set and map answer different questions about the very same records. Assess the proposed observation/removal and logical-series operations against their own consumers. Record each remaining interface or builtin and its outstanding consumer or operation here as the design progresses.
+The first review uses the shared fulfillment catalog so that the sequence, set and map answer different questions about the same records. Assess the proposed observation/removal and logical-series operations against their own consumers. Record each remaining interface or builtin and its outstanding consumer or operation here as the design progresses.
+
+### First interface review: the fulfillment catalog
+
+Take edition E42 with sheet occurrences A, F, B, F in packing order. Fulfillment and editorial open the same revision read-only under distinct owners. A reservation needs quantities by sheet key, while an editor preparing the next revision may move just the second F. [Source workload](../docs/BuildingADatabaseServiceInCoD.md#1-publish-the-catalog-that-both-readers-need)
+
+| Caller | Smallest operation that serves it | Observation |
+| --- | --- | --- |
+| Packing slip | Traverse occurrences in order. | Emit A, F, B, F. The same sheet key can occur at two positions. |
+| Stock reservation | Look up and update a count for each key in writable scratch. | The tally is A → 1, F → 2, B → 1. A lookup for absent K yields null. A stored zero is a present value. |
+| Distinct-sheet report | Enumerate the keys already present in the tally, if that tally is available. | Emit F once. This report alone supplies no requirement for another set allocation or for a universal set iteration order. |
+| Editor | Address the occurrence by its position in the pinned revision. | Moving the last F to the front gives F, A, F, B. Identifying it only by sheet key would also match the earlier F. |
+
+For the two read-only openings, resolve an occurrence through its own catalog owner. Count by sheet key across openings. A pointer to a sheet in the fulfillment opening cannot stand in for a pointer in the editorial opening. The tally stores its key under the existing [map key contract](#interned-map-keys-and-iteration). Enumeration lends a const key even where the count is writable.
+
+The first interface candidates are ordered traversal for the slip and keyed lookup, update and key enumeration for the tally. A shared collection base, stable occurrence handle and separate set provider each need another caller or a limitation of those operations. For the editor, the remaining question is whether an edit must still designate the same occurrence **after** a different edit shifts its position. The published-revision example only needs a position in a known revision. Likewise, the existing exception batch already supports reporting and extraction. These catalog operations give no reason to extend custody of independently owned exceptions to a general collection.
 
 <a id="open-question-about-slot-initialization"></a>
 
@@ -147,17 +172,19 @@ An equal-key update replaces only the value and keeps the original key payload a
 
 For example, let a key compare ASCII case-insensitively and preserve its input spelling. Insert `"Ada" → 1`, then `"Bob" → 2`. Updating with `"ADA" → 3` from a temporary owner leaves iteration at `"Ada" → 3`, `"Bob" → 2`, including after that owner exits. Delete using `"ada"` and reinsert `"ADA" → 4`. Iteration now yields `"Bob" → 2`, `"ADA" → 4`. A client of writable iteration can update the 4. A write to the stored spelling through the yielded key rejects.
 
-## Builtin containers and related forms
+<a id="builtin-containers-and-related-forms"></a>
+
+## Language-defined forms used by collections
 
 CoD’s only builtin array is one-dimensional. A named regional array declares one index domain and one element type. Libraries and applications define higher-dimensional arrays, including each axis’s origin (zero, one or a custom origin), how coordinates select elements, and whether slicing copies elements or borrows a view. The bundled native interop vocabulary is explicitly selected as `CArray`. The `julia.cod` library can export `Array`. [Library-defined arrays and the native C boundary](JuliaPackagePortability.md#library-defined-arrays-and-the-native-c-boundary) · [Stepped subscripts](JuliaPackagePortability.md#stepped-subscripts)
 
 | Form | Element and owner model | Design and source status |
 | --- | --- | --- |
 | Named regional array, e.g. `array Rates[u32(Neuron)]:f32;` | The declaration fixes the index domain and element type. An allocated array has a runtime length and an actual region owner. A view of an addressable element depends on that owner. | The seed fixture exercises the scalar array, length, indexed bits and a borrowed element using its current source spellings. A runtime length alone says nothing about support for insert, removal or growth. [Parser](../cod/lang_syntax.hh) · [Regional array fixture](https://github.com/complyue/cod-project/blob/b7fd6327984f537e2256ca14383bbeedd7e833bd/tests/cod/language/region-arrays.cod) |
-| `UnhandledDeferError.exceptions` | Ordered builtin collection with one independently owning `exception` holder per residual error. The aggregate owns the collection. Each element owns its own region. | D-17 confirms the specialized collection, read-only enumeration and single-member transfer. Generic method spellings and native implementation remain open. [Exception contract](ExceptionControl.md#region-and-members-of-unhandleddefererror) |
+| `UnhandledDeferError.exceptions` | Language-defined ordered exception batch with one independently owning `exception` holder per residual error. The aggregate owns the collection. Each element owns its own region. | D-17 confirms the specialized collection, read-only enumeration and single-member transfer. Generic method spellings and native implementation remain open. [Exception contract](ExceptionControl.md#region-and-members-of-unhandleddefererror) |
 | Variadic parameter `rest:T...` | A call supplies one logical pack. The element passing mode and owner constraints come from the parameter. | D-10 owns argument expansion and forwarding. An array can supply the pack through `values...`. Pack indexing or expansion grants no structural mutation of the source. [Runtime-array expansion](SymbolicDynamicScope.md#runtime-array-expansion-and-one-variadic-parameter) |
 
-The concrete map implementation and the set, list, queue and general resizable-sequence interfaces remain open for CoD. A collection needs defined element modes, ownership, access, order, operations and failure behavior. Prefer a CoD library for collection policy. [Regional storage and library policy](RegionalOwnership.md#intrinsic-region-ownership-versus-intra-region-library-policy)
+The concrete map implementation and the set, list, queue and general resizable-sequence interfaces remain open for CoD. A collection needs defined element modes, ownership, access, order, operations and failure behavior. Design the bundled implementations in ordinary CoD using the general operations available to other libraries. [Regional storage and library policy](RegionalOwnership.md#intrinsic-region-ownership-versus-intra-region-library-policy)
 
 ## Fold and array access
 

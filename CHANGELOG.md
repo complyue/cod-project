@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-02 — Bundled collections and the first catalog interface review
+
+<a id="h-bundled-collections-20261202"></a>
+**H-BUNDLED-COLLECTIONS-20261202.** Following [PR #116](https://github.com/complyue/cod-project/commit/107b2dce0d6ebc60fbdc3cf0a2e51a43a90d1a35), the user proposed “应该可以不依赖专用 intrinsic support，纯CoD实现就好” and the term “bundled collections” in the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50). [D-30 r34](design/CollectionsAndBuiltinContainers.md) and [glossary edition 8](docs/CoDGlossary.md#numbers-and-collections) use the distribution term for ordinary CoD library implementations. The one-dimensional named array retains its language-defined semantics. P-814 continues with the commissioned [catalog interface review](design/CollectionsAndBuiltinContainers.md#first-interface-review-the-fulfillment-catalog). Specific new interfaces and providers remain design candidates.
+
 ## 2026-12-02 — Explicit readiness assertion for a raw place
 
 <a id="h-raw-readiness-assertion-20261202"></a>
