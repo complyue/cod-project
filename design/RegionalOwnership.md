@@ -1,8 +1,10 @@
 # CoD regional ownership: syntax, semantics and use
 
-Design revision: 150 · Recorded: 2026-12-02 · Status: design draft with scoped confirmed requirements.
+Design revision: 151 · Recorded: 2026-12-02 · Status: design draft with scoped confirmed requirements.
 
 ## Design authority
+
+At r151 [D-14](DesignAuthorityRegistry.md#d-14) applies [predecessor-family lookup](#delegating-from-a-storage-operator) to storage operators. P-263 continues for access, owner, ordered preparation and result safeguards. P-818 revises how delegation selects its checked target. [User decision](../CHANGELOG.md#h-array-size-operator-default-20261202)
 
 The [vector scope clarification](../CHANGELOG.md#h-vector-and-specialization-scope-20261202) aligns the example schema name with `CollectionStore`. The r150 semantic scope and acceptance are **continued**.
 
@@ -1407,22 +1409,24 @@ These are targeted language decisions, not reasons to add a second allocator, a 
 
 Self-swap is valid and leaves the selected binding or bits unchanged. A non-bits graph has no builtin bits-swap implementation. Numerical widening and UoM conversion cannot manufacture a destination; builtin swaps do not insert them. Future fraction swaps must retain D-16's fixed bits and exact type requirements; fractions remain unimplemented.
 
-Parenthesized `(<=>)` and `(<->)` are overloadable compiler operation names, with both function and procedure methods allowed. Each method has exactly two non-variadic parameters declaring explicit external owners and yields void. Both are destinations, so their const qualifiers match exactly and no automatic argument-value conversion is inserted. Reference-swap parameters denote the actual caller bindings; bits-swap parameters denote their target storage. Function overloads remain unable to access dynamic effects, and procedure overloads use current bindings. `intrinsic (<=>)(a, b)` and `intrinsic (<->)(a, b)` delegate to the checked builtins. The existing assignment-result destination safeguard remains specific to assignment operations; a swap returns no destination view.
+Parenthesized `(<=>)` and `(<->)` are overloadable compiler operation names, with both function and procedure methods allowed. Each method has exactly two non-variadic parameters declaring explicit external owners and yields void. Both are destinations, so their const qualifiers match exactly and no automatic argument-value conversion is inserted. Reference-swap parameters denote the actual caller bindings; bits-swap parameters denote their target storage. Function overloads remain unable to access dynamic effects, and procedure overloads use current bindings. Inside their respective overloads, `default (<=>)(a, b)` and `default (<->)(a, b)` delegate to the preceding operator view. The existing assignment-result destination safeguard remains specific to assignment operations; a swap returns no destination view.
 
-### Explicit checked builtin invocation
+<a id="explicit-checked-builtin-invocation"></a>
 
-`intrinsic (operation)(arguments...)` selects the compiler's existing builtin implementation without user-overload lookup. For example:
+### Delegating from a storage operator
 
-```text
-function (=)(lhs:i64 in O, rhs:i64 in O) -> i64 in O where {owner O} {
-  intrinsic (=)(lhs, rhs);
-  lhs
+Inside an overload, [`default (operator)(arguments...)`](SymbolicDynamicScope.md#delegating-to-the-preceding-operator-family) selects the applicable implementation in the preceding family view. For a reference assignment whose predecessor selects the checked builtin:
+
+```cod
+func (=)(lhs:Int64 in O, rhs:Int64 in O) -> Int64 in O where {owner O} {
+    default (=)(lhs, rhs)
+    lhs
 }
 ```
 
-The ordinary call can select this method; its explicit intrinsic call performs the checked builtin rebind rather than recursively selecting the same method. Argument evaluation remains ordered and occurs once. Types, fixed owners, access permissions, lifetime and definite initialization are checked as usual. The builtin result retains its normal contract: reference `=` preserves destination access, while bits `<-` yields a readonly destination view. A writable-lhs/const-rhs method can delegate after independently obtaining a writable target; it cannot delegate an invalid readonly-to-writable rebind.
+The destination parameter denotes the caller’s binding. Prepare the written arguments once in order. Check types, actual owners, access, lifetime and initialization as usual. A builtin rebind preserves destination access. A builtin bits transfer yields a readonly destination view. A method adapting a readonly source to a writable destination must independently obtain a writable target before delegating. The required final destination-parameter result continues to apply to assignment methods.
 
-Explicit checked builtin delegation applies to eager arithmetic and queries, such as `intrinsic (+)(a, b)` or `intrinsic (len)(values)`. The public `len(values)` uses ordinary family lookup. Explicit delegation uses the checked builtin without creating a second public callable family. A missing builtin implementation rejects rather than falling back to a user method. In particular there is no builtin graph-transfer `<-` or indexed `([]=)` contract. Existing numerical widening and UoM identity checks remain; D-16 fraction execution is deferred. Explicit builtin selection does not make dynamic-context access legal inside a function.
+The same selection rule applies to bits transfer `(<-)`, both swaps and indexed transfer `([]<-)`. Upstream user implementations remain eligible. At the builtin layer there is no graph-transfer `(<-)` or indexed rebind `([]=)` implementation to select. Arithmetic retains its numerical widening and UoM identity rules. The existing fraction scope and function/procedure effect boundary continue.
 
 ### Const-qualified reference-assignment methods
 
@@ -1445,7 +1449,7 @@ Specificity compares applicable type, owner and qualifier constraints together. 
 
 `a = b = c` associates as `a = (b = c)`. A writable builtin inner result can feed the outer writable assignment. An overload may explicitly return a const destination view; that result remains readonly when used by an outer expression. Transfer `<-` retains its const destination result, and ownership moves still require separate steps. The result always denotes the destination's resulting referent, never an owning handle or a public binding-cell pointer.
 
-The assignment method's destination parameter denotes the caller's pointer binding; ordinary parameters retain their usual local bindings. H-303 requires the method body to finish with that destination parameter as a semantic safeguard. Returning another parameter or alias rejects even if it denotes the same storage; a copied value or temporary also rejects. A body may perform branches and updates, then return its destination parameter. The parameter need not be spelled `lhs`: its declared role and binding identity determine the check. This keeps the result explicitly tied to the destination selected for the operation and is not a missing alias-equivalence optimization. Recursive overload calls retain the prototype's existing recursion rejection. Explicit builtin delegation uses `intrinsic (=)(lhs, target)`, followed by the required destination-parameter result; lookup does not depend on whether the caller happens to be an overload.
+The assignment method's destination parameter denotes the caller's pointer binding; ordinary parameters retain their usual local bindings. H-303 requires the method body to finish with that destination parameter as a semantic safeguard. Returning another parameter or alias rejects even if it denotes the same storage; a copied value or temporary also rejects. A body may perform branches and updates, then return its destination parameter. The parameter need not be spelled `lhs`: its declared role and binding identity determine the check. This keeps the result explicitly tied to the destination selected for the operation and is not a missing alias-equivalence optimization. Recursive overload calls retain the prototype's existing recursion rejection. A delegating overload can use `default (=)(lhs, target)` and finish with the required destination parameter.
 
 H-293 requires the assignment-overload destination to declare an external owner. An unannotated lhs is not silently upgraded from the default callee-local target into caller storage. Reject that declaration/use and explain the missing owner annotation. For example, a same-type reference-assignment contract can use:
 
@@ -1514,7 +1518,7 @@ The expected everyday use of `a <- b <- c` is bits transfer. Under H-308, a thir
 
 For multiple axes, `container[row, col] <- source` selects `([]<-)(container, source, row, col)`. Each selector retains its source type, including units and explicit or omitted range bounds. The matching reference-binding family is `([]=)`. [Typed subscript overloads](CollectionsAndBuiltinContainers.md#multidimensional-subscript-overloads)
 
-`container[index] <- source` selects `([]<-)(container, source, index)` before assuming any addressable element. The container and index retain their types for dispatch. A packed representation can implement the write and return void without exposing an element reference or indexed read method. The native array fallback writes the actual element and returns its readonly view; `intrinsic ([]<-)(...)` explicitly selects that checked fallback.
+`container[index] <- source` selects `([]<-)(container, source, index)` before assuming any addressable element. The container and index retain their types for dispatch. A packed representation can implement the write and return void without exposing an element reference or indexed read method. The native array fallback writes the actual element and returns its readonly view; in an overload, `default ([]<-)(container, source, index)` reaches this fallback when the preceding family selects it.
 
 Builtin indexed reads, writes and view selection follow [D-17-BOUNDS](ExceptionControl.md#unchecked-bounds-exceptions-and-optional-checks): runtime bounds checks are enabled by default and failure raises unchecked IndexOutOfBoundsError. An explicit compiler option may disable those checks at the programmer's risk; it does not disable owner/access/initialization checks or grant writable storage. User-defined indexing keeps its selected method contract, including any builtin operations it invokes. Operand preparation and conversion order remain unchanged.
 

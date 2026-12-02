@@ -2,6 +2,8 @@
 
 ## Design authority
 
+D-ARCH-REVIEW r232 continues for the module-key comparison. Its source example below distinguishes the checked bootstrap spelling from the [array-member cutover](CollectionsAndBuiltinContainers.md#builtin-array-size).
+
 [Editorial continuity](../CHANGELOG.md#k-hygiene-link-repairs-20261130) covers D-ARCH-REVIEW r232, whole-file recovery references. The scoped contract continues.
 
 At r232 [Entry default decision](../CHANGELOG.md#h-entry-procedure-defaults-20261130) updates the entry-installation acceptance boundary under P-339. The r231 separation of runtime capture from verifier-only work continues.
@@ -1368,7 +1370,7 @@ At final validation, check every planned call's written name in the completed de
 
 At `0b01b2d1:applications/cod-booter/src/ModuleIndex.cod`, four tag arms in `find_visit` call `same_key(bytes, first, past, canonical)`. The two array loans occupy formal positions 0 and 3, with owners G and P. Positions 1 and 2 hold independent `u64` values in the current frame. Preserve those positions when projecting borrowed-input facts from each exit. Both owner roles may select the same actual owner, and the two loans may select the same backing.
 
-The first guard reads `intrinsic (len)(bytes)` only after checking the endpoint order. The second compares the span length with `intrinsic (len)(canonical)`. Bind each explicit operation to its bare, read-only array formal and use the ordinary intrinsic checker for operand access and the `u64` result. Retain the nominal array type, its `u64` index and `u8` element. An ordinary call spelled `len` keeps its selected method. The additional value formals are fixed-arity, owner-free inputs without conversion or caller-slot reception. Admit these mixed formals on the fully bound, call-free range path. The existing profiles continue to govern calls to other methods.
+In the source contract the first guard reads `bytes.size` after checking the endpoint order. The second compares the span length with `canonical.size`. The cited bootstrap revision expresses both reads using `intrinsic (len)`. Bind each member read to its readonly array formal and preserve the independent `UInt64` result. Retain the nominal array type, its `u64` index and `u8` element. An ordinary call spelled `len` keeps its selected method. The additional value formals are fixed-arity, owner-free inputs without conversion or caller-slot reception. Admit these mixed formals on the fully bound, call-free range path. The existing profiles continue to govern calls to other methods.
 
 Identify the range and its operations before assigning the instance to a producer. An empty list of callees alone also describes independent scalar leaves. This range belongs to the existing read-only application batch, which projects Boolean results, borrowed-input readiness and the arithmetic and indexed-read exits from the ordinary proving frame. Its bound plan permits zero interprocedural contract reads. Apply once, seal successful exits after the batch, and let ordinary callers consume the completed contract. Independently prove and compare it again at its final turn. An unproved operation or loop-carried mutation takes its existing route. Preserve the ordinary delivery order for diagnostics if application fails.
 
