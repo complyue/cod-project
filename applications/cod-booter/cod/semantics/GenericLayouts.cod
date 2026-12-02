@@ -144,7 +144,7 @@ func finish_product(members:ConcreteMembers in M, product:UInt64) -> bool where 
 }
 
 func complete_required_root(members:ConcreteMembers in M, layouts:Layouts in W, product:UInt64,
-    schema:UInt64, field:UInt64, type:const TypeKey in T, readonly:bool) -> bool
+    schema_module:UInt64, schema:UInt64, field:UInt64, type:const TypeKey in T, readonly:bool) -> bool
     where {owner M, owner W, const owner T} {
     val row <- layouts.field_count;
     if (row >= members.fields.size) {
@@ -156,6 +156,7 @@ func complete_required_root(members:ConcreteMembers in M, layouts:Layouts in W, 
         next <- no_node(); ordinal <- no_node(); object_offset <- no_node(); object_words <- 1:UInt64
     }):void;
     (layouts.field_count <- row + 1:UInt64):void;
+    (members.products[product].root_schema_module <- schema_module):void;
     (members.products[product].root_schema <- schema):void;
     (members.products[product].root_field <- row):void;
     (members.products[product].bits <- false):void;
@@ -191,10 +192,10 @@ func fill_product(names:const NameBindings in B, schemas:const AggregateFacts in
     ref field_type = make TypeKey { category <- (UnknownType:TypeCategory); type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
     if (cursor.next < past) {
         case rows[cursor.next:InterfaceRow].payload of {
-            RecipeRequiredRoot { val schema <-, val target_module <-, val target_declaration <-, val readonly <-, } -> {
+            RecipeRequiredRoot { val schema_module <-, val schema <-, val target_module <-, val target_declaration <-, val readonly <-, } -> {
                 if (!read_nominal(names, schemas, imported, ranges, target_module, target_declaration, field_type) ||
                     field_type.type_kind != record_type() ||
-                    !complete_required_root(members, layouts, product, schema, rows[cursor.next:InterfaceRow].declaration,
+                    !complete_required_root(members, layouts, product, schema_module, schema, rows[cursor.next:InterfaceRow].declaration,
                         field_type, readonly)) return false;
                 (cursor.next <- cursor.next + 1:UInt64):void
             };

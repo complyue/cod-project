@@ -92,6 +92,7 @@ using "./NameResolution.cod" { source_call_scalar, source_place_scalar, declares
     variadic_method_formal, unprovided_callable_promise, unsupported_ordinary_construction, unsupported_reference_slot_formal,
     local_sum_value_type,
     generic_type_binding, generic_array_binding, closed_array_binding, array_application_binding, generic_constructor_binding, generic_method_binding,
+    named_region_schema,
 };
 using "./../graph/ModuleExports.cod" {
     SelectedExports, ModuleExports, exception_type_export, exception_root_identity, error_root_identity,
@@ -100,7 +101,7 @@ using "./../graph/ModuleExports.cod" {
     symbol_export, abstract_type_export, lexical_builder_export, scalar_type_export, aggregate_export_shape, numeric_record_shape,
     CheckedSelections, StagedExportNames, StagedExportUses, SelectionSpelling { SourceSpelling, GraphSpelling },
     checked_selection_site, project_public_import, same_selection_spelling,
-    generic_product_export, generic_array_export, generic_callable_export, brand_export,
+    generic_product_export, generic_array_export, generic_callable_export, brand_export, region_schema_export,
 };
 using "./../graph/ModuleExportStorage.cod" FamilyMembership {
     UnprovedMembership, PromiseOnly, FixedMethods, VariadicMethod
@@ -8859,6 +8860,11 @@ func publish_declaration(nodes:const ExprNodes in N, names:const NameBindings in
         index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false;
     };
     val shape <- inspect_declaration(nodes, revision, used, target, declaration);
+    if (kind == named_region_schema()) {
+        if (shape != NamedRegion) return false;
+        (exports[at:ExportRow].kind <- region_schema_export()):void;
+        return true
+    };
     if (brand_type(kind)) {
         if (shape != NumericBrandDeclaration && shape != OpaqueBrandDeclaration) return false;
         exports[at:ExportRow].kind <- brand_export();
@@ -9108,7 +9114,7 @@ export func publish_namespace_bindings(source_size:UInt64, nodes:const ExprNodes
                         (selection.mode == UseResource || selection.mode == ImportResource)) {
                 (selection.local)
             } else { definition_name(nodes, revision, used, form) };
-            if (name < used && names[name].declaration == form) {
+            if (name < used && names[name].declaration == form && names[name].kind != named_region_schema()) {
                 if (next >= exports.size) return false;
                 if (publish_declaration(nodes, names, selected, facts, publication, name, exports, next, used, revision)) {
                     first <- syntax_first(nodes, used, name) +

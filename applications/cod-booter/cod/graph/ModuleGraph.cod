@@ -110,7 +110,7 @@ using "./../semantics/CaseSchemas.cod" {
 }
 using "./../semantics/NameResolution.cod" LocalRuntimeState { NoLocalRuntimeState };
 using "./../semantics/NameResolution.cod" {
-    protected_symbol_name, unsupported_scoped_procedure,
+    protected_symbol_name, unsupported_scoped_procedure, unsupported_named_region,
     NameBinding, NameBindings, NameWorkSlot, NameWork, ProductTypeRecovery, record_type, c_entry, c_operation, local_binding,
     handle_binding, owned_region_binding,
     project_module_selection_candidates,
@@ -129,7 +129,9 @@ using "./../semantics/NativeDeclarations.cod" {
 using "./../semantics/NativeDeclarations.cod" SuppliedView { PreparedSourceLoanProcedure, CheckedSourceLoanProcedure,
     ScalarSymbolRead, ScalarSymbolInstallation };
 using "./../semantics/NameResolution.cod" { TypeAssertionSelection { NoTypeSelection }, IntegerContext { NoIntegerContext } };
-using "./../semantics/GenericInterfaces.cod" { stage_generic_interfaces, stage_closed_type };
+using "./../semantics/GenericInterfaces.cod" { stage_generic_interfaces, stage_closed_type, stage_named_region_schema };
+using "./ModuleExportStorage.cod" published_region_root;
+using "./ModuleExports.cod" region_schema_export;
 using "./../semantics/GenericBodyChecking.cod" {
     GenericObjectCounts, GenericObjectBodies, GenericObjectBody, GenericBodyPlan,
     GenericBodyOperations, GenericBodyOperation { NoGenericOperation },
@@ -2100,7 +2102,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     ref member_products = make Products(member_capacity, make Product {
         module <- 0:UInt64; declaration <- no_node(); arguments <- no_node(); arity <- 0:UInt64;
         complete <- false; bits <- true; constructor <- no_node(); first_field <- no_node(); field_count <- 0:UInt64;
-        object_words <- 0:UInt64; root_schema <- no_node(); root_field <- no_node()
+        object_words <- 0:UInt64; root_schema_module <- 0:UInt64; root_schema <- no_node(); root_field <- no_node()
     });
     ref array_members = make ArrayMembers(member_capacity, make ArrayMember {
         module <- 0:UInt64; declaration <- no_node(); arguments <- no_node(); arity <- 0:UInt64; complete <- false;
@@ -2119,7 +2121,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     ref members = make ConcreteMembers {
         products = member_products; arrays = array_members; arguments = member_arguments; fields = member_fields
     };
-    val generic_prefix <- stage_generic_interfaces(source, nodes, names, selected, work, staged_interfaces, interface_report,
+    val generic_prefix <- stage_generic_interfaces(source, nodes, names, selected, work, staged_interfaces,
+        published_interfaces, interface_count, interface_report,
         used, revision, progress[0:UInt64].identity, 0:UInt64, result.has_closed_application);
     if (generic_prefix == no_node() ||
         (result.has_closed_application &&
@@ -2417,6 +2420,29 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
                          syntax_past(nodes, used, interface_report.node), no_node(), keys, key_first, key_past, run);
         if (delivered != Complete) return delivered;
         return Rejected
+    };
+    if (interfaces != no_node()) {
+        val regional_schema <- no_node();
+        for (exported in 0:UInt64 .. count) {
+            if (staged[exported:ExportRow].kind == region_schema_export() &&
+                staged[exported:ExportRow].origin_module == publication.module_identity) {
+                regional_schema <- staged[exported:ExportRow].identity;
+                if (published_region_root(staged_interfaces, interfaces, publication.module_identity, regional_schema) == no_node()) {
+                    if (interfaces + 2:UInt64 > staged_interfaces.size) {
+                        reserve_interfaces(staged_interfaces, interfaces, interfaces + 2:UInt64)
+                    };
+                    interfaces <- stage_named_region_schema(nodes, names, selected, work, staged_interfaces,
+                        publication.module_identity, regional_schema, interfaces, used, revision);
+                    if (interfaces == no_node()) {
+                        delivered <- report_graph_rejection(source, lines, diagnostic, module_binding_failed(), unsupported_named_region(),
+                            syntax_first(nodes, used, regional_schema), syntax_past(nodes, used, regional_schema), no_node(),
+                            keys, key_first, key_past, run);
+                        if (delivered != Complete) return delivered;
+                        return Rejected
+                    }
+                }
+            }
+        }
     };
     if (interfaces != no_node() && !native && (array_slot_work != no_node() || source_cases)) {
         (interfaces <- append_array_slot_interfaces(nodes, names, work, facts, views, cases, staged, count,
