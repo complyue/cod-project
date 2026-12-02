@@ -237,6 +237,8 @@ class ModuleBinder {
       implementation_gap(at, "owned exception arguments and results require an owner-aware signature");
     }
     if (bits_type(type) || binder(method, type) || (result && (type == Type::void_type || type == Type::never))) return;
+    if (borrowed_target && !method.source->c_linkage &&
+        ((!result && type.kind == Type::raw_extent) || (result && type.kind == Type::array))) return;
     if (borrowed_target && (type.kind == Type::product ||
                             (nominal_application(type) && (!result || type.kind != Type::array_application)) || text_type(type) ||
                             (!result && (type.kind == Type::array || type.kind == Type::sum ||

@@ -63,6 +63,8 @@ class LLVMEmission {
   enum class ArrayBacking { inline_elements, foreign_loan };
   llvm::StructType *array_header_ =
       llvm::StructType::create(context_, {b_.getInt64Ty(), b_.getInt8Ty()}, "cod.array.header");
+  enum ExtentField { extent_offset, extent_bytes, extent_count, extent_before, extent_after };
+  llvm::StructType *raw_extent_ = llvm::StructType::get(context_, std::vector<llvm::Type *>(5, b_.getInt64Ty()));
   llvm::StructType *borrowed_array_ =
       llvm::StructType::create(context_, {array_header_, b_.getPtrTy()}, "cod.array.borrowed");
   llvm::StructType *native_array_view_ =
@@ -583,56 +585,37 @@ class LLVMEmission {
     storage->addIncoming(lexical_storage, lexical_predecessor);
     return storage;
   }
-  llvm::Value *emit_array_construction(const Expression &expr, bool discard, llvm::Value *regional_owner = nullptr) {
-    const auto &length = *expr.children.front();
-    const auto &fill = *expr.children.back();
-    auto *count_value = emit_expression(length);
-    if (!reachable()) return nullptr;
+  struct ArrayStorageLayout {
+    llvm::Type *element;
+    uint64_t alignment, stride, prefix, largest_count;
+  };
 
-    const auto &fact = checked_.at(&expr);
-    const auto &array = program_->arrays.at(fact.operand_type.identity);
-    const StorageFormat length_format{checked_.at(&length).type};
-    const bool raw = fact.readiness == PayloadReadiness::raw_elements;
-    const bool aggregate = inline_aggregate_type(array.element);
-    llvm::Value *fill_value = nullptr;
-    if (!raw) {
-      fill_value = aggregate ? emit_aggregate_source(fill) : emit_expression(fill);
-      if (!reachable()) return nullptr;
-    }
-    auto *element = inline_layout(array.element);
+  ArrayStorageLayout array_storage_layout(const Type &element_type, const Location &at) {
+    auto *element = inline_layout(element_type);
     const auto &layout = module_.getDataLayout();
     const auto element_alignment = layout.getABITypeAlign(element);
-    const auto alignment = std::max(element_alignment, layout.getABITypeAlign(array_header_));
+    const auto alignment = std::max(element_alignment, layout.getABITypeAlign(array_header_)).value();
     const auto stride = layout.getTypeAllocSize(element).getFixedValue();
     const auto prefix = array_prefix(element);
     constexpr auto limit = std::uint64_t{std::numeric_limits<std::ptrdiff_t>::max()};
-    if (alignment.value() > alignof(std::max_align_t) || !stride || prefix > limit)
-      implementation_gap(expr.at, "target layout for array backing");
+    if (alignment > alignof(std::max_align_t) || !stride || prefix > limit)
+      implementation_gap(at, "target layout for array backing");
+    return {element, alignment, stride, prefix, (limit - prefix) / stride};
+  }
 
-    auto *count = convert(count_value, length_format.type(), Type::uint64);
-    auto *capability = static_cast<llvm::Value *>(nullptr);
-    if (regional_owner) {
-      capability = b_.CreateInsertValue(llvm::PoisonValue::get(allocation_capability_), b_.getTrue(), 0);
-      capability = b_.CreateInsertValue(capability, regional_owner, 1);
-    } else capability = allocation_capability(fact.extent_allocator.value());
-    auto *fits = block("array.size.valid"), *overflow = block("array.size.overflow");
-    b_.CreateCondBr(b_.CreateICmpULE(count, integer((limit - prefix) / stride)), fits, overflow);
-    b_.SetInsertPoint(overflow);
-    auto *invalid = block("array.region.unrepresentable"), *unavailable = block("array.lexical.unrepresentable");
-    b_.CreateCondBr(b_.CreateExtractValue(capability, 0), invalid, unavailable);
-    b_.SetInsertPoint(invalid);
-    fail_path(ExceptionCategory::invalid_capacity, expr.at);
-    b_.SetInsertPoint(unavailable);
-    fail_path(ExceptionCategory::out_of_memory, expr.at);
-    b_.SetInsertPoint(fits);
-    auto *bytes = b_.CreateAdd(integer(prefix), b_.CreateMul(count, integer(stride)));
-    auto *storage = allocate_extent(capability, bytes, alignment.value(), expr.at);
-    if (!raw) {
+  llvm::Value *array_storage_bytes(llvm::Value *count, const ArrayStorageLayout &layout) {
+    return b_.CreateAdd(integer(layout.prefix), b_.CreateMul(count, integer(layout.stride)));
+  }
+
+  void initialize_array_storage(llvm::Value *storage, llvm::Value *count, const ArrayStorageLayout &layout,
+                                const Type &element, const Expression &fill, llvm::Value *fill_value) {
+    if (fill_value) {
       const StorageFormat fill_format{checked_.at(&fill).type};
+      const bool aggregate = inline_aggregate_type(element);
       auto *ready = b_.GetInsertBlock();
-      auto *data = b_.CreateGEP(b_.getInt8Ty(), storage, integer(prefix));
-      auto *value = aggregate ? fill_value : fill_format.kind == Type::enumeration ? unpack(fill_value, array.element)
-          : convert(fill_value, fill_format.type(), array.element);
+      auto *data = b_.CreateGEP(b_.getInt8Ty(), storage, integer(layout.prefix));
+      auto *value = aggregate ? fill_value : fill_format.kind == Type::enumeration ? unpack(fill_value, element)
+          : convert(fill_value, fill_format.type(), element);
       auto *test = block("array.fill.test"), *store = block("array.fill.store"), *complete = block("array.initialized");
       b_.CreateBr(test);
       b_.SetInsertPoint(test);
@@ -640,8 +623,8 @@ class LLVMEmission {
       index->addIncoming(integer(0), ready);
       b_.CreateCondBr(b_.CreateICmpULT(index, count), store, complete);
       b_.SetInsertPoint(store);
-      auto *place = b_.CreateGEP(element, data, index);
-      if (aggregate) b_.CreateCall(bits_transfer(array.element), {place, value});
+      auto *place = b_.CreateGEP(layout.element, data, index);
+      if (aggregate) b_.CreateCall(bits_transfer(element), {place, value});
       else b_.CreateStore(value, place);
       auto *next = b_.CreateAdd(index, integer(1));
       index->addIncoming(next, store);
@@ -651,6 +634,135 @@ class LLVMEmission {
     b_.CreateStore(count, b_.CreateStructGEP(array_header_, storage, 0));
     b_.CreateStore(b_.getInt8(static_cast<unsigned>(ArrayBacking::inline_elements)),
                    b_.CreateStructGEP(array_header_, storage, 1));
+  }
+
+  llvm::Value *emit_array_construction(const Expression &expr, bool discard, llvm::Value *regional_owner = nullptr) {
+    const auto &length = *expr.children.front();
+    const auto &fill = *expr.children.back();
+    auto *count_value = emit_expression(length);
+    if (!reachable()) return nullptr;
+    const auto &fact = checked_.at(&expr);
+    const auto &element = program_->arrays.at(fact.operand_type.identity).element;
+    const StorageFormat length_format{checked_.at(&length).type};
+    llvm::Value *fill_value = nullptr;
+    if (fact.readiness != PayloadReadiness::raw_elements) {
+      fill_value = inline_aggregate_type(element) ? emit_aggregate_source(fill) : emit_expression(fill);
+      if (!reachable()) return nullptr;
+    }
+    const auto layout = array_storage_layout(element, expr.at);
+    auto *count = convert(count_value, length_format.type(), Type::uint64);
+    auto *capability = static_cast<llvm::Value *>(nullptr);
+    if (regional_owner) {
+      capability = b_.CreateInsertValue(llvm::PoisonValue::get(allocation_capability_), b_.getTrue(), 0);
+      capability = b_.CreateInsertValue(capability, regional_owner, 1);
+    } else capability = allocation_capability(fact.extent_allocator.value());
+    auto *fits = block("array.size.valid"), *overflow = block("array.size.overflow");
+    b_.CreateCondBr(b_.CreateICmpULE(count, integer(layout.largest_count)), fits, overflow);
+    b_.SetInsertPoint(overflow);
+    auto *invalid = block("array.region.unrepresentable"), *unavailable = block("array.lexical.unrepresentable");
+    b_.CreateCondBr(b_.CreateExtractValue(capability, 0), invalid, unavailable);
+    b_.SetInsertPoint(invalid);
+    fail_path(ExceptionCategory::invalid_capacity, expr.at);
+    b_.SetInsertPoint(unavailable);
+    fail_path(ExceptionCategory::out_of_memory, expr.at);
+    b_.SetInsertPoint(fits);
+    auto *storage = allocate_extent(capability, array_storage_bytes(count, layout), layout.alignment, expr.at);
+    initialize_array_storage(storage, count, layout, element, fill, fill_value);
+    return discard ? empty_scalar() : storage;
+  }
+
+  llvm::Value *extent_word(llvm::Value *descriptor, ExtentField field) {
+    return b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(raw_extent_, descriptor, field));
+  }
+
+  llvm::Value *extent_descriptor(llvm::Value *offset, llvm::Value *bytes,
+                                 llvm::Value *count = nullptr, llvm::Value *before = nullptr, llvm::Value *after = nullptr) {
+    auto *descriptor = slot(raw_extent_, "extent.selection");
+    const std::array<llvm::Value *, 5> values{
+        offset, bytes, count ? count : integer(0), before ? before : integer(0), after ? after : integer(0)};
+    for (unsigned i = 0; i < values.size(); ++i)
+      b_.CreateStore(values[i], b_.CreateStructGEP(raw_extent_, descriptor, i));
+    return descriptor;
+  }
+
+  llvm::Value *emit_array_fit(const Expression &expr, const CheckedOperation &fact, bool discard) {
+    auto *erased = emit_expression(*expr.children.front(), Projection::target);
+    if (!reachable()) return nullptr;
+    const auto &length = *expr.children[1];
+    auto *written = emit_expression(length);
+    if (!reachable()) return nullptr;
+    if (discard) return empty_scalar();
+    const auto layout = array_storage_layout(program_->arrays.at(fact.operand_type.identity).element, expr.at);
+    auto *count = convert(written, StorageFormat{checked_.at(&length).type}.type(), Type::uint64);
+    auto *start = b_.GetInsertBlock(), *present = block("extent.present");
+    auto *fitted = block("extent.fitted"), *join = block("extent.fit.result");
+    b_.CreateCondBr(b_.CreateIsNull(erased), join, present);
+    b_.SetInsertPoint(present);
+    auto *offset = extent_word(erased, extent_offset);
+    auto *available = extent_word(erased, extent_bytes);
+    // The regional base preserves max_align_t alignment. Compute padding
+    // from the owner-relative locator without materializing the address.
+    auto *padding = b_.CreateAnd(b_.CreateNeg(offset), integer(layout.alignment - 1));
+    auto *remaining = b_.CreateSub(available, padding);
+    auto *bytes = array_storage_bytes(count, layout);
+    auto *fits = b_.CreateAnd(b_.CreateICmpULE(count, integer(layout.largest_count)),
+        b_.CreateAnd(b_.CreateICmpULE(padding, available), b_.CreateICmpULE(bytes, remaining)));
+    b_.CreateCondBr(fits, fitted, join);
+    b_.SetInsertPoint(fitted);
+    auto *selection = extent_descriptor(b_.CreateAdd(offset, padding), bytes, count, padding,
+                                        b_.CreateSub(remaining, bytes));
+    b_.CreateBr(join);
+    b_.SetInsertPoint(join);
+    auto *result = b_.CreatePHI(b_.getPtrTy(), 3, "extent.result");
+    result->addIncoming(null_pointer(), start);
+    result->addIncoming(null_pointer(), present);
+    result->addIncoming(selection, fitted);
+    return result;
+  }
+
+  llvm::Value *emit_extent_member(const Expression &expr, BuiltinOperation operation, bool discard) {
+    auto *selection = emit_expression(*expr.children.front(), Projection::target);
+    if (!reachable()) return nullptr;
+    if (discard) return empty_scalar();
+    if (operation == BuiltinOperation::extent_bytes) return pack(extent_word(selection, extent_bytes), Type::uint64);
+    auto *offset = extent_word(selection, extent_offset);
+    if (operation == BuiltinOperation::extent_alignment) {
+      constexpr auto guarantee = alignof(std::max_align_t);
+      auto *at_base_alignment = b_.CreateICmpEQ(b_.CreateAnd(offset, integer(guarantee - 1)), integer(0));
+      auto *alignment = b_.CreateSelect(at_base_alignment, integer(guarantee),
+          b_.CreateAnd(offset, b_.CreateNeg(offset)));
+      return pack(alignment, Type::uint64);
+    }
+    if (operation == BuiltinOperation::extent_prefix) {
+      auto *bytes = extent_word(selection, extent_before);
+      return extent_descriptor(b_.CreateSub(offset, bytes), bytes);
+    }
+    auto *past = b_.CreateAdd(offset, extent_word(selection, extent_bytes));
+    return extent_descriptor(past, extent_word(selection, extent_after));
+  }
+
+  llvm::Value *emit_fitted_array_init(const Expression &expr, const CheckedOperation &fact, bool discard) {
+    const auto &candidate = *expr.children.front();
+    auto *selection = emit_expression(candidate, Projection::target);
+    if (!reachable()) return nullptr;
+    auto *owner = selected_owner(candidate);
+    auto *offset = extent_word(selection, extent_offset);
+    auto *bytes = extent_word(selection, extent_bytes);
+    auto *count = extent_word(selection, extent_count);
+
+    // The caller promises the written count denotes the captured shape.
+    // Evaluate it normally but use the checked fit for the actual stores.
+    emit_expression(*expr.children[1]);
+    if (!reachable()) return nullptr;
+    const auto &fill = *expr.children[2];
+    const auto &element = program_->arrays.at(fact.operand_type.identity).element;
+    llvm::Value *fill_value = nullptr;
+    if (fact.readiness != PayloadReadiness::raw_elements) {
+      fill_value = inline_aggregate_type(element) ? emit_aggregate_source(fill) : emit_expression(fill);
+      if (!reachable()) return nullptr;
+    }
+    auto *storage = region_address(owner, offset, bytes);
+    initialize_array_storage(storage, count, array_storage_layout(element, expr.at), element, fill, fill_value);
     return discard ? empty_scalar() : storage;
   }
   llvm::Value *pack(llvm::IRBuilder<> &builder, llvm::Value *value, const Type &type) {
@@ -690,8 +802,8 @@ class LLVMEmission {
   }
   llvm::Value *view_address(llvm::Value *value) { return b_.CreateIntToPtr(b_.CreateExtractValue(value, 0), b_.getPtrTy()); }
   llvm::Value *pack_view(llvm::Value *address, const Type &type) {
-    // An untyped null has no target identity.
-    auto *identity = b_.getInt32(type.kind == Type::null_ref ? 0u : tag(type));
+    // An untyped null and a private extent descriptor carry no value tag.
+    auto *identity = b_.getInt32(type.kind == Type::null_ref || type.kind == Type::raw_extent ? 0u : tag(type));
     auto *value = b_.CreateInsertValue(empty_scalar(), b_.CreatePtrToInt(address, b_.getInt64Ty()), 0);
     return b_.CreateInsertValue(value, identity, 1);
   }
@@ -4756,6 +4868,11 @@ class LLVMEmission {
       return eager_builtin(expr, arguments, operation);
     }
     if (fact.installs_handler) return install_scoped_effect(expr, fact);
+    if (fact.builtin == BuiltinOperation::fit_array) return emit_array_fit(expr, fact, discard);
+    if (fact.builtin == BuiltinOperation::init_fitted_array) return emit_fitted_array_init(expr, fact, discard);
+    if (fact.builtin == BuiltinOperation::extent_bytes || fact.builtin == BuiltinOperation::extent_alignment ||
+        fact.builtin == BuiltinOperation::extent_prefix || fact.builtin == BuiltinOperation::extent_leftover)
+      return emit_extent_member(expr, fact.builtin, discard);
     if (fact.builtin == BuiltinOperation::array_length) {
       const auto &operand = *expr.children.front();
       auto *address = emit_expression(operand, Projection::target);
