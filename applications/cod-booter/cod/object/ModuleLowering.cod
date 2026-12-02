@@ -3970,6 +3970,10 @@ func lower_return(nodes:const ExprNodes in N, names:const NameBindings in B, lin
     finish_block(code, plan, state, state.return_target);
 }
 
+func extent_descriptor(kind:UInt8) -> bool {
+    return kind == erased_extent() || kind == fitted_extent() || kind == fit_residual()
+}
+
 func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
                        facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                        plan:NativePlan in P, state:LoweringState in R, at:UInt64) -> void
@@ -4004,7 +4008,7 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
     val kind <- facts[at].kind;
     if (!scalar_kind(kind) && kind != product_kind() && kind != source_sum_target() &&
         kind != source_product_loan() && kind != generic_member_loan() && kind != source_array_loan() && kind != source_builder_loan() &&
-        !immutable_text_kind(kind)) {
+        !extent_descriptor(kind) && !immutable_text_kind(kind)) {
         plan.diagnostic <- native_unsupported();
         return
     };
@@ -4036,7 +4040,7 @@ func lower_group(nodes:const ExprNodes in N, names:const NameBindings in B, link
         facts[at].kind == null_literal() || facts[at].kind == source_sum_target() || facts[at].kind == independent_sum_bits() ||
         facts[at].kind == source_product_loan() || facts[at].kind == independent_product_bits() ||
         facts[at].kind == generic_member_loan() || facts[at].kind == source_array_loan() || facts[at].kind == source_handle_loan() ||
-        facts[at].kind == erased_extent() || facts[at].kind == fitted_extent() || facts[at].kind == fit_residual()) {
+        extent_descriptor(facts[at].kind)) {
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, inside);
         if (state.live) { emit(code, plan, copy_word(), slot(at), slot(inside)) };
         return
@@ -5004,8 +5008,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
     ref selection = make FieldSelectionSites { receiver <- no_node(); field <- no_node(); };
     if (inspect_field_selection(nodes, state.syntax_revision, state.syntax_used, at, selection)) {
         val receiver <- selection.receiver;
-        if (facts[receiver].kind == fitted_extent() || facts[receiver].kind == erased_extent() ||
-            facts[receiver].kind == fit_residual()) {
+        if (extent_descriptor(facts[receiver].kind)) {
             lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, receiver);
             if (!state.live || plan.diagnostic != 0:UInt8) return;
             val address <- descriptor_word(code, plan, slot(receiver), facts[at].word_offset);
