@@ -1714,9 +1714,9 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     if (predicate_assertion_check(facts[at].assertion_checks))
         return route_failure(nodes, names, links, facts, sites, at, used, revision,
             assertion_failed_identity(), 0:UInt8, possible_failure());
-    val conversion <- integer_conversion(facts[at].assertion_checks);
-    if (conversion != NoIntegerCheck) {
-        val conversion_event <- if (conversion == InexactInteger) { definite_failure() } else { possible_failure() };
+    val conversion_check <- integer_conversion(facts[at].assertion_checks);
+    if (conversion_check != NoIntegerCheck) {
+        val conversion_event <- if (conversion_check == InexactInteger) { definite_failure() } else { possible_failure() };
         if (conversion_event == definite_failure()) { (sites[at].can_continue <- 0:UInt8):void };
         return route_failure(nodes, names, links, facts, sites, at, used, revision,
             inexact_identity(), 0:UInt8, conversion_event)

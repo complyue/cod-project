@@ -319,14 +319,14 @@ export array OperandFacts[UInt64]:OperandFact;
 # The conversion occupies the low two bits. Bits 2 and 3 independently
 # record an enum assertion and a predicate assertion.
 export func integer_conversion(checks:UInt64) -> IntegerConversion {
-    val conversion <- checks % 4:UInt64;
-    if (conversion == 1:UInt64) return CheckIntegerRange:IntegerConversion;
-    if (conversion == 2:UInt64) return InexactInteger:IntegerConversion;
+    val code <- checks % 4:UInt64;
+    if (code == 1:UInt64) return CheckIntegerRange:IntegerConversion;
+    if (code == 2:UInt64) return InexactInteger:IntegerConversion;
     return NoIntegerCheck:IntegerConversion
 }
 
-func with_integer_conversion(checks:UInt64, conversion:IntegerConversion) -> UInt64 {
-    val code <- case conversion of {
+func with_integer_conversion(checks:UInt64, selected:IntegerConversion) -> UInt64 {
+    val code <- case selected of {
         NoIntegerCheck -> 0:UInt64;
         CheckIntegerRange -> 1:UInt64;
         InexactInteger -> 2:UInt64;
