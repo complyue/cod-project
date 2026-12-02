@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-02 — Short literal and receiver case heads with optional arm separators
+
+<a id="h-short-case-patterns-20261202"></a>
+**H-SHORT-CASE-PATTERNS-20261202.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) approved short heads for null, Boolean and fixed-width integer literals and one explicit receiver, and asked the parser to allow “每个arm都以分号开头 `; ... -> ...`”. They left the idiomatic status of that style undecided. [D-07 r255](design/DomainLanguageDesign.md#short-case-heads-and-arm-separators) extends the [previous direct-head grammar](https://github.com/complyue/cod-project/blob/08ec1add9b68cfd015b35b9eb70f23424923ba12/design/DomainLanguageDesign.md#case-expressions-and-branch-local-variables) under P-826. A leading semicolon is optional even on the first arm. P-625/P-626 continue for matching, reception, guards, completion and cleanup. P-570–P-572 continue for layout-independent boundaries. The D-14 fitted-place and D-30 tally examples adopt the new spellings.
+
+For seed and booter acceptance compare `null` and `ref count` with their parenthesized forms on a missing map key and a present zero. Exercise `raw ptr candi` on the fitted-place path as its storage support lands. Compare `true`/`false`, a signed and an explicitly typed integer head, a guard that declines after an effect, and an argument label inside a guard. Compare leading and trailing separators on the same value case, including a first prefixed full arm, an interleaved statement, and recovery to a later arm after a bad pattern. Preserve the ordinary alias declaration, compound slice delimiters and existing throwing fallback. The pre-change seed reader at [4880bf4f](https://github.com/complyue/cod-project/blob/4880bf4f344648f59ca24efd7c6b7766c3e4e6a9/cod/lang_syntax.hh) and booter at [07d8e1b8](https://github.com/complyue/cod-project/tree/07d8e1b8b732c0a43aef528f4be8833603237461) accepted the full null and Boolean arms. Both rejected the bare literals and a semicolon before the first full Boolean arm.
+
 ## 2026-12-02 — First-edition catalog and typed fitted placement
 
 <a id="h-fitted-place-catalog-20261202"></a>

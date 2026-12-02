@@ -1,8 +1,10 @@
 # CoD regional ownership: syntax, semantics and use
 
-Design revision: 152 · Recorded: 2026-12-02 · Status: design draft with scoped confirmed requirements.
+Design revision: 153 · Recorded: 2026-12-02 · Status: design draft with scoped confirmed requirements.
 
 ## Design authority
+
+R153 applies [D-07's short case heads](DomainLanguageDesign.md#short-case-heads-and-arm-separators) to the fitted-place example. R152/P-824 is **continued** for the selected span, residuals, count, owner and readiness. [Spelling decision](../CHANGELOG.md#h-short-case-patterns-20261202)
 
 R152 specifies the [bounded typed raw pointer](#fitting-and-reusing-storage) under D-14-STORAGE-REUSE, P-824. It continues r142's actual owner, access, relocation and destructive-reuse rules and settles the source interface for selecting the fit and its residual pieces. [User decision and 33-byte acceptance](../CHANGELOG.md#h-fitted-place-catalog-20261202)
 
@@ -801,8 +803,8 @@ array SheetCounts[UInt64]:UInt64
 # Inside a provider with a writable extent and allocation access to R.
 val n <- requested_count()
 case extent:SheetCounts(n) of {
-    (null) -> { return make SheetCounts(n, raw) in R }
-    (raw ptr candi) -> {
+    null -> { return make SheetCounts(n, raw) in R }
+    raw ptr candi -> {
         raw ptr residue = candi.leftover
         keep_if_useful(residue)
         return init candi(n, raw)
