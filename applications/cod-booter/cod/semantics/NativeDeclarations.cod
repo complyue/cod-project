@@ -5480,6 +5480,8 @@ func prepare_sum_constructor_calls(source:const SourceBytes in S, nodes:const Ex
                 reject_declaration(report, site, unsupported_ordinary_construction());
                 return false
             };
+            if (!check_callable_permissions(nodes, names, site,
+                checked_callable_kind(is_function(nodes, definition)), report)) return false;
             case views[definition] of {
                 PreparedSumConstructor { val first_parameter <-, val arm <-, } -> {
                     if (local_sum_constructor(nodes, names, work, work[arm].declaring_sum, construction.requested,
