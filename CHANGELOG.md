@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-01 — Diagnose failed entry-source opens
+
+<a id="k-exception-storage-control-init-20261201"></a>
+**K-EXCEPTION-STORAGE-CONTROL-INIT-20261201.** [Exception acquisition](https://github.com/complyue/cod-project/commit/7553516f4ec01cf5b6dc579249bc183e6db3cdde) starts the heap-backed region control empty. An allocator probe that seeds reused control storage with stale activation and close callbacks now reserves and closes normally. A failed backing allocation releases the unpublished control once. The hosted region path retains its own activation and close callbacks.
+
+Both linked booter generations report the selected missing or nonregular entry path and its original OS error in all three commands. They exit with SourceOpenFailed and preserve the earlier object or provider pair. A nonregular dependency keeps its parent import location and prior files, and replacing that dependency with a valid source produces a linked result of 42.
+
+The compiler source and seed are unchanged. Both generations check the full source and reproduce the established providers and self-object SHA-256 `36065ae7999d6b0bd2e176f14ddef7b4a8abe427a235839ad26ac0a63bec69be`. Dense and Lexer memory checks and the deferred and hosted-region controls pass.
+
 ## 2026-12-01 — Visit queued failures in bodyless deferred catches
 
 <a id="k-booter-bodyless-defer-20261201"></a>
