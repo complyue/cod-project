@@ -9378,6 +9378,30 @@ func check_indexed_aggregate_element(facts:OperandFacts in F, at:UInt64, array:U
     return 0:UInt8
 }
 
+func check_stored_array_element_reference(nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, facts:OperandFacts in F, views:const SuppliedViews in V,
+    at:UInt64, input:UInt64, readonly:bool, used:UInt64, revision:UInt64, source_only:bool) -> UInt8
+    where {const owner N, const owner B, const owner E, owner F, const owner V} {
+    if (input >= at || (!source_only && facts[input].c_record_storage)) return unsupported_product_layout();
+    ref assertion = make ReadinessAssertionSites { operand <- no_node(); annotation <- no_node(); readonly <- false };
+    if (inspect_ref_readiness_assertion(nodes, revision, used, input, assertion)) {
+        ref binding = make LocalBindingSites {
+            binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false
+        };
+        if (!inspect_local_binding(nodes, revision, used, at, binding) || binding.initializer != input)
+            return invalid_operand_tree();
+        return check_local(nodes, names, selected, facts, views, at, used, revision, source_only, binding)
+    };
+    if (facts[input].kind == never_result()) { copy_fact(facts, at, input); return 0:UInt8 };
+    if (facts[input].kind != source_product_loan() || !facts[input].checks_array_bounds ||
+        facts[input].selection != input || facts[input].target_presence != present_target() ||
+        (!readonly && facts[input].target_readonly != 0:UInt8)) return unproved_nonnull_borrow();
+    copy_fact(facts, at, input);
+    facts[at].selection <- input;
+    (facts[at].checks_array_bounds <- false):void;
+    return 0:UInt8
+}
+
 func check_lexical_bits_reference(facts:OperandFacts in F, at:UInt64, input:UInt64,
     owner_site:UInt64, readonly:bool, value_kind:UInt8, loan_kind:UInt8) -> UInt8 where {owner F} {
     if (input >= at || owner_site == no_node()) return invalid_operand_tree();
@@ -11073,15 +11097,8 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     receiver, field, receipt, arm, record, sum)
             };
             StoredArrayElementReference { val input <-, val readonly <-, } -> {
-                if (input >= at || (!source_only && facts[input].c_record_storage)) return unsupported_product_layout();
-                if (facts[input].kind == never_result()) { copy_fact(facts, at, input); return 0:UInt8 };
-                if (facts[input].kind != source_product_loan() || !facts[input].checks_array_bounds ||
-                    facts[input].selection != input || facts[input].target_presence != present_target() ||
-                    (!readonly && facts[input].target_readonly != 0:UInt8)) return unproved_nonnull_borrow();
-                copy_fact(facts, at, input);
-                facts[at].selection <- input;
-                (facts[at].checks_array_bounds <- false):void;
-                return 0:UInt8
+                return check_stored_array_element_reference(nodes, names, selected, facts, views, at, input,
+                    readonly, used, revision, source_only)
             };
             BitsPlaceTransfer { val destination <-, val input <-, val type <- value_type, } -> {
                 return check_bits_place_transfer(facts, at, destination, input, type)
