@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-02 — Check supplier return patterns in synchronous here bodies
+
+<a id="k-booter-supplier-return-source-20261202"></a>
+**K-BOOTER-SUPPLIER-RETURN-SOURCE-20261202.** [The booter's declaration and provider commands](https://github.com/complyue/cod-project/commit/29d8b32af1b8db6af4b63dd6382d2c9d7e7823c3) check return patterns in single-brace bodies supplied by a deferred entry of an ordinary callable. The pattern uses that lexical supplier's declared result. The callback's feedback can have a different type. Ordinary bodies and separate helpers still require their own lexical deferred entry. [D-17 return state](design/ExceptionControl.md#return-state-inspection-and-replacement)
+
+Accepted source probes reproduce the seed's C provider pair. Linked seed controls distinguish typed null from an unprepared result, scalar feedback from the supplier result, and a live replacement from the earlier suspended result. The same controls cover an eager receiver-deferred invocation, attachment-local break, cancellation and recursion. Incompatible types and ineligible placement reject with both previous provider files intact. The booter's object command retains a located limit for these synchronous observations and preserves the earlier object.
+
+Both booter generations check the full source, reproduce the seed's C provider pair and emit identical self-objects with SHA-256 `731a58c1af8f1a584d820b649fc8a0328470f8d53df8ed6d81640c4e0552ccd6`.
+
 ## 2026-12-02 — Compare actual owners during deferred return inspection
 
 <a id="k-booter-returning-owner-identity-20261202"></a>
