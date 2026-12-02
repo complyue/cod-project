@@ -218,8 +218,6 @@ export enum OwnerRequirement:UInt8 {
     NoOwnerRequirement = 0, OwnerPlacement = 1, ManagedAllocator = 2, LexicalAllocator = 3,
 }
 
-# An owner is a lexical scope or an owner parameter's declaration. Exception
-# type identity alone does not establish the incoming object's owner.
 export enum GenericOperand:UInt8 { NoGenericOperand, GenericInvocation, GenericTemporary, PendingSourceGeneric, }
 
 export enum IntegerConversion:UInt8 { NoIntegerCheck, CheckIntegerRange, InexactInteger }
@@ -275,6 +273,8 @@ export data OperandFact {
     case_exclusion_next:UInt64,
     case_exit_link:UInt64,
     case_exit_tail:UInt64,
+    # Owners include lexical scopes, owner parameters and the checked catch
+    # binding of a caught place.
     owner:UInt64,
     identity:UInt64,
     reservation:UInt64,
@@ -406,7 +406,7 @@ export func local_place() -> UInt8 { return 2:UInt8; }
 export func borrowed_ref() -> UInt8 { return 3:UInt8; }
 export func nullable_ptr() -> UInt8 { return 4:UInt8; }
 export func borrowed_reception(mode:UInt8) -> bool { return mode == borrowed_ref() || mode == nullable_ptr() }
-export func readonly_exception() -> UInt8 { return 6:UInt8; }
+export func owning_exception() -> UInt8 { return 6:UInt8; }
 
 export func present_target() -> UInt8 { return 1:UInt8; }
 export func absent_target() -> UInt8 { return 2:UInt8; }
@@ -722,14 +722,14 @@ func exception_annotation(nodes:const ExprNodes in N, names:const NameBindings i
                               revision:UInt64) -> UInt8
     where {const owner N, const owner B, const owner E, owner F} {
     if (annotation == no_node()) {
-        set_fact(facts, at, exception_type(), readonly_exception(), no_node(), no_node(), 0:UInt8);
+        set_fact(facts, at, exception_type(), 0:UInt8, no_node(), no_node(), 0:UInt8);
         return 0:UInt8;
     };
     ref type = make ExceptionType { defining_module <- 0:UInt64; declaration <- no_node(); checked <-
         false; };
     if (!resolve_exception_type(nodes, names, selected, annotation, module, used, revision, type))
         return expected_exception_type();
-    set_fact(facts, at, exception_type(), readonly_exception(), no_node(), type.declaration,
+    set_fact(facts, at, exception_type(), 0:UInt8, no_node(), type.declaration,
              if (type.checked) { 1:UInt8 } else { 0:UInt8 });
     facts[at].identity_module <- type.defining_module;
     return 0:UInt8;
@@ -2302,6 +2302,24 @@ func check_transfer(nodes:const ExprNodes in N, facts:OperandFacts in F,
     if (diagnostic != 0:UInt8) return diagnostic;
     remember_transfer(facts, at, destination);
     return 0:UInt8;
+}
+
+func check_caught_transfer(nodes:const ExprNodes in N, facts:OperandFacts in F,
+    at:UInt64, destination:UInt64, supplied:UInt64, binding:UInt64) -> UInt8
+    where {const owner N, owner F} {
+    if (facts[destination].target_readonly != 0:UInt8) return expected_writable_place();
+    if (facts[destination].kind == scalar_u32()) return unsupported_narrow_execution();
+    if (!facts[at].statement_operand && facts[at].discarded_result == 0:UInt8)
+        return unsupported_transfer_signature();
+    # Only this transfer receives the place. Other projections take scalar bits.
+    facts[destination].reception <- borrowed_ref();
+    facts[destination].owner <- binding;
+    facts[destination].target_presence <- present_target();
+    val kind <- facts[destination].kind;
+    facts[destination].byte_place <- kind == scalar_u8() || kind == scalar_bool();
+    val diagnostic <- check_transfer(nodes, facts, at, destination, supplied);
+    if (diagnostic == 0:UInt8 && facts[at].kind != never_result()) { only_void(facts, at); };
+    return diagnostic;
 }
 
 func check_augmented_transfer(nodes:const ExprNodes in N, facts:OperandFacts in F,
@@ -11292,6 +11310,14 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     };
     if (mode == PlaceTransfer || mode == FieldTransfer) {
         val input <- assignment.input;
+        if (destination < fields.size) {
+            case fields[destination] of {
+                CaughtField { val binding <-, } -> {
+                    return check_caught_transfer(nodes, facts, at, destination, input, binding)
+                };
+                _ -> {}
+            }
+        };
         if (mode == PlaceTransfer && destination < cases.size) {
             case cases[destination] of {
                 IndexedAggregateDestination { val transfer <-, val element <-, } -> {
@@ -12504,6 +12530,11 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
             if (diagnostic != 0:UInt8) {
                 if (annotation == no_node()) return operand_problem(report, at, diagnostic);
                 return operand_problem(report, annotation, diagnostic);
+            };
+            if (!throws_annotation) {
+                facts[at].reception <- owning_exception();
+                facts[at].owner <- at;
+                (facts[at].target_readonly <- if (caught.readonly) { 1:UInt8 } else { 0:UInt8 }):void
             };
         };
     };

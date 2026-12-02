@@ -91,7 +91,7 @@ using "./ExceptionObjectLayout.cod" {
     ObjectExceptionSites, first_object_exception, prepare_object_exceptions,
     ExceptionObjectLayout, describe_native_failure,
     ObjectExceptionOperation {
-        NoObjectExceptionOperation, ObjectExceptionRaise, ObjectExceptionWrite, ObjectExceptionRead,
+        NoObjectExceptionOperation, ObjectExceptionRaise, ObjectExceptionWrite, ObjectExceptionRead, ObjectExceptionPlace,
         ObjectExceptionReceiver, ObjectExceptionCatch
     },
 };
@@ -4399,6 +4399,11 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
             ObjectExceptionRead { val binding <-, val size <-, val offset <-, val width <-, } -> {
                 command(code, plan, exception_root(), slot(at), slot(binding), size, 0:UInt64);
                 command(code, plan, load_exception_field(), slot(at), slot(at), offset, width);
+                return
+            };
+            ObjectExceptionPlace { val binding <-, val size <-, val offset <-, } -> {
+                command(code, plan, exception_root(), slot(at), slot(binding), size, 0:UInt64);
+                command(code, plan, offset_address(), slot(at), slot(at), offset, 1:UInt64);
                 return
             };
             _ -> {}

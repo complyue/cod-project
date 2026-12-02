@@ -7,7 +7,7 @@ using "./../graph/ModuleExportStorage.cod" {
 };
 using "./../semantics/ExceptionTypes.cod" exception_payload_width;
 using "./../providers" { ABIRecordLayout, append_layout_field, finish_layout }
-using "./../semantics/OperandChecking.cod" { OperandFacts, exception_type };
+using "./../semantics/OperandChecking.cod" { OperandFacts, exception_type, borrowed_ref };
 using "./../semantics/CompletionChecking.cod" CompletionSites;
 using "./../semantics/ExceptionConstructionFacts.cod" {
     ExceptionConstructionFacts, ExceptionConstructionFact {
@@ -21,6 +21,7 @@ export data ObjectExceptionOperation =
     ObjectExceptionRaise { size:UInt64, alignment:UInt64, tag:UInt64, first:UInt64, name_first:UInt64, name_past:UInt64, } |
     ObjectExceptionWrite { offset:UInt64, width:UInt64, input:UInt64, next:UInt64, checked_read:bool, } |
     ObjectExceptionRead { binding:UInt64, size:UInt64, offset:UInt64, width:UInt64, } |
+    ObjectExceptionPlace { binding:UInt64, size:UInt64, offset:UInt64, } |
     ObjectExceptionReceiver {} |
     ObjectExceptionCatch { tag:UInt64, };
 export array ObjectExceptionSites[UInt64]:ObjectExceptionOperation;
@@ -207,9 +208,15 @@ export func prepare_object_exceptions(nodes:const ExprNodes in N, facts:const Op
                         nominal.defining_module, nominal.declaration, ordinal, unretained, layout) ||
                         layout.width != exception_payload_width(kind)) return at;
                     operations[receiver] <- make ObjectExceptionReceiver {};
-                    (operations[at] <- make ObjectExceptionRead {
-                        binding <- binding; size <- layout.size; offset <- layout.offset; width <- layout.width
-                    }):void
+                    if (facts[at].reception == borrowed_ref()) {
+                        (operations[at] <- make ObjectExceptionPlace {
+                            binding <- binding; size <- layout.size; offset <- layout.offset
+                        }):void
+                    } else {
+                        (operations[at] <- make ObjectExceptionRead {
+                            binding <- binding; size <- layout.size; offset <- layout.offset; width <- layout.width
+                        }):void
+                    }
                 };
                 _ -> {}
             }
