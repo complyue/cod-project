@@ -144,6 +144,7 @@ using "./../semantics/OperandChecking.cod" OwnerRequirement { NoOwnerRequirement
 using "./../semantics/OperandChecking.cod" MembershipPlan { KnownNonmember };
 using "./../semantics/OperandChecking.cod" {
     OperandFact, OperandFacts, OwnerEvidence, CallOwners, OperandCheckResult, ReturnRecovery, rejected_return_result, wrong_return_type,
+    OmittedVoidNeeds, OmittedVoidNeed,
         prepare_imported_calls, ScopedTextOutcomes, ScopedTextOutcome, collect_text_outcomes, first_explicit_completion_contract, append_callable_interfaces, addition_interface_capacity, append_addition_interfaces, mark_literal_source_bodies, append_array_slot_interfaces,
     check_source_value_families, unproved_text_receiver,
 };
@@ -151,7 +152,7 @@ using "./../semantics/CompletionChecking.cod" {
     CompletionSite, CompletionSites, CompletionCheckResult, CompletionRecovery, CompletionRecoverySite,
     DrainPrefix, DrainPrefixes,
     CompletionRecoverySites, recovery_body_available,
-    first_unresolved_source_handler, unproved_deferred_error
+    first_unresolved_source_handler, unproved_deferred_error, finish_omitted_void_results
 };
 using "./../semantics/ExceptionPayload.cod" {
     CaughtFieldUses, CaughtFieldUse { NoCaughtField }, first_caught_field, prepare_caught_fields
@@ -996,12 +997,16 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
     });
     val checked <- true;
     if (constructions.size == 0:UInt64 && fields.size == 0:UInt64) {
+        ref omitted_void = make OmittedVoidNeeds(0:UInt64, make OmittedVoidNeed {
+            definition <- no_node(); head <- no_node(); outer_return <- no_node(); child <- no_node();
+            child_return <- no_node(); action <- no_node(); action_body <- no_node(); normal_test <- no_node()
+        });
         checked <- analyze_bound_operands(source, nodes, selected, names, work, interfaces, interface_count,
             spellings, spelling_used, progress[0:UInt64].identity, facts, owners, views, cases, members, entries, method_count,
-            generic_bodies, generic_operations, generic_counts, progress[0:UInt64].function_base + used, result);
+            generic_bodies, generic_operations, generic_counts, progress[0:UInt64].function_base + used, omitted_void, result);
         if (checked && text.size != 0:UInt64) { collect_text_outcomes(interfaces, facts, text, used) };
         checked <- checked && analyze_bound_declaration_completion(
-            nodes, names, work, facts, views, demand, text, constructions, sites, result)
+            nodes, names, work, facts, views, demand, text, constructions, sites, omitted_void, result)
     };
     if (checked && (routines.size != 0:UInt64 || ambient_handles)) {
         ref exits = make ScopedRoutineExits(routines.size, make ScopedRoutineExit {
@@ -1208,10 +1213,14 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
         binding_diagnostic(nodes, result, module_operands_failed(), 1:UInt8, operands.node);
         return false
     };
+    ref omitted_void = make OmittedVoidNeeds(0:UInt64, make OmittedVoidNeed {
+        definition <- no_node(); head <- no_node(); outer_return <- no_node(); child <- no_node();
+        child_return <- no_node(); action <- no_node(); action_body <- no_node(); normal_test <- no_node()
+    });
     val operands_ready <- check_module_operands(source, nodes, result.frontend.tree, names, work, selected, module,
         facts, interfaces, interface_count, spellings, spelling_used, owners, fields, views,
         members.products, members.arguments, members.fields, cases, demand, entries, method_count, generic_bodies,
-        generic_operations, generic_counts, method_base, operands, returns);
+        generic_operations, generic_counts, method_base, omitted_void, operands, returns);
     if (!operands_ready) {
         if (returns.rejected == 0:UInt64 || operands.diagnostic != 0:UInt8) {
             binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic, operands.node)
@@ -1313,6 +1322,10 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
             (result.first_scoped != no_node() && recovery_body_available(recovery, result.first_scoped))) {
             (state.outstanding <- true):void
         };
+        return false
+    };
+    if (!finish_omitted_void_results(omitted_void, sites, demand, facts, operands, used)) {
+        binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic, operands.node);
         return false
     };
     if (!executable) {

@@ -384,6 +384,20 @@ export data OperandCheckResult {
     node:UInt64,
 }
 
+# A pending signature depends on this exact entered child and its sole
+# fixed cleanup. These syntax links refer to the checked module revision.
+export data OmittedVoidNeed {
+    definition:UInt64,
+    head:UInt64,
+    outer_return:UInt64,
+    child:UInt64,
+    child_return:UInt64,
+    action:UInt64,
+    action_body:UInt64,
+    normal_test:UInt64,
+}
+export array OmittedVoidNeeds[UInt64]:OmittedVoidNeed;
+
 export data ReturnRecovery {
     maximum:UInt64,
     rejected:UInt64,
@@ -12575,10 +12589,81 @@ func collect_result_path(nodes:const ExprNodes in N, names:const NameBindings in
     return
 }
 
-func complete_omitted_results(nodes:const ExprNodes in N, names:const NameBindings in B,
-    facts:const OperandFacts in F, views:const SuppliedViews in V,
-    tree:const ParseResult in T, report:OperandCheckResult in R) -> bool
-    where {const owner N, const owner B, const owner F, const owner V, const owner T, owner R} {
+# This late path begins with an unconditional outer return and child
+# registration. A direct value-formal test may take its false branch here
+# without relying on a predicate established on a different entry path.
+func fixed_cleanup_normal_test(nodes:const ExprNodes in N, names:const NameBindings in B,
+    facts:const OperandFacts in F, body:UInt64, definition:UInt64, used:UInt64, revision:UInt64)
+    -> UInt64 where {const owner N, const owner B, const owner F} {
+    ref tail = make UInt64 { no_node() };
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    ref branch = make ConditionalSites { test <- no_node(); consequent <- no_node(); alternative <- no_node() };
+    if (!block_tail(nodes, revision, used, body, tail) ||
+        inspect_sequence_entry(nodes, revision, used, tail, entry) != BlockSequence ||
+        entry.previous != no_node() || !inspect_conditional(nodes, revision, used, entry.item, branch) ||
+        is_scope_block(nodes, branch.alternative) ||
+        !block_tail(nodes, revision, used, branch.alternative, tail) || tail != no_node()) return no_node();
+    val test <- ungrouped(nodes, revision, used, branch.test);
+    if (boolean_literal(nodes, used, test) == LiteralFalse) return branch.test;
+    if (name_syntax(nodes, used, test) == OrdinaryName && names[test].kind == formal_binding() &&
+        facts[test].kind == scalar_bool() && facts[test].reception == local_place() &&
+        facts[test].owner == definition) return branch.test;
+    return no_node()
+}
+
+func record_omitted_void_need(nodes:const ExprNodes in N, names:const NameBindings in B,
+    facts:const OperandFacts in F, views:const SuppliedViews in V, definition:UInt64, head:UInt64,
+    body:UInt64, need:OmittedVoidNeed in R, used:UInt64, revision:UInt64)
+    -> bool where {const owner N, const owner B, const owner F, const owner V, owner R} {
+    ref tail = make UInt64 { no_node() };
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    ref operand = make UInt64 { no_node() };
+    if (!block_tail(nodes, revision, used, body, tail) ||
+        inspect_sequence_entry(nodes, revision, used, tail, entry) != BlockSequence ||
+        entry.previous != no_node() || completion_syntax(nodes, entry.item) != ReturnCompletion ||
+        !completion_operand(nodes, revision, used, entry.item, operand)) return false;
+    val outer_return <- entry.item;
+    val child <- operand;
+    if (child >= used || !ordinary_result_scope(views, child) || !is_scope_block(nodes, child) ||
+        facts[child].kind != void_result() || facts[child].scope_void_suffix ||
+        names[child].scope != definition || !block_tail(nodes, revision, used, child, tail) ||
+        inspect_sequence_entry(nodes, revision, used, tail, entry) != BlockSequence ||
+        completion_syntax(nodes, entry.item) != ReturnCompletion || names[entry.item].scope != child ||
+        !completion_operand(nodes, revision, used, entry.item, operand) || operand != no_node()) return false;
+    val child_return <- entry.item;
+    if (inspect_sequence_entry(nodes, revision, used, entry.previous, entry) != BlockSequence ||
+        entry.previous != no_node() || names[entry.item].scope != child || names[entry.item].repeated_defer) return false;
+    val action <- entry.item;
+    ref deferred = make DeferSites { operand <- no_node(); invocation <- no_node(); clauses <- no_node() };
+    if (inspect_defer(nodes, revision, used, action, deferred) != DeferBody ||
+        is_scope_block(nodes, deferred.operand)) return false;
+    need.definition <- definition;
+    need.head <- head;
+    need.outer_return <- outer_return;
+    need.child <- child;
+    need.child_return <- child_return;
+    need.action <- action;
+    need.action_body <- deferred.operand;
+    need.normal_test <- fixed_cleanup_normal_test(nodes, names, facts, deferred.operand, definition, used, revision);
+    return true
+}
+
+export func apply_omitted_void_uses(facts:OperandFacts in F, used:UInt64) -> void where {owner F} {
+    val callee <- no_node();
+    for (site in 0:UInt64 .. used) {
+        callee <- facts[site].call_definition;
+        if (facts[site].kind == 0:UInt8 && callee < used &&
+            facts[callee].omitted_result && facts[callee].kind == void_result()) {
+            # Keep prepared actuals and their loan evidence.
+            (facts[site].kind <- void_result()):void
+        }
+    };
+}
+
+proc complete_omitted_results(nodes:const ExprNodes in N, names:const NameBindings in B,
+    facts:OperandFacts in F, views:const SuppliedViews in V, tree:const ParseResult in T, omitted:UInt64,
+    ref var pending:OmittedVoidNeeds in U, report:OperandCheckResult in R) -> bool
+    where {const owner N, const owner B, owner F, const owner V, const owner T, owner U, owner R} {
     ref paths = make ResultPaths(tree.used, make ResultPath { normal <- false; returns_result <- false; open_cleanup <- false });
     val scope <- no_node();
     val parent <- no_node();
@@ -12596,16 +12681,23 @@ func complete_omitted_results(nodes:const ExprNodes in N, names:const NameBindin
             }
         }
     };
-    return validate_omitted_results(nodes, facts, paths, tree, report)
+    return validate_omitted_results(nodes, names, facts, views, paths, tree, omitted, pending, report)
 }
 
-func validate_omitted_results(nodes:const ExprNodes in N, facts:const OperandFacts in F,
-    paths:const ResultPaths in P, tree:const ParseResult in T, report:OperandCheckResult in R) -> bool
-    where {const owner N, const owner F, const owner P, const owner T, owner R} {
+proc validate_omitted_results(nodes:const ExprNodes in N, names:const NameBindings in B,
+    facts:OperandFacts in F, views:const SuppliedViews in V, paths:const ResultPaths in P,
+    tree:const ParseResult in T, omitted:UInt64, ref var pending:OmittedVoidNeeds in U,
+    report:OperandCheckResult in R) -> bool
+    where {const owner N, const owner B, owner F, const owner V, const owner P, const owner T, owner U, owner R} {
     ref sites = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     ref head = make UInt64 { no_node() };
     val body <- no_node();
     val kind <- 0:UInt8;
+    val count <- 0:UInt64;
+    ref need = make OmittedVoidNeed {
+        definition <- no_node(); head <- no_node(); outer_return <- no_node(); child <- no_node();
+        child_return <- no_node(); action <- no_node(); action_body <- no_node(); normal_test <- no_node()
+    };
     for (at in 0:UInt64 .. tree.used) {
         if (facts[at].omitted_result) {
             if (inspect_callable(nodes, tree.revision, tree.used, at, sites) != ModuleCallable ||
@@ -12616,10 +12708,23 @@ func validate_omitted_results(nodes:const ExprNodes in N, facts:const OperandFac
             if (kind != void_result() && kind != never_result())
                 return operand_problem(report, head,
                     if (scalar_kind(kind)) { value_tail_in_void_function() } else { unproved_result_contract() });
-            if (!(kind == void_result() && paths[body].normal) && !paths[body].returns_result)
-                return operand_problem(report, head, unproved_result_contract())
+            if ((kind == void_result() && paths[body].normal) || paths[body].returns_result) {
+                (facts[at].kind <- void_result()):void
+            } else {
+                if (!record_omitted_void_need(nodes, names, facts, views, at, head, body, need,
+                    tree.used, tree.revision)) return operand_problem(report, head, unproved_result_contract());
+                if (pending.size == 0:UInt64) {
+                    pending = make OmittedVoidNeeds(omitted, make OmittedVoidNeed {
+                        definition <- no_node(); head <- no_node(); outer_return <- no_node(); child <- no_node();
+                        child_return <- no_node(); action <- no_node(); action_body <- no_node(); normal_test <- no_node()
+                    }) in U
+                };
+                pending[count] <- need;
+                (count <- count + 1:UInt64):void
+            }
         }
     };
+    apply_omitted_void_uses(facts, tree.used);
     return true
 }
 
@@ -12703,10 +12808,11 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
                                   entries:const GenericMethodEntries in G, method_count:UInt64,
                                   ref var bodies:GenericObjectBodies in P, ref var operations:GenericBodyOperations in P,
                                   counts:GenericObjectCounts in P, method_base:UInt64,
+                                  ref var omitted_void:OmittedVoidNeeds in U,
                                   report:OperandCheckResult in R, recovery:ReturnRecovery in R) -> bool
     where {const owner S, const owner N, const owner T, const owner B, const owner L, const owner E,
         owner F, const owner I,
-           owner O, const owner X, const owner H, const owner M, const owner C, const owner D, const owner G, owner P, owner R} {
+           owner O, const owner X, const owner H, const owner M, const owner C, const owner D, const owner G, owner P, owner U, owner R} {
     report.node <- no_node();
     report.diagnostic <- invalid_operand_tree();
     ref tail = make UInt64 { no_node() };
@@ -12819,7 +12925,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
     };
     val source_only <- demand.size != 0:UInt64;
     val form <- InvalidCallable;
-    val has_omitted_result <- false;
+    val omitted_results <- 0:UInt64;
     ref handler = make ScopedProcedureSites { head <- no_node(); signature <- no_node(); body <- no_node() };
     for (at in 0:UInt64 .. tree.used) {
         form <- inspect_callable(nodes, tree.revision, tree.used, at, callable);
@@ -12831,7 +12937,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
             if (callable.function_form && callable.body != no_node() && facts[at].reception == nullable_ptr()) {
                 (facts[callable.body].arm_result <- 1:UInt8):void
             };
-            has_omitted_result <- has_omitted_result || facts[at].omitted_result;
+            if (facts[at].omitted_result) { (omitted_results <- omitted_results + 1:UInt64):void };
             if (form == ModuleCallable &&
                 transfer_name(source, nodes, definition_name(nodes, tree.revision, tree.used,
                     at)) &&
@@ -12929,20 +13035,8 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         if (!finish_object_generic_calls(nodes, interfaces, published, products, arguments, member_fields, generic,
             entries, method_count, method_base, bodies, operations, counts, facts, report)) return false
     };
-    if (has_omitted_result) {
-        if (!complete_omitted_results(nodes, names, facts, views, tree, report)) return false;
-        for (definition in 0:UInt64 .. tree.used) {
-            if (facts[definition].omitted_result) { (facts[definition].kind <- void_result()):void }
-        };
-        val callee <- no_node();
-        for (site in 0:UInt64 .. tree.used) {
-            callee <- facts[site].call_definition;
-            if (callee < tree.used && facts[callee].omitted_result) {
-                # Preserve the prepared actuals and their loan evidence.
-                (facts[site].kind <- facts[callee].kind):void
-            }
-        };
-    };
+    if (omitted_results != 0:UInt64 &&
+        !complete_omitted_results(nodes, names, facts, views, tree, omitted_results, omitted_void, report)) return false;
     close_owner_requirement(facts, owners, tree.used, (LexicalAllocator:OwnerRequirement));
     close_owner_requirement(facts, owners, tree.used, (ManagedAllocator:OwnerRequirement));
     close_owner_requirement(facts, owners, tree.used, (OwnerPlacement:OwnerRequirement));
