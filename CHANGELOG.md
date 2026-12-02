@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-02 — Carry scalar loans across checked module calls
+
+<a id="k-booter-imported-scalar-loans-20261202"></a>
+**K-BOOTER-IMPORTED-SCALAR-LOANS-20261202.** [The booter](https://github.com/complyue/cod-project/commit/b250b43e89837ff509d11bbacfb29785fb16a5a3) publishes fixed ordinary scalar `ref` and `ptr` result contracts after checking the defining body. The callable header retains the result mode, access and owner role. Source and object callers use the actual owner established by preparation at that role. A renamed or re-exported selection resolves through the defining callable's checked interface. [Scalar call results](design/ScalarCallResults.md#result-mode-belongs-to-the-callable)
+
+The linked seed and booter agree on present and null `UInt64` and `bool` results, reference reception, a result tied to the second argument and a failure after callee entry. A malformed defining body, a return under the wrong owner, an unproved non-null reception and access strengthening reject with previous outputs intact. Distinct-owner comparisons in deferred return patterns and unsupported delayed imported invocations still have located limits.
+
+Both booter generations check the full source, reproduce the seed's C provider pair and emit the same self-object with SHA-256 `b0aba570abd073bcd48a5f85cbfb4b3a391f526528467337b41030665429eeec`. The three-run dense declaration, provider and object peaks on x86-64 Linux are 71,264, 72,440 and 94,848 KiB. The Lexer and damaged dense checks also meet their existing budgets.
+
 ## 2026-12-02 — Carry nullable scalar results through deferred cleanup
 
 <a id="k-booter-nullable-returning-20261202"></a>
