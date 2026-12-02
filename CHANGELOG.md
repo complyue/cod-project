@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-02 — Keep independent returns after a deferred result observation
+
+<a id="k-booter-mixed-returning-20261202"></a>
+**K-BOOTER-MIXED-RETURNING-20261202.** [The seed and booter](https://github.com/complyue/cod-project/commit/89647db344ed4794d954b3abcf817a218b37fc11) admit a matched `if returning` arm with one direct call that reads the binding before an independently typed scalar return. The return contributes to the supplier's inferred type. The call is checked once against that completed type and executes before the return at drain. Longer dependent prefixes retain a located limit. [D-24 result join](design/CallableResultInference.md#unique-least-common-results) · [D-17 return state](design/ExceptionControl.md#return-state-inspection-and-replacement)
+
+Linked controls select the `UInt64` overload on both registration paths. A failure in the deferred call bypasses the replacement, runs the older cleanup and reaches the enclosing aggregate catch. An impossible `UInt32` pattern and an unsupported longer prefix reject with prior artifacts intact.
+
+The specialized seed builds the booter. Both booter generations check the full source and reproduce the C provider pair and self-object with SHA-256 `8d22b76d6a48f76607e7395a0dd6026c7b8ab3a85bb8495ccef9ddca59d76ee2`. On x86-64 Linux the three-run dense declarations and object peaks are 72,976 and 96,564 KiB. Dense provider generation peaks at 73,960 KiB against 73,728 KiB. The predecessor peaked at 74,020 KiB in the same comparison. Both Lexer commands meet their budgets.
+
 ## 2026-12-02 — Bind the scalar result observed by deferred actions
 
 <a id="k-booter-bound-returning-20261202"></a>
