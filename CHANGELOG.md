@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-02 — Full first-edition collection design and review order
+
+<a id="h-collection-v1-scope-20261202"></a>
+**H-COLLECTION-V1-SCOPE-20261202.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) identified [PR #117](https://github.com/complyue/cod-project/pull/117) as the deliverable for the complete initial container interfaces and bundled collections design, then directed “先跟我讨论 type family 相关设计，敲定了再推进完整 interfaces + collections 设计”. [D-30 r36](design/CollectionsAndBuiltinContainers.md#first-edition-scope) continues P-814 and locates the [existing catalog and ordered-map/set study](https://github.com/complyue/cod-project/blob/75222d5891b075ae695a3d6f26a1960ee221caaf/design/CollectionsAndBuiltinContainers.md#insertion-ordered-map-and-set) within that scope. This revision records the objective and sequence. Existing family and collection contracts retain their status.
+
 ## 2026-12-02 — Include insertion-ordered maps and sets in the collection review
 
 <a id="h-ordered-map-set-review-20261202"></a>

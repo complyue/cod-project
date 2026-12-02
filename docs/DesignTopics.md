@@ -10,7 +10,7 @@
 
 ## 1. 通用 collections API
 
-[容器接口和随 CoD 分发的集合库的业务用例](../design/CollectionsAndBuiltinContainers.md#workloads-for-the-collection-design)已列入设计计划。类型族设计已合入。首个[专项讨论](../design/CollectionsAndBuiltinContainers.md#first-interface-review-the-fulfillment-catalog)从实际用例出发。先用同一张装箱单区分顺序、去重与按键计数，再判断异常批次已有的报告和提取能力是否足以满足业务需求。专项 PR 要说明谁需要新增接口及较简单的办法缺少什么；无实际增益就删减或推迟通用抽象。具体接口签名在专项讨论中确定。[用户指定的顺序](../CHANGELOG.md#h-collection-design-direction-20261201)
+[容器接口和随 CoD 分发的集合库的业务用例](../design/CollectionsAndBuiltinContainers.md#workloads-for-the-collection-design)已列入设计计划。类型族设计已合入。[专项 PR 的目标](../design/CollectionsAndBuiltinContainers.md#first-edition-scope)是完成容器接口和随 CoD 分发的集合库的完整初版设计。先与项目用户敲定类型族设计，再继续各接口与集合的设计。装箱单及有序 map/set 是其中的用例。专项 PR 要说明谁需要新增接口及较简单的办法缺少什么；无实际增益就删减或推迟通用抽象。具体接口签名在专项讨论中确定。[用户指定的顺序](../CHANGELOG.md#h-collection-design-direction-20261201)
 
 ### 已敲定的范围
 

@@ -2,9 +2,11 @@
 
 <a id="collections-and-builtin-containers"></a>
 
-Design revision 35 · 2026-12-02 · Source design draft
+Design revision 36 · 2026-12-02 · Source design draft
 
 ## Design authority
+
+R36 records the [full first-edition deliverable and review order](#first-edition-scope). P-814 continues. The project user will settle the type family questions before the collection interfaces and bundled providers are developed further. [User direction](../CHANGELOG.md#h-collection-v1-scope-20261202)
 
 R35 includes the bundled insertion-ordered map and set in the [catalog review](#insertion-ordered-map-and-set). P-814 continues. The map’s existing key and iteration contract applies. Set ordering and the implementation comparison are under review. [Review request](../CHANGELOG.md#h-ordered-map-set-review-20261202)
 
@@ -77,6 +79,12 @@ At r7 [D-30-ARRAY-POLICY](DesignAuthorityRegistry.md#d-30-array-policy) assigns 
 - The confirmed instance is the exception aggregate’s independently owned members and read-only enumeration. Its confirmation covers that instance. General collection conformance, operation names, storage layout, native lowering and ABI remain unqualified. [H-DEFER-MEMBER-TAKE-20261118](../CHANGELOG.md#h-defer-member-take-20261118)
 - The visitor mutation rule applies to indirect calls. Acceptance checks owner identity after compaction. The wider visitor contract remains pending. [Engineering review](../CHANGELOG.md#k-collection-visitor-proof-20261118)
 
+## First edition scope
+
+[PR #117](https://github.com/complyue/cod-project/pull/117) owns the complete first-edition design for CoD’s container interfaces and bundled collections. The catalog, insertion-ordered map and set, and the CPython comparison are individual parts of that deliverable. A complete design connects each proposed public operation to a caller and a provider, describes its element and index types, owner and access, order, failure and observable behavior, and records a reason for each candidate left out of the edition. The [workload inventory](#workloads-for-the-collection-design) identifies the coverage to review.
+
+The next discussion with the project user concerns [type family design](DomainLanguageDesign.md#type-family-specializations). Resume work on the full collection interfaces and providers after those choices are settled. The collection-specific API proposals below remain drafts during that discussion.
+
 ## Collection vocabulary
 
 A **bundled collection** is an ordinary CoD library implementation distributed with CoD. A **collection interface** describes the operations its callers can rely on. A bundled module, another library or an application can provide an implementation. For example, a linked deque can implement push and pop entirely in CoD using ordinary links, owner-scoped allocation and references. Its name and operations need no deque-specific compiler or runtime intrinsic. The booter already contains a linked deque written in CoD. [Deque source](../applications/cod-booter/src/Deque.cod)
@@ -85,7 +93,7 @@ Use **builtin** for forms whose semantics CoD defines directly, such as the one-
 
 ## Workloads for the collection design
 
-Design the interfaces alongside their bundled and application-provided implementations. Start each focused design PR with a consumer, a call it needs to make, and an observable result that distinguishes two plausible contracts. The table is a work plan. Several of its consumers already appear in the project; the operations proposed for them still need design.
+Design the interfaces alongside their bundled and application-provided implementations. For each candidate, identify a consumer, a call it needs to make, and an observable result that distinguishes two plausible contracts. The table is a work plan. Several of its consumers already appear in the project; the operations proposed for them still need design.
 
 | Interface or collection | Consumer and distinguishing observation |
 | --- | --- |
@@ -96,9 +104,9 @@ Design the interfaces alongside their bundled and application-provided implement
 | Readable `series`, slice/view | Two figures consume the same three logical samples, once through a contiguous column and once through a strided row view. Selecting the first visible point in the filtered figure must identify original row B, value 21, in both. This exercises logical order, index translation and the live owner without requiring contiguous data from every provider. [Linked figures](BUIAndBokehPortability.md#a-julia-view-used-by-two-figures) |
 | Traversal and fold, call-scoped variadic packs | A packing report totals a sequence of sheet occurrences, counts both foldouts and returns its seed for an empty edition. A report writer forwarding zero or several selected column names must preserve argument order and the receiving modes. Decide which read operations a pack can share under its call lifetime. [Fold](#fold-and-array-access) · [Pack forwarding](SymbolicDynamicScope.md#runtime-array-expansion-and-one-variadic-parameter) |
 
-**Necessity comes first in the next focused PR.** For each candidate, identify the actual caller, what it must accomplish, and what the simplest existing operation fails to deliver. Keep the narrower solution when it serves the business need. Omitting an interface is a valid outcome. A worked example that merely exercises a proposed API does not establish demand for it.
+**Workload criterion for this edition.** For each candidate, identify the actual caller, what it must accomplish, and what the simplest existing operation fails to deliver. Keep the narrower solution when it serves the business need. Omitting an interface is a valid outcome. A worked example that merely exercises a proposed API does not establish demand for it.
 
-Apply this explicitly to cleanup failures. The [existing exception aggregate](ExceptionControl.md#region-and-members-of-unhandleddefererror) preserves errors raised by separate cleanup actions, with their payloads and traces, until they can be reported or individually extracted. That explains the aggregate’s custody rule. It does not establish demand for a general collection of independently owned elements. The next PR should compare ordinary reporting and the dedicated inspection/extraction API with an identified business operation that needs something more. Defer generalization if no such operation is found.
+Apply this explicitly to cleanup failures. The [existing exception aggregate](ExceptionControl.md#region-and-members-of-unhandleddefererror) preserves errors raised by separate cleanup actions, with their payloads and traces, until they can be reported or individually extracted. That explains the aggregate’s custody rule. It does not establish demand for a general collection of independently owned elements. The first-edition review should compare ordinary reporting and the dedicated inspection/extraction API with an identified business operation that needs something more. Defer generalization if no such operation is found.
 
 For each interface, write the smallest signatures that serve its consumer and identify which concrete collections supply them. Specify element and index domains, mutation and observation, order, owner and access of a returned item, and what survives failure or early exit where those affect the example. Keep explicit the distinction between a language builtin, a bundled CoD collection and an application or other library provider. Use element-mode specialization or a structural owner requirement where two callers actually need different behavior. For example, an ordinary fixed-size read-only column has no reason to require a reuse manager.
 
