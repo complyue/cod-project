@@ -2806,12 +2806,11 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         ref facts = make OperandFacts(parsed_tree.used, make OperandFact {
             kind <- 0:UInt8; reception <- 0:UInt8; checked_exception <- 0:UInt8; identity_module <- 0:UInt64;
                 target_readonly <- 0:UInt8; needs_target <- 0:UInt8;
-            loans_local_handle <- false; checks_array_bounds <- false;
-            byte_place <- false; array_place <- 0:UInt64; c_record_storage <- false; array_scalar <- 0:UInt8; array_element_module <- 0:UInt64; array_element_identity <- no_node();
+            array_place <- 0:UInt64; array_scalar <- 0:UInt8; array_element_module <- 0:UInt64; array_element_identity <- no_node();
             array_member <- no_node();
             array_index_module <- 0:UInt64; array_index_identity <- no_node(); array_index_backing <- 0:UInt8;
             array_slot <- no_node();
-            loans_scoped_aggregate <- false; case_receipt <- no_node();
+            case_receipt <- no_node();
             target_presence <- 0:UInt8; selection <- no_node(); discarded_result <- 0:UInt8; arm_result <- 0:UInt8;
             case_item <- 0:UInt8; case_match <- 0:UInt8; case_body <- 0:UInt8; case_guard <- 0:UInt8; case_resume <- 0:UInt8;
             case_end <- 0:UInt8; case_flags <- 0:UInt64; case_selection <- no_node(); case_context <- no_node();

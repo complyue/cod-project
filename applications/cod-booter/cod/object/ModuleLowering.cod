@@ -1,3 +1,4 @@
+using "./../semantics/OperandChecking.cod" { has_byte_place, uses_c_record_storage };
 using "./../semantics/OperandChecking.cod" { is_raw_array_element, array_slot_alias };
 using "./../semantics/OperandChecking.cod" { selected_addition_call, builtin_addition_call, ordinary_argument_value };
 using "./../providers" ABIStorageRows;
@@ -828,7 +829,7 @@ func lower_completed_bits(nodes:const ExprNodes in N, names:const NameBindings i
     if (!state.live || facts[at].reception == independent_value()) return;
     require_target(nodes, facts, sites, code, plan, state, at);
     if (state.live) {
-        if (facts[at].byte_place) { emit(code, plan, load_byte(), slot(at), slot(at)) }
+        if (has_byte_place(facts, at)) { emit(code, plan, load_byte(), slot(at), slot(at)) }
         else { storage_operation(code, plan, load_target(), slot(at), slot(at), facts[at].reservation, at) };
     } else {};
 }
@@ -1055,7 +1056,7 @@ func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
         if (state.live) { emit(code, plan, place_address(), slot(argument), slot(actual)) };
         return
     };
-    if (facts[actual].byte_place && facts[argument].reception != independent_value()) {
+    if (has_byte_place(facts, actual) && facts[argument].reception != independent_value()) {
         plan.node <- actual;
         plan.diagnostic <- native_unsupported();
         return
@@ -1870,7 +1871,7 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
                 _ -> {}
             }
         };
-        if (facts[place].byte_place) { emit(code, plan, store_byte(), destination, slot(input)) }
+        if (has_byte_place(facts, place)) { emit(code, plan, store_byte(), destination, slot(input)) }
         else { storage_operation(code, plan, store_target(), destination, slot(input), facts[place].reservation, place) };
         emit(code, plan, copy_word(), slot(at), destination);
         return;
@@ -2112,7 +2113,7 @@ func lower_list_items(nodes:const ExprNodes in N, names:const NameBindings in B,
         expression <- entry.item;
         discarded_reservation <- reserves_storage(nodes, state.syntax_revision, state.syntax_used, expression) && (item != tail || destination == no_node());
         if (!discarded_reservation && scalar_kind(facts[item].kind) && facts[item].discarded_result == 0:UInt8) {
-            if ((facts[item].arm_result != 0:UInt8 || (item == tail && facts[container].byte_place)) &&
+            if ((facts[item].arm_result != 0:UInt8 || (item == tail && has_byte_place(facts, container))) &&
                 !(read_result && item == tail)) {
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, expression);
             } else {
@@ -2261,7 +2262,7 @@ func receive_case_bits(state:LoweringState in R, code:NativeCommands in C, plan:
 
 func read_case_place(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
     destination:UInt64, subject:UInt64, site:UInt64) -> void where {const owner F, owner C, owner P} {
-    if (facts[subject].byte_place) {
+    if (has_byte_place(facts, subject)) {
         emit(code, plan, load_byte(), destination, slot(subject))
     } else {
         storage_operation(code, plan, load_target(), destination, slot(subject), facts[subject].reservation, site)
@@ -3347,7 +3348,7 @@ func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, link
         if (layout != no_node() && aggregate_copy_needs_snapshot(facts[fill].kind)) {
             fill_value <- new_slot(plan);
             emit(code, plan, allocate_words(), fill_value, words);
-            if (facts[fill].c_record_storage) {
+            if (uses_c_record_storage(facts, fill)) {
                 copy_c_record(code, plan, state, fill_value, slot(fill), c_layout, false, true)
             } else {
                 copy_active_bits(code, plan, state, fill_value, slot(fill), layout)
@@ -3678,13 +3679,13 @@ func lower_bits_replacement(nodes:const ExprNodes in N, names:const NameBindings
     if (aggregate_copy_needs_snapshot(facts[input].kind)) {
         saved <- new_slot(plan);
         emit(code, plan, allocate_words(), saved, words);
-        if (facts[input].c_record_storage) {
+        if (uses_c_record_storage(facts, input)) {
             copy_c_record(code, plan, state, saved, slot(input), c_layout, false, true)
         } else {
             copy_active_bits(code, plan, state, saved, slot(input), layout)
         }
     };
-    if (facts[destination].c_record_storage) {
+    if (uses_c_record_storage(facts, destination)) {
         copy_c_record(code, plan, state, slot(destination), saved, c_layout, true, false)
     } else {
         copy_active_bits(code, plan, state, slot(destination), saved, layout)
@@ -4182,7 +4183,7 @@ func lower_return(nodes:const ExprNodes in N, names:const NameBindings in B, lin
                 facts[names[at].scope].kind != owned_region_value()) {
                 lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, value);
             } else {
-                if (facts[value].byte_place) { plan.diagnostic <- native_unsupported(); return };
+                if (has_byte_place(facts, value)) { plan.diagnostic <- native_unsupported(); return };
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, value)
             }
         };
@@ -4501,7 +4502,7 @@ func lower_exception_initializers(nodes:const ExprNodes in N, names:const NameBi
                         check_target_presence(sites, code, plan, state, input, syntax_first(nodes, state.syntax_used, input))
                     };
                     if (state.live) {
-                        if (facts[input].byte_place) { emit(code, plan, load_byte(), slot(input), slot(input)) }
+                        if (has_byte_place(facts, input)) { emit(code, plan, load_byte(), slot(input), slot(input)) }
                         else { storage_operation(code, plan, load_target(), slot(input), slot(input), facts[input].reservation, input) }
                     }
                 } else {
@@ -4898,7 +4899,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 if (!state.live || plan.diagnostic != 0:UInt8) return;
                 command(code, plan, offset_address(), slot(at), slot(receiver), offset, if (byte_offset) { 1:UInt64 } else { 0:UInt64 });
                 if (facts[at].reception == independent_value()) {
-                    emit(code, plan, if (facts[at].byte_place) { load_byte() } else { load_target() }, slot(at), slot(at))
+                    emit(code, plan, if (has_byte_place(facts, at)) { load_byte() } else { load_target() }, slot(at), slot(at))
                 };
                 return
             };

@@ -1,3 +1,4 @@
+using "./../semantics/OperandChecking.cod" { uses_c_record_storage };
 using "./../semantics/OperandChecking.cod" array_slot_alias;
 using "./../syntax/ParserInput.cod" ParseResult;
 using "./../syntax/ParserStorage.cod" {
@@ -158,7 +159,7 @@ func capturable_place(nodes:const ExprNodes in N, facts:const OperandFacts in F,
         return imported && facts[place].reception == borrowed_ref()
     };
     if (facts[place].kind == source_product_loan()) {
-        return imported && facts[place].reception == borrowed_ref() && !facts[place].c_record_storage
+        return imported && facts[place].reception == borrowed_ref() && !uses_c_record_storage(facts, place)
     };
     if (facts[place].kind == product_kind()) {
         # The formal already holds a live address of the checked flat product.

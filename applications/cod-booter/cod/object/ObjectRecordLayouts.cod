@@ -5,14 +5,15 @@ using "./../providers" {
 using "./../semantics/NativeDeclarations.cod" {
     SuppliedViews, SuppliedView { PreparedArrayConstruction, PreparedNativeOperand }
 };
+using "./../semantics/OperandChecking.cod" { array_bounds_checked, uses_c_record_storage };
 using "./../semantics/OperandChecking.cod" { OperandFacts, source_array_loan };
 using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, find_interface, AggregateStorage { CLayoutBitsRecord } };
 using "./../semantics/NameResolution.cod" { record_type, builtin_bool, builtin_u8, builtin_u64 };
 
 func demands_c_storage(views:const SuppliedViews in V, facts:const OperandFacts in F, at:UInt64) -> bool
     where {const owner V, const owner F} {
-    if (!facts[at].c_record_storage) return false;
-    if (facts[at].checks_array_bounds) return true;
+    if (!uses_c_record_storage(facts, at)) return false;
+    if (array_bounds_checked(facts, at)) return true;
     return case views[at] of {
         PreparedArrayConstruction -> true;
         PreparedNativeOperand -> true;

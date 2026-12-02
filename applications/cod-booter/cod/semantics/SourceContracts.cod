@@ -27,6 +27,7 @@ using "./NativeDeclarations.cod" {
     prepared_parser_writer, prepared_workspace_writer, source_call_allocates, prepared_array_inspector, prepared_array_length_call, checked_literal_call, checked_source_array_call, checked_scalar_call, readonly_indexed_byte_reader
 };
 using "./CompletionChecking.cod" { can_miss_return, possible_failure, definite_failure, skipped_operand, invocation_reached };
+using "./OperandChecking.cod" { array_bounds_checked };
 using "./OperandChecking.cod" { declared_scalar, scalar_u8, scalar_u32, scalar_u64, completed_lexical_bits_target, allocated_source_array, borrowed_ref, void_result, never_result, independent_value, independent_sum_bits, immutable_text_kind, source_builder_loan, present_target };
 using "./../syntax/ParserStorage.cod" {
     ExprNodes, no_node, boolean_literal, inspect_group, inspect_logical, LogicalSites,
@@ -614,7 +615,7 @@ func checked_function_operation(nodes:const ExprNodes in N, names:const NameBind
                 facts[at].kind == never_result();
             DiscardedExpression -> true;
             FieldSelection -> true;
-            IndexSelection -> facts[at].checks_array_bounds || facts[at].kind == never_result();
+            IndexSelection -> array_bounds_checked(facts, at) || facts[at].kind == never_result();
             NamedConstruction -> text_acquisition || lexical_array_allocation(names, facts, views, at) ||
                 lexical_generic_construction(names, facts, views, at) ||
                 (facts[at].kind == independent_sum_bits() &&

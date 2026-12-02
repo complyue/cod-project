@@ -19,6 +19,7 @@ using "./../semantics/NativeDeclarations.cod" {
         PreparedSumConstructor, PreparedSumConstruction, PreparedSumArgument, PreparedSumField },
     ArraySlotElement { ProductArrayElement, SumArrayElement, ByteArrayElement }, declared_c_layout,
 };
+using "./../semantics/OperandChecking.cod" { array_bounds_checked, uses_c_record_storage };
 using "./../semantics/OperandChecking.cod" {
     OperandFacts, scalar_kind, scalar_u8, never_result, independent_product_bits, independent_sum_bits,
     prepared_product_argument, selected_addition_call, erased_extent, absent_target, source_array_loan,
@@ -359,7 +360,7 @@ func prepare_construction(cases:const ConstructorCaseFacts in C, links:const Nam
                 if (single_word) {
                     if (!scalar_kind(facts[operand].kind) && facts[operand].kind != never_result()) return site
                 } else {
-                    if (facts[operand].c_record_storage) return operand;
+                    if (uses_c_record_storage(facts, operand)) return operand;
                     nested <- copy_layout(field_type, interfaces, local_types, prefixes, plans);
                     if (nested == no_node()) return site
                 };
@@ -660,7 +661,7 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
     for (back in 0:UInt64 .. used) {
         at <- used - back - 1:UInt64;
         if (!prepare_allocation(views, layouts, interfaces, local_types, prefixes, c_layouts, plans,
-            at, facts[at].c_record_storage)) return at;
+            at, uses_c_record_storage(facts, at))) return at;
         if (facts[at].kind == erased_extent() && inspect_bounded_erasure(nodes, revision, used, at, erasure)) {
             if (facts[erasure.operand].kind == source_array_loan()) {
                 (plans[at] <- make EraseRegionalByteArray { operand <- erasure.operand }):void
@@ -739,7 +740,7 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                 };
                 case views[at] of {
                     ObjectScalarIndex { val target <-, val index <-, } -> {
-                        if (facts[at].checks_array_bounds) {
+                        if (array_bounds_checked(facts, at)) {
                             (plans[at] <- make IndexArray { array <- target; index <- index; stride <- 1:UInt64; byte_stride <- facts[target].array_scalar == scalar_u8() }):void
                         }
                     };
@@ -887,7 +888,7 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                 (plans[pattern] <- make ReceiveBitsFields { first <- at }):void
             };
             InlineProductField { val receiver <-, val record <-, val ordinal <-, } -> {
-                if (facts[receiver].c_record_storage) {
+                if (uses_c_record_storage(facts, receiver)) {
                     native <- c_layout_for_record(interfaces, local_types, prefixes, record, c_layouts);
                     if (native == no_node()) return at;
                     offset <- c_layouts[native + 1:UInt64 + ordinal].offset;
@@ -917,11 +918,11 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             };
             IndexedAggregateLoan { val array <-, val index <-, val element <-, } -> {
                 if (!record_array_index(interfaces, local_types, prefixes, c_layouts, layouts,
-                    element, plans, at, array, index, facts[at].c_record_storage)) return at
+                    element, plans, at, array, index, uses_c_record_storage(facts, at))) return at
             };
             BitsPlaceTransfer { val destination <-, val input <-, val type <- value_type, } -> {
-                if (destination >= at || input >= at || facts[destination].c_record_storage ||
-                    facts[input].c_record_storage) return at;
+                if (destination >= at || input >= at || uses_c_record_storage(facts, destination) ||
+                    uses_c_record_storage(facts, input)) return at;
                 words <- object_extent(type, layouts, interfaces, published);
                 recipe <- copy_layout(type, interfaces, local_types, prefixes, plans);
                 if (words == 0:UInt64 || recipe == no_node()) return at;
@@ -934,13 +935,13 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                 recipe <- copy_layout(element, interfaces, local_types, prefixes, plans);
                 if (words == 0:UInt64 || recipe == no_node() || transfer >= used || input >= transfer) return at;
                 physical <- no_node();
-                if (facts[at].c_record_storage || facts[input].c_record_storage) {
+                if (uses_c_record_storage(facts, at) || uses_c_record_storage(facts, input)) {
                     native <- c_layout_for_record(interfaces, local_types, prefixes, element, c_layouts);
                     physical <- plan_c_record_copy(c_layouts, prefixes, plans, native, words);
                     if (physical == no_node()) return at
                 };
                 if (!record_array_index(interfaces, local_types, prefixes, c_layouts, layouts,
-                    element, plans, at, array, index, facts[at].c_record_storage)) return at;
+                    element, plans, at, array, index, uses_c_record_storage(facts, at))) return at;
                 (plans[transfer] <- make ReplaceBits {
                     destination <- at; input <- input; words <- words; layout <- recipe; c_layout <- physical
                 }):void
