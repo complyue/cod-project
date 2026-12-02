@@ -33,7 +33,7 @@ using "./NativeDeclarations.cod" SuppliedView {
     PreparedNativeSourceHere, PreparedSynchronousLoanHere, SourceLoanProcedureCall
 };
 using "./NativeDeclarations.cod" SuppliedView { OrdinaryHereCall };
-using "./NativeDeclarations.cod" { has_prepared_native_loans, has_object_native_call, prepared_native_scalar_void,
+using "./NativeDeclarations.cod" { has_prepared_native_loans, has_object_native_call, prepared_native_scalars_only,
     prepared_deferred_handle_owner, prepared_synchronous_group,
     SuppliedView { BoundHandleLoan, PreparedObjectAcquisition, BoundHandleSymbolInstallation } };
 using "./NativeDeclarations.cod" { SuppliedViews, read_acquisition_failure, source_literal_kind, array_reader_result_kind, checked_literal_call };
@@ -1672,7 +1672,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
                 return unproved_deferred_error();
             return 0:UInt8
         };
-        val scalar_native <- prepared_native_scalar_void(views, at);
+        val scalar_native <- prepared_native_scalars_only(views, at);
         val registration <- sites[at].registration;
         if (registration < used && has_prepared_native_loans(views, at)) {
             if (sites[at].supplied_body != no_node() || names[registration].repeated_defer)

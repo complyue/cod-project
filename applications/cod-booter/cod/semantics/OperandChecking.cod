@@ -194,7 +194,7 @@ using "./NativeDeclarations.cod" {
     published_enum_array_header, SourceArrayFormals { ArrayReferenceSlotFormal }
 };
 using "./NativeDeclarations.cod" {
-    completed_niladic_source_kind, has_prepared_native_loans, has_object_native_call, prepared_native_scalar_void, stage_array_length_family
+    completed_niladic_source_kind, has_prepared_native_loans, has_object_native_call, prepared_native_scalars_only, stage_array_length_family
 };
 using "./NativeDeclarations.cod" { prepared_workspace_loans, workspace_sum_output, published_array_field_record };
 using "./NativeDeclarations.cod" SuppliedView {
@@ -3690,7 +3690,7 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
         if (source_only && has_prepared_native_loans(views, at)) {
             val native_diagnostic <- check_prepared_native_loans(nodes, names, links, facts, views,
                 0:UInt64, provider, at, arguments, used, revision);
-            if (native_diagnostic == 0:UInt8 && facts[at].kind != never_result() && !prepared_native_scalar_void(views, at)) {
+            if (native_diagnostic == 0:UInt8 && facts[at].kind != never_result() && !prepared_native_scalars_only(views, at)) {
                 (facts[at].loans_scoped_aggregate <- true):void
             };
             return native_diagnostic
