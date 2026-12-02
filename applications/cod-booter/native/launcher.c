@@ -67,7 +67,6 @@ static const char *unsupported_source_form(uint32_t code) {
     case 30: return "owning exception result";
     case 33: return "owning make exception expression";
     case 35: return "borrowed reference result";
-    case 36: return "writable owning exception catch";
     case 37: return "ordinary construction";
     case 40: return "bodyless deferred exception handler";
     case 41: return "lexical callable value";

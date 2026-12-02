@@ -292,9 +292,6 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
             0:UInt8
         } else { unsupported_ordinary_construction() };
     };
-    ref caught = make CatchSites { name <- no_node(); annotation <- no_node(); readonly <- false; };
-    if (emit_object && inspect_catch_binding(nodes, revision, used, at, caught) && !caught.readonly &&
-        caught.annotation != no_node()) return 36:UInt8;
     return case nodes[at:AstRow] of {
         (Vacant) -> { unsupported_module_declaration() };
         (Occupied { val syntax <- node, }) -> {

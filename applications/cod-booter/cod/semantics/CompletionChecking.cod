@@ -90,7 +90,7 @@ using "./OperandChecking.cod" GenericOperand { NoGenericOperand };
 using "./OperandChecking.cod" {
     OperandFacts, ScopedTextOutcomes, source_handle_loan, nullable_ptr, borrowed_ref, never_result, void_result, scalar_u64, scalar_u8, declared_scalar, has_value_tail, allocated_source_array,
     unreachable_case_item, misses_case_arm, has_terminal_defer_before, present_target, absent_target, selected_target_presence,
-    owned_region_value, scalar_kind, independent_value, function_value_result, ordinary_argument_value, prepared_product_argument,
+    owned_region_value, owning_exception, scalar_kind, independent_value, function_value_result, ordinary_argument_value, prepared_product_argument,
 };
 using "./../graph/ModuleExports.cod" {
     exception_root_identity, null_pointer_identity, missing_return_identity, unexpected_case_identity, unhandled_defer_identity,
@@ -495,6 +495,7 @@ func bottom_may_complete() -> UInt8 { return 22:UInt8 }
 func missing_scope_value() -> UInt8 { return 23:UInt8 }
 func unproved_scope_suffix() -> UInt8 { return 24:UInt8 }
 func incomplete_sum_constructor() -> UInt8 { return 25:UInt8 }
+func unproved_caught_place() -> UInt8 { return 26:UInt8 }
 
 func initialize_site(sites:CompletionSites in X, at:UInt64) -> void where {owner X} {
     sites[at].event <- 0:UInt8;
@@ -1612,6 +1613,14 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         }
     };
     sites[at].presence <- selected_target_presence(facts, at);
+    val place_owner <- facts[at].owner;
+    if (facts[at].reception == borrowed_ref() && place_owner < at && facts[place_owner].reception == owning_exception()) {
+        val holder_handler <- sites[at].incoming_handler;
+        ref caught = make HandlerSites { binding <- no_node(); body <- no_node(); };
+        if (holder_handler == no_node() || !inspect_handler(nodes, revision, used, holder_handler, caught) ||
+            caught.binding != place_owner || sites[at].supplied_body != sites[place_owner].supplied_body)
+            return unproved_caught_place();
+    };
     val delayed <- sites[at].registration != no_node() || sites[at].delayed_action != no_node() ||
         sites[at].supplied_body != no_node();
     if (facts[at].allocation_before_initializers && delayed) return unproved_deferred_error();
