@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-02 — Reuse idle lexical backing across activations
+
+<a id="h-lexical-span-retention-20261202"></a>
+**H-LEXICAL-SPAN-RETENTION-20261202.** In the [lexical-backing discussion](codex://threads/01a237e1-9c8c-7470-9e30-fbfdc5460406), the project user confirmed “malloc+free方案最终要废弃的” and “目标仍是打磨方便有效的用户现场自助调优手段，当前阶段只做到正确性保障”. [D-28 r52→53](design/RegionalAndLexicalStorageRefactor.md#reusing-spans-after-lexical-cleanup), P-829, extends the [previous per-activation backing contract](https://github.com/complyue/cod-project/blob/0b14ea799ff2bf9def8fde87ab12db2d69d3f7e6/design/RegionalAndLexicalStorageRefactor.md#physical-allocation-and-optimization) to a bounded native cache of whole idle spans. Retire the per-extent path after caller migration. Check successive reuse after cleanup, fresh allocation state, simultaneous-owner isolation, bounded reservation and backing retention, and valid live state on growth failure. P-809 live growth and P-810 initial-reservation profiling continue. Production retention controls and defaults await deployment evidence.
+
 ## 2026-12-02 — Resume seed cases on the originally selected scalar place
 
 <a id="k-seed-live-scalar-case-resumption-20261202"></a>
