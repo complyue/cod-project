@@ -1,12 +1,14 @@
 # Domain language design: discussion and decision tracker
 
-Discussion revision: 246
+Discussion revision: 247
 
 Recorded: 2026-12-01
 
 Phase: coordinated language/SNN design, implementation planning and validation.
 
 ## Design authority
+
+R247 proposes [element modes and a placement role](#element-modes-and-placement-in-a-family-head) for opt-in families. P-18/P-229 continue for ordinary type parameters and nominal family identity. The vector example distinguishes a value snapshot from a retained reference. Selecting groups of operations by member type is a further design question. [Design discussion](../CHANGELOG.md#h-container-family-heads-20261201)
 
 At r246 [D-07](DesignAuthorityRegistry.md#d-07) records the confirmed permission for abstract types to have multiple nominal abstract parents. Concrete data's explicit multiple conformance remains distinct. The [`series` container decision](../CHANGELOG.md#h-series-container-interface-20261201) places Series in the CoD container-interface plan. [Abstract inheritance decision](../CHANGELOG.md#h-multiple-abstract-parents-20261201)
 
@@ -423,7 +425,7 @@ The generic ADT declaration `data deque[T] { … }` introduces the **type family
 
 In a discussion of kinds, `deque` is a *unary type constructor* of kind `Type → Type`. In a signature, `deque[T]` applies that constructor to an in-scope parameter. In the declaration head, `T` introduces the parameter. Method overload selection applies when an operation is called. Forming `deque[UInt64]` needs only the family and the type argument.
 
-**Identity rule.** Two applications denote the same member type exactly when their type family identities and corresponding canonical type arguments agree. A transparent synonym for `UInt64` selects the same member. `deque[Int64]` selects a different member. Argument order matters for families with several parameters. Storage owner, field layout and code sharing do not enter this identity.
+**Identity rule.** Two applications denote the same member type exactly when their type family identities and corresponding canonical arguments agree, including the chosen mode of any declared element-mode parameter. A transparent synonym for `UInt64` selects the same member. `deque[Int64]` selects a different member. Argument order matters for families with several parameters. Storage owner, field layout and code sharing do not enter this identity.
 
 Suppose `first.cod` and `second.cod` each declare and export their own `deque[T]`, with identical definitions. A consumer can select each under its own name.
 
@@ -473,6 +475,46 @@ val first <- cells[0]
 ```
 
 In a named array declaration with one bracket group, the group declares the index domain. With two successive groups, the first binds the family's ordered type parameters and the second declares its single index domain. Here `VectorCells[UInt8]` is a concrete member type with `UInt8` elements and `UInt64` indices. Its identity is determined by the defining family and its canonical type argument. The ordinary named-array construction takes a length and fill value. For positive `n`, the indexed read in the example yields zero. A multi-axis indexed read uses ordinary library dispatch. [Builtin array rank](CollectionsAndBuiltinContainers.md#builtin-containers-and-related-forms)
+
+#### Element modes and placement in a family head
+
+A family can declare the element modes it accepts alongside a structural requirement on the owner of each instance.
+
+```cod
+region VectorStore { ref reuser:Reuse, }
+
+array VectorCells[(val | ref) E][UInt64]:E
+data vector[(val | ref) E, owner O:VectorStore] {
+    size:UInt64,
+    ptr cells:VectorCells[E],
+}
+```
+
+In this head, `E` carries a mode and an underlying type. `vector[Point]` abbreviates `vector[val Point]`. `vector[ref Point]` is a distinct member of the same family. `vector[ptr Point]` falls outside the declared modes, even if a particular pointer currently selects a point. Forwarding `E` to `VectorCells[E]` preserves both parts. An ordinary parameter such as `T` in `Link[T]` still takes only a type. Its declaration determines the mode of each field.
+
+The vector takes one written argument. `owner O:VectorStore` constrains the **placement of the container**, including an empty vector or one placed inline in another object. Forming or naming the member type needs no instance. Two placements in different qualifying owners have the same member identity. Each instance accesses the named root of its own owner under the [owner root rules](RegionalOwnership.md#structural-roots-on-general-owners).
+
+For a value element, inserting a finite-bits point from another owner transfers its value into the vector. Later changes to the source point leave the stored value intact. For a reference element, the slot binds an initialized target in the vector’s owner. Mutating that target is observable through the vector, and growth preserves the selected target. Retiring the old array of reference slots alone never surrenders their pointees. The mode constraint concerns the immediate element. A field inside its underlying type follows that field’s own declaration. Spare capacity contributes no logical elements. A positive-length ordinary array of required references still needs valid targets for its fill.
+
+#### Specializing the operations of a type family
+
+Consider a vector family whose head admits `(val | ref | ptr) E`. The author wants one generic set of constructors and methods for `(val | ref) E` and a second set for `ptr E`. A library that wants to exclude nullable slots retains the two-mode head in the preceding section.
+
+A concrete member determines which group of declarations applies. Both `vector[val Point]` and `vector[ref Point]` can share operations that require every occupied slot to supply a point. The value member transfers the point and the reference member binds its target. A `vector[ptr Point]` can additionally offer a constructor that creates a requested logical length of null slots. An in-range null slot then counts toward length. It is distinct from spare capacity and an out-of-range index. A method such as `clear_at(i)` could reset one occupied slot to null while preserving length. It belongs to the nullable group. A pointer that currently selects a point still uses that group.
+
+The proposed order is to determine the member's available operations from its canonical element argument, then apply ordinary call lookup and overload rules to those operations in the selected view. For example, ordinary overloads can distinguish zero arguments from an initial-length argument within the nullable group. The same arguments offered to a required-element member cannot borrow a constructor from the nullable group. Sharing a group of methods preserves each member’s identity and element semantics.
+
+For a source-level discriminator, consider the following calls in an owner `r` that qualifies. These illustrate the proposed constructor sets.
+
+```cod
+ref a = make vector[val Point]() in r
+ref b = make vector[ref Point]() in r
+ref c = make vector[ptr Point](3) in r
+```
+
+The first two calls can use the same generic empty constructor. The third calls the nullable group's length constructor and creates three occupied null slots. Replacing `ptr Point` with `ref Point` in the third call leaves no such constructor. A non-null group could separately offer a fill constructor taking both a length and an actual element.
+
+**Open for discussion.** The two disjoint groups suffice for this example. The declaration spelling for a group, common operations across groups, and overlapping property patterns remain open. This example assumes the fields declared by the family and makes no choice about specialization of layout.
 
 #### Typed enums
 

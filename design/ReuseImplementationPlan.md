@@ -1,8 +1,10 @@
 # Reuse implementation and practical validation plan
 
-Plan revision: 3 · Recorded: 2026-12-01 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
+Plan revision: 4 · Recorded: 2026-12-01 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
 
 ## Design authority
+
+Revision 4 aligns the example root name with the [proposed vector family head](DomainLanguageDesign.md#element-modes-and-placement-in-a-family-head). P-806–P-808 and the r3 functional workload are **continued**. [Scope and evidence](../CHANGELOG.md#h-container-family-heads-20261201)
 
 Revision 3 adopts the [project user’s functional acceptance criterion](../CHANGELOG.md#h-reuse-functional-acceptance-20261201). The [r2 vector handoff](../CHANGELOG.md#h-reuse-vector-handoff-20261201) and the r1 ownership, extent bounds, initialization and multiple-root requirements continue. The linked workload must demonstrate actual reuse. Maintainability and the ability to tune a concrete manager for a real workload guide the implementation choice.
 
@@ -37,12 +39,12 @@ The following root schema illustrates the composition requirement; it does not d
 ```cod
 region WorkingSet {
     ref nodes:Reuse,
-    ref buffers:Reuse,
+    ref reuser:Reuse,
     ref other_buffers:Reuse,
 }
 ```
 
-The acceptance workload uses a fixed-slot strategy through `nodes` and two independent variable-size instances through the other roots. All manager objects, persistent metadata and managed extents have the region as their actual owner. A scope-owned manager follows the corresponding same-owner rule with its lexical owner.
+The acceptance workload uses a fixed-slot strategy through `nodes` and two independent variable-size instances through `reuser` and `other_buffers`. The vector’s placement requirement selects `reuser`. All manager objects, persistent metadata and managed extents have the region as their actual owner. A scope-owned manager follows the corresponding same-owner rule with its lexical owner.
 
 - Include control blocks, free-list heads, bitmaps, extent descriptions, auxiliary indexes, persistent counters and metadata allocated during growth. Separate descriptors are allowed when they remain in the same owner. Ordinary temporary execution values retain their existing lexical rules.
 - Select the actual manager through the root/call path. A region identity or an object's type alone cannot select a unique allocator. Preserve multiple instances of the same implementation as well as different implementations.

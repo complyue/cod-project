@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-01 — Container family heads for design review
+
+<a id="h-container-family-heads-20261201"></a>
+**H-CONTAINER-FAMILY-HEADS-20261201.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50), the project user asked to extend structural root requirements to the actual lexical owner, put the constraint alongside the element binder and allow a container to exclude nullable elements. They selected the proposed spelling for review with “喜欢你设计的语法，准备一个PR吧，先不合入”. [D-07 r246→247](design/DomainLanguageDesign.md#element-modes-and-placement-in-a-family-head) and [D-14 r147→148](design/RegionalOwnership.md#structural-roots-on-general-owners) describe the head and placement. D-28 r52, D-30 r28 and the Reuse plan r4 align their examples and references. Registry r1453, P-811/P-812. The [prior generic-head rule](https://github.com/complyue/cod-project/blob/1ee4717213802646c44fbf3b7c412f3720233ffa/design/DomainLanguageDesign.md#brackets-in-generic-type-heads), H-275’s region-only binder and P-806/P-807 are **continued** for their existing scopes. The user framed the next question as type-family specialization and suggested one generic constructor/method set for value and required-reference elements and another for nullable elements. Its declaration syntax, overlap and common operations remain under discussion. This record covers the requested draft.
+
 ## 2026-12-01 — Whole-span lexical growth and reservation tuning
 
 <a id="h-lexical-vm-growth-20261201"></a>
