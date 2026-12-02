@@ -52,6 +52,7 @@ using "./NameResolution.cod" {
     is_lexical_builder, lexical_builder_record, lexical_builder_type, abstract_type_binding,
     builtin_i64, builtin_u64, builtin_u32, builtin_u8, builtin_bool, builtin_string, builtin_c_string, text_type, owner_binding,
     brand_type, numeric_brand_type, opaque_brand_type,
+    builtin_void,
 };
 using "./NameResolution.cod" TypeAssertionSelection { FoldedAssertionOperand, ConstantEnumAssertion, ValueEnumAssertion, ConstantNumericAssertion, UnsignedValueAssertion, FittedArrayHead };
 using "./../graph/ModuleExports.cod" {
@@ -1002,12 +1003,18 @@ export func prepare_native_operand_types(source:const SourceBytes in S, nodes:co
 }
 
 func describe_schema_field(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
-                           binding:const BindingSites in A, mode:FormalMode, module:UInt64, revision:UInt64,
+                           binding:const BindingSites in A, mode:FormalMode, raw_target:bool, module:UInt64, revision:UInt64,
                            used:UInt64, result:DeclaredType in R) -> bool
     where {const owner N, const owner B, const owner E, const owner A, owner R} {
     if (mode == ReferenceFormal || mode == PointerFormal) {
         val marker <- binding.target_type;
         val kind <- names[marker].kind;
+        if (raw_target && mode == PointerFormal && kind == builtin_void() && binding.owner_name == no_node()) {
+            result.kind <- builtin_void();
+            result.defining_module <- 0:UInt64;
+            result.identity <- no_node();
+            return true
+        };
         val selection <- names[marker].declaration;
         if (kind == array_type() ||
             (kind == ordinary_selection() && selection < selected.size && selected[selection:AstRow].kind == array_export())) {
@@ -1100,7 +1107,8 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
         } else {};
         if (next >= limit || inspect_formal(nodes, revision, used, field, formal) != OrdinaryFormal ||
             inspect_binding(nodes, revision, used, formal.binding, binding) != TypedBinding ||
-            !describe_schema_field(nodes, names, selected, binding, formal.mode, defining_module, revision, used, type))
+            !describe_schema_field(nodes, names, selected, binding, formal.mode,
+                formal_raw_target(nodes, revision, used, field), defining_module, revision, used, type))
             return no_node();
         write_interface_header(interfaces[next:InterfaceRow], 0:UInt64, 0:UInt64, 0:UInt8, 0:UInt8, 0:UInt64);
         interfaces[next:InterfaceRow].value_kind <- type.kind;
@@ -1206,7 +1214,7 @@ func stage_constructor(nodes:const ExprNodes in N, names:const NameBindings in B
         };
         if (next >= limit || inspect_formal(nodes, revision, used, field, formal) != OrdinaryFormal ||
             inspect_binding(nodes, revision, used, formal.binding, binding) != TypedBinding ||
-            !describe_schema_field(nodes, names, selected, binding, formal.mode, defining_module, revision, used, type))
+            !describe_schema_field(nodes, names, selected, binding, formal.mode, false, defining_module, revision, used, type))
             return no_node();
         stage_constructor_field(interfaces, next, syntax_first(nodes, used, binding.name),
                                 syntax_past(nodes, used, binding.name), type, formal.mode, binding.readonly);
