@@ -2163,9 +2163,12 @@ func check_local_rebind(nodes:const ExprNodes in N, names:const NameBindings in 
         if (!inspect_returning(nodes, revision, used, test, pattern) || pattern.declaration_const)
             return expected_writable_place()
     } else {
-        if (pointer || facts[destination].kind == product_kind() ||
+        val aggregate_pointer <- pointer &&
+            (facts[destination].kind == source_sum_target() || facts[destination].kind == source_product_loan());
+        val required_mode <- if (aggregate_pointer) { PointerLocal:LocalMode } else { ReferenceLocal:LocalMode };
+        if ((pointer && !aggregate_pointer) || facts[destination].kind == product_kind() ||
             !inspect_local_binding(nodes, revision, used, declaration, local) ||
-            local.mode != ReferenceLocal || local.declaration_const) return expected_writable_place()
+            local.mode != required_mode || local.declaration_const) return expected_writable_place()
     };
     if (facts[input].kind == never_result()) {
         set_result(facts, at, never_result());
@@ -6890,7 +6893,9 @@ func check_sequence_item(nodes:const ExprNodes in N, facts:OperandFacts in F, at
     if (!binds_local_storage(nodes, expression)) {
         if (facts[at].arm_result != 0:UInt8 &&
             (scalar_kind(facts[expression].kind) || facts[expression].kind == null_literal() ||
-             facts[expression].kind == unresolved_integer() || static_string(facts, expression))) {
+             facts[expression].kind == unresolved_integer() || static_string(facts, expression) ||
+             (facts[expression].reception == nullable_ptr() &&
+                (facts[expression].kind == source_sum_target() || facts[expression].kind == source_product_loan())))) {
             copy_fact(facts, at, expression);
             return;
         } else {};
@@ -9063,7 +9068,7 @@ func check_region_root_field(nodes:const ExprNodes in N, facts:OperandFacts in F
 
 func check_inline_product_field(nodes:const ExprNodes in N, facts:OperandFacts in F,
     at:UInt64, used:UInt64, revision:UInt64, receiver:UInt64, field:UInt64, ordinal:UInt64, readonly:bool,
-    writable:bool, record:const DeclaredType in R, result:const DeclaredType in T) -> UInt8
+    writable:bool, guarded:bool, record:const DeclaredType in R, result:const DeclaredType in T) -> UInt8
     where {const owner N, owner F, const owner R, const owner T} {
     ref projection = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
     if (!inspect_field_selection(nodes, revision, used, at, projection) ||
@@ -9075,8 +9080,8 @@ func check_inline_product_field(nodes:const ExprNodes in N, facts:OperandFacts i
         return 0:UInt8
     };
     if ((kind != source_product_loan() && kind != product_kind()) ||
-        facts[receiver].reception != borrowed_ref() || facts[receiver].owner == no_node() ||
-        facts[receiver].target_presence != present_target() ||
+        (!(facts[receiver].reception == borrowed_ref() && facts[receiver].target_presence == present_target()) &&
+         !(guarded && facts[receiver].reception == nullable_ptr())) || facts[receiver].owner == no_node() ||
         facts[receiver].identity != record.identity ||
         facts[receiver].identity_module != record.defining_module) return unsupported_product_layout();
     if (result.kind == record_type() || result.kind == sum_type()) {
@@ -9109,7 +9114,7 @@ func check_product_value_field(source:const SourceBytes in S, nodes:const ExprNo
     names:const NameBindings in B, selected:const SelectedExports in E, links:const NameWork in L,
     facts:OperandFacts in F, interfaces:const ModuleInterfaces in I, published:UInt64,
     spellings:const SourceBytes in I, spelling_used:UInt64, at:UInt64, used:UInt64, revision:UInt64,
-    field:const FieldSelectionSites in X) -> UInt8
+    guarded:bool, field:const FieldSelectionSites in X) -> UInt8
     where {const owner S, const owner N, const owner B, const owner E, const owner L,
         owner F, const owner I, const owner X} {
     val receiver <- field.receiver;
@@ -9126,7 +9131,7 @@ func check_product_value_field(source:const SourceBytes in S, nodes:const ExprNo
         interfaces, published, field.field, used, revision, true, member, ordinal, readonly))
         return unknown_product_field();
     val diagnostic <- check_inline_product_field(nodes, facts, at, used, revision,
-        receiver, field.field, ordinal, readonly, false, record, member);
+        receiver, field.field, ordinal, readonly, false, guarded, record, member);
     if (diagnostic == 0:UInt8) { (facts[at].product_field <- ordinal):void };
     return diagnostic
 }
@@ -11015,7 +11020,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 if (facts[receiver].kind == source_product_loan() ||
                     facts[receiver].kind == never_result())
                     return check_inline_product_field(nodes, facts, at, used, revision, receiver, field,
-                        ordinal, readonly, writable, record, schema)
+                        ordinal, readonly, writable, false, record, schema)
             };
             CaseProductField {
                 val receiver <- receiver, val field <- field, val ordinal <- ordinal,
@@ -11398,7 +11403,14 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             ((names[receiver].kind == local_binding() && binding < receiver && facts[binding].value_product) ||
              facts[receiver].product_field != no_node()))
             return check_product_value_field(source, nodes, names, selected, links, facts, interfaces, published,
-                spellings, spelling_used, at, used, revision, field);
+                spellings, spelling_used, at, used, revision, false, field);
+        val tested <- links[at].membership_guard;
+        if (tested < field.receiver && facts[field.receiver].kind == source_product_loan() &&
+            facts[field.receiver].reception == nullable_ptr() && facts[tested].constant_value == 0:UInt8 &&
+            facts[tested].selection < tested &&
+            names[facts[tested].selection].declaration == names[field.receiver].declaration)
+            return check_product_value_field(source, nodes, names, selected, links, facts, interfaces, published,
+                spellings, spelling_used, at, used, revision, true, field);
         return check_field_access(source, nodes, names, links, facts, fields, at, used, revision, field, source_only)
     };
     ref binary = make BinarySites {

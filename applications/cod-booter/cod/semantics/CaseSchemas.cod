@@ -17,7 +17,7 @@ using "./../syntax/ParserStorage.cod" {
     BindingSites, inspect_binding, DeclarationSyntax { ArrayTypeDeclaration, NativeRecord, NominalRecord, NominalSum, NamedRegion },
     SequenceSyntax { SumSequence }, FormalMode, FormalMode { ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal, ReferenceSlotFormal },
     FormalSyntax { OrdinaryFormal }, BindingSyntax { BareBinding, TypedBinding, InvalidBindingSyntax },
-    LocalBindingSites, inspect_local_binding, LocalMode { ReferenceLocal, ValueLocal },
+    LocalBindingSites, inspect_local_binding, LocalMode { ReferenceLocal, ValueLocal, PointerLocal },
     IndexSites, inspect_index_selection, owner_constraint_syntax,
     DirectCallSites, direct_invocation, DirectInvocationSyntax { DirectInvocationReady },
     AssignmentSites, inspect_assignment, AssignmentSyntax { PlaceTransfer, PlaceRebind, FieldTransfer, FieldRebind },
@@ -816,6 +816,20 @@ func unproved_sum_subject() -> UInt8 { return 139:UInt8 }
 func unselected_case_constructor() -> UInt8 { return 140:UInt8 }
 func unproved_case_field() -> UInt8 { return 141:UInt8 }
 
+func describe_local_sum_pointer(nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, declaration:UInt64, used:UInt64, revision:UInt64, sum:DeclaredType in T)
+    -> bool where {const owner N, const owner B, const owner E, owner T} {
+    ref local = make LocalBindingSites {
+        binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false
+    };
+    ref type = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    return inspect_local_binding(nodes, revision, used, declaration, local) && local.mode == PointerLocal &&
+        inspect_binding(nodes, revision, used, local.binding, type) == TypedBinding &&
+        describe_type(nodes, names, selected, type.annotation, 0:UInt64, revision, used, sum) && sum.kind == sum_type()
+}
+
 func prepare_guarded_sum_field(source:const SourceBytes in S, nodes:const ExprNodes in N,
     names:const NameBindings in B, selected:const SelectedExports in E, work:const NameWork in W,
     spellings:const SourceBytes in G, spelling_used:UInt64, interfaces:const ModuleInterfaces in G,
@@ -825,9 +839,9 @@ func prepare_guarded_sum_field(source:const SourceBytes in S, nodes:const ExprNo
     val guard <- work[at].membership_guard;
     ref selection = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
     ref membership = make MembershipSites { operand <- no_node(); target <- no_node() };
-    if (guard >= at || !inspect_type_membership(nodes, revision, used, guard, membership) ||
-        !inspect_field_selection(nodes, revision, used, at, selection))
+    if (guard >= at || !inspect_field_selection(nodes, revision, used, at, selection))
         return case_problem(report, at, unproved_case_field());
+    if (!inspect_type_membership(nodes, revision, used, guard, membership)) return true;
     val formal <- names[selection.receiver].declaration;
     if (formal >= selection.receiver) return case_problem(report, at, unproved_case_field());
     ref type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
@@ -846,7 +860,7 @@ func prepare_guarded_sum_field(source:const SourceBytes in S, nodes:const ExprNo
             sum.identity <- type.identity;
             true
         };
-        _ -> false
+        _ -> describe_local_sum_pointer(nodes, names, selected, formal, used, revision, sum)
     };
     if (!admitted) return true;
     val module <- sum.defining_module;
