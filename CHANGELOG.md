@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-02 — Explicit readiness assertion for a raw place
+
+<a id="h-raw-readiness-assertion-20261202"></a>
+**H-RAW-READINESS-ASSERTION-20261202.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50), the project user decided “允许显式 type assert 将 raw 转为可读写性质，此能力以及错误转换责任都归 lib/app 作者，错误结果在语言层面定性为 UB” and authorized merging [PR #116](https://github.com/complyue/cod-project/pull/116) after review. [D-22 r84](design/ConstructionAndAcquisition.md#raw-places-and-explicit-readiness-assertions), D-10 r301 and D-30 r33 settle the [open question at 006a1d48](https://github.com/complyue/cod-project/blob/006a1d48bfc99a200f0a8f0c275c3e23b7918d3a/design/CollectionsAndBuiltinContainers.md#open-question-about-slot-initialization), P-816. On the same typed place the author may explicitly assert readiness within its existing access. A false claim is UB at the assertion. Ordinary membership tests, mandatory initialization writes, custody and lifetime rules continue.
+
 ## 2026-12-02 — Choose examples from the original workload
 
 <a id="h-design-motivating-examples-20261202"></a>

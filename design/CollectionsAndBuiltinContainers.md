@@ -1,8 +1,10 @@
 # Collections and builtin containers
 
-Design revision 32 · 2026-12-02 · Source design draft
+Design revision 33 · 2026-12-02 · Source design draft
 
 ## Design authority
+
+R33 adopts the [raw readiness assertion](ConstructionAndAcquisition.md#raw-places-and-explicit-readiness-assertions) for the StringTable example. P-814 continues for the collection design work. P-816 specifies the author’s responsibility. [User decision](../CHANGELOG.md#h-raw-readiness-assertion-20261202)
 
 R32 continues P-814’s workload-led review and records an open question about typed backing in the StringTable directory. The example-selection rule also applies to syntax and semantics discussions outside collection design. [User direction](../CHANGELOG.md#h-design-motivating-examples-20261202)
 
@@ -90,11 +92,13 @@ For each interface, write the smallest signatures that serve its consumer and id
 
 After the family-head PR merges, develop these workloads in focused design PRs. Start with the shared fulfillment catalog so that the sequence, set and map answer different questions about the very same records. Assess the proposed observation/removal and logical-series operations against their own consumers. Record each remaining interface or builtin and its outstanding consumer or operation here as the design progresses.
 
-### Open question about slot initialization
+<a id="open-question-about-slot-initialization"></a>
+
+### Slot initialization in the StringTable
 
 The compiler's StringTable needs room for new spellings while lookup may expose only fully initialized entries. Consider the next unused directory slot. Interning can select it as a destination, initialize the entry and then publish its ID. If preparation fails before publication, earlier IDs still resolve and lookup cannot expose the unfinished slot. The directory can reserve capacity without initializing every entry at creation. [StringTable capacity](../applications/cod-booter/docs/ModuleGraph.md#graph-and-stringtable-capacity-options)
 
-The proposed `raw` qualifier would describe a typed place with no promise of payload readiness on entry or on normal return. A helper could leave such a slot untouched. A helper accepting an `init` destination promises to complete its initialization on every successful return. The open design question is how a later lookup establishes ordinary readable access from the table’s published-prefix invariant. Compare existing readiness evidence with a narrowly scoped assertion by the implementation, and settle the consequence of a false assertion before adopting it. [Existing initialization contracts](ConstructionAndAcquisition.md#bounded-init-obligations-and-nullability)
+An intern hit returns the existing ID and may leave the next raw slot untouched. On a miss, the table completes the entry and directory slot before extending the published prefix. A later lookup checks the ID against that prefix. The table author can then explicitly assert the selected slot’s readiness and expose an ordinary readonly entry. The assertion depends on every publishing path maintaining the prefix invariant. If a path publishes an unfinished slot and lookup asserts its readiness, that assertion has undefined behavior. [Raw places and explicit readiness assertions](ConstructionAndAcquisition.md#raw-places-and-explicit-readiness-assertions)
 
 ### Candidate for type family specialization
 
