@@ -7041,6 +7041,9 @@ func check_sequence_item(nodes:const ExprNodes in N, facts:OperandFacts in F, at
         return
     };
     if (previous != no_node() && facts[previous].kind == never_result()) {
+        if (facts[entry.item].case_resume == linked_case_resume()) {
+            (facts[entry.item].case_resume <- unreachable_case_resume()):void
+        };
         set_result(facts, at, never_result());
         return;
     } else {};
@@ -7463,6 +7466,8 @@ export func has_terminal_defer_before(nodes:const ExprNodes in N, links:const Na
 
 export func case_resumes_after_cleanup() -> UInt8 { return 1:UInt8; }
 func replaced_case_resume() -> UInt8 { return 2:UInt8; }
+func linked_case_resume() -> UInt8 { return 3:UInt8; }
+func unreachable_case_resume() -> UInt8 { return 4:UInt8; }
 
 # The destination identifies where this particular transfer stops. A
 # finalizer that always exits discards the suspended transfer.
@@ -7492,7 +7497,8 @@ func case_resume_kind(nodes:const ExprNodes in N, names:const NameBindings in B,
     val full <- is_scope_block(nodes, body) && block_tail(nodes, revision, used, body, tail);
     for (unused in 0:UInt64 .. used) {
         if (scan == no_node()) return replaced_case_resume();
-        if (case_transfer_survives(nodes, names, facts, scan, used, revision) &&
+        if (facts[scan].case_resume != unreachable_case_resume() &&
+            case_transfer_survives(nodes, names, facts, scan, used, revision) &&
             (!full || !has_terminal_defer_before(nodes, links, facts, tail, syntax_first(nodes, used, scan), revision, used)))
             return case_resumes_after_cleanup();
         scan <- facts[scan].case_exit_link;
@@ -8928,6 +8934,7 @@ func record_case_fallthrough(nodes:const ExprNodes in N, names:const NameBinding
     ref sites = make CaseArmSites { pattern <- no_node(); guard <- no_node(); body <- no_node(); arrow <- 0:UInt64; };
     if (!inspect_case_arm(nodes, revision, used, arm, sites)) return invalid_operand_tree();
     record_case_exit(facts, at, arm);
+    facts[at].case_resume <- linked_case_resume();
     if (sites.body == scope && is_scope_block(nodes, scope)) {
         (facts[scope].case_resume <- case_resumes_after_cleanup()):void;
     } else {};
