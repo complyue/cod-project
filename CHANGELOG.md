@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-02 — Reserve booter sum constructor targets before operands
+
+<a id="k-booter-regional-sum-ctor-reservation-20261202"></a>
+**K-BOOTER-REGIONAL-SUM-CTOR-RESERVATION-20261202.** [The booter](https://github.com/complyue/cod-project/commit/55d32c3a94b5714831b2ac8ae76c440ad8211516) supports fixed local finite-bits sum constructors with scalar fields. It checks field readiness, prepares named and positional operands in written order after reservation and calls the selected constructor with the reserved target and actual owner. It writes the tag after successful cleanup. [Reservation decision](#h-ctor-reservation-order-20261130)
+
+Both generations link the regional and lexical cases, including two live owners, capacity failure before operands, an abrupt operand, and failed cleanup with no delivered value. Located rejections preserve all three output files. The original same-owner publication and retry, writable owning catch and constructor-body allocation controls remain open. Both generations check the full booter, match the seed's C provider pair and emit the same self-object with SHA-256 `9c8deadc97fa24976ce2ec24bae94ed7aedfaac79f288f194996b6e1c12ad5fb`. Dense512 declarations and objects meet their existing memory budgets. The provider maximum of 73,824 KiB exceeds its 73,728 KiB budget by 96 KiB at this checkpoint.
+
 ## 2026-12-02 — Reserve regional sum constructor targets before arguments
 
 <a id="k-seed-regional-sum-ctor-reservation-20261202"></a>
