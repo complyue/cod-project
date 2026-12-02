@@ -10,12 +10,12 @@ using "./Lexer.cod" {
         invalid_module_path_escape,
 };
 using "./ExpressionParser.cod" {
-    callable_local_head, parse_symbol, parse_callable, parse_next_expression, parse_enum_integer_literal,
+    callable_local_head, parse_symbol, parse_callable, parse_next_expression, parse_enum_integer_literal, parse_block,
 };
 using "./ParserInput.cod" {
     ParseResult, punct_at, punct_pair_at, append_syntax_node, append_module_item, append_module, parse_identifier,
     parse_module_name, parse_resource_name, reset_parse_result, expected_name, expected_type, expected_c_linkage,
-    closing_token, recover_syntax, recover_syntax_until, seed_lexical_reports, parse_type_parameters, parse_named_type,
+    closing_token, recover_syntax, recover_syntax_until, seed_lexical_reports, parse_type_parameters, parse_named_type, starts_postpon,
 };
 using "./CallableSyntax.cod" {
     expected_owner_clause, parse_constraints, parse_parameter, parse_procedure_symbol_type
@@ -1071,7 +1071,8 @@ func parse_module_item(source:const SourceBytes in S, tokens:const Tokens in T,
         val named_array <- array_word(source, tokens[definition_start]) &&
             definition_start + 1:UInt64 < result.next && tokens[definition_start + 1:UInt64].kind == identifier() &&
             (starts_marks || selection_boundary(source, tokens, result.next, past));
-        val delimited <- synonym || brand || named_array || braced_type || braced_callable_definition(nodes, result.used, form) ||
+        val delimited <- starts_postpon(source, tokens, result.next, past) ||
+            synonym || brand || named_array || braced_type || braced_callable_definition(nodes, result.used, form) ||
             braced_reference_group(nodes, result.revision, result.used, form) ||
             (qualified_selector && (starts_marks || selection_boundary(source, tokens, result.next,
                 past)));
@@ -1080,6 +1081,33 @@ func parse_module_item(source:const SourceBytes in S, tokens:const Tokens in T,
     val first <- tokens[at].first;
     append_module_item(nodes, result, first, end, previous, form, public_definition, defaulted);
     return result.diagnostic == 0:UInt8;
+}
+
+func parse_postpon_item(source:const SourceBytes in S, tokens:const Tokens in T, nodes:ExprNodes in A,
+    result:ParseResult in R, past:UInt64, previous:UInt64) -> bool
+    where {const owner S, const owner T, owner A, owner R} {
+    val first <- tokens[result.next].first;
+    val opening <- result.next + 1:UInt64;
+    result.next <- opening;
+    if (punct_at(source, tokens, opening, past) != LEFT_BRACE) {
+        result.diagnostic <- 204:UInt8;
+        return false
+    };
+    if (punct_at(source, tokens, opening + 1:UInt64, past) == LEFT_BRACE &&
+        tokens[opening + 1:UInt64].first == tokens[opening].past) {
+        result.diagnostic <- 205:UInt8;
+        return false
+    };
+    parse_block(source, tokens, nodes, result, past);
+    if (result.diagnostic != 0:UInt8) return false;
+    val body <- result.root;
+    val end <- syntax_past(nodes, result.used, body);
+    if (punct_at(source, tokens, result.next, past) == SEMICOLON) {
+        end <- tokens[result.next].past;
+        (result.next <- result.next + 1:UInt64):void
+    };
+    append_module_item(nodes, result, first, end, previous, body, false, false);
+    return result.diagnostic == 0:UInt8
 }
 
 # Only this grammar owns module item starts. End a damaged declaration
@@ -1097,7 +1125,7 @@ func module_recovery_boundary(source:const SourceBytes in S, tokens:const Tokens
         if (at >= past) return past;
         if (at != first &&
             (named_definition_head(source, tokens, at, past) || export_word(source, tokens[at]) ||
-             import_word(source, tokens[at]) || using_word(source, tokens[at]) ||
+             import_word(source, tokens[at]) || using_word(source, tokens[at]) || starts_postpon(source, tokens, at, past) ||
              (tokens[at].kind == multiline_text() && module_doclet_target(source, tokens, at + 1:UInt64, past))))
             return at;
         delimiter <- punct_at(source, tokens, at, past);
@@ -1115,27 +1143,43 @@ export func parse_module(source:const SourceBytes in S, tokens:const Tokens in T
     if (past >= token_len(tokens)) { result.diagnostic <- expected_module_separator(); return; };
     if (!seed_lexical_reports(tokens, nodes, result, 0:UInt64, past)) return;
     val last <- no_node();
+    val suffix <- no_node();
     val start <- 0:UInt64;
     val boundary <- 0:UInt64;
     val delimiter <- 0:UInt8;
+    val postponed <- false;
+    val preceding <- no_node();
+    val parsed <- false;
     for (unused in 0:UInt64 .. past + 1:UInt64) {
         if (result.next >= past) {
-            append_module(nodes, result, source_len(source), last);
+            append_module(nodes, result, source_len(source), last, suffix);
             return;
         } else {};
         start <- result.next;
-        if (!parse_module_item(source, tokens, nodes, result, past, last)) {
+        postponed <- starts_postpon(source, tokens, start, past);
+        preceding <- if (postponed) { suffix } else { last };
+        if (postponed) {
+            (parsed <- parse_postpon_item(source, tokens, nodes, result, past, preceding)):void
+        } else {
+            if (suffix != no_node()) {
+                result.diagnostic <- 202:UInt8;
+                (parsed <- false):void
+            } else {
+                (parsed <- parse_module_item(source, tokens, nodes, result, past, preceding)):void
+            }
+        };
+        if (!parsed) {
             result.supplied_here <- false;
             result.case_control <- false;
             boundary <- module_recovery_boundary(source, tokens, start, past);
             if (!recover_syntax_until(tokens, nodes, result, start, boundary, past, ModuleItemRole)) return;
-            append_module_item(nodes, result, tokens[start].first, tokens[boundary].first, last,
+            append_module_item(nodes, result, tokens[start].first, tokens[boundary].first, preceding,
                 result.root, false, false);
             if (result.diagnostic != 0:UInt8) return;
             delimiter <- punct_at(source, tokens, boundary, past);
             if (delimiter == SEMICOLON || delimiter == RIGHT_BRACE) { (result.next <- boundary + 1:UInt64):void; }
         };
-        last <- result.root;
+        if (postponed) { (suffix <- result.root):void } else { (last <- result.root):void };
     };
     (result.diagnostic <- expected_module_separator()):void;
 }

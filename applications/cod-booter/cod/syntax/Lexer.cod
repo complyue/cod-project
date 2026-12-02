@@ -87,6 +87,11 @@ export func defer_word(source:const SourceBytes in S, token:const Token in T) ->
     return word_is(source, token, "defer")
 }
 
+export func postpon_word(source:const SourceBytes in S, token:const Token in T) -> bool
+    where {const owner S, const owner T} {
+    return word_is(source, token, "postpon")
+}
+
 export func catch_word(source:const SourceBytes in S, token:const Token in T) -> bool
     where {const owner S, const owner T} {
     return word_is(source, token, "catch")

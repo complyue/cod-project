@@ -98,7 +98,7 @@ using "./../syntax/ParserStorage.cod" {
     RegionBindingSites, RegionConstructionSites, inspect_region_binding, inspect_region_construction,
     ProtectedSites, inspect_protected, GuardClauseSites, inspect_guard_clause, CatchSites, inspect_catch_binding,
     HandlerSites, inspect_handler, EnumMemberSites, inspect_enum_member, EnumIntegerSyntax, inspect_enum_integer, completion_syntax, syntax_first, syntax_past, published_syntax_id,
-    NodeLink, SequenceEntry, inspect_sequence_entry, first_sequence_entry, first_module_item, block_tail,
+    NodeLink, SequenceEntry, inspect_sequence_entry, first_sequence_entry, first_module_item, first_module_postpon, block_tail,
     HereSites, inspect_here_invocation, inspect_here_actual, name_syntax, completion_operand, RangeSites, RangeBounds, inspect_range_header, inspect_range_loop, no_node,
     is_function,
     BinaryOperands, named_operator_at, inspect_assignment, AssignmentSites,
@@ -332,6 +332,7 @@ data NameState {
     lexical_reference_initializer:UInt64,
     field_reference_initializer:UInt64,
     runtime_floor:UInt64,
+    postpon_start:UInt64,
     transfer_binding:UInt64,
     addition_binding:UInt64,
     addition_resolved:bool,
@@ -821,6 +822,13 @@ func visible_runtime_name(source:const SourceBytes in S, nodes:const ExprNodes i
     return lookup(source, nodes, work, name, 0:UInt64, state.module_names) == found;
 }
 
+func initialized_after_postpon(nodes:const ExprNodes in N, state:const NameState in R,
+    kind:UInt8, declaration:UInt64) -> bool where {const owner N, const owner R} {
+    return state.postpon_start != no_node() &&
+        (kind == local_binding() || kind == handle_binding() || kind == owned_region_binding()) &&
+        syntax_first(nodes, state.syntax_used, declaration) < state.postpon_start
+}
+
 func resolve_value(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
                     work:const NameWork in W, state:NameState in R, name:UInt64, symbolic:bool, region_receiver:bool) -> void
     where {const owner S, const owner N, owner B, const owner W, owner R} {
@@ -843,6 +851,10 @@ func resolve_value(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     };
     val kind <- bindings[found].kind;
     val declaration <- bindings[found].declaration;
+    if (initialized_after_postpon(nodes, state, kind, declaration)) {
+        reject_name(state, name, 206:UInt8);
+        return
+    };
     if (kind == local_binding() && bindings[declaration].guard_site != no_node()) {
         val test <- bindings[declaration].guard_site;
         if (bindings[test].kind == return_pattern_binding() && bindings[test].declaration == declaration &&
@@ -917,13 +929,18 @@ func resolve_owner(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     val found <- lookup(source, nodes, work, name, 0:UInt64, owner_past);
     if (found == no_node()) { reject_name(state, name, unresolved_name()); return; } else {};
     val kind <- bindings[found].kind;
+    val declaration <- bindings[found].declaration;
     if (kind != owner_binding() &&
         !(region_placement && kind == owned_region_binding() &&
           visible_runtime_name(source, nodes, work, state, name, found))) {
         reject_name(state, name, expected_owner_binding());
         return
     };
-    remember(bindings, name, bindings[found].declaration, kind);
+    if (initialized_after_postpon(nodes, state, kind, declaration)) {
+        reject_name(state, name, 206:UInt8);
+        return
+    };
+    remember(bindings, name, declaration, kind);
 }
 
 func reject_noncallable_shadow(nodes:const ExprNodes in N, bindings:const NameBindings in B,
@@ -1760,6 +1777,10 @@ func resolve_handle_owner(source:const SourceBytes in S, nodes:const ExprNodes i
     };
     val declaration <- bindings[found].declaration;
     val kind <- bindings[found].kind;
+    if (initialized_after_postpon(nodes, state, kind, declaration)) {
+        reject_name(state, name, 206:UInt8);
+        return
+    };
     if (kind == handle_binding() && !handle_available(nodes, bindings, declaration, name)) {
         reject_name(state, name, unproved_guard_binding());
         return;
@@ -4908,6 +4929,7 @@ func resolve_nested_callable(source:const SourceBytes in S, nodes:const ExprNode
         source_only <- state.source_only; local_sum_input <- no_node(); inline_field_input <- no_node();
         lexical_reference_initializer <- no_node(); field_reference_initializer <- no_node();
         runtime_floor <- if (is_function(nodes, definition)) { mark } else { (state.runtime_floor) };
+        postpon_start <- state.postpon_start;
         transfer_binding <- no_node(); transfer_resolved <- false;
         addition_binding <- no_node(); addition_resolved <- false; effect_prefix <- no_node();
         delayed <- no_node(); supplier_delay <- no_node(); returning_tail <- no_node(); guard <- no_node(); finalizer <- no_node(); loop_arm <- false; repeated <- false;
@@ -5596,6 +5618,7 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
     ref state = make NameState {
         syntax_revision <- tree.revision; syntax_used <- tree.used;
         used <- 0:UInt64; first <- 0:UInt64; module_names <- 0:UInt64; runtime_floor <- 0:UInt64; scope_node <- tree.root;
+        postpon_start <- no_node();
         generic_method <- no_node(); inside_type_argument <- false; has_closed_application <- false;
         module_candidates <- selected_used != 0:UInt64;
         source_only <- declarations_only; local_sum_input <- no_node(); inline_field_input <- no_node();
@@ -5643,7 +5666,20 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
     } else {};
     if (state.diagnostic == 0:UInt8) {
         state.scope_node <- tree.root;
+        val startup_effects <- state.effect_prefix;
         resolve_module_bodies(source, nodes, bindings, work, state, first, false);
+        if (state.diagnostic == 0:UInt8) {
+            ref suffix = make UInt64 { no_node() };
+            if (!first_module_postpon(nodes, tree.revision, tree.used, tree.root, suffix)) {
+                reject_name(state, tree.root, invalid_module_tree())
+            } else {
+                if (suffix != no_node()) {
+                    state.effect_prefix <- startup_effects;
+                    state.postpon_start <- syntax_first(nodes, tree.used, suffix);
+                    resolve_module_bodies(source, nodes, bindings, work, state, suffix, false)
+                }
+            }
+        }
     } else {};
     if (state.diagnostic == 0:UInt8 && !declarations_only) {
         complete_object_body_scope(nodes, bindings, tree.used, tree.revision)

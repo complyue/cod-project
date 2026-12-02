@@ -5,7 +5,7 @@ using "./../syntax/ParserStorage.cod" {
     DirectCallSites, inspect_invocation, InvocationSyntax { InvalidCallSyntax, OrdinaryInvocation, EffectfulInvocation },
     ScopedProcedureSites, inspect_scoped_procedure, NamedThrowSites, inspect_named_throw,
     first_sequence_entry, inspect_sequence_entry, SequenceEntry, SequenceSyntax { ArgumentSequence, ModuleSequence },
-    module_tail, AssignmentSites, inspect_assignment, predicate_operand, formal_binding_is_fixed,
+    module_tail, module_postpon_tail, AssignmentSites, inspect_assignment, predicate_operand, formal_binding_is_fixed,
     FormalSites, inspect_formal, FormalSyntax { OrdinaryFormal }, FormalMode { ExplicitValueFormal, ReferenceFormal },
     LocalBindingSites, inspect_local_binding, LocalMode { ValueLocal, ReferenceLocal },
     AssignmentSyntax { PlaceTransfer, FieldTransfer, InvalidAssignment },
@@ -491,6 +491,11 @@ export func discover_declaration_demand(
     };
     ref clause = make UInt64 { no_node() };
     ref count = make UInt64 { 0:UInt64 };
+    if (!module_postpon_tail(nodes, revision, used, root, tail) ||
+        (tail != no_node() && !require_body(demand, root, count, used, false))) {
+        problem <- root;
+        return false
+    };
     ref receipt_count = make UInt64 { 0:UInt64 };
     ref formal = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ExplicitValueFormal };
     val array_formals <- (NoSourceArrayFormal:SourceArrayFormals);

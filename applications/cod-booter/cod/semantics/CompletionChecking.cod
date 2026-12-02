@@ -54,7 +54,7 @@ using "./../syntax/ParserStorage.cod" {
     inspect_protected, ProtectedSites, inspect_guard_clause, GuardClauseSites, inspect_handler, HandlerSites,
     first_sequence_entry, inspect_sequence_entry, SequenceEntry, inspect_case, inspect_case_arm, CaseSites, CaseArmSites,
     inspect_callable, CallableSites, inspect_scoped_procedure, ScopedProcedureSites,
-    find_signature_clause, inspect_signature, signature_formals, SignatureSites, module_tail, block_tail, is_scope_block, is_lexical_callable_definition,
+    find_signature_clause, inspect_signature, signature_formals, SignatureSites, module_tail, module_postpon_tail, block_tail, is_scope_block, is_lexical_callable_definition,
     inspect_conditional, ConditionalSites, inspect_defer, DeferSites, inspect_binary, BinarySites,
     IndexSites, inspect_index_selection,
     inspect_local_binding, LocalBindingSites, inspect_invocation, DirectCallSites, inspect_field_selection, FieldSelectionSites,
@@ -142,6 +142,8 @@ export data CompletionSite {
     # The event visit consumes that link before setting an exit destination.
     destination:UInt64,
     registration:UInt64,
+    # A module root has no previous registration. During collection only,
+    # its row holds the first pending prefix numeric check in this field.
     previous_defer:UInt64,
     last_defer:UInt64,
     replacing_try:UInt64,
@@ -232,6 +234,9 @@ export data CompletionRecovery {
     deferred_checks:bool,
     delayed_calls:bool,
     first_scope_suffix:UInt64,
+    root_postpon_first:UInt64,
+    root_prefix_last:UInt64,
+    root_prefix_oldest:UInt64,
 }
 
 export func recovery_body_available(recovery:const CompletionRecoverySites in R, at:UInt64) -> bool
@@ -881,7 +886,14 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
         };
         return
     };
-    if (module_tail(nodes, revision, used, at, child) || completion_operand(nodes, revision, used, at, child) ||
+    if (module_tail(nodes, revision, used, at, child)) {
+        inherit_context(sites, at, child, guard, incoming, replacing);
+        if (module_postpon_tail(nodes, revision, used, at, child)) {
+            inherit_context(sites, at, child, guard, incoming, replacing)
+        };
+        return
+    };
+    if (completion_operand(nodes, revision, used, at, child) ||
         direct_operand(nodes, revision, used, at, facts[at].constant_value == 0:UInt8, child)) {
         inherit_context(sites, at, child, guard, incoming, replacing);
     };
@@ -1580,8 +1592,8 @@ func forwards_numeric_exit(views:const SuppliedViews in V, sites:const Completio
 # Fatal arithmetic bypasses catches and runs lexical cleanup and finally.
 # An active defer still needs its own completion proof.
 func supports_immediate_numeric_exit(nodes:const ExprNodes in N, names:const NameBindings in B,
-    views:const SuppliedViews in V, sites:const CompletionSites in X, at:UInt64, used:UInt64) -> bool
-    where {const owner N, const owner B, const owner V, const owner X} {
+    views:const SuppliedViews in V, sites:CompletionSites in X, at:UInt64, used:UInt64,
+    root_postpon_first:UInt64) -> bool where {const owner N, const owner B, const owner V, owner X} {
     if (sites[at].registration != no_node() || sites[at].delayed_action != no_node()) return false;
     val supplier <- sites[at].supplied_body;
     if (supplier != no_node() && !forwards_numeric_exit(views, sites, supplier, used)) return false;
@@ -1589,7 +1601,13 @@ func supports_immediate_numeric_exit(nodes:const ExprNodes in N, names:const Nam
     for (unused in 0:UInt64 .. used) {
         if (scope == no_node()) return true;
         if (scope >= used || sites[scope].last_defer != no_node()) return false;
-        if (!is_scope_block(nodes, scope)) return true;
+        if (!is_scope_block(nodes, scope)) {
+            if (scope == used - 1:UInt64 && root_postpon_first != no_node() &&
+                at < root_postpon_first && sites[scope].previous_defer == no_node()) {
+                (sites[scope].previous_defer <- at):void
+            };
+            return true
+        };
         scope <- names[scope].scope
     };
     return false
@@ -1645,7 +1663,8 @@ func check_sum_constructor_delivery(links:const NameWork in L, views:const Suppl
 func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
                  facts:const OperandFacts in F, views:const SuppliedViews in H,
                  demand:const DeclarationDemands in D, constructions:const ExceptionConstructionFacts in E,
-                 sites:CompletionSites in X, at:UInt64, used:UInt64, revision:UInt64, text:const ScopedTextOutcomes in Q) -> UInt8
+                 sites:CompletionSites in X, at:UInt64, used:UInt64, revision:UInt64, text:const ScopedTextOutcomes in Q,
+                 root_postpon_first:UInt64) -> UInt8
     where {const owner N, const owner B, const owner L, const owner F, const owner H, const owner D, const owner E, owner X, const owner Q} {
     val prefix <- sites[at].destination;
     if (prefix != no_node()) { (sites[at].destination <- no_node()):void }
@@ -1845,7 +1864,8 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
             # Keep the declared exit in the ordinary completion row. For a
             # slot call the distinct unchecked escapes use the published
             # category set and this site's existing handler/cleanup context.
-            if (links[at].imported_numeric_fault && !supports_immediate_numeric_exit(nodes, names, views, sites, at, used))
+            if (links[at].imported_numeric_fault &&
+                !supports_immediate_numeric_exit(nodes, names, views, sites, at, used, root_postpon_first))
                 return unproved_numeric_fault_route();
             if (links[at].imported_array_read_completion == ArrayReadMayFailBounds)
                 return route_failure(nodes, names, links, facts, sites, at, used, revision,
@@ -1856,7 +1876,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         val text_oom <- at < text.size && text[at].out_of_memory;
         val text_bounds <- at < text.size && text[at].bounds;
         if (at < text.size && text[at].numeric_fault &&
-            !supports_immediate_numeric_exit(nodes, names, views, sites, at, used)) return unproved_numeric_fault_route();
+            !supports_immediate_numeric_exit(nodes, names, views, sites, at, used, root_postpon_first)) return unproved_numeric_fault_route();
         if ((text_oom || slice || text_bounds || (at < text.size && text[at].invalid_slice)) &&
             (sites[at].registration != no_node() || sites[at].delayed_action != no_node()))
             return unproved_deferred_error();
@@ -3129,7 +3149,8 @@ func prepare_completion_context(nodes:const ExprNodes in N, tree:const ParseResu
     report.diagnostic <- invalid_completion_tree();
     ref tail = make UInt64 { no_node() };
     if (tree.diagnostic != 0:UInt8 || tree.used == 0:UInt64 || tree.used > syntax_len(nodes) || tree.root != tree.used - 1:UInt64 ||
-        !module_tail(nodes, tree.revision, tree.used, tree.root, tail)) return false;
+        !module_postpon_tail(nodes, tree.revision, tree.used, tree.root, tail)) return false;
+    val has_postpon <- tail != no_node();
     val construction_count <- constructions.size;
     val prefix_count <- prefixes.size;
     if ((prefix_count != 0:UInt64 && prefix_count < tree.used) ||
@@ -3149,6 +3170,11 @@ func prepare_completion_context(nodes:const ExprNodes in N, tree:const ParseResu
             drain <- names[at].scope;
             if (drain < tree.used &&
                 inspect_defer(nodes, tree.revision, tree.used, at, deferred) == DeferFallback) {
+                if (has_postpon && drain == tree.root) {
+                    report.node <- at;
+                    report.diagnostic <- 207:UInt8;
+                    return false
+                };
                 (prefixes[drain].owning_drain <- true):void
             }
         };
@@ -3202,7 +3228,12 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
     if (state.resume_after == no_node()) {
         state.resume_after <- tree.used;
         if (!prepare_completion_context(nodes, tree, names, links, facts, views, demand, constructions,
-            sites, prefixes, recovery, report)) return false
+            sites, prefixes, recovery, report)) return false;
+        ref tail = make UInt64 { no_node() };
+        if (module_postpon_tail(nodes, tree.revision, tree.used, tree.root, tail) && tail != no_node() &&
+            module_tail(nodes, tree.revision, tree.used, tree.root, tail) && tail != no_node()) {
+            (state.root_postpon_first <- tail + 1:UInt64):void
+        }
     } else {
         if (!recovering || state.resume_after != report.node || !recovery_body_available(recovery, report.node)) {
             state.outstanding <- true;
@@ -3232,7 +3263,12 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
     val reader_result <- 0:UInt8;
     val bottom <- no_node();
     val callee <- no_node();
+    val root_postpon_first <- state.root_postpon_first;
     for (at in first .. tree.used) {
+        if (at == root_postpon_first) {
+            state.root_prefix_last <- sites[tree.root].last_defer;
+            (sites[tree.root].last_defer <- no_node()):void
+        };
         if (!names[at].object_body_deferred && needs_body_check(demand, at) &&
             recovery_body_available(recovery, at)) {
             if (recovering && state.remaining == 0:UInt64) {
@@ -3250,7 +3286,12 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
             } else {
                 if (at < demand.size && demand[at].slot_body) { (slot_bodies <- true):void };
                 report.diagnostic <- check_event(
-                    nodes, names, links, facts, views, demand, constructions, sites, at, tree.used, tree.revision, text);
+                    nodes, names, links, facts, views, demand, constructions, sites, at, tree.used, tree.revision, text,
+                    root_postpon_first);
+                if (root_postpon_first != no_node() && at < root_postpon_first &&
+                    state.root_prefix_oldest == no_node() && sites[tree.root].last_defer != no_node()) {
+                    (state.root_prefix_oldest <- sites[tree.root].last_defer):void
+                };
                 if (report.diagnostic == 0:UInt8 && facts[at].scope_void_suffix &&
                     state.first_scope_suffix == no_node()) {
                     (state.first_scope_suffix <- at):void
@@ -3318,6 +3359,30 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
             recovery_body_available(recovery, at) && invocation_reached(nodes, sites, at, tree.used, tree.revision)) {
             (delayed_calls <- true):void
         }
+    };
+    # At a prefix call, suffix registrations are already active. The event walk
+    # can answer this last part of the numeric check only after collecting them.
+    val numeric_use <- sites[tree.root].previous_defer;
+    sites[tree.root].previous_defer <- no_node();
+    if (numeric_use != no_node() && sites[tree.root].last_defer != no_node() &&
+        recovery_body_available(recovery, numeric_use)) {
+        if (!recovering) {
+            report.node <- numeric_use;
+            report.diagnostic <- unproved_numeric_fault_route();
+            state.outstanding <- can_recover;
+            return false
+        };
+        if (state.remaining == 0:UInt64) {
+            state.outstanding <- true;
+            return true
+        };
+        retain_completion_rejection(nodes, recovery, state, numeric_use, unproved_numeric_fault_route(), tree.used, tree.revision)
+    };
+    # The suffix enters first. Each segment already has its own LIFO links.
+    if (state.root_prefix_last != no_node()) {
+        sites[state.root_prefix_oldest].previous_defer <- sites[tree.root].last_defer;
+        sites[tree.root].last_defer <- state.root_prefix_last;
+        (state.root_prefix_last <- no_node()):void
     };
     # A scope can call a receiver written later in the module. Consume the
     # complete event rows before resolving any attachment-dependent suffix.

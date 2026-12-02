@@ -162,6 +162,18 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: the unbraced throwing arm requires an unguarded catch-all\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 57)
         fputs(": error: only arms are allowed as direct case items\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 202)
+        fputs(": error: ordinary module items must precede the postpon suffix\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 203)
+        fputs(": error: postpon is only allowed at module top level\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 204)
+        fputs(": error: module startup catches are outside the supported compiler profile\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 205)
+        fputs(": error: a postpon body requires single braces\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 206)
+        fputs(": error: this binding is established after the postpon suffix runs\n", stderr);
+    else if (diagnostic->stage == 5 && diagnostic->code == 207)
+        fputs(": error: a root deferred catch with postpon is outside the supported compiler profile\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 50)
         fputs(": error: expected ref after not init\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 51)

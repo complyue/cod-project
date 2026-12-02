@@ -35,7 +35,7 @@ using "./../SourceAccess.cod" locate_source_position;
 using "./../syntax/ParserStorage.cod" {
     AstRow, Tokens, ExprNodes, no_node, syntax_first, syntax_past, ModuleSelectionSites, inspect_module_selection,
     BulkSelectionSites, inspect_bulk_selection, PublicView { DefaultPublic },
-    first_module_item, module_tail, SequenceEntry, inspect_sequence_entry, CallableSites, inspect_callable, inspect_default_set,
+    first_module_item, first_module_postpon, module_tail, SequenceEntry, inspect_sequence_entry, CallableSites, inspect_callable, inspect_default_set,
     DeclarationSites, inspect_declaration, module_item_publication, SourceSpan,
 };
 using "./../syntax/ParserStorage.cod" ModuleSelectionMode { UseResource, ReexportResource };
@@ -989,6 +989,12 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
     where {const owner S, owner D, owner W, owner H, const owner L, owner R, owner G} {
     val delivered <- Complete;
     val initializer <- first_library_initialization(nodes, work, result.frontend.tree);
+    if (initializer == no_node()) {
+        ref suffix = make UInt64 { no_node() };
+        if (!first_module_postpon(nodes, result.frontend.tree.revision, result.frontend.tree.used,
+            result.frontend.tree.root, suffix)) return Rejected;
+        (initializer <- suffix):void
+    };
     if (progress[0:UInt64].entry == 0:UInt8) {
         if (initializer != no_node()) {
             delivered <- report_graph_rejection(source, lines, diagnostic, module_binding_failed(), 111:UInt8,
@@ -1970,7 +1976,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             outstanding <- false;
             resume_after <- no_node(); slot_bodies <- false; builder_append <- false; deferred_aggregates <- false;
             text_slice <- false; text_bounds <- false; deferred_checks <- false; delayed_calls <- false;
-            first_scope_suffix <- no_node()
+            first_scope_suffix <- no_node();
+            root_postpon_first <- no_node(); root_prefix_last <- no_node(); root_prefix_oldest <- no_node()
         };
         val exception_checked <- false;
         try {
