@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-02 — Select the regional manager when placing a vector
+
+<a id="k-seed-regional-instance-manager-20261202"></a>
+**K-SEED-REGIONAL-INSTANCE-MANAGER-20261202.** The seed checks the required product root and saves its selected target in each region-placed instance. `VectorRootSelection` returns 1329 after the named owner root changes. The same construction site and forwarding call return 1329 or 2913 according to the receiving instance. The imported schema alias and rebind during field initialization preserve the recorded selection. A failed initializer publishes no instance. Vector growth through `O.reuser` reuses without a new backing reservation, allocates fresh on a miss, and preserves the old backing and manager on metadata or backing allocation refusal. Wrong root mode, type, access or owner preserves previous compiler artifacts. [Root binding](design/RegionalOwnership.md#owner-root-binding-at-placement) · [Seed source](https://github.com/complyue/cod-project/commit/862fee47eee4e07c8aa24dcdaeada4b7eaae9c85)
+Full seed translation of the same booter source produced byte-identical LLVM IR and C providers.
+
 ## 2026-12-02 — Initialize fixed dependencies and retain bounded regional offers
 
 <a id="k-booter-dependency-startup-20261202"></a>
