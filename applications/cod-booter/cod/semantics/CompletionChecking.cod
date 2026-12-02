@@ -1626,11 +1626,11 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         val regional <- region_holder_access(nodes, owner_site) != NotRegionHolder ||
             inspect_region_construction(nodes, revision, used, owner_site, acquisition);
         val category <- if (regional) { region_capacity_identity() } else { out_of_memory_identity() };
-        val diagnostic <- route_failure(nodes, names, links, facts, sites, at, used, revision,
+        val allocation_diagnostic <- route_failure(nodes, names, links, facts, sites, at, used, revision,
             category, 0:UInt8, possible_failure());
-        if (diagnostic != 0:UInt8 || !(at < views.size && (case views[at] of {
+        if (allocation_diagnostic != 0:UInt8 || !(at < views.size && (case views[at] of {
             PreparedSumConstruction -> true; _ -> false
-        }))) return diagnostic
+        }))) return allocation_diagnostic
     };
     ref failure = make ExceptionType {
         defining_module <- 0:UInt64; declaration <- no_node(); checked <- false;

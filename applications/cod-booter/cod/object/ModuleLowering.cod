@@ -5,6 +5,7 @@ using "./AggregateObjectPlan.cod" {
     ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity,
     ObjectAggregateOperation {
         NoObjectAggregateOperation, ConstructNullFields, ConstructBits, AcquireRegion, BindRegion, ProjectRegionRoot,
+        SumConstructorEntry, SumConstructorField, SumConstructorArgument, CallSumConstructor,
         DeliverBitsResult, SnapshotBitsReturn, ReceiveBitsCall, AdditionCopies, SnapshotProductArgument, SnapshotProductLocal,
         ConstructReferenceRecord, ProjectStoredReference, InitializeStoredReference, InitializeBitsField, ReceiveBitsFields, ReceiveBitsField,
         ProjectBitsField, ConstructArray, IndexArray, ReplaceBits, GenericOperationCopy, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField
@@ -101,8 +102,7 @@ using "./../semantics/NameResolution.cod" {
 };
 using "./../semantics/NativeDeclarations.cod" { SuppliedViews, object_native_width, has_object_native_call,
     SuppliedView { PreparedObjectNativeHere, BoundReferenceSymbol, ObjectTextInstallation,
-        ObjectHandleSymbolRead, ObjectHandleSymbolInstallation,
-        PreparedSumConstructor, PreparedSumConstruction, PreparedSumArgument, PreparedSumField } };
+        ObjectHandleSymbolRead, ObjectHandleSymbolInstallation } };
 using "./../semantics/NativeDeclarations.cod" SuppliedView { PreparedNativeLoanCall, PreparedNativeOperand, PreparedObjectAcquisition };
 using "./HereObjectPlan.cod" {
     HereObjectSites, HereObjectSite, HereOwnerCaptures, HereOwnerCapture, needs_here_outcomes, collect_here_objects,
@@ -257,7 +257,6 @@ data ReferenceSite {
 array ReferenceSites[UInt64]:ReferenceSite;
 
 data LoweringState {
-    const ref declarations:const SuppliedViews,
     const ref adapters:const ObjectNativeSites,
     const ref here:const HereObjectSites,
     const ref here_owners:const HereOwnerCaptures,
@@ -3499,8 +3498,8 @@ func prepare_sum_constructor_operands(nodes:const ExprNodes in N, names:const Na
     val argument <- first;
     for (unused in 0:UInt64 .. state.syntax_used) {
         if (argument == no_node()) return true;
-        case state.declarations[argument] of {
-            PreparedSumArgument { val operand <-, } -> {
+        case state.aggregates[argument] of {
+            SumConstructorArgument { val operand <-, } -> {
                 lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, operand);
                 if (!state.live || plan.diagnostic != 0:UInt8) return false
             };
@@ -3518,8 +3517,8 @@ func lower_sum_constructor_call(nodes:const ExprNodes in N, names:const NameBind
     at:UInt64, definition:UInt64, first:UInt64, ordered:UInt64, owner_site:UInt64, tag:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F,
         const owner S, owner C, owner P, owner R} {
-    val words <- case state.declarations[definition] of {
-        PreparedSumConstructor { val words <-, } -> words;
+    val words <- case state.aggregates[definition] of {
+        SumConstructorEntry { val words <-, } -> words;
         _ -> 0:UInt64
     };
     if (words == 0:UInt64) { plan.diagnostic <- invalid_native_module(); return };
@@ -3551,8 +3550,8 @@ func lower_sum_constructor_call(nodes:const ExprNodes in N, names:const NameBind
             (emit(code, plan, store_target(), reserved, completion)):void;
             return
         };
-        case state.declarations[argument] of {
-            PreparedSumArgument { val operand <-, val next_formal <-, } -> {
+        case state.aggregates[argument] of {
+            SumConstructorArgument { val operand <-, val next_formal <-, } -> {
                 emit(code, plan, pass_argument(), slot(operand), 0:UInt64);
                 (argument <- next_formal):void
             };
@@ -4243,12 +4242,11 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (at >= state.syntax_used) { plan.diagnostic <- invalid_native_module(); return; };
     plan.node <- at;
     val cell <- no_node();
-    if (at < state.declarations.size) {
-        case state.declarations[at] of {
-            PreparedSumConstruction { val definition <-, val first_argument <-, val first_formal_argument <-,
-                val owner_site <-, val tag <-, } -> {
+    if (at < state.aggregates.size) {
+        case state.aggregates[at] of {
+            CallSumConstructor { val definition <-, val first <-, val ordered <-, val owner_site <-, val tag <-, } -> {
                 lower_sum_constructor_call(nodes, names, links, interfaces, facts, sites, code, plan, state,
-                    at, definition, first_argument, first_formal_argument, owner_site, tag);
+                    at, definition, first, ordered, owner_site, tag);
                 return
             };
             _ -> {}
@@ -5739,9 +5737,9 @@ func receive_lexical_handles(code:NativeCommands in C, plan:NativePlan in P, sta
 
 func constructor_parameter_count(state:const LoweringState in R, definition:UInt64) -> UInt64
     where {const owner R} {
-    if (definition >= state.declarations.size) return 0:UInt64;
-    return case state.declarations[definition] of {
-        PreparedSumConstructor -> 2:UInt64;
+    if (definition >= state.aggregates.size) return 0:UInt64;
+    return case state.aggregates[definition] of {
+        SumConstructorEntry -> 2:UInt64;
         _ -> 0:UInt64
     }
 }
@@ -5751,15 +5749,15 @@ func receive_sum_destination(links:const NameWork in L, code:NativeCommands in C
     where {const owner L, owner C, owner P, const owner R} {
     val reserved <- new_slot(plan);
     val member <- no_node();
-    case state.declarations[definition] of {
-        PreparedSumConstructor { val first_field <-, val owner_role <-, } -> {
+    case state.aggregates[definition] of {
+        SumConstructorEntry { val first_field <-, val owner_role <-, } -> {
             emit(code, plan, receive_parameter(), reserved, 0:UInt64);
             if (owner_role != no_node()) { emit(code, plan, receive_parameter(), slot(owner_role), 1:UInt64) };
             member <- first_field;
             for (unused in 0:UInt64 .. state.syntax_used) {
                 if (member == no_node()) return;
-                case state.declarations[member] of {
-                    PreparedSumField { val offset <-, } -> {
+                case state.aggregates[member] of {
+                    SumConstructorField { val offset <-, } -> {
                         command(code, plan, offset_address(), slot(member), reserved, offset, 0:UInt64)
                     };
                     _ -> { plan.diagnostic <- invalid_native_module(); return }
@@ -6269,7 +6267,6 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         }
     };
     const ref state = make LoweringState {
-        declarations = views;
         adapters = adapters;
         here = here;
         here_owners = here_owners;

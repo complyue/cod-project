@@ -40,7 +40,7 @@ using "./NameResolution.cod" {
     named_region_schema, owned_region_binding,
     NameBindings, NameWork, builtin_bool, builtin_u8, builtin_u64, record_type, find_named_field, locate_named_field, locate_record_field, array_type, formal_binding, ordinary_selection,
     owner_binding, local_binding, callable_binding, native_scalar, record_initializer_label, enclosing_callable,
-    readonly_sum_loan_parameter
+    readonly_sum_loan_parameter, sum_constructor_binding
 };
 using "./../graph/ModuleExports.cod" { SelectedExports, array_export, record_export, sum_export, callable_export, ordinary_callable_shape };
 using "./DeclarationTypes.cod" { DeclaredType, DeclaredExpressionResult, describe_type, describe_record_member, local_sum_constructor, SumConstructorPosition, remember_type, type_module, type_identity };
@@ -209,7 +209,8 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const 
             if (requested != no_node() && (local.mode == ValueLocal || names[requested].kind == ordinary_selection()))
                 return true
         };
-        if (work[at].inline_sum_initializer || work[at].array_construction ||
+        if (names[at].kind == sum_constructor_binding() ||
+            work[at].inline_sum_initializer || work[at].array_construction ||
             inspect_index_selection(nodes, revision, used, at, index) ||
             case_pattern(nodes, used, at) == ConstructorCaseTarget)
             return true;
