@@ -5093,8 +5093,8 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
         if (extent_descriptor(facts[receiver].kind)) {
             lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, receiver);
             if (!state.live || plan.diagnostic != 0:UInt8) return;
-            val address <- descriptor_word(code, plan, slot(receiver), facts[at].word_offset);
-            emit(code, plan, if (facts[at].kind == fit_residual()) { copy_word() } else { load_target() }, slot(at), address);
+            val descriptor_field <- descriptor_word(code, plan, slot(receiver), facts[at].word_offset);
+            emit(code, plan, if (facts[at].kind == fit_residual()) { copy_word() } else { load_target() }, slot(at), descriptor_field);
             return
         };
         if (facts[receiver].kind == source_array_loan() || facts[receiver].kind == never_result()) {
