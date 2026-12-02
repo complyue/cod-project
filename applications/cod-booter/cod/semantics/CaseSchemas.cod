@@ -32,7 +32,7 @@ using "./../syntax/ParserStorage.cod" {
     OwnerConstraintSyntax { ReadonlyOwnerConstraint, WritableOwnerConstraint, NotOwnerConstraint },
     CaseSites, inspect_case, CaseArmSites, inspect_case_arm, case_pattern,
     MembershipSites, inspect_type_membership,
-    CasePatternSyntax { NamedCaseMember, ConstructorCaseTarget, AnyCaseTarget },
+    CasePatternSyntax { NamedCaseMember, ConstructorCaseTarget, AnyCaseTarget, ReferenceCaseTarget }, inspect_case_receiver,
     ConstructorCaseSites, inspect_constructor_case, CaseReceiverSites, inspect_case_value_receiver,
     SequenceEntry, inspect_sequence_entry, SequenceSyntax { ArgumentSequence, BlockSequence, CaseReceiverSequence, FormalSequence },
     FieldSelectionSites, inspect_field_selection, name_syntax, NameSyntax { OrdinaryName },
@@ -150,6 +150,9 @@ export data ConstructorCaseFact =
         formal_owner:bool, nullable:bool, readonly:bool, fixed:bool,
     } |
     StoredProductAlias { input:UInt64, formal:UInt64, } |
+    StoredRecordCaseReceiver {
+        subject:UInt64, owner_site:UInt64, target:DeclaredType, formal_owner:bool, readonly:bool,
+    } |
     StoredExtentField {
         receiver:UInt64, owner_site:UInt64, field:UInt64, record:DeclaredType,
         formal_owner:bool, readonly:bool, fixed:bool,
@@ -512,9 +515,9 @@ func read_local_reference_field(nodes:const ExprNodes in N, names:const NameBind
             return true
         };
         if (module != 0:UInt64 || names[marker].kind != record_type() ||
-            identity >= aggregate.size || aggregate[identity].declared_c ||
-            (aggregate[identity].storage != CoDBitsAggregate && aggregate[identity].storage != CLayoutBitsRecord))
-            return false;
+            identity >= aggregate.size || aggregate[identity].declared_c) return false;
+        val storage <- aggregate[identity].storage;
+        if (storage != CoDBitsAggregate && storage != CLayoutBitsRecord && storage != NonBitsAggregate) return false;
         array.target_kind <- record_type();
         array.target_module <- module;
         array.target_identity <- identity;
@@ -1427,7 +1430,11 @@ func prepare_sum_case(source:const SourceBytes in S, nodes:const ExprNodes in N,
     if (work[at].case_schema_prepared) return true;
     ref choice = make CaseSites { subject <- no_node(); items <- no_node() };
     if (!inspect_case(nodes, revision, used, at, choice)) return true;
-    if (case facts[choice.subject] of { StoredExtentField -> true; _ -> false }) return true;
+    if (case facts[choice.subject] of {
+        StoredExtentField -> true;
+        StoredProductReference { val nullable <-, } -> nullable;
+        _ -> false
+    }) return true;
     if (!prepare_value_sum_case(source, nodes, names, selected, work, spellings, spelling_used,
         interfaces, published, aggregate, facts, at, choice, used, revision, report)) return false;
     if (work[at].case_schema_prepared) return true;
@@ -1488,6 +1495,12 @@ func describe_received_product(facts:const ConstructorCaseFacts in F, site:UInt6
 func describe_inline_product(facts:const ConstructorCaseFacts in F, site:UInt64,
     type:DeclaredType in T) -> bool where {const owner F, owner T} {
     case facts[site] of {
+        StoredRecordCaseReceiver { val target <-, } -> {
+            type.kind <- target.kind;
+            type.defining_module <- target.defining_module;
+            type.identity <- target.identity;
+            return true
+        };
         ProductMemberRecordField { val target <-, } -> {
             type.kind <- target.kind;
             type.defining_module <- target.defining_module;
@@ -1962,6 +1975,35 @@ func prepare_product_member_field(source:const SourceBytes in S, nodes:const Exp
     return true
 }
 
+# This row describes the receiver's field schema. Operand checking
+# establishes its type, owner, access and presence from the selected subject.
+func prepare_stored_record_case_receiver(nodes:const ExprNodes in N, work:const NameWork in W,
+    facts:ConstructorCaseFacts in F, pattern:UInt64, used:UInt64, revision:UInt64) -> void
+    where {const owner N, const owner W, owner F} {
+    val arm <- work[pattern].enclosing_case_arm;
+    if (arm <= pattern || arm >= used || case_pattern(nodes, used, pattern) != ReferenceCaseTarget) return;
+    val case_site <- work[arm].arm_case;
+    if (case_site <= arm || case_site >= used) return;
+    ref choice = make CaseSites { subject <- no_node(); items <- no_node() };
+    if (!inspect_case(nodes, revision, used, case_site, choice) || choice.subject >= pattern) return;
+    ref binding = make UInt64 { no_node() };
+    ref receiver = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    if (!inspect_case_receiver(nodes, revision, used, pattern, binding) ||
+        inspect_binding(nodes, revision, used, binding, receiver) != TypedBinding) return;
+    case facts[choice.subject] of {
+        StoredProductReference { val target <-, val owner_site <-, val formal_owner <-, val readonly <-, val nullable <-, }
+            | nullable -> {
+            (facts[pattern] <- make StoredRecordCaseReceiver {
+                subject <- choice.subject; owner_site <- owner_site; target <- target; formal_owner <- formal_owner;
+                readonly <- readonly || receiver.readonly
+            }):void
+        };
+        _ -> {}
+    }
+}
+
 func prepare_stored_reference_field(source:const SourceBytes in S, nodes:const ExprNodes in N,
     names:const NameBindings in B, selected:const SelectedExports in E, work:const NameWork in W,
     spellings:const SourceBytes in G, spelling_used:UInt64, interfaces:const ModuleInterfaces in G,
@@ -2005,6 +2047,14 @@ func prepare_stored_reference_field(source:const SourceBytes in S, nodes:const E
         }
     } else {
         case facts[origin] of {
+            StoredRecordCaseReceiver { val target <-, val owner <- owner_site, val access <- readonly,
+                val formal <- formal_owner, } -> {
+                record.identity <- target.identity;
+                record.defining_module <- target.defining_module;
+                owner_site <- owner;
+                readonly <- access;
+                (formal_owner <- formal):void
+            };
             ArrayFieldRecordFormal { val type <- value_type, val origin_owner <- owner_site, val access <- readonly, } -> {
                 record.identity <- type.identity;
                 record.defining_module <- type.defining_module;
@@ -3800,6 +3850,7 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
         };
         if (!prepare_product_member_field(source, nodes, names, work, products, arrays, member_fields, module,
             facts, at, used, revision, report)) return false;
+        prepare_stored_record_case_receiver(nodes, work, facts, at, used, revision);
         prepare_stored_reference_field(source, nodes, names, selected, work, spellings, spelling_used,
             interfaces, published, aggregate, views, facts, at, used, revision);
         if (completion_syntax(nodes, at) == ReturnCompletion &&
