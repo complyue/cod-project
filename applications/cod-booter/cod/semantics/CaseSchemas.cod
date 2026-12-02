@@ -61,6 +61,7 @@ export data ConstructorCaseFact =
     FieldLoanCaseSubject { expression:UInt64, receiver:UInt64, count:UInt64, } |
     ReceiptCaseSubject { expression:UInt64, receipt:UInt64, arm:UInt64, count:UInt64, } |
     CaseSumFormal { definition:UInt64, owner_site:UInt64, readonly:bool, value_type:DeclaredType, } |
+    ValueProductFormal { definition:UInt64, value_type:DeclaredType, } |
     InlineProductFormal {
         definition:UInt64, owner_site:UInt64, value_type:DeclaredType,
         readonly:bool, demand_on_use:bool, c_storage:bool,
@@ -141,6 +142,17 @@ export data ConstructorCaseFact =
     StoredProductAlias { input:UInt64, formal:UInt64, };
 export array ConstructorCaseFacts[UInt64]:ConstructorCaseFact;
 
+func value_product_annotation(names:const NameBindings in B, selected:const SelectedExports in E,
+    mode:FormalMode, binding:const BindingSites in T, used:UInt64) -> bool
+    where {const owner B, const owner E, const owner T} {
+    if ((mode != ValueFormal && mode != ExplicitValueFormal) || binding.owner_name != no_node() ||
+        binding.annotation >= used) return false;
+    val at <- binding.annotation;
+    return names[at].kind == record_type() ||
+        (names[at].kind == ordinary_selection() && names[at].declaration < used &&
+         selected[(names[at].declaration):AstRow].kind == record_export())
+}
+
 export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, work:const NameWork in W, used:UInt64, revision:UInt64)
     -> bool where {const owner N, const owner B, const owner E, const owner W} {
@@ -166,15 +178,17 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const 
             };
             _ -> false
         }) return true;
-        if (names[at].scope == no_node() &&
-            inspect_formal(nodes, revision, used, at, formal) == OrdinaryFormal && formal.mode == ReferenceFormal &&
-            formal_binding_is_fixed(nodes, revision, used, at) &&
-            inspect_binding(nodes, revision, used, formal.binding, binding) == TypedBinding &&
-            binding.readonly && binding.target_type < used &&
-            (names[binding.target_type].kind == record_type() ||
-             (names[binding.target_type].kind == ordinary_selection() &&
-              names[binding.target_type].declaration < used &&
-              selected[(names[binding.target_type].declaration):AstRow].kind == record_export()))) return true;
+        if (inspect_formal(nodes, revision, used, at, formal) == OrdinaryFormal &&
+            inspect_binding(nodes, revision, used, formal.binding, binding) == TypedBinding) {
+            if (value_product_annotation(names, selected, formal.mode, binding, used)) return true;
+            if (names[at].scope == no_node() && formal.mode == ReferenceFormal &&
+                formal_binding_is_fixed(nodes, revision, used, at) &&
+                binding.readonly && binding.target_type < used &&
+                (names[binding.target_type].kind == record_type() ||
+                 (names[binding.target_type].kind == ordinary_selection() &&
+                  names[binding.target_type].declaration < used &&
+                  selected[(names[binding.target_type].declaration):AstRow].kind == record_export()))) return true
+        };
     };
     return false
 }
@@ -558,14 +572,22 @@ func prepare_case_loan_formals(nodes:const ExprNodes in N, names:const NameBindi
     val owner_site <- no_node();
     val required <- ReadonlyOwnerConstraint;
     val storage <- CLayoutBitsRecord;
+    val prepared <- false;
     for (unused in 0:UInt64 .. used) {
         if (formal >= used) return;
-        if (inspect_formal(nodes, revision, used, formal, parameter) == OrdinaryFormal &&
-            parameter.mode == ReferenceFormal &&
+        prepared <- inspect_formal(nodes, revision, used, formal, parameter) == OrdinaryFormal &&
             inspect_binding(nodes, revision, used, parameter.binding, binding) == TypedBinding &&
-            binding.name < used && binding.owner_name < used &&
-            names[binding.name].kind == formal_binding() &&
-            names[binding.name].declaration == formal && names[binding.owner_name].kind == owner_binding() &&
+            binding.name < used && names[binding.name].kind == formal_binding() &&
+            names[binding.name].declaration == formal;
+        if (prepared &&
+            value_product_annotation(names, selected, parameter.mode, binding, used) &&
+            describe_type(nodes, names, selected, binding.annotation, 0:UInt64, revision, used, type) &&
+            type.kind == record_type() && case_bits_type(type, aggregate, interfaces, published)) {
+            facts[formal] <- make ValueProductFormal { definition <- definition; value_type <- type };
+            if (first == no_node()) { (first <- formal):void }
+        };
+        if (prepared && parameter.mode == ReferenceFormal && binding.owner_name < used &&
+            names[binding.owner_name].kind == owner_binding() &&
             describe_type(nodes, names, selected, binding.annotation, 0:UInt64, revision, used, type)) {
             owner_site <- names[binding.owner_name].declaration;
             if (owner_site < used && remember_array_field_record_formal(nodes, names, selected, interfaces,
@@ -1259,6 +1281,12 @@ func describe_inline_product(facts:const ConstructorCaseFacts in F, site:UInt64,
             return true
         };
         InlineProductFormal { val product <- value_type, } -> {
+            type.kind <- product.kind;
+            type.defining_module <- product.defining_module;
+            type.identity <- product.identity;
+            return true
+        };
+        ValueProductFormal { val product <- value_type, } -> {
             type.kind <- product.kind;
             type.defining_module <- product.defining_module;
             type.identity <- product.identity;
@@ -3079,13 +3107,15 @@ export func needs_constructor_case_plan(nodes:const ExprNodes in N, names:const 
                 _ -> false
             })) return true
         };
-        if (inspect_formal(nodes, revision, used, at, formal) == OrdinaryFormal && formal.mode == ReferenceFormal &&
-            inspect_binding(nodes, revision, used, formal.binding, binding) == TypedBinding &&
-            binding.owner_name < used && binding.target_type < used &&
-            (!binding.readonly || !is_function(nodes, names[at].scope)) &&
-            (names[binding.target_type].kind == record_type() ||
-                (names[binding.target_type].kind == ordinary_selection() &&
-                 selected[(names[binding.target_type].declaration):AstRow].kind == record_export()))) return true;
+        if (inspect_formal(nodes, revision, used, at, formal) == OrdinaryFormal &&
+            inspect_binding(nodes, revision, used, formal.binding, binding) == TypedBinding) {
+            if (value_product_annotation(names, selected, formal.mode, binding, used)) return true;
+            if (formal.mode == ReferenceFormal && binding.owner_name < used && binding.target_type < used &&
+                (!binding.readonly || !is_function(nodes, names[at].scope)) &&
+                (names[binding.target_type].kind == record_type() ||
+                 (names[binding.target_type].kind == ordinary_selection() &&
+                  selected[(names[binding.target_type].declaration):AstRow].kind == record_export()))) return true
+        };
         if (inspect_local_binding(nodes, revision, used, at, local) &&
             ((local.mode == ReferenceLocal &&
               aggregate_initializer_syntax(nodes, names, local.initializer, used, revision, construction)) ||

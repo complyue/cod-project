@@ -15,10 +15,13 @@ using "./../semantics/NativeDeclarations.cod" {
     SuppliedViews, SuppliedView { PreparedArrayConstruction, PreparedGenericConstruction, ObjectScalarIndex },
     ArraySlotElement { ProductArrayElement, SumArrayElement, ByteArrayElement }, declared_c_layout,
 };
-using "./../semantics/OperandChecking.cod" { OperandFacts, scalar_kind, scalar_u8, never_result, independent_product_bits, independent_sum_bits };
+using "./../semantics/OperandChecking.cod" {
+    OperandFacts, scalar_kind, scalar_u8, never_result, independent_product_bits, independent_sum_bits,
+    prepared_product_argument,
+};
 using "./../semantics/CaseSchemas.cod" {
     ConstructorCaseFacts, ConstructorCaseFact {
-        NoConstructorCase, CaseSumFormal, InlineProductFormal, WritableLocalProductFormal, DirectCaseSubject, FieldLoanCaseSubject, CaseConstructor,
+        NoConstructorCase, CaseSumFormal, ValueProductFormal, InlineProductFormal, WritableLocalProductFormal, DirectCaseSubject, FieldLoanCaseSubject, CaseConstructor,
         CaseFieldReceipt, LexicalSumReference, ConstructedProductReference, BoundBitsArray, StoredArrayElementReference,
         FreshSumArgument, FreshSumInvocation, ImportedFreshSumInvocation, BitsConstruction, BitsFieldInitializer, BitsPlaceTransfer, InlineProductField,
         IndexedAggregateLoan, IndexedAggregateDestination, AggregateLoanInvocation,
@@ -37,6 +40,7 @@ export data ObjectAggregateOperation =
     DeliverSumResult { layout:UInt64, } |
     SnapshotSumReturn { words:UInt64, layout:UInt64, } |
     ReceiveSumCall { words:UInt64, } |
+    SnapshotProductArgument { words:UInt64, layout:UInt64, } |
     AcquireRegion { capacity:UInt64, words:UInt64, first:UInt64, } |
     BindRegion { input:UInt64, } |
     ConstructReferenceRecord { owner_site:UInt64, words:UInt64, first:UInt64, } |
@@ -202,6 +206,13 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
             };
             SnapshotSumReturn { val layout <-, } -> {
                 (commands <- add_commands(commands, add_commands(3:UInt64, copy_command_count(plans, layout)))):void
+            };
+            SnapshotProductArgument { val layout <-, } -> {
+                # Cover the written snapshot and the additional inline copy
+                # when this argument belongs to a repeated registration.
+                copy <- copy_command_count(plans, layout);
+                commands <- add_commands(commands, add_commands(1:UInt64, copy));
+                (commands <- add_commands(commands, add_commands(1:UInt64, copy))):void
             };
             ReceiveSumCall -> { (commands <- add_commands(commands, 3:UInt64)):void };
             ReceiveBitsField { val layout <-, } -> {
@@ -527,12 +538,21 @@ export func prepare_object_aggregates(cases:const ConstructorCaseFacts in C, lin
     val physical <- no_node();
     ref root_type = make DeclaredType { kind <- named_region_schema(); defining_module <- 0:UInt64; identity <- no_node() };
     ref result_type = make DeclaredType { kind <- sum_type(); defining_module <- 0:UInt64; identity <- no_node() };
+    ref argument_type = make DeclaredType { kind <- record_type(); defining_module <- 0:UInt64; identity <- no_node() };
     for (back in 0:UInt64 .. used) {
         at <- used - back - 1:UInt64;
         if (!prepare_allocation(views, layouts, interfaces, local_types, prefixes, c_layouts, plans,
             at, facts[at].c_record_storage)) return at;
         case cases[at] of {
             NoConstructorCase -> {
+                if (facts[at].kind == prepared_product_argument()) {
+                    argument_type.defining_module <- facts[at].identity_module;
+                    argument_type.identity <- facts[at].identity;
+                    words <- object_extent(argument_type, layouts, interfaces, published);
+                    recipe <- copy_layout(argument_type, interfaces, local_types, prefixes, plans);
+                    if (words == 0:UInt64 || words > 1152921504606846975:UInt64 || recipe == no_node()) return at;
+                    (plans[at] <- make SnapshotProductArgument { words <- words; layout <- recipe }):void
+                };
                 if (facts[at].kind == independent_sum_bits() &&
                     (facts[at].call_definition != no_node() || links[at].imported_function != no_node())) {
                     result_type.defining_module <- facts[at].identity_module;
@@ -562,6 +582,9 @@ export func prepare_object_aggregates(cases:const ConstructorCaseFacts in C, lin
                 (plans[at] <- make SnapshotSumReturn { words <- words; layout <- recipe }):void
             };
             ValueCaseSubject -> {};
+            ValueProductFormal { val type <- value_type, } -> {
+                if (object_extent(type, layouts, interfaces, published) == 0:UInt64) return at
+            };
             InlineProductFormal { val type <- value_type, } -> {
                 if (object_extent(type, layouts, interfaces, published) == 0:UInt64) return at
             };

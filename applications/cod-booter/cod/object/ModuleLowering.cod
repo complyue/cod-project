@@ -4,7 +4,7 @@ using "./AggregateObjectPlan.cod" {
     ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity,
     ObjectAggregateOperation {
         NoObjectAggregateOperation, ConstructNullFields, ConstructBits, AcquireRegion, BindRegion, ProjectRegionRoot,
-        DeliverSumResult, SnapshotSumReturn, ReceiveSumCall,
+        DeliverSumResult, SnapshotSumReturn, ReceiveSumCall, SnapshotProductArgument,
         ConstructReferenceRecord, ProjectStoredReference, InitializeStoredReference, InitializeBitsField, ReceiveBitsFields, ReceiveBitsField,
         ProjectBitsField, ConstructArray, IndexArray, ReplaceBits, GenericOperationCopy, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField
     }
@@ -773,12 +773,25 @@ func register_fixed_action(code:NativeCommands in C, plan:NativePlan in P, state
     }
 }
 
-func deferred_argument_end(links:const NameWork in L, first:UInt64, used:UInt64) -> UInt64 where {const owner L} {
+func deferred_argument_words(state:const LoweringState in R, argument:UInt64) -> UInt64
+    where {const owner R} {
+    if (argument >= intrinsic (len)(state.aggregates)) return 1:UInt64;
+    return case state.aggregates[argument] of {
+        SnapshotProductArgument { val words <-, } -> words;
+        _ -> 1:UInt64
+    }
+}
+
+func deferred_argument_end(links:const NameWork in L, state:const LoweringState in R, first:UInt64) -> UInt64
+    where {const owner L, const owner R} {
     val argument <- first;
     val past <- defer_header_words();
-    for (unused in 0:UInt64 .. used) {
+    val words <- 0:UInt64;
+    for (unused in 0:UInt64 .. state.syntax_used) {
         if (argument == no_node()) return past;
-        past <- past + 1:UInt64;
+        words <- deferred_argument_words(state, argument);
+        if (words > 1152921504606846975:UInt64 - past) return no_node();
+        past <- past + words;
         (argument <- links[argument].next):void
     };
     return no_node()
@@ -788,19 +801,38 @@ func register_repeated_action(links:const NameWork in L, code:NativeCommands in 
     state:LoweringState in R, action:UInt64, first:UInt64, source_at:UInt64) -> void
     where {const owner L, owner C, owner P, owner R} {
     if (state.defer_head == no_node()) { plan.diagnostic <- invalid_native_module(); return };
-    val words <- deferred_argument_end(links, first, state.syntax_used);
+    val words <- deferred_argument_end(links, state, first);
     if (words == no_node()) { plan.diagnostic <- invalid_native_module(); return };
     val record <- new_slot(plan);
     val status <- new_slot(plan);
     command(code, plan, acquire_defer_record(), record, words, status, 0:UInt64);
     guard_word(code, plan, state, record, true, out_of_memory_identity(), source_at);
     val argument <- first;
-    for (offset in defer_header_words() .. words) {
-        # The prepared word already holds either value bits or the selected borrow.
-        emit(code, plan, store_target(), descriptor_word(code, plan, record, offset), slot(argument));
+    val offset <- defer_header_words();
+    val destination <- no_node();
+    val layout <- no_node();
+    for (unused in 0:UInt64 .. state.syntax_used) {
+        if (argument == no_node()) {
+            push_defer_record(code, plan, state.defer_head, record, action, true);
+            return
+        };
+        destination <- descriptor_word(code, plan, record, offset);
+        layout <- if (argument < intrinsic (len)(state.aggregates)) {
+            case state.aggregates[argument] of {
+                SnapshotProductArgument { val recipe <- layout, } -> recipe;
+                _ -> no_node()
+            }
+        } else { no_node() };
+        if (layout == no_node()) {
+            emit(code, plan, store_target(), destination, slot(argument))
+        } else {
+            copy_active_bits(code, plan, state, destination, slot(argument), layout)
+        };
+        offset <- offset + deferred_argument_words(state, argument);
         (argument <- links[argument].next):void
     };
-    push_defer_record(code, plan, state.defer_head, record, action, true)
+    plan.diagnostic <- invalid_native_module();
+    return
 }
 
 func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
@@ -808,6 +840,19 @@ func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, argument:UInt64, actual:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
            owner C, owner P, owner R} {
+    if (argument < intrinsic (len)(state.aggregates)) {
+        case state.aggregates[argument] of {
+            SnapshotProductArgument { val words <-, val layout <-, } -> {
+                lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, actual);
+                if (state.live) {
+                    emit(code, plan, allocate_words(), slot(argument), words);
+                    copy_active_bits(code, plan, state, slot(argument), slot(actual), layout)
+                };
+                return
+            };
+            _ -> {}
+        }
+    };
     if (facts[argument].generic_operand == GenericTemporary) {
         lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, actual);
         if (state.live) { emit(code, plan, place_address(), slot(argument), slot(actual)) };
@@ -4699,12 +4744,22 @@ func drain_native_handle(code:NativeCommands in C, plan:NativePlan in P, state:L
 }
 
 func restore_deferred_arguments(links:const NameWork in L, code:NativeCommands in C, plan:NativePlan in P,
-    record:UInt64, first:UInt64, used:UInt64) -> void where {const owner L, owner C, owner P} {
+    state:const LoweringState in R, record:UInt64, first:UInt64) -> void
+    where {const owner L, owner C, owner P, const owner R} {
     val argument <- first;
-    for (offset in 0:UInt64 .. used) {
+    val offset <- defer_header_words();
+    val width <- 0:UInt64;
+    for (unused in 0:UInt64 .. state.syntax_used) {
         if (argument == no_node()) return;
-        emit(code, plan, load_target(), slot(argument),
-            descriptor_word(code, plan, record, defer_header_words() + offset));
+        width <- deferred_argument_words(state, argument);
+        command(code, plan, offset_address(), slot(argument), record, offset, 0:UInt64);
+        if (!(argument < intrinsic (len)(state.aggregates) && (case state.aggregates[argument] of {
+            SnapshotProductArgument -> true;
+            _ -> false
+        }))) {
+            emit(code, plan, load_target(), slot(argument), slot(argument))
+        };
+        offset <- offset + width;
         (argument <- links[argument].next):void
     }
 }
@@ -4749,7 +4804,7 @@ func lower_deferred_action(nodes:const ExprNodes in N, names:const NameBindings 
                     return
                 };
                 if (names[action].repeated_defer) {
-                    restore_deferred_arguments(links, code, plan, record, argument, state.syntax_used)
+                    restore_deferred_arguments(links, code, plan, state, record, argument)
                 };
                 invoke(nodes, links, facts, code, plan, state, deferred.invocation, argument,
                     form == EffectfulInvocation, no_node(), sum_call_words(state, deferred.invocation)):void;

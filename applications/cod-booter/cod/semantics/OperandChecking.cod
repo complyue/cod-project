@@ -150,7 +150,7 @@ using "./DeclarationTypes.cod" { type_module, type_identity, DeclaredType, descr
     selected_brand_kind, brand_backing, positive_integer_fits, numeric_literal_code };
 using "./CaseSchemas.cod" {
     ConstructorCaseFacts, prepare_imported_indexed_loan,
-    ConstructorCaseFact { IndexedCaseSubject, DirectCaseSubject, ValueCaseSubject, FieldLoanCaseSubject, ReceiptCaseSubject, CaseSumFormal,
+    ConstructorCaseFact { IndexedCaseSubject, DirectCaseSubject, ValueCaseSubject, FieldLoanCaseSubject, ReceiptCaseSubject, CaseSumFormal, ValueProductFormal,
         CaseConstructor, CaseFieldReceipt, CaseProductField, CaseSumReceipt, CaseSumProjection,
         InlineProductFormal, WritableLocalProductFormal, InlineProductField, ArrayFieldRecordFormal, StoredArrayField,
         StoredArrayElementReference, BitsPlaceTransfer, SumValueResult,
@@ -332,6 +332,7 @@ export func unresolved_integer() -> UInt8 { return 24:UInt8 }
 # A located failure marker. This state never supplies a prepared result.
 export func rejected_return_result() -> UInt8 { return 25:UInt8 }
 func blocked_return_result() -> UInt8 { return 26:UInt8 }
+export func prepared_product_argument() -> UInt8 { return 27:UInt8 }
 func unproved_generic_body() -> UInt8 { return 167:UInt8 }
 
 func nominal_source_loan(kind:UInt8) -> bool {
@@ -711,6 +712,14 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, lin
         !source_place_scalar(names[binding.target_type].kind))) return unproved_operand();
     if (formal < intrinsic (len)(cases)) {
         case cases[formal] of {
+            ValueProductFormal { val bound <- definition, val type <- value_type, } -> {
+                if (bound != definition) return invalid_operand_tree();
+                # The body accesses the callee-owned private copy as a live target.
+                set_fact(facts, formal, source_product_loan(), borrowed_ref(), definition, type.identity, 0:UInt8);
+                facts[formal].identity_module <- type.defining_module;
+                facts[formal].target_readonly <- if (binding.readonly || fixed_value) { 1:UInt8 } else { 0:UInt8 };
+                return 0:UInt8
+            };
             CaseSumFormal { val bound <- definition, val owner_site <- owner_site, val readonly <- readonly,
                             val type <- value_type, } -> {
                 if (bound != definition || form != ReferenceFormal || binding.readonly != readonly ||
@@ -2322,6 +2331,23 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (facts[formal].writable_text_place != 0:UInt8) return unsupported_text_operation();
     val kind <- facts[formal].kind;
     val operand <- ordinary_argument_value(nodes, used, revision, argument);
+    val value_issue <- 0:UInt8;
+    if (formal < intrinsic (len)(cases)) {
+        case cases[formal] of {
+            ValueProductFormal { val bound <- definition, val type <- value_type, } -> {
+                if (bound != definition || operand >= argument || checked_ref_argument(nodes, argument))
+                    return wrong_operand_type();
+                if (facts[operand].c_record_storage) return unsupported_product_layout();
+                value_issue <- check_bits_field_value(facts, operand, type, false);
+                if (value_issue != 0:UInt8) return value_issue;
+                set_fact(facts, argument, prepared_product_argument(), independent_value(), no_node(),
+                    type.identity, 0:UInt8);
+                facts[argument].identity_module <- type.defining_module;
+                return 0:UInt8
+            };
+            _ -> {}
+        }
+    };
     if (argument < intrinsic (len)(cases)) {
         case cases[argument] of {
             FreshSumArgument {
