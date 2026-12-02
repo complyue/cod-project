@@ -159,6 +159,8 @@ The checked route requires that every use of the movable arrays can consume loca
 
 The seed also translates the bounded regional fitted-array workload. Written field erasure preserves the selected field extent, owner and access. A successful fit exposes its captured `.size` before initialization. Initialization uses the fitted place without a second reservation. A different written initialization count violates the author obligation. The booter's matching checked fit and erasure path remains in development. [Fitted storage contract](../../../design/ConstructionAndAcquisition.md#initialization-in-reused-storage)
 
+The seed can also erase the whole backing of a named regional array when checked construction and its fixed local bindings establish inline storage. It selects the array once and derives the extent from the initialized header and the allocation layout, including the header padding and excluding neighboring storage. Raw elements can remain unread. The checked offer retains the actual owner and target access. Array sources with unrepresented backing provenance and stored manager offers remain separate. [Whole-object erasure](../../../design/RegionalOwnership.md#fitting-and-reusing-storage)
+
 ### Type membership and adjacent sum field reads
 
 The booter checks and emits `isa` for represented concrete types and finite-bits sum alternatives. The selected operand is evaluated once. Membership on a nullable sum checks for a target before reading its tag. An ordinary fixed local function can receive and forward a readonly nullable sum loan with its actual owner.

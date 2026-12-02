@@ -6185,11 +6185,14 @@ class BodyExtraction {
       }
       const auto local = declare(expr.at, expr.text, type, value,
                                  value ? fixed : expr.read_only || initial->read_only, fixed, owner);
-      body_.instance.bindings.at(local.binding).nullable = nullable;
+      auto &binding = body_.instance.bindings.at(local.binding);
+      binding.nullable = nullable;
+      if (fixed && !receiving && initial && type.kind == Type::array)
+        binding.regional_inline_array = selected_regional_inline_array(input, *initial);
       if (initial && initial->readiness != PayloadReadiness::ready) {
         expect(local_reference_use(expr) == OperandUse::reference_binding, expr.at,
                "seed needs an ordinary local ref to retain a raw target");
-        body_.instance.bindings.at(local.binding).readiness = initial->readiness;
+        binding.readiness = initial->readiness;
       }
       if (receiving && supplied_group() && !value && !handed_invocation_owner(owner))
         supplier_lived_receivers_.insert(local.binding);
@@ -7516,15 +7519,36 @@ class BodyExtraction {
           (operand.children.size() == 2 && known_raw_extent(*operand.children.front())));
     }
 
+    bool selected_regional_inline_array(const Expression &written, const CheckedOperation &source) const {
+      const auto &selection = ungrouped_expression(written);
+      if (selection.kind == Kind::make_object) {
+        const auto construction = body_.instance.operations.find(&selection);
+        if (construction == body_.instance.operations.end()) return false;
+        const auto &allocation = construction->second;
+        return allocation.extent_allocator && allocation.owners.size() == 1 &&
+            owner_placement(*allocation.owners.begin()) == OwnerPlacement::region;
+      }
+      // A formal or a mutable binding has no established inline backing here.
+      return selection.kind == Kind::name && source.binding &&
+          body_.instance.bindings.at(*source.binding).regional_inline_array;
+    }
+
     CheckedOperation erase_extent(const Expression &expr) {
       expect(resolve_annotation(*expr.annotation, expr.at) == Type::void_type, expr.at,
              "a bounded erasure must select raw ptr void");
-      const auto &source = operand(expr, 0);
+      const auto &written = *expr.children.front();
+      const auto &source = extract(written, false, false, OperandUse::array_view);
       CheckedOperation op;
       op.builtin = BuiltinOperation::erase_extent;
       if (source.type == Type::never) return abrupt_place(std::move(op));
-      expect(source.view && declarations().bits_payload(source.type), expr.at,
-             "seed bounded erasure requires a selected fixed-layout bits place");
+      if (source.type.kind == Type::array) {
+        expect(source.view && source.readiness != PayloadReadiness::raw_slot &&
+               selected_regional_inline_array(written, source), expr.at,
+               "seed bounded array erasure requires an established inline regional backing");
+      } else {
+        expect(source.view && declarations().bits_payload(source.type), expr.at,
+               "seed bounded erasure requires a selected fixed-layout bits place");
+      }
       const auto owner = single_owner(source, expr.at);
       expect(owner == named_owner(expr.owner_name, expr.at), expr.at,
              "bounded erasure must preserve the selected place's actual owner");

@@ -741,8 +741,16 @@ class LLVMEmission {
     auto *present = block("erased.place.present"), *join = block("erased.place");
     b_.CreateCondBr(b_.CreateIsNull(selected.address), join, present);
     b_.SetInsertPoint(present);
-    auto *layout = inline_layout(fact.operand_type);
-    auto *bytes = integer(module_.getDataLayout().getTypeAllocSize(layout).getFixedValue());
+    llvm::Value *bytes;
+    if (fact.operand_type.kind == Type::array) {
+      const auto &element = program_->arrays.at(fact.operand_type.identity).element;
+      const auto layout = array_storage_layout(element, expr.at);
+      // The checked inline construction already established the valid count and extent.
+      bytes = array_storage_bytes(array_length(selected.address), layout);
+    } else {
+      auto *layout = inline_layout(fact.operand_type);
+      bytes = integer(module_.getDataLayout().getTypeAllocSize(layout).getFixedValue());
+    }
     auto *descriptor = extent_descriptor(regional_locator(selected.owner, selected.address), bytes);
     b_.CreateBr(join);
     b_.SetInsertPoint(join);

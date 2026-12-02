@@ -394,6 +394,8 @@ struct CheckedBinding {
   bool nullable = false;
   bool direct_text_place = false;
   PayloadReadiness readiness = PayloadReadiness::ready;
+  // A fixed binding retains the inline backing of a checked regional array allocation.
+  bool regional_inline_array = false;
 };
 
 enum class ResultMode { value, borrowed_ref, borrowed_ptr, borrowed_handle, owned_region, owned_exception };
