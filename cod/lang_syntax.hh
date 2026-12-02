@@ -423,6 +423,7 @@ struct Expression {
   // Recovered slots remain distinct from an ordinary name or an omitted annotation.
   std::unique_ptr<Expression> binding_name_error, annotation_error;
   std::shared_ptr<Form> definition = {};
+  bool preceding_operator = false;
   bool lexical_symbol_call = false;
   bool fixed_binding = false;
   bool read_only = false;
@@ -2303,7 +2304,7 @@ class Parser {
         auto value = expression();
         if (is("from") || is("in")) {
           const bool fields = value->kind == Expression::Kind::name;
-          const bool constructor = value->kind == Expression::Kind::call &&
+          const bool constructor = value->kind == Expression::Kind::call && !value->preceding_operator &&
                                    !value->lexical_symbol_call && !value->has_here_body();
           if (!fields && !constructor)
             fail(peek().at, "exception placement requires a named construction");
@@ -2440,6 +2441,17 @@ class Parser {
       return expr;
     }
     if (is("{")) return block();
+    if (is("default") && is("(", 1) &&
+        (is("[", 2) || (is("is", 2) && is("not", 3)) ||
+         (is(")", 3) && operation_token(tokens_[cursor_ + 2])))) {
+      expect("default");
+      auto operation = lexical_name();
+      operation.at.span.first = token.at.span.first;
+      auto expr = make(Expression::Kind::call, operation);
+      expr->preceding_operator = true;
+      arguments(*expr, !pipeline_operand);
+      return expr;
+    }
     if (is("(") && ((is(")", 2) && operation_token(tokens_[cursor_ + 1])) ||
         (is("is", 1) && is("not", 2) && is(")", 3)) ||
         (is("[", 1) && is("]", 2) && (is("=", 3) || is("<-", 3)) && is(")", 4)))) {
@@ -2729,6 +2741,8 @@ class Parser {
         continue;
       }
       if (is("}")) continue;
+      if (!initializer && result->children.back()->kind == Expression::Kind::pointer_group && is("return"))
+        continue;
       if (!initializer &&
           (result->children.back()->ordinary_braced_if() || result->children.back()->braced_ref_group()) &&
           starts_block_item()) continue;

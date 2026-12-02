@@ -575,6 +575,54 @@ class ModuleBinder {
     return id;
   }
 
+  bool same_declared_signature(const CheckedMethod &a, const CheckedMethod &b) const {
+    return implies(a, b) && implies(b, a) && same_here_signature(a, b) &&
+        same_access(a, b) && implies_owners(a, b) && implies_owners(b, a) &&
+        std::ranges::equal(a.input_parameters(), b.input_parameters(), [](const auto &left, const auto &right) {
+          return left.owner.empty() == right.owner.empty();
+        });
+  }
+
+  size_t compose_operator_view(size_t left, size_t right, bool importing,
+                              const std::string &alias, const Location &at) {
+    const auto &first = program_.families[left];
+    const auto &second = program_.families[right];
+    if (!eager_operation(first.operation) || first.operation != second.operation ||
+        !first.declarations.empty() || !second.declarations.empty())
+      implementation_gap(at, "same-alias callable composition remains unproved");
+    if (importing == module_names().selected_callables.contains(alias))
+      implementation_gap(at, "a combined operator alias needs consistent extension permission");
+    const auto &a = importing ? program_.families[first.imported_from.value()] : first;
+    const auto &b = importing ? program_.families[second.imported_from.value()] : second;
+    auto methods = a.methods;
+    for (const auto incoming : b.methods) {
+      const auto &method = program_.methods[incoming];
+      if (std::ranges::any_of(methods, [&](size_t existing) {
+            const auto &other = program_.methods[existing];
+            return other.definition == method.definition && other.interpretation == method.interpretation;
+          })) continue;
+      for (const auto existing : methods) {
+        const auto &other = program_.methods[existing];
+        if (!same_declared_signature(method, other)) continue;
+        const auto describe = [&](const CheckedMethod &candidate) {
+          auto name = location_text(candidate.source->at);
+          if (alias != first.operation)
+            name += " (canonical " + candidate.source->at.filename() + "::(" + first.operation + "))";
+          return name;
+        };
+        fail(at, "conflicting operator signatures for '" + alias + "': " + describe(other) + " " + describe(method));
+      }
+      methods.push_back(incoming);
+    }
+    if (methods == a.methods) return left;
+    const auto combined = register_family({}, at, first.operation);
+    auto &view = program_.families[combined];
+    view.methods = std::move(methods);
+    view.union_members = importing
+        ? std::vector{*first.imported_from, *second.imported_from} : std::vector{left, right};
+    return importing ? import_family(combined, at) : combined;
+  }
+
   void publish(const std::string &name, const ModuleNames::Resource &resource, const Location &at) {
     const auto [published, inserted] = module_names().exports.emplace(name, resource);
     if (!inserted && published->second != resource) fail(at, "conflicting public alias '" + name + "'");
@@ -731,8 +779,10 @@ class ModuleBinder {
     } else {
       if (importing) resource.family = import_family(*resource.family, form.at);
       const auto [alias, inserted] = module_names().callables.emplace(local, *resource.family);
-      if (!inserted && alias->second != *resource.family)
-        implementation_gap(form.at, "same-alias callable composition remains unproved");
+      if (!inserted && alias->second != *resource.family) {
+        resource.family = compose_operator_view(alias->second, *resource.family, importing, local, form.at);
+        alias->second = *resource.family;
+      }
       if (importing) module_names().imported_aliases.insert(local);
       else module_names().selected_callables.insert(local);
     }
@@ -1887,9 +1937,10 @@ class ModuleBinder {
       if (prepared.result.type && text_type(*prepared.result.type) &&
           (prepared.result.mode != ResultMode::borrowed_ref || !prepared.result.read_only))
         fail(form->at, "text results require a readonly, non-null owner-qualified reference");
+      const bool ordinary_value_call = operation.empty() || eager_operation(operation);
       const bool direct_aggregate = prepared.result.type && inline_aggregate_type(*prepared.result.type) &&
           !form->c_linkage &&
-          !form->implicit_scope && operation.empty() && !constructor && form->type_parameters.empty();
+          !form->implicit_scope && ordinary_value_call && !constructor && form->type_parameters.empty();
       const bool aggregate_value_result = direct_aggregate && program_.bits_payload(*prepared.result.type) &&
           form->result_kind == "val" &&
           prepared.result.owner.empty();
@@ -2003,7 +2054,7 @@ class ModuleBinder {
           fail(parameter.at, "text parameters require a readonly, non-null owner-qualified reference");
         const auto &input = prepared.parameters.back();
         const bool aggregate_value = mode == ArgumentMode::value && parameter.owner.empty() &&
-            !form->c_linkage && !constructor && operation.empty() &&
+            !form->c_linkage && !constructor && ordinary_value_call &&
             ((nominal_application(input) && input.kind != Type::array_application && !form->symbolic) ||
              (inline_aggregate_type(input) && program_.bits_payload(input)));
         if (!aggregate_value) signature_type(prepared, input, parameter.at, false, mode != ArgumentMode::value);
@@ -2113,7 +2164,10 @@ class ModuleBinder {
           implementation_gap(form->at, "C entry results other than direct scalars or void");
         program_.native_entries.push_back({id, std::move(native_inputs), *prepared.result.type});
       }
-      auto &family = program_.families[*prepared.family].methods;
+      auto &view = program_.families[*prepared.family];
+      if (!symbol && eager_operation(prepared.operation)) prepared.preceding_operator_family = view.imported_from;
+      auto &family = view.methods;
+      std::optional<size_t> replaced;
       for (const auto other : family) {
         const auto &definition = program_.methods[other];
         if (implies(prepared, definition) && implies(definition, prepared) && same_here_signature(prepared, definition)) {
@@ -2122,14 +2176,18 @@ class ModuleBinder {
             if (inputs[p].owner.empty() != definition.input_parameters()[p].owner.empty())
               implementation_gap(form->at, "owner-constrained overload selection");
           }
-          if (same_access(prepared, definition) && implies_owners(prepared, definition) && implies_owners(definition, prepared))
-            fail(form->at, "duplicate method signature for '" + form->name + "'");
+          if (same_access(prepared, definition) && implies_owners(prepared, definition) && implies_owners(definition, prepared)) {
+            if (prepared.preceding_operator_family && definition.module != module_ && definition.interpretation && !replaced)
+              replaced = other;
+            else fail(form->at, "duplicate method signature for '" + form->name + "'");
+          }
         }
         if (definition.source->kind != form->kind && (prepared.operation.empty() || definition.operation.empty()))
           implementation_gap(form->at, "mixed function/procedure family");
       }
       program_.methods.push_back(std::move(prepared));
-      family.push_back(id);
+      if (replaced) *std::ranges::find(family, *replaced) = id;
+      else family.push_back(id);
     }
     // Method registration may also have introduced implicit symbols. Both
     // maps are ordered by spelling, so the first conflict stays the same.
@@ -2230,6 +2288,7 @@ public:
     std::vector<ModuleNames> modules_;
     CheckedProgram declarations_;
     seed::NominalLayouts::Members members_;
+    std::vector<Interpretation> interpretations_;
 
     static bool implies_owners(const CheckedMethod &narrow, const CheckedMethod &broad) {
       return ModuleBinder::implies_owners(narrow, broad);
@@ -2239,9 +2298,9 @@ public:
     }
 
     ModuleDeclarations(SourceProgram source, std::vector<ModuleNames> modules, CheckedProgram declarations,
-                       seed::NominalLayouts::Members members)
+                       seed::NominalLayouts::Members members, std::vector<Interpretation> interpretations)
         : source_(std::move(source)), modules_(std::move(modules)), declarations_(std::move(declarations)),
-          members_(std::move(members)) {}
+          members_(std::move(members)), interpretations_(std::move(interpretations)) {}
 
   public:
     const SourceProgram &source() const { return source_; }
@@ -2314,6 +2373,31 @@ public:
       return family == names.end() ? nullptr : &declarations_.families.at(family->second);
     }
 
+    // A source fallback is conclusive only if no receiver in the selected
+    // interpretation has different, source-related callable information.
+    bool receiving_view_affects(size_t interpretation, const CheckedFamily &source) const {
+      if (!interpretation) return false;
+      const auto &families = declarations_.families;
+      const auto walk_origins = [&](auto &&self, size_t origin, std::set<size_t> &seen, const auto &visit) -> bool {
+        if (!seen.insert(origin).second) return false;
+        if (visit(origin)) return true;
+        return std::ranges::any_of(families[origin].union_members, [&](size_t member) {
+          return self(self, families[member].origin, seen, visit);
+        });
+      };
+      std::set<size_t> source_origins;
+      walk_origins(walk_origins, source.origin, source_origins, [](size_t) { return false; });
+      std::set<size_t> visited;
+      for (auto link = interpretation; link; link = interpretations_[link].parent) {
+        const auto &receiver = modules_[interpretations_[link].receiver];
+        for (const auto &[alias, id] : receiver.callables)
+          if (&families[id] != &source && walk_origins(walk_origins, families[id].origin, visited, [&](size_t origin) {
+                return source_origins.contains(origin);
+              })) return true;
+      }
+      return false;
+    }
+
     std::optional<size_t> procedure_family(size_t module, const std::string &spelling) const {
       const auto &names = modules_.at(module);
       if (const auto selection = names.selected_symbols.find(spelling);
@@ -2327,7 +2411,7 @@ public:
     ModuleBinder binder;
     if (!binder.register_source_modules(source, diagnostics)) return {};
     return ModuleDeclarations{std::move(source), std::move(binder.modules_), std::move(binder.program_),
-                              std::move(binder.members_)};
+                              std::move(binder.members_), std::move(binder.interpretations_)};
   }
 };
 
