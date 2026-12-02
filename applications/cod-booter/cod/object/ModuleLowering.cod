@@ -54,7 +54,7 @@ using "./../syntax/ParserStorage.cod" {
     RangeSites, RangeBounds, inspect_range_loop, inspect_range_header, less_words,
     inspect_logical, LogicalSites, equal_words,
 };
-using "./../syntax/ParserStorage.cod" BinarySyntax { ArithmeticBinary, ComparisonBinary, InvalidBinary };
+using "./../syntax/ParserStorage.cod" BinarySyntax { ArithmeticBinary, ComparisonBinary, IdentityBinary, InvalidBinary };
 using "./../syntax/ParserStorage.cod" ArithmeticOperation {
     Addition, Subtraction, Multiplication, Division, Remainder
 };
@@ -1789,13 +1789,13 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
     if (rebind && place < state.aggregates.size) {
         case state.aggregates[place] of {
-            ProjectStoredReference { val receiver <-, val owner_site <-, val offset <-, val extent <-, } -> {
+            ProjectStoredReference { val receiver <-, val owner_site <-, val offset <-, val extent <-, val nullable <-, } -> {
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, receiver);
                 if (!state.live || plan.diagnostic != 0:UInt8) return;
                 command(code, plan, offset_address(), slot(place), slot(receiver), offset, 0:UInt64);
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
                 if (!state.live || plan.diagnostic != 0:UInt8) return;
-                access_reference_field(facts, code, plan, state, slot(place), slot(input), owner_site, extent);
+                access_reference_field(facts, code, plan, state, slot(place), slot(input), owner_site, extent, nullable);
                 emit(code, plan, copy_word(), slot(at), slot(input));
                 return
             };
@@ -1812,7 +1812,8 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
         return
     };
     if (rebind && (scalar_kind(facts[place].kind) || facts[place].kind == source_sum_target() ||
-        facts[place].kind == product_kind())) {
+        facts[place].kind == product_kind() ||
+        (facts[place].kind == source_product_loan() && facts[place].reception == nullable_ptr()))) {
         val declaration <- names[place].declaration;
         if (names[declaration].runtime_state == GuardsInitialization && !prepared_scoped_capture(state, place)) {
             storage_operation(code, plan, use_local(), 0:UInt64, 0:UInt64, declaration, place)
@@ -3012,14 +3013,51 @@ func decode_reference_field(code:NativeCommands in C, plan:NativePlan in P,
     }
 }
 
+func access_relative_pointer_field(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    place:UInt64, target:UInt64, controller:UInt64) -> void where {owner C, owner P, owner R} {
+    val displacement <- new_slot(plan);
+    val present <- new_block(plan);
+    val done <- new_block(plan);
+    if (target == no_node()) {
+        emit(code, plan, load_target(), displacement, place);
+        val absent <- new_block(plan);
+        command(code, plan, branch_equal(), displacement, 0:UInt64, absent, present);
+        position(code, plan, state, absent);
+        emit(code, plan, word_constant(), place, 0:UInt64);
+        finish_block(code, plan, state, done);
+        position(code, plan, state, present);
+        command(code, plan, advance_bytes(), place, place, displacement, 1:UInt64);
+        finish_block(code, plan, state, done);
+        position(code, plan, state, done);
+        return
+    };
+    emit(code, plan, word_constant(), displacement, 0:UInt64);
+    command(code, plan, branch_equal(), target, 0:UInt64, done, present);
+    position(code, plan, state, present);
+    command(code, plan, region_locator(), displacement, controller, target, place);
+    finish_block(code, plan, state, done);
+    position(code, plan, state, done);
+    emit(code, plan, store_target(), place, displacement)
+}
+
+func access_selected_reference_field(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    place:UInt64, target:UInt64, controller:UInt64, extent:UInt64, nullable:bool) -> void
+    where {owner C, owner P, owner R} {
+    if (nullable && controller != no_node()) {
+        access_relative_pointer_field(code, plan, state, place, target, controller);
+        return
+    };
+    if (target == no_node()) { decode_reference_field(code, plan, place, controller, extent) }
+    else { store_reference_field(code, plan, place, target, controller) }
+}
+
 func access_reference_field(facts:const OperandFacts in F, code:NativeCommands in C,
-    plan:NativePlan in P, state:LoweringState in R, place:UInt64, target:UInt64, owner_site:UInt64, extent:UInt64)
+    plan:NativePlan in P, state:LoweringState in R, place:UInt64, target:UInt64, owner_site:UInt64, extent:UInt64, nullable:bool)
     -> void where {const owner F, owner C, owner P, owner R} {
     val controller <- region_controller(state, owner_site);
     val view <- incoming_storage_view(facts, owner_site);
     if (view == no_node()) {
-        if (target == no_node()) { decode_reference_field(code, plan, place, controller, extent) }
-        else { store_reference_field(code, plan, place, target, controller) };
+        access_selected_reference_field(code, plan, state, place, target, controller, extent, nullable);
         return
     };
     controller <- descriptor_load(code, plan, view, 0:UInt64);
@@ -3028,12 +3066,10 @@ func access_reference_field(facts:const OperandFacts in F, code:NativeCommands i
     val ready <- new_block(plan);
     command(code, plan, branch_equal(), controller, 0:UInt64, lexical, regional);
     position(code, plan, state, regional);
-    if (target == no_node()) { decode_reference_field(code, plan, place, controller, extent) }
-    else { store_reference_field(code, plan, place, target, controller) };
+    access_selected_reference_field(code, plan, state, place, target, controller, extent, nullable);
     finish_block(code, plan, state, ready);
     position(code, plan, state, lexical);
-    if (target == no_node()) { decode_reference_field(code, plan, place, no_node(), extent) }
-    else { store_reference_field(code, plan, place, target, no_node()) };
+    access_selected_reference_field(code, plan, state, place, target, no_node(), extent, nullable);
     finish_block(code, plan, state, ready);
     position(code, plan, state, ready)
 }
@@ -3289,12 +3325,12 @@ func initialize_aggregate_fields(nodes:const ExprNodes in N, names:const NameBin
                 };
                 (item <- next):void
             };
-            InitializeStoredReference { val operand <-, val offset <-, val next <-, } -> {
+            InitializeStoredReference { val operand <-, val offset <-, val next <-, val nullable <-, } -> {
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, operand);
                 if (!state.live || plan.diagnostic != 0:UInt8) return;
                 address <- new_slot(plan);
                 command(code, plan, offset_address(), address, target, offset, 0:UInt64);
-                store_reference_field(code, plan, address, slot(operand), controller);
+                access_selected_reference_field(code, plan, state, address, slot(operand), controller, 0:UInt64, nullable);
                 (item <- next):void
             };
             _ -> { plan.diagnostic <- invalid_native_module(); return }
@@ -3477,13 +3513,32 @@ func lower_reference_record(nodes:const ExprNodes in N, names:const NameBindings
     where {const owner N, const owner B, const owner L, const owner EC, const owner F,
         const owner S, owner C, owner P, owner R} {
     val controller <- region_controller(state, owner_site);
-    if (controller == no_node()) {
+    val view <- incoming_storage_view(facts, owner_site);
+    if (view == no_node() && controller == no_node()) {
         emit(code, plan, allocate_words(), slot(at), words)
     } else {
         val bytes <- new_slot(plan);
+        val located <- syntax_first(nodes, state.syntax_used, at);
         emit(code, plan, word_constant(), bytes, words * 8:UInt64);
-        reserve_regional_extent(code, plan, state, slot(at), controller, bytes, 8:UInt64,
-            syntax_first(nodes, state.syntax_used, at))
+        if (view == no_node()) {
+            reserve_regional_extent(code, plan, state, slot(at), controller, bytes, 8:UInt64, located)
+        } else {
+            # Forwarded placement is limited to a fixed bits product.
+            val supplied <- descriptor_load(code, plan, view, 0:UInt64);
+            val lexical <- new_block(plan);
+            val regional <- new_block(plan);
+            val ready <- new_block(plan);
+            command(code, plan, branch_equal(), supplied, 0:UInt64, lexical, regional);
+            position(code, plan, state, regional);
+            reserve_regional_extent(code, plan, state, slot(at), supplied, bytes, 8:UInt64, located);
+            finish_block(code, plan, state, ready);
+            position(code, plan, state, lexical);
+            val allocation <- descriptor_load(code, plan, view, 1:UInt64);
+            command(code, plan, lexical_extent(), slot(at), bytes, allocation, 8:UInt64);
+            guard_word(code, plan, state, slot(at), true, out_of_memory_identity(), located);
+            finish_block(code, plan, state, ready);
+            position(code, plan, state, ready)
+        }
     };
     initialize_aggregate_fields(nodes, names, links, interfaces, facts, sites, code, plan, state,
         slot(at), no_node(), first, controller)
@@ -3864,6 +3919,26 @@ func lower_enum_membership(interfaces:const ModuleInterfaces in I, links:const N
     source_failure(code, plan, type_assertion_failed_identity(), colon);
     finish_block(code, plan, state, state.exception_target);
     position(code, plan, state, ready);
+}
+
+func lower_null_identity(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    at:UInt64, binary:const BinarySites in Q) -> void
+    where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
+        owner C, owner P, owner R, const owner Q} {
+    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, binary.left_operand);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, binary.right_operand);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    if (facts[at].constant_value != 0:UInt8) {
+        emit(code, plan, word_constant(), slot(at), facts[at].value_bits);
+        return
+    };
+    val selected <- facts[at].selection;
+    val literal <- if (selected == binary.left_operand) { (binary.right_operand) } else { (binary.left_operand) };
+    command(code, plan, compare_words(), slot(at), slot(selected), slot(literal),
+        if (binary.relation == Equal) { equal_words() } else { unequal_words() })
 }
 
 func lower_membership(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
@@ -4357,11 +4432,11 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                     at, owner_site, words, first);
                 return
             };
-            ProjectStoredReference { val receiver <-, val owner_site <-, val offset <-, val extent <-, } -> {
+            ProjectStoredReference { val receiver <-, val owner_site <-, val offset <-, val extent <-, val nullable <-, } -> {
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, receiver);
                 if (!state.live || plan.diagnostic != 0:UInt8) return;
                 command(code, plan, offset_address(), slot(at), slot(receiver), offset, 0:UInt64);
-                access_reference_field(facts, code, plan, state, slot(at), no_node(), owner_site, extent);
+                access_reference_field(facts, code, plan, state, slot(at), no_node(), owner_site, extent, nullable);
                 return
             };
             ProjectRegionRoot { val owner_site <-, val offset <-, val words <-, val stored_extent <-, } -> {
@@ -4736,6 +4811,10 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
     val binary_form <- inspect_binary(nodes, state.syntax_revision, state.syntax_used, at, binary);
     if (binary_form == InvalidBinary) { plan.diagnostic <- invalid_native_module(); return; };
+    if (binary_form == IdentityBinary) {
+        lower_null_identity(nodes, names, links, interfaces, facts, sites, code, plan, state, at, binary);
+        return
+    };
     if (binary_form == ArithmeticBinary || binary_form == ComparisonBinary) {
         lower_binary(nodes, names, links, interfaces, facts, sites, code, plan, state, at, binary, binary_form == ComparisonBinary);
         return;

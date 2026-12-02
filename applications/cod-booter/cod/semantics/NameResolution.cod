@@ -1,3 +1,5 @@
+using "./../syntax/ParserStorage.cod" { BinarySites, inspect_binary,
+    BinarySyntax { IdentityBinary }, ComparisonRelation { Equal, Unequal } };
 using "./../syntax/ParserStorage.cod" { AstRow, integer_type_first, integer_type_past };
 using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ExportRow, checked_aggregate_storage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord }, SourceWriter { AggregateWriter } };
 using "./../syntax/ParserStorage.cod" ResourceNature { OrdinaryResource };
@@ -16,7 +18,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
     IntegerLiteral, TypedIntegerLiteral, NameReference, Call, EmptyCall, PrecedingAddition, ReturnValue, ReturnVoid, BlockSyntax, ScopeSyntax,
     SymbolReference, SymbolicInvocation, HereInvocation, HereSupply, NamedArgument, ContinueValue, ContinueVoid, BreakValue, BreakVoid, RangeLoop,
     Parenthesized, Transfer, Rebind, InitializerTransfer, InitializerRebind, NamedConstruction,
-    BooleanLiteral, EnumInteger, Negation, Conjunction, Disjunction, ArithmeticExpression, ComparisonExpression, Concatenation,
+    BooleanLiteral, EnumInteger, Negation, Conjunction, Disjunction, ArithmeticExpression, ComparisonExpression, ReferenceIdentity, Concatenation,
     IndexSelection, FieldSelection, DiscardedExpression, Conditional, ReturningCondition, TextLiteral,
     RaisePending, RaiseValue, NamedThrow, NullLiteral, CaseFallthrough, CaseFailure, CaseExpression,
         CaseArm,
@@ -62,7 +64,7 @@ using "./../syntax/ParserStorage.cod" DeferSyntax { DeferCall, DeferBody, DeferF
 using "./../syntax/ParserStorage.cod" GuardClauseSyntax { InvalidGuardClause, HandlerClause, CleanupClause };
 using "./../syntax/ParserStorage.cod" CompletionSyntax { ReturnCompletion };
 using "./../syntax/ParserStorage.cod" GroupSyntax { InvalidGroup, ParenthesizedExpression };
-using "./../syntax/ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, ExceptionLocal };
+using "./../syntax/ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, PointerLocal, ExceptionLocal };
 using "./../syntax/ParserStorage.cod" DirectInvocationSyntax { DirectInvocationReady };
 using "./../syntax/ParserStorage.cod" ModuleSelectionMode { UseResource, ImportResource, ReexportResource };
 using "./../syntax/ParserStorage.cod" SelectionSyntax { InvalidSelection, SelectionReady };
@@ -1145,7 +1147,8 @@ func resolve_type_annotation(source:const SourceBytes in S, nodes:const ExprNode
     resolve_type_name(source, nodes, bindings, work, state, sites.target_type);
     if (state.diagnostic == 0:UInt8 && sites.owner_name != no_node()) {
         val kind <- bindings[sites.target_type].kind;
-        val placed_reference <- local_reference && (kind == sum_type() || kind == array_type() || array_application_binding(kind) ||
+        val placed_reference <- local_reference && (kind == sum_type() || kind == record_type() ||
+            kind == array_type() || array_application_binding(kind) ||
             (kind == ordinary_selection() && bindings[bindings[sites.target_type].declaration].imported_kind == array_export()));
         resolve_owner(source, nodes, bindings, work, state, sites.owner_name, owner_past, placed_reference);
     };
@@ -1347,6 +1350,45 @@ func mark_returning_action(nodes:const ExprNodes in N, bindings:NameBindings in 
 
 # Lists link forward in the temporary workspace. Traversing a wide block or
 # parameter list does not recurse through its preceding siblings.
+func remember_null_guard_read(nodes:const ExprNodes in N, bindings:const NameBindings in B,
+    work:NameWork in W, previous:UInt64, statement:UInt64, used:UInt64, revision:UInt64) -> void
+    where {const owner N, const owner B, owner W} {
+    if (previous >= statement) return;
+    val predicate <- case nodes[previous:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            PredicateAssertion { val test <- predicate, } -> test.index;
+            _ -> no_node()
+        };
+        _ -> no_node()
+    };
+    if (predicate >= statement) return;
+    val guard <- ungrouped(nodes, revision, used, predicate);
+    ref binary = make BinarySites {
+        left_operand <- no_node(); right_operand <- no_node(); operator_at <- 0:UInt64;
+        arithmetic <- Addition; relation <- Equal
+    };
+    if (inspect_binary(nodes, revision, used, guard, binary) != IdentityBinary || binary.relation != Unequal)
+        return;
+    ref local = make LocalBindingSites {
+        binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false
+    };
+    ref value = make UInt64 { no_node() };
+    if (inspect_local_binding(nodes, revision, used, statement, local) && local.mode == ValueLocal) {
+        (value <- local.initializer):void
+    } else {
+        if (completion_syntax(nodes, statement) != ReturnCompletion ||
+            !completion_operand(nodes, revision, used, statement, value)) return
+    };
+    val use <- ungrouped(nodes, revision, used, value);
+    ref selection = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
+    if (!inspect_field_selection(nodes, revision, used, use, selection) ||
+        bindings[selection.receiver].kind != local_binding()) return;
+    val declaration <- bindings[selection.receiver].declaration;
+    if (bindings[binary.left_operand].declaration == declaration ||
+        bindings[binary.right_operand].declaration == declaration)
+        { (work[use].membership_guard <- guard):void };
+}
+
 func resolve_list(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
                    work:NameWork in W, state:NameState in R, tail:UInt64, inline_actuals:bool) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
@@ -1360,6 +1402,7 @@ func resolve_list(source:const SourceBytes in S, nodes:const ExprNodes in N, bin
         return;
     };
     val saved_inline <- state.inline_field_input;
+    val preceding <- no_node();
     for (unused in 0:UInt64 .. syntax_len(nodes)) {
         if (inspect_sequence_entry(nodes, state.syntax_revision, state.syntax_used, item, entry) != kind) {
             reject_name(state, tail, invalid_module_tree());
@@ -1375,6 +1418,10 @@ func resolve_list(source:const SourceBytes in S, nodes:const ExprNodes in N, bin
         resolve_expression(source, nodes, bindings, work, state, entry.item);
         state.inline_field_input <- saved_inline;
         if (state.diagnostic != 0:UInt8) return;
+        if (kind == BlockSequence) {
+            remember_null_guard_read(nodes, bindings, work, preceding, entry.item, state.syntax_used, state.syntax_revision);
+            (preceding <- entry.item):void
+        };
         if (kind == BlockSequence && bindings[entry.item].kind == inferred_return_guard()) {
             mark_returning_action(nodes, bindings, state, entry.item, tail)
         };
@@ -1573,7 +1620,8 @@ func resolve_local(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
         reject_name(state, at, invalid_module_tree());
         return;
     };
-    resolve_annotation(source, nodes, bindings, work, state, binding.index, mode == ReferenceLocal);
+    resolve_annotation(source, nodes, bindings, work, state, binding.index,
+        mode == ReferenceLocal || mode == PointerLocal);
     if (state.diagnostic != 0:UInt8) return;
     val previous_inline <- state.inline_field_input;
     if (mode == ReferenceLocal &&
@@ -3017,6 +3065,12 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     resolve_binary_operands(source, nodes, bindings, work, state, at, operands);
                     return;
                 };
+                (ReferenceIdentity { val operands <-, }) -> {
+                    resolve_child_expression(source, nodes, bindings, work, state, at, operands.left_operand);
+                    if (state.diagnostic != 0:UInt8) return;
+                    resolve_child_expression(source, nodes, bindings, work, state, at, operands.right_operand);
+                    return
+                };
                 (ComparisonExpression { val operands <- operands, }) -> {
                     mark_contextual_integer(nodes, work, operands.left_operand.index, state.syntax_used, state.syntax_revision);
                     mark_contextual_integer(nodes, work, operands.right_operand.index, state.syntax_used, state.syntax_revision);
@@ -3079,7 +3133,7 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                             if (!published_syntax_id(nodes, state.syntax_revision, at, name)) {
                                 reject_name(state, at, invalid_module_tree()); return;
                             };
-                            resolve_owner(source, nodes, bindings, work, state, name.index, state.used, false);
+                            resolve_owner(source, nodes, bindings, work, state, name.index, state.used, true);
                         };
                     };
                     return;

@@ -118,7 +118,6 @@ func unsupported_reference_group() -> UInt8 { return 134:UInt8; }
 func unsupported_identity_reference() -> UInt8 { return 135:UInt8; }
 func unsupported_reserved_initializer() -> UInt8 { return 136:UInt8; }
 func unsupported_assertion_message() -> UInt8 { return 137:UInt8; }
-func unsupported_reference_identity() -> UInt8 { return 138:UInt8; }
 
 func constructing_throw_profile(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
     at:UInt64) -> UInt8 where {const owner N} {
@@ -144,7 +143,7 @@ export func rejected_unsupported_declaration(result:const ModuleBindingResult in
          result.diagnostic == unsupported_procedure_symbol() || result.diagnostic == unsupported_scoped_procedure() ||
          result.diagnostic == unsupported_reference_group() || result.diagnostic == unsupported_identity_reference() ||
          result.diagnostic == unsupported_reserved_initializer() || result.diagnostic == unsupported_assertion_message() ||
-         result.diagnostic == unsupported_reference_identity() || result.diagnostic == unsupported_returning_condition() ||
+         result.diagnostic == unsupported_returning_condition() ||
          result.diagnostic == unsupported_generic_type() || result.diagnostic == unsupported_pointer_result() ||
          result.diagnostic == unsupported_generic_constructor() || result.diagnostic == unsupported_generic_export() ||
          (result.diagnostic >= 28:UInt8 && result.diagnostic <= 40:UInt8));
@@ -329,7 +328,7 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
                         (_) -> { unsupported_assertion_message() };
                     }
                 };
-                ReferenceIdentity -> unsupported_reference_identity();
+                ReferenceIdentity -> { (result.requires_operand_checks <- true):void; 0:UInt8 };
                 ReturningCondition -> { (result.requires_operand_checks <- true):void; 0:UInt8 };
                 (Formal { val mode <- mode, val fixed <- binding_const, val field <-, val binding <-, }) -> {
                     if (mode == IdentityOnlyRefFormal) return unsupported_identity_reference();

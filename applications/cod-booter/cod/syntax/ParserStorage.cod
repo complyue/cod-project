@@ -2527,7 +2527,7 @@ export func inspect_enum_integer(nodes:const ExprNodes in N, used:UInt64, at:UIn
     };
 }
 
-export enum BinarySyntax:UInt8 { OtherBinary, InvalidBinary, ArithmeticBinary, ComparisonBinary, ConcatBinary, }
+export enum BinarySyntax:UInt8 { OtherBinary, InvalidBinary, ArithmeticBinary, ComparisonBinary, ConcatBinary, IdentityBinary, }
 export data BinarySites {
     left_operand:UInt64,
     right_operand:UInt64,
@@ -2563,6 +2563,11 @@ export func inspect_binary(nodes:const ExprNodes in N, revision:UInt64, used:UIn
                     if (!binary_children(nodes, revision, at, operands, sites)) return InvalidBinary:BinarySyntax;
                     sites.relation <- relation;
                     ComparisonBinary:BinarySyntax
+                };
+                (ReferenceIdentity { val operands <-, val negated <-, }) -> {
+                    if (!binary_children(nodes, revision, at, operands, sites)) return InvalidBinary:BinarySyntax;
+                    sites.relation <- if (negated) { Unequal:ComparisonRelation } else { Equal:ComparisonRelation };
+                    IdentityBinary:BinarySyntax
                 };
                 (Concatenation { val operands <- operands, }) -> {
                     if (!binary_children(nodes, revision, at, operands, sites)) return InvalidBinary:BinarySyntax;
