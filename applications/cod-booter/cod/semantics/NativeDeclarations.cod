@@ -58,7 +58,7 @@ using "./../syntax/ParserStorage.cod" CallableSyntax {
 };
 using "./../syntax/ParserStorage.cod" SignatureSyntax {
     SignatureHead, ValueResultClause, BorrowedResultClause, OwningRegionResultClause, ThrowsSignatureClause,
-    OwnerSignatureClause, InvalidSignature, OtherSignatureSyntax,
+    OwnerSignatureClause, StructuralOwnerSignatureClause, InvalidSignature, OtherSignatureSyntax,
 };
 using "./../syntax/ParserStorage.cod" OwnerConstraintSyntax { NotOwnerConstraint, ReadonlyOwnerConstraint, WritableOwnerConstraint };
 using "./../syntax/ParserStorage.cod" ExprPayload { HereSupply, NamedArgument };
@@ -2432,7 +2432,8 @@ func callable_allocation_role(nodes:const ExprNodes in N, definition:UInt64, own
     val role <- InvalidSignature;
     for (unused in 0:UInt64 .. used) {
         role <- inspect_signature(nodes, revision, used, at, clause);
-        if (at == owner_site) return role == OwnerSignatureClause && !clause.readonly;
+        if (at == owner_site)
+            return (role == OwnerSignatureClause || role == StructuralOwnerSignatureClause) && !clause.readonly;
         if (role == InvalidSignature || role == SignatureHead || clause.previous >= at) return false;
         (at <- clause.previous):void
     };
