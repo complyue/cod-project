@@ -515,13 +515,16 @@ class LLVMEmission {
     b_.CreateStore(array_length(array), b_.CreateStructGEP(native_array_view_, loan, 1));
     return loan;
   }
+  llvm::Value *pack_allocation_capability(bool regional, llvm::Value *backing) {
+    auto *capability = b_.CreateInsertValue(llvm::PoisonValue::get(allocation_capability_), b_.getInt1(regional), 0);
+    return b_.CreateInsertValue(capability, backing, 1);
+  }
   llvm::Value *allocation_capability(const CheckedOperation::OwnerAllocator &allocator) {
     using Allocation = CheckedOperation::OwnerAllocator;
     if (allocator.kind == Allocation::input) return allocation_capabilities_.at(allocator.place);
     const bool region = allocator.kind == Allocation::region;
     auto *backing = region ? load(storage_.at(allocator.place)) : lexical_allocation_owner();
-    auto *capability = b_.CreateInsertValue(llvm::PoisonValue::get(allocation_capability_), b_.getInt1(region), 0);
-    return b_.CreateInsertValue(capability, backing, 1);
+    return pack_allocation_capability(region, backing);
   }
   llvm::Value *reserve_region_extent(llvm::Value *backing, llvm::Value *bytes, std::uint64_t alignment,
                                      const Location &at) {
@@ -1768,13 +1771,16 @@ class LLVMEmission {
   };
   void prepare_native_inputs(const Expression &expr, const CheckedOperation &invocation,
                              const CheckedInstance &instance, std::vector<llvm::Value *> &prepared,
-                             std::span<llvm::Value *const> current_owners, llvm::Value *exception_region = nullptr) {
+                             std::span<llvm::Value *const> current_owners, llvm::Value *exception_region = nullptr,
+                             llvm::Value *constructor_region = nullptr) {
     const auto &layout = call_layouts_.at(instance.method);
     if (prepared.size() != layout.operands) throw std::logic_error("unchecked native call arity");
     const auto &definition = program_->methods[instance.method];
     for (const auto &[owner, input] : instance.frame.owners) {
       const auto role = null_target - 1 - owner;
-      if (definition.exception_initializer && role == definition.source->owner_parameters.size()) {
+      if (constructor_region && role == 0) {
+        prepared.push_back(constructor_region);
+      } else if (definition.exception_initializer && role == definition.source->owner_parameters.size()) {
         if (!exception_region) throw std::logic_error("initializer lacks its prepared exception owner");
         prepared.push_back(exception_region);
       } else if ((definition.scope_inputs && !definition.exception_initializer) || !invocation.owner_arguments.empty()) {
@@ -1789,7 +1795,8 @@ class LLVMEmission {
       const auto &arguments = invocation.allocator_arguments;
       if (arguments) {
         if (const auto selected = arguments->find(role); selected != arguments->end()) {
-          prepared.push_back(allocation_capability(selected->second));
+          prepared.push_back(constructor_region && role == 0 ? pack_allocation_capability(true, constructor_region)
+                                                            : allocation_capability(selected->second));
           continue;
         }
       }
@@ -1803,12 +1810,13 @@ class LLVMEmission {
   }
   PreparedNativeCall prepare_native_call(const Expression &expr, size_t method, std::vector<llvm::Value *> prepared,
                                          std::vector<llvm::Value *> *here_sites,
-                                         std::span<llvm::Value *const> current_owners, llvm::Value *exception_result) {
+                                         std::span<llvm::Value *const> current_owners, llvm::Value *exception_result,
+                                         llvm::Value *constructor_region = nullptr) {
     const auto &invocation = checked_.at(&expr);
     const auto &instance = program_->instances.at(invocation.callee.value());
     if (instance.method != method) throw std::logic_error("native call disagrees with its selected method");
     const auto &layout = call_layouts_.at(method);
-    prepare_native_inputs(expr, invocation, instance, prepared, current_owners);
+    prepare_native_inputs(expr, invocation, instance, prepared, current_owners, nullptr, constructor_region);
     llvm::AllocaInst *destination = nullptr;
     if (layout.value_destination())
       destination = slot(value_destination_type(layout, instance),
@@ -1852,8 +1860,10 @@ class LLVMEmission {
   }
   llvm::Value *native_call(const Expression &expr, llvm::Function *target, size_t method, std::vector<llvm::Value *> arguments,
                            std::vector<llvm::Value *> *here_sites = nullptr,
-                           std::span<llvm::Value *const> current_owners = {}, llvm::Value *exception_result = nullptr) {
-    const auto prepared = prepare_native_call(expr, method, std::move(arguments), here_sites, current_owners, exception_result);
+                           std::span<llvm::Value *const> current_owners = {}, llvm::Value *exception_result = nullptr,
+                           llvm::Value *constructor_region = nullptr) {
+    const auto prepared = prepare_native_call(expr, method, std::move(arguments), here_sites, current_owners,
+                                              exception_result, constructor_region);
     llvm::Value *result = invoke_prepared_native(target, prepared.arguments);
     if (auto *destination = prepared.result_destination) {
       const auto &layout = call_layouts_.at(method);
@@ -4639,7 +4649,7 @@ class LLVMEmission {
     auto *element = inline_layout(shape.element);
     return b_.CreateGEP(element, array_data(view, element), index);
   }
-  void emit_sum_initializer(const Expression &expr, llvm::Value *destination,
+  void emit_sum_initializer(const Expression &expr, llvm::Value *destination, llvm::Value *region,
                             std::vector<llvm::Value *> arguments) {
     const auto &fact = checked_.at(&expr);
     const auto constructor = *fact.sum_constructor;
@@ -4649,7 +4659,7 @@ class LLVMEmission {
       arguments.push_back(pack_view(field, alternative.fields[index].type));
     }
     const auto method = program_->instances.at(fact.callee.value()).method;
-    propagate(native_call(expr, methods_.at(method), method, std::move(arguments)));
+    propagate(native_call(expr, methods_.at(method), method, std::move(arguments), nullptr, {}, nullptr, region));
   }
   void emit_product_initializer(const Expression &expr, llvm::Value *destination,
                                 llvm::StructType *layout, llvm::Value *region) {
@@ -5238,13 +5248,11 @@ class LLVMEmission {
         const auto constructor = *fact.sum_constructor;
         const auto &layout = sum_layout(constructor.sum, fact.regional_storage);
         auto *owner = fact.regional_storage ? selected_owner(expr) : nullptr;
-        // The admitted sum ctor uses a destination in the lexical frame.
-        auto *address = expr.constructor_arguments ? storage_.at(fact.place.value())
-                                                  : allocate_aggregate(expr, layout.storage, owner);
+        auto *address = allocate_aggregate(expr, layout.storage, owner);
         if (expr.constructor_arguments) {
           auto arguments = prepare_arguments(expr);
           if (!reachable()) return nullptr;
-          emit_sum_initializer(expr, address, std::move(arguments));
+          emit_sum_initializer(expr, address, owner, std::move(arguments));
           if (!reachable()) return nullptr;
         } else {
           const auto items = expr.initializer_items();
