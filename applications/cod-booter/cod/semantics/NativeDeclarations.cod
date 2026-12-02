@@ -5316,7 +5316,7 @@ func prepare_sum_constructor_fields(nodes:const ExprNodes in N, names:const Name
         };
         views[member] <- make PreparedSumField {
             definition <- definition; kind <- kind; offset <- aggregates[member].offset;
-            readonly <- formal_binding_is_fixed(nodes, revision, arm, member)
+            readonly <- formal_binding_is_fixed(nodes, revision, arm, member); initialization <- no_node()
         };
         (member <- work[member].next):void
     };

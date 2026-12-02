@@ -3558,7 +3558,7 @@ func lower_sum_constructor_call(nodes:const ExprNodes in N, names:const NameBind
             _ -> { plan.diagnostic <- invalid_native_module(); return }
         }
     };
-    plan.diagnostic <- invalid_native_module();
+    (plan.diagnostic <- invalid_native_module()):void
 }
 
 func lower_construction(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,

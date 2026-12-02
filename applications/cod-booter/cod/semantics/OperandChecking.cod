@@ -1169,7 +1169,7 @@ func check_sum_field_places(facts:OperandFacts in F, links:const NameWork in L, 
         (field <- links[field].next):void
     };
     report.node <- definition;
-    report.diagnostic <- invalid_operand_tree()
+    (report.diagnostic <- invalid_operand_tree()):void
 }
 
 func check_signature(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
@@ -1323,9 +1323,9 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
         if (facts[initializer].kind == never_result()) { copy_fact(facts, at, initializer); return 0:UInt8 };
         if (local.mode != ReferenceLocal || facts[initializer].kind != source_sum_target() ||
             facts[initializer].reception != borrowed_ref()) return unproved_nonnull_borrow();
-        val actual <- facts[initializer].owner;
-        if (required_owner != no_node() && actual != required_owner)
-            return owner_conflict(nodes, actual, required_owner);
+        val actual_destination_owner <- facts[initializer].owner;
+        if (required_owner != no_node() && actual_destination_owner != required_owner)
+            return owner_conflict(nodes, actual_destination_owner, required_owner);
         if (type_name != no_node() && (names[type_name].kind != sum_type() ||
             names[type_name].declaration != facts[initializer].identity)) return wrong_operand_type();
         copy_fact(facts, at, initializer);
