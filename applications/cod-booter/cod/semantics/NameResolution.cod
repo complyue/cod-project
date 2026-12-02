@@ -183,10 +183,6 @@ export enum TypeAssertionSelection:UInt8 {
     UnsignedValueAssertion,
 }
 
-export enum RawOperandUse:UInt8 {
-    NoRawOperandUse, RawArrayReceiver, RawArrayRefBinding, RawSlotAssertion, RawSlotTransfer,
-}
-
 export enum IntegerContext:UInt8 { NoIntegerContext, PeerIntegerContext, DeclaredIntegerResult, }
 
 export data NameWorkSlot {
@@ -252,46 +248,63 @@ export array NameWork[UInt64]:NameWorkSlot;
 
 # Low three bits hold the raw operand use. Bits 3 and 4 record construction
 # and repetition independently.
-export func raw_operand_use(flags:UInt64) -> RawOperandUse {
-    return case flags % 8:UInt64 of {
-        1:UInt64 -> RawArrayReceiver:RawOperandUse;
-        2:UInt64 -> RawArrayRefBinding:RawOperandUse;
-        3:UInt64 -> RawSlotAssertion:RawOperandUse;
-        4:UInt64 -> RawSlotTransfer:RawOperandUse;
-        _ -> NoRawOperandUse:RawOperandUse;
-    }
+export func raw_element_assertion(work:const NameWork in W, at:UInt64)
+    -> bool where {const owner W} {
+    return work[at].array_use % 8:UInt64 == 3:UInt64
 }
 
-func with_raw_operand_use(flags:UInt64, use:RawOperandUse) -> UInt64 {
-    val raw <- case use of {
-        NoRawOperandUse -> 0:UInt64;
-        RawArrayReceiver -> 1:UInt64;
-        RawArrayRefBinding -> 2:UInt64;
-        RawSlotAssertion -> 3:UInt64;
-        RawSlotTransfer -> 4:UInt64;
-    };
-    return flags - flags % 8:UInt64 + raw
+export func permits_raw_element(work:const NameWork in W, at:UInt64)
+    -> bool where {const owner W} {
+    val use <- work[at].array_use % 8:UInt64;
+    return use == 4:UInt64 || use == 3:UInt64
 }
 
-export func is_array_construction(flags:UInt64) -> bool {
+export func permits_raw_array(work:const NameWork in W, at:UInt64)
+    -> bool where {const owner W} {
+    val use <- work[at].array_use % 8:UInt64;
+    return use == 1:UInt64 || use == 2:UInt64
+}
+
+func with_raw_operand_use(flags:UInt64, code:UInt64) -> UInt64 {
+    return flags - flags % 8:UInt64 + code
+}
+
+func with_raw_array_receiver(flags:UInt64) -> UInt64 {
+    return with_raw_operand_use(flags, 1:UInt64)
+}
+
+func with_raw_array_binding(flags:UInt64) -> UInt64 {
+    return with_raw_operand_use(flags, 2:UInt64)
+}
+
+func with_raw_slot_assertion(flags:UInt64) -> UInt64 {
+    return with_raw_operand_use(flags, 3:UInt64)
+}
+
+func with_raw_slot_transfer(flags:UInt64) -> UInt64 {
+    return with_raw_operand_use(flags, 4:UInt64)
+}
+
+export func is_array_construction(work:const NameWork in W, at:UInt64)
+    -> bool where {const owner W} {
+    val flags <- work[at].array_use;
     return (flags / 8:UInt64) % 2:UInt64 != 0:UInt64
 }
 
-export func is_repeated_indexed_initializer(flags:UInt64) -> bool {
+export func is_repeated_indexed_initializer(work:const NameWork in W, at:UInt64)
+    -> bool where {const owner W} {
+    val flags <- work[at].array_use;
     return (flags / 16:UInt64) % 2:UInt64 != 0:UInt64
 }
 
-func with_array_use_flag(flags:UInt64, bit:UInt64, enabled:bool) -> UInt64 {
-    val old <- (flags / bit) % 2:UInt64 * bit;
-    return flags - old + (if (enabled) { bit } else { 0:UInt64 })
-}
-
 func with_array_construction(flags:UInt64, enabled:bool) -> UInt64 {
-    return with_array_use_flag(flags, 8:UInt64, enabled)
+    val old <- (flags / 8:UInt64) % 2:UInt64 * 8:UInt64;
+    return flags - old + (if (enabled) { 8:UInt64 } else { 0:UInt64 })
 }
 
 func with_repeated_indexed_initializer(flags:UInt64, enabled:bool) -> UInt64 {
-    return with_array_use_flag(flags, 16:UInt64, enabled)
+    val old <- (flags / 16:UInt64) % 2:UInt64 * 16:UInt64;
+    return flags - old + (if (enabled) { 16:UInt64 } else { 0:UInt64 })
 }
 
 export data NameResolutionResult {
@@ -1711,7 +1724,7 @@ func resolve_local(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     if (mode == ValueLocal) { (state.inline_field_input <- initializer.index):void };
     val previous_reference_initializer <- state.lexical_reference_initializer;
     if (mode == ReferenceLocal) {
-        work[initializer.index].array_use <- with_raw_operand_use(work[initializer.index].array_use, (RawArrayRefBinding:RawOperandUse));
+        work[initializer.index].array_use <- with_raw_array_binding(work[initializer.index].array_use);
         ref receiver = make BindingSites {
             name <- no_node(); annotation <- no_node(); target_type <- no_node();
             owner_name <- no_node(); readonly <- false
@@ -2656,7 +2669,7 @@ func resolve_assignment(source:const SourceBytes in S, nodes:const ExprNodes in 
     };
     if (transfer) { resolve_transfer_family(source, nodes, bindings, work, state, at); };
     if (mode == PlaceTransfer && bindings[at].kind == 0:UInt8) {
-        work[assignment.destination].array_use <- with_raw_operand_use(work[assignment.destination].array_use, (RawSlotTransfer:RawOperandUse));
+        work[assignment.destination].array_use <- with_raw_slot_transfer(work[assignment.destination].array_use);
     };
     resolve_expression(source, nodes, bindings, work, state, assignment.destination);
     if (state.diagnostic != 0:UInt8) return;
@@ -3064,7 +3077,7 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                         reject_name(state, at, invalid_module_tree());
                         return;
                     };
-                    work[expression.index].array_use <- with_raw_operand_use(work[expression.index].array_use, raw_operand_use(work[at].array_use));
+                    work[expression.index].array_use <- with_raw_operand_use(work[expression.index].array_use, work[at].array_use % 8:UInt64);
                     resolve_expression(source, nodes, bindings, work, state, expression.index);
                     return;
                 };
@@ -3148,7 +3161,7 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     resolve_type_annotation(source, nodes, bindings, work, state, annotation.index,
                         state.used, true, true);
                     if (state.diagnostic == 0:UInt8) {
-                        work[operand.index].array_use <- with_raw_operand_use(work[operand.index].array_use, (RawSlotAssertion:RawOperandUse));
+                        work[operand.index].array_use <- with_raw_slot_assertion(work[operand.index].array_use);
                         resolve_expression(source, nodes, bindings, work, state, operand.index)
                     };
                     return
@@ -3234,7 +3247,7 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                 };
                 (IndexSelection { val target <- target, val index <- index, }) -> {
                     if (published_syntax_id(nodes, state.syntax_revision, at, target)) {
-                        work[target.index].array_use <- with_raw_operand_use(work[target.index].array_use, (RawArrayReceiver:RawOperandUse));
+                        work[target.index].array_use <- with_raw_array_receiver(work[target.index].array_use);
                     };
                     resolve_child_expression(source, nodes, bindings, work, state, at, target);
                     if (state.diagnostic == 0:UInt8) {
@@ -3254,7 +3267,7 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     };
                     if (is_size_member(source, nodes, at, field.index)) {
                         bindings[field.index].kind <- size_member_spelling();
-                        (work[target.index].array_use <- with_raw_operand_use(work[target.index].array_use, (RawArrayReceiver:RawOperandUse))):void
+                        (work[target.index].array_use <- with_raw_array_receiver(work[target.index].array_use)):void
                     };
                     if (name_syntax(nodes, at, target.index) == OrdinaryName) {
                         bindings[target.index].scope <- state.scope_node;

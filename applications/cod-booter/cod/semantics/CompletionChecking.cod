@@ -1810,7 +1810,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
                 return unproved_deferred_error();
             val native_supplier <- sites[at].supplied_body;
             if (native_supplier != no_node()) {
-                if (facts[at].loans_local_handle || array_slot_loan(facts[at].array_place)) return unproved_deferred_error();
+                if (facts[at].loans_local_handle || array_slot_loan(facts, at)) return unproved_deferred_error();
                 if (facts[at].loans_scoped_aggregate &&
                     !(at < views.size && native_supplier < views.size &&
                         (case views[at] of {
@@ -1847,7 +1847,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         if (facts[at].text_intrinsic != 0:UInt8) return 0:UInt8;
     };
     if (facts[at].call_definition != no_node()) {
-        val handle_or_slot <- facts[at].loans_local_handle || array_slot_loan(facts[at].array_place);
+        val handle_or_slot <- facts[at].loans_local_handle || array_slot_loan(facts, at);
         if (handle_or_slot || facts[at].loans_scoped_aggregate) {
             if (sites[at].registration != no_node() || sites[at].delayed_action != no_node())
                 return unproved_deferred_error();
@@ -2661,7 +2661,7 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
                 (if (array_summary) {
                     invocation_reached(nodes, sites, at, used, revision) &&
                         (imported_array_escapes(views, at, category) ||
-                            (!array_slot_loan(facts[at].array_place) && links[at].imported_array_read_completion == NoArrayRead &&
+                            (!array_slot_loan(facts, at) && links[at].imported_array_read_completion == NoArrayRead &&
                              !(at < views.size &&
                                (case views[at] of { CheckedImportedArraySlotCall -> true; _ -> false }))))
                 } else { can_continue(sites, at) });

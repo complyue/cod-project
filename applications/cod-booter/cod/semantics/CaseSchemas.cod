@@ -212,7 +212,7 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const 
                 return true
         };
         if (names[at].kind == sum_constructor_binding() ||
-            work[at].inline_sum_initializer || is_array_construction(work[at].array_use) ||
+            work[at].inline_sum_initializer || is_array_construction(work, at) ||
             inspect_index_selection(nodes, revision, used, at, index) ||
             case_pattern(nodes, used, at) == ConstructorCaseTarget)
             return true;
@@ -2910,7 +2910,7 @@ func prepare_indexed_bits_write(nodes:const ExprNodes in N, names:const NameBind
     val local_product <- names[requested].kind == record_type() && chosen < used && builtin_transfer;
     val local_bits_product <- local_product && aggregate[chosen].storage == CoDBitsAggregate;
     val local_flat_product <- local_product && aggregate[chosen].storage == CLayoutBitsRecord;
-    val requires_plan <- is_repeated_indexed_initializer(work[assignment.input].array_use) || sum_initializer ||
+    val requires_plan <- is_repeated_indexed_initializer(work, assignment.input) || sum_initializer ||
         imported_record || local_bits_product ||
         has_inline_aggregate_field(nodes, names, selected, work, chosen, used, revision);
     if (!requires_plan && !local_flat_product) return true;
@@ -3009,7 +3009,7 @@ func prepare_indexed_sum_field_write(source:const SourceBytes in S, nodes:const 
             record) == (NoLexicalArray:LexicalArrayAccess) &&
         !describe_indexed_case_loan(nodes, names, selected, interfaces, published, field.receiver, used, revision,
             record_type(), ReferenceFormal, destination_loan, record))
-        return if (is_repeated_indexed_initializer(work[input].array_use) || work[input].inline_sum_initializer) {
+        return if (is_repeated_indexed_initializer(work, input) || work[input].inline_sum_initializer) {
             case_problem(report, assignment.destination, wrong_construction_type())
         } else { true };
     ref type = make DeclaredType { kind <- record.kind; defining_module <- record.defining_module; identity <- record.identity };
@@ -3624,7 +3624,7 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
         if (transfer == PlaceTransfer && indexed_aggregate_transfer(nodes, names, at, revision, assignment, construction)) {
             if (names[construction.requested].kind == constructor_type() &&
                 names[construction.requested].declaration != no_node() &&
-                !is_repeated_indexed_initializer(work[assignment.input].array_use) &&
+                !is_repeated_indexed_initializer(work, assignment.input) &&
                 !(case views[assignment.destination] of { ObjectScalarIndex -> true; _ -> false })) {
                 if (!prepare_slot_sum_input(nodes, names, selected, work, interfaces, published, aggregate,
                     facts, at, assignment.input, names[construction.requested].declaration,
