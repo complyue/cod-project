@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-02 — Reserve regional sum constructor targets before arguments
+
+<a id="k-seed-regional-sum-ctor-reservation-20261202"></a>
+**K-SEED-REGIONAL-SUM-CTOR-RESERVATION-20261202.** [The seed](https://github.com/complyue/cod-project/commit/8c04757f48d34f10b7e7e1cf226a74c7cec038be) reserves a fixed-layout, non-generic finite-bits sum constructor target in its selected writable region before it prepares the operands. Constructor selection still uses the written arguments. The chosen body receives the reserved destination and its actual owner, and delivery follows successful cleanup. [Reservation decision](#h-ctor-reservation-order-20261130)
+
+The linked controls distinguish capacity failure before any argument or constructor effect, written labeled evaluation order, abrupt arguments, constructor cleanup failure and retry after prior same-owner publication. One constructor handles both lexical and regional placements while two live regions keep distinct owner identities. The ordinary lexical and exception constructor controls keep their respective orders. The unsupported fallible lexical placement preserves earlier IR and C providers on rejection. The integrated seed reproduces the full booter driver IR and C provider pair at identical paths.
+
+## 2026-12-02 — Size selection rows from the parsed revision
+
+<a id="k-booter-selection-row-extent-20261202"></a>
+**K-BOOTER-SELECTION-ROW-EXTENT-20261202.** [The visit](https://github.com/complyue/cod-project/commit/916173cd92afda831a6b5cdb0632e6be336de30b) allocates its AST-indexed selection table from the occupied parse prefix before the first child visit. The initial fill establishes the empty dependency fields. The reader releases its token buffer before the visit allocates the table.
+
+The self-built compiler passes the existing Dense512 budgets at 72,544, 73,388 and 96,276 KiB peak RSS over three serial declaration, provider and object runs. Both generations reproduce the generated C provider pair and the same full self-object with SHA-256 `64a7768cb8ff152ec9a33839515e1cc1a6985a43262c3beffbf891d4f869a486`. Both link the imported package winner and fallback at 42, preserving prior outputs on a dangling winner or ambiguity. The linked operator, named-array and nullable package controls pass, and damaged dense and parser inputs retain their findings and prior artifacts.
+
 ## 2026-12-02 — Cut over array size and fixed addition views
 
 <a id="k-booter-array-size-addition-cutover-20261202"></a>
@@ -7,7 +21,7 @@
 
 The three commands and linked executables accept the unchanged Points bodies and the same module graph with a placed `VectorCells[UInt8]` and an imported closed formal. They report 100, 80 and 0. The linked controls also retain the exact imported `VisitSlot` fill and read, nullable membership and scalar field extraction, snapshot and cleanup behavior, and stored native disposal. Old syntax, conflicting operator layers, unrepresented receiving interpretations and wrong closed array identities preserve prior output. Broader operator and receiving-interpretation profiles remain separate work.
 
-Both compiler generations check the complete source, match the seed's C provider pair, and emit the same self-object with SHA-256 `b33dde3b9e697c31a50097d4bc34e1008f7bee7ae910cac671b234d03ea52d2e`. The linked second generation repeats the combined, nullable and array-size controls. The lexer and damaged dense inputs pass. Dense declaration, provider and object maximum RSS over three serial invocations was 73,824, 74,628 and 96,936 KiB. Declaration and provider exceed the existing 72 MiB budgets, so release acceptance remains open.
+Both compiler generations check the complete source, match the seed's C provider pair, and emit the same self-object with SHA-256 `b33dde3b9e697c31a50097d4bc34e1008f7bee7ae910cac671b234d03ea52d2e`. The linked second generation repeats the combined, nullable and array-size controls. The lexer and damaged dense inputs pass. Dense declaration, provider and object maximum RSS over three serial invocations was 73,824, 74,628 and 96,936 KiB. Declaration and provider exceeded the existing 72 MiB budgets at this checkpoint. The [selection-row follow-up](#k-booter-selection-row-extent-20261202) passes both.
 
 ## 2026-12-02 — Check and emit concrete generic named arrays
 
