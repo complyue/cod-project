@@ -1,11 +1,12 @@
 using "./../Deque" { deque, push_back, pop_back };
 using "./../syntax/ParserStorage.cod" {
     AstRow, ExprNodes, no_node, published_syntax_id, CallableSites, inspect_callable,
-    DirectCallSites, inspect_invocation, InvocationSyntax { OrdinaryInvocation },
+    DirectCallSites, inspect_invocation, InvocationSyntax { OrdinaryInvocation, EffectfulInvocation },
+    HandleConstructionSites, inspect_handle_construction, HandleConstructionSyntax { OwnHandleMake },
     ScopedProcedureSites, inspect_scoped_procedure, ungrouped,
     LogicalSites, inspect_logical, LogicalSyntax { LogicalAnd, LogicalOr, LogicalNot, OtherLogicalSyntax },
     RhsEvaluation { ConditionalRhs, SkipsRhs }, boolean_literal, BooleanSyntax { LiteralFalse, LiteralTrue, OtherBooleanSyntax },
-    block_tail, is_scope_block, first_sequence_entry, inspect_sequence_entry, SequenceEntry, SequenceSyntax { BlockSequence, ClauseSequence },
+    block_tail, is_scope_block, first_sequence_entry, inspect_sequence_entry, SequenceEntry, SequenceSyntax { ArgumentSequence, BlockSequence, ClauseSequence },
     ConditionalSites, inspect_conditional, AssignmentSites, inspect_assignment, AssignmentSyntax { PlaceTransfer },
     name_syntax, NameSyntax { OrdinaryName },
     inspect_protected, ProtectedSites, inspect_guard_clause, GuardClauseSites, inspect_handler, HandlerSites,
@@ -19,14 +20,18 @@ using "./NameResolution.cod" { NameBindings, NameWork, callable_binding, enclosi
 using "./DeclarationDemand.cod" { DeclarationDemands, needs_body_check, published_local_family };
 using "./NativeDeclarations.cod" {
     SuppliedViews, SuppliedView { ImportedSourceTextCall, ImportedTextWriterCall, BoundReferenceSymbol, PreparedTextInstallation,
-        BoundTextInvocation, AmbientHandleSymbolRead, BoundHandleSymbolInstallation },
+        BoundTextInvocation, AmbientHandleSymbolRead, BoundHandleSymbolRead, BoundHandleSymbolInstallation },
+    has_prepared_native_loans, prepared_native_operation,
 };
 using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, ScopedRoutineExits, ScopedRoutineContracts, InterfacePayload { CheckedTextReceiver, CheckedLocalTextRoutine } };
 using "./OperandChecking.cod" {
     OperandFacts, OperandCheckResult, scalar_kind, scalar_bool, void_result, source_builder_loan, check_owner_access,
     unproved_text_receiver, unproved_ambient_handle, preserves_text_installations,
 };
-using "./CompletionChecking.cod" { CompletionSites, can_continue, invocation_reached, skipped_operand };
+using "./CompletionChecking.cod" {
+    CompletionSites, can_continue, invocation_reached, skipped_operand, possible_failure, definite_failure,
+    CheckedRoute { ExactCheckedRoute, OpenCheckedRoute },
+};
 
 data TextNeed {
     symbol_module:UInt64, symbol_identity:UInt64, receiver_module:UInt64, receiver_identity:UInt64,
@@ -42,9 +47,12 @@ data TextUse {
     next_imported_family:UInt64, next_imported_selected:UInt64,
     next_local_family:UInt64, next_local_selected:UInt64,
     # A delayed use points to its registration, which holds the earlier prefix.
-    handle_prefix:UInt64, handle_phase:HandleUsePhase,
+    handle_prefix:UInt64, handle_phase:HandleUsePhase, catch_demanded:bool,
 }
 array TextUses[UInt64]:TextUse;
+
+data NativeCatchPrefix { handler:UInt64, prefix:UInt64, open:bool, }
+array NativeCatchPrefixes[UInt64]:NativeCatchPrefix;
 
 data TextScope {
     reusable:bool, public_family:bool, scoped_handler:bool,
@@ -373,9 +381,9 @@ func collect_text_uses(nodes:const ExprNodes in N, names:const NameBindings in B
     views:const SuppliedViews in V, interfaces:const ModuleInterfaces in I, facts:const OperandFacts in F,
     demand:const DeclarationDemands in D, sites:const CompletionSites in X, uses:TextUses in U, scopes:TextScopes in S,
     installations:TextInstallations in A, imports:ImportedTextRows in M, needs:TextNeeds in K, count:UInt64 in C,
-    module:UInt64, root:UInt64, used:UInt64, revision:UInt64, published:UInt64)
+    native_catches:bool in Q, module:UInt64, root:UInt64, used:UInt64, revision:UInt64, published:UInt64)
     -> UInt64 where {const owner N, const owner B, const owner L, const owner V, const owner I, const owner F, const owner D,
-        const owner X, owner U, owner S, owner A, owner M, owner K, owner C} {
+        const owner X, owner U, owner S, owner A, owner M, owner K, owner C, owner Q} {
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     ref handler = make ScopedProcedureSites { head <- no_node(); signature <- no_node(); body <- no_node() };
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
@@ -454,7 +462,12 @@ func collect_text_uses(nodes:const ExprNodes in N, names:const NameBindings in B
                 if (inspect_invocation(nodes, revision, used, at, call) == OrdinaryInvocation &&
                     call.arguments == no_node()) {
                     if (!uses[at].opaque) {
-                        (uses[at].handle_phase <- ImmediateHandleUse:HandleUsePhase):void
+                        uses[at].handle_phase <- ImmediateHandleUse:HandleUsePhase;
+                        action <- sites[at].incoming_handler;
+                        if (action < used && links[action].effect_prefix == used) {
+                            uses[action].catch_demanded <- true;
+                            (native_catches <- true):void
+                        }
                     } else {
                         action <- sites[at].delayed_action;
                         if (action < used && scope < used && names[action].scope == scope &&
@@ -527,6 +540,108 @@ func collect_text_uses(nodes:const ExprNodes in N, names:const NameBindings in B
         }
     };
     return no_node()
+}
+
+# A failed native acquisition precedes its owning holder. The bound
+# symbolic load in the single-argument form has no installation effect.
+func incoming_acquisition_prefix(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, views:const SuppliedViews in V, at:UInt64, scope:UInt64, used:UInt64,
+    revision:UInt64) -> UInt64 where {const owner N, const owner B, const owner L, const owner V} {
+    ref acquisition = make HandleConstructionSites { marker <- no_node(); arguments <- no_node(); actual_owner <- no_node() };
+    if (inspect_handle_construction(nodes, revision, used, at, acquisition) != OwnHandleMake) return no_node();
+    ref first = make UInt64 { no_node() };
+    if (!first_sequence_entry(nodes, revision, used, acquisition.arguments, ArgumentSequence, first)) return no_node();
+    if (first != no_node()) {
+        ref argument = make SequenceEntry { previous <- no_node(); item <- no_node() };
+        if (first >= at || links[first].next != no_node() ||
+            inspect_sequence_entry(nodes, revision, used, first, argument) != ArgumentSequence ||
+            !(case views[argument.item] of { BoundHandleSymbolRead -> true; _ -> false })) return no_node()
+    };
+    val holder <- links[at].active;
+    val prefix <- links[at].effect_prefix;
+    if (holder < used && (case views[holder] of {
+        BoundHandleSymbolInstallation { val input <- acquisition, } -> input == at;
+        _ -> false
+    })) {
+        (prefix <- links[holder].effect_prefix):void
+    };
+    if (prefix >= at || names[prefix].scope != scope ||
+        !(case views[prefix] of { BoundHandleSymbolInstallation -> true; _ -> false })) return no_node();
+    return prefix
+}
+
+func resolve_native_catch_prefixes(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, views:const SuppliedViews in V, facts:const OperandFacts in F,
+    sites:const CompletionSites in X, uses:TextUses in U, used:UInt64, revision:UInt64)
+    -> void where {const owner N, const owner B, const owner L, const owner V, const owner F, const owner X, owner U} {
+    ref prefixes = make NativeCatchPrefixes(used, make NativeCatchPrefix {
+        handler <- no_node(); prefix <- no_node(); open <- false
+    });
+    ref protected = make ProtectedSites { body <- no_node(); clauses <- no_node(); discarded <- false };
+    ref clause = make GuardClauseSites { target <- no_node(); previous <- no_node() };
+    ref handler = make HandlerSites { binding <- no_node(); body <- no_node() };
+    ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    ref first_clause = make UInt64 { no_node() };
+    val at <- no_node();
+    val guard <- no_node();
+    val is_protected <- false;
+    val incoming <- no_node();
+    val invocation <- OrdinaryInvocation;
+    # Postorder puts the guard after its body. The reverse walk establishes
+    # the demanded handler before visiting the completed origins it protects.
+    for (offset in 0:UInt64 .. used) {
+        at <- used - 1:UInt64 - offset;
+        if (sites[at].event != skipped_operand()) {
+            is_protected <- inspect_protected(nodes, revision, used, at, protected);
+            if (is_protected && !is_scope_block(nodes, protected.body) &&
+                first_sequence_entry(nodes, revision, used, protected.clauses, ClauseSequence, first_clause) &&
+                first_clause == protected.clauses &&
+                inspect_guard_clause(nodes, revision, used, first_clause, clause) == HandlerClause &&
+                uses[clause.target].catch_demanded &&
+                inspect_handler(nodes, revision, used, clause.target, handler) &&
+                facts[handler.binding].identity_module != 0:UInt64 &&
+                facts[handler.binding].checked_exception != 0:UInt8 &&
+                names[handler.body].scope == names[at].scope) {
+                (prefixes[at].handler <- clause.target):void
+            };
+            guard <- sites[at].guarded_by;
+            if (guard < used && prefixes[guard].handler < used && !prefixes[guard].open) {
+                invocation <- inspect_invocation(nodes, revision, used, at, call);
+                if (is_protected || is_scope_block(nodes, at) || sites[at].replacing_try != no_node() ||
+                    sites[at].registration != no_node() || sites[at].delayed_action != no_node() ||
+                    sites[at].supplied_body != no_node() || sites[at].checked_route == (OpenCheckedRoute:CheckedRoute) ||
+                    ((invocation == EffectfulInvocation || (invocation == OrdinaryInvocation &&
+                      (links[at].expects_here != 0:UInt8 ||
+                       ((facts[at].call_definition >= used || call.arguments != no_node()) &&
+                        !has_prepared_native_loans(views, at) &&
+                        !prepared_native_operation(views, at, names[call.callee].declaration))))) &&
+                     invocation_reached(nodes, sites, at, used, revision))) {
+                    (prefixes[guard].open <- true):void
+                } else {
+                    if (sites[at].checked_route == (ExactCheckedRoute:CheckedRoute)) {
+                        if (sites[at].event != possible_failure() && sites[at].event != definite_failure()) {
+                            (prefixes[guard].open <- true):void
+                        } else {
+                            if (sites[at].destination == prefixes[guard].handler) {
+                                incoming <- if (names[at].scope == names[guard].scope) {
+                                    incoming_acquisition_prefix(nodes, names, links, views, at, names[guard].scope, used, revision)
+                                } else { no_node() };
+                                if (incoming == no_node() ||
+                                    (prefixes[guard].prefix != no_node() && prefixes[guard].prefix != incoming)) {
+                                    (prefixes[guard].open <- true):void
+                                } else { (prefixes[guard].prefix <- incoming):void }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    for (group in 0:UInt64 .. used) {
+        if (prefixes[group].handler < used && prefixes[group].prefix != no_node() && !prefixes[group].open) {
+            (uses[prefixes[group].handler].handle_prefix <- prefixes[group].prefix):void
+        }
+    };
 }
 
 func installation_matches(installation:const TextInstallation in A, required:const TextNeed in K)
@@ -882,7 +997,7 @@ export func check_scoped_effect_requirements(nodes:const ExprNodes in N, names:c
         later_family <- no_node(); later_selected <- no_node(); installation_prefix <- no_node();
         next_imported_family <- no_node(); next_imported_selected <- no_node();
         next_local_family <- no_node(); next_local_selected <- no_node();
-        handle_prefix <- no_node(); handle_phase <- UnavailableHandleUse:HandleUsePhase
+        handle_prefix <- no_node(); handle_phase <- UnavailableHandleUse:HandleUsePhase; catch_demanded <- false
     });
     ref scopes = make TextScopes(used, make TextScope {
         reusable <- false; public_family <- false; scoped_handler <- false; family <- no_node();
@@ -903,10 +1018,14 @@ export func check_scoped_effect_requirements(nodes:const ExprNodes in N, names:c
         imported_origin <- no_node(); local_origin <- no_node(); owning_handle <- false
     });
     ref count = make UInt64 { 0:UInt64 };
+    ref native_catches = make bool { false };
     val problem <- collect_text_uses(nodes, names, links, views, interfaces, facts, demand, sites, uses, scopes,
-        installations, imports, needs, count, module, root, used, revision, published);
+        installations, imports, needs, count, native_catches, module, root, used, revision, published);
     val native_problem <- no_node();
     if (problem == no_node()) {
+        if (native_catches && needs_ambient_handle_requirements(views, used)) {
+            resolve_native_catch_prefixes(nodes, names, links, views, facts, sites, uses, used, revision)
+        };
         ref state = make TextClosure { pending <- 0:UInt64; entry <- no_node(); unproved <- no_node() };
         ref rows = make TextReaches(used, make TextReach {
             origin <- no_node(); epoch <- 0:UInt64; family_epoch <- 0:UInt64; pending <- no_node(); next_entry <- no_node(); entry_epoch <- 0:UInt64
