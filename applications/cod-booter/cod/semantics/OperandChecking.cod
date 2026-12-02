@@ -158,7 +158,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload { PrecedingAddition };
 using "./../syntax/ParserStorage.cod" { completion_syntax, CompletionSyntax { ReturnCompletion, ContinueCompletion } };
 using "./ExceptionTypes.cod" { ExceptionType, resolve_exception_type };
 using "./DeclarationDemand.cod" { DeclarationDemands, needs_body_check, needs_signature_check, published_local_family };
-using "./NativeDeclarations.cod" SuppliedView { ObjectHandleSymbolRead, AmbientHandleSymbolRead, BoundHandleSymbolInstallation };
+using "./NativeDeclarations.cod" SuppliedView { BoundHandleSymbolRead, AmbientHandleSymbolRead, BoundHandleSymbolInstallation };
 using "./NameResolution.cod" TypeAssertionSelection { FoldedAssertionOperand, ConstantEnumAssertion, ValueEnumAssertion, ConstantNumericAssertion, UnsignedValueAssertion };
 using "./AggregateSchemas.cod" AggregateFacts;
 using "./DeclarationTypes.cod" { type_module, type_identity, DeclaredType, describe_type, describe_record_member, lexical_builder_conforms,
@@ -3002,9 +3002,14 @@ func check_prepared_native_operand(nodes:const ExprNodes in N, names:const NameB
                 set_result(facts, argument, never_result());
                 return 0:UInt8
             };
-            if (role == no_node())
+            if (role == no_node() && kind != c_handle_type())
                 return prepare_native_scalar_operand(nodes, facts, argument, input, kind, module, identity);
             if (kind == c_handle_type()) {
+                if (role == no_node() &&
+                    (!(case views[at] of { PreparedObjectAcquisition -> true; _ -> false }) ||
+                     facts[input].kind != source_handle_loan() || facts[input].owner != owner ||
+                     facts[input].identity != identity || facts[input].identity_module != module))
+                    return unproved_owner();
                 if (owner == no_node() && argument == first && position == 0:UInt64 && const_owner &&
                     facts[input].kind == ambient_native_operand() && facts[input].identity_module == module &&
                     facts[input].identity == identity && (case views[input] of {
@@ -3038,6 +3043,7 @@ func check_prepared_native_operand(nodes:const ExprNodes in N, names:const NameB
             owner_site <- facts[argument].owner;
             diagnostic <- check_owner_access(nodes, owner_site, !const_owner);
             if (diagnostic != 0:UInt8) return diagnostic;
+            if (role == no_node()) return 0:UInt8;
             view <- first_native_role(links, views, first, argument, position, role);
             if (view == no_node()) return invalid_operand_tree();
             if (facts[view].owner != owner_site) return owner_conflict(nodes, facts[view].owner, owner_site);
@@ -10543,7 +10549,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     val writer_piece <- no_node();
     if (at < views.size) {
         case views[at] of {
-            ObjectHandleSymbolRead { val type_module <-, val type_identity <-, val owner_site <-, } -> {
+            BoundHandleSymbolRead { val type_module <-, val type_identity <-, val owner_site <-, } -> {
                 if (owner_site >= at || type_identity == no_node()) return unproved_owner();
                 set_fact(facts, at, source_handle_loan(), borrowed_ref(), owner_site, type_identity, 0:UInt8);
                 facts[at].identity_module <- type_module;
