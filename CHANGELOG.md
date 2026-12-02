@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-02 — Observe prepared loans in deferred cleanup
+
+<a id="k-booter-borrowed-returning-20261202"></a>
+**K-BOOTER-BORROWED-RETURNING-20261202.** [The booter](https://github.com/complyue/cod-project/commit/123a7534f622d387103f2959fb4c1f561271c9f1) checks and emits `if returning (ref saved:T in O)` for admitted ordinary non-null scalar and product results. The return carrier supplies the selected target. The matched binding has its own slot and retains the result's access and owner. `if returning (in O)` tests a prepared loan when the declared owner role establishes the match. [The seed](https://github.com/complyue/cod-project/commit/7d8eac88dc39766c7cfb6b8d2093976da67a9d74) now checks readiness for this owner-only test in both the callable and the synchronous supplier paths. [D-17 return state](design/ExceptionControl.md#return-state-inspection-and-replacement)
+
+Linked controls agree on scalar forwarding, target mutation, independent rebinding, readonly access, result replacement and observation in a nested finally. On normal fallthrough without a prepared loan, the empty test matches and the owner-only test skips its arm before the missing-result failure. A seed callback control matches the owner of a prepared typed null. Impossible concrete types, wrong result types or owners, forbidden writes and unsupported comparisons between distinct roles reject with prior booter artifacts intact. Nullable booter results and cross-callback observation of the supplier's result remain open.
+
+Both booter generations check the full source, reproduce the seed's C provider pair and emit the same self-object with SHA-256 `1cd2e70045df113b1116bc818bbbe8f3cd442e804d5bb8408132a042b8f1ee95`. The updated seed repeats the full translation with identical providers and LLVM IR. The three-run dense declaration, provider and object peaks on x86-64 Linux are 71,544, 72,544 and 95,060 KiB. The Lexer and damaged dense checks also meet their existing budgets.
+
 ## 2026-12-02 — Let deferred cleanup supply a procedure result
 
 <a id="k-seed-cleanup-prepared-result-20261202"></a>
