@@ -3469,7 +3469,7 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                         ref cast = make AssertionSites { operand <- no_node(); annotation <- no_node() };
                         if (inspect_type_assertion(nodes, state.syntax_revision, at, callee.index, cast) &&
                             bindings[cast.annotation].kind == array_type()) {
-                            (work[callee.index].type_selection <- FittedArrayHead):void
+                            (work[callee.index].type_selection <- (FittedArrayHead:TypeAssertionSelection)):void
                         };
                     }};
                     resolve_list(source, nodes, bindings, work, state, arguments.index,
@@ -4504,7 +4504,7 @@ func resolve_ordinary_formal(source:const SourceBytes in S, nodes:const ExprNode
     val owner_past <- if (names == (AggregateFields:FormalNameRole)) { (state.first) } else { (state.used) };
     resolve_type_annotation(source, nodes, bindings, work, state, binding.annotation, owner_past, false, false);
     if (state.diagnostic != 0:UInt8) return;
-    val raw_extent <- names == OrdinaryParameters && formal.mode == PointerFormal &&
+    val raw_extent <- names == (OrdinaryParameters:FormalNameRole) && formal.mode == PointerFormal &&
         bindings[binding.target_type].kind == builtin_void() && binding.owner_name < state.syntax_used;
     if (formal_raw_target(nodes, state.syntax_revision, state.syntax_used, parameter) &&
         !(raw_extent || (field && formal.mode == ReferenceFormal && bindings[binding.target_type].kind == array_type()))) {
