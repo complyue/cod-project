@@ -138,7 +138,7 @@ export data ConstructorCaseFact =
     ReferenceFieldInitializer {
         construction:UInt64, field:UInt64, operand:UInt64, target:DeclaredType, readonly:bool, nullable:bool, raw_target:bool,
     } |
-    ScalarFieldInitializer {
+    ValueFieldInitializer {
         construction:UInt64, field:UInt64, operand:UInt64, value_type:DeclaredType, readonly:bool,
     } |
     StoredProductReference {
@@ -2627,7 +2627,7 @@ func repeated_imported_field_initializer(facts:const ConstructorCaseFacts in F, 
         if (earlier >= current) return false;
         if (case facts[earlier] of {
             ReferenceFieldInitializer { val construction <-, val field <-, } -> construction == parent && field == target;
-            ScalarFieldInitializer { val construction <-, val field <-, } -> construction == parent && field == target;
+            ValueFieldInitializer { val construction <-, val field <-, } -> construction == parent && field == target;
             RegionReferenceInitializer { val acquisition <-, val field <-, } -> acquisition == parent && field == target;
             _ -> false
         }) return true;
@@ -2746,10 +2746,18 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
                 target.identity <- no_node();
                 (readonly <- interfaces[field:InterfaceRow].target_readonly != 0:UInt8):void
             } else {
-                if (!read_workspace_scalar_field(nodes, names, selected, field, used, revision, target, readonly))
-                    return case_problem(report, assignment.destination, unsupported_bits_construction())
+                if (!read_workspace_scalar_field(nodes, names, selected, field, used, revision, target, readonly)) {
+                    if (owner_site == names[at].scope ||
+                        !read_inline_field_type(nodes, names, selected, field, used, revision, target, readonly) ||
+                        target.kind != record_type() || target.defining_module != 0:UInt64 ||
+                        target.identity >= aggregate.size || aggregate[target.identity].declared_c ||
+                        !case_bits_type(target, aggregate, interfaces, published))
+                        return case_problem(report, assignment.destination, unsupported_bits_construction());
+                    if (!prepare_bits_construction(nodes, names, selected, work, interfaces, published, facts,
+                        assignment.input, entry.item, target, used, revision, report)) return false
+                }
             };
-            (facts[item] <- make ScalarFieldInitializer {
+            (facts[item] <- make ValueFieldInitializer {
                 construction <- at; field <- field; operand <- assignment.input;
                 value_type <- target; readonly <- readonly
             }):void

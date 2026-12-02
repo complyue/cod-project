@@ -33,7 +33,7 @@ using "./../semantics/CaseSchemas.cod" {
         BitsValueResult, BitsReturnSnapshot, ValueCaseSubject,
         DirectRegionAcquisition, RegionLocalAcquisition, RegionRootField, RegionFactory, RegionFactoryCallee,
         RegionReferenceInitializer, RegionalArrayInitializer,
-        ArrayFieldRecordFormal, ReferenceRecordConstruction, ReferenceFieldInitializer, ScalarFieldInitializer, StoredArrayField, StoredProductReference, StoredProductAlias
+        ArrayFieldRecordFormal, ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer, StoredArrayField, StoredProductReference, StoredProductAlias
     }
 };
 
@@ -376,10 +376,12 @@ func prepare_construction(cases:const ConstructorCaseFacts in C, links:const Nam
 }
 
 func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const NameWork in N,
-    layouts:const AggregateFacts in L, interfaces:const ModuleInterfaces in I, published:UInt64,
+    layouts:const AggregateFacts in L, interfaces:const ModuleInterfaces in I,
+    local_types:const ModuleInterfaces in K, prefixes:const LayoutPrefixes in B,
     plans:ObjectAggregateSites in P, at:UInt64, record:const DeclaredType in D, owner_site:UInt64,
     first:UInt64, last:UInt64) -> UInt64
-    where {const owner C, const owner N, const owner L, const owner I, owner P, const owner D} {
+    where {const owner C, const owner N, const owner L, const owner I, const owner K, const owner B, owner P, const owner D} {
+    val published <- prefixes.imported;
     val words <- object_extent(record, layouts, interfaces, published);
     if (words == 0:UInt64 || words > 1152921504606846975:UInt64) return at;
     val item <- first;
@@ -389,12 +391,14 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
     val offset <- no_node();
     val edge <- false;
     val nullable_edge <- false;
+    val nested <- no_node();
     for (unused in 0:UInt64 .. at + 1:UInt64) {
         if (item == no_node()) {
             plans[at] <- make ConstructReferenceRecord { owner_site <- owner_site; words <- words; first <- first };
             return no_node()
         };
         if (item >= at) return at;
+        nested <- no_node();
         case cases[item] of {
             ReferenceFieldInitializer { val parent <- construction, val target <-, val input <- operand, val member <- field, val nullable <-, } -> {
                 if (parent != at || (target.kind != array_type() && target.kind != record_type()) ||
@@ -405,16 +409,20 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
                 edge <- true;
                 (nullable_edge <- nullable):void
             };
-            ScalarFieldInitializer { val parent <- construction, val input <- operand, val member <- field, } -> {
+            ValueFieldInitializer { val parent <- construction, val input <- operand, val member <- field, val type <- value_type, } -> {
                 if (parent != at) return item;
                 operand <- input;
                 field <- member;
-                (edge <- false):void
+                edge <- false;
+                if (type.kind == record_type()) {
+                    nested <- copy_layout(type, interfaces, local_types, prefixes, plans);
+                    if (nested == no_node()) return item
+                }
             };
             _ -> { return item }
         };
         if (operand >= item) return item;
-        offset <- field_word_offset(record.defining_module, field, layouts, interfaces, published, true);
+        offset <- field_word_offset(record.defining_module, field, layouts, interfaces, published, nested == no_node());
         next <- if (item == last) { no_node() } else { (links[item].next) };
         if (offset >= words || (item != last && (next <= item || next > last))) return item;
         if (edge) {
@@ -422,7 +430,7 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
                 operand <- operand; offset <- offset; next <- next; nullable <- nullable_edge
             }):void
         } else {
-            (plans[item] <- make InitializeBitsField { operand <- operand; offset <- offset; layout <- no_node(); next <- next }):void
+            (plans[item] <- make InitializeBitsField { operand <- operand; offset <- offset; layout <- nested; next <- next }):void
         };
         (item <- next):void
     };
@@ -758,12 +766,12 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             ReferenceRecordConstruction {
                 val record <-, val owner_site <-, val first <- first_initializer, val last <- last_initializer,
             } -> {
-                problem <- prepare_reference_record(cases, links, layouts, interfaces, published,
+                problem <- prepare_reference_record(cases, links, layouts, interfaces, local_types, prefixes,
                     plans, at, record, owner_site, first, last);
                 if (problem != no_node()) return problem
             };
             ReferenceFieldInitializer -> {};
-            ScalarFieldInitializer -> {};
+            ValueFieldInitializer -> {};
             StoredArrayField { val receiver <-, val owner_site <-, val record <-, val field <-, } -> {
                 offset <- field_word_offset(record.defining_module, field, layouts, interfaces, published, true);
                 if (offset == no_node()) return at;

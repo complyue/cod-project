@@ -180,7 +180,7 @@ using "./CaseSchemas.cod" {
         FreshSumInvocation, AggregateLoanInvocation, FreshSumArgument, BitsConstruction, BitsFieldInitializer,
         DirectRegionAcquisition, RegionLocalAcquisition, RegionFactory, RegionFactoryCallee, RegionRootField,
         RegionReferenceInitializer, RegionalArrayInitializer,
-        ReferenceRecordConstruction, ReferenceFieldInitializer, ScalarFieldInitializer,
+        ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer,
         StoredProductReference, StoredProductAlias }
 }
 using "./ExceptionPayload.cod" {
@@ -9724,7 +9724,7 @@ func check_reference_record(nodes:const ExprNodes in N, facts:OperandFacts in F,
                     if (!readonly && facts[operand].target_readonly != 0:UInt8) return expected_writable_place()
                 }
             };
-            ScalarFieldInitializer {
+            ValueFieldInitializer {
                 val parent <- construction, val member <- field, val operand <-,
                 val field_type <- value_type, val readonly <-,
             } -> {
