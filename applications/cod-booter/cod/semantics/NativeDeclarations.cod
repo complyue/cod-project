@@ -6773,12 +6773,15 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
         val scalars_only <- inputs == (ScalarNativeInputs:OrdinaryNativeInputs) &&
             fixed_scalar_native_signature(callable.function_form, result);
         val scalar_procedure <- scalars_only && !callable.function_form;
+        val requires_body <- scalar_procedure;
         val checked_proc <- !callable.function_form && inputs == (HandleNativeInputs:OrdinaryNativeInputs);
         val checked_local <- callable.function_form || checked_proc || scalars_only;
         val ordered <- scalars_only || (scalar_function && inputs == (HandleNativeInputs:OrdinaryNativeInputs));
         val expected <- 0:UInt8;
         val owner <- no_node();
         val actual_owner <- no_node();
+        val check_body <- false;
+        val value <- no_node();
         ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
         for (position in 0:UInt64 .. used) {
             if (argument == no_node() || parameter == no_node()) {
@@ -6799,7 +6802,7 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
                         module <- 0:UInt64; definition <- definition; revision <- revision;
                         activation <- enclosing_callable(nodes, names, names[at].scope);
                         arity <- position; first <- no_node(); object_header <- no_node(); object_result <- 0:UInt8;
-                        requires_body <- scalar_procedure;
+                        requires_body <- requires_body;
                         function_form <- callable.function_form; scalars_only <- scalars_only
                     }
                 };
@@ -6811,11 +6814,24 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
                     reject_declaration(report, argument, invalid_native_parameter());
                     return false
                 };
-                # The required operand check reads the prepared scalar
-                # arguments after their expression facts are complete.
-                if (!scalar_procedure && !check_native_operation_operand(nodes, names, selected, work, argument, row,
-                    loan, used, revision, report))
-                    return false;
+                if (ordered && (inspect_sequence_entry(nodes, revision, at, argument, entry) != ArgumentSequence ||
+                    checked_ref_argument(nodes, argument))) {
+                    reject_declaration(report, argument, invalid_native_parameter());
+                    return false
+                };
+                check_body <- scalar_procedure;
+                if (scalars_only && callable.function_form && names[at].scope == used - 1:UInt64) {
+                    value <- ungrouped(nodes, revision, used, entry.item);
+                    if (value < used && names[value].kind == local_binding() &&
+                        scalar_operand_kind(nodes, names, work, value, used, revision) == 0:UInt8) {
+                        # The bound module slot gets its checked type from
+                        # the ordinary expression facts, after this receipt.
+                        check_body <- true;
+                        (requires_body <- true):void
+                    }
+                };
+                if (!check_body && !check_native_operation_operand(nodes, names, selected, work,
+                    argument, row, loan, used, revision, report)) return false;
                 if (row.value_kind == c_handle_type()) {
                     owner <- row.owner_role;
                     if (inspect_signature(nodes, revision, used, owner,
@@ -6832,11 +6848,6 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
                     }
                 };
                 if (ordered) {
-                    if (inspect_sequence_entry(nodes, revision, at, argument, entry) != ArgumentSequence ||
-                        checked_ref_argument(nodes, argument)) {
-                        reject_declaration(report, argument, invalid_native_parameter());
-                        return false
-                    };
                     remember_native_operand(views, argument, at, revision, position, entry.item,
                         if (row.value_kind == c_handle_type()) { actual_owner } else { no_node() }, 0:UInt64, row, no_node())
                 }
