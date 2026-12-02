@@ -229,10 +229,6 @@ class ModuleBinder {
     return {};
   }
 
-  static void reject_c_type_payload(const Type &type, const Location &at) {
-    if (type.kind == Type::c_type_marker)
-      fail(at, "handle type '" + type.name + "' has no by-value representation");
-  }
   void signature_type(const CheckedMethod &method, const Type &type, const Location &at, bool result = false,
                       bool borrowed_target = false) const {
     reject_c_type_payload(type, at);
@@ -241,7 +237,8 @@ class ModuleBinder {
       implementation_gap(at, "owned exception arguments and results require an owner-aware signature");
     }
     if (bits_type(type) || binder(method, type) || (result && (type == Type::void_type || type == Type::never))) return;
-    if (borrowed_target && (type.kind == Type::product || nominal_application(type) || text_type(type) ||
+    if (borrowed_target && (type.kind == Type::product ||
+                            (nominal_application(type) && (!result || type.kind != Type::array_application)) || text_type(type) ||
                             (!result && (type.kind == Type::array || type.kind == Type::sum ||
                                          type.kind == Type::abstract_type)))) return;
     if (type.kind == Type::array)
@@ -1265,6 +1262,7 @@ class ModuleBinder {
     const auto first = program_.schemas.size();
     const auto first_template = program_.product_templates.size();
     const auto first_sum_template = program_.sum_templates.size();
+    const auto first_array_template = program_.array_templates.size();
     const auto first_array = program_.arrays.size();
     const auto first_sum = program_.sums.size();
     for (const auto &form : source.forms()) {
@@ -1287,6 +1285,13 @@ class ModuleBinder {
         if (!module_names().types.emplace(form->name, type).second)
           fail(form->at, "duplicate type binding '" + form->name + "'");
         program_.product_templates.push_back({form.get(), module_, {}});
+        continue;
+      }
+      if (array && !form->type_parameters.empty()) {
+        const Type type{Type::array_template, form->name, program_.array_templates.size()};
+        if (!module_names().types.emplace(form->name, type).second)
+          fail(form->at, "duplicate type binding '" + form->name + "'");
+        program_.array_templates.push_back({form.get(), {}, {}});
         continue;
       }
       const auto kind = array ? Type::array : marker ? Type::c_type_marker : product ? Type::product : Type::region_schema;
@@ -1329,9 +1334,17 @@ class ModuleBinder {
       if (!bind_product_template(program_.product_templates[id], diagnostics)) return false;
     for (size_t id = first_sum_template; id < program_.sum_templates.size(); ++id)
       if (!bind_sum_template(program_.sum_templates[id], diagnostics)) return false;
+    for (size_t id = first_array_template; id < program_.array_templates.size(); ++id) {
+      auto &recipe = program_.array_templates[id];
+      if (!check_schema_part(diagnostics, [&] {
+        const auto &form = *recipe.source;
+        recipe.index = nominal_recipe_type(*form.index_type, form, form.at);
+        recipe.element = nominal_recipe_type(*form.result_type, form, form.at);
+      })) return false;
+    }
     seed::NominalLayouts::Members members;
     UnavailableLayouts unavailable;
-    const auto end_sum = program_.sums.size(), end_product = program_.schemas.size();
+    const auto end_sum = program_.sums.size(), end_product = program_.schemas.size(), end_array = program_.arrays.size();
     for (size_t id = first_sum; id < end_sum; ++id) {
       auto staged = program_.sums[id];
       if (resolve_sum_fields(staged, members, diagnostics)) program_.sums[id] = std::move(staged);
@@ -1344,23 +1357,18 @@ class ModuleBinder {
       bool element_ready;
     };
     std::vector<ArrayDraft> arrays;
-    for (const auto &array : std::span(program_.arrays).subspan(first_array)) {
+    for (size_t id = first_array; id < end_array; ++id) {
+      const auto &array = program_.arrays[id];
       auto &draft = arrays.emplace_back(ArrayDraft{array, false, false});
       draft.index_ready = check_schema_part(diagnostics, [&] {
         auto index = resolve_type(array.index);
-        reject_c_type_payload(index, array.source->at);
-        if (index.kind == Type::opaque_brand || !integral(brand_backing(index)))
-          implementation_gap(array.source->at, "array index domain '" + type_name(index) + "'");
+        check_array_index(index, array.source->at);
         draft.definition.index = std::move(index);
       });
       if (diagnostics && !diagnostics->complete()) return false;
       draft.element_ready = check_schema_part(diagnostics, [&] {
         auto element = expand_field_type(array.element, array.source->at, members);
-        reject_c_type_payload(element, array.source->at);
-        if (element.kind == Type::procedure)
-          fail(array.source->at, "callable views require lexical storage and cannot be array elements");
-        if (!scalar_type(element) && element.kind != Type::product && element.kind != Type::sum)
-          implementation_gap(array.source->at, "array element type '" + type_name(element) + "'");
+        check_array_element_type(element, array.source->at);
         draft.definition.element = std::move(element);
       });
       if (diagnostics && !diagnostics->complete()) return false;
@@ -1382,10 +1390,7 @@ class ModuleBinder {
       if (draft.element_ready && !unavailable.contains({element.kind, element.identity}) &&
           (element.kind == Type::product || element.kind == Type::sum)) {
         draft.element_ready = check_schema_part(diagnostics, [&] {
-          if (element.kind == Type::sum && !program_.bits_payload(element))
-            implementation_gap(draft.definition.source->at, "regional reference-bearing sum array elements");
-          if (program_.builder_type(element))
-            implementation_gap(draft.definition.source->at, "storing a lexical text builder in an array");
+          check_array_element_layout(program_, draft.definition);
         });
         if (diagnostics && !diagnostics->complete()) return false;
       }
@@ -1393,6 +1398,7 @@ class ModuleBinder {
         program_.arrays[first_array + offset] = std::move(draft.definition);
       else valid = false;
     }
+    valid &= complete_array_member_layouts(program_, end_array, unavailable, diagnostics);
     if (valid) nominal_layouts_.publish(members);
     return valid;
   }
@@ -1891,7 +1897,8 @@ class ModuleBinder {
           (program_.bits_payload(*prepared.result.type) || program_.reference_sum(*prepared.result.type));
       const bool generic_value_result = prepared.result.type &&
           (binder(prepared, *prepared.result.type) ||
-           (nominal_application(*prepared.result.type) && form->result_kind == "val")) &&
+           (nominal_application(*prepared.result.type) && prepared.result.type->kind != Type::array_application &&
+            form->result_kind == "val")) &&
           prepared.result.mode == ResultMode::value && !form->c_linkage && !form->symbolic &&
           !form->implicit_scope && operation.empty() && !here && !constructor;
       if (form->result_kind == "val" && prepared.result.type && !scalar_type(*prepared.result.type) &&
@@ -1997,7 +2004,7 @@ class ModuleBinder {
         const auto &input = prepared.parameters.back();
         const bool aggregate_value = mode == ArgumentMode::value && parameter.owner.empty() &&
             !form->c_linkage && !constructor && operation.empty() &&
-            ((nominal_application(input) && !form->symbolic) ||
+            ((nominal_application(input) && input.kind != Type::array_application && !form->symbolic) ||
              (inline_aggregate_type(input) && program_.bits_payload(input)));
         if (!aggregate_value) signature_type(prepared, input, parameter.at, false, mode != ArgumentMode::value);
       }
@@ -2253,8 +2260,7 @@ public:
           if (pattern != actual) fail(at, "generic data argument requires the exact nominal type");
           return;
         }
-        const auto application = actual.kind == Type::product ? declarations_.schemas.at(actual.identity).application
-            : actual.kind == Type::sum ? declarations_.sums.at(actual.identity).application : std::nullopt;
+        const auto *application = declarations_.member_application(actual);
         if (!application || application->kind != pattern.kind || application->identity != pattern.identity ||
             application->parameters.size() != pattern.parameters.size())
           fail(at, "generic data argument does not match '" + type_name(pattern) + "'");

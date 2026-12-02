@@ -350,6 +350,13 @@ struct CheckedArray {
   const Form *source;
   Type index;
   Type element;
+  std::optional<Type> application = {};
+};
+
+struct ArrayTemplate {
+  const Form *source;
+  Type index;
+  Type element;
 };
 
 struct CheckedNativeInput {
@@ -628,7 +635,8 @@ struct CheckedProgram {
   std::vector<SumTemplate> sum_templates;
   std::deque<CheckedSum> sums;
   std::vector<CheckedAbstractType> abstract_types;
-  std::vector<CheckedArray> arrays;
+  std::deque<CheckedArray> arrays;
+  std::vector<ArrayTemplate> array_templates;
   std::vector<CheckedEnum> enums;
   std::vector<CheckedNativeConstructor> native_constructors;
   std::vector<CheckedNativeEntry> native_entries;
@@ -656,8 +664,21 @@ struct CheckedProgram {
     return type.kind == Type::sum && sums.at(type.identity).placement_sensitive();
   }
   const Form &type_family(const Type &type) const {
-    return *(type.kind == Type::sum_template ? sum_templates.at(type.identity).source
-                                            : product_templates.at(type.identity).source);
+    if (type.kind == Type::array_template || type.kind == Type::array_application)
+      return *array_templates.at(type.identity).source;
+    if (type.kind == Type::sum_template || type.kind == Type::sum_application)
+      return *sum_templates.at(type.identity).source;
+    return *product_templates.at(type.identity).source;
+  }
+  const Type *member_application(const Type &member) const {
+    const std::optional<Type> *application;
+    switch (member.kind) {
+    case Type::product: application = &schemas.at(member.identity).application; break;
+    case Type::sum: application = &sums.at(member.identity).application; break;
+    case Type::array: application = &arrays.at(member.identity).application; break;
+    default: return nullptr;
+    }
+    return *application ? &**application : nullptr;
   }
   std::optional<SumConstructor> sum_constructor(VisibleSumConstructor visible, const Type &member) const {
     if (member.kind != Type::sum) return {};
