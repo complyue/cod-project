@@ -2345,6 +2345,7 @@ class LLVMEmission {
   struct DeferredOutcomes {
     DeferredFailures pending;
     llvm::AllocaInst *count, *fatal;
+    bool normal_fallthrough;
   };
   void clear_failures(const DeferredFailures &list) {
     b_.CreateStore(null_pointer(), list.head);
@@ -2497,7 +2498,8 @@ class LLVMEmission {
             b_.CreateSelect(returned, has_value, outer_return->has_value),
             b_.CreateSelect(returned, pending.value, outer_return->value)};
       } else {
-        auto *normal = valueless_result ? b_.CreateOr(returned, b_.CreateIsNull(pending.kind)) : returned;
+        auto *normal = valueless_result || deferred->normal_fallthrough
+            ? b_.CreateOr(returned, b_.CreateIsNull(pending.kind)) : returned;
         observed_return_ = ReturnObservation{normal, has_value, pending.value};
       }
       if (supplier_return_) update_supplier_observation(*observed_return_);
@@ -2824,7 +2826,7 @@ class LLVMEmission {
     b_.SetInsertPoint(done);
   }
   void drain(Scope &scope, const Location &at, bool has_deferred_actions = false,
-             const ResultContract *group_result = nullptr) {
+             const ResultContract *group_result = nullptr, bool normal_fallthrough = false) {
     b_.SetInsertPoint(scope.cleanup);
     if (scope.group_defer_destination)
       b_.CreateStore(b_.getFalse(),
@@ -2833,7 +2835,8 @@ class LLVMEmission {
     std::optional<DeferredOutcomes> failures;
     auto *next = scope.cleanup;
     if (has_deferred_actions || scope.group_defer_destination) {
-      failures.emplace(empty_failures(), slot(b_.getInt64Ty(), "defer.failure.count"), slot(outcome_, "defer.fatal"));
+      failures.emplace(empty_failures(), slot(b_.getInt64Ty(), "defer.failure.count"),
+                       slot(outcome_, "defer.fatal"), normal_fallthrough);
       b_.CreateStore(integer(0), failures->count);
       b_.CreateStore(llvm::Constant::getNullValue(outcome_), failures->fatal);
       next = block("defer.next");
@@ -3126,7 +3129,9 @@ class LLVMEmission {
       b_.CreateBr(draining);
       scope.cleanup = draining;
     }
-    drain(scope, at, instance.has_deferred_actions, &instance.result); restore_effects(effects);
+    drain(scope, at, instance.has_deferred_actions, &instance.result,
+          ordinary_completion && method.source->ordinary_procedure());
+    restore_effects(effects);
     if (lexical_allocations_) {
       auto *head = load(lexical_allocations_);
       auto *release_storage = block("storage.release"), *done = block("storage.released");

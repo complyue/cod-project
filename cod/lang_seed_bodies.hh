@@ -786,6 +786,7 @@ class BodyExtraction {
     std::optional<Outline> outline;
     const Location *unbound_replay = nullptr;
     const Location *pending_bottom_exit = nullptr;
+    bool owes_fallthrough_result = false;
     const Expression *void_exit = nullptr;
     std::vector<ValueReturn> value_returns;
     std::vector<size_t> result_groups;
@@ -10983,6 +10984,10 @@ class BodyExtraction {
           return;
         }
         if (end.type != Type::never && result != Type::void_type && !body_.scope_feedback) {
+          if (form_.ordinary_procedure()) {
+            body_.owes_fallthrough_result = true;
+            return;
+          }
           expect(form_.supplied_group, form_.at, "seed needs a reachable return for this result");
           const auto &tail = *form_.body->children.back();
           const auto &value = body_.instance.operations.at(&tail);
@@ -11411,6 +11416,7 @@ class BodyExtraction {
 
   struct DrainOutcome {
     CallExit pending;
+    bool owes_result = false;
     bool residual = false;
     bool fatal = false;
     bool opaque = false;
@@ -11437,8 +11443,10 @@ class BodyExtraction {
 
   static DrainOutcome apply_drain_change(DrainOutcome state, const DrainChange &change) {
     if (change.replacement && (protected_supplier_exit(*change.replacement) ||
-        (state.pending.kind != CallExit::fatal && !protected_supplier_exit(state.pending))))
+        (state.pending.kind != CallExit::fatal && !protected_supplier_exit(state.pending)))) {
       state.pending = *change.replacement;
+      state.owes_result = false;
+    }
     state.residual |= change.residual;
     state.fatal |= change.fatal;
     state.opaque |= change.opaque;
@@ -11657,9 +11665,10 @@ class BodyExtraction {
         return;
       }
       if (state.opaque) publish(CallExit{CallExit::open}, reached);
-      if ((!state.residual && state.queued.empty()) || state.pending.kind == CallExit::fatal)
-        publish(state.pending, reached);
-      else {
+      if ((!state.residual && state.queued.empty()) || state.pending.kind == CallExit::fatal) {
+        if (!state.owes_result || state.opaque) publish(state.pending, reached);
+        else publish({CallExit::thrown, exception_id(ExceptionCategory::missing_return)}, reached);
+      } else {
         publish(CallExit{CallExit::thrown, deferred_aggregate_id}, reached);
         publish(CallExit{CallExit::thrown, exception_id(ExceptionCategory::out_of_memory)}, reached);
         // The registration bound includes actions that might never fail.
@@ -11698,7 +11707,10 @@ class BodyExtraction {
       } else join_drain_arrival(arriving.at(history), std::move(state), reached);
     };
     visit_completion_exits(*body.completions, categories,
-        [&](const ReplayPath &path, CallExit exit, bool, auto reached) { enter(path.cleanup, {exit}, reached); });
+        [&](const ReplayPath &path, CallExit exit, bool returned, auto reached) {
+          const bool owes_result = body.owes_fallthrough_result && exit.kind == CallExit::normal && !returned;
+          enter(path.cleanup, {exit, owes_result}, reached);
+        });
 
     const auto complete = [&](const ReplayDepartures &raw) {
       std::vector<DeferredExit> result;
@@ -11770,6 +11782,8 @@ class BodyExtraction {
     };
     for (const auto &body : bodies_) {
       if (body.completions) add_categories(*body.completions);
+      if (body.owes_fallthrough_result)
+        categories.insert(exception_id(ExceptionCategory::missing_return));
       for (const auto &[site, departures] : body.deferred_completions) add_categories(departures);
       for (const auto &[site, handler] : body.deferred_handlers) {
         for (const auto &clause : handler.clauses) add_categories(clause.exits);
@@ -11801,7 +11815,14 @@ class BodyExtraction {
       if (exits) {
         if (body.cleanup_steps.empty())
           visit_completion_exits(*exits, categories,
-              [&](const auto &, CallExit outcome, bool, auto reached) { publish(outcome, reached); });
+              [&](const auto &, CallExit outcome, bool returned, auto reached) {
+                if (body.owes_fallthrough_result && outcome.kind == CallExit::normal && !returned) {
+                  // An unrepresented drain may prepare a value before delivery.
+                  outcome = body.unrepresented_completion ? CallExit{CallExit::open}
+                      : CallExit{CallExit::thrown, exception_id(ExceptionCategory::missing_return)};
+                }
+                publish(outcome, reached);
+              });
         else complete_deferred_exits(body, categories, publish);
       }
       const auto captures = body.completes_captured_here() ? std::span<const size_t>(body.outline->here_sources)
