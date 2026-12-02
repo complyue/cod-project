@@ -1,12 +1,14 @@
 # Domain language design: discussion and decision tracker
 
-Discussion revision: 255
+Discussion revision: 256
 
 Recorded: 2026-12-02
 
 Phase: coordinated language/SNN design, implementation planning and validation.
 
 ## Design authority
+
+R256 specifies how the parser reports a [misplaced expression before the first case arm](#before-the-first-case-arm) and retains its source for formatting. P-827 refines r255 at that boundary. The short heads, valid arm separators and execution of statements between arms are **continued**. The production formatter takes its per-case style from the first direct arm. [Decision](../CHANGELOG.md#h-first-case-arm-formatting-20261202)
 
 R255 extends [direct case heads](#short-case-heads-and-arm-separators) under D-07-CASE, P-826. Literals and a single explicit receiver may use the short spelling. An optional semicolon may precede any direct arm, including the first. The r206 matching, guard, body and scope rules and D-10’s layout-independent separator policy are **continued**. [User decision and acceptance](../CHANGELOG.md#h-short-case-patterns-20261202)
 
@@ -770,7 +772,7 @@ Recognize a complete pattern followed at case-item depth by the arm arrow or a s
 
 After a short head a single result expression has the result and effects of the sole expression in a single-brace arm. Braced and double-brace bodies retain their respective control destinations. Multiple operations and explicit control transfers use the existing braced forms. The special unguarded `_ -> throw;` fallback retains its unbraced spelling and its fresh-error behavior. Full forms such as `(null) -> { … }` remain valid.
 
-An author may place a semicolon immediately before any direct arm, including the first arm after `of {`. Between items, a single semicolon can both terminate the preceding item and introduce the next arm. A preceding item with its own written terminator may also be followed by a prefixed arm. The separator contributes no case item, result or control transfer. Parser acceptance leaves the formatter preference open. The [usual semicolon guidance](SymbolicDynamicScope.md#semicolon-omission-and-syntax-ux) still applies. A space, newline or comment between tokens has the same effect here.
+An author may place a semicolon immediately before any direct arm, including the first arm after `of {`. Between items, a single semicolon can both terminate the preceding item and introduce the next arm. A preceding item with its own written terminator may also be followed by a prefixed arm. The separator contributes no case item, result or control transfer. The [production formatter](../docs/IdiomaticsGuideline.md#formatting-case-arm-separators) takes the separator style for this case from its first direct arm. The [usual semicolon guidance](SymbolicDynamicScope.md#semicolon-omission-and-syntax-ux) still applies. A space, newline or comment between tokens has the same effect here.
 
 ```cod
 func adjustment(code:Int32) -> Int32 {
@@ -783,6 +785,23 @@ func adjustment(code:Int32) -> Int32 {
 ```
 
 Putting the semicolon before `-1` makes the preceding expression boundary explicit. Writing `0 -> 10; -1 -> 20; _ -> code` gives the same arms and results. A prefix before a parenthesized head or after an intervening statement works the same way. A malformed head still requires a located diagnostic and recovery through later independent arms.
+
+<a id="before-the-first-case-arm"></a>
+**Before the first case arm.** A direct ordinary expression such as `audit()` before the first arm is misplaced. The parser records a located error node for the expression, preserves its original text and its first terminating semicolon when present, and resumes at the next arm. The file fails compilation. Later independent diagnostics are retained under the [whole-file recovery rules](../applications/cod-booter/README.md#whole-file-parser-recovery). An ordinary statement reached between arms still executes in source order.
+
+To run an unconditional action inside the case before testing a specific pattern, write an unguarded wildcard arm with an explicit `fallthrough`.
+
+```cod
+case flag of {
+    _ -> { audit(); fallthrough }
+    true -> handle_true()
+    false -> handle_false()
+}
+```
+
+After the subject is evaluated, the wildcard matches every value. If `audit()` returns normally, `fallthrough` resumes scanning at `true`. An exception from `audit()` takes its ordinary exit. Both the unconditional action and the decision to keep matching are visible where they execute.
+
+In `case flag of { audit(); true -> 1; false -> 0 }`, the sole semicolon after `audit()` belongs to the misplaced expression. The first arm has no prefix. In `case flag of { audit(); ; true -> 1; false -> 0 }`, the second semicolon prefixes the first arm. Spaces, newlines and comments between those two tokens preserve that distinction. Both inputs report the same misplaced expression. Without a preceding expression, the single semicolon in `case flag of { ; true -> 1; false -> 0 }` prefixes the first arm.
 
 Using the Receipt declaration above, suppose `latest` is writable storage independent of the receipt fields. In this example `audit(n)` records n and returns bool.
 
