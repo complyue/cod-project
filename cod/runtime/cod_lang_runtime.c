@@ -1,3 +1,6 @@
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE 1
+#endif
 #if defined(__unix__) || defined(__APPLE__)
 #ifndef _DEFAULT_SOURCE
 #define _DEFAULT_SOURCE 1
@@ -397,6 +400,67 @@ void *cod_lang_lexical_extent_allocate(void **allocations, uint64_t bytes, uint6
     }
     publish_lexical_allocation(allocations, &extent->allocation, release_lexical_extent);
     return extent->backing.bytes;
+}
+
+uint64_t cod_lang_lexical_span_reserve(cod_lang_lexical_span *span, uint64_t bytes, uint64_t alignment) {
+#if defined(__linux__)
+    if (!span || !bytes || bytes > PTRDIFF_MAX || alignment > SIZE_MAX)
+        return COD_RUNTIME_REGION_FULL;
+    size_t required = (size_t)span->used;
+    cod_region_extent extent;
+    if (cod_region_layout_reserve(&required, PTRDIFF_MAX, 1, (size_t)bytes,
+                                  (size_t)alignment, &extent) != COD_REGION_STORAGE_OK)
+        return COD_RUNTIME_REGION_FULL;
+    if (required <= span->capacity) {
+        span->used = required;
+        return extent.offset;
+    }
+
+    size_t capacity = (size_t)span->capacity;
+    size_t page = (size_t)span->page;
+    void *base;
+    if (span->base) {
+        do {
+            if (capacity > PTRDIFF_MAX / 2) return COD_RUNTIME_REGION_FULL;
+            capacity *= 2;
+        } while (capacity < required);
+        base = mremap(span->base, (size_t)span->capacity, capacity, MREMAP_MAYMOVE);
+    } else {
+        const long page_query = sysconf(_SC_PAGESIZE);
+        if (page_query <= 0) return COD_RUNTIME_REGION_NO_BACKING;
+        page = (size_t)page_query;
+        if (page % alignment) return COD_RUNTIME_REGION_FULL;
+        const size_t pages = (required - 1) / page + 1;
+        if (pages > PTRDIFF_MAX / page) return COD_RUNTIME_REGION_FULL;
+        capacity = pages * page;
+        base = mmap(NULL, capacity, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    }
+    if (base == MAP_FAILED) return COD_RUNTIME_REGION_NO_BACKING;
+    *span = (cod_lang_lexical_span){base, capacity, required, page};
+    return extent.offset;
+#else
+    (void)span;
+    (void)bytes;
+    (void)alignment;
+    return COD_RUNTIME_REGION_NO_BACKING;
+#endif
+}
+
+void *cod_lang_lexical_span_address(const cod_lang_lexical_span *span, uint64_t offset, uint64_t bytes) {
+    if (!span || !span->base || offset > span->used || bytes > span->used - offset)
+        return NULL;
+    return (unsigned char *)span->base + (size_t)offset;
+}
+
+void cod_lang_lexical_span_release(cod_lang_lexical_span *span) {
+#if defined(__linux__)
+    if (span && span->base) {
+        munmap(span->base, (size_t)span->capacity);
+        *span = (cod_lang_lexical_span){0};
+    }
+#else
+    (void)span;
+#endif
 }
 
 static void initialize_text(struct cod_text *text, const uint8_t *bytes, uint64_t size) {
