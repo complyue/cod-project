@@ -1,8 +1,10 @@
 # Regional and lexical storage: reference-model refactoring
 
-Design revision: 52 · Recorded: 2026-12-01 · Status: one-ADT placement, scoped storage semantics and lexical backing growth selected. Per-site reservation profiling is planned for production. Complete layout, encoding and backend integration remain under review.
+Design revision: 53 · Recorded: 2026-12-02 · Status: one-ADT placement, scoped storage semantics, lexical backing growth and bounded retention of idle spans selected. Per-site reservation profiling is planned for production. Complete layout, encoding and backend integration remain under review.
 
 ## Design authority
+
+R53 extends [D-28-SCOPE](DesignAuthorityRegistry.md#d-28-scope) from growth within one live owner to [reuse of whole spans after owner cleanup](#reusing-spans-after-lexical-cleanup). [P-829](DesignAuthorityRegistry.md#p-829) keeps reusable backing available across calls while bounding idle native resources. P-386/P-809 are **continued** for live owners, locator resolution, growth failure and cleanup. P-810 is **continued** for per-site initial reservations. The [user decision](../CHANGELOG.md#h-lexical-span-retention-20261202) confirms correctness acceptance now and deployment tuning in the production compiler. Charter §§4.3 and 6.3 govern ownership and backend optimization.
 
 R52 aligns owner-qualified construction with the [D-14 general-owner root proposal](RegionalOwnership.md#structural-roots-on-general-owners). P-386/P-809 continue for actual-owner identity and growth. H-438 allocation access and the r51 backing contract are **continued**. [Design discussion](../CHANGELOG.md#h-container-family-heads-20261201)
 
@@ -269,7 +271,7 @@ Register allocation, scalar replacement, fixed stack storage and elimination of 
 
 Taking a reference does not by itself mandate heap allocation. All surviving aliases and calls must still share the correct target. If a chosen register/stack representation cannot satisfy those access paths, lowering must materialize compatible addressable storage or use another proved-correct representation. It must not encode a fixed stack address as an ordinary offset into a movable fragment and then assume fragment growth preserves that target. Exact materialization/ABI strategies remain open; no optimization grants new source placement or escape permission.
 
-An actual full-scope activation that needs dynamic backing uses one contiguous virtual address span for its dynamic storage. Materialize the span on the first allocation that needs it. Choose a page-rounded initial capacity that covers that request and the initial-size heuristic. A scope with only optimized register or stack storage needs no span. Each activation reserves its own span and releases it at the ordinary owner cleanup boundary. This avoids reserving a large speculative address range per activation.
+An actual full-scope activation that needs dynamic backing uses one contiguous virtual address span for its dynamic storage. Materialize the span on the first allocation that needs it. Choose a page-rounded initial capacity that covers that request and the initial-size heuristic. A scope with only optimized register or stack storage needs no span. Each live activation has exclusive use of its span. The backend may supply a suitable idle span or acquire new backing. After ordinary cleanup it can retain the span for a later activation.
 
 The shared owner context supplies the span’s current base and allocation state. Same-scope payload offsets and variable-slot offsets can use that context. External references retain their own target-owner interpretation. Recursion has distinct owners. Plain grouping blocks follow D-17 and do not create owners. The anchor lives outside the movable span. Its physical storage and transport remain open.
 
@@ -305,6 +307,16 @@ Bits transfer still reads and writes typed payloads after resolving each side. A
 
 Acceptance must compare optimized register/stack forms with materialized fragment storage. Force growth between operand selection and access, independently in the slot and target owners, through nested calls and caller-scope allocation, with same-scope versus other-owner references, aliased slots, null, recursive scope instances, sharing/cycles, abrupt completion and allocation failure. Verify no stale raw address or relocated-anchor dependency survives and cover interval, range, alignment and null encoding. On each supported backend, block in-place growth to exercise a moved base, verify page-rounded doubling and that the existing backing is reused, and force a growth failure to check retained data, capacity and cleanup. Include a request that crosses more than one doubling and an unrepresentable extent. Platform API inspection and a standalone OS probe are separate from compiler/runtime acceptance.
 
+### Reusing spans after lexical cleanup
+
+The native backend maintains a bounded cache of whole spans for dynamic lexical storage. The current per-extent allocation and release path is transitional. Migrate each caller once its selected places and outstanding native uses can survive the required backing moves. Retire the per-extent path when the replacement covers its callers.
+
+On normal or abrupt exit, finish the owner's ordinary cleanup while its storage remains available. End that owner before making its span eligible for another activation. A cache hit gives the new owner exclusive use, starting with an empty allocation prefix. Every new object follows ordinary initialization rules even if its bytes are still present. Prior references expire with their original owner. Nested and recursive activations with overlapping lifetimes use distinct spans. Register- and stack-only activations need no cache operation. User-level `Reuse` continues to manage offered storage within a live owner under its own contract.
+
+Budget idle virtual address space and retained backing pages separately. A frequently reused span can keep its backing. An oversized idle span can give up pages while keeping its address reservation, or the backend can release the whole span. Live growth and its failure disposition follow the [growth contract](#growth-transfer-and-failure).
+
+For acceptance, use successive calls that need dynamic storage and observe a cache hit with a fresh owner and empty prefix. Keep two activations live together and verify their storage is isolated. Exercise cleanup on both normal and abrupt exit before a later acquisition. Under bounded retention, observe page backing relinquished or a whole idle span released as the applicable budget requires. Force a live growth failure and verify the original contents, allocation state and cleanup still work. This stage requires correctness only.
+
 ### Future e-wrks/cod reservation profiling
 
 Give each static initial-reservation site a stable slot number in the compiled artifact and associate it with its source location. The number is stable across runs of that artifact, including changes to profiling or overrides. Repeated and recursive activations of the same site contribute to the same slot while retaining independent owners and backing spans. Bind profile data and overrides to the compatible site table so a stale number cannot silently refer to a different source site.
@@ -312,6 +324,8 @@ Give each static initial-reservation site a stable slot number in the compiled a
 Provide an opt-in command-line profiling mode for an actual application run. Report each observed site’s effective initial reservation after rounding, its observed growth range and a suggested initial size. Use the observed required extent, including alignment, to inform the suggestion. The doubled capacity reached and the suggested initial capacity are separate report values. Include the source location and guidance for writing a local pragma when a useful initial size is known statically.
 
 A later run can override an initial reservation by slot from the command line using the same compiled program. Resolve the explicit override before the source pragma or default heuristic and apply normal alignment and extent rules. The tuning affects the starting size only. Further growth obeys the same doubling policy. The flag names, profile format, pragma spelling and default heuristic remain open under the [production compiler modes](../applications/cod-booter/docs/CompilerPipeline.md#default-execution-and-optimized-builds).
+
+Initial-reservation tuning controls how much space a site requests when an activation first needs dynamic storage. Retention tuning controls what the backend keeps after owners end. The production goal is to let users tune both effectively at their deployment from actual workload observations. Retention controls, limits, defaults and command-line spelling remain open for that work.
 
 For acceptance, profile an application with two sites and repeated activations of one site. Check the effective initial size, later growth, recommendation and reported source location for each observed site. Run the same artifact with an override for the first site and check that the second uses its ordinary setting. Diagnose an unmatched slot and an incompatible profile without applying either to another site.
 
