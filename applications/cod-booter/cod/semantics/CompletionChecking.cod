@@ -34,7 +34,7 @@ using "./NativeDeclarations.cod" SuppliedView {
 };
 using "./NativeDeclarations.cod" SuppliedView { OrdinaryHereCall };
 using "./NativeDeclarations.cod" { has_prepared_native_loans, has_object_native_call, prepared_native_scalars_only,
-    prepared_deferred_handle_owner, prepared_synchronous_group,
+    prepared_deferred_handle_owner, prepared_synchronous_group, checked_native_supplier_owner,
     SuppliedView { BoundHandleLoan, PreparedObjectAcquisition, BoundHandleSymbolInstallation } };
 using "./NativeDeclarations.cod" { SuppliedViews, read_acquisition_failure, source_literal_kind, array_reader_result_kind, checked_literal_call };
 using "./../syntax/ParserStorage.cod" {
@@ -781,7 +781,7 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
                 inherit_context(sites, at, input, guard, incoming, replacing);
                 return
             };
-            OrdinaryHereBody -> {
+            OrdinaryHereBody { val opening <- call, } -> {
                 if (inspect_here_actual(nodes, revision, used, at, supplied)) {
                     if (supplied.full_scope) {
                         inherit_context(sites, at, supplied.body, no_node(), no_node(), no_node());
@@ -791,7 +791,9 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
                     };
                     # The body is an invoked scope even when it is supplied inside another call.
                     sites[supplied.body].supplied_body <- at;
-                    (sites[supplied.body].delayed_action <- no_node()):void
+                    if (checked_native_supplier_owner(views, opening, no_node()) == no_node()) {
+                        (sites[supplied.body].delayed_action <- no_node()):void
+                    }
                 };
                 return
             };
@@ -992,6 +994,25 @@ func collecting_scope(nodes:const ExprNodes in N, names:const NameBindings in B,
     val form <- inspect_callable(nodes, revision, used, scope, callable);
     if (form == ModuleCallable || form == LexicalCallable || form == CEntry) return scope;
     return no_node()
+}
+
+func live_deferred_native_supplier(nodes:const ExprNodes in N, names:const NameBindings in B,
+    facts:const OperandFacts in F, sites:const CompletionSites in X, views:const SuppliedViews in V,
+    at:UInt64, owner_site:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner B, const owner F, const owner X, const owner V} {
+    val action <- sites[at].delayed_action;
+    if (owner_site >= at || owner_site >= views.size || action >= used ||
+        sites[at].registration != no_node() || sites[at].supplied_body != no_node() ||
+        sites[at].replacing_try != no_node()) return false;
+    val drain <- collecting_scope(nodes, names, facts, sites, at, action, used, revision);
+    # The named acquisition precedes this deferred block in its own drain.
+    # Reaching the registration requires the binding to have succeeded.
+    if (drain == no_node() || names[owner_site].scope != drain || names[owner_site].guard_site != no_node() ||
+        !can_continue(sites, owner_site)) return false;
+    return case views[owner_site] of {
+        BoundHandleLoan { val acquired <- owner_site, } -> acquired == owner_site;
+        _ -> false
+    }
 }
 
 func supplier_defer_scope(nodes:const ExprNodes in N, names:const NameBindings in B, facts:const OperandFacts in F,
@@ -1727,6 +1748,13 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         return 0:UInt8
     };
     if (invocation == OrdinaryInvocation) {
+        if (sites[at].delayed_action != no_node()) {
+            val native_supplier_owner <- checked_native_supplier_owner(views, at, links[at].active);
+            if (native_supplier_owner != no_node()) {
+                return if (live_deferred_native_supplier(nodes, names, facts, sites, views,
+                    at, native_supplier_owner, used, revision)) { 0:UInt8 } else { unproved_deferred_error() }
+            }
+        };
         if (facts[call.callee].kind == function_value_result()) {
             val action <- sites[at].registration;
             if (action >= used || names[action].repeated_defer || sites[at].supplied_body != no_node())
