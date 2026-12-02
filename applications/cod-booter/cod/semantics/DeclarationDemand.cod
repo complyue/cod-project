@@ -14,7 +14,7 @@ using "./../syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCa
 using "./../syntax/ParserStorage.cod" SignatureSyntax { ThrowsSignatureClause, ValueResultClause };
 using "./../syntax/ParserStorage.cod" { case_pattern, CasePatternSyntax { ReferenceCaseTarget } };
 using "./NameResolution.cod" {
-    NameBindings, NameWork, enclosing_callable, callable_binding, local_binding, formal_binding, record_type,
+    NameBindings, NameWork, enclosing_callable, callable_binding, function_value_reference, local_binding, formal_binding, record_type,
     builtin_bool, builtin_u8, numeric_brand_type,
     uninstantiated_method, procedure_symbol_binding, selected_scoped_handler
 };
@@ -599,6 +599,16 @@ export func discover_declaration_demand(
                 ImportedTextWriterCall -> true;
                 _ -> false
             })) { (checked_call <- true):void };
+            if (names[site].kind == function_value_reference()) {
+                # An address use demands its own definition without entering it.
+                definition <- names[site].declaration;
+                if (definition < used && local_body(nodes, revision, used, definition, callable) &&
+                    !require_body(demand, definition, count, used, true)) {
+                    problem <- site;
+                    return false
+                };
+                (checked_call <- true):void
+            };
             shape <- inspect_invocation(nodes, revision, used, site, invocation);
             if (shape == InvalidCallSyntax) {
                 problem <- site;
