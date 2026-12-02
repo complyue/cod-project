@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-02 — Drain retained dependency state and fit a stored regional offer
+
+<a id="k-booter-retained-module-shutdown-20261202"></a>
+**K-BOOTER-RETAINED-MODULE-SHUTDOWN-20261202.** The fixed contiguous startup chain holds each admitted dependency activation through its successors. `Shutdown` and its retained-slot controls print 11/17/29/73/53/37 in that order. The diamond initializes and drains its shared leaf once. Failure before registration leaves that action unarmed. A failing entry and a native cleanup fault each report their own source site, then finish with status 70 and one exception-owner release. General interleaving and module handlers retain their located limits. [Shutdown contract](design/ModuleWorlds.md#cross-module-shutdown-order) · [Source](https://github.com/complyue/cod-project/commit/9c28a5b96b91d66fcc5ccee5859c601bb343cfbf)
+
+<a id="k-booter-stored-offer-roundtrip-20261202"></a>
+**K-BOOTER-STORED-OFFER-ROUNDTRIP-20261202.** The original `OfferRoundtrip` gives 24/24/42/73/0. Checked placement geometry uses the exact signed stored extent and its owner-relative start. After clearing the offer, a hit initializes the closed `UInt8` array in place without another reservation, while a miss requests a single fresh 25-byte backing. Bounds, neighboring contents and one final owner release are checked by the linked observer. Wrong member, readonly use, changed raw-local selection and out-of-range fill preserve the previous object and C providers. [Fit contract](design/ConstructionAndAcquisition.md#initialization-in-reused-storage) · [Source](https://github.com/complyue/cod-project/commit/0ac78d7942d521847df3c2f2de8b959d2fa39476)
+
+<a id="k-booter-compact-place-loan-facts-20261202"></a>
+**K-BOOTER-COMPACT-PLACE-LOAN-FACTS-20261202.** Array bounds, packed byte places, C record geometry and the two loan facts use independent bits in the existing operand word. Each write, selective copy and reset retains the previous checked behavior. The emitted operand row is 584 bytes, down from 624. Both compiler generations preserve the linked packed-array, C-layout and retained-native results. [Source](https://github.com/complyue/cod-project/commit/49f7131a8505b0c76f18d806456cd34b93bc3315)
+
+Both generations reproduced the full C providers and byte-identical self-objects, SHA-256 `b7afb1ad3895fbef250cc72a03c4084dac6aa4b69d5918ffed081e0000299836`. The isolated Dense512 checks passed at 72,628, 73,560 and 96,348 KiB for declarations, providers and object.
+
 ## 2026-12-02 — Select the regional manager when placing a vector
 
 <a id="k-seed-regional-instance-manager-20261202"></a>
