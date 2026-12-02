@@ -197,7 +197,7 @@ using "./../CompilerStatus.cod" CompilerStatus {
     Complete, Rejected, FormUnsupported, LoweringFailed, ScratchFailed, SourceOpenFailed, DiagnosticsIncomplete
 };
 
-export enum GraphPurpose:UInt8 { Declarations, NativeObject, }
+export enum GraphPurpose:UInt8 { Declarations, NativeObject, HostedRun, }
 
 export data ModulePublications {
     ref exports:ModuleExports,
@@ -1272,7 +1272,8 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         (initializer <- suffix):void
     };
     val program <- result.entry &&
-        (initializer != no_node() || !has_native_entry(local_types, type_prefix));
+        (progress[0:UInt64].purpose == (HostedRun:GraphPurpose) ||
+         initializer != no_node() || !has_native_entry(local_types, type_prefix));
     val startup <- !result.entry && initializer != no_node();
     if (result.entry && !program && initializer_used != 0:UInt64) {
         delivered <- report_graph_rejection(source, lines, diagnostic, module_binding_failed(), 209:UInt8,
@@ -2013,7 +2014,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     val revision <- result.frontend.tree.revision;
     val formal <- first_module_variadic_formal(nodes, revision, used);
     val structural <- formal != no_node() || progress[0:UInt64].structural_dependency;
-    val native <- !structural && progress[0:UInt64].purpose == (NativeObject:GraphPurpose);
+    val native <- !structural && progress[0:UInt64].purpose != (Declarations:GraphPurpose);
     if (!check_parsed_module_profile(nodes, native, result)) {
         delivered <- report_graph_rejection(source, lines, diagnostic, result.stage, result.diagnostic,
             result.frontend.diagnostic_first, result.frontend.diagnostic_past, result.related_first, keys, key_first, key_past, run);
@@ -2080,7 +2081,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         return Rejected;
     } else {};
     val interface_allowance <- workspace.interface_allowance;
-    if (progress[0:UInt64].purpose != (NativeObject:GraphPurpose)) {
+    if (progress[0:UInt64].purpose == (Declarations:GraphPurpose)) {
         val staged_capacity <- if (result.source_interface_rows == no_node() || result.has_closed_application) {
             interface_allowance
         } else { result.source_interface_rows };
@@ -2724,7 +2725,7 @@ proc plan_opened_workspace(source:const SourceBytes in S,
                            handle diagnostic:DiagnosticDestination in D, workspaces:VisitWorkspacePlans in F, purpose:GraphPurpose)
     -> CompilerStatus where {const owner S, owner D, owner F} {
     workspaces[0:UInt64].source_size <- source.size;
-    val result <- if (purpose == (NativeObject:GraphPurpose)) { (plan_module_workspace(source, workspaces[0:UInt64].plan)) }
+    val result <- if (purpose != (Declarations:GraphPurpose)) { (plan_module_workspace(source, workspaces[0:UInt64].plan)) }
         else { if (plan_module_source(source, workspaces[0:UInt64].plan.source)) { Complete } else { ScratchFailed } };
     if (result == ScratchFailed) { report_scratch_error(diagnostic, 2:UInt32); };
     return result;
@@ -2901,7 +2902,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         if (progress[0:UInt64].read_rejected) return Rejected;
         if (rejected != Complete) return rejected;
         if (diagnostic_budget_full(run)) return DiagnosticsIncomplete;
-        if (purpose == (NativeObject:GraphPurpose) &&
+        if (purpose != (Declarations:GraphPurpose) &&
             (progress[0:UInt64].used == 0:UInt64 || progress[0:UInt64].used >= no_node() - objects.function_used))
             return ScratchFailed;
         progress[0:UInt64].function_base <- objects.function_used;
@@ -2951,10 +2952,10 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         val extra_defaults <- measure_default_members(nodes, parsed_tree.used, parsed_tree.revision);
         val default_capacity <- add_span(publication_capacity, 0:UInt64, extra_defaults, no_node());
         if (default_capacity == no_node()) return ScratchFailed;
-        val interface_extra <- if (purpose == (NativeObject:GraphPurpose) && private_capacity != 0:UInt64) {
+        val interface_extra <- if (purpose != (Declarations:GraphPurpose) && private_capacity != 0:UInt64) {
             add_span(publication_capacity, 0:UInt64, selection_capacity, no_node())
         } else {
-            if (purpose == (NativeObject:GraphPurpose)) { publication_capacity } else { 0:UInt64 }
+            if (purpose != (Declarations:GraphPurpose)) { publication_capacity } else { 0:UInt64 }
         };
         val interface_allowance <- add_span(capacity, 0:UInt64, interface_extra, no_node());
         if (interface_allowance == no_node()) return ScratchFailed;
@@ -3043,7 +3044,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         ref callable_uses = make CallableUseProofs(selection_capacity, make UnselectedCallable {});
         ref export_uses = make StagedExportUses(named_capacity, no_node());
         ref checked_selections = make CheckedSelections(selection_capacity, make UnpublishedSelection {});
-        const val initial_interface_capacity <- if (purpose == (NativeObject:GraphPurpose)) {
+        const val initial_interface_capacity <- if (purpose != (Declarations:GraphPurpose)) {
             interface_allowance
         } else { 0:UInt64 };
         ref staged_interfaces = make ModuleInterfaces(initial_interface_capacity, make ModuleInterfaceRow {
@@ -3183,7 +3184,7 @@ export proc compile_graph(handle input:Path in A, handle diagnostic:DiagnosticDe
         if (key.id != no_visit() || insert_visit(canonical, true, strings, index, key) != Complete)
             return ScratchFailed;
         ref failure = make VisitFailure { rejection <- 0:UInt8; finding <- no_node() };
-        ref target = make ABITypeLayouts(if (purpose == (NativeObject:GraphPurpose)) { host_layout_entries() } else { 0:UInt64 },
+        ref target = make ABITypeLayouts(if (purpose != (Declarations:GraphPurpose)) { host_layout_entries() } else { 0:UInt64 },
             make ABITypeLayout { size <- 0:UInt64; alignment <- 0:UInt64 }) in G;
         return visit_open_revision(opened, path, canonical, diagnostic, purpose, builtin_spellings, builtins,
             strings, index, packages, published, objects,

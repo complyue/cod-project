@@ -4,14 +4,21 @@
 #include "compile_diagnostic.h"
 #include "path_owner.h"
 #include "provider_output.h"
+#include "native/provider_text.h"
+#include "toolchain_path.h"
 
+#include <errno.h>
 #include <inttypes.h>
+#include <spawn.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 
 #include <llvm-c/Target.h>
+
+extern char **environ;
 
 _Static_assert(UINTPTR_MAX <= UINT64_MAX, "launcher handles require a pointer that fits in a handle word");
 
@@ -731,6 +738,119 @@ static cod_native_status compile(const char *source, const char *object, cod_boo
                                         &argument_owner, &destination, status);
 }
 
+static cod_native_status compile_hosted(const char *source, const char *object, const char *directory,
+                                        cod_booter_diagnostic_sink *diagnostic, graph_limits limits,
+                                        compiler_status *status) {
+    const cod_booter_path_owner root = {source, strlen(source), COD_BOOTER_PATH_LAUNCHER};
+    const cod_booter_path_owner staging = {directory, strlen(directory), COD_BOOTER_PATH_LAUNCHER};
+    const cod_native_loan input_owner = {&root, (uint64_t)(uintptr_t)&root};
+    const cod_native_loan staging_owner = {&staging, (uint64_t)(uintptr_t)&staging};
+    cod_native_loan destination;
+    const cod_native_Path_borrow input = {(uint64_t)(uintptr_t)source, input_owner.owner};
+    const cod_native_Path_borrow target = {(uint64_t)(uintptr_t)directory, staging_owner.owner};
+    const size_t output_size = strlen(object);
+    const cod_native_text output = {(const uint8_t *)object, output_size, output_size + 1};
+    const cod_native_DiagnosticDestination_borrow record = diagnostic_record(diagnostic, &destination);
+    return cod_native_hosted_cli_entry(&input, &output, &target, &record, limits.graph_capacity, limits.string_limit,
+                                       &input_owner, &staging_owner, &destination, status);
+}
+
+static char *staged_path(const char *directory, const char *name) {
+    const size_t length = strlen(directory);
+    const size_t suffix = strlen(name) + 2;
+    if (length > SIZE_MAX - suffix) {
+        errno = EOVERFLOW;
+        return NULL;
+    }
+    char *path = malloc(length + suffix);
+    if (path) snprintf(path, length + suffix, "%s/%s", directory, name);
+    return path;
+}
+
+static int child_status(const char *file, const char **arguments, bool search_path) {
+    pid_t child;
+    const int error = search_path ?
+        posix_spawnp(&child, file, NULL, NULL, (char *const *)arguments, environ) :
+        posix_spawn(&child, file, NULL, NULL, (char *const *)arguments, environ);
+    if (error) {
+        fprintf(stderr, "cod-booter: could not start %s: %s\n", file, strerror(error));
+        return 70;
+    }
+    int status;
+    while (waitpid(child, &status, 0) < 0) {
+        if (errno == EINTR) continue;
+        perror("cod-booter: wait for child");
+        return 70;
+    }
+    if (WIFEXITED(status)) return WEXITSTATUS(status);
+    if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
+    return 70;
+}
+
+static int link_and_run(const char *source, const char *dir, const char *object,
+                        const char *providers, const char *image, const char *native_input) {
+    const char *selected_runtime = getenv("COD_RUNTIME_ARCHIVE");
+    char *runtime = selected_runtime && *selected_runtime ?
+        realpath(selected_runtime, NULL) : cod_booter_toolchain_path("lib/libcod-runtime.a", true);
+    if (!runtime) {
+        perror("cod-booter: locate the host runtime");
+        return 70;
+    }
+    char *native = native_input ? realpath(native_input, NULL) : NULL;
+    if (native_input && !native) {
+        fprintf(stderr, "cod-booter: cannot open native input %s: %s\n", native_input, strerror(errno));
+        free(runtime);
+        return 70;
+    }
+    const char *cc = getenv("CC");
+    if (!cc || !*cc) cc = "clang";
+    const char *link[] = {cc, "-I", dir, object, providers, "-o", image,
+                          native ? native : runtime, native ? runtime : NULL, NULL};
+    const int linked = child_status(cc, link, true);
+    free(native);
+    free(runtime);
+    if (linked) return linked;
+
+    const char *command[] = {source, NULL};
+    return child_status(image, command, false);
+}
+
+static int run_source(const char *source, const char *native_input, cod_booter_diagnostic_sink *diagnostic,
+                      graph_limits limits) {
+    const char *temp = getenv("TMPDIR");
+    if (!temp || temp[0] != '/') temp = "/tmp";
+    char *directory = staged_path(temp, "cod-booter.XXXXXX");
+    if (!directory || !mkdtemp(directory)) {
+        perror("cod-booter: create private run directory");
+        free(directory);
+        return 70;
+    }
+    char *object = staged_path(directory, "command.o");
+    char *header = staged_path(directory, COD_PROVIDER_HEADER_NAME);
+    char *providers = staged_path(directory, COD_PROVIDER_STUBS_NAME);
+    char *image = staged_path(directory, "command");
+    int result = 70;
+    if (object && header && providers && image) {
+        compiler_status status = 0;
+        const cod_native_status compiled = compile_hosted(source, object, directory, diagnostic, limits, &status);
+        result = finish_command(source, compiled, status, diagnostic);
+        if (!result) result = link_and_run(source, directory, object, providers, image, native_input);
+    } else {
+        fputs("cod-booter: could not allocate staging paths\n", stderr);
+    }
+    char *paths[] = {image, providers, header, object};
+    for (size_t index = 0; index < sizeof(paths) / sizeof(paths[0]); ++index) {
+        if (paths[index]) {
+            unlink(paths[index]);
+            free(paths[index]);
+        }
+    }
+    const int removed = rmdir(directory);
+    if (removed < 0) perror("cod-booter: remove private run directory");
+    free(directory);
+    return result ? result : (removed == 0 ? 0 : 70);
+}
+
 typedef enum { exact, graph_bytes, string_entries } limit_scale;
 
 static bool parse_limit(const char *digits, limit_scale scale, uint64_t ceiling, uint64_t *limit) {
@@ -795,10 +915,12 @@ int main(int argc, char **argv) {
         }
     }
     const bool providers = count && strcmp(arguments[0], "--emit-c-provider") == 0;
-    if (count != (providers ? 3u : 2u)) {
+    const bool hosted = count && strcmp(arguments[0], "--run") == 0;
+    if (count != (providers ? 3u : 2u) && !(hosted && count == 3u)) {
         fputs("usage: cod-booter [OPTIONS] SOURCE OUTPUT\n"
               "       cod-booter [OPTIONS] --check-declarations SOURCE\n"
               "       cod-booter [OPTIONS] --emit-c-provider SOURCE DIRECTORY\n"
+              "       cod-booter [OPTIONS] --run SOURCE [NATIVE_INPUT]\n"
               "options: --max-diagnostics N, --graph-capacity N, --string-table-cap N\n", stderr);
         return 64;
     }
@@ -823,6 +945,7 @@ int main(int argc, char **argv) {
         return 70;
     }
 
+    if (hosted) return run_source(arguments[1], count == 3u ? arguments[2] : NULL, &diagnostic, limits);
     const cod_native_status result = compile(arguments[0], arguments[1], &diagnostic, limits, &status);
     return finish_command(arguments[0], result, status, &diagnostic);
 }
