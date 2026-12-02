@@ -57,7 +57,9 @@ typedef enum cod_llvm_command_kind {
    REGION_RESERVE reads controller b and extent c with alignment d.
    REGION_ADDRESS resolves offset c and extent d against controller b.
    REGION_RELEASE empties the owning slot a before releasing its controller.
-   REGION_LOCATOR encodes the proved non-null address c under controller b. */
+   REGION_LOCATOR encodes the proved non-null address c under controller b.
+   A nonzero d specifies the selected field address in that same region as the
+   displacement base. Otherwise the base is the beginning of the region. */
 
 /* REFERENCE_SYMBOL_ADDRESS writes the address of a private zero-initialized
    TLS pair to slot a. The defining module (b) and declaration (c) identify

@@ -962,12 +962,17 @@ static bool cod_llvm_construct_region(cod_llvm_construction *state, cod_llvm_com
       return true;
     }
     case COD_LLVM_REGION_LOCATOR: {
-      if (b >= slots || c >= slots || d) return false;
-      LLVMTypeRef types[] = {state->pointer, state->word, state->word};
-      LLVMValueRef zero = cod_llvm_word(state, 0);
-      LLVMValueRef args[] = {cod_llvm_read_address(state, b), zero, zero};
-      LLVMValueRef base = cod_llvm_runtime_call(state, "cod_lang_region_address", state->pointer, types, args, 3);
-      LLVMValueRef base_word = LLVMBuildPtrToInt(builder, base, state->word, "");
+      if (b >= slots || c >= slots || d >= slots) return false;
+      LLVMValueRef base_word;
+      if (d) {
+        base_word = cod_llvm_read_word(state, d);
+      } else {
+        LLVMTypeRef types[] = {state->pointer, state->word, state->word};
+        LLVMValueRef zero = cod_llvm_word(state, 0);
+        LLVMValueRef args[] = {cod_llvm_read_address(state, b), zero, zero};
+        LLVMValueRef base = cod_llvm_runtime_call(state, "cod_lang_region_address", state->pointer, types, args, 3);
+        base_word = LLVMBuildPtrToInt(builder, base, state->word, "");
+      }
       cod_llvm_write_word(state, a, LLVMBuildSub(builder, cod_llvm_read_word(state, c), base_word, ""));
       return true;
     }

@@ -1317,8 +1317,11 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
     if (pointer && type_name != no_node()) {
         ref type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
         if (describe_type(nodes, names, selected, binding.annotation, 0:UInt64, revision, used, type) &&
-            type.kind == sum_type())
-            return check_local_sum_pointer(nodes, facts, at, initializer, required_owner, readonly, type)
+            (type.kind == sum_type() ||
+                (type.kind == record_type() && (facts[initializer].kind == source_product_loan() ||
+                 region_holder_access(nodes, required_owner) != NotRegionHolder ||
+                 region_holder_access(nodes, facts[initializer].owner) != NotRegionHolder))))
+            return check_aggregate_pointer(nodes, facts, at, initializer, required_owner, readonly, type)
     };
     if (initializer < views.size &&
         (case views[initializer] of { PreparedSumConstruction -> true; _ -> false })) {
@@ -1515,7 +1518,7 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
     return 0:UInt8;
 }
 
-func check_local_sum_pointer(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
+func check_aggregate_pointer(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
     input:UInt64, required_owner:UInt64, readonly:UInt8, type:const DeclaredType in T) -> UInt8
     where {const owner N, owner F, const owner T} {
     if (facts[input].kind == never_result()) {
@@ -1523,8 +1526,10 @@ func check_local_sum_pointer(nodes:const ExprNodes in N, facts:OperandFacts in F
         return 0:UInt8
     };
     val absent <- facts[input].kind == null_literal();
+    val kind <- if (type.kind == sum_type()) { source_sum_target() } else { source_product_loan() };
     if (!absent) {
-        if (facts[input].kind != source_sum_target() || facts[input].identity != type.identity ||
+        if ((facts[input].kind != kind && !(kind == source_product_loan() && facts[input].kind == product_kind())) ||
+            facts[input].identity != type.identity ||
             facts[input].identity_module != type.defining_module) return wrong_operand_type();
         if (!borrowed_reception(facts[input].reception) || facts[input].reservation != no_node())
             return unproved_owner();
@@ -1535,7 +1540,7 @@ func check_local_sum_pointer(nodes:const ExprNodes in N, facts:OperandFacts in F
     if (owner_site == no_node()) return unproved_owner();
     if (required_owner != no_node() && required_owner != owner_site)
         return owner_conflict(nodes, owner_site, required_owner);
-    set_fact(facts, at, source_sum_target(), nullable_ptr(), owner_site, type.identity, 0:UInt8);
+    set_fact(facts, at, kind, nullable_ptr(), owner_site, type.identity, 0:UInt8);
     facts[at].identity_module <- type.defining_module;
     facts[at].target_readonly <- readonly;
     facts[at].target_presence <- if (absent) { absent_target() } else { (facts[input].target_presence) };
@@ -9303,7 +9308,7 @@ func check_reference_record(nodes:const ExprNodes in N, facts:OperandFacts in F,
         case cases[item] of {
             ReferenceFieldInitializer {
                 val parent <- construction, val member <- field, val operand <-,
-                val target <-, val readonly <-,
+                val target <-, val readonly <-, val nullable <-,
             } -> {
                 if (parent != at || operand >= item || (!imported && member >= used)) return invalid_operand_tree();
                 field <- member;
@@ -9312,15 +9317,21 @@ func check_reference_record(nodes:const ExprNodes in N, facts:OperandFacts in F,
                     set_result(facts, at, never_result());
                     return 0:UInt8
                 };
-                if ((if (target.kind == array_type()) { facts[operand].kind != source_array_loan() }
-                     else { facts[operand].kind != source_product_loan() && facts[operand].kind != product_kind() }) ||
-                    facts[operand].reception != borrowed_ref() ||
-                    facts[operand].identity_module != target.defining_module || facts[operand].identity != target.identity)
-                    return wrong_operand_type();
-                if (facts[operand].target_presence != present_target()) return unproved_nonnull_borrow();
-                if (facts[operand].owner != owner_site)
-                    return owner_conflict(nodes, owner_site, facts[operand].owner);
-                if (!readonly && facts[operand].target_readonly != 0:UInt8) return expected_writable_place()
+                if (nullable) {
+                    diagnostic <- check_aggregate_pointer(nodes, facts, item, operand, owner_site,
+                        if (readonly) { 1:UInt8 } else { 0:UInt8 }, target);
+                    if (diagnostic != 0:UInt8) return diagnostic
+                } else {
+                    if ((if (target.kind == array_type()) { facts[operand].kind != source_array_loan() }
+                         else { facts[operand].kind != source_product_loan() && facts[operand].kind != product_kind() }) ||
+                        facts[operand].reception != borrowed_ref() ||
+                        facts[operand].identity_module != target.defining_module || facts[operand].identity != target.identity)
+                        return wrong_operand_type();
+                    if (facts[operand].target_presence != present_target()) return unproved_nonnull_borrow();
+                    if (facts[operand].owner != owner_site)
+                        return owner_conflict(nodes, owner_site, facts[operand].owner);
+                    if (!readonly && facts[operand].target_readonly != 0:UInt8) return expected_writable_place()
+                }
             };
             ScalarFieldInitializer {
                 val parent <- construction, val member <- field, val operand <-,
@@ -10954,13 +10965,14 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 copy_fact(facts, at, input);
                 return 0:UInt8
             };
-            StoredProductReference { val receiver <-, val owner_site <-, val record <-, val target <-, val formal_owner <-, } -> {
+            StoredProductReference { val receiver <-, val owner_site <-, val record <-, val target <-, val formal_owner <-, val nullable <-, val readonly <-, } -> {
                 if (receiver >= at) return unsupported_product_layout();
                 if (facts[receiver].kind == never_result()) { copy_fact(facts, at, receiver); return 0:UInt8 };
                 if (!checked_stored_reference(facts, receiver, owner_site, record)) return unproved_owner();
-                set_fact(facts, at, source_product_loan(), borrowed_ref(), owner_site, target.identity, 0:UInt8);
+                set_fact(facts, at, source_product_loan(), if (nullable) { nullable_ptr() } else { borrowed_ref() },
+                    owner_site, target.identity, 0:UInt8);
                 facts[at].identity_module <- target.defining_module;
-                facts[at].target_readonly <- 1:UInt8;
+                facts[at].target_readonly <- if (readonly) { 1:UInt8 } else { (facts[receiver].target_readonly) };
                 if (!source_only && formal_owner) { require_owner(facts, owner_site, (OwnerPlacement:OwnerRequirement)) };
                 return 0:UInt8
             };
@@ -11231,6 +11243,16 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     if (mode == PlaceRebind) {
         if (destination < cases.size) {
             case cases[destination] of {
+                StoredProductReference { val receiver <-, val target <-, val nullable <-, val fixed <-,
+                    val readonly <-, val owner_site <-, } | nullable -> {
+                    if (facts[destination].kind == never_result()) {
+                        copy_fact(facts, at, destination);
+                        return 0:UInt8
+                    };
+                    if (fixed || facts[receiver].target_readonly != 0:UInt8) return expected_writable_place();
+                    return check_aggregate_pointer(nodes, facts, at, assignment.input, owner_site,
+                        if (readonly) { 1:UInt8 } else { 0:UInt8 }, target)
+                };
                 StoredArrayField { val receiver <-, val fixed <-, val target_readonly <-, } -> {
                     if (facts[destination].kind == never_result()) {
                         copy_fact(facts, at, destination);
@@ -11248,7 +11270,9 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             return check_array_rebind(nodes, facts, at, destination, assignment.input,
                 facts[destination].target_readonly != 0:UInt8)
         };
-        if (scalar_kind(facts[destination].kind) || facts[destination].kind == product_kind())
+        if (scalar_kind(facts[destination].kind) || facts[destination].kind == product_kind() ||
+            ((facts[destination].kind == source_sum_target() || facts[destination].kind == source_product_loan()) &&
+             facts[destination].reception == nullable_ptr()))
             return check_local_rebind(nodes, names, facts, at, destination, assignment.input, used, revision);
         return check_text_installation(nodes, facts, at, destination, assignment.input)
     };
