@@ -23,7 +23,7 @@ using "./../graph/ModuleExportStorage.cod" {
 using "./GenericTypes.cod" { Products, ArrayMembers, TypeKeys, TypeKey, MemberFields,
     TypeCategory { UnknownType, BitsNominal, NonBitsNominal, ScalarType, ConcreteArrayType, ConcreteProductType }, matches_member_application };
 using "./NameResolution.cod" { source_aggregate_formal, source_call_scalar, source_place_scalar, declares_scalar_loan, named_override };
-using "./NameResolution.cod" { named_value_method, named_value_export, set_named_value_method, set_named_value_export };
+using "./NameResolution.cod" { named_value_method, named_value_export };
 using "./NameResolution.cod" { named_region_schema, owned_region_binding, unsupported_named_region, array_application_binding };
 using "./NameResolution.cod" { brand_type, numeric_brand_type, opaque_brand_type, size_member_spelling };
 using "./NativeDeclarations.cod" {
@@ -6549,12 +6549,13 @@ func mark_named_value_exports(nodes:const ExprNodes in N, names:const NameBindin
             count <- named_value_method_count(links, head, used);
             if (count != no_node()) {
                 for (unused in 0:UInt64 .. count) {
-                    set_named_value_method(links, method, named_value_formal(nodes, names, links, method, used, revision) != no_node());
+                    links[method].array_use <- with_operand_flag(links[method].array_use, 256:UInt64,
+                        named_value_formal(nodes, names, links, method, used, revision) != no_node());
                     represented <- represented || named_value_method(links, method);
                     (method <- links[method].next_method):void
                 }
             };
-            set_named_value_export(links, head, represented)
+            (links[head].array_use <- with_operand_flag(links[head].array_use, 512:UInt64, represented)):void
         }
     }
 }

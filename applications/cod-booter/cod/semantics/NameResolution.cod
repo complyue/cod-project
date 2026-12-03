@@ -282,13 +282,13 @@ export func named_value_export(work:const NameWork in W, at:UInt64) -> bool wher
     return (work[at].array_use / 512:UInt64) % 2:UInt64 != 0:UInt64
 }
 
-export func set_named_value_method(work:NameWork in W, at:UInt64, enabled:bool) -> void where {owner W} {
+func set_named_value_method(work:NameWork in W, at:UInt64, enabled:bool) -> void where {owner W} {
     val flags <- work[at].array_use;
     val old <- (flags / 256:UInt64) % 2:UInt64 * 256:UInt64;
     (work[at].array_use <- flags - old + (if (enabled) { 256:UInt64 } else { 0:UInt64 })):void
 }
 
-export func set_named_value_export(work:NameWork in W, at:UInt64, enabled:bool) -> void where {owner W} {
+func set_named_value_export(work:NameWork in W, at:UInt64, enabled:bool) -> void where {owner W} {
     val flags <- work[at].array_use;
     val old <- (flags / 512:UInt64) % 2:UInt64 * 512:UInt64;
     (work[at].array_use <- flags - old + (if (enabled) { 512:UInt64 } else { 0:UInt64 })):void
