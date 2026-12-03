@@ -279,7 +279,8 @@ export proc prepare_bundled_module_paths(packages:PackageInputs in G) -> Compile
         vector[9:UInt64] <- 116:UInt8; vector[10:UInt64] <- 111:UInt8; vector[11:UInt64] <- 114:UInt8;
         ref vector_file = make SourceBytes(module_target_length(vector, 0:UInt64, vector.size), 0:UInt8);
         write_module_target(vector, 0:UInt64, vector.size, vector_file);
-        return read_installed_bundled_module(packages, directory, destination, vector_file, true);
+        own handle vector_path:PathOwner <- make own handle PathOwner();
+        return read_installed_bundled_module(packages, directory, vector_path, vector_file, true);
     } catch (error:const BundledDirectoryException) {
         return Complete
     } catch (error:const PathStorageException) {
