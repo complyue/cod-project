@@ -1208,7 +1208,8 @@ class BodyExtraction {
         (method.result.native_borrow() || text_type(*method.result.type) ||
          declarations_.declarations_.bits_payload(*method.result.type) ||
          (method.here.empty() &&
-          (reference_aggregate(*method.result.type) || method.result.type->kind == Type::array)));
+          (method.result.fitted_extent() ||
+           reference_aggregate(*method.result.type) || method.result.type->kind == Type::array)));
   }
 
   static bool fixed_eager_method(const CheckedProgram &program, const CheckedMethod &method) {
@@ -3661,8 +3662,8 @@ class BodyExtraction {
         fail(at, "const owner cannot supply a writable native handle owner");
       if (program.builder_type(argument.type) && !role.read_only && facts.const_input_owner(owner))
         fail(at, "const owner cannot supply a writable builder owner");
-      const bool array_result_owner = target.result.type && target.result.type->kind == Type::array &&
-          target.result.owner == role.name;
+      const bool array_result_owner = target.result.type &&
+          (target.result.type->kind == Type::array || target.result.fitted_extent()) && target.result.owner == role.name;
       if (argument.type.kind == Type::raw_extent || array_result_owner) {
         expect(!deferred && !target.source->c_linkage && target.here.empty() &&
                facts.owner_placement(owner) == OwnerPlacement::region, at,

@@ -1474,6 +1474,13 @@ class Parser {
   }
   Type result_signature_type(bool &read_only, std::string &mode, bool native_handles = false) {
     if (take(bottom_result_token)) return Type::never;
+    if (is("raw") && is("ptr", 1)) {
+      expect("raw");
+      expect("ptr");
+      mode = "raw ptr";
+      read_only = take("const");
+      return parse_type();
+    }
     return signature_type(read_only, mode, native_handles);
   }
   Parameter parameter_declaration(bool native_handles = false, bool caller_places = false, bool protocol_field = false) {
@@ -1531,7 +1538,7 @@ class Parser {
   static void result_kind(const std::string &mode, const std::string &owner, const Location &at) {
     if (mode == "val" && !owner.empty())
       fail(at, "a val result has no owner association; use ref T in O for a borrowed result");
-    if ((mode == "ref" || mode == "ptr") && owner.empty())
+    if ((mode == "ref" || mode == "ptr" || mode == "raw ptr") && owner.empty())
       fail(at, "a ref/ptr result requires an explicit external owner: use in O");
     if (mode == "handle" && owner.empty())
       fail(at, "a handle result requires an explicit input owner: use in O");

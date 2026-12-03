@@ -105,9 +105,10 @@ class LLVMEmission {
     std::vector<size_t> allocation_owners{};
     bool exception_result = false;
     bool aggregate_destination = false;
+    bool fitted_destination = false;
     size_t allocation_owners_begin() const { return operands + owners; }
     size_t result_index() const { return allocation_owners_begin() + allocation_owners.size(); }
-    bool value_destination() const { return callable_destination || aggregate_destination; }
+    bool value_destination() const { return callable_destination || aggregate_destination || fitted_destination; }
     size_t native_result_index() const { return result_index() + value_destination(); }
     size_t exception_result_index() const { return native_result_index() + native_borrow_destination; }
     bool has_result_destination() const { return value_destination() || native_borrow_destination || exception_result; }
@@ -197,6 +198,7 @@ class LLVMEmission {
   };
   const ResultContract *inspected_result_ = nullptr;
   const Type *aggregate_body_result_ = nullptr;
+  llvm::Value *fitted_return_destination_ = nullptr;
   std::optional<ReturnObservation> observed_return_;
   llvm::StructType *supplier_return_layout_ = nullptr;
   llvm::AllocaInst *supplier_return_ = nullptr;
@@ -734,6 +736,18 @@ class LLVMEmission {
     for (unsigned i = 0; i < values.size(); ++i)
       b_.CreateStore(values[i], b_.CreateStructGEP(raw_extent_, descriptor, i));
     return descriptor;
+  }
+
+  llvm::Value *snapshot_fitted_return(llvm::Value *descriptor) {
+    if (!fitted_return_destination_) throw std::logic_error("fitted return without its caller destination");
+    auto *present = b_.CreateIsNotNull(descriptor);
+    auto *copy = block("fit.return.copy"), *done = block("fit.return.ready");
+    b_.CreateCondBr(present, copy, done);
+    b_.SetInsertPoint(copy);
+    b_.CreateStore(b_.CreateLoad(raw_extent_, descriptor), fitted_return_destination_);
+    b_.CreateBr(done);
+    b_.SetInsertPoint(done);
+    return b_.CreateSelect(present, fitted_return_destination_, null_pointer());
   }
 
   llvm::Value *load_stored_extent(llvm::Value *field, llvm::Value *owner) {
@@ -2044,6 +2058,7 @@ class LLVMEmission {
     }
   }
   llvm::Type *value_destination_type(const CallLayout &layout, const CheckedInstance &instance) {
+    if (layout.fitted_destination) return raw_extent_;
     return layout.aggregate_destination ? inline_layout(*instance.result.type) : scalar_;
   }
   PreparedNativeCall prepare_native_call(const Expression &expr, size_t method, std::vector<llvm::Value *> prepared,
@@ -2058,6 +2073,7 @@ class LLVMEmission {
     llvm::AllocaInst *destination = nullptr;
     if (layout.value_destination())
       destination = slot(value_destination_type(layout, instance),
+                         layout.fitted_destination ? "fit.result" :
                          layout.aggregate_destination ? "aggregate.result" : "callable.result");
     else if (layout.native_borrow_destination)
       destination = slot(native_handle_pair(), "native.call.result");
@@ -2105,7 +2121,12 @@ class LLVMEmission {
     llvm::Value *result = invoke_prepared_native(target, prepared.arguments);
     if (auto *destination = prepared.result_destination) {
       const auto &layout = call_layouts_.at(method);
-      if (layout.aggregate_destination)
+      if (layout.fitted_destination) {
+        auto *present = unpack(b_.CreateExtractValue(result, 0), Type::boolean);
+        auto *available = b_.CreateAnd(present, b_.CreateNot(failed(result)));
+        auto *selected = b_.CreateSelect(available, destination, null_pointer());
+        result = b_.CreateInsertValue(result, pack_view(selected, expr), 0);
+      } else if (layout.aggregate_destination)
         result = b_.CreateInsertValue(result, pack_address(destination), 0);
       else if (layout.callable_destination)
         result = b_.CreateInsertValue(result, load(destination), 0);
@@ -5466,6 +5487,8 @@ class LLVMEmission {
               value = null_pointer();
             } else value = snapshot_native_return(value);
           }
+          if (fact.operand_type.kind == Type::raw_extent)
+            value = snapshot_fitted_return(value);
           value = pack_view(value, expr, true);
         } else value = convert_result(expr, *expr.children.front(), value);
       }
@@ -6016,6 +6039,7 @@ class LLVMEmission {
     result_mode_ = ResultMode::value;
     inspected_result_ = nullptr;
     aggregate_body_result_ = nullptr;
+    fitted_return_destination_ = nullptr;
     observed_return_.reset();
     supplier_return_ = nullptr;
     reads_supplier_return_ = false;
@@ -6135,6 +6159,7 @@ class LLVMEmission {
     current_group_entry_ = call.here_group ? &here_entries_.at(*method.instance) : nullptr;
     result_mode_ = layout.result.mode;
     if (call.aggregate_destination) aggregate_body_result_ = &*layout.result.type;
+    if (call.fitted_destination) fitted_return_destination_ = function->getArg(call.result_index());
     if (layout.inspects_return || layout.exposes_return_to_here) inspected_result_ = &layout.result;
     reads_supplier_return_ = layout.inspects_supplier_return;
     if (layout.exposes_return_to_here) {
@@ -6163,6 +6188,11 @@ class LLVMEmission {
     for (const auto &[holder, region] : std::ranges::reverse_view(owning_parameters_))
       release_result_owner(take_pointer(b_, holder), region);
     auto *value = load(completion_.value);
+    if (call.fitted_destination) {
+      auto *returned = b_.CreateICmpEQ(load(completion_.kind), b_.getInt8(1));
+      auto *present = b_.CreateIsNotNull(view_address(value));
+      value = pack(b_.CreateAnd(returned, present), Type::boolean);
+    }
     if (call.native_borrow_destination) {
       auto *native = b_.getTrue();
       auto *ready = b_.CreateAnd(native, b_.CreateICmpEQ(load(completion_.kind), b_.getInt8(1)));
@@ -6558,6 +6588,7 @@ public:
         allocation_owners.insert(required.begin(), required.end());
         call.callable_destination |= !result.borrowed() && result.type->kind == Type::procedure;
         call.aggregate_destination = result.aggregate_value();
+        call.fitted_destination = result.fitted_extent();
         call.native_borrow_destination |= result.native_borrow();
         call.exception_result |= result.owns_exception();
       }
