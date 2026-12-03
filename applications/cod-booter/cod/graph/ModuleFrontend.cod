@@ -67,7 +67,7 @@ using "./../semantics/NameResolution.cod" {
     unsupported_generic_constructor, unsupported_generic_export, generic_type_binding, generic_type_export,
     product_application_binding, type_application_binding,
     generic_method_binding, wrong_type_argument_count, invalid_module_tree, enclosing_callable, uninstantiated_method,
-    host_argument_projection,
+    host_argument_projection, bound_host_path,
     ProductTypeRecovery, text_type, source_place_scalar, is_lexical_builder, owner_binding, ordinary_selection, record_type,
 };
 using "./../semantics/NativeDeclarations.cod" {
@@ -649,7 +649,8 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
             }
         };
         if (!result.requires_operand_checks &&
-            (host_argument_projection(work, at) || direct_case_receiver(case_pattern(nodes, used, at)))) {
+            (host_argument_projection(work, at) || bound_host_path(bindings, work, at, used) != 0:UInt64 ||
+             direct_case_receiver(case_pattern(nodes, used, at)))) {
             scope <- enclosing_callable(nodes, bindings, bindings[at].scope);
             if (scope >= used || !uninstantiated_method(bindings[scope].kind)) {
                 (result.requires_operand_checks <- true):void

@@ -125,7 +125,7 @@ using "./../syntax/ParserStorage.cod" LiteralRange { EmptyLiteralRange, Nonempty
 using "./../syntax/ParserInput.cod" ParseResult;
 using "./NameResolution.cod" { c_operation, c_handle_type, handle_binding };
 using "./NameResolution.cod" {
-    NameBindings, NameWork, enclosing_callable, host_argument_projection, builtin_u64, builtin_u32, builtin_i64, builtin_i32,
+    NameBindings, NameWork, enclosing_callable, host_argument_projection, bound_host_path, builtin_u64, builtin_u32, builtin_i64, builtin_i32,
     IntegerContext { PeerIntegerContext, DeclaredIntegerResult, Int32FormalContext }, mark_integer_context,
     builtin_void, builtin_bottom, builtin_bool, ordinary_selection, symbolic_selection, callable_binding, procedure_symbol_binding,
     selected_scoped_handler,
@@ -521,6 +521,12 @@ export func unentered_host_callable(facts:const OperandFacts in F, at:UInt64)
 
 export func omit_unentered_host_callable(facts:OperandFacts in F, at:UInt64) -> void where {owner F} {
     (facts[at].operation_checks <- with_operand_flag(facts[at].operation_checks, 2097152:UInt64, true)):void
+}
+
+export func observed_host_path(names:const NameBindings in B, links:const NameWork in L,
+    facts:const OperandFacts in F, at:UInt64, used:UInt64) -> UInt64 where {const owner B, const owner L, const owner F} {
+    if (facts[at].kind != c_string_kind() || facts[at].owner != host_arguments_owner()) return 0:UInt64;
+    return bound_host_path(names, links, at, used)
 }
 
 export func observes_extent_alignment(facts:const OperandFacts in F, at:UInt64)
@@ -12666,6 +12672,13 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 };
                 (NameReference) -> {
                     if (names[at].kind == raw_array_fill()) { only_void(facts, at); return 0:UInt8 };
+                    if (bound_host_path(names, links, at, used) != 0:UInt64) {
+                        if (names[at].scope != used - 1:UInt64) return unproved_operand();
+                        set_fact(facts, at, c_string_kind(), borrowed_ref(), host_arguments_owner(), 0:UInt64, 0:UInt8);
+                        facts[at].target_readonly <- 1:UInt8;
+                        facts[at].text_nul <- nul_absent();
+                        return 0:UInt8
+                    };
                     return check_bound_name(names, links, facts, views, at, source_only)
                 };
                 (ScopedProcedureDefinition) -> { only_void(facts, at); return 0:UInt8 };

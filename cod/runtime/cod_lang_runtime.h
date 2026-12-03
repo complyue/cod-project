@@ -61,6 +61,22 @@ uint64_t cod_lang_host_arguments_count(const cod_lang_host_arguments *arguments)
 const void *cod_lang_host_arguments_at(const cod_lang_host_arguments *arguments, uint64_t index);
 void cod_lang_host_arguments_release(cod_lang_host_arguments *arguments);
 
+enum cod_host_path {
+    COD_HOST_EXECUTABLE = 1,
+    COD_HOST_LAUNCH_DIR = 2,
+};
+enum cod_host_paths_status {
+    COD_HOST_PATHS_READY,
+    COD_HOST_EXECUTABLE_UNAVAILABLE,
+    COD_HOST_LAUNCH_DIR_UNAVAILABLE,
+    COD_HOST_PATHS_OUT_OF_MEMORY,
+};
+/* Prepare the requested paths once before publishing the invocation. The
+   owner is either NULL or the unpublished argv snapshot. Failure leaves it
+   untouched. Success extends it or creates a path-only owner. */
+int cod_lang_host_paths_prepare(unsigned requested, cod_lang_host_arguments **owner);
+const void *cod_lang_host_path(const cod_lang_host_arguments *owner, unsigned path);
+
 void *cod_lang_lexical_extent_allocate(void **allocations, uint64_t bytes, uint64_t alignment);
 /* Private activation storage. Keep the zero-initialized record outside
    its span. Existing stable allocations remain on the separate list. */
