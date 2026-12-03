@@ -181,16 +181,6 @@ func private_brand_backing(work:const NameWork in W, interfaces:const ModuleInte
     return if (backing == builtin_u8() || backing == builtin_u32() || backing == builtin_u64()) { backing } else { 0:UInt8 }
 }
 
-func clear_backed_layout(layout:BackedLayout in O) -> void where {owner O} {
-    layout.size32 <- 0:UInt64;
-    layout.align32 <- 0:UInt64;
-    layout.offset32 <- 0:UInt64;
-    layout.size64 <- 0:UInt64;
-    layout.align64 <- 0:UInt64;
-    layout.offset64 <- 0:UInt64;
-    return
-}
-
 func graph_scalar_size(kind:UInt8) -> UInt64 {
     if (kind == builtin_u8() || kind == builtin_bool()) return 1:UInt64;
     if (kind == builtin_u32() || kind == builtin_i32() || kind == builtin_f32()) return 4:UInt64;
@@ -198,31 +188,31 @@ func graph_scalar_size(kind:UInt8) -> UInt64 {
     return 0:UInt64
 }
 
-func scalar_graph_layout(layout:BackedLayout in L, size:UInt64) -> void where {owner L} {
-    layout.size32 <- size;
-    layout.size64 <- size;
-    layout.align32 <- size;
-    layout.align64 <- size;
+func scalar_graph_layout(receipt:SchemaFieldReceipt in L, size:UInt64) -> void where {owner L} {
+    receipt.backed.size32 <- size;
+    receipt.backed.size64 <- size;
+    receipt.backed.align32 <- size;
+    receipt.backed.align64 <- size;
     return
 }
 
-func edge_graph_layout(layout:BackedLayout in L) -> void where {owner L} {
-    layout.size32 <- 4:UInt64;
-    layout.align32 <- 4:UInt64;
-    layout.size64 <- 8:UInt64;
-    layout.align64 <- 8:UInt64;
+func edge_graph_layout(receipt:SchemaFieldReceipt in L) -> void where {owner L} {
+    receipt.backed.size32 <- 4:UInt64;
+    receipt.backed.align32 <- 4:UInt64;
+    receipt.backed.size64 <- 8:UInt64;
+    receipt.backed.align64 <- 8:UInt64;
     return
 }
 
 func selected_value_geometry(work:const NameWork in W, interfaces:const ModuleInterfaces in I, published:UInt64,
-    selected:const SelectedExports in E, kind:UInt8, identity:UInt64, layout:BackedLayout in L) -> void
+    selected:const SelectedExports in E, kind:UInt8, identity:UInt64, receipt:SchemaFieldReceipt in L) -> void
     where {const owner W, const owner I, const owner E, owner L} {
     if (kind == enum_type() && identity < work.size) {
-        scalar_graph_layout(layout, graph_scalar_size(work[identity].scalar_backing));
+        scalar_graph_layout(receipt, graph_scalar_size(work[identity].scalar_backing));
         return
     };
     if (kind != ordinary_selection() || identity >= selected.size) {
-        scalar_graph_layout(layout, graph_scalar_size(kind));
+        scalar_graph_layout(receipt, graph_scalar_size(kind));
         return
     };
     val header <- (find_interface(interfaces, published, selected[identity:AstRow].origin_module,
@@ -230,12 +220,12 @@ func selected_value_geometry(work:const NameWork in W, interfaces:const ModuleIn
     if (header == no_node()) return;
     val category <- interfaces[header:InterfaceRow].interface_kind;
     if (category == enum_type()) {
-        scalar_graph_layout(layout, graph_scalar_size(interfaces[header:InterfaceRow].element_kind))
+        scalar_graph_layout(receipt, graph_scalar_size(interfaces[header:InterfaceRow].element_kind))
     } else { if (category == record_type() || category == sum_type()) {
-        layout.size32 <- interfaces[header:InterfaceRow].backed.size32;
-        layout.align32 <- interfaces[header:InterfaceRow].backed.align32;
-        layout.size64 <- interfaces[header:InterfaceRow].backed.size64;
-        (layout.align64 <- interfaces[header:InterfaceRow].backed.align64):void
+        receipt.backed.size32 <- interfaces[header:InterfaceRow].backed.size32;
+        receipt.backed.align32 <- interfaces[header:InterfaceRow].backed.align32;
+        receipt.backed.size64 <- interfaces[header:InterfaceRow].backed.size64;
+        (receipt.backed.align64 <- interfaces[header:InterfaceRow].backed.align64):void
     } };
     return
 }
@@ -253,7 +243,10 @@ func collect_field_input(nodes:const ExprNodes in N, names:const NameBindings in
     receipt.storage <- UnprovedAggregate;
     receipt.dependency <- no_node();
     receipt.words <- 0:UInt64;
-    clear_backed_layout(receipt.backed);
+    receipt.backed.size32 <- 0:UInt64;
+    receipt.backed.align32 <- 0:UInt64;
+    receipt.backed.size64 <- 0:UInt64;
+    receipt.backed.align64 <- 0:UInt64;
     if (inspect_formal(nodes, revision, used, field, formal) != OrdinaryFormal ||
         inspect_binding(nodes, revision, field, formal.binding, binding) != TypedBinding) return;
     val at <- binding.target_type;
@@ -268,7 +261,7 @@ func collect_field_input(nodes:const ExprNodes in N, names:const NameBindings in
         receipt.storage <- CoDBitsAggregate;
         if (object_layout) {
             receipt.words <- 1:UInt64;
-            scalar_graph_layout(receipt.backed, graph_scalar_size(backing))
+            scalar_graph_layout(receipt, graph_scalar_size(backing))
         };
         return
     };
@@ -291,7 +284,7 @@ func collect_field_input(nodes:const ExprNodes in N, names:const NameBindings in
         (kind == ordinary_selection() && imported_array_referent(interfaces, interface_used, selected, target)))) {
         receipt.storage <- NonBitsAggregate;
         if (object_layout) {
-            edge_graph_layout(receipt.backed);
+            edge_graph_layout(receipt);
             if (formal.mode == ReferenceFormal) { (receipt.words <- 1:UInt64):void }
         };
         return;
@@ -313,7 +306,7 @@ func collect_field_input(nodes:const ExprNodes in N, names:const NameBindings in
     };
     if (storage != UnprovedAggregate && reference) {
         storage <- NonBitsAggregate;
-        if (object_layout) { edge_graph_layout(receipt.backed) };
+        if (object_layout) { edge_graph_layout(receipt) };
         val local_product_edge <- declarations[schema].kind == (ProductSchema:SchemaKind) &&
             kind == record_type() && target < used && declarations[target].kind == (ProductSchema:SchemaKind);
         # These product edges occupy a single word independently of the referent.
@@ -329,7 +322,7 @@ func collect_field_input(nodes:const ExprNodes in N, names:const NameBindings in
     };
     receipt.storage <- storage;
     if (object_layout && !reference) {
-        selected_value_geometry(work, interfaces, interface_used, selected, kind, target, receipt.backed);
+        selected_value_geometry(work, interfaces, interface_used, selected, kind, target, receipt);
         if (kind == builtin_u8() || kind == builtin_u64() || kind == builtin_bool() || kind == enum_type())
             { (receipt.words <- 1:UInt64):void };
         if (kind == ordinary_selection())
@@ -452,39 +445,48 @@ func align_graph_size(bytes:UInt64, alignment:UInt64) -> UInt64 {
     return bytes + padding
 }
 
-func append_graph_field(row:BackedLayout in R, field:BackedLayout in F) -> void where {owner R, owner F} {
-    if (row.align32 == 0:UInt64) return;
-    if (field.size32 == 0:UInt64 || field.size64 == 0:UInt64) {
-        clear_backed_layout(row);
+func append_graph_field(cursors:SchemaCursors in C, schema:UInt64, facts:AggregateFacts in F, field:UInt64)
+    -> void where {owner C, owner F} {
+    if (facts[field].backed.size32 == 0:UInt64 || facts[field].backed.size64 == 0:UInt64) {
+        cursors[schema].backed.align32 <- 0:UInt64;
         return
     };
-    val at32 <- align_graph_size(row.size32, field.align32);
-    val at64 <- align_graph_size(row.size64, field.align64);
+    val at32 <- align_graph_size(cursors[schema].backed.size32, facts[field].backed.align32);
+    val at64 <- align_graph_size(cursors[schema].backed.size64, facts[field].backed.align64);
     if (at32 == no_node() || at64 == no_node() ||
-        field.size32 > 9223372036854775807:UInt64 - at32 || field.size64 > 9223372036854775807:UInt64 - at64) {
-        clear_backed_layout(row);
+        facts[field].backed.size32 > 9223372036854775807:UInt64 - at32 ||
+        facts[field].backed.size64 > 9223372036854775807:UInt64 - at64) {
+        cursors[schema].backed.align32 <- 0:UInt64;
         return
     };
-    field.offset32 <- at32;
-    field.offset64 <- at64;
-    row.size32 <- at32 + field.size32;
-    row.size64 <- at64 + field.size64;
-    if (field.align32 > row.align32) { (row.align32 <- field.align32):void };
-    if (field.align64 > row.align64) { (row.align64 <- field.align64):void };
+    facts[field].backed.offset32 <- at32;
+    facts[field].backed.offset64 <- at64;
+    cursors[schema].backed.size32 <- at32 + facts[field].backed.size32;
+    cursors[schema].backed.size64 <- at64 + facts[field].backed.size64;
+    if (facts[field].backed.align32 > cursors[schema].backed.align32) {
+        (cursors[schema].backed.align32 <- facts[field].backed.align32):void
+    };
+    if (facts[field].backed.align64 > cursors[schema].backed.align64) {
+        (cursors[schema].backed.align64 <- facts[field].backed.align64):void
+    };
     return
 }
 
-func finish_graph_layout(row:BackedLayout in R) -> void where {owner R} {
-    if (row.align32 == 0:UInt64) return;
+func finish_graph_layout(cursors:const SchemaCursors in C, schema:UInt64, facts:AggregateFacts in F)
+    -> void where {const owner C, owner F} {
+    if (cursors[schema].backed.align32 == 0:UInt64) return;
+    val bytes32 <- cursors[schema].backed.size32;
+    val bytes64 <- cursors[schema].backed.size64;
+    val align32 <- cursors[schema].backed.align32;
+    val align64 <- cursors[schema].backed.align64;
     # An empty nominal product occupies a byte so it can be addressed.
-    val size32 <- if (row.size32 == 0:UInt64) { 1:UInt64 } else { align_graph_size(row.size32, row.align32) };
-    val size64 <- if (row.size64 == 0:UInt64) { 1:UInt64 } else { align_graph_size(row.size64, row.align64) };
-    if (size32 == no_node() || size64 == no_node()) {
-        clear_backed_layout(row);
-        return
-    };
-    row.size32 <- size32;
-    row.size64 <- size64;
+    val size32 <- if (bytes32 == 0:UInt64) { 1:UInt64 } else { align_graph_size(bytes32, align32) };
+    val size64 <- if (bytes64 == 0:UInt64) { 1:UInt64 } else { align_graph_size(bytes64, align64) };
+    if (size32 == no_node() || size64 == no_node()) return;
+    facts[schema].backed.size32 <- size32;
+    facts[schema].backed.align32 <- align32;
+    facts[schema].backed.size64 <- size64;
+    facts[schema].backed.align64 <- align64;
     return
 }
 
@@ -532,7 +534,7 @@ func advance_schema_field(steps:const SchemaSteps in T, cursors:SchemaCursors in
                     facts[field].backed.align64 <- facts[dependency].backed.align64;
                     (facts[field].backed.offset64 <- facts[dependency].backed.offset64):void
                 };
-                append_graph_field(cursors[schema].backed, facts[field].backed)
+                append_graph_field(cursors, schema, facts, field)
             };
             if (cursors[schema].object_layout) {
                 # The backend allocates words in a signed pointer-difference extent.
@@ -592,11 +594,7 @@ func complete_schema(steps:const SchemaSteps in T, cursors:SchemaCursors in C, f
             if (cursors[schema].arm == no_node()) {
                 facts[schema].storage <- cursors[schema].storage;
                 facts[schema].declared_c <- cursors[schema].native;
-                finish_graph_layout(cursors[schema].backed);
-                facts[schema].backed.size32 <- cursors[schema].backed.size32;
-                facts[schema].backed.align32 <- cursors[schema].backed.align32;
-                facts[schema].backed.size64 <- cursors[schema].backed.size64;
-                (facts[schema].backed.align64 <- cursors[schema].backed.align64):void;
+                finish_graph_layout(cursors, schema, facts);
                 if (cursors[schema].object_layout) {
                     (facts[schema].words <- cursors[schema].extent):void
                 };
