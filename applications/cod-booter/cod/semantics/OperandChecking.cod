@@ -1,6 +1,6 @@
 using "ASCII" ASCII { LOWER_A, LOWER_B, LOWER_G, LOWER_M, LOWER_E, LOWER_F, LOWER_I, LOWER_L, LOWER_N, LOWER_O, LOWER_P, LOWER_R, LOWER_S, LOWER_T, LOWER_V, LOWER_X, LOWER_Y };
 using "./NameResolution.cod" sum_constructor_binding;
-using "./NameResolution.cod" { imported_reception, imported_target_readonly, imported_owner_readonly, imported_named_array, imported_regional_owner, imported_ref_slot, imported_passes_owner };
+using "./NameResolution.cod" { imported_named_array, imported_regional_owner, imported_ref_slot };
 using "./../syntax/ParserStorage.cod" {
     ModuleSelectionSites, inspect_module_selection, SelectionSyntax { SelectionReady },
     ModuleSelectionMode { UseResource, ImportResource }, ResourceNature { OrdinaryResource },
@@ -5323,6 +5323,22 @@ func prepare_imported_brand_literal(nodes:const ExprNodes in N, links:NameWork i
     if (backing == 0:UInt8) return;
     links[literal].integer_context <- PeerIntegerContext;
     (links[argument].scalar_backing <- backing):void
+}
+
+func imported_reception(work:const NameWork in W, at:UInt64) -> UInt8 where {const owner W} {
+    return (work[at].imported_checks / 256:UInt64 % 256:UInt64):UInt8
+}
+
+func imported_target_readonly(work:const NameWork in W, at:UInt64) -> UInt8 where {const owner W} {
+    return (work[at].imported_checks / 65536:UInt64 % 256:UInt64):UInt8
+}
+
+func imported_owner_readonly(work:const NameWork in W, at:UInt64) -> UInt8 where {const owner W} {
+    return (work[at].imported_checks / 16777216:UInt64 % 256:UInt64):UInt8
+}
+
+func imported_passes_owner(work:const NameWork in W, at:UInt64) -> UInt8 where {const owner W} {
+    return (work[at].imported_checks / 4294967296:UInt64 % 256:UInt64):UInt8
 }
 
 func bind_imported_call(nodes:const ExprNodes in N, links:NameWork in L, contracts:const ModuleInterfaces in I, published:UInt64,

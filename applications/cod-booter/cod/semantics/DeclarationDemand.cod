@@ -618,7 +618,7 @@ export func discover_declaration_demand(
                 return false
             };
             checked_call <- links[site].addition_use || links[site].imported_interface != (no_node()):InterfaceRow &&
-                (imported_failure_checked(links, site) != 0:UInt8 || links[site].expects_here != 0:UInt8 ||
+                (imported_failure_checked(links, site) || links[site].expects_here != 0:UInt8 ||
                  (links[site].imported_array_read_completion != NoArrayRead && links[site].imported_kind == enum_type()) ||
                  (site < views.size && (case views[site] of {
                      CheckedScalarFunctionCall -> true;

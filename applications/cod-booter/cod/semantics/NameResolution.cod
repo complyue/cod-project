@@ -278,24 +278,8 @@ export func imported_regional_owner(work:const NameWork in W, at:UInt64) -> bool
     return (work[at].imported_checks / 16:UInt64) % 2:UInt64 != 0:UInt64
 }
 
-export func imported_reception(work:const NameWork in W, at:UInt64) -> UInt8 where {const owner W} {
-    return (work[at].imported_checks / 256:UInt64 % 256:UInt64):UInt8
-}
-
-export func imported_target_readonly(work:const NameWork in W, at:UInt64) -> UInt8 where {const owner W} {
-    return (work[at].imported_checks / 65536:UInt64 % 256:UInt64):UInt8
-}
-
-export func imported_owner_readonly(work:const NameWork in W, at:UInt64) -> UInt8 where {const owner W} {
-    return (work[at].imported_checks / 16777216:UInt64 % 256:UInt64):UInt8
-}
-
-export func imported_passes_owner(work:const NameWork in W, at:UInt64) -> UInt8 where {const owner W} {
-    return (work[at].imported_checks / 4294967296:UInt64 % 256:UInt64):UInt8
-}
-
-export func imported_failure_checked(work:const NameWork in W, at:UInt64) -> UInt8 where {const owner W} {
-    return (work[at].imported_checks / 1099511627776:UInt64 % 256:UInt64):UInt8
+export func imported_failure_checked(work:const NameWork in W, at:UInt64) -> bool where {const owner W} {
+    return work[at].imported_checks / 1099511627776:UInt64 % 256:UInt64 != 0:UInt64
 }
 
 # A local definition may retain the explicit selection of its preceding view.

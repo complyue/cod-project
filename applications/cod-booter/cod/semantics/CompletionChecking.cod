@@ -2249,7 +2249,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
             };
             val diagnostic <- check_call_completion(nodes, names, links, facts, sites, at,
                 links[at].imported_failure_module, links[at].imported_failure,
-                                                    imported_failure_checked(links, at), used, revision);
+                                                    if (imported_failure_checked(links, at)) { 1:UInt8 } else { 0:UInt8 }, used, revision);
             if (diagnostic != 0:UInt8) return diagnostic;
             # The declaration alone cannot prove coverage of residual
             # failures raised while draining an imported deferred call.
