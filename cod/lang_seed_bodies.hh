@@ -504,7 +504,7 @@ class BodyExtraction {
     MembershipTarget target;
     size_t operand;
   };
-  enum class OwnerPlacement { lexical, region };
+  enum class OwnerPlacement { lexical, region, native };
   using OwnerPlacements = std::map<size_t, OwnerPlacement>;
   struct OwnerFacts {
     const CheckedFrame &frame;
@@ -538,9 +538,18 @@ class BodyExtraction {
       return {};
     }
 
+    bool native_owner(size_t owner) const {
+      const auto placement = owner_placement(owner);
+      if (placement) return placement == OwnerPlacement::native;
+      return std::ranges::any_of(storage, [owner](const CheckedStorage &place) {
+        return place.scope == owner && place.type.kind == Type::native_handle;
+      });
+    }
+
     bool product_allocation_permitted(size_t owner) const {
       if (const auto place = region_controller(owner)) return !storage[*place].read_only;
-      return !frame.saved_reference_owners.contains(owner) && !const_input_owner(owner);
+      return !frame.saved_reference_owners.contains(owner) && !const_input_owner(owner) &&
+          owner_placement(owner) != OwnerPlacement::native;
     }
 
     std::optional<Allocator> allocator_for(size_t owner) const {
@@ -1395,7 +1404,16 @@ class BodyExtraction {
       const auto source = std::ranges::find(offer_owners, std::optional<size_t>{}) - offer_owners.begin();
       feedback_owner = input_owner(bind_role(source));
     }
+    OwnerPlacements received_placements;
+    const auto supplier = owner_facts(bodies_.at(outline.supplier));
+    for (size_t role = 0; role < reception.owner_sources.size(); ++role) {
+      const auto actual = offer_owners[reception.owner_sources[role]];
+      if (outline.here->handoff == HereHandoff::native ||
+          (actual && supplier.native_owner(*actual)))
+        received_placements.emplace(input_owner(role), OwnerPlacement::native);
+    }
     add_outline(std::move(outline), std::move(result));
+    bodies_.back().input_placements = std::move(received_placements);
     if (feedback_owner) bodies_.back().instance.frame.owners.try_emplace(*feedback_owner, std::nullopt);
   }
 
@@ -1498,6 +1516,8 @@ class BodyExtraction {
     }
     if (outline.delayed_defer && regional)
       body.input_placements.emplace(owner, OwnerPlacement::region);
+    if (owner_facts(provider).native_owner(actual))
+      body.input_placements.emplace(owner, OwnerPlacement::native);
     if (outline.here && !native_loan) {
       const auto facts = owner_facts(provider);
       const auto placement = facts.owner_placement(actual);
@@ -2863,8 +2883,9 @@ class BodyExtraction {
     const CheckedOperation &provider_operand(const Expression &source, const CheckedNativeInput &input) {
       const auto use = input.owner ? OperandUse::native_target : OperandUse::expression;
       const auto &actual = native_operand(source, input.type, use);
-      // The array loan checks presence before preparation of the next operand.
-      if (actual.type != Type::never && input.type.kind == Type::array && actual.targets.contains(null_target))
+      // The loan checks presence before preparation of the next operand.
+      if (actual.type != Type::never && (input.type.kind == Type::array || input.type.kind == Type::product) &&
+          actual.targets.contains(null_target))
         record_exception_departure(ExceptionCategory::null_pointer);
       return actual;
     }
@@ -2949,15 +2970,21 @@ class BodyExtraction {
         const bool text = text_type(input.type) && actual.read_only &&
             (actual.type == input.type || widens_text(actual.type, input.type) ||
              (actual.type == Type::string && input.type == Type::c_string && c_string_literal(source)));
-        expect(text || (input.type.kind == Type::array && actual.type == input.type),
+        expect(text || ((input.type.kind == Type::array || input.type.kind == Type::product) && actual.type == input.type),
                at, "C provider needs a loan of the declared type and access");
       }
       const auto owner = handle ? native_loan(actual, input.type, at) : single_owner(actual, at);
+      CheckedArgument argument{handle ? ArgumentMode::borrowed_handle : ArgumentMode::borrowed_ref, actual.type};
+      if (input.type.kind == Type::product) {
+        argument.native_regional_view = facts.owner_placement(owner) == OwnerPlacement::region;
+        if (!argument.native_regional_view && !facts.native_owner(owner))
+          implementation_gap(at, "C record loan without a native or regional target");
+      }
       const auto &role = form.owner_parameters.at(*input.owner);
       if (!role.read_only && (actual.read_only || (handle ? facts.const_input_owner(owner) : !facts.allocator_for(owner))))
         fail(at, "readonly loan cannot supply a writable C provider owner");
       bind_native_owner(owners, *input.owner, owner, facts.symbols, at);
-      return {handle ? ArgumentMode::borrowed_handle : ArgumentMode::borrowed_ref, actual.type};
+      return argument;
     }
 
     static CheckedOperation abrupt_provider_call(CheckedOperation operation) {

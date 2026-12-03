@@ -110,7 +110,7 @@ inline const char *provider_result_type(const Type &type, const NativeEnumNames 
 inline cod_provider_view emit_c_view(const CheckedProgram &program, const Type &type, bool read_only,
                                      const std::string &name, size_t index, const NativeRowLayouts &layouts,
                                      cod_provider_text &header, cod_provider_text &stubs, bool outbound) {
-  const auto &element = program.arrays.at(type.identity).element;
+  const auto &element = type.kind == Type::array ? program.arrays.at(type.identity).element : type;
   const cod_provider_view view{element.kind == Type::product ? nullptr : provider_scalar(element), read_only};
   std::vector<cod_provider_field> fields;
   cod_provider_row row{};
@@ -140,6 +140,7 @@ inline void emit_c_here(const CheckedProgram &program, const CheckedNativeOperat
 
 inline cod_provider_argument describe_c_argument(const CheckedNativeInput &input, const NativeEnumNames &enums) {
   if (input.type.kind == Type::array) return {nullptr, cod_provider_argument_view, false, input.owner.value_or(0), false};
+  if (input.type.kind == Type::product) return {nullptr, cod_provider_argument_record, false, *input.owner, false};
   if (text_type(input.type)) return {nullptr, input.type == Type::c_string ? cod_provider_argument_c_string : cod_provider_argument_text,
                                     false, *input.owner, false};
   if (input.type.kind == Type::c_type_marker)
@@ -155,7 +156,7 @@ inline void emit_c_call(const CheckedProgram &program, const CheckedNativeOperat
   for (size_t i = 0; i < operation.inputs.size(); ++i) {
     const auto &input = operation.inputs[i];
     inputs.push_back(describe_c_argument(input, enums));
-    if (input.type.kind == Type::array)
+    if (input.type.kind == Type::array || input.type.kind == Type::product)
       emit_c_view(program, input.type, true, name, i, layouts, header, stubs, true);
   }
   const auto &result = *operation.contract.result.type;
@@ -201,7 +202,7 @@ inline NativeProviderFiles emit_native_providers(const CheckedProgram &program, 
   };
   if (std::ranges::any_of(program.native_operations, [](const auto &operation) {
         return !operation.has_here() && std::ranges::any_of(operation.inputs,
-            [](const auto &input) { return input.type.kind == Type::array; });
+            [](const auto &input) { return input.type.kind == Type::array || input.type.kind == Type::product; });
       })) cod_provider_array_preamble(&header_text, &stubs_text);
   cod_provider_text_preamble(&header_text, &stubs_text, std::ranges::any_of(program.native_entries, has_text),
                             publishes_text(Type::string), publishes_text(Type::c_string));

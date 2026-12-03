@@ -1979,7 +1979,8 @@ class LLVMEmission {
     return type == Type::boolean ? b_.CreateZExt(converted, c_scalar_type(type)) : converted;
   }
   std::vector<llvm::Value *> prepare_native_provider(const Expression &expr, bool delayed = false) {
-    const auto &native = program_->native_operations.at(*checked_.at(&expr).native_call);
+    const auto &call = checked_.at(&expr);
+    const auto &native = program_->native_operations.at(*call.native_call);
     std::vector<llvm::Value *> arguments;
     for (size_t i = 0; i < native.inputs.size(); ++i) {
       const auto &input = native.inputs[i];
@@ -1993,7 +1994,14 @@ class LLVMEmission {
       if (!reachable()) return {};
       if (input.type.kind == Type::array)
         argument = prepare_native_array_loan(checked_address(argument, operand, operand.at), input.type, operand);
-      else if (input.type.kind == Type::c_type_marker && (delayed || i + 1 < native.inputs.size()))
+      else if (input.type.kind == Type::product) {
+        auto *target = checked_address(argument, operand, operand.at);
+        auto *owner = selected_owner(operand);
+        if (call.arguments.at(i).native_regional_view)
+          argument = native_array_selection(null_pointer(), integer(1), owner, regional_locator(owner, target), integer(1));
+        else
+          argument = native_array_selection(target, integer(1), owner, integer(0), integer(0));
+      } else if (input.type.kind == Type::c_type_marker && (delayed || i + 1 < native.inputs.size()))
         argument = snapshot_native_handle(argument);
       arguments.push_back(argument);
     }
@@ -2119,7 +2127,8 @@ class LLVMEmission {
       auto *frame = llvm::StructType::get(context_, {here_, b_.getPtrTy(), outcome_});
       auto *state = slot(frame, "native.here.context");
       b_.CreateStore(callback, b_.CreateStructGEP(frame, state, 0));
-      b_.CreateStore(selected_owner(operand), b_.CreateStructGEP(frame, state, 1));
+      auto *witness = b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(native_handle_pair(), borrow, 1));
+      b_.CreateStore(b_.CreateIntToPtr(witness, b_.getPtrTy()), b_.CreateStructGEP(frame, state, 1));
       auto *completion = slot(b_.getInt32Ty(), "native.here.completion");
       b_.CreateStore(b_.getInt32(static_cast<unsigned>(NativeHereStep::invalid)), completion);
       const auto &result_type = *native.contract.result.type;
@@ -2538,7 +2547,8 @@ class LLVMEmission {
     if (fact.native_call) {
       const auto &inputs = program_->native_operations.at(*fact.native_call).inputs;
       for (size_t i = 0; i < inputs.size(); ++i) {
-        if (inputs[i].type.kind == Type::array) copies.push_back({Location::pointer, i, native_array_loan_});
+        if (inputs[i].type.kind == Type::array || inputs[i].type.kind == Type::product)
+          copies.push_back({Location::pointer, i, native_array_loan_});
         else if (inputs[i].type.kind == Type::c_type_marker) copies.push_back({Location::pointer, i, native_handle_pair()});
       }
     } else if (fact.invokes_here || fact.callee) {
@@ -6882,8 +6892,7 @@ public:
     NativeRowLayouts result;
     const auto &data = module_.getDataLayout();
     const auto measure = [&](const Type &type) {
-      if (type.kind != Type::array) return;
-      const auto &element = program_->arrays.at(type.identity).element;
+      const auto &element = type.kind == Type::array ? program_->arrays.at(type.identity).element : type;
       if (element.kind != Type::product || result.contains(element.identity)) return;
       auto *row = product_layout(element.identity);
       const auto *layout = data.getStructLayout(row);

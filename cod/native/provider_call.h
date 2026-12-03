@@ -51,6 +51,7 @@ static inline void cod_provider_callable_input(cod_provider_text *out, const cod
             qualifier, input->type, pointer, i);
         break;
     case cod_provider_argument_view:
+    case cod_provider_argument_record:
         cod_provider_print(out, "%scod_native_%s_view%zu %sarg%zu",
             qualifier, shape->name, i, pointer, i);
         break;
@@ -93,6 +94,9 @@ static inline void cod_provider_write_call(cod_provider_text *header, cod_provid
             cod_provider_print(stubs, "    if (!arg%zu || ((arg%zu->count || arg%zu->storage != COD_NATIVE_STORAGE_DIRECT)"
                 " && !cod_native_%s_view%zu_data(*arg%zu))) return COD_NATIVE_BOUNDARY_ERROR;\n",
                 i, i, i, shape->name, i, i);
+        } else if (input->kind == cod_provider_argument_record) {
+            cod_provider_print(stubs, "    if (!arg%zu || arg%zu->count != 1 || !cod_native_%s_view%zu_data(*arg%zu))"
+                " return COD_NATIVE_BOUNDARY_ERROR;\n", i, i, shape->name, i, i);
         } else if (input->kind == cod_provider_argument_handle) {
             cod_provider_print(stubs, "    if (!arg%zu", i);
             for (size_t j = 0; j < i; ++j) {

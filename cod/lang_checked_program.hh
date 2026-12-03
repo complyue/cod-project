@@ -73,6 +73,7 @@ struct CheckedArgument {
   bool prepares_reference_owner = false;
   ReferencePreparation reference = ReferencePreparation::operation_default;
   std::optional<std::uint64_t> literal_bits = {};
+  bool native_regional_view = false;
   bool aggregate_value() const { return mode == ArgumentMode::value && inline_aggregate_type(type); }
   bool operator==(const CheckedArgument &) const = default;
 };
