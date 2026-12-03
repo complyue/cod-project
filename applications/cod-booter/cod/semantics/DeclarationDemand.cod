@@ -45,6 +45,7 @@ using "./CaseSchemas.cod" {
 };
 using "./CaseSchemas.cod" ConstructorCaseFact { DirectRegionAcquisition, RegionLocalAcquisition, RegionRootField };
 using "./NativeDeclarations.cod" SuppliedView { PreparedManagedArrayConstruction };
+using "./NativeDeclarations.cod" SuppliedView { BoundNamedValueCall };
 using "./DeclarationTypes.cod" { uses_scalar_brand, selected_brand_kind, DeclaredType, describe_type };
 
 export data DeclarationDemand {
@@ -603,7 +604,7 @@ export func discover_declaration_demand(
                     _ -> {}
                 }
             };
-            if ((links[site].addition_method || named_override(links, site)) &&
+            if ((links[site].addition_method || named_override(links, site) || links[site].named_value_method) &&
                 !require_receipt_body(demand, site, count, receipt_count, used)) {
                 problem <- site;
                 return false
@@ -632,6 +633,7 @@ export func discover_declaration_demand(
                  })));
             if (site < views.size && (case views[site] of {
                 ImportedSourceTextCall -> true;
+                BoundNamedValueCall -> true;
                 ImportedTextWriterCall -> true;
                 _ -> false
             })) { (checked_call <- true):void };

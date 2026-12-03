@@ -1759,6 +1759,7 @@ export data SuppliedView =
     CheckedReadonlyReader { completion:ArrayReadCompletion, numeric_fault:bool, } |
     CheckedLiteralCall {} |
     CheckedScalarFunctionCall {} |
+    BoundNamedValueCall { header:InterfaceRow, local_family:UInt64, preceding:bool, } |
     CheckedNiladicProcedure {} |
     ImportedNiladicProcedure {} |
     ImportedExtentFunction {} |
@@ -6952,7 +6953,8 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
                 if (scalars_only && callable.function_form && names[at].scope == used - 1:UInt64) {
                     value <- ungrouped(nodes, revision, used, entry.item);
                     if (value < used && scalar_operand_kind(nodes, names, work, value, used, revision) == 0:UInt8 &&
-                        (names[value].kind == local_binding() || host_argument_projection(work, value))) {
+                        (names[value].kind == local_binding() || host_argument_projection(work, value) ||
+                         (case views[value] of { BoundNamedValueCall -> true; _ -> false }))) {
                         # Check this expression after the ordinary operand facts are ready.
                         check_body <- true;
                         (requires_body <- true):void

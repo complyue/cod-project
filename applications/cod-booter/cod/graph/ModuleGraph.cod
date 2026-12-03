@@ -92,7 +92,7 @@ using "./ModuleExports.cod" {
     resolve_enum_selections, resolve_sum_selections, verify_aggregate_selections,
     invalid_export_tree, missing_module_export, wrong_export_kind, missing_enum_member, unproved_import_interpretation,
     CheckedSelections, CheckedSelection { UnpublishedSelection, SelectedResource },
-    checked_lexical_selection_kind, defining_symbol_row, symbol_export, callable_export, addition_family_shape,
+    checked_lexical_selection_kind, defining_symbol_row, symbol_export, callable_export, addition_family_shape, named_value_family_shape,
     host_arguments_export, host_executable_export, host_launch_dir_export, ordinary_callable_shape, io_exception_identity,
     host_entry_module_path_export, host_launcher_executable_export,
     host_entry_module_dir_export, host_project_root_export,
@@ -172,6 +172,7 @@ using "./../semantics/OperandChecking.cod" {
     OmittedVoidNeeds, OmittedVoidNeed, apply_omitted_void_uses, unproved_result_contract, void_result,
         prepare_imported_calls, ScopedTextOutcomes, ScopedTextOutcome, collect_text_outcomes, first_explicit_completion_contract, append_callable_interfaces, addition_interface_capacity, append_addition_interfaces, mark_literal_source_bodies, append_array_slot_interfaces,
     check_source_value_families, unproved_text_receiver, scalar_kind, local_place,
+    named_value_interface_capacity, append_named_value_interfaces,
     observes_host_argument_count, observes_host_argument_item, omit_unentered_host_callable, never_result, bound_runtime_actor_done,
 };
 using "./../semantics/CompletionChecking.cod" cleanup_invocation;
@@ -2691,15 +2692,33 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         }
     };
     val object_base <- if (native) { (progress[0:UInt64].function_base) } else { no_node() };
+    val named_rows <- named_value_interface_capacity(work, published_interfaces, interface_count, used);
+    if (named_rows >= no_node() - native_prefix) return ScratchFailed;
+    val named_prefix <- native_prefix;
+    if (named_rows != 0:UInt64) {
+        val named_definition <- no_node();
+        for (at in 0:UInt64 .. named_count) {
+            named_definition <- staged[at:ExportRow].identity;
+            if (staged[at:ExportRow].origin_module == publication.module_identity && named_definition < used &&
+                staged[at:ExportRow].kind == callable_export() && work[named_definition].named_value_export) {
+                (staged[at:ExportRow].shape <- named_value_family_shape()):void
+            }
+        };
+        reserve_interfaces(staged_interfaces, native_prefix, native_prefix + named_rows);
+        named_prefix <- append_named_value_interfaces(nodes, names, work, facts,
+            published_interfaces, interface_count, staged_interfaces, native_prefix,
+            publication.module_identity, object_base, used, revision);
+        if (named_prefix == no_node()) return ScratchFailed
+    };
     # Publish completed loan signatures before declaration-only fallbacks.
-    val loan_prefix <- native_prefix;
+    val loan_prefix <- named_prefix;
     if (operands.regional_roles || result.has_closed_application || source_cases || object_cases) {
         (loan_prefix <- append_callable_interfaces(nodes, names, work, facts, views, routines, staged, count, cases, used,
-            revision, publication.module_identity, false, true, object_base, native_prefix, staged_interfaces, operands)):void
+            revision, publication.module_identity, false, true, object_base, named_prefix, staged_interfaces, operands)):void
     };
     val interfaces <- if (loan_prefix == no_node()) { no_node() } else {
         publish_interfaces(nodes, names, selected, work, views, routines, used, revision, publication.module_identity,
-            loan_prefix, loan_prefix != native_prefix, object_base, staged_interfaces, interface_report)
+            loan_prefix, loan_prefix != named_prefix, object_base, staged_interfaces, interface_report)
     };
     if (interface_report.diagnostic != 0:UInt8) {
         delivered <- report_graph_rejection(source, lines, diagnostic, module_binding_failed(),
@@ -3380,7 +3399,8 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             case_schema_prepared <- false; declaring_sum <- no_node();
             enclosing_case_arm <- no_node(); membership_guard <- no_node(); arm_case <- no_node();
             sum_loan_formals <- false; value_product_signature <- false; published_extent_function <- false;
-            addition_method <- false; addition_use <- false; preceding_addition <- (no_node()):InterfaceRow;
+            addition_method <- false; addition_use <- false; named_value_method <- false; named_value_export <- false;
+            preceding_addition <- (no_node()):InterfaceRow;
             array_use <- 0:UInt64; integer_context <- NoIntegerContext; branded_formals <- false;
             inline_sum_initializer <- false;
             selected_constructor <- false; selected_sum_argument_call <- no_node();
