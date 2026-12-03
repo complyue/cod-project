@@ -20,7 +20,7 @@ using "./AggregateObjectPlan.cod" {
     ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity,
     ObjectAggregateOperation {
         ErasePlacedField, EraseRegionalByteArray, InitializeStoredExtent, ProjectStoredExtent,
-        NoObjectAggregateOperation, ConstructNullFields, ConstructBits, AcquireRegion, BindRegion, ProjectRegionRoot,
+        NoObjectAggregateOperation, ConstructNullFields, ConstructBits, AcquireRegion, BindRegion, TransferRegion, ProjectRegionRoot,
         SumConstructorEntry, SumConstructorField, SumConstructorArgument, CallSumConstructor,
         DeliverBitsResult, SnapshotBitsReturn, ReceiveBitsCall, AdditionCopies, SnapshotProductArgument, SnapshotProductLocal,
         ConstructReferenceRecord, ReadProductRootReceiver, ProjectProductRoot, ProjectStoredReference,
@@ -3212,6 +3212,7 @@ func region_controller(state:const LoweringState in R, owner_site:UInt64) -> UIn
     if (owner_site >= state.aggregates.size) return no_node();
     return case state.aggregates[owner_site] of {
         BindRegion { val input <-, } -> slot(input);
+        TransferRegion { val input <-, } -> slot(input);
         AcquireRegion -> slot(owner_site);
         _ -> no_node()
     }
@@ -5235,6 +5236,12 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 if (state.live && plan.diagnostic == 0:UInt8) {
                     register_fixed_action(code, plan, state, at)
                 };
+                return
+            };
+            TransferRegion { val source <-, } -> {
+                # The controller stays in the acquisition slot for existing loans.
+                emit(code, plan, write_flow_flag(), slot(source), 0:UInt64);
+                register_fixed_action(code, plan, state, at);
                 return
             };
             ConstructReferenceRecord { val owner_site <-, val words <-, val first <-, val root <-,
