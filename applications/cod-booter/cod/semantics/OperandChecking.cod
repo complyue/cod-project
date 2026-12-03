@@ -2205,7 +2205,9 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
         facts[at].target_presence <- facts[initializer].target_presence;
         val selection <- facts[initializer].selection;
         (facts[at].selection <- if (selection == no_node()) { at } else { selection }):void;
-    } else {};
+    } else { if (local.declaration_const && scalar_kind(kind) && facts[initializer].reception == borrowed_ref()) {
+        (facts[at].selection <- facts[initializer].selection):void
+    } };
     return 0:UInt8;
 }
 
@@ -11456,6 +11458,7 @@ func check_inline_product_field(nodes:const ExprNodes in N, facts:OperandFacts i
     # Only a scalar field of a writable product needs a place receipt.
     if (facts[receiver].target_readonly == 0:UInt8) {
         set_fact(facts, at, field_kind, borrowed_ref(), facts[receiver].owner, result.identity, 0:UInt8);
+        facts[at].selection <- at;
         (facts[at].target_readonly <- if (readonly) { 1:UInt8 } else { 0:UInt8 }):void
     } else {
         set_fact(facts, at, field_kind, independent_value(), no_node(), result.identity, 0:UInt8)

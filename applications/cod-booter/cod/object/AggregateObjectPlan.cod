@@ -7,7 +7,7 @@ using "./../syntax/ParserStorage.cod" {
 };
 using "./../semantics/AggregateSchemas.cod" AggregateFacts;
 using "./../graph/ModuleExportStorage.cod" {
-    InterfaceRow,
+    BackedLayout, InterfaceRow,
     ModuleInterfaces, find_interface, sum_type, enum_type, checked_sum_constructor,
     InterfacePayload { ConstructorField }, AggregateStorage { NonBitsAggregate }
 };
@@ -69,18 +69,30 @@ export data ObjectAggregateOperation =
     ReceiveRegionParameter { place:UInt64, } |
     ReturnRegionHolder { holder:UInt64, actual:UInt64, } |
     ReceiveProtectedRegion { call_site:UInt64, } |
-    ConstructReferenceRecord { owner_site:UInt64, words:UInt64, first:UInt64, root:UInt64, root_offset:UInt64, formal_region:bool, } |
+    ConstructReferenceRecord {
+        owner_site:UInt64, words:UInt64, first:UInt64, root:UInt64, root_offset:UInt64, formal_region:bool,
+        size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64,
+    } |
     ReadProductRootReceiver { formal:UInt64, } |
-    ReceiveArrayFieldRecord { words:UInt64, } |
+    ReceiveArrayFieldRecord { words:UInt64, size32:UInt64, size64:UInt64, } |
     ProjectProductRoot { receiver:UInt64, offset:UInt64, } |
-    ProjectStoredReference { receiver:UInt64, owner_site:UInt64, offset:UInt64, extent:UInt64, nullable:bool, } |
-    InitializeStoredReference { operand:UInt64, offset:UInt64, next:UInt64, nullable:bool, } |
+    ProjectStoredReference {
+        receiver:UInt64, owner_site:UInt64, offset:UInt64, extent:UInt64, nullable:bool,
+        offset32:UInt64, offset64:UInt64, extent32:UInt64, extent64:UInt64,
+    } |
+    InitializeStoredReference { operand:UInt64, offset:UInt64, next:UInt64, nullable:bool, offset32:UInt64, offset64:UInt64, } |
     InitializeRegionRoot { operand:UInt64, offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64, next:UInt64, } |
-    ProjectRegionRoot { owner_site:UInt64, offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64, stored_extent:UInt64, } |
-    InitializeBitsField { operand:UInt64, offset:UInt64, layout:UInt64, next:UInt64, } |
+    ProjectRegionRoot {
+        owner_site:UInt64, offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64,
+        stored_extent:UInt64, extent32:UInt64, extent64:UInt64,
+    } |
+    InitializeBitsField {
+        operand:UInt64, offset:UInt64, layout:UInt64, next:UInt64, offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64,
+    } |
     ReceiveBitsFields { first:UInt64, } |
     ReceiveBitsField { offset:UInt64, words:UInt64, layout:UInt64, next:UInt64, } |
     ProjectBitsField { receiver:UInt64, offset:UInt64, byte_offset:bool, } |
+    ProjectRecordField { receiver:UInt64, offset:UInt64, offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64, } |
     ErasePlacedField { operand:UInt64, bytes:UInt64, } |
     ConstructArray { length:UInt64, fill:UInt64, words:UInt64, layout:UInt64, packed_byte:bool, c_layout:UInt64, } |
     ConstructManagedArray { length:UInt64, fill:UInt64, reuser:UInt64, claim:UInt64, } |
@@ -90,11 +102,11 @@ export data ObjectAggregateOperation =
     CopyProduct { first:UInt64, past:UInt64, commands:UInt64, } |
     CopySum { first:UInt64, past:UInt64, commands:UInt64, } |
     CopyAlternative { first:UInt64, past:UInt64, } |
-    CopyField { offset:UInt64, nested:UInt64, } |
+    CopyField { offset:UInt64, nested:UInt64, backed_offset:UInt64, backed_bytes:UInt64, } |
     CopyCRecord { first:UInt64, past:UInt64, size:UInt64, alignment:UInt64, data_offset:UInt64, } |
     CopyCField { offset:UInt64, width:UInt64, } |
-    InitializeStoredExtent { operand:UInt64, offset:UInt64, next:UInt64, } |
-    ProjectStoredExtent { receiver:UInt64, owner_site:UInt64, offset:UInt64, } |
+    InitializeStoredExtent { operand:UInt64, offset:UInt64, next:UInt64, offset32:UInt64, offset64:UInt64, } |
+    ProjectStoredExtent { receiver:UInt64, owner_site:UInt64, offset:UInt64, offset32:UInt64, offset64:UInt64, } |
     EraseRegionalByteArray { operand:UInt64, };
 export array ObjectAggregateSites[UInt64]:ObjectAggregateOperation;
 
@@ -114,6 +126,46 @@ func object_extent(type:const DeclaredType in T, layouts:const AggregateFacts in
     return interfaces[header:InterfaceRow].object_words
 }
 
+func read_record_layout(type:const DeclaredType in T, layouts:const AggregateFacts in L,
+    interfaces:const ModuleInterfaces in I, published:UInt64, target:BackedLayout in B) -> bool
+    where {const owner T, const owner L, const owner I, owner B} {
+    if (type.defining_module == 0:UInt64) {
+        if (type.identity >= layouts.size || layouts[type.identity].storage != NonBitsAggregate ||
+            layouts[type.identity].backed.size32 == 0:UInt64) return false;
+        target.size32 <- layouts[type.identity].backed.size32;
+        target.align32 <- layouts[type.identity].backed.align32;
+        target.size64 <- layouts[type.identity].backed.size64;
+        target.align64 <- layouts[type.identity].backed.align64;
+        return true
+    };
+    val head <- (find_interface(interfaces, published, type.defining_module, type.identity)):UInt64;
+    if (head == no_node() || interfaces[head:InterfaceRow].interface_kind != type.kind ||
+        interfaces[head:InterfaceRow].aggregate_storage != NonBitsAggregate ||
+        interfaces[head:InterfaceRow].backed.size32 == 0:UInt64) return false;
+    target.size32 <- interfaces[head:InterfaceRow].backed.size32;
+    target.align32 <- interfaces[head:InterfaceRow].backed.align32;
+    target.size64 <- interfaces[head:InterfaceRow].backed.size64;
+    target.align64 <- interfaces[head:InterfaceRow].backed.align64;
+    return true
+}
+
+func read_backed_field(module:UInt64, field:UInt64, layouts:const AggregateFacts in L,
+    interfaces:const ModuleInterfaces in I, published:UInt64, target:BackedLayout in B) -> bool
+    where {const owner L, const owner I, owner B} {
+    if (module == 0:UInt64) {
+        if (field >= layouts.size || layouts[field].backed.size32 == 0:UInt64) return false;
+        target.offset32 <- layouts[field].backed.offset32;
+        target.offset64 <- layouts[field].backed.offset64;
+        target.size32 <- layouts[field].backed.size32;
+        return true
+    };
+    if (field >= published || interfaces[field:InterfaceRow].backed.size32 == 0:UInt64) return false;
+    target.offset32 <- interfaces[field:InterfaceRow].backed.offset32;
+    target.offset64 <- interfaces[field:InterfaceRow].backed.offset64;
+    target.size32 <- interfaces[field:InterfaceRow].backed.size32;
+    return true
+}
+
 func field_word_offset(module:UInt64, field:UInt64, layouts:const AggregateFacts in L,
     interfaces:const ModuleInterfaces in I, published:UInt64, single_word:bool) -> UInt64
     where {const owner L, const owner I} {
@@ -127,14 +179,20 @@ func field_word_offset(module:UInt64, field:UInt64, layouts:const AggregateFacts
     return interfaces[field:InterfaceRow].object_offset
 }
 
-func product_field_offset(table:const ModuleInterfaces in I, prefix:UInt64, module:UInt64,
+func product_field_row(table:const ModuleInterfaces in I, prefix:UInt64, module:UInt64,
     declaration:UInt64, ordinal:UInt64) -> UInt64 where {const owner I} {
     val header <- (find_interface(table, prefix, module, declaration)):UInt64;
     if (header == no_node() || table[header:InterfaceRow].interface_kind != record_type() ||
         table[header:InterfaceRow].object_words == 0:UInt64 || ordinal >= table[header:InterfaceRow].entry_count) return no_node();
     val field <- header + 1:UInt64 + ordinal;
     if (table[field:InterfaceRow].object_words == 0:UInt64) return no_node();
-    return table[field:InterfaceRow].object_offset
+    return field
+}
+
+func product_field_offset(table:const ModuleInterfaces in I, prefix:UInt64, module:UInt64,
+    declaration:UInt64, ordinal:UInt64) -> UInt64 where {const owner I} {
+    val field <- product_field_row(table, prefix, module, declaration, ordinal);
+    return if (field == no_node()) { no_node() } else { (table[field:InterfaceRow].object_offset) }
 }
 
 func record_projection_offset(interfaces:const ModuleInterfaces in I, local_types:const ModuleInterfaces in K,
@@ -143,6 +201,38 @@ func record_projection_offset(interfaces:const ModuleInterfaces in I, local_type
     if (record.defining_module == 0:UInt64)
         return product_field_offset(local_types, prefixes.local, prefixes.module, record.identity, ordinal);
     return product_field_offset(interfaces, prefixes.imported, record.defining_module, record.identity, ordinal);
+}
+
+func write_record_projection(table:const ModuleInterfaces in I, prefix:UInt64, module:UInt64,
+    declaration:UInt64, ordinal:UInt64, receiver:UInt64, plans:ObjectAggregateSites in P, at:UInt64) -> bool
+    where {const owner I, owner P} {
+    val field <- product_field_row(table, prefix, module, declaration, ordinal);
+    if (field == no_node()) return false;
+    val header <- field - ordinal - 1:UInt64;
+    val offset <- table[field:InterfaceRow].object_offset;
+    if (table[header:InterfaceRow].aggregate_storage == NonBitsAggregate) {
+        if (table[field:InterfaceRow].backed.size32 == 0:UInt64) return false;
+        val kind <- table[field:InterfaceRow].value_kind;
+        (plans[at] <- make ProjectRecordField {
+            receiver <- receiver; offset <- offset;
+            offset32 <- table[field:InterfaceRow].backed.offset32;
+            offset64 <- table[field:InterfaceRow].backed.offset64;
+            scalar_bytes <- if (kind == record_type() || kind == sum_type()) { 0:UInt64 }
+                else { (table[field:InterfaceRow].backed.size32) }
+        }):void
+    } else {
+        (plans[at] <- make ProjectBitsField { receiver <- receiver; offset <- offset; byte_offset <- false }):void
+    };
+    return true
+}
+
+func prepare_record_projection(interfaces:const ModuleInterfaces in I, local_types:const ModuleInterfaces in K,
+    prefixes:const LayoutPrefixes in B, record:const DeclaredType in T, ordinal:UInt64,
+    receiver:UInt64, plans:ObjectAggregateSites in P, at:UInt64) -> bool
+    where {const owner I, const owner K, const owner B, const owner T, owner P} {
+    if (record.defining_module == 0:UInt64)
+        return write_record_projection(local_types, prefixes.local, prefixes.module, record.identity, ordinal, receiver, plans, at);
+    return write_record_projection(interfaces, prefixes.imported, record.defining_module, record.identity, ordinal, receiver, plans, at)
 }
 
 func copy_layout(type:const DeclaredType in T, interfaces:const ModuleInterfaces in I,
@@ -181,7 +271,10 @@ func collect_copy_fields(table:const ModuleInterfaces in K, first:UInt64, past:U
         } else {
             if (table[field:InterfaceRow].object_words != 1:UInt64) return false
         };
-        plans[base + field] <- make CopyField { offset <- table[field:InterfaceRow].object_offset; nested <- nested }
+        (plans[base + field] <- make CopyField {
+            offset <- table[field:InterfaceRow].object_offset; nested <- nested;
+            backed_offset <- table[field:InterfaceRow].backed.offset32; backed_bytes <- table[field:InterfaceRow].backed.size32
+        }):void
     };
     return true
 }
@@ -238,9 +331,19 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
                 (commands <- add_commands(commands, count * 2:UInt64 +
                     if (facts[at].allocation_owner == no_node()) { 2:UInt64 } else { 32:UInt64 })):void
             };
-            InitializeBitsField { val layout <-, } -> {
-                (commands <- add_commands(commands, copy_command_count(plans, layout))):void
+            ConstructReferenceRecord { val size32 <-, } | size32 != 0:UInt64 -> {
+                (commands <- add_commands(commands, 48:UInt64)):void
             };
+            InitializeBitsField { val layout <-, val offset32 <-, } -> {
+                copy <- copy_command_count(plans, layout);
+                if (offset32 != no_node()) { (copy <- add_commands(24:UInt64, add_commands(copy, copy))):void };
+                (commands <- add_commands(commands, copy)):void
+            };
+            InitializeStoredReference { val offset32 <-, } | offset32 != no_node() ->
+                { (commands <- add_commands(commands, 32:UInt64)):void };
+            ProjectStoredReference { val offset32 <-, } | offset32 != no_node() ->
+                { (commands <- add_commands(commands, 48:UInt64)):void };
+            ProjectRecordField -> { (commands <- add_commands(commands, 40:UInt64)):void };
             AcquireRegion -> { (commands <- add_commands(commands, 48:UInt64)):void };
             InitializeRegionRoot -> { (commands <- add_commands(commands, 32:UInt64)):void };
             ProjectRegionRoot -> { (commands <- add_commands(commands, 32:UInt64)):void };
@@ -265,8 +368,8 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
                 if (left_layout != no_node()) { (commands <- add_commands(commands, copy_command_count(plans, left_layout))):void };
                 if (right_layout != no_node()) { (commands <- add_commands(commands, copy_command_count(plans, right_layout))):void }
             };
-            InitializeStoredExtent -> { (commands <- add_commands(commands, 24:UInt64)):void };
-            ProjectStoredExtent -> { (commands <- add_commands(commands, 32:UInt64)):void };
+            InitializeStoredExtent -> { (commands <- add_commands(commands, 48:UInt64)):void };
+            ProjectStoredExtent -> { (commands <- add_commands(commands, 56:UInt64)):void };
             EraseRegionalByteArray -> { (commands <- add_commands(commands, 12:UInt64)):void };
             ReceiveBitsCall -> { (commands <- add_commands(commands, 3:UInt64)):void };
             ReceiveBitsField { val layout <-, } -> {
@@ -409,7 +512,8 @@ func prepare_construction(cases:const ConstructorCaseFacts in C, links:const Nam
                         nested <- copy_layout(field_type, interfaces, local_types, prefixes, plans);
                         if (nested == no_node()) return site
                     };
-                    plans[site] <- make InitializeBitsField { operand <- operand; offset <- offset; layout <- nested; next <- next };
+                    plans[site] <- make InitializeBitsField { operand <- operand; offset <- offset; layout <- nested; next <- next;
+                        offset32 <- no_node(); offset64 <- no_node(); scalar_bytes <- 0:UInt64 };
                     (site <- next):void
                 }
             };
@@ -451,7 +555,8 @@ func prepare_placed_product_fields(cases:const ConstructorCaseFacts in C, links:
         if (item == no_node()) {
             plans[at] <- make ConstructReferenceRecord {
                 owner_site <- owner_site; words <- words; first <- first; root <- root;
-                root_offset <- root_offset; formal_region <- false
+                root_offset <- root_offset; formal_region <- false;
+                size32 <- 0:UInt64; align32 <- 0:UInt64; size64 <- 0:UInt64; align64 <- 0:UInt64
             };
             return no_node()
         };
@@ -463,11 +568,13 @@ func prepare_placed_product_fields(cases:const ConstructorCaseFacts in C, links:
                 if (construction != at || operand >= item || offset >= words) return item;
                 if (target.kind == array_type() || target.kind == record_type()) {
                     (plans[item] <- make InitializeStoredReference {
-                        operand <- operand; offset <- offset; next <- next; nullable <- false
+                        operand <- operand; offset <- offset; next <- next; nullable <- false;
+                        offset32 <- no_node(); offset64 <- no_node()
                     }):void
                 } else {
                     (plans[item] <- make InitializeBitsField {
-                        operand <- operand; offset <- offset; layout <- no_node(); next <- next
+                        operand <- operand; offset <- offset; layout <- no_node(); next <- next;
+                        offset32 <- no_node(); offset64 <- no_node(); scalar_bytes <- 0:UInt64
                     }):void
                 }
             };
@@ -487,6 +594,15 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
     val published <- prefixes.imported;
     val words <- object_extent(record, layouts, interfaces, published);
     if (words == 0:UInt64 || words > 1152921504606846975:UInt64) return at;
+    ref shape = make BackedLayout {
+        size32 <- 0:UInt64; align32 <- 0:UInt64; offset32 <- 0:UInt64;
+        size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64
+    };
+    ref member_bytes = make BackedLayout {
+        size32 <- 0:UInt64; align32 <- 0:UInt64; offset32 <- 0:UInt64;
+        size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64
+    };
+    val packed <- read_record_layout(record, layouts, interfaces, published, shape);
     val item <- first;
     val operand <- no_node();
     val field <- no_node();
@@ -500,7 +616,9 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
         if (item == no_node()) {
             plans[at] <- make ConstructReferenceRecord {
                 owner_site <- owner_site; words <- words; first <- first; root <- no_node();
-                root_offset <- no_node(); formal_region <- formal_region
+                root_offset <- no_node(); formal_region <- formal_region;
+                size32 <- shape.size32; align32 <- shape.align32;
+                size64 <- shape.size64; align64 <- shape.align64
             };
             return no_node()
         };
@@ -538,14 +656,26 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
         next <- if (item == last) { no_node() } else { (links[item].next) };
         if (offset >= words || (item != last && (next <= item || next > last))) return item;
         if (erased_edge && words - offset < 2:UInt64) return item;
+        member_bytes.offset32 <- no_node();
+        member_bytes.offset64 <- no_node();
+        member_bytes.size32 <- 0:UInt64;
+        if (packed && !read_backed_field(record.defining_module, field, layouts, interfaces, published, member_bytes))
+            return item;
         if (erased_edge) {
-            (plans[item] <- make InitializeStoredExtent { operand <- operand; offset <- offset; next <- next }):void
+            (plans[item] <- make InitializeStoredExtent {
+                operand <- operand; offset <- offset; next <- next;
+                offset32 <- member_bytes.offset32; offset64 <- member_bytes.offset64
+            }):void
         } else { if (edge) {
             (plans[item] <- make InitializeStoredReference {
-                operand <- operand; offset <- offset; next <- next; nullable <- nullable_edge
+                operand <- operand; offset <- offset; next <- next; nullable <- nullable_edge;
+                offset32 <- member_bytes.offset32; offset64 <- member_bytes.offset64
             }):void
         } else {
-            (plans[item] <- make InitializeBitsField { operand <- operand; offset <- offset; layout <- nested; next <- next }):void
+            (plans[item] <- make InitializeBitsField {
+                operand <- operand; offset <- offset; layout <- nested; next <- next;
+                offset32 <- member_bytes.offset32; offset64 <- member_bytes.offset64; scalar_bytes <- member_bytes.size32
+            }):void
         } };
         (item <- next):void
     };
@@ -742,6 +872,14 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
     val recipe <- no_node();
     val native <- no_node();
     val physical <- no_node();
+    ref graph_field = make BackedLayout {
+        size32 <- 0:UInt64; align32 <- 0:UInt64; offset32 <- 0:UInt64;
+        size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64
+    };
+    ref graph_target = make BackedLayout {
+        size32 <- 0:UInt64; align32 <- 0:UInt64; offset32 <- 0:UInt64;
+        size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64
+    };
     ref root_type = make DeclaredType { kind <- named_region_schema(); defining_module <- 0:UInt64; identity <- no_node() };
     ref result_type = make DeclaredType { kind <- sum_type(); defining_module <- 0:UInt64; identity <- no_node() };
     ref argument_type = make DeclaredType { kind <- record_type(); defining_module <- 0:UInt64; identity <- no_node() };
@@ -777,11 +915,8 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                     if (!inspect_field_selection(nodes, revision, used, at, projection)) return at;
                     argument_type.defining_module <- facts[projection.receiver].identity_module;
                     argument_type.identity <- facts[projection.receiver].identity;
-                    offset <- record_projection_offset(interfaces, local_types, prefixes, argument_type, facts[at].product_field);
-                    if (offset == no_node()) return at;
-                    (plans[at] <- make ProjectBitsField {
-                        receiver <- projection.receiver; offset <- offset; byte_offset <- false
-                    }):void
+                    if (!prepare_record_projection(interfaces, local_types, prefixes, argument_type, facts[at].product_field,
+                        projection.receiver, plans, at)) return at
                 };
                 if (facts[at].kind == prepared_product_argument()) {
                     argument_type.defining_module <- facts[at].identity_module;
@@ -868,7 +1003,11 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             ArrayFieldRecordFormal { val type <- value_type, } -> {
                 words <- object_extent(type, layouts, interfaces, published);
                 if (words == 0:UInt64 || words > 1152921504606846975:UInt64) return at;
-                (plans[at] <- make ReceiveArrayFieldRecord { words <- words }):void
+                graph_target.size32 <- words * 8:UInt64;
+                graph_target.size64 <- words * 8:UInt64;
+                read_record_layout(type, layouts, interfaces, published, graph_target):void;
+                (plans[at] <- make ReceiveArrayFieldRecord { words <- words;
+                    size32 <- graph_target.size32; size64 <- graph_target.size64 }):void
             };
             DirectCaseSubject -> {};
             ConstructedSumLoan -> {};
@@ -936,11 +1075,14 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                 if (!stored && scalar_bytes != 1:UInt64 && scalar_bytes != 4:UInt64 && scalar_bytes != 8:UInt64) return at;
                 extent <- if (stored) { object_extent(type, layouts, interfaces, published) } else { 0:UInt64 };
                 if (stored && (extent == 0:UInt64 || extent > 1152921504606846975:UInt64)) return at;
+                graph_target.size32 <- extent * 8:UInt64;
+                graph_target.size64 <- extent * 8:UInt64;
+                if (stored) { read_record_layout(type, layouts, interfaces, published, graph_target):void };
                 (plans[at] <- make ProjectRegionRoot {
                     owner_site <- owner_site; offset32 <- layouts[field].backed.offset32;
                     offset64 <- layouts[field].backed.offset64;
                     scalar_bytes <- scalar_bytes;
-                    stored_extent <- extent * 8:UInt64
+                    stored_extent <- extent * 8:UInt64; extent32 <- graph_target.size32; extent64 <- graph_target.size64
                 }):void
             };
             RegionReferenceInitializer -> {};
@@ -970,7 +1112,8 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                 if (offset == no_node()) return at;
                 if (kind == array_type()) {
                     (plans[at] <- make ProjectStoredReference {
-                        receiver <- receiver; owner_site <- owner_site; offset <- offset; extent <- 16:UInt64; nullable <- false
+                        receiver <- receiver; owner_site <- owner_site; offset <- offset; extent <- 16:UInt64; nullable <- false;
+                        offset32 <- no_node(); offset64 <- no_node(); extent32 <- 16:UInt64; extent64 <- 16:UInt64
                     }):void
                 } else {
                     (plans[at] <- make ProjectBitsField { receiver <- receiver; offset <- offset; byte_offset <- false }):void
@@ -986,32 +1129,44 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                     if (words == 0:UInt64 || words > 1152921504606846975:UInt64) return at;
                     (plans[at] <- make ProjectStoredReference {
                         receiver <- receiver; owner_site <- owner_site; offset <- offset;
-                        extent <- words * 8:UInt64; nullable <- false
+                        extent <- words * 8:UInt64; nullable <- false;
+                        offset32 <- no_node(); offset64 <- no_node(); extent32 <- words * 8:UInt64; extent64 <- words * 8:UInt64
                     }):void
                 }
             };
             StoredArrayField { val receiver <-, val owner_site <-, val record <-, val field <-, } -> {
                 offset <- field_word_offset(record.defining_module, field, layouts, interfaces, published, true);
-                if (offset == no_node()) return at;
+                if (offset == no_node() || !read_backed_field(record.defining_module, field, layouts, interfaces, published, graph_field))
+                    return at;
                 (plans[at] <- make ProjectStoredReference {
-                    receiver <- receiver; owner_site <- owner_site; offset <- offset; extent <- 16:UInt64; nullable <- false
+                    receiver <- receiver; owner_site <- owner_site; offset <- offset; extent <- 16:UInt64; nullable <- false;
+                    offset32 <- graph_field.offset32; offset64 <- graph_field.offset64;
+                    extent32 <- 16:UInt64; extent64 <- 16:UInt64
                 }):void
             };
             StoredExtentField { val receiver <-, val owner_site <-, val record <-, val field <-, } -> {
                 offset <- stored_extent_offset(layouts, interfaces, published, field, record.defining_module);
-                if (offset == no_node()) return at;
+                if (offset == no_node() || !read_backed_field(record.defining_module, field, layouts, interfaces, published, graph_field))
+                    return at;
                 (plans[at] <- make ProjectStoredExtent {
-                    receiver <- receiver; owner_site <- owner_site; offset <- offset
+                    receiver <- receiver; owner_site <- owner_site; offset <- offset;
+                    offset32 <- graph_field.offset32; offset64 <- graph_field.offset64
                 }):void
             };
             StoredProductReference { val receiver <-, val owner_site <-, val record <-, val field <-, val target <-, val nullable <-, } -> {
                 if (declared_c_layout(layouts, interfaces, published, target.defining_module, target.identity)) return at;
                 offset <- field_word_offset(record.defining_module, field, layouts, interfaces, published, true);
                 words <- object_extent(target, layouts, interfaces, published);
-                if (offset == no_node() || words == 0:UInt64 || words > 1152921504606846975:UInt64) return at;
+                if (offset == no_node() || words == 0:UInt64 || words > 1152921504606846975:UInt64 ||
+                    !read_backed_field(record.defining_module, field, layouts, interfaces, published, graph_field)) return at;
+                graph_target.size32 <- words * 8:UInt64;
+                graph_target.size64 <- words * 8:UInt64;
+                read_record_layout(target, layouts, interfaces, published, graph_target):void;
                 (plans[at] <- make ProjectStoredReference {
                     receiver <- receiver; owner_site <- owner_site; offset <- offset;
-                    extent <- words * 8:UInt64; nullable <- nullable
+                    extent <- words * 8:UInt64; nullable <- nullable;
+                    offset32 <- graph_field.offset32; offset64 <- graph_field.offset64;
+                    extent32 <- graph_target.size32; extent64 <- graph_target.size64
                 }):void
             };
             StoredProductAlias -> {};
@@ -1053,9 +1208,7 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                     offset <- c_layouts[native + 1:UInt64 + ordinal].offset;
                     (plans[at] <- make ProjectBitsField { receiver <- receiver; offset <- offset; byte_offset <- true }):void
                 } else {
-                    offset <- record_projection_offset(interfaces, local_types, prefixes, record, ordinal);
-                    if (offset == no_node()) return at;
-                    (plans[at] <- make ProjectBitsField { receiver <- receiver; offset <- offset; byte_offset <- false }):void
+                    if (!prepare_record_projection(interfaces, local_types, prefixes, record, ordinal, receiver, plans, at)) return at
                 }
             };
             CaseProductField { val receiver <-, val record <-, val ordinal <-, } -> {
