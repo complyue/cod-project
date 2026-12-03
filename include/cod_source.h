@@ -20,7 +20,6 @@
 #include <windows.h>
 #else
 #include <fcntl.h>
-#include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -34,8 +33,7 @@ typedef struct cod_source_span {
   size_t past;
 } cod_source_span;
 
-/* A view borrows both buffers from one revision. Keep the revision live and
-   its file contents stable until all uses of the view are finished. */
+/* A view borrows both immutable buffers from one live revision. */
 typedef struct cod_source_view {
   const unsigned char *bytes;
   size_t size;
@@ -66,19 +64,33 @@ struct cod_source_revision {
 
 static inline void cod_source_release(cod_source_revision *source) {
   if (!source) return;
-  if (source->view.bytes) {
-#ifdef _WIN32
-    UnmapViewOfFile(source->view.bytes);
-#else
-    munmap((void *)source->view.bytes, source->view.size);
-#endif
-  }
+  free((void *)source->view.bytes);
   cod_region_storage_release(&source->line_storage);
   free(source);
 }
 
-static inline cod_source_status cod_source_map_file(cod_source_revision *source, const char *path,
-                                                     unsigned long *system_error) {
+#ifdef _WIN32
+static inline uint64_t cod_source_file_size(const BY_HANDLE_FILE_INFORMATION *info) {
+  return ((uint64_t)info->nFileSizeHigh << 32) | info->nFileSizeLow;
+}
+#else
+static inline int cod_source_same_mtime(const struct stat *before, const struct stat *after) {
+#if defined(__APPLE__) && (!defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE))
+  return before->st_mtimespec.tv_sec == after->st_mtimespec.tv_sec &&
+         before->st_mtimespec.tv_nsec == after->st_mtimespec.tv_nsec;
+#elif !defined(__APPLE__) && defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200809L
+  return before->st_mtim.tv_sec == after->st_mtim.tv_sec && before->st_mtim.tv_nsec == after->st_mtim.tv_nsec;
+#else
+  return before->st_mtime == after->st_mtime;
+#endif
+}
+#endif
+
+static inline cod_source_status cod_source_read_file(cod_source_revision *source, const char *path,
+                                                      unsigned long *system_error) {
+  unsigned char *bytes = NULL;
+  size_t size = 0;
+  cod_source_status result = COD_SOURCE_OK;
 #ifdef _WIN32
   const int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
   if (!length) {
@@ -99,32 +111,33 @@ static inline cod_source_status cod_source_map_file(cod_source_revision *source,
   free(filename);
   if (file == INVALID_HANDLE_VALUE) return COD_SOURCE_SYSTEM_ERROR;
 
-  cod_source_status result = COD_SOURCE_OK;
-  BY_HANDLE_FILE_INFORMATION info;
-  LARGE_INTEGER size;
+  BY_HANDLE_FILE_INFORMATION info, after;
   if (GetFileType(file) != FILE_TYPE_DISK) result = COD_SOURCE_NOT_REGULAR;
   else if (!GetFileInformationByHandle(file, &info)) result = COD_SOURCE_SYSTEM_ERROR;
   else if (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) result = COD_SOURCE_NOT_REGULAR;
-  else if (!GetFileSizeEx(file, &size)) result = COD_SOURCE_SYSTEM_ERROR;
-  else if (size.QuadPart < 0 || (uintmax_t)size.QuadPart > SIZE_MAX) result = COD_SOURCE_TOO_LARGE;
-  else if (size.QuadPart) {
-    HANDLE mapping = CreateFileMappingW(file, NULL, PAGE_READONLY, 0, 0, NULL);
-    if (mapping) {
-      source->view.bytes = (const unsigned char *)MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, (SIZE_T)size.QuadPart);
-      if (source->view.bytes) source->view.size = (size_t)size.QuadPart;
-      else {
-        result = COD_SOURCE_SYSTEM_ERROR;
-        *system_error = GetLastError();
-      }
-      CloseHandle(mapping);
-    } else result = COD_SOURCE_SYSTEM_ERROR;
+  else if (cod_source_file_size(&info) > (uintmax_t)PTRDIFF_MAX) result = COD_SOURCE_TOO_LARGE;
+  else {
+    size = (size_t)cod_source_file_size(&info);
+    if (size && !(bytes = (unsigned char *)malloc(size))) result = COD_SOURCE_NO_MEMORY;
+    for (size_t offset = 0; result == COD_SOURCE_OK && offset < size;) {
+      const size_t remaining = size - offset;
+      const DWORD requested = (DWORD)(remaining > (size_t)INT32_MAX ? (size_t)INT32_MAX : remaining);
+      DWORD received = 0;
+      if (!ReadFile(file, bytes + offset, requested, &received, NULL)) {
+        result = GetLastError() == ERROR_HANDLE_EOF ? COD_SOURCE_CHANGED : COD_SOURCE_SYSTEM_ERROR;
+      } else if (!received) result = COD_SOURCE_CHANGED;
+      else offset += received;
+    }
+    if (result == COD_SOURCE_OK) {
+      if (!GetFileInformationByHandle(file, &after)) result = COD_SOURCE_SYSTEM_ERROR;
+      else if (cod_source_file_size(&after) != size || CompareFileTime(&info.ftLastWriteTime, &after.ftLastWriteTime))
+        result = COD_SOURCE_CHANGED;
+    }
   }
-  if (result == COD_SOURCE_SYSTEM_ERROR && !*system_error) *system_error = GetLastError();
+  if (result == COD_SOURCE_SYSTEM_ERROR) *system_error = GetLastError();
   CloseHandle(file);
-  return result;
 #else
-  /* Opening needs to remain nonblocking even if the path names a FIFO. The
-     descriptor check applies to the same file that will be mapped. */
+  /* Reject a FIFO without waiting for a writer. Check and read the same file. */
   int flags = O_RDONLY | O_NONBLOCK;
 #ifdef O_CLOEXEC
   flags |= O_CLOEXEC;
@@ -143,30 +156,33 @@ static inline cod_source_status cod_source_map_file(cod_source_revision *source,
   }
 #endif
 
-  cod_source_status result = COD_SOURCE_OK;
-  struct stat info;
+  struct stat info, after;
   if (fstat(file, &info) != 0) result = COD_SOURCE_SYSTEM_ERROR;
   else if (!S_ISREG(info.st_mode)) result = COD_SOURCE_NOT_REGULAR;
-  else if (info.st_size < 0 || (uintmax_t)info.st_size > SIZE_MAX) result = COD_SOURCE_TOO_LARGE;
-  else if (info.st_size) {
-    const size_t size = (size_t)info.st_size;
-    void *mapping = mmap(NULL, size, PROT_READ, MAP_PRIVATE, file, 0);
-    if (mapping == MAP_FAILED) result = COD_SOURCE_SYSTEM_ERROR;
-    else if (!mapping) {
-      munmap(mapping, size);
-      close(file);
-      *system_error = EFAULT;
-      return COD_SOURCE_SYSTEM_ERROR;
+  else if (info.st_size < 0 || (uintmax_t)info.st_size > (uintmax_t)PTRDIFF_MAX) result = COD_SOURCE_TOO_LARGE;
+  else {
+    size = (size_t)info.st_size;
+    if (size && !(bytes = (unsigned char *)malloc(size))) result = COD_SOURCE_NO_MEMORY;
+    for (size_t offset = 0; result == COD_SOURCE_OK && offset < size;) {
+      const ssize_t received = read(file, bytes + offset, size - offset);
+      if (received < 0) {
+        if (errno != EINTR) result = COD_SOURCE_SYSTEM_ERROR;
+      } else if (!received) result = COD_SOURCE_CHANGED;
+      else offset += (size_t)received;
     }
-    else {
-      source->view.bytes = (const unsigned char *)mapping;
-      source->view.size = size;
+    if (result == COD_SOURCE_OK) {
+      if (fstat(file, &after) != 0) result = COD_SOURCE_SYSTEM_ERROR;
+      else if (after.st_size != info.st_size || !cod_source_same_mtime(&info, &after)) result = COD_SOURCE_CHANGED;
     }
   }
   if (result == COD_SOURCE_SYSTEM_ERROR) *system_error = (unsigned long)errno;
   close(file);
-  return result;
 #endif
+  if (result == COD_SOURCE_OK) {
+    source->view.bytes = bytes;
+    source->view.size = size;
+  } else free(bytes);
+  return result;
 }
 
 static inline cod_source_status cod_source_index_lines(cod_source_revision *source) {
@@ -192,7 +208,6 @@ static inline cod_source_status cod_source_index_lines(cod_source_revision *sour
   size_t first = 0;
   for (size_t line = 0; line < count; ++line) {
     const unsigned char *lf = first < size ? (const unsigned char *)memchr(bytes + first, '\n', size - first) : NULL;
-    if ((lf != NULL) != (line + 1 < count)) return COD_SOURCE_CHANGED;
     const size_t past = lf ? (size_t)(lf - bytes) : size;
     lines[line].first = first;
     lines[line].past = past;
@@ -203,9 +218,9 @@ static inline cod_source_status cod_source_index_lines(cod_source_revision *sour
   return COD_SOURCE_OK;
 }
 
-/* Open a regular file by UTF-8 path and build the index before publishing
-   the revision. The empty file and the position after a final LF each have
-   an empty line. Every line span excludes its LF. */
+/* Read a regular file by UTF-8 path into owned bytes and index them before
+   publishing the revision. The empty file and the position after a final LF
+   each have an empty line. Every line span excludes its LF. */
 static inline cod_source_revision *cod_source_open_readonly(const char *path, cod_source_error *error) {
   error->status = COD_SOURCE_OK;
   error->system_error = 0;
@@ -218,7 +233,7 @@ static inline cod_source_revision *cod_source_open_readonly(const char *path, co
   source->view = empty;
   cod_region_storage empty_storage = {NULL, 0, 0, NULL, NULL};
   source->line_storage = empty_storage;
-  error->status = cod_source_map_file(source, path, &error->system_error);
+  error->status = cod_source_read_file(source, path, &error->system_error);
   if (error->status == COD_SOURCE_OK) error->status = cod_source_index_lines(source);
   if (error->status == COD_SOURCE_OK) return source;
   cod_source_release(source);
