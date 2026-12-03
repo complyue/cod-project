@@ -125,7 +125,7 @@ using "./../syntax/ParserStorage.cod" LiteralRange { EmptyLiteralRange, Nonempty
 using "./../syntax/ParserInput.cod" ParseResult;
 using "./NameResolution.cod" { c_operation, c_handle_type, handle_binding };
 using "./NameResolution.cod" {
-    NameBindings, NameWork, enclosing_callable, selects_host_arguments, builtin_u64, builtin_u32, builtin_i64, builtin_i32,
+    NameBindings, NameWork, enclosing_callable, host_argument_projection, builtin_u64, builtin_u32, builtin_i64, builtin_i32,
     IntegerContext { PeerIntegerContext, DeclaredIntegerResult },
     builtin_void, builtin_bottom, builtin_bool, ordinary_selection, symbolic_selection, callable_binding, procedure_symbol_binding,
     selected_scoped_handler,
@@ -12471,7 +12471,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 IndexSelection { val target <-, val index <-, } -> {
                     if (!published_syntax_id(nodes, revision, at, target) ||
                         !published_syntax_id(nodes, revision, at, index)) return invalid_operand_tree();
-                    if (selects_host_arguments(names, links, target.index, used)) {
+                    if (host_argument_projection(links, at)) {
                         if (names[at].scope != used - 1:UInt64) return unproved_operand();
                         return check_host_argument_item(nodes, facts, at, index.index)
                     }
@@ -12857,7 +12857,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     if (inspect_field_selection(nodes, revision, used, at, field)) {
         val receiver <- field.receiver;
         val binding <- names[receiver].declaration;
-        if (selects_host_arguments(names, links, receiver, used)) {
+        if (host_argument_projection(links, at)) {
             if (names[field.field].kind != size_member_spelling()) return unknown_product_field();
             # This view belongs to the running command. The admitted use is
             # a direct module initializer or command-body operand.

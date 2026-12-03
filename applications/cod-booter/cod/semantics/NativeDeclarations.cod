@@ -84,7 +84,7 @@ using "./../syntax/ParserStorage.cod" LocalMode { ValueLocal };
 using "./NameResolution.cod" { source_call_scalar, source_place_scalar, declares_scalar_loan,
     source_aggregate_formal, direct_source_using, unsupported_named_region,
     NameBindings, NameWork, here_receiver_binding, raw_array_fill,
-    c_handle_type, handle_binding, formal_binding, local_binding, loop_index, enclosing_callable, selects_host_arguments,
+    c_handle_type, handle_binding, formal_binding, local_binding, loop_index, enclosing_callable, host_argument_projection,
     record_type, array_type, c_constructor, c_operation, c_entry, callable_binding, owner_binding,
     ordinary_selection, symbolic_selection, native_symbol_binding, reference_symbol_binding, value_symbol_binding, abstract_type_binding,
     has_exception_parent, lexical_builder_record, is_lexical_builder, lexical_builder_type, definition_name, native_scalar, builtin_type_kind, builtin_bool,
@@ -6818,7 +6818,6 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
         val check_body <- false;
         val value <- no_node();
         ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
-        ref field = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
         for (position in 0:UInt64 .. used) {
             if (argument == no_node() || parameter == no_node()) {
                 if (checked_local && argument != parameter) {
@@ -6859,9 +6858,7 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
                 if (scalars_only && callable.function_form && names[at].scope == used - 1:UInt64) {
                     value <- ungrouped(nodes, revision, used, entry.item);
                     if (value < used && scalar_operand_kind(nodes, names, work, value, used, revision) == 0:UInt8 &&
-                        (names[value].kind == local_binding() ||
-                         (inspect_field_selection(nodes, revision, used, value, field) &&
-                          selects_host_arguments(names, work, field.receiver, used)))) {
+                        (names[value].kind == local_binding() || host_argument_projection(work, value))) {
                         # Check this expression after the ordinary operand facts are ready.
                         check_body <- true;
                         (requires_body <- true):void
@@ -6980,8 +6977,7 @@ export func prepare_object_array_operands(nodes:const ExprNodes in N, names:cons
             (inspect_construction(nodes, revision, used, at, construction) != PositionalConstruction ||
              !prepare_source_array_construction(nodes, names, selected, contracts, published, aggregate,
                 work, views, at, used, revision, construction, report))) return false;
-        if (inspect_index_selection(nodes, revision, used, at, indexed) &&
-            !selects_host_arguments(names, work, indexed.target, used)) {
+        if (inspect_index_selection(nodes, revision, used, at, indexed) && !host_argument_projection(work, at)) {
             (views[at] <- make ObjectScalarIndex {
                 target <- indexed.target; index <- indexed.index; writable <- false
             }):void

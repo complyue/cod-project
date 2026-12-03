@@ -256,6 +256,7 @@ export array NameWork[UInt64]:NameWorkSlot;
 # Low three bits hold the raw operand use. Bits 3 and 4 record construction
 # and repetition. Bit 5 records whether a local selection can be rebound.
 # Bit 6 requests the checked regional destination of a repeated array initializer.
+# Bit 7 marks a projection of the selected host argument view.
 export func raw_element_assertion(work:const NameWork in W, at:UInt64)
     -> bool where {const owner W} {
     return work[at].array_use % 8:UInt64 == 3:UInt64
@@ -318,6 +319,16 @@ export func is_repeated_indexed_initializer(work:const NameWork in W, at:UInt64)
 export func needs_regional_array_initializer(work:const NameWork in W, at:UInt64)
     -> bool where {const owner W} {
     return (work[at].array_use / 64:UInt64) % 2:UInt64 != 0:UInt64
+}
+
+export func host_argument_projection(work:const NameWork in W, at:UInt64)
+    -> bool where {const owner W} {
+    return (work[at].array_use / 128:UInt64) % 2:UInt64 != 0:UInt64
+}
+
+func with_host_argument_projection(flags:UInt64, enabled:bool) -> UInt64 {
+    val old <- (flags / 128:UInt64) % 2:UInt64 * 128:UInt64;
+    return flags - old + (if (enabled) { 128:UInt64 } else { 0:UInt64 })
 }
 
 func with_array_construction(flags:UInt64, enabled:bool) -> UInt64 {
@@ -1433,7 +1444,7 @@ export func enclosing_callable(nodes:const ExprNodes in N, names:const NameBindi
     return no_node();
 }
 
-export func selects_host_arguments(names:const NameBindings in B, links:const NameWork in L,
+func selects_host_arguments(names:const NameBindings in B, links:const NameWork in L,
     operand:UInt64, used:UInt64) -> bool where {const owner B, const owner L} {
     val binding <- names[operand].declaration;
     return names[operand].kind == ordinary_selection() && binding < used &&
@@ -3435,7 +3446,10 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     if (state.diagnostic == 0:UInt8) {
                         resolve_child_expression(source, nodes, bindings, work, state, at, index);
                         if (state.diagnostic == 0:UInt8) {
-                            mark_integer_context(nodes, work, index.index, at, state.syntax_revision, (PeerIntegerContext:IntegerContext))
+                            mark_integer_context(nodes, work, index.index, at, state.syntax_revision, (PeerIntegerContext:IntegerContext));
+                            if (selects_host_arguments(bindings, work, target.index, state.syntax_used)) {
+                                (work[at].array_use <- with_host_argument_projection(work[at].array_use, true)):void
+                            }
                         }
                     };
                     return;
@@ -3458,6 +3472,10 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                         resolve_value(source, nodes, bindings, work, state, target.index, false, true)
                     } else {
                         resolve_expression(source, nodes, bindings, work, state, target.index)
+                    };
+                    if (state.diagnostic == 0:UInt8 &&
+                        selects_host_arguments(bindings, work, target.index, state.syntax_used)) {
+                        (work[at].array_use <- with_host_argument_projection(work[at].array_use, true)):void
                     };
                     return;
                 };
@@ -5902,6 +5920,7 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         work[at].branded_formals <- false;
         work[at].array_use <- with_repeated_indexed_initializer(work[at].array_use, false);
         work[at].array_use <- with_regional_array_initializer(work[at].array_use, false);
+        work[at].array_use <- with_host_argument_projection(work[at].array_use, false);
         work[at].selected_constructor <- selected[at:AstRow].constructor_selection != no_node();
         work[at].selected_sum_argument_call <- no_node();
         if (selected[at:AstRow].kind == callable_export()) {
