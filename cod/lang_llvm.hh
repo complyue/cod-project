@@ -148,12 +148,17 @@ class LLVMEmission {
   std::vector<llvm::Value *> arguments_;
   std::vector<llvm::AllocaInst *> storage_;
   std::vector<StorageFormat> storage_formats_;
+  struct RegionalArrayLoan {
+    llvm::AllocaInst *controller;
+    llvm::AllocaInst *header_offset;
+  };
   // A checked place role and its native slots describe one lexical binding.
   // Each payload place has its own index, independently of bindings.
   struct EmissionBinding {
     bool value_binding;
     llvm::Value *reference_slot = nullptr;
     llvm::Value *direct_place = nullptr;
+    std::optional<RegionalArrayLoan> array_loan = {};
   };
   std::vector<EmissionBinding> bindings_;
   std::map<size_t, llvm::Value *> owner_identities_;
@@ -276,10 +281,16 @@ class LLVMEmission {
   }
   llvm::Value *load(llvm::AllocaInst *place) { return b_.CreateLoad(place->getAllocatedType(), place); }
   llvm::Value *binding_slot(size_t id) {
-    return bindings_.at(id).reference_slot;
+    const auto &binding = bindings_.at(id);
+    if (binding.array_loan) throw std::logic_error("regional array loan has no native reference slot");
+    return binding.reference_slot;
   }
   llvm::Value *binding_address(size_t id, std::optional<size_t> place) {
     const auto &binding = bindings_.at(id);
+    if (const auto &loan = binding.array_loan) {
+      const auto bytes = module_.getDataLayout().getTypeAllocSize(array_header_).getFixedValue();
+      return region_address(load(loan->controller), load(loan->header_offset), integer(bytes));
+    }
     if (binding.reference_slot) return b_.CreateLoad(b_.getPtrTy(), binding.reference_slot);
     if (binding.direct_place) return binding.direct_place;
     return storage_.at(*place);
@@ -1810,6 +1821,10 @@ class LLVMEmission {
   llvm::Value *selected_owner(const Expression &expr) {
     const auto &fact = checked_.at(&expr);
     if (fact.owners.size() != 1) throw std::logic_error("unchecked reference owner reached native transport");
+    const auto &selection = ungrouped_expression(expr);
+    if (selection.kind == Expression::Kind::name && fact.binding)
+      if (const auto &loan = bindings_.at(*fact.binding).array_loan)
+        return load(loan->controller);
     return owner_identity(*fact.owners.begin(), expr.at);
   }
   static bool uses_here_activation(const CheckedOperation::SuppliedHere &body, const HereEntry &entry) {
@@ -4617,6 +4632,13 @@ class LLVMEmission {
     }
     if (binding.type == Type::never)
       return emit_expression(*declaration.children.front(), Projection::value, true);
+    if (const auto &loan = bindings_.at(*binding.binding).array_loan) {
+      const auto selected = prepare_reference(*declaration.children.front());
+      if (!reachable()) return nullptr;
+      b_.CreateStore(selected.owner, loan->controller);
+      b_.CreateStore(regional_locator(selected.owner, selected.address), loan->header_offset);
+      return empty_scalar();
+    }
     if (const auto owner = saved_reference_owner_slots_.find(*binding.binding + 1);
         owner != saved_reference_owner_slots_.end()) {
       const auto saved = prepare_reference(*declaration.children.front());
@@ -6171,6 +6193,11 @@ class LLVMEmission {
       auto &binding = bindings_[i];
       const auto &declaration = bindings[i];
       if (span_headers_.contains(i)) continue;
+      if (declaration.regional_array_loan && !declaration.outlined_reference_slot) {
+        binding.array_loan = RegionalArrayLoan{
+            slot(b_.getPtrTy(), "array.loan.owner"), slot(b_.getInt64Ty(), "array.loan.header")};
+        continue;
+      }
       if (!binding.reference_slot && !binding.direct_place && !declaration.value_binding)
         binding.reference_slot = slot(b_.getPtrTy(), "reference.target");
     }

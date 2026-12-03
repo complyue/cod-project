@@ -402,6 +402,9 @@ struct CheckedBinding {
   PayloadReadiness readiness = PayloadReadiness::ready;
   // A fixed binding retains the inline backing of a checked regional array allocation.
   bool regional_inline_array = false;
+  bool regional_array_loan = false;
+  // An outlined capture can still require a native reference slot.
+  bool outlined_reference_slot = false;
 };
 
 enum class ResultMode { value, borrowed_ref, borrowed_ptr, borrowed_handle, owned_region, owned_exception };
