@@ -19,6 +19,7 @@ enum {
     module_dependency_unsupported = 16,
     module_package_diagnostic = 19,
     module_package_delivery_failed = 20,
+    module_entry_dependency = 22,
 };
 
 typedef struct {

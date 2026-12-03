@@ -1,14 +1,36 @@
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE 1
+#endif
+#if defined(__unix__) || defined(__APPLE__)
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE 1
+#endif
+#ifndef _DARWIN_C_SOURCE
+#define _DARWIN_C_SOURCE 1
+#endif
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
+
 #include "cod_lang_runtime.h"
 #include "cod_lang_deferred_layout.h"
+#include "cod_lang_host_launch.h"
 
 #include "../../include/cod_region_storage.h"
 #include "../../include/cod_utf8.h"
 #include "../lang_intrinsic_catalog.h"
 
+#include <errno.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#if defined(__linux__)
+#include <fcntl.h>
+#include <limits.h>
+#include <sys/stat.h>
+#endif
 
 enum cod_exception_category {
 #define COD_RUNTIME_CATEGORY(key, spelling, id, checked) COD_EXCEPTION_##key = id,
@@ -150,7 +172,7 @@ void *cod_lang_acquire_exception_region(uint64_t capacity, uint64_t root_size, u
     struct cod_exception_owner *owner = (struct cod_exception_owner *)malloc(sizeof(*owner));
     if (!owner)
         return NULL;
-    owner->storage.bytes = NULL;
+    owner->storage = (cod_region_storage){0};
     if (cod_region_storage_open(&owner->storage, (size_t)capacity) != COD_REGION_STORAGE_OK) {
         free(owner);
         return NULL;
@@ -261,6 +283,14 @@ struct cod_text {
     uint8_t bytes[];
 };
 
+struct cod_lang_host_arguments {
+    uint64_t count;
+    struct cod_text *executable;
+    struct cod_text *launch_dir;
+    struct cod_text *launch_paths[COD_HOST_LAUNCH_FIELD_COUNT];
+    struct cod_text *items[];
+};
+
 struct cod_lexical_allocation {
     struct cod_lexical_allocation *previous;
     void (*release)(void *);
@@ -295,24 +325,65 @@ static void release_lexical_extent(void *allocation) {
     free(extent);
 }
 
+#if defined(MAP_ANONYMOUS)
+struct cod_host_region {
+    cod_region_storage storage;
+    size_t page_size;
+};
+
+static size_t pages_for(size_t bytes, size_t page_size) {
+    return bytes / page_size + (bytes % page_size != 0);
+}
+
+static cod_region_storage_status activate_region_pages(cod_region_storage *storage, size_t past) {
+    const struct cod_host_region *region = (const struct cod_host_region *)storage;
+    const size_t page_size = region->page_size;
+    const size_t first = pages_for(storage->used, page_size);
+    const size_t end = pages_for(past, page_size);
+    if (first < end &&
+        mprotect(storage->bytes + first * page_size, (end - first) * page_size, PROT_READ | PROT_WRITE))
+        return COD_REGION_STORAGE_NO_MEMORY;
+    return COD_REGION_STORAGE_OK;
+}
+
+static void close_host_region(cod_region_storage *storage) {
+    munmap(storage->bytes, storage->capacity ? storage->capacity : 1);
+}
+#endif
+
 void *cod_lang_region_acquire(uint64_t capacity) {
     if (capacity > PTRDIFF_MAX) return NULL;
-    cod_region_storage *region = malloc(sizeof(*region));
+#if defined(MAP_ANONYMOUS)
+    const long page_size = sysconf(_SC_PAGESIZE);
+    if (page_size <= 0) return NULL;
+    struct cod_host_region *region = malloc(sizeof(*region));
     if (!region) return NULL;
-    *region = (cod_region_storage){0};
-    if (cod_region_storage_open(region, (size_t)capacity) != COD_REGION_STORAGE_OK) {
+    void *bytes = mmap(NULL, capacity ? (size_t)capacity : 1, PROT_NONE,
+                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (bytes == MAP_FAILED) {
         free(region);
         return NULL;
     }
-    return region;
+    region->storage = (cod_region_storage){bytes, (size_t)capacity, 0, activate_region_pages, close_host_region};
+    region->page_size = (size_t)page_size;
+    return &region->storage;
+#else
+    cod_region_storage *region = calloc(1, sizeof(*region));
+    if (!region) return NULL;
+    if (cod_region_storage_open(region, (size_t)capacity) == COD_REGION_STORAGE_OK) return region;
+    free(region);
+    return NULL;
+#endif
 }
 
 uint64_t cod_lang_region_reserve(void *owner, uint64_t bytes, uint64_t alignment) {
-    if (!owner || bytes > PTRDIFF_MAX || alignment > _Alignof(max_align_t)) return UINT64_MAX;
+    if (!owner || bytes > PTRDIFF_MAX || alignment > _Alignof(max_align_t)) return COD_RUNTIME_REGION_FULL;
     cod_region_extent extent;
-    if (cod_region_storage_reserve(owner, (size_t)bytes, 1, (size_t)alignment, &extent) != COD_REGION_STORAGE_OK)
-        return UINT64_MAX;
-    return extent.offset;
+    switch (cod_region_storage_reserve(owner, (size_t)bytes, 1, (size_t)alignment, &extent)) {
+    case COD_REGION_STORAGE_OK: return extent.offset;
+    case COD_REGION_STORAGE_NO_MEMORY: return COD_RUNTIME_REGION_NO_BACKING;
+    default: return COD_RUNTIME_REGION_FULL;
+    }
 }
 
 void *cod_lang_region_address(void *owner, uint64_t offset, uint64_t bytes) {
@@ -347,10 +418,78 @@ void *cod_lang_lexical_extent_allocate(void **allocations, uint64_t bytes, uint6
     return extent->backing.bytes;
 }
 
+uint64_t cod_lang_lexical_span_reserve(cod_lang_lexical_span *span, uint64_t bytes, uint64_t alignment) {
+#if defined(__linux__)
+    if (!span || !bytes || bytes > PTRDIFF_MAX || alignment > SIZE_MAX)
+        return COD_RUNTIME_REGION_FULL;
+    size_t required = (size_t)span->used;
+    cod_region_extent extent;
+    if (cod_region_layout_reserve(&required, PTRDIFF_MAX, 1, (size_t)bytes,
+                                  (size_t)alignment, &extent) != COD_REGION_STORAGE_OK)
+        return COD_RUNTIME_REGION_FULL;
+    if (required <= span->capacity) {
+        span->used = required;
+        return extent.offset;
+    }
+
+    size_t capacity = (size_t)span->capacity;
+    size_t page = (size_t)span->page;
+    void *base;
+    if (span->base) {
+        do {
+            if (capacity > PTRDIFF_MAX / 2) return COD_RUNTIME_REGION_FULL;
+            capacity *= 2;
+        } while (capacity < required);
+        base = mremap(span->base, (size_t)span->capacity, capacity, MREMAP_MAYMOVE);
+    } else {
+        const long page_query = sysconf(_SC_PAGESIZE);
+        if (page_query <= 0) return COD_RUNTIME_REGION_NO_BACKING;
+        page = (size_t)page_query;
+        if (page % alignment) return COD_RUNTIME_REGION_FULL;
+        const size_t pages = (required - 1) / page + 1;
+        if (pages > PTRDIFF_MAX / page) return COD_RUNTIME_REGION_FULL;
+        capacity = pages * page;
+        base = mmap(NULL, capacity, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    }
+    if (base == MAP_FAILED) return COD_RUNTIME_REGION_NO_BACKING;
+    *span = (cod_lang_lexical_span){base, capacity, required, page};
+    return extent.offset;
+#else
+    (void)span;
+    (void)bytes;
+    (void)alignment;
+    return COD_RUNTIME_REGION_NO_BACKING;
+#endif
+}
+
+void *cod_lang_lexical_span_address(const cod_lang_lexical_span *span, uint64_t offset, uint64_t bytes) {
+    if (!span || !span->base || offset > span->used || bytes > span->used - offset)
+        return NULL;
+    return (unsigned char *)span->base + (size_t)offset;
+}
+
+void cod_lang_lexical_span_release(cod_lang_lexical_span *span) {
+#if defined(__linux__)
+    if (span && span->base) {
+        munmap(span->base, (size_t)span->capacity);
+        *span = (cod_lang_lexical_span){0};
+    }
+#else
+    (void)span;
+#endif
+}
+
 static void initialize_text(struct cod_text *text, const uint8_t *bytes, uint64_t size) {
     text->size = size;
     if (size) memcpy(text->bytes, bytes, (size_t)size);
     text->bytes[size] = 0;
+}
+
+static struct cod_text *copy_text(const uint8_t *bytes, size_t size) {
+    if (size > PTRDIFF_MAX - sizeof(struct cod_text) - 1) return NULL;
+    struct cod_text *text = malloc(sizeof(*text) + size + 1);
+    if (text) initialize_text(text, bytes, size);
+    return text;
 }
 
 static struct cod_text *lexical_text(void **allocations, const uint8_t *bytes, uint64_t size) {
@@ -375,14 +514,303 @@ void *cod_lang_native_text_snapshot(const void *input, int c_string) {
         return NULL;
     const size_t size = (size_t)source->size;
     if (c_string && (source->extent == size || source->bytes[size] != 0)) return NULL;
-    struct cod_text *text = malloc(sizeof(*text) + size + 1);
+    struct cod_text *text = copy_text(source->bytes, size);
     if (!text) return NULL;
-    initialize_text(text, source->bytes, size);
     if (!cod_utf8_valid(text->bytes, size) || (c_string && memchr(text->bytes, 0, size))) {
         free(text);
         return NULL;
     }
     return text;
+}
+
+static void discard_host_arguments(cod_lang_host_arguments *arguments) {
+    if (!arguments) return;
+    for (uint64_t index = 0; index < arguments->count; ++index)
+        free(arguments->items[index]);
+    free(arguments->executable);
+    free(arguments->launch_dir);
+    for (unsigned field = 0; field < COD_HOST_LAUNCH_FIELD_COUNT; ++field)
+        free(arguments->launch_paths[field]);
+    free(arguments);
+}
+
+void cod_lang_host_arguments_release(cod_lang_host_arguments *arguments) {
+    discard_host_arguments(arguments);
+}
+
+int cod_lang_host_arguments_snapshot(int argc, char *const *argv,
+                                     cod_lang_host_arguments **result, uint64_t *bad_index) {
+    if (argc < 0 || (argc && !argv)) {
+        *bad_index = UINT64_MAX;
+        return COD_HOST_ARGUMENTS_INVALID;
+    }
+
+    const uint64_t count = (uint64_t)argc;
+    if (count > (PTRDIFF_MAX - sizeof(cod_lang_host_arguments)) / sizeof(struct cod_text *))
+        return COD_HOST_ARGUMENTS_OUT_OF_MEMORY;
+    cod_lang_host_arguments *arguments =
+        malloc(sizeof(*arguments) + (size_t)count * sizeof(*arguments->items));
+    if (!arguments) return COD_HOST_ARGUMENTS_OUT_OF_MEMORY;
+    *arguments = (cod_lang_host_arguments){0};
+
+    for (uint64_t index = 0; index < count; ++index) {
+        const char *argument = argv[index];
+        const size_t size = argument ? strlen(argument) : 0;
+        if (!argument || !cod_utf8_valid((const uint8_t *)argument, size)) {
+            discard_host_arguments(arguments);
+            *bad_index = index;
+            return COD_HOST_ARGUMENTS_INVALID;
+        }
+        struct cod_text *text = copy_text((const uint8_t *)argument, size);
+        if (!text) {
+            discard_host_arguments(arguments);
+            return COD_HOST_ARGUMENTS_OUT_OF_MEMORY;
+        }
+        arguments->items[index] = text;
+        arguments->count++;
+    }
+    *result = arguments;
+    return COD_HOST_ARGUMENTS_READY;
+}
+
+uint64_t cod_lang_host_arguments_count(const cod_lang_host_arguments *arguments) {
+    return arguments->count;
+}
+
+const void *cod_lang_host_arguments_at(const cod_lang_host_arguments *arguments, uint64_t index) {
+    return index < arguments->count ? arguments->items[index] : NULL;
+}
+
+char *cod_lang_host_executable_path(void) {
+#if defined(__linux__)
+    size_t capacity = 256;
+    char *path = NULL;
+    for (;;) {
+        char *grown = realloc(path, capacity);
+        if (!grown) {
+            free(path);
+            errno = ENOMEM;
+            return NULL;
+        }
+        path = grown;
+        const ssize_t size = readlink("/proc/self/exe", path, capacity);
+        if (size < 0 || (size_t)size < capacity) {
+            if (size > 0 && path[0] == '/') {
+                path[size] = 0;
+                return path;
+            }
+            const int error = size < 0 ? errno : EINVAL;
+            free(path);
+            errno = error;
+            return NULL;
+        }
+        if (capacity > (size_t)PTRDIFF_MAX / 2) {
+            free(path);
+            errno = ENOMEM;
+            return NULL;
+        }
+        capacity *= 2;
+    }
+#else
+    errno = ENOSYS;
+    return NULL;
+#endif
+}
+
+static char *host_working_directory(void) {
+#if defined(__unix__) || defined(__APPLE__)
+    return getcwd(NULL, 0);
+#else
+    errno = ENOSYS;
+    return NULL;
+#endif
+}
+
+static int host_path_payload(unsigned path, struct cod_text **result) {
+    char *bytes = path == COD_HOST_EXECUTABLE ? cod_lang_host_executable_path() : host_working_directory();
+    if (!bytes) {
+        if (errno == ENOMEM) return COD_HOST_PATHS_OUT_OF_MEMORY;
+        return path == COD_HOST_EXECUTABLE ? COD_HOST_EXECUTABLE_UNAVAILABLE : COD_HOST_LAUNCH_DIR_UNAVAILABLE;
+    }
+    *result = copy_text((const uint8_t *)bytes, strlen(bytes));
+    free(bytes);
+    return *result ? COD_HOST_PATHS_READY : COD_HOST_PATHS_OUT_OF_MEMORY;
+}
+
+int cod_lang_host_paths_prepare(unsigned requested, cod_lang_host_arguments **owner) {
+    struct cod_text *executable = NULL, *launch_dir = NULL;
+    int status = COD_HOST_PATHS_READY;
+    if (requested & COD_HOST_EXECUTABLE)
+        status = host_path_payload(COD_HOST_EXECUTABLE, &executable);
+    if (status == COD_HOST_PATHS_READY && (requested & COD_HOST_LAUNCH_DIR))
+        status = host_path_payload(COD_HOST_LAUNCH_DIR, &launch_dir);
+    cod_lang_host_arguments *prepared = *owner;
+    if (status == COD_HOST_PATHS_READY && !prepared) {
+        prepared = malloc(sizeof(*prepared));
+        if (prepared) *prepared = (cod_lang_host_arguments){0};
+        else status = COD_HOST_PATHS_OUT_OF_MEMORY;
+    }
+    if (status != COD_HOST_PATHS_READY) {
+        free(executable);
+        free(launch_dir);
+        return status;
+    }
+    prepared->executable = executable;
+    prepared->launch_dir = launch_dir;
+    *owner = prepared;
+    return COD_HOST_PATHS_READY;
+}
+
+const void *cod_lang_host_path(const cod_lang_host_arguments *owner, unsigned path) {
+    if (!owner) return NULL;
+    if (path == COD_HOST_EXECUTABLE) return owner->executable;
+    if (path == COD_HOST_LAUNCH_DIR) return owner->launch_dir;
+    for (unsigned field = 0; field < COD_HOST_LAUNCH_FIELD_COUNT; ++field)
+        if (path == cod_host_launch_selector(field)) return owner->launch_paths[field];
+    return NULL;
+}
+
+#if defined(__linux__)
+static uint64_t launch_locator_word(const char *bytes, size_t length) {
+    uint64_t value = 0;
+    for (size_t i = 0; i < length; ++i) {
+        const unsigned char digit = (unsigned char)bytes[i];
+        if (digit >= '0' && digit <= '9') value = (value << 4) | (unsigned)(digit - '0');
+        else if (digit >= 'a' && digit <= 'f') value = (value << 4) | (unsigned)(digit - 'a' + 10);
+        else return UINT64_MAX;
+    }
+    return value;
+}
+
+static int claim_launch_locator(void) {
+    const char *locator = getenv(COD_HOST_LAUNCH_LOCATOR);
+    if (!locator || strlen(locator) != COD_HOST_LAUNCH_LOCATOR_SIZE ||
+        locator[8] != ':' || locator[25] != ':' || locator[42] != ':') return -1;
+    const uint64_t descriptor = launch_locator_word(locator, 8);
+    const uint64_t device = launch_locator_word(locator + 9, 16);
+    const uint64_t inode = launch_locator_word(locator + 26, 16);
+    const uint64_t child = launch_locator_word(locator + 43, COD_HOST_LAUNCH_PID_DIGITS);
+    if (descriptor < 3 || descriptor > INT_MAX || child != (uint64_t)getpid() ||
+        device == UINT64_MAX || inode == UINT64_MAX) return -1;
+    const int fd = (int)descriptor;
+    struct stat info;
+    if (fstat(fd, &info) || !S_ISREG(info.st_mode) ||
+        (uint64_t)info.st_dev != device || (uint64_t)info.st_ino != inode) return -1;
+    const int seals = fcntl(fd, F_GET_SEALS);
+    if (seals < 0 || (seals & COD_HOST_LAUNCH_SEALS) != COD_HOST_LAUNCH_SEALS) return -1;
+    if (unsetenv(COD_HOST_LAUNCH_LOCATOR) || fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) {
+        close(fd);
+        return -2;
+    }
+    return fd;
+}
+
+static bool read_launch_bytes(int fd, void *bytes, size_t size, off_t offset) {
+    uint8_t *cursor = bytes;
+    while (size) {
+        const ssize_t received = pread(fd, cursor, size, offset);
+        if (received < 0 && errno == EINTR) continue;
+        if (received <= 0) return false;
+        cursor += received;
+        size -= (size_t)received;
+        offset += received;
+    }
+    return true;
+}
+
+static int read_launch_path(int fd, uint64_t size, off_t offset, struct cod_text **result) {
+    if (!size) return COD_HOST_LAUNCH_READY;
+    if (size > PTRDIFF_MAX - sizeof(struct cod_text) - 1) return COD_HOST_LAUNCH_INVALID;
+    struct cod_text *text = malloc(sizeof(*text) + (size_t)size + 1);
+    if (!text) return COD_HOST_LAUNCH_OUT_OF_MEMORY;
+    if (!read_launch_bytes(fd, text->bytes, (size_t)size, offset) || text->bytes[0] != '/' ||
+        memchr(text->bytes, 0, (size_t)size) || !cod_utf8_valid(text->bytes, size)) {
+        free(text);
+        return COD_HOST_LAUNCH_INVALID;
+    }
+    text->size = size;
+    text->bytes[size] = 0;
+    *result = text;
+    return COD_HOST_LAUNCH_READY;
+}
+#endif
+
+int cod_lang_host_launch_claim(void) {
+#if defined(__linux__)
+    return claim_launch_locator();
+#else
+    return -1;
+#endif
+}
+
+void cod_lang_host_launch_close(int descriptor) {
+#if defined(__linux__)
+    if (descriptor >= 0) close(descriptor);
+#else
+    (void)descriptor;
+#endif
+}
+
+int cod_lang_host_launch_prepare(int descriptor, unsigned paths, cod_lang_host_arguments **owner) {
+    if (descriptor == -1) return COD_HOST_LAUNCH_READY;
+#if defined(__linux__)
+    cod_host_launch_record record;
+    struct stat info;
+    if (descriptor < 0 || fstat(descriptor, &info) || info.st_size < (off_t)sizeof(record) ||
+        !read_launch_bytes(descriptor, &record, sizeof(record), 0) ||
+        record.signature != COD_HOST_LAUNCH_SIGNATURE || record.paths != paths ||
+        !paths || (paths & ~COD_HOST_LAUNCH_METADATA))
+        return COD_HOST_LAUNCH_INVALID;
+    const uint64_t bytes = (uint64_t)info.st_size - sizeof(record);
+    uint64_t remaining = bytes;
+    for (unsigned field = 0; field < COD_HOST_LAUNCH_FIELD_COUNT; ++field) {
+        const bool requested = (paths & cod_host_launch_selector(field)) != 0;
+        const uint64_t size = record.sizes[field];
+        if (size > remaining || (size && !requested) ||
+            (!size && requested && field != COD_HOST_LAUNCH_PROJECT))
+            return COD_HOST_LAUNCH_INVALID;
+        remaining -= size;
+    }
+    if (remaining) return COD_HOST_LAUNCH_INVALID;
+    if (!bytes) return COD_HOST_LAUNCH_READY;
+
+    struct cod_text *values[COD_HOST_LAUNCH_FIELD_COUNT] = {0};
+    off_t offset = sizeof(record);
+    int status = COD_HOST_LAUNCH_READY;
+    for (unsigned field = 0; field < COD_HOST_LAUNCH_FIELD_COUNT; ++field) {
+        status = read_launch_path(descriptor, record.sizes[field], offset, &values[field]);
+        if (status != COD_HOST_LAUNCH_READY) break;
+        offset += (off_t)record.sizes[field];
+    }
+    cod_lang_host_arguments *prepared = *owner;
+    if (status == COD_HOST_LAUNCH_READY && !prepared) {
+        prepared = malloc(sizeof(*prepared));
+        if (prepared) *prepared = (cod_lang_host_arguments){0};
+        else status = COD_HOST_LAUNCH_OUT_OF_MEMORY;
+    }
+    if (status != COD_HOST_LAUNCH_READY) {
+        for (unsigned field = 0; field < COD_HOST_LAUNCH_FIELD_COUNT; ++field)
+            free(values[field]);
+        return status;
+    }
+    memcpy(prepared->launch_paths, values, sizeof(values));
+    *owner = prepared;
+    return COD_HOST_LAUNCH_READY;
+#else
+    (void)paths;
+    (void)owner;
+    return COD_HOST_LAUNCH_INVALID;
+#endif
+}
+
+int cod_lang_lexical_working_directory(void **allocations, void **result) {
+    char *bytes = host_working_directory();
+    if (!bytes) return errno == ENOMEM ? COD_WORKING_DIRECTORY_OUT_OF_MEMORY : COD_WORKING_DIRECTORY_UNAVAILABLE;
+    struct cod_text *text = lexical_text(allocations, (const uint8_t *)bytes, strlen(bytes));
+    free(bytes);
+    if (!text) return COD_WORKING_DIRECTORY_OUT_OF_MEMORY;
+    *result = text;
+    return COD_WORKING_DIRECTORY_READY;
 }
 
 static int utf8_boundary(const struct cod_text *text, uint64_t at) {

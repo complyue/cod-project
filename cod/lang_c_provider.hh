@@ -29,6 +29,7 @@ inline const char *provider_scalar(const Type &type) {
   case Type::uint32: return cod_provider_scalar_spelling(cod_provider_u32);
   case Type::uint64: return cod_provider_scalar_spelling(cod_provider_u64);
   case Type::integer: return cod_provider_scalar_spelling(cod_provider_i64);
+  case Type::int32: return cod_provider_scalar_spelling(cod_provider_i32);
   case Type::float32: return cod_provider_scalar_spelling(cod_provider_f32);
   case Type::float64: return cod_provider_scalar_spelling(cod_provider_f64);
   default: throw std::logic_error("unchecked scalar type in a generated C provider");

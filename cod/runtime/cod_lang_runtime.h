@@ -29,6 +29,9 @@ void cod_lang_pin_exception_identity(void *owner);
 void cod_lang_unpin_exception_identity(void *owner);
 void cod_lang_release_exception_region(void *owner);
 void *cod_lang_region_acquire(uint64_t capacity);
+/* Successful offsets are at most PTRDIFF_MAX. */
+#define COD_RUNTIME_REGION_FULL UINT64_MAX
+#define COD_RUNTIME_REGION_NO_BACKING (UINT64_MAX - UINT64_C(1))
 uint64_t cod_lang_region_reserve(void *owner, uint64_t bytes, uint64_t alignment);
 void *cod_lang_region_address(void *owner, uint64_t offset, uint64_t bytes);
 uint64_t cod_lang_region_remaining(const void *owner);
@@ -39,7 +42,79 @@ void cod_lang_retain_deferred_failure(void *aggregate, uint64_t position, uint64
                                       uint64_t object);
 void *cod_lang_lexical_text_create(void **allocations, const void *input);
 void *cod_lang_native_text_snapshot(const void *input, int c_string);
+
+typedef struct cod_lang_host_arguments cod_lang_host_arguments;
+enum cod_host_arguments_status {
+    COD_HOST_ARGUMENTS_READY,
+    COD_HOST_ARGUMENTS_INVALID,
+    COD_HOST_ARGUMENTS_OUT_OF_MEMORY,
+};
+/* For positive argc the host supplies argc readable pointers. Non-null
+   items must be readable NUL-terminated strings throughout the call.
+   Publish result only on success. Write bad_index only on INVALID, using
+   UINT64_MAX when the vector itself is invalid. */
+int cod_lang_host_arguments_snapshot(int argc, char *const *argv,
+                                     cod_lang_host_arguments **result, uint64_t *bad_index);
+uint64_t cod_lang_host_arguments_count(const cod_lang_host_arguments *arguments);
+/* The immutable CString payload is borrowed until release. Out of range
+   returns NULL, including index zero for an empty snapshot. */
+const void *cod_lang_host_arguments_at(const cod_lang_host_arguments *arguments, uint64_t index);
+void cod_lang_host_arguments_release(cod_lang_host_arguments *arguments);
+
+enum cod_host_path {
+    COD_HOST_EXECUTABLE = 1,
+    COD_HOST_LAUNCH_DIR = 2,
+    COD_HOST_ENTRY_MODULE_PATH = 4,
+    COD_HOST_LAUNCHER_EXECUTABLE = 8,
+    COD_HOST_ENTRY_MODULE_DIR = 16,
+    COD_HOST_PROJECT_ROOT = 32,
+};
+#define COD_HOST_LAUNCH_METADATA (COD_HOST_ENTRY_MODULE_PATH | COD_HOST_LAUNCHER_EXECUTABLE | \
+    COD_HOST_ENTRY_MODULE_DIR | COD_HOST_PROJECT_ROOT)
+enum cod_host_paths_status {
+    COD_HOST_PATHS_READY,
+    COD_HOST_EXECUTABLE_UNAVAILABLE,
+    COD_HOST_LAUNCH_DIR_UNAVAILABLE,
+    COD_HOST_PATHS_OUT_OF_MEMORY,
+};
+/* Prepare the requested paths once before publishing the invocation. The
+   owner is either NULL or the unpublished argv snapshot. Failure leaves it
+   untouched. Success extends it or creates a path-only owner. */
+int cod_lang_host_paths_prepare(unsigned requested, cod_lang_host_arguments **owner);
+const void *cod_lang_host_path(const cod_lang_host_arguments *owner, unsigned path);
+
+enum cod_host_launch_status {
+    COD_HOST_LAUNCH_READY,
+    COD_HOST_LAUNCH_INVALID,
+    COD_HOST_LAUNCH_OUT_OF_MEMORY,
+};
+/* Private setup for an invocation with checked launch metadata demand. The
+   claim detaches only a matching child locator. A negative claim denotes
+   absence (-1) or failure after recognizing the handoff (-2). */
+int cod_lang_host_launch_claim(void);
+int cod_lang_host_launch_prepare(int descriptor, unsigned paths, cod_lang_host_arguments **owner);
+void cod_lang_host_launch_close(int descriptor);
+char *cod_lang_host_executable_path(void);
+
+enum cod_working_directory_status {
+    COD_WORKING_DIRECTORY_READY,
+    COD_WORKING_DIRECTORY_UNAVAILABLE,
+    COD_WORKING_DIRECTORY_OUT_OF_MEMORY,
+};
+/* Attach a fresh immutable CString to the caller's lexical allocations.
+   On failure leave the allocation chain and result unchanged. */
+int cod_lang_lexical_working_directory(void **allocations, void **result);
+
 void *cod_lang_lexical_extent_allocate(void **allocations, uint64_t bytes, uint64_t alignment);
+/* Private activation storage. Keep the zero-initialized record outside
+   its span. Existing stable allocations remain on the separate list. */
+typedef struct cod_lang_lexical_span {
+    void *base;
+    uint64_t capacity, used, page;
+} cod_lang_lexical_span;
+uint64_t cod_lang_lexical_span_reserve(cod_lang_lexical_span *span, uint64_t bytes, uint64_t alignment);
+void *cod_lang_lexical_span_address(const cod_lang_lexical_span *span, uint64_t offset, uint64_t bytes);
+void cod_lang_lexical_span_release(cod_lang_lexical_span *span);
 enum cod_text_slice_status {
     COD_TEXT_SLICE_READY,
     COD_TEXT_SLICE_INVALID,

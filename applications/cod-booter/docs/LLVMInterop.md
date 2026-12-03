@@ -1,8 +1,10 @@
 # Native C providers, LLVM bindings and scoped cleanup
 
-Revision 35 · 2026-11-30 · Confirmed for the first booter: synchronous calls, scoped native handles, LLVM session ownership, C declaration direction, typed `SourceRevision` failure generation and declared owner CTypes for borrowed handles.
+Revision 36 · 2026-12-02 · Confirmed for the first booter: synchronous calls, scoped native handles, LLVM session ownership, C declaration direction, typed `SourceRevision` failure generation and declared owner CTypes for borrowed handles.
 
 ## Design authority
+
+At r36 [D-20-HANDLE-EFFECT](../../../design/DesignAuthorityRegistry.md#d-20-handle-effect) continues P-672 and P-673 from the r35 document. The session example uses `UInt8` and an explicit symbol-selection separator. Its fixed local procedure reads the live session through a synchronous native borrow. The [booter acceptance](../../../CHANGELOG.md#k-booter-ambient-native-session-20261202) covers nested restoration, acquisition failure, and a closed call with no live binding.
 
 At r35 [D-20-C-HANDLES](../../../design/DesignAuthorityRegistry.md#d-20-c-handles) requires every native handle disposal hook to keep the release within native code. The r34 ownership, borrowing and release order continue. CoD cleanup runs as an explicit deferred action under D-17. Check the order on normal and exceptional exit. [User decision](../../../CHANGELOG.md#h-native-handle-disposal-20261130) · [Native handle disposal](#native-handle-disposal)
 
@@ -49,6 +51,8 @@ Checked CoD declarations define the required C behavior interfaces. The seed and
 
 Calls in both directions use synchronous `here` semantics. A body can use direct lexical access in its own supplying activation while that activation is live. Preserve actual owners, access permissions, bounded backing and ordinary or abrupt completion through each call. A provider keeps all lent backing valid for the entire callback, including across nested calls. A callback and its confined views cannot outlive the activation that supplies them. Ordinary feedback, provider failure and CoD abrupt completion remain distinct. Completion crosses the boundary with its original CoD meaning and observes the ordinary cleanup rules.
 
+For the direct `source_use` call and the checked `with_source` relay, a supported single-brace callback can inspect the live return of its lexical supplier. The private callback descriptor retains that supplier's completion through the native call. A nested provider has its own live descriptor and loans. Protected replacement is delivered after native cleanup, while ordinary feedback follows the generated provider interface. If a replacement is canceled by a caught failure, later observations use the restored supplier return.
+
 For [enum arguments, results and normal feedback](../../../design/TypedEnums.md#generated-c-exchange), generate an exact-width carrier and namespaced constants. Validate C-originating normal values before exposing them as CoD enum values. For the [compiler status workload](../../../design/TypedEnums.md#first-workload-and-acceptance), the launcher receives codes 0–7 through the ordinary result channel.
 
 ### Native package providers for nominal regions
@@ -63,15 +67,15 @@ The generated parts and implementation agree on the target C ABI for that build.
 
 Use `func "C"` when the operation can honor the ordinary [CoD function contract](../../../design/SymbolicDynamicScope.md#callable-context-and-memory-access) using its explicit inputs, the owner selected at construction, and local resources. Use `proc "C"` when the implementation requires procedure permissions, including a call to an ordinary CoD procedure. This classification follows transitive behavior. A function may mutate an explicitly writable target, acquire a resource, or report a declared failure. Invoking a supplied synchronous `here` body hands control back to its supplier under that body's own permissions. These operations alone do not require a procedure declaration. The compiler checks CoD bodies and calls. For a handwritten provider, the declaration is a promise its implementation must uphold. Optimizers need independent evidence for memory-effect attributes.
 
-The first-host C interface exposes generated entries, arguments and synchronous callbacks. The actual [object writer](../src/ObjectCompiler.cod) evaluates `@llvmSession` in CoD and supplies the selected handle to the native operation. For a borrow-only constructor, `in session` likewise supplies the actual owner to C. Private TLS slots and installed procedure entry addresses are outside the provider interface. A raw address cannot establish which installation applies on reentry, whether a loan remains live, or which binding context `perform` or `behave` requires. Code needing these operations can express them in CoD and pass selected inputs or an explicit synchronous callback across the boundary.
+The first-host C interface exposes generated entries, arguments and synchronous callbacks. The actual [object writer](../cod/ObjectCompiler.cod) evaluates `@llvmSession` in CoD and supplies the selected handle to the native operation. For a borrow-only constructor, `in session` likewise supplies the actual owner to C. Private TLS slots and installed procedure entry addresses are outside the provider interface. A raw address cannot establish which installation applies on reentry, whether a loan remains live, or which binding context `perform` or `behave` requires. Code needing these operations can express them in CoD and pass selected inputs or an explicit synchronous callback across the boundary.
 
 Check both frontends and generators on a CoD function constructing and inspecting a view under one of two live sessions. The provider must observe the selected owner. Compare with a CoD procedure selecting the session through its symbol. Reject that lookup in a function and reject a call from a function to a named procedure across C linkage. Preserve the declared kind through module selection, the generated loan representation, callback completion, constructor rollback and disposal. A concrete production migration case is [`path_ready`](../native/path_provider.c), which tests the explicitly supplied path owner.
 
-**Implementation status.** Both the C++ seed and the CoD-written booter check `func "C"` and `proc "C"` declarations and generate adapters for ordinary `bool` results. The bundled [`path_ready` declaration](../src/NativeSource.cod) returns `bool` and its caller uses it directly as a predicate. Linked C witnesses exercised both readiness states and invalid result bytes through the booter-generated adapters in both bootstrap modes. The booter verifies a procedure-supplied synchronous callback with supported feedback. Its source checker still rejects feedback obtained from a borrowed array element in the `NativeViews.cod` workload.
+**Implementation status.** Both the C++ seed and the CoD-written booter check `func "C"` and `proc "C"` declarations and generate adapters for ordinary `bool` results. The bundled [`path_ready` declaration](../cod/NativeSource.cod) returns `bool` and its caller uses it directly as a predicate. Linked C witnesses exercised both readiness states and invalid result bytes through the booter-generated adapters in both bootstrap modes. The booter verifies a procedure-supplied synchronous callback with supported feedback. Its source checker still rejects feedback obtained from a borrowed array element in the `NativeViews.cod` workload.
 
 ### Ordinary native Boolean results
 
-An ordinary C-linked operation can declare an independent `bool` result. The [path provider](../native/path_provider.c) tests whether the selected owner holds a canonical path. In [`path_key`](../src/NativeSource.cod), an unprepared owner follows the existing checked failure path.
+An ordinary C-linked operation can declare an independent `bool` result. The [path provider](../native/path_provider.c) tests whether the selected owner holds a canonical path. In [`path_key`](../cod/NativeSource.cod), an unprepared owner follows the existing checked failure path.
 
 ```cod
 func "C" path_ready(handle prepared:PathOwner in P) -> bool where {const owner P};
@@ -145,7 +149,7 @@ handle type LauncherDiagnostics;
 handle type DiagnosticDestination in LauncherDiagnostics;
 ```
 
-The launcher supplies a ready path and keeps its backing live during this invocation. The OS path provider can also stage a child path under a separately acquired instance of the same nominal CType, as specified in the [dependency-edge design](ModuleGraph.md#first-dependency-edge). In the [launcher entry](../src/__main__.cod), the input `Path in A` constrains A to `PathOwner`. The launcher can also lend the [bounded output filename](../../../design/Utf8Strings.md#borrowing-text-for-a-c-call) under that same actual A. It supplies a separate writable record owner D. The diagnostic parameter constrains D to `LauncherDiagnostics`. The generated adapter binds the incoming owner evidence for A and D separately and checks agreement for the two uses of A. The native caller supplies truthful typed provenance and valid backing and keeps both loans live through the synchronous call. The boundary words alone cannot authenticate arbitrary C input. Merely naming an owner CType grants no constructor, allocation or disposal permission. The entry borrows both owners. The launcher retains responsibility for their storage. A host payload may differ from its owner word, as it does for a path; equality for the current diagnostic record is a private provider convention.
+The launcher supplies a ready path and keeps its backing live during this invocation. The OS path provider can also stage a child path under a separately acquired instance of the same nominal CType, as specified in the [dependency-edge design](ModuleGraph.md#first-dependency-edge). In the [launcher entry](../cod/__main__.cod), the input `Path in A` constrains A to `PathOwner`. The launcher can also lend the [bounded output filename](../../../design/Utf8Strings.md#borrowing-text-for-a-c-call) under that same actual A. It supplies a separate writable record owner D. The diagnostic parameter constrains D to `LauncherDiagnostics`. The generated adapter binds the incoming owner evidence for A and D separately and checks agreement for the two uses of A. The native caller supplies truthful typed provenance and valid backing and keeps both loans live through the synchronous call. The boundary words alone cannot authenticate arbitrary C input. Merely naming an owner CType grants no constructor, allocation or disposal permission. The entry borrows both owners. The launcher retains responsibility for their storage. A host payload may differ from its owner word, as it does for a path; equality for the current diagnostic record is a private provider convention.
 
 ### Swarm-qualified owning handles
 
@@ -238,13 +242,13 @@ Declare a symbol with an ownable nominal handle type. The following uses the boo
 export symbol @llvmSession :own handle LLVMSession;
 
 # ObjectCompiler.cod
-symbol from "./NativeLLVM.cod" @llvmSession
+symbol from "./NativeLLVM.cod" @llvmSession;
 using "./NativeLLVM.cod" { LLVMSession, LLVMOpenException, llvm_verify };
 
-proc verify_active() -> u8 {
+proc verify_active() -> UInt8 {
     return llvm_verify(@llvmSession);
 }
-proc verify_new_session() -> u8 throws LLVMOpenException {
+proc verify_new_session() -> UInt8 throws LLVMOpenException {
     effect @llvmSession <- make own handle LLVMSession();
     return verify_active();
 }
@@ -263,7 +267,7 @@ Deferred calls follow [argument preparation and scope exit](../../../design/Exce
 - Exercise identity-only selection across modules, a direct intermediate procedure with no session parameter, and the existing native loan words. Reject a demanded path with no installation, a wrong handle type, extraction and an escaping borrow.
 - Exercise nested sessions A and B of the same CType on normal return and exceptional exit. Observe B during the inner call, a deferred use of B before its destruction, and A on resumption in the outer scope. A failed inner constructor rolls back before its typed catch, preserves A and registers zero B destructors.
 - Check a dependent owning child under the selected session, child destruction with that parent still live, and one destructor per successful owning acquisition. Cover prepared versus delayed lookup and the rejected iteration loan.
-- Install the checked effect in the real [object writer](../src/ObjectCompiler.cod) and use it across a CoD procedure call. Keep LLVM construction, verification, emission, and the existing `LLVMOpenException` reporting observable. The C-facing operations continue to take explicit borrows.
+- Install the checked effect in the real [object writer](../cod/ObjectCompiler.cod) and use it across a CoD procedure call. Keep LLVM construction, verification, emission, and the existing `LLVMOpenException` reporting observable. The C-facing operations continue to take explicit borrows.
 
 This scope covers fresh owning construction in a procedure’s dynamic effect scope. It adds no native-handle field storage, general consuming handle parameter, TLS disposal ABI or fallible-destructor policy.
 
@@ -287,6 +291,8 @@ The first generated boundary serves the indexed source, scratch and LLVM operati
 ### Declarations and the first host call
 
 **Direction of a checked declaration.** For both `func "C"` and `proc "C"`, a bodyless declaration selects a C-provided operation and a declaration with a CoD body defines an entry callable through its generated adapter. The entry must meet the declared callable kind and the checked requirements of its CoD body. Ordinary module lookup resolves the declaration and signature, and the generator diagnoses conflicting definitions of the same boundary identity. An unmarked CoD declaration or module export alone has no C linkage. A bodyless constructor named for a `handle type` declares its admitted arguments and failures. The generator also emits one disposal hook per owning CType for the provider to implement.
+
+For a directly selected local synchronous C procedure with independent scalar inputs and result, the prepared signature supplies the ordinary scalar compatibility checks in all three booter commands. Prepare actuals once in written order and use permitted widening at the actual. A failed operand skips native entry. A fixed ordinary defer can discard the scalar result while retaining the actuals prepared at registration.
 
 The booter object command emits a bridge for a checked C entry with independent scalar inputs or borrowed handles and immutable text. It delivers a scalar or nominal enum result after the private CoD activation finishes cleanup. The generated adapter still validates loans and enum values and owns any text snapshot. Entries in one artifact share thread-local crossing state, so reentry preserves the outer execution's exception history. An escaping failure takes the terminal diagnostic path. An entry-only artifact can link to the native launcher's main, and an entry with ordinary top-level execution still provides a CoD main.
 
@@ -362,7 +368,7 @@ The proposed build starts with the existing seed, checks the declarations, gener
 
 ### Builtin catalog and rejection reporting
 
-The booter uses a scoped native `IntrinsicCatalog`. Its checked synchronous use operation lends the spelling bytes and export rows together. Both readonly views belong to the same actual catalog owner B for the duration of the callback. A row’s module and name spans index those exact bytes. Each span must satisfy `first <= past <= byte_count`. Seed and booter consume one canonical definition of spellings, kinds, identities and checkedness. The generated adapter validates both foreign views, and the object callback reads the original backing. `ModuleExports` uses the declared C element layout for both foreign loans and managed arrays. Managed rows can be writable under their ordinary owner and target permissions. [Builtin definitions](../../../cod/lang_intrinsic_catalog.h) · [CoD row layout](../src/ModuleExportStorage.cod)
+The booter uses a scoped native `IntrinsicCatalog`. Its checked synchronous use operation lends the spelling bytes and export rows together. Both readonly views belong to the same actual catalog owner B for the duration of the callback. A row’s module and name spans index those exact bytes. Each span must satisfy `first <= past <= byte_count`. Seed and booter consume one canonical definition of spellings, kinds, identities and checkedness. The generated adapter validates both foreign views, and the object callback reads the original backing. `ModuleExports` uses the declared C element layout for both foreign loans and managed arrays. Managed rows can be writable under their ordinary owner and target permissions. [Builtin definitions](../../../cod/lang_intrinsic_catalog.h) · [CoD row layout](../cod/graph/ModuleExportStorage.cod)
 
 ```cod
 export handle type IntrinsicCatalog;

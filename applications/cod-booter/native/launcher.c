@@ -1,17 +1,37 @@
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE 1
+#endif
+
 #include "cod_providers.h"
 
 #include "cod_region_storage.h"
 #include "compile_diagnostic.h"
 #include "path_owner.h"
 #include "provider_output.h"
+#include "native/provider_text.h"
+#include "toolchain_path.h"
+#include "../../../cod/runtime/cod_lang_host_launch.h"
+#include "../../../cod/runtime/cod_lang_runtime.h"
 
+#include <errno.h>
 #include <inttypes.h>
+#include <spawn.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#if defined(__linux__)
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#endif
 
 #include <llvm-c/Target.h>
+
+extern char **environ;
 
 _Static_assert(UINTPTR_MAX <= UINT64_MAX, "launcher handles require a pointer that fits in a handle word");
 
@@ -67,7 +87,6 @@ static const char *unsupported_source_form(uint32_t code) {
     case 30: return "owning exception result";
     case 33: return "owning make exception expression";
     case 35: return "borrowed reference result";
-    case 36: return "writable owning exception catch";
     case 37: return "ordinary construction";
     case 40: return "bodyless deferred exception handler";
     case 41: return "lexical callable value";
@@ -76,11 +95,10 @@ static const char *unsupported_source_form(uint32_t code) {
     case 44: return "rethrow with an explicit cause";
     case 45: return "named call argument";
     case 46: return "reference assignment in a construction initializer";
-    case 47: return "defer accumulating in an ordinary loop body";
     case 48: return "repeated lexical construction in an ordinary loop body";
     case 51: return "repeated handle acquisition in an ordinary loop body";
     case 58: return "unproved C constructor operand type";
-    case 63: return "supplier-owned allocation or defer in a single-brace here body";
+    case 63: return "supplier-owned allocation in a single-brace here body";
     case 65: return "selection of an imported here signature";
     case 71: return "unproved native here feedback type";
     case 152: return "generic type instantiation";
@@ -120,8 +138,14 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fprintf(stderr, ": error: numeric type suffix has been retired. Write the numeral followed by :%s\n",
                 types[diagnostic->code - 151]);
     }
-    else if (diagnostic->stage == 3 && diagnostic->code == 178)
+    else if ((diagnostic->stage == 3 || diagnostic->stage == 4) && diagnostic->code == 178)
         fputs(": error: integer literal is outside the selected scalar type's range\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 179)
+        fputs(": error: brand backing type must be a builtin numeric type\n", stderr);
+    else if (diagnostic->stage == 5 && diagnostic->code == 22)
+        fputs(": error: bottom type (`⊥`): never returns normally\n", stderr);
+    else if (diagnostic->stage == 4 && diagnostic->code == 183)
+        fputs(": error: bottom type (`⊥`): never returns normally. Only scalar and void returns can be prepared in a bottom body\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 36)
         fputs(": error: expected a range header of the form 'for (name in lower .. upper)'\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 37)
@@ -156,6 +180,48 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: case pattern is outside the supported compiler profile\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 49)
         fputs(": error: the unbraced throwing arm requires an unguarded catch-all\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 57)
+        fputs(": error: only arms are allowed as direct case items\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 202)
+        fputs(": error: ordinary module items must precede the postpon suffix\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 203)
+        fputs(": error: postpon is only allowed at module top level\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 204)
+        fputs(": error: expected a block after postpon\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 205)
+        fputs(": error: a postpon body requires single braces\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 231)
+        fputs(": error: expected 'as' between the actual and required owner roots\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 232)
+        fputs(": error: expected '(owner:Schema { actual as required })'\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 206)
+        fputs(": error: this binding is established after the postpon suffix runs\n", stderr);
+    else if (diagnostic->stage == 5 && diagnostic->code == 207)
+        fputs(": error: a root deferred catch with postpon is outside the supported compiler profile\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 208)
+        fputs(": error: dependency startup requires a retained module activation here\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 209)
+        fputs(": error: dependency startup requires an ordinary command entry in this object profile\n", stderr);
+    else if (diagnostic->stage == 5 && diagnostic->code == 210)
+        fputs(": error: this module binding is unproved on a recovering startup path\n", stderr);
+    else if (diagnostic->stage == 5 && diagnostic->code == 211)
+        fputs(": error: module cleanup registration from a startup catch is outside the supported compiler profile\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 212)
+        fputs(": error: this value symbol type is outside the supported scalar symbol profile\n", stderr);
+    else if (diagnostic->stage == 5 && diagnostic->code == 213)
+        fputs(": error: this scalar symbol supply is unproved at its use\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 214)
+        fputs(": error: this owning region name has already been consumed\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 215)
+        fputs(": error: local region holder transfer requires matching access in this compiler profile\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 216)
+        fputs(": error: region holder transfer requires the same nominal schema\n", stderr);
+    else if (diagnostic->stage == 5 && diagnostic->code == 217)
+        fputs(": error: a transferred region may be released before this deferred use\n", stderr);
+    else if (diagnostic->stage == 5 && diagnostic->code == 218)
+        fputs(": error: region custody is unproved at this use after consuming call entry\n", stderr);
+    else if ((diagnostic->stage == 3 || diagnostic->stage == 4) && diagnostic->code == 230)
+        fputs(": error: structural owner binding is outside the supported compiler profile\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 50)
         fputs(": error: expected ref after not init\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 51)
@@ -166,6 +232,8 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: expected '(expression -> capacity)' in region construction\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 77)
         fputs(": error: catch annotation must name an exception type\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 177)
+        fputs(": error: supplier defer cannot capture this callback offer or enclosing catch binding\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 7)
         fputs(": error: native handle binding is unproved on this path\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 13)
@@ -218,20 +286,40 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: no such initializer field in the selected construction\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 176)
         fputs(": error: no such root field in the selected region schema\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 234)
+        fputs(": error: placement already initializes this fixed field\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 235)
+        fputs(": error: managed construction through 'by' is outside the supported compiler profile\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 142)
         fputs(": error: declaration conflicts with a protected symbol name\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 143)
-        fputs(": error: on returning is outside the supported compiler profile\n", stderr);
+        fputs(": error: this if returning pattern or supplier route is outside the supported compiler profile\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 180)
+        fputs(": error: if returning requires deferred execution in a lexical return destination\n", stderr);
+    else if (diagnostic->stage == 4 && diagnostic->code == 181)
+        fputs(": error: this return pattern needs an independently completed scalar value result\n", stderr);
+    else if (diagnostic->stage == 4 && diagnostic->code == 182)
+        fputs(": error: return pattern type cannot match the completed result type\n", stderr);
+    else if (diagnostic->stage == 4 && diagnostic->code == 184)
+        fputs(": error: this return pattern arm needs independent result evidence outside the supported operand profile\n", stderr);
+    else if (diagnostic->stage == 4 && diagnostic->code == 201)
+        fputs(": error: the selected case place has no proved lifetime beyond its arm\n", stderr);
+    else if (diagnostic->stage == 4 && diagnostic->code == 185)
+        fputs(": error: case pattern type cannot match the subject type\n", stderr);
+    else if (diagnostic->stage == 4 && diagnostic->code == 194)
+        fputs(": error: membership test cannot match the operand type\n", stderr);
+    else if (diagnostic->stage == 4 && diagnostic->code == 195)
+        fputs(": error: type membership is outside the supported compiler profile\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 146)
         fputs(": error: type synonym cycle has no defining type\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 148)
         fputs(": error: grouped fixed references are outside the supported compiler profile\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 148)
         fputs(": error: a fixed reference cannot be rebound\n", stderr);
-    else if (diagnostic->stage == 3 && diagnostic->code == 144)
-        fputs(": error: this signed integer operand requires an enum assertion\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 145)
         fputs(": error: a negative enum code requires an unsuffixed signed 64-bit operand\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 47)
+        fputs(": error: a delayed action cannot use a loop index after its iteration ends\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 49)
         fputs(": error: a declaration in a loop body or else requires an explicit {{ ... }} scope\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 50)
@@ -334,7 +422,7 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
     else if (diagnostic->stage == 3 && diagnostic->code == 101)
         fputs(": error: text results require a readonly, non-null owner-qualified reference\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 102)
-        fputs(": error: make String requires a text operand\n", stderr);
+        fputs(": error: expected a text operand\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 103)
         fputs(": error: const owner cannot allocate storage\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 104)
@@ -347,8 +435,6 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: a direct place parameter requires writable val var String storage\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 110)
         fputs(": error: a direct String place requires a String or CString source\n", stderr);
-    else if (diagnostic->stage == 3 && diagnostic->code == 111)
-        fputs(": error: dependency initialization is outside the supported object profile\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 116)
         fputs(": error: named region checking is outside the current compiler profile\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 117)
@@ -382,7 +468,7 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
     else if (diagnostic->stage == 4 && diagnostic->code == 21)
         fputs(": error: const owner cannot supply allocation access to the callee\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 23)
-        fputs(": error: native case requires a Boolean, enum, or null subject in this compiler profile\n", stderr);
+        fputs(": error: case subject type is outside the supported compiler profile\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 24)
         fputs(": error: native case pattern is outside the supported compiler profile\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 25)
@@ -427,6 +513,12 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: selected transfer form is outside the supported compiler profile\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 44)
         fputs(": error: transfer method selection requires an unproved owner equality\n", stderr);
+    else if (diagnostic->stage == 4 && diagnostic->code == 187)
+        fputs(": error: no applicable predecessor for '(+)'\n", stderr);
+    else if (diagnostic->stage == 4 && diagnostic->code == 188)
+        fputs(": error: the selected '(+)' method needs an unresolved receiving interpretation\n", stderr);
+    else if (diagnostic->stage == 4 && diagnostic->code == 189)
+        fputs(": error: owning native handle effect has no proved live binding here\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 45)
         fputs(": error: selected callable has no supported native import signature\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 46)
@@ -459,6 +551,8 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: selected source dependency could not be checked\n", stderr);
     else if (diagnostic->stage == 2 && diagnostic->code == module_dependency_unsupported)
         fputs(": error: selected source dependency is outside the supported object profile\n", stderr);
+    else if (diagnostic->stage == 2 && diagnostic->code == module_entry_dependency)
+        fputs(": error: an entry module cannot be selected as a dependency\n", stderr);
     else if (diagnostic->stage == 2 && diagnostic->code == module_graph_storage_failed)
         fputs(": error: could not allocate dependency graph storage\n", stderr);
     else if (diagnostic->stage == 2 && diagnostic->code == module_depth_unproved)
@@ -568,16 +662,19 @@ static int finish_command(const char *input, cod_native_status result, compiler_
     bool package_failure = false;
     bool has_source_reports = false;
     uint8_t latest_source_stage = 0;
+    uint64_t retained = 0;
     for (cod_booter_diagnostic_event *event = diagnostic->first_event; event;) {
         cod_booter_diagnostic_event *next = event->next;
         if (event->kind == cod_booter_package_report) {
             const cod_booter_package_diagnostic *package = (const cod_booter_package_diagnostic *)event;
             report_package(package);
+            ++retained;
             report_dependency_notes(event, 0);
             package_failure |= package->kind != package_shadow;
         } else if (event->kind == cod_booter_symbol_report) {
             const cod_booter_symbol_diagnostic *symbol = (const cod_booter_symbol_diagnostic *)event;
             report_symbol(symbol);
+            ++retained;
             report_dependency_notes(event, 0);
             has_source_reports = true;
             latest_source_stage = symbol->location.stage;
@@ -588,6 +685,7 @@ static int finish_command(const char *input, cod_native_status result, compiler_
                 report(path, status, &batch->reports[i]);
                 report_dependency_notes(event, i);
             }
+            retained += batch->count;
             has_source_reports = true;
             latest_source_stage = batch->reports[0].stage;
         }
@@ -604,14 +702,18 @@ static int finish_command(const char *input, cod_native_status result, compiler_
     } else if (status != cod_enum_CompilerStatusx2ecod_14_CompilerStatus_member_Complete) {
         const bool detailed_package_failure = package_failure && diagnostic->primary.stage == 2 &&
             diagnostic->primary.code == module_package_diagnostic;
-        const bool limited = status == cod_enum_CompilerStatusx2ecod_14_CompilerStatus_member_DiagnosticsIncomplete;
+        const bool incomplete = status == cod_enum_CompilerStatusx2ecod_14_CompilerStatus_member_DiagnosticsIncomplete;
         if (!detailed_package_failure && !diagnostic->primary_retained &&
-            (!limited || diagnostic->primary.code != 0) &&
+            (!incomplete || diagnostic->primary.code != 0) &&
             (!has_source_reports || diagnostic->primary.stage != latest_source_stage))
             report(input, status, &diagnostic->primary);
-        if (limited)
-            fprintf(stderr, "%s: diagnostic limit %" PRIu64 " reached; coverage incomplete\n",
-                input, diagnostic->finding_limit);
+        if (incomplete) {
+            if (diagnostic->finding_limit != 0 && retained >= diagnostic->finding_limit)
+                fprintf(stderr, "%s: diagnostic limit %" PRIu64 " reached; coverage incomplete\n",
+                    input, diagnostic->finding_limit);
+            else
+                fprintf(stderr, "%s: semantic checks remain; diagnostic coverage incomplete\n", input);
+        }
         if (diagnostic->snapshot_failed)
             fprintf(stderr, "%s: error: could not retain the complete source diagnostics\n", input);
     }
@@ -621,18 +723,23 @@ static int finish_command(const char *input, cod_native_status result, compiler_
     return result == COD_NATIVE_OK ? status : 70;
 }
 
+typedef struct {
+    uint64_t graph_capacity;
+    uint64_t string_limit;
+} graph_limits;
+
 static cod_native_status check_declarations(const char *source, cod_booter_diagnostic_sink *diagnostic,
-                                            compiler_status *status) {
+                                            graph_limits limits, compiler_status *status) {
     const cod_booter_path_owner root = {source, strlen(source), COD_BOOTER_PATH_LAUNCHER};
     const cod_native_loan argument_owner = {&root, (uint64_t)(uintptr_t)&root};
     cod_native_loan destination;
     const cod_native_Path_borrow input = {(uint64_t)(uintptr_t)source, argument_owner.owner};
     const cod_native_DiagnosticDestination_borrow record = diagnostic_record(diagnostic, &destination);
-    return cod_native_check_cli_entry(&input, &record, &argument_owner, &destination, status);
+    return cod_native_check_cli_entry(&input, &record, limits.graph_capacity, limits.string_limit, &argument_owner, &destination, status);
 }
 
 static cod_native_status generate_providers(const char *source, const char *directory, cod_booter_diagnostic_sink *diagnostic,
-                                           compiler_status *status) {
+                                           graph_limits limits, compiler_status *status) {
     const cod_booter_path_owner root = {source, strlen(source), COD_BOOTER_PATH_LAUNCHER};
     const cod_booter_path_owner output = {directory, strlen(directory), COD_BOOTER_PATH_LAUNCHER};
     const cod_native_loan input_owner = {&root, (uint64_t)(uintptr_t)&root};
@@ -641,11 +748,12 @@ static cod_native_status generate_providers(const char *source, const char *dire
     const cod_native_Path_borrow input = {(uint64_t)(uintptr_t)source, input_owner.owner};
     const cod_native_Path_borrow target = {(uint64_t)(uintptr_t)directory, output_owner.owner};
     const cod_native_DiagnosticDestination_borrow record = diagnostic_record(diagnostic, &destination);
-    return cod_native_providers_cli_entry(&input, &target, &record, &input_owner, &output_owner, &destination, status);
+    return cod_native_providers_cli_entry(&input, &target, &record, limits.graph_capacity, limits.string_limit,
+                                          &input_owner, &output_owner, &destination, status);
 }
 
 static cod_native_status compile(const char *source, const char *object, cod_booter_diagnostic_sink *diagnostic,
-                                 compiler_status *status) {
+                                 graph_limits limits, compiler_status *status) {
     const cod_booter_path_owner root = {source, strlen(source), COD_BOOTER_PATH_LAUNCHER};
     const cod_native_loan argument_owner = {&root, (uint64_t)(uintptr_t)&root};
     cod_native_loan destination;
@@ -653,20 +761,369 @@ static cod_native_status compile(const char *source, const char *object, cod_boo
     const size_t output_size = strlen(object);
     const cod_native_text output = {(const uint8_t *)object, output_size, output_size + 1};
     const cod_native_DiagnosticDestination_borrow record = diagnostic_record(diagnostic, &destination);
-    return cod_native_compile_cli_entry(&input, &output, &record, &argument_owner, &destination, status);
+    return cod_native_compile_cli_entry(&input, &output, &record, limits.graph_capacity, limits.string_limit,
+                                        &argument_owner, &destination, status);
 }
 
-static bool parse_finding_limit(const char *digits, uint64_t *limit) {
+typedef struct {
+    unsigned paths;
+    char *values[COD_HOST_LAUNCH_FIELD_COUNT];
+} hosted_selection;
+
+typedef struct {
+    uint64_t first, past;
+} hosted_path_span;
+
+static bool valid_hosted_path(cod_native_stage_host_launch_view1 keys, hosted_path_span span) {
+    return keys.base && span.first < span.past && span.past <= keys.count &&
+        span.past - span.first < (uint64_t)PTRDIFF_MAX && keys.base[span.first] == '/' &&
+        !memchr(keys.base + span.first, 0, (size_t)(span.past - span.first));
+}
+
+static void dispose_hosted_selection(hosted_selection *selection) {
+    for (unsigned field = 0; field < COD_HOST_LAUNCH_FIELD_COUNT; ++field)
+        free(selection->values[field]);
+}
+
+cod_native_status cod_native_stage_host_launch_impl(cod_native_HostLaunchCapture_borrow loan,
+    cod_native_stage_host_launch_view1 keys, uint64_t first, uint64_t past,
+    uint64_t project_first, uint64_t project_past, uint64_t paths, uint64_t *result) {
+    if (!loan.owner || loan.payload != loan.owner || (uint64_t)(uintptr_t)loan.owner != loan.owner ||
+        !paths || (paths & ~(uint64_t)COD_HOST_LAUNCH_METADATA)) return COD_NATIVE_BOUNDARY_ERROR;
+    hosted_selection *selected = (hosted_selection *)(uintptr_t)loan.owner;
+    if (selected->paths) return COD_NATIVE_BOUNDARY_ERROR;
+    hosted_path_span spans[COD_HOST_LAUNCH_FIELD_COUNT] = {0};
+    if (paths & (COD_HOST_ENTRY_MODULE_PATH | COD_HOST_ENTRY_MODULE_DIR)) {
+        const hosted_path_span entry = {first, past};
+        if (!valid_hosted_path(keys, entry)) return COD_NATIVE_BOUNDARY_ERROR;
+        if (paths & COD_HOST_ENTRY_MODULE_PATH) spans[COD_HOST_LAUNCH_ENTRY] = entry;
+        if (paths & COD_HOST_ENTRY_MODULE_DIR) {
+            uint64_t parent = past;
+            while (keys.base[parent - 1] != '/') --parent;
+            if (parent > first + 1) --parent;
+            spans[COD_HOST_LAUNCH_ENTRY_DIR] = (hosted_path_span){first, parent};
+        }
+    }
+    if (project_first || project_past) {
+        const hosted_path_span project = {project_first, project_past};
+        if (!(paths & COD_HOST_PROJECT_ROOT) || !valid_hosted_path(keys, project))
+            return COD_NATIVE_BOUNDARY_ERROR;
+        spans[COD_HOST_LAUNCH_PROJECT] = project;
+    }
+    hosted_selection prepared = {.paths = (unsigned)paths};
+    for (unsigned field = 0; field < COD_HOST_LAUNCH_FIELD_COUNT; ++field) {
+        const hosted_path_span span = spans[field];
+        if (span.first == span.past) continue;
+        const size_t length = (size_t)(span.past - span.first);
+        char *value = malloc(length + 1);
+        if (!value) {
+            dispose_hosted_selection(&prepared);
+            *result = ENOMEM;
+            return COD_NATIVE_OK;
+        }
+        memcpy(value, keys.base + span.first, length);
+        value[length] = 0;
+        prepared.values[field] = value;
+    }
+    *selected = prepared;
+    *result = 0;
+    return COD_NATIVE_OK;
+}
+
+static cod_native_status compile_hosted(const char *source, const char *object, const char *directory,
+                                        hosted_selection *selection,
+                                        cod_booter_diagnostic_sink *diagnostic, graph_limits limits,
+                                        compiler_status *status) {
+    const cod_booter_path_owner root = {source, strlen(source), COD_BOOTER_PATH_LAUNCHER};
+    const cod_booter_path_owner staging = {directory, strlen(directory), COD_BOOTER_PATH_LAUNCHER};
+    const cod_native_loan input_owner = {&root, (uint64_t)(uintptr_t)&root};
+    const cod_native_loan staging_owner = {&staging, (uint64_t)(uintptr_t)&staging};
+    const cod_native_loan capture_owner = {selection, (uint64_t)(uintptr_t)selection};
+    cod_native_loan destination;
+    const cod_native_Path_borrow input = {(uint64_t)(uintptr_t)source, input_owner.owner};
+    const cod_native_Path_borrow target = {(uint64_t)(uintptr_t)directory, staging_owner.owner};
+    const cod_native_HostLaunchCapture_borrow capture = {capture_owner.owner, capture_owner.owner};
+    const size_t output_size = strlen(object);
+    const cod_native_text output = {(const uint8_t *)object, output_size, output_size + 1};
+    const cod_native_DiagnosticDestination_borrow record = diagnostic_record(diagnostic, &destination);
+    return cod_native_hosted_cli_entry(&input, &output, &target, &capture, &record, limits.graph_capacity, limits.string_limit,
+                                       &input_owner, &staging_owner, &capture_owner, &destination, status);
+}
+
+static char *staged_path(const char *directory, const char *name) {
+    const size_t length = strlen(directory);
+    const size_t suffix = strlen(name) + 2;
+    if (length > SIZE_MAX - suffix) {
+        errno = EOVERFLOW;
+        return NULL;
+    }
+    char *path = malloc(length + suffix);
+    if (path) snprintf(path, length + suffix, "%s/%s", directory, name);
+    return path;
+}
+
+static int wait_for_child(pid_t child) {
+    int status;
+    while (waitpid(child, &status, 0) < 0) {
+        if (errno == EINTR) continue;
+        perror("cod-booter: wait for child");
+        return 70;
+    }
+    if (WIFEXITED(status)) return WEXITSTATUS(status);
+    if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
+    return 70;
+}
+
+static int child_status(const char *file, const char **arguments, bool search_path) {
+    pid_t child;
+    const int error = search_path ?
+        posix_spawnp(&child, file, NULL, NULL, (char *const *)arguments, environ) :
+        posix_spawn(&child, file, NULL, NULL, (char *const *)arguments, environ);
+    if (error) {
+        fprintf(stderr, "cod-booter: could not start %s: %s\n", file, strerror(error));
+        return 70;
+    }
+    return wait_for_child(child);
+}
+
+#if defined(__linux__)
+static bool write_launch_bytes(int fd, const void *bytes, size_t size) {
+    const uint8_t *cursor = bytes;
+    while (size) {
+        const ssize_t sent = write(fd, cursor, size);
+        if (sent < 0 && errno == EINTR) continue;
+        if (sent <= 0) return false;
+        cursor += sent;
+        size -= (size_t)sent;
+    }
+    return true;
+}
+
+static int make_launch_receipt(const hosted_selection *selection) {
+    char *launcher = NULL;
+    if (selection->paths & COD_HOST_LAUNCHER_EXECUTABLE) {
+        launcher = cod_lang_host_executable_path();
+        if (!launcher) return -1;
+    }
+    const char *values[COD_HOST_LAUNCH_FIELD_COUNT];
+    cod_host_launch_record record = {.signature = COD_HOST_LAUNCH_SIGNATURE, .paths = selection->paths};
+    for (unsigned field = 0; field < COD_HOST_LAUNCH_FIELD_COUNT; ++field) {
+        values[field] = field == COD_HOST_LAUNCHER_IMAGE ? launcher : selection->values[field];
+        if (values[field]) record.sizes[field] = strlen(values[field]);
+    }
+    int fd = memfd_create("cod hosted launch", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (fd >= 0 && fd < 3) {
+        const int moved = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+        const int error = errno;
+        close(fd);
+        fd = moved;
+        errno = error;
+    }
+    if (fd >= 0) {
+        bool written = write_launch_bytes(fd, &record, sizeof(record));
+        for (unsigned field = 0; written && field < COD_HOST_LAUNCH_FIELD_COUNT; ++field)
+            written = write_launch_bytes(fd, values[field], (size_t)record.sizes[field]);
+        if (!written || fcntl(fd, F_ADD_SEALS, COD_HOST_LAUNCH_SEALS) < 0) {
+            const int error = errno;
+            close(fd);
+            fd = -1;
+            errno = error;
+        }
+    }
+    free(launcher);
+    return fd;
+}
+
+static char **launch_environment(char *locator) {
+    const char prefix[] = COD_HOST_LAUNCH_LOCATOR "=";
+    size_t size = 0;
+    while (environ[size]) {
+        if (size >= SIZE_MAX / sizeof(char *) - 2) {
+            errno = EOVERFLOW;
+            return NULL;
+        }
+        ++size;
+    }
+    char **environment = malloc((size + 2) * sizeof(*environment));
+    if (!environment) return NULL;
+    size_t kept = 0;
+    for (size_t index = 0; index < size; ++index)
+        if (strncmp(environ[index], prefix, sizeof(prefix) - 1) != 0)
+            environment[kept++] = environ[index];
+    environment[kept++] = locator;
+    environment[kept] = NULL;
+    return environment;
+}
+
+static void stamp_launch_pid(char *digits) {
+    uint32_t pid = (uint32_t)getpid();
+    for (size_t i = COD_HOST_LAUNCH_PID_DIGITS; i > 0; --i) {
+        digits[i - 1] = "0123456789abcdef"[pid & 15];
+        pid >>= 4;
+    }
+}
+
+static int launch_with_metadata(const char *image, const char **arguments, const hosted_selection *selection) {
+    int fd = make_launch_receipt(selection);
+    if (fd < 0) {
+        perror("cod-booter: prepare launch metadata");
+        return 70;
+    }
+    char marker[sizeof(COD_HOST_LAUNCH_LOCATOR) + COD_HOST_LAUNCH_LOCATOR_SIZE + 1];
+    struct stat info;
+    char **environment = NULL;
+    if (!fstat(fd, &info) &&
+        snprintf(marker, sizeof(marker), "%s=%08x:%016" PRIx64 ":%016" PRIx64 ":%08x",
+            COD_HOST_LAUNCH_LOCATOR, (unsigned)fd, (uint64_t)info.st_dev, (uint64_t)info.st_ino, 0u) ==
+            (int)sizeof(marker) - 1)
+        environment = launch_environment(marker);
+    if (!environment) {
+        perror("cod-booter: prepare launch metadata locator");
+        close(fd);
+        return 70;
+    }
+    char *pid_digits = marker + sizeof(marker) - 1 - COD_HOST_LAUNCH_PID_DIGITS;
+    const pid_t child = fork();
+    if (!child) {
+        stamp_launch_pid(pid_digits);
+        if (fcntl(fd, F_SETFD, 0) >= 0) execve(image, (char *const *)arguments, environment);
+        const char failure[] = "cod-booter: could not start hosted command with launch metadata\n";
+        (void)write(STDERR_FILENO, failure, sizeof(failure) - 1);
+        _exit(70);
+    }
+    if (child < 0) perror("cod-booter: fork hosted command");
+    close(fd);
+    free(environment);
+    return child < 0 ? 70 : wait_for_child(child);
+}
+#endif
+
+static int start_image(const char *image, const char **arguments, const hosted_selection *selection) {
+    if (!selection->paths) return child_status(image, arguments, false);
+#if defined(__linux__)
+    return launch_with_metadata(image, arguments, selection);
+#else
+    fputs("cod-booter: hosted launch metadata is unavailable on this host\n", stderr);
+    return 70;
+#endif
+}
+
+static int launch_image(const char *source, const char *image, char *const *tail, const hosted_selection *selection) {
+    const char *empty_command[] = {source, NULL};
+    if (!tail[0]) return start_image(image, empty_command, selection);
+
+    size_t count = 0;
+    while (tail[count]) ++count;
+    if (count > SIZE_MAX / sizeof(const char *) - 2) {
+        fputs("cod-booter: too many application arguments\n", stderr);
+        return 70;
+    }
+    const char **command = malloc((count + 2) * sizeof(*command));
+    if (!command) {
+        perror("cod-booter: prepare application arguments");
+        return 70;
+    }
+    command[0] = source;
+    for (size_t index = 0; index < count; ++index) command[index + 1] = tail[index];
+    command[count + 1] = NULL;
+    const int status = start_image(image, command, selection);
+    free(command);
+    return status;
+}
+
+static int link_and_run(const char *source, const char *dir, const char *object,
+                        const char *providers, const char *image, const char *native_input,
+                        char *const *tail, const hosted_selection *selection) {
+    const char *selected_runtime = getenv("COD_RUNTIME_ARCHIVE");
+    char *runtime = selected_runtime && *selected_runtime ?
+        realpath(selected_runtime, NULL) : cod_booter_toolchain_path("lib/libcod-runtime.a", true);
+    if (!runtime) {
+        perror("cod-booter: locate the host runtime");
+        return 70;
+    }
+    char *native = native_input ? realpath(native_input, NULL) : NULL;
+    if (native_input && !native) {
+        fprintf(stderr, "cod-booter: cannot open native input %s: %s\n", native_input, strerror(errno));
+        free(runtime);
+        return 70;
+    }
+    const char *cc = getenv("CC");
+    if (!cc || !*cc) cc = "clang";
+    const char *link[] = {cc, "-I", dir, object, providers, "-o", image,
+                          native ? native : runtime, native ? runtime : NULL, NULL};
+    const int linked = child_status(cc, link, true);
+    free(native);
+    free(runtime);
+    return linked ? linked : launch_image(source, image, tail, selection);
+}
+
+static int run_source(const char *source, const char *native_input, char *const *tail,
+                      cod_booter_diagnostic_sink *diagnostic, graph_limits limits) {
+    const char *temp = getenv("TMPDIR");
+    if (!temp || temp[0] != '/') temp = "/tmp";
+    char *directory = staged_path(temp, "cod-booter.XXXXXX");
+    if (!directory || !mkdtemp(directory)) {
+        perror("cod-booter: create private run directory");
+        free(directory);
+        return 70;
+    }
+    char *object = staged_path(directory, "command.o");
+    char *header = staged_path(directory, COD_PROVIDER_HEADER_NAME);
+    char *providers = staged_path(directory, COD_PROVIDER_STUBS_NAME);
+    char *image = staged_path(directory, "command");
+    int result = 70;
+    if (object && header && providers && image) {
+        compiler_status status = 0;
+        hosted_selection selected = {0};
+        const cod_native_status compiled = compile_hosted(source, object, directory, &selected, diagnostic, limits, &status);
+        result = finish_command(source, compiled, status, diagnostic);
+        if (!result) result = link_and_run(source, directory, object, providers, image, native_input, tail, &selected);
+        dispose_hosted_selection(&selected);
+    } else {
+        fputs("cod-booter: could not allocate staging paths\n", stderr);
+    }
+    char *paths[] = {image, providers, header, object};
+    for (size_t index = 0; index < sizeof(paths) / sizeof(paths[0]); ++index) {
+        if (paths[index]) {
+            unlink(paths[index]);
+            free(paths[index]);
+        }
+    }
+    const int removed = rmdir(directory);
+    if (removed < 0) perror("cod-booter: remove private run directory");
+    free(directory);
+    return result ? result : (removed == 0 ? 0 : 70);
+}
+
+typedef enum { exact, graph_bytes, string_entries } limit_scale;
+
+static bool parse_limit(const char *digits, limit_scale scale, uint64_t ceiling, uint64_t *limit) {
     uint64_t parsed = 0;
-    if (!*digits) return false;
-    for (; *digits; ++digits) {
-        if (*digits < '0' || *digits > '9') return false;
-        const uint64_t digit = (uint64_t)(*digits - '0');
-        if (parsed > (UINT64_MAX - digit) / 10) return false;
+    while (*digits >= '0' && *digits <= '9') {
+        const uint64_t digit = (uint64_t)(*digits++ - '0');
+        if (parsed > (ceiling - digit) / 10) return false;
         parsed = parsed * 10 + digit;
     }
     if (!parsed) return false;
-    *limit = parsed;
+    uint64_t multiplier = 1;
+    if (*digits) {
+        if (scale == exact || digits[1]) return false;
+        switch (*digits) {
+        case 'k': case 'K': multiplier = scale == graph_bytes ? 1024 : 1000; break;
+        case 'm': case 'M': multiplier = scale == graph_bytes ? UINT64_C(1048576) : 1000000; break;
+        case 'g': case 'G':
+            if (scale != graph_bytes) return false;
+            multiplier = UINT64_C(1073741824);
+            break;
+        case 'b': case 'B':
+            if (scale != string_entries) return false;
+            multiplier = 1000000000;
+            break;
+        default: return false;
+        }
+    }
+    if (parsed > ceiling / multiplier) return false;
+    *limit = parsed * multiplier;
     return true;
 }
 
@@ -674,10 +1131,28 @@ int main(int argc, char **argv) {
     const char *arguments[3];
     size_t count = 0;
     uint64_t limit = 0;
+    graph_limits limits = {0};
+    char **application_tail = argv + argc;
     for (int index = 1; index < argc; ++index) {
+        if (count >= 2 && strcmp(arguments[0], "--run") == 0 && strcmp(argv[index], "--") == 0) {
+            application_tail = argv + index + 1;
+            break;
+        }
         if (strcmp(argv[index], "--max-diagnostics") == 0) {
-            if (limit || ++index >= argc || !parse_finding_limit(argv[index], &limit)) {
+            if (limit || ++index >= argc || !parse_limit(argv[index], exact, UINT64_MAX, &limit)) {
                 fputs("cod-booter: --max-diagnostics requires one positive integer\n", stderr);
+                return 64;
+            }
+        } else if (strcmp(argv[index], "--graph-capacity") == 0) {
+            if (limits.graph_capacity || ++index >= argc ||
+                !parse_limit(argv[index], graph_bytes, PTRDIFF_MAX, &limits.graph_capacity)) {
+                fputs("cod-booter: --graph-capacity requires one positive byte count with optional K, M or G\n", stderr);
+                return 64;
+            }
+        } else if (strcmp(argv[index], "--string-table-cap") == 0) {
+            if (limits.string_limit || ++index >= argc ||
+                !parse_limit(argv[index], string_entries, UINT64_MAX, &limits.string_limit)) {
+                fputs("cod-booter: --string-table-cap requires one positive entry count with optional K, M or B\n", stderr);
                 return 64;
             }
         } else {
@@ -689,12 +1164,17 @@ int main(int argc, char **argv) {
         }
     }
     const bool providers = count && strcmp(arguments[0], "--emit-c-provider") == 0;
-    if (count != (providers ? 3u : 2u)) {
-        fputs("usage: cod-booter [--max-diagnostics N] SOURCE OUTPUT\n"
-              "       cod-booter [--max-diagnostics N] --check-declarations SOURCE\n"
-              "       cod-booter [--max-diagnostics N] --emit-c-provider SOURCE DIRECTORY\n", stderr);
+    const bool hosted = count && strcmp(arguments[0], "--run") == 0;
+    if (count != (providers ? 3u : 2u) && !(hosted && count == 3u)) {
+        fputs("usage: cod-booter [OPTIONS] SOURCE OUTPUT\n"
+              "       cod-booter [OPTIONS] --check-declarations SOURCE\n"
+              "       cod-booter [OPTIONS] --emit-c-provider SOURCE DIRECTORY\n"
+              "       cod-booter [OPTIONS] --run SOURCE [NATIVE_INPUT] [-- ARGUMENTS...]\n"
+              "options: --max-diagnostics N, --graph-capacity N, --string-table-cap N\n", stderr);
         return 64;
     }
+    if (!limits.graph_capacity) limits.graph_capacity = UINT64_C(2147483648);
+    if (!limits.string_limit) limits.string_limit = UINT64_C(1000000);
     cod_booter_diagnostic_sink diagnostic = {.finding_limit = limit};
     compiler_status status = 0;
     if (providers) {
@@ -702,11 +1182,11 @@ int main(int argc, char **argv) {
             fputs("cod-booter: native LLVM target unavailable\n", stderr);
             return 70;
         }
-        const cod_native_status result = generate_providers(arguments[1], arguments[2], &diagnostic, &status);
+        const cod_native_status result = generate_providers(arguments[1], arguments[2], &diagnostic, limits, &status);
         return finish_command(arguments[1], result, status, &diagnostic);
     }
     if (strcmp(arguments[0], "--check-declarations") == 0) {
-        const cod_native_status result = check_declarations(arguments[1], &diagnostic, &status);
+        const cod_native_status result = check_declarations(arguments[1], &diagnostic, limits, &status);
         return finish_command(arguments[1], result, status, &diagnostic);
     }
     if (LLVMInitializeNativeTarget() || LLVMInitializeNativeAsmPrinter()) {
@@ -714,6 +1194,8 @@ int main(int argc, char **argv) {
         return 70;
     }
 
-    const cod_native_status result = compile(arguments[0], arguments[1], &diagnostic, &status);
+    if (hosted) return run_source(arguments[1], count == 3u ? arguments[2] : NULL, application_tail,
+                                  &diagnostic, limits);
+    const cod_native_status result = compile(arguments[0], arguments[1], &diagnostic, limits, &status);
     return finish_command(arguments[0], result, status, &diagnostic);
 }

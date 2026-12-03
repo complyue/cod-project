@@ -34,7 +34,14 @@ typedef enum cod_llvm_command_kind {
   COD_LLVM_REFERENCE_SYMBOL_ADDRESS, COD_LLVM_ARRAY_DATA,
   COD_LLVM_REGION_ACQUIRE, COD_LLVM_REGION_RESERVE, COD_LLVM_REGION_ADDRESS, COD_LLVM_REGION_RELEASE,
   COD_LLVM_REGION_LOCATOR, COD_LLVM_BORROW_WORD_SLOT,
-  COD_LLVM_NATIVE_ENTRY, COD_LLVM_NATIVE_ENTRY_PARAMETER
+  COD_LLVM_NATIVE_ENTRY, COD_LLVM_NATIVE_ENTRY_PARAMETER, COD_LLVM_UNREACHABLE,
+  COD_LLVM_DEFER_AGGREGATE, COD_LLVM_DEFER_RETAIN,
+  COD_LLVM_DEFER_RECORD, COD_LLVM_DEFER_FREE,
+  COD_LLVM_FUNCTION_VALUE_ENTRY, COD_LLVM_INVOKE_FUNCTION_VALUE,
+  COD_LLVM_LEXICAL_SPAN_RESERVE, COD_LLVM_LEXICAL_SPAN_ADDRESS, COD_LLVM_LEXICAL_SPAN_RELEASE,
+  COD_LLVM_REGION_EXTENT_ALIGNMENT, COD_LLVM_HOST_ARGUMENTS,
+  COD_LLVM_HOST_ARGUMENT_COUNT, COD_LLVM_HOST_ARGUMENT_AT, COD_LLVM_HOST_PROCESS_EXIT,
+  COD_LLVM_HOST_PATH, COD_LLVM_HOST_WORKING_DIRECTORY, COD_LLVM_ACTOR_COMPLETION
 } cod_llvm_command_kind;
 
 /* TEXT_ALLOCATE.d selects the input layout (0 for String, 1 for builder).
@@ -54,7 +61,16 @@ typedef enum cod_llvm_command_kind {
    REGION_RESERVE reads controller b and extent c with alignment d.
    REGION_ADDRESS resolves offset c and extent d against controller b.
    REGION_RELEASE empties the owning slot a before releasing its controller.
-   REGION_LOCATOR encodes the proved non-null address c under controller b. */
+   REGION_LOCATOR encodes the proved non-null address c under controller b.
+   A nonzero d specifies the selected field address in that same region as the
+   displacement base. Otherwise the base is the beginning of the region.
+   REGION_EXTENT_ALIGNMENT writes the guaranteed alignment in a for the
+   regional offset in b. It needs no resolved address. */
+
+/* LEXICAL_SPAN_RESERVE and LEXICAL_SPAN_ADDRESS have the corresponding
+   region command operands, with a lexical anchor instead of a controller.
+   The anchor starts with the stable allocation head followed by the span.
+   LEXICAL_SPAN_RELEASE takes the same anchor in a and releases its span. */
 
 /* REFERENCE_SYMBOL_ADDRESS writes the address of a private zero-initialized
    TLS pair to slot a. The defining module (b) and declaration (c) identify
@@ -62,6 +78,35 @@ typedef enum cod_llvm_command_kind {
 
 /* BORROW_WORD_SLOT binds a previously unused slot a to the live address in
    slot b. The command belongs to the entry block, before any use of slot a. */
+
+/* HOST_ARGUMENTS writes the current command's snapshot owner to slot a.
+   The producer proves command ownership at the use. Operands b/c/d are zero.
+   HOST_ARGUMENT_COUNT writes the count of owner b to slot a; c/d are zero.
+   HOST_ARGUMENT_AT borrows the immutable CString payload from owner b at
+   checked UInt64 index c into slot a; d is zero. CoD checks bounds before
+   selection, and the payload is valid for the lifetime of that owner. */
+
+/* HOST_PROCESS_EXIT passes the prepared Int32 in slot a to the host C exit
+   and terminates the block. Operands b/c/d are zero. */
+
+/* HOST_PATH borrows the immutable launch path b from the invocation owner
+   into slot a. Paths 1/2 are executable/launch directory. Paths 4/8/16/32
+   are nullable entry module/launcher executable/entry directory/project
+   root. Operands c/d are zero. Demand is limited to the selected path. */
+
+/* HOST_WORKING_DIRECTORY uses the caller's lexical head in a and replaces
+   it with an immutable CString payload or null on failure. Slot b is set
+   when the OS lookup failed, separately from allocation failure. c/d are zero. */
+
+/* ACTOR_COMPLETION selects a private command control operation in b.
+   REQUEST latches completion for this activation; a is zero. PENDING
+   writes the activation's request count into a, allowing a local guard
+   or scope to distinguish an earlier request from one reached in its
+   own body. CALLED writes the last entered CoD call's reason as 0/1
+   into a. c/d are zero. */
+typedef enum cod_llvm_actor_completion_operation {
+  COD_LLVM_ACTOR_REQUEST, COD_LLVM_ACTOR_PENDING, COD_LLVM_ACTOR_CALLED
+} cod_llvm_actor_completion_operation;
 
 /* NATIVE_ENTRY names an adapter body in literal a, selects private function b,
    and describes c written inputs followed by d / 16 owner activation pointers
@@ -91,10 +136,21 @@ typedef enum cod_llvm_command_kind {
    an acquired owner and checked root extent. STORE and LOAD use word slots
    with a byte offset and width into the prepared root. MOVE vacates the
    source, and RELEASE vacates and drops any live owner in its operand.
+   DEFER_AGGREGATE writes the acquired owner to a and the failure category
+   to c for the member count in b. DEFER_RETAIN takes that owner slot, a
+   body (0) or member (1) operand, adjacent category and site slots at c,
+   and the holder owner slot d, vacating the latter after transfer.
    NAME associates a category and unit-relative byte with a one-based
    retained raw spelling. It contributes diagnostic metadata only. */
 #define COD_LLVM_PENDING_EXCEPTION_OWNER 8u
 #define COD_LLVM_CALL_EXCEPTION_OWNER 9u
+
+/* DEFER_RECORD writes the allocated record to a, takes a constant word
+   count in b and writes the failure category to c. DEFER_FREE uses a. */
+
+/* FUNCTION_VALUE_ENTRY writes the selected private niladic entry b to word
+   slot a. INVOKE_FUNCTION_VALUE reads that word from a and delivers the
+   ordinary invocation outcome to the same slots as INVOKE. */
 
 /* NATIVE_ARGUMENT passes a checked scalar word from slot a with byte width b.
    Width zero passes the address held in that slot, including a handle pair.

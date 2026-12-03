@@ -5,7 +5,7 @@
 
 # 01 — Modules, Numbers, and Text
 
-using "string.cod";
+using "string";
 using "./pricing.cod" { price_per_item, estimate_tax }
 
 val item_count:UInt64 <- 12

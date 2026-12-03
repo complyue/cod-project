@@ -1,0 +1,61 @@
+using "./ModulePaths.cod" { classify_module_path, ModulePathKind { PackagePath } };
+using "./../NativeModuleInputs.cod" probe_package_module;
+using "./PackageInputs.cod" PackageSourceRoots;
+using "./../SourceStorage.cod" SourceBytes;
+
+export data PackageResolution =
+    MissingModule {} |
+    SearchFailed { os_error:UInt64, } |
+    AmbiguousModule { first_root:UInt64, second_root:UInt64, } |
+    PackageModule { root:UInt64, };
+
+export func absent_module() -> UInt64 { return 18446744073709551615:UInt64 }
+
+export proc probe_package_roots(
+    rows:const PackageSourceRoots in G, paths:const SourceBytes in G, row_count:UInt64, path_used:UInt64,
+    module:const SourceBytes in M, first:UInt64, past:UInt64)
+    -> val PackageResolution where {const owner G, const owner M} {
+    if (row_count > rows.size || path_used > paths.size ||
+        classify_module_path(module, first, past) != PackagePath) {
+        return make SearchFailed { os_error <- 0:UInt64 }
+    };
+    val selected <- row_count;
+    val competing <- row_count;
+    val failed <- false;
+    val error <- 0:UInt64;
+    val start <- 0:UInt64;
+    val end <- 0:UInt64;
+    val status <- absent_module();
+    for (row in 0:UInt64 .. row_count) {
+        if (!failed && competing == row_count) {
+            start <- rows[row].path_first;
+            end <- rows[row].path_past;
+            if (start >= end || end > path_used) {
+                failed <- true
+            } else {
+                status <- probe_package_module(paths, start, end, module, first, past);
+                if (status != absent_module()) {
+                    if (status != 0:UInt64) {
+                        error <- status;
+                        failed <- true
+                    } else {
+                        if (selected < row_count) { competing <- row; }
+                        else { selected <- row; }
+                    };
+                }
+            };
+        }
+    };
+    if (failed) {
+        return make SearchFailed { os_error <- error }
+    };
+    if (competing < row_count) {
+        return make AmbiguousModule {
+            first_root <- selected; second_root <- competing
+        }
+    };
+    if (selected < row_count) {
+        return make PackageModule { root <- selected }
+    };
+    return make MissingModule
+}

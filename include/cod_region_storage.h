@@ -24,6 +24,8 @@ typedef struct cod_region_storage {
   unsigned char *bytes;
   size_t capacity;
   size_t used;
+  cod_region_storage_status (*activate)(struct cod_region_storage *, size_t past);
+  void (*close)(struct cod_region_storage *);
 } cod_region_storage;
 
 typedef struct cod_region_extent {
@@ -51,10 +53,13 @@ static inline cod_region_storage_status cod_region_storage_open_layout(cod_regio
 }
 
 static inline void cod_region_storage_release(cod_region_storage *region) {
-  free(region->bytes);
+  if (region->close) region->close(region);
+  else free(region->bytes);
   region->bytes = NULL;
   region->capacity = 0;
   region->used = 0;
+  region->activate = NULL;
+  region->close = NULL;
 }
 
 /* Reserve an aligned byte extent without allocating backing. Failure leaves
@@ -89,7 +94,18 @@ static inline cod_region_storage_status cod_region_layout_reserve(size_t *used, 
 static inline cod_region_storage_status cod_region_storage_reserve(cod_region_storage *region,
     size_t count, size_t element_size, size_t alignment, cod_region_extent *extent) {
   if (!region->bytes) return COD_REGION_STORAGE_INVALID;
-  return cod_region_layout_reserve(&region->used, region->capacity, count, element_size, alignment, extent);
+  size_t used = region->used;
+  cod_region_extent reserved;
+  cod_region_storage_status status = cod_region_layout_reserve(&used, region->capacity,
+      count, element_size, alignment, &reserved);
+  if (status != COD_REGION_STORAGE_OK) return status;
+  if (region->activate && used != region->used) {
+    status = region->activate(region, used);
+    if (status != COD_REGION_STORAGE_OK) return status;
+  }
+  region->used = used;
+  *extent = reserved;
+  return COD_REGION_STORAGE_OK;
 }
 
 /* Resolve an extent while its owner is live. This checks the byte range.
