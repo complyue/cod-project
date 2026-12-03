@@ -84,13 +84,13 @@ Multi-owner tracking also protects the deliberate choice to retire a revision. I
 region Revision { number:u64 }
 
 proc advance() -> u64 {
-    own region r:Revision <- make region Revision(4096u64 -> capacity) {
+    own region r:Revision <- make region Revision {
         number <- 7u64;
     };
     ref prior:u64 in r = r.number;
     val saved:u64 <- prior;
 
-    r <- make region Revision(4096u64 -> capacity) {
+    r <- make region Revision {
         number <- prior + 1u64;
     };
 

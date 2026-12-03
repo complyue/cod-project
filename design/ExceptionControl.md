@@ -1,8 +1,10 @@
 # CoD exception control and regional cleanup
 
-Design revision: 156 · Recorded: 2026-12-02 · Status: confirmed bounded exception, lifecycle, scope, defer and return contracts; full-scope control and live lexical input contracts; current implementation availability is recorded in the source capability reference.
+Design revision: 157 · Recorded: 2026-12-02 · Status: confirmed bounded exception, lifecycle, scope, defer and return contracts; full-scope control and live lexical input contracts; current implementation availability is recorded in the source capability reference.
 
 ## Design authority
+
+R157 aligns E5’s initial capacity with [P-838](DesignAuthorityRegistry.md#p-838). R156/P-837 is **continued** for hard-budget exhaustion, RAM backing failure, checked extent arithmetic and ordinary cleanup. [User decision](../CHANGELOG.md#h-shared-region-pages-20261202)
 
 R156 applies [P-837](DesignAuthorityRegistry.md#p-837) to private-region allocation failures in E5. R155’s exception propagation and cleanup, and the separately selected image and site budgets for exception regions, are **continued**. Verify a successful grow beyond the initial capacity, a provider refusal and a hard-budget refusal. [User decision](../CHANGELOG.md#h-private-region-growth-20261202)
 
@@ -488,7 +490,7 @@ Windows separates address reservation from commit charge, and page access determ
 
 #### Capacity at a fresh construction site
 
-The placement clause is `in region (bytes -> capacity)`. It requests a fresh exception region with the given byte budget. Omission uses the image default. The clause follows constructor arguments or precedes a braced field initializer, matching the placement position in `make T in r { ... }`. The named allocation argument uses the [region construction](ConstructionAndAcquisition.md#region-construction-and-named-root-initializers) convention. Each site can choose a smaller or larger capacity.
+The placement clause is `in region (bytes -> capacity)`. It requests a fresh exception region with the given byte budget. Omission uses the image default. The clause follows constructor arguments or precedes a braced field initializer, matching the placement position in `make T in r { ... }`. This exception-specific placement clause selects a hard budget. Built-in [region construction](ConstructionAndAcquisition.md#arguments-to-built-in-region-construction) spells its optional hard budget `max_capacity`. Each site can choose a smaller or larger capacity.
 
 ```cod
 # QuotaError's constructor itself has a parameter named capacity.
@@ -825,7 +827,7 @@ CoD provides `try`, `catch` and `finally` control in the accepted contract. Ulti
 
 `make` continues to produce its normal `own region :Root` result when construction succeeds. OOM is an exceptional exit, not an implicit null owner or a mandatory optional/result wrapper. H-265 does not select automatic allocation retries, region growth, compaction or a process recovery policy. “Ultimate” failure describes exhaustion after any separately defined policy has failed; no such policy is introduced here.
 
-The three allocation errors are unchecked. A RAM provider’s refusal to supply initial or additional backing raises `OutOfMemoryError`. Exceeding an explicitly selected region budget raises `RegionCapacityExceededError`. An invalid or unrepresentable capacity request raises `InvalidCapacityError`. A representable placement beyond the initial capacity can succeed by growing the private region.
+The three allocation errors are unchecked. A RAM provider’s refusal to supply initial or additional backing raises `OutOfMemoryError`. Exceeding an explicitly selected region budget raises `RegionCapacityExceededError`. An invalid or unrepresentable capacity request raises `InvalidCapacityError`. A placement can exceed the hint within the initial page-rounded span, or grow the region when the span is full.
 
 H-428 confirms allocation as an allowed initialization side effect. A failing initialization group does not rewind an existing region or undo earlier valid publication/effects. Its incomplete bindings are not successful results, while an already initialized target published into surviving same-owner state remains live with its region. Failed acquisition of a new whole region still releases its acquired resources exactly once. Application/library undo frameworks require their own contracts; the language supplies no allocation checkpoint or automatic rollback.
 
@@ -1371,7 +1373,7 @@ The exception identities are explicitly selected into the module before use:
 ```text
 try {
   own region packet:Packet <-
-    make region Packet(bytes -> capacity) { sequence <- initial };
+    make region Packet(bytes -> capacity_hint) { sequence <- initial };
   process_packet(packet)
 } catch (error : const OutOfMemoryError) {
   handle_allocation_failure(error)
@@ -1475,7 +1477,7 @@ The first increment does not select overloads whose only distinction is owning v
 
 ### E5 — Bounded construction and acceptance scope
 
-The bounded lifecycle contract covers typed region construction and named-root access, fresh owning declarations, factory results, borrowed/owning calls, effect installation, branch/exception ownership joins, and try/catch/finally together; current implementation coverage is separately recorded. For a private built-in region the runtime capacity gives the initial usable bytes for the root and subsequent payload allocations, including internal alignment but excluding the fixed region header. Exceeding an explicitly selected hard budget and failing to obtain backing have separate acceptance cases. H-596–H-599 extends construction to separate root initializers or a free initialization block with a construction-local region name and init helpers. Successful completion requires every root contract established, with source-ordered effects and ordinary whole-region failure cleanup. Missing initialization rejects; repeated ordinary writes are permitted. D-22 owns this source extension and its separately pending full proof/native integration; root defaults remain unselected.
+The bounded lifecycle contract covers typed region construction and named-root access, fresh owning declarations, factory results, borrowed/owning calls, effect installation, branch/exception ownership joins, and try/catch/finally together; current implementation coverage is separately recorded. For a private built-in region `capacity_hint` guides virtual reservation and host commitment. The optional `max_capacity` selects a hard budget. Check the actual placement against any explicit byte budget, counting payload and its alignment padding and excluding the fixed region header. Exceeding an explicitly selected hard budget and failing to obtain backing have separate acceptance cases. H-596–H-599 extends construction to separate root initializers or a free initialization block with a construction-local region name and init helpers. Successful completion requires every root contract established, with source-ordered effects and ordinary whole-region failure cleanup. Missing initialization rejects; repeated ordinary writes are permitted. D-22 owns this source extension and its separately pending full proof/native integration; root defaults remain unselected.
 
 Ordinary owner reassignment/reinitialization, occupied owner destinations, general reference-assignment/const-view overloads, mailbox transport, user exception graphs and general RTTI are outside this increment. Existing typed memory operations can demonstrate root edits without pretending that the complete assignment surface is implemented. Exceptions must not roll back prior graph edits or ownership transfers.
 
