@@ -210,6 +210,14 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: this value symbol type is outside the supported scalar symbol profile\n", stderr);
     else if (diagnostic->stage == 5 && diagnostic->code == 213)
         fputs(": error: this scalar symbol supply is unproved at its use\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 214)
+        fputs(": error: this owning region name has already been consumed\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 215)
+        fputs(": error: local region holder transfer requires matching access in this compiler profile\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 216)
+        fputs(": error: region holder transfer requires the same nominal schema\n", stderr);
+    else if (diagnostic->stage == 5 && diagnostic->code == 217)
+        fputs(": error: a transferred region may be released before this deferred use\n", stderr);
     else if ((diagnostic->stage == 3 || diagnostic->stage == 4) && diagnostic->code == 230)
         fputs(": error: structural owner binding is outside the supported compiler profile\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 50)

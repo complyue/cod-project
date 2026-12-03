@@ -185,7 +185,7 @@ using "./CaseSchemas.cod" {
         StoredArrayElementReference, AssertedArrayElement, BitsPlaceTransfer, BitsValueResult,
         IndexedAggregateLoan, IndexedAggregateDestination, LexicalSumReference, ConstructedProductReference, LexicalSumRebind,
         FreshSumInvocation, AggregateLoanInvocation, FreshSumArgument, BitsConstruction, BitsFieldInitializer,
-        DirectRegionAcquisition, RegionLocalAcquisition, RegionFactory, RegionFactoryCallee, RegionRootField, RegionalRootBorrow,
+        DirectRegionAcquisition, RegionLocalAcquisition, RegionLocalTransfer, RegionFactory, RegionFactoryCallee, RegionRootField, RegionalRootBorrow,
         RegionReferenceInitializer, RegionalArrayInitializer,
         ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer,
         StoredProductReference, StoredProductAlias, StoredRecordCaseReceiver, StoredExtentField, ProductMemberFormal, ProductRootInput,
@@ -12837,6 +12837,11 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 if (facts[input].kind != owned_region_value() || facts[input].identity != schema)
                     return unsupported_named_region();
                 only_void(facts, at);
+                return 0:UInt8
+            };
+            RegionLocalTransfer { val source <-, } -> {
+                if (facts[source].kind == never_result()) { set_result(facts, at, never_result()) }
+                else { only_void(facts, at) };
                 return 0:UInt8
             };
             RegionRootField { val owner_site <-, val type <- value_type, val readonly <-, } -> {

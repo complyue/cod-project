@@ -126,6 +126,7 @@ export data ConstructorCaseFact =
         field_count:UInt64, first_initializer:UInt64, last_initializer:UInt64,
     } |
     RegionLocalAcquisition { input:UInt64, schema:UInt64, } |
+    RegionLocalTransfer { source:UInt64, acquisition:UInt64, } |
     RegionRootField { owner_site:UInt64, field:UInt64, value_type:DeclaredType, readonly:bool, stored:bool, } |
     RegionReferenceInitializer {
         acquisition:UInt64, field:UInt64, operand:UInt64, value_type:DeclaredType,
@@ -2853,6 +2854,17 @@ func prepare_region_local(nodes:const ExprNodes in N, names:const NameBindings i
         return case_problem(report, binding.schema, unsupported_owning_region_result());
     val schema <- names[binding.schema].declaration;
     val input <- binding.input;
+    val acquisition <- names[at].declaration;
+    if (acquisition != no_node()) {
+        val source <- names[input].declaration;
+        if (source >= at || acquisition > source || names[input].kind != owned_region_binding() ||
+            !(case facts[acquisition] of {
+                RegionLocalAcquisition { val existing <- schema, } -> existing == schema;
+                _ -> false
+            })) return case_problem(report, input, unsupported_owning_region_result());
+        (facts[at] <- make RegionLocalTransfer { source <- source; acquisition <- acquisition }):void;
+        return true
+    };
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
     if (direct_invocation(nodes, revision, at, input, call) == DirectInvocationReady) {
         val definition <- names[call.callee].declaration;

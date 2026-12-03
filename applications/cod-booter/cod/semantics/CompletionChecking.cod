@@ -539,6 +539,7 @@ func missing_scope_value() -> UInt8 { return 23:UInt8 }
 func unproved_scope_suffix() -> UInt8 { return 24:UInt8 }
 func incomplete_sum_constructor() -> UInt8 { return 25:UInt8 }
 func unproved_caught_place() -> UInt8 { return 26:UInt8 }
+func unproved_deferred_region_lifetime() -> UInt8 { return 217:UInt8 }
 
 func initialize_site(sites:CompletionSites in X, at:UInt64) -> void where {owner X} {
     sites[at].event <- 0:UInt8;
@@ -1735,6 +1736,32 @@ func check_sum_constructor_delivery(links:const NameWork in L, views:const Suppl
     return invalid_completion_tree()
 }
 
+func loan_precedes_region_transfer(nodes:const ExprNodes in N, names:const NameBindings in B,
+    owner_site:UInt64, action:UInt64) -> bool where {const owner N, const owner B} {
+    if (owner_site >= names.size || region_holder_access(nodes, owner_site) == NotRegionHolder)
+        return false;
+    val transfer <- names[owner_site].guarded_local_link;
+    # A reached later holder drains first in this scope. Earlier exits still
+    # use the source release, but cannot prove this loan for every exit.
+    return transfer != no_node() && action < transfer && names[action].scope == names[transfer].scope
+}
+
+func has_loan_before_region_transfer(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, facts:const OperandFacts in F, arguments:UInt64, action:UInt64,
+    used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner B, const owner L, const owner F} {
+    ref first = make UInt64 { no_node() };
+    if (!first_sequence_entry(nodes, revision, used, arguments, ArgumentSequence, first)) return false;
+    val argument <- first;
+    for (unused in 0:UInt64 .. used) {
+        if (argument == no_node()) return false;
+        if (facts[argument].reception != independent_value() &&
+            loan_precedes_region_transfer(nodes, names, facts[argument].owner, action)) return true;
+        (argument <- links[argument].next):void
+    };
+    return false
+}
+
 func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
                  facts:const OperandFacts in F, views:const SuppliedViews in H,
                  demand:const DeclarationDemands in D, constructions:const ExceptionConstructionFacts in E,
@@ -1758,6 +1785,9 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     };
     sites[at].presence <- selected_target_presence(facts, at);
     val place_owner <- facts[at].owner;
+    val later_use <- sites[at].delayed_action;
+    if (later_use != no_node() && sites[at].presence != absent_target() &&
+        loan_precedes_region_transfer(nodes, names, place_owner, later_use)) return unproved_deferred_region_lifetime();
     if (facts[at].reception == borrowed_ref() && place_owner < at && facts[place_owner].reception == owning_exception()) {
         val holder_handler <- sites[at].incoming_handler;
         ref caught = make HandlerSites { binding <- no_node(); body <- no_node(); };
@@ -1872,6 +1902,9 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
             sites[at].supplied_body != no_node()) return unproved_deferred_error();
         return 0:UInt8
     };
+    if (sites[at].registration != no_node() && call.arguments != no_node() &&
+        has_loan_before_region_transfer(nodes, names, links, facts, call.arguments,
+            sites[at].registration, used, revision)) return unproved_deferred_region_lifetime();
     if (invocation == OrdinaryInvocation) {
         if (sites[at].delayed_action != no_node()) {
             val native_supplier_owner <- checked_native_supplier_owner(views, at, links[at].active);
