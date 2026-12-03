@@ -3846,11 +3846,13 @@ class LLVMEmission {
     return allocate_lexical_extent(owner, bytes, data.getABITypeAlign(layout).value(), expr.at);
   }
   llvm::Value *construct_region(const Expression &make) {
+    const auto &fact = checked_.at(&make);
     llvm::Value *hint = integer(0);
     llvm::Value *maximum = integer(COD_RUNTIME_REGION_NO_LIMIT);
     bool has_maximum = false;
     for (const auto &option : make.region_options()) {
-      const auto &input = *option->children.front();
+      const auto &written = *option->children.front();
+      const auto &input = fact.stable_workspace ? *written.children.front() : written;
       auto *value = emit_expression(input);
       if (!reachable()) return nullptr;
       auto *bytes = convert(value, checked_.at(&input).type, Type::uint64);
@@ -3860,7 +3862,6 @@ class LLVMEmission {
         has_maximum = true;
       } else throw std::logic_error("unchecked region option reached native acquisition");
     }
-    const auto &fact = checked_.at(&make);
     const auto schema_id = fact.operand_type.identity;
     auto *layout = regional_product_layout(schema_id);
     const auto &roots = program_->schemas.at(schema_id).fields;
@@ -3877,10 +3878,17 @@ class LLVMEmission {
       b_.CreateCondBr(b_.CreateICmpULE(maximum, integer(limit)), valid, invalid);
       b_.SetInsertPoint(valid);
     }
-    auto acquire = runtime("cod_lang_region_acquire_growable", b_.getInt64Ty(),
-        {b_.getInt64Ty(), b_.getInt64Ty(), b_.getInt64Ty(), b_.getPtrTy()});
     auto *prepared = slot(b_.getPtrTy(), "region.prepared.owner");
-    auto *status = b_.CreateCall(acquire, {hint, maximum, integer(bytes), prepared});
+    llvm::Value *status;
+    if (fact.stable_workspace) {
+      auto acquire = runtime("cod_lang_region_acquire_workspace", b_.getInt64Ty(),
+          {b_.getInt64Ty(), b_.getInt64Ty(), b_.getPtrTy()});
+      status = b_.CreateCall(acquire, {maximum, integer(bytes), prepared});
+    } else {
+      auto acquire = runtime("cod_lang_region_acquire_growable", b_.getInt64Ty(),
+          {b_.getInt64Ty(), b_.getInt64Ty(), b_.getInt64Ty(), b_.getPtrTy()});
+      status = b_.CreateCall(acquire, {hint, maximum, integer(bytes), prepared});
+    }
     auto *ready = block("region.acquired"), *full = block("region.capacity.full");
     auto *unavailable = block("region.unavailable"), *unexpected = block("region.status.invalid");
     auto *disposition = b_.CreateSwitch(status, unexpected, 4);

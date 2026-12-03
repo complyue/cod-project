@@ -11,6 +11,8 @@
 #define COD_LANG_IO_MODULE "std:io"
 #define COD_LANG_PRINT_NAME "print"
 #define COD_LANG_TEXT_STORAGE_MODULE "std:text-storage"
+#define COD_LANG_COMPILER_WORKSPACE_MODULE "std:compiler-workspace"
+#define COD_LANG_WORKSPACE_LIMIT_NAME "workspace_limit"
 #define COD_LANG_TEXT_INTRINSICS(ENTRY) \
   ENTRY(builder_storage, Utf8BuilderStorage, BUILDER_STORAGE, 11) \
   ENTRY(builder_append, append_utf8, BUILDER_APPEND, 12) \
@@ -46,6 +48,7 @@
 enum cod_lang_export_kind {
   COD_LANG_EXCEPTION_TYPE_EXPORT = 1,
   COD_LANG_SYMBOL_EXPORT = 2,
+  COD_LANG_WORKSPACE_LIMIT_EXPORT = 19,
   COD_LANG_FIRST_SOURCE_EXPORT_KIND = 128,
 #define COD_LANG_TEXT_EXPORT_KIND(key, spelling, kind, id) COD_LANG_ ## kind ## _EXPORT = id,
   COD_LANG_TEXT_INTRINSICS(COD_LANG_TEXT_EXPORT_KIND)
@@ -61,6 +64,7 @@ enum cod_lang_export_kind {
   COD_LANG_ASSERT_CATALOG_KIND((id) > 0 && (id) < COD_LANG_FIRST_SOURCE_EXPORT_KIND, "catalog export kind must be between 1 and 127");
 COD_LANG_CHECK_CATALOG_KIND(COD_LANG_EXCEPTION_TYPE_EXPORT)
 COD_LANG_CHECK_CATALOG_KIND(COD_LANG_SYMBOL_EXPORT)
+COD_LANG_CHECK_CATALOG_KIND(COD_LANG_WORKSPACE_LIMIT_EXPORT)
 #define COD_LANG_CHECK_TEXT_KIND(key, spelling, kind, id) COD_LANG_CHECK_CATALOG_KIND(id)
 COD_LANG_TEXT_INTRINSICS(COD_LANG_CHECK_TEXT_KIND)
 #undef COD_LANG_CHECK_TEXT_KIND
@@ -87,6 +91,8 @@ typedef struct cod_lang_intrinsic_spellings {
   char io[sizeof(COD_LANG_IO_MODULE)];
   char print[sizeof(COD_LANG_PRINT_NAME)];
   char text_storage[sizeof(COD_LANG_TEXT_STORAGE_MODULE)];
+  char compiler_workspace[sizeof(COD_LANG_COMPILER_WORKSPACE_MODULE)];
+  char workspace_limit[sizeof(COD_LANG_WORKSPACE_LIMIT_NAME)];
 #define COD_LANG_TEXT_FIELD(key, spelling, kind, id) char key[sizeof(#spelling)];
   COD_LANG_TEXT_INTRINSICS(COD_LANG_TEXT_FIELD)
 #undef COD_LANG_TEXT_FIELD
@@ -98,6 +104,7 @@ typedef struct cod_lang_intrinsic_spellings {
 static const cod_lang_intrinsic_spellings cod_lang_intrinsic_names = {
     COD_LANG_EXCEPTION_MODULE, COD_LANG_IO_MODULE, COD_LANG_PRINT_NAME,
     COD_LANG_TEXT_STORAGE_MODULE,
+    COD_LANG_COMPILER_WORKSPACE_MODULE, COD_LANG_WORKSPACE_LIMIT_NAME,
 #define COD_LANG_TEXT_VALUE(key, spelling, kind, id) #spelling,
     COD_LANG_TEXT_INTRINSICS(COD_LANG_TEXT_VALUE)
 #undef COD_LANG_TEXT_VALUE
@@ -118,6 +125,9 @@ static const cod_lang_intrinsic_export cod_lang_intrinsic_exports[] = {
 #undef COD_LANG_EXCEPTION_EXPORT
     {COD_LANG_SPELLING_SPAN(io, COD_LANG_IO_MODULE), COD_LANG_SPELLING_SPAN(print, COD_LANG_PRINT_NAME),
         COD_LANG_PRINT_SYMBOL, COD_LANG_SYMBOL_EXPORT, 0, 0, 0, 0, 0, 0},
+    {COD_LANG_SPELLING_SPAN(compiler_workspace, COD_LANG_COMPILER_WORKSPACE_MODULE),
+        COD_LANG_SPELLING_SPAN(workspace_limit, COD_LANG_WORKSPACE_LIMIT_NAME),
+        0, COD_LANG_WORKSPACE_LIMIT_EXPORT, 0, 0, 0, 0, 0, 0},
 #define COD_LANG_TEXT_EXPORT(key, spelling, kind, id) \
     {COD_LANG_SPELLING_SPAN(text_storage, COD_LANG_TEXT_STORAGE_MODULE), COD_LANG_SPELLING_SPAN(key, #spelling), \
         0, COD_LANG_ ## kind ## _EXPORT, 0, 0, 0, 0, 0, 0},

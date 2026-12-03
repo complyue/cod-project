@@ -73,7 +73,7 @@ export data ExprPayload =
     | RegionDefinition { name:NodeId, fields:NodeLink, }
     | OwningRegionBinding { name:NodeId, schema:NodeId, input:NodeId, readonly:bool, }
     | RegionConstruction { schema:NodeId, options:NodeLink, initializers:NodeId, }
-    | RegionOption { operand:NodeId, previous:NodeLink, kind:RegionOptionKind, }
+    | RegionOption { operand:NodeId, previous:NodeLink, kind:UInt8, }
     | AbstractType { heading:NodeId, }
     | TypeSynonym { name:NodeId, target:NodeId, }
     | ScalarBrand { name:NodeId, backing:NodeId, numeric:bool, }
@@ -2235,7 +2235,9 @@ export func region_holder_access(nodes:const ExprNodes in N, at:UInt64) -> Regio
     }
 }
 
-export enum RegionOptionKind:UInt8 { CapacityHintOption, MaxCapacityOption, PublishHintOption, }
+export func capacity_hint_option() -> UInt8 { return 1:UInt8 }
+export func max_capacity_option() -> UInt8 { return 2:UInt8 }
+export func publish_hint_option() -> UInt8 { return 3:UInt8 }
 
 export data RegionConstructionSites {
     schema:UInt64,
@@ -2281,20 +2283,16 @@ export func inspect_region_construction(nodes:const ExprNodes in N, revision:UIn
                                 RegionOption { val operand <-, val previous <-, val kind <-, } -> {
                                     if (!published_syntax_id(nodes, revision, option, operand) ||
                                         !optional_syntax_link(nodes, revision, option, previous, next)) return false;
-                                    case kind of {
-                                        CapacityHintOption -> {
-                                            if (sites.capacity_hint != no_node()) return false;
-                                            (sites.capacity_hint <- operand.index):void
-                                        };
-                                        MaxCapacityOption -> {
-                                            if (sites.max_capacity != no_node()) return false;
-                                            (sites.max_capacity <- operand.index):void
-                                        };
-                                        PublishHintOption -> {
-                                            if (sites.publish_hint != no_node()) return false;
-                                            (sites.publish_hint <- operand.index):void
-                                        }
-                                    }
+                                    if (kind == capacity_hint_option()) {
+                                        if (sites.capacity_hint != no_node()) return false;
+                                        (sites.capacity_hint <- operand.index):void
+                                    } else { if (kind == max_capacity_option()) {
+                                        if (sites.max_capacity != no_node()) return false;
+                                        (sites.max_capacity <- operand.index):void
+                                    } else { if (kind == publish_hint_option()) {
+                                        if (sites.publish_hint != no_node()) return false;
+                                        (sites.publish_hint <- operand.index):void
+                                    } else { return false } } }
                                 };
                                 _ -> { return false }
                             };

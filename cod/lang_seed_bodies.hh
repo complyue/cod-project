@@ -4468,10 +4468,18 @@ class BodyExtraction {
 
       for (const auto &option : expr.region_options()) {
         if (option->text == "publish_hint") implementation_gap(option->at, "private DBMR builder acquisition");
-        const auto &input = *option->children.front();
+        const auto *input = option->children.front().get();
+        if (input->kind == Kind::call && names().workspace_limit_selections.contains(input->text) &&
+            !visible_local(input->text) && !visible_here_formal(input->text)) {
+          expect(option->text == "max_capacity" && expr.region_options().size() == 1 && input->children.size() == 1 &&
+                 input->children.front()->kind != Kind::named_argument && !input->receiving,
+                 input->at, "the private workspace limit belongs directly on the sole region maximum");
+          op.stable_workspace = true;
+          input = input->children.front().get();
+        }
         std::optional<size_t> pending;
-        if (!bind_capacity(input, binding, pending)) return abrupt_place(std::move(op));
-        if (pending) std::get<PendingFieldWrites>(binding->operands).region_options.emplace_back(&input, *pending);
+        if (!bind_capacity(*input, binding, pending)) return abrupt_place(std::move(op));
+        if (pending) std::get<PendingFieldWrites>(binding->operands).region_options.emplace_back(input, *pending);
       }
       const auto items = expr.initializer_items();
       for (size_t i = 0; i < order.size(); ++i) {

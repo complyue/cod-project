@@ -49,7 +49,9 @@ using "./ParserStorage.cod" ExprPayload {
     ConstructorCasePattern, ValueCasePattern, CaseValueReceiver, CaseArm, CaseExpression, CaseFailure, CaseFallthrough,
     MisplacedCaseItem, DeclaredPlaceAlias,
 };
-using "./ParserStorage.cod" { LocalMode, ReturningMode, ArithmeticOperation, ComparisonRelation, BinaryOperands, SourceSpan, RegionOptionKind };
+using "./ParserStorage.cod" { LocalMode, ReturningMode, ArithmeticOperation, ComparisonRelation, BinaryOperands, SourceSpan,
+    capacity_hint_option, max_capacity_option, publish_hint_option,
+};
 using "./ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, PointerLocal, ExceptionLocal, RawPointerLocal };
 using "./ParserStorage.cod" ReturningMode { InferredReturnMode, ValueReturnMode, ReferenceReturnMode, PointerReturnMode };
 using "./ParserStorage.cod" ArithmeticOperation {
@@ -58,7 +60,6 @@ using "./ParserStorage.cod" ArithmeticOperation {
 using "./ParserStorage.cod" ComparisonRelation { Equal, Unequal, Less, AtMost, Greater, AtLeast };
 using "./ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./ParserStorage.cod" NodeLink { NoLink, LinkTo };
-using "./ParserStorage.cod" RegionOptionKind { CapacityHintOption, MaxCapacityOption, PublishHintOption };
 using "./ParserStorage.cod" NameSyntax { OrdinaryName };
 using "./ParserStorage.cod" BindingSyntax { TypedBinding };
 using "./Lexer.cod" {
@@ -2422,7 +2423,7 @@ func parse_region_options(source:const SourceBytes in S, tokens:const Tokens in 
     val is_hint <- false;
     val is_limit <- false;
     val is_publication <- false;
-    val kind <- CapacityHintOption:RegionOptionKind;
+    val kind <- 0:UInt8;
     val separator <- 0:UInt8;
     for (unused in result.next .. past) {
         parse_expression_at(source, tokens, nodes, result, past, 1:UInt8);
@@ -2449,8 +2450,8 @@ func parse_region_options(source:const SourceBytes in S, tokens:const Tokens in 
         hint_seen <- hint_seen || is_hint;
         limit_seen <- limit_seen || is_limit;
         publication_seen <- publication_seen || is_publication;
-        kind <- if (is_hint) { CapacityHintOption } else {
-            if (is_limit) { MaxCapacityOption } else { PublishHintOption }
+        kind <- if (is_hint) { capacity_hint_option() } else {
+            if (is_limit) { max_capacity_option() } else { publish_hint_option() }
         };
         append_syntax_node(nodes, result, syntax_first(nodes, result.used, operand), tokens[result.next].past,
             make RegionOption {

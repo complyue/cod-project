@@ -33,7 +33,7 @@ using "./../semantics/CaseSchemas.cod" {
         IndexedAggregateLoan, IndexedAggregateDestination, AggregateLoanInvocation,
         CaseProductField, CaseSumProjection, CaseSumReceipt, ReceiptCaseSubject, IndexedCaseSubject, LexicalSumRebind,
         BitsValueResult, BitsReturnSnapshot, ValueCaseSubject,
-        DirectRegionAcquisition, RegionLocalAcquisition, RegionLocalTransfer, RegionParameter, RegionRootField, RegionalRootBorrow,
+        DirectRegionAcquisition, WorkspaceRegionLimit, RegionLocalAcquisition, RegionLocalTransfer, RegionParameter, RegionRootField, RegionalRootBorrow,
         RegionFactory, RegionFactoryCallee, RegionReturn, ProtectedRegionInitializer,
         RegionReferenceInitializer, RegionalArrayInitializer,
         ArrayFieldRecordFormal, ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer,
@@ -59,7 +59,8 @@ export data ObjectAggregateOperation =
     } |
     SnapshotProductArgument { words:UInt64, layout:UInt64, } |
     SnapshotProductLocal { words:UInt64, layout:UInt64, } |
-    AcquireRegion { capacity_hint:UInt64, max_capacity:UInt64, words:UInt64, first:UInt64, } |
+    AcquireRegion { capacity_hint:UInt64, max_capacity:UInt64, words:UInt64, first:UInt64, workspace:bool, } |
+    WorkspaceRegionLimitValue { input:UInt64, } |
     BindRegion { input:UInt64, } |
     TransferRegion { source:UInt64, input:UInt64, } |
     ReceiveRegionParameter { place:UInt64, } |
@@ -359,7 +360,8 @@ func prepare_construction(cases:const ConstructorCaseFacts in C, links:const Nam
             case cases[at] of {
                 DirectRegionAcquisition { val capacity_hint <-, val max_capacity <-, } -> {
                     (plans[at] <- make AcquireRegion { capacity_hint <- capacity_hint; max_capacity <- max_capacity;
-                        words <- words; first <- first }):void
+                        words <- words; first <- first; workspace <- max_capacity < at &&
+                            (case cases[max_capacity] of { WorkspaceRegionLimit -> true; _ -> false }) }):void
                 };
                 _ -> { (plans[at] <- make ConstructBits { words <- words; tag <- tag; first <- first }):void }
             };
@@ -877,6 +879,9 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             };
             RegionLocalAcquisition { val input <-, } -> {
                 (plans[at] <- make BindRegion { input <- input }):void
+            };
+            WorkspaceRegionLimit { val input <-, } -> {
+                (plans[at] <- make WorkspaceRegionLimitValue { input <- input }):void
             };
             RegionParameter { val place <-, } -> {
                 (plans[at] <- make ReceiveRegionParameter { place <- place }):void

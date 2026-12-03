@@ -21,7 +21,8 @@ using "./AggregateObjectPlan.cod" {
     ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity,
     ObjectAggregateOperation {
         ErasePlacedField, EraseRegionalByteArray, InitializeStoredExtent, ProjectStoredExtent,
-        NoObjectAggregateOperation, ConstructNullFields, ConstructBits, AcquireRegion, BindRegion, TransferRegion,
+        NoObjectAggregateOperation, ConstructNullFields, ConstructBits, AcquireRegion, WorkspaceRegionLimitValue,
+        BindRegion, TransferRegion,
         ReceiveRegionParameter, ReturnRegionHolder, ReceiveProtectedRegion, ProjectRegionRoot,
         SumConstructorEntry, SumConstructorField, SumConstructorArgument, CallSumConstructor,
         DeliverBitsResult, SnapshotBitsReturn, ReceiveBitsCall, AdditionCopies, SnapshotProductArgument, SnapshotProductLocal,
@@ -173,7 +174,7 @@ using "./NativeCommands.cod" {
     create_builder, append_builder_piece,
     lexical_extent, advance_words, reference_symbol_address, borrow_word_slot, array_data,
     lexical_span_reserve, lexical_span_address, lexical_span_release,
-    growable_region_acquire, region_reserve, region_address, region_release, region_locator, region_extent_alignment,
+    growable_region_acquire, workspace_region_acquire, region_reserve, region_address, region_release, region_locator, region_extent_alignment,
     require_initialized_place, copy_completion, source_site, here_entry, invoke_here, pending_target, call_target,
     acquire_exception, exception_root, store_exception_field, load_exception_field, move_exception, release_exception,
     pending_exception_owner, call_exception_owner, exception_name, native_argument, native_call, invalid_native_category,
@@ -4155,7 +4156,7 @@ func initialize_aggregate_fields(nodes:const ExprNodes in N, names:const NameBin
 func lower_region_acquisition(nodes:const ExprNodes in N, names:const NameBindings in B,
     links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F,
     sites:const CompletionSites in S, code:NativeCommands in C, plan:NativePlan in P,
-    state:LoweringState in R, at:UInt64, hint:UInt64, maximum:UInt64, words:UInt64, first:UInt64) -> void
+    state:LoweringState in R, at:UInt64, hint:UInt64, maximum:UInt64, words:UInt64, first:UInt64, workspace:bool) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F,
         const owner S, owner C, owner P, owner R} {
     val earlier <- if (hint < maximum) { hint } else { maximum };
@@ -4184,7 +4185,8 @@ func lower_region_acquisition(nodes:const ExprNodes in N, names:const NameBindin
     # The private acquire operation writes status and then the controller into adjacent slots.
     val status <- new_slot(plan);
     val prepared <- new_slot(plan);
-    command(code, plan, growable_region_acquire(), status, hint_word, maximum_word, extent);
+    if (workspace) { command(code, plan, workspace_region_acquire(), status, maximum_word, extent, 0:UInt64) }
+    else { command(code, plan, growable_region_acquire(), status, hint_word, maximum_word, extent) };
     guard_region_backing(code, plan, state, status, located);
     emit(code, plan, word_constant(), fits, no_node());
     command(code, plan, compare_words(), fits, status, fits, unequal_words());
@@ -5388,9 +5390,14 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                     slot(at), tag, first, no_node(), no_node(), no_node());
                 return
             };
-            AcquireRegion { val hint <- capacity_hint, val maximum <- max_capacity, val words <-, val first <-, } -> {
+            AcquireRegion { val hint <- capacity_hint, val maximum <- max_capacity, val words <-, val first <-, val workspace <-, } -> {
                 lower_region_acquisition(nodes, names, links, interfaces, facts, sites, code, plan, state,
-                    at, hint, maximum, words, first);
+                    at, hint, maximum, words, first, workspace);
+                return
+            };
+            WorkspaceRegionLimitValue { val input <-, } -> {
+                lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
+                if (state.live && plan.diagnostic == 0:UInt8) { emit(code, plan, copy_word(), slot(at), slot(input)) };
                 return
             };
             BindRegion { val input <-, } -> {

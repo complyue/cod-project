@@ -193,7 +193,7 @@ using "./CaseSchemas.cod" {
         StoredArrayElementReference, AssertedArrayElement, BitsPlaceTransfer, BitsValueResult,
         IndexedAggregateLoan, IndexedAggregateDestination, LexicalSumReference, ConstructedProductReference, LexicalSumRebind,
         FreshSumInvocation, AggregateLoanInvocation, FreshSumArgument, BitsConstruction, BitsFieldInitializer,
-        DirectRegionAcquisition, RegionLocalAcquisition, RegionLocalTransfer, RegionParameter, RegionFactory, RegionFactoryCallee, RegionRootField, RegionalRootBorrow,
+        DirectRegionAcquisition, WorkspaceRegionLimit, RegionLocalAcquisition, RegionLocalTransfer, RegionParameter, RegionFactory, RegionFactoryCallee, RegionRootField, RegionalRootBorrow,
         ProtectedRegionInitializer,
         RegionReferenceInitializer, RegionalArrayInitializer,
         ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer,
@@ -4784,6 +4784,20 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
                     revision);
             return check_imported_call(nodes, names, selected, links, facts, cases, views, at, arguments, used, revision,
                 source_only, selected[site:AstRow].shape == array_slot_callable_shape())
+        };
+        case cases[at] of {
+            WorkspaceRegionLimit { val input <-, } -> {
+                if (input >= at) return invalid_operand_tree();
+                if (facts[input].kind == never_result()) {
+                    set_result(facts, at, never_result());
+                    return 0:UInt8
+                };
+                call_problem <- require_widening_u64(nodes, facts, input);
+                if (call_problem != 0:UInt8) return call_problem;
+                scalar_fact(facts, at, independent_value(), no_node());
+                return 0:UInt8
+            };
+            _ -> {}
         };
         return check_text_intrinsic(nodes, names, links, facts, at, arguments, selected[site:AstRow].kind, source_only, used, revision);
     };

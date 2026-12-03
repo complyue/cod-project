@@ -42,7 +42,7 @@ typedef enum cod_llvm_command_kind {
   COD_LLVM_REGION_EXTENT_ALIGNMENT, COD_LLVM_HOST_ARGUMENTS,
   COD_LLVM_HOST_ARGUMENT_COUNT, COD_LLVM_HOST_ARGUMENT_AT, COD_LLVM_HOST_PROCESS_EXIT,
   COD_LLVM_HOST_PATH, COD_LLVM_HOST_WORKING_DIRECTORY, COD_LLVM_ACTOR_COMPLETION,
-  COD_LLVM_REGION_ACQUIRE_GROWABLE
+  COD_LLVM_REGION_ACQUIRE_GROWABLE, COD_LLVM_REGION_ACQUIRE_WORKSPACE
 } cod_llvm_command_kind;
 
 /* TEXT_ALLOCATE.d selects the input layout (0 for String, 1 for builder).
@@ -61,6 +61,8 @@ typedef enum cod_llvm_command_kind {
 /* REGION_ACQUIRE reads capacity in b and writes a controller in a.
    REGION_ACQUIRE_GROWABLE reads the hint, logical maximum, and initial
    payload extent in b/c/d. It writes status in a and the controller in a+1.
+   REGION_ACQUIRE_WORKSPACE reads only the maximum and initial extent in b/c.
+   The stable workspace has the same status and controller result slots.
    REGION_RESERVE reads controller b and extent c with alignment d.
    REGION_ADDRESS resolves offset c and extent d against controller b.
    REGION_RELEASE empties the owning slot a before releasing its controller.

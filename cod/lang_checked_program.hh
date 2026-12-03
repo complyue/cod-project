@@ -177,6 +177,7 @@ struct CheckedOperation {
   std::optional<std::variant<ProjectReference, BorrowedCallOwner>> prepared_reference;
   // Interpret the selected owner's word as a region controller for this operation.
   bool regional_storage = false;
+  bool stable_workspace = false;
   bool allocates_scalar_field = false;
   struct NativeAcquisition {
     size_t constructor;

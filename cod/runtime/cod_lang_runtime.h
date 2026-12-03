@@ -39,6 +39,8 @@ void *cod_lang_region_acquire(uint64_t capacity);
    controller on success. Otherwise the receiving word is untouched. */
 uint64_t cod_lang_region_acquire_growable(uint64_t capacity_hint, uint64_t max_capacity,
                                           uint64_t initial_extent, void **result);
+/* Private compiler workspace with stable virtual reservation and sparse activation. */
+uint64_t cod_lang_region_acquire_workspace(uint64_t max_capacity, uint64_t initial_extent, void **result);
 uint64_t cod_lang_region_reserve(void *owner, uint64_t bytes, uint64_t alignment);
 void *cod_lang_region_address(void *owner, uint64_t offset, uint64_t bytes);
 /* Available bytes in the current mapping, subject to the owner's hard budget. */

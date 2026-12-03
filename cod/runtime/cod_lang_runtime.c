@@ -478,6 +478,16 @@ uint64_t cod_lang_region_acquire_growable(uint64_t capacity_hint, uint64_t max_c
 #endif
 }
 
+uint64_t cod_lang_region_acquire_workspace(uint64_t max_capacity, uint64_t initial_extent, void **result) {
+    if (!result || max_capacity > PTRDIFF_MAX || initial_extent > PTRDIFF_MAX)
+        return COD_RUNTIME_REGION_INVALID;
+    if (initial_extent > max_capacity) return COD_RUNTIME_REGION_FULL;
+    void *owner = cod_lang_region_acquire(max_capacity);
+    if (!owner) return COD_RUNTIME_REGION_NO_BACKING;
+    *result = owner;
+    return 0;
+}
+
 uint64_t cod_lang_region_reserve(void *owner, uint64_t bytes, uint64_t alignment) {
     if (!owner) return COD_RUNTIME_REGION_FULL;
 #if defined(__linux__) && defined(MAP_ANONYMOUS)
