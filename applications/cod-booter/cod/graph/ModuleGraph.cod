@@ -1,3 +1,4 @@
+using "./../semantics/NameResolution.cod" named_value_export;
 using "./../semantics/OperandChecking.cod" { operand_has_omitted_result };
 using "./ModuleExportStorage.cod" ExportRow;
 using "./../Deque" { deque, push_back, pop_back };
@@ -2700,7 +2701,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         for (at in 0:UInt64 .. named_count) {
             named_definition <- staged[at:ExportRow].identity;
             if (staged[at:ExportRow].origin_module == publication.module_identity && named_definition < used &&
-                staged[at:ExportRow].kind == callable_export() && work[named_definition].named_value_export) {
+                staged[at:ExportRow].kind == callable_export() && named_value_export(work, named_definition)) {
                 (staged[at:ExportRow].shape <- named_value_family_shape()):void
             }
         };
@@ -3399,8 +3400,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             case_schema_prepared <- false; declaring_sum <- no_node();
             enclosing_case_arm <- no_node(); membership_guard <- no_node(); arm_case <- no_node();
             sum_loan_formals <- false; value_product_signature <- false; published_extent_function <- false;
-            addition_method <- false; addition_use <- false; named_value_method <- false; named_value_export <- false;
-            preceding_addition <- (no_node()):InterfaceRow;
+            addition_method <- false; addition_use <- false; preceding_addition <- (no_node()):InterfaceRow;
             array_use <- 0:UInt64; integer_context <- NoIntegerContext; branded_formals <- false;
             inline_sum_initializer <- false;
             selected_constructor <- false; selected_sum_argument_call <- no_node();

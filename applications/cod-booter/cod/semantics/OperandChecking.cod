@@ -23,6 +23,7 @@ using "./../graph/ModuleExportStorage.cod" {
 using "./GenericTypes.cod" { Products, ArrayMembers, TypeKeys, TypeKey, MemberFields,
     TypeCategory { UnknownType, BitsNominal, NonBitsNominal, ScalarType, ConcreteArrayType, ConcreteProductType }, matches_member_application };
 using "./NameResolution.cod" { source_aggregate_formal, source_call_scalar, source_place_scalar, declares_scalar_loan, named_override };
+using "./NameResolution.cod" { named_value_method, named_value_export, set_named_value_method, set_named_value_export };
 using "./NameResolution.cod" { named_region_schema, owned_region_binding, unsupported_named_region, array_application_binding };
 using "./NameResolution.cod" { brand_type, numeric_brand_type, opaque_brand_type, size_member_spelling };
 using "./NativeDeclarations.cod" {
@@ -6542,18 +6543,18 @@ func mark_named_value_exports(nodes:const ExprNodes in N, names:const NameBindin
     val count <- 0:UInt64;
     val represented <- false;
     for (head in 0:UInt64 .. used) {
-        if (links[head].named_value_export && !named_override(links, head)) {
+        if (named_value_export(links, head) && !named_override(links, head)) {
             represented <- false;
             method <- head;
             count <- named_value_method_count(links, head, used);
             if (count != no_node()) {
                 for (unused in 0:UInt64 .. count) {
-                    links[method].named_value_method <- named_value_formal(nodes, names, links, method, used, revision) != no_node();
-                    represented <- represented || links[method].named_value_method;
+                    set_named_value_method(links, method, named_value_formal(nodes, names, links, method, used, revision) != no_node());
+                    represented <- represented || named_value_method(links, method);
                     (method <- links[method].next_method):void
                 }
             };
-            (links[head].named_value_export <- represented):void
+            set_named_value_export(links, head, represented)
         }
     }
 }
@@ -6709,7 +6710,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
     val callee <- call.callee;
     val target <- names[callee].declaration;
     if (names[callee].kind == callable_binding() && target < used &&
-        (links[target].named_value_export || links[target].named_value_method)) {
+        (named_value_export(links, target) || named_value_method(links, target))) {
         bind_named_value_call(links, supplied, at, links[target].imported_interface, target, false);
         if (required == no_node()) { (required <- at):void };
         return true
@@ -7540,7 +7541,7 @@ export func prepare_imported_calls(nodes:const ExprNodes in N, names:const NameB
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node(); };
     for (at in 0:UInt64 .. used) {
         if (named_override(links, at)) {
-            if (if (links[at].named_value_method) {
+            if (if (named_value_method(links, at)) {
                 named_value_formal(nodes, names, links, at, used, revision) == no_node()
             } else {
                 !matching_named_override(nodes, names, links, contracts, interface_count, at, used, revision, source_only)
@@ -7548,7 +7549,7 @@ export func prepare_imported_calls(nodes:const ExprNodes in N, names:const NameB
                 return operand_problem(report, at, unproved_call_target());
             if (required == no_node()) { (required <- at):void }
         };
-        if (required == no_node() && (links[at].addition_method || links[at].addition_use || links[at].named_value_method)) {
+        if (required == no_node() && (links[at].addition_method || links[at].addition_use || named_value_method(links, at))) {
             (required <- at):void
         };
         if (!names[at].object_body_deferred) {
@@ -8048,7 +8049,7 @@ export func named_value_interface_capacity(links:const NameWork in L, imported:c
     val prior <- (no_node()):InterfaceRow;
     val methods <- 0:UInt64;
     for (family in 0:UInt64 .. used) {
-        if (links[family].named_value_export) {
+        if (named_value_export(links, family)) {
             methods <- named_value_method_count(links, family, used);
             if (methods >= no_node() - count) return no_node();
             count <- count + methods + 1:UInt64;
@@ -8079,7 +8080,7 @@ export func append_named_value_interfaces(nodes:const ExprNodes in N, names:cons
     val local_past <- start;
     val prior <- (no_node()):InterfaceRow;
     for (family in 0:UInt64 .. used) {
-        if (links[family].named_value_export) {
+        if (named_value_export(links, family)) {
             if (next >= interfaces.size) return no_node();
             head <- next:InterfaceRow;
             next <- next + 1:UInt64;
@@ -10297,7 +10298,7 @@ func check_addition_use(nodes:const ExprNodes in N, names:const NameBindings in 
         if (first_argument != no_node()) { set_addition_call(facts, at, builtin_addition_call()) };
         return 0:UInt8
     };
-    if (!previous && owner_method < used && links[owner_method].named_value_method) {
+    if (!previous && owner_method < used && named_value_method(links, owner_method)) {
         set_addition_fixed_context(facts, owner_method, false)
     };
     ref parts = make AdditionSignature {
@@ -12796,7 +12797,7 @@ func mark_receiving_dependency(nodes:const ExprNodes in N, names:const NameBindi
     links:const NameWork in L, facts:OperandFacts in F, at:UInt64, used:UInt64) -> void
     where {const owner N, const owner B, const owner L, owner F} {
     val definition <- enclosing_callable(nodes, names, names[at].scope);
-    if (definition < used && (links[definition].addition_method || links[definition].named_value_method)) {
+    if (definition < used && (links[definition].addition_method || named_value_method(links, definition))) {
         set_addition_fixed_context(facts, definition, false)
     }
 }
@@ -12949,7 +12950,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
         owner O, const owner X, const owner H, const owner M, const owner C, const owner I, owner Q, owner R} {
     if (at >= used) return invalid_operand_tree();
     val scope <- names[at].scope;
-    if (scope < used && links[scope].named_value_method && has_addition_fixed_context(facts, scope) &&
+    if (scope < used && named_value_method(links, scope) && has_addition_fixed_context(facts, scope) &&
         !named_value_body_operation(nodes, names, views, at, scope)) {
         set_addition_fixed_context(facts, scope, false)
     };
@@ -15089,7 +15090,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         set_text_assertion_check(facts, at, false);
         facts[at].membership <- (KnownNonmember:MembershipPlan);
         facts[at].operation_checks <- if (fixed_signature) { 8388608:UInt64 } else { 0:UInt64 };
-        set_addition_fixed_context(facts, at, links[at].addition_method || links[at].named_value_method);
+        set_addition_fixed_context(facts, at, links[at].addition_method || named_value_method(links, at));
         set_operand_text_intrinsic(facts, at, 0:UInt8);
         facts[at].text_method <- no_node();
         owners[at].call_site <- no_node();
