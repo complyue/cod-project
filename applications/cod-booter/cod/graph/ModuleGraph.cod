@@ -175,8 +175,10 @@ using "./../semantics/OperandChecking.cod" {
     observes_host_argument_count, observes_host_argument_item, omit_unentered_host_callable, never_result, bound_runtime_actor_done,
 };
 using "./../semantics/CompletionChecking.cod" cleanup_invocation;
+using "./../semantics/CompletionChecking.cod" { NominalOrigins { OpenNominalOrigins } };
 using "./../semantics/CompletionChecking.cod" {
     CompletionSite, CompletionSites, CompletionCheckResult, CompletionRecovery, CompletionRecoverySite,
+    no_user_nominal_exit,
     completed_numeric_fault, unproved_delayed_failure, skipped_operand, can_continue, invocation_reached,
     DrainPrefix, DrainPrefixes,
     CompletionRecoverySites, recovery_body_available,
@@ -398,7 +400,7 @@ proc reserve_interfaces(ref var rows:ModuleInterfaces in G, used:UInt64, capacit
         exception_schema <- OrdinarySchema; field_mode <- ValueFormal;
         scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- NoArrayRead; source_numeric_fault <- false; source_writer <- NoSourceWriter; object_view <- make NoCallableObjectView {};
         array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
-        closed_member_parameter <- false; regional_owner_required <- false;
+        closed_member_parameter <- false; regional_owner_required <- false; no_user_nominal_exit <- false;
         array_slot_failures <- make ByteArrayFailures {
             bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
         }
@@ -2784,6 +2786,15 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         report_scratch_error(diagnostic, 1:UInt32);
         return ScratchFailed;
     } else {};
+    val defining_site <- no_node();
+    for (index in 0:UInt64 .. interfaces) {
+        defining_site <- staged_interfaces[index:InterfaceRow].declaration;
+        if (staged_interfaces[index:InterfaceRow].interface_kind == callable_binding() &&
+            staged_interfaces[index:InterfaceRow].defining_module == publication.module_identity &&
+            defining_site < used && no_user_nominal_exit(sites, defining_site)) {
+            (staged_interfaces[index:InterfaceRow].no_user_nominal_exit <- true):void
+        }
+    };
     val default_count <- 0:UInt64;
     val default_problem <- no_node();
     val default_result <- stage_module_defaults(
@@ -3398,6 +3409,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             imported_reception <- 0:UInt8;
             imported_target_readonly <- 0:UInt8; imported_owner_readonly <- 0:UInt8;
             imported_passes_owner <- 0:UInt8; imported_failure_checked <- 0:UInt8; imported_ref_slot <- false;
+            imported_no_user_nominal_exit <- false;
             enum_code <- 0:UInt64; enum_members <- no_node(); type_selection <- NoTypeSelection; scalar_backing <- 0:UInt8;
             value_module <- 0:UInt64; value_identity <- 0:UInt64; value_kind <- 0:UInt8; expects_here <- 0:UInt8;
         });
@@ -3430,6 +3442,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         });
         ref sites = make CompletionSites(parsed_tree.used, make CompletionSite {
             event <- 0:UInt8; presence <- 0:UInt8; can_continue <- 0:UInt8; flags <- 0:UInt64;
+            nominal_origins <- (OpenNominalOrigins:NominalOrigins);
             array_read_completion <- NoArrayRead; array_failures <- make ByteArrayFailures {
                 bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
             };
@@ -3460,7 +3473,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             exception_schema <- OrdinarySchema; field_mode <- ValueFormal;
             scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- NoArrayRead; source_numeric_fault <- false; source_writer <- NoSourceWriter; object_view <- make NoCallableObjectView {};
             array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
-            closed_member_parameter <- false; regional_owner_required <- false;
+            closed_member_parameter <- false; regional_owner_required <- false; no_user_nominal_exit <- false;
             array_slot_failures <- make ByteArrayFailures {
                 bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
             }

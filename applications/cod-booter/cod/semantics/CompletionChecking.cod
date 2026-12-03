@@ -1,4 +1,4 @@
-using "./NameResolution.cod" { owned_region_binding, region_identity };
+using "./NameResolution.cod" { owned_region_binding, region_identity, callable_binding };
 using "./OperandChecking.cod" { region_consumption_link };
 using "./OperandChecking.cod" { checks_text_assertion, operand_text_intrinsic };
 using "./OperandChecking.cod" { case_item_status, case_match_kind, case_body_use, case_end_reachability, addition_call_kind };
@@ -18,6 +18,10 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
     ReturningCondition, Conditional, Disjunction, Conjunction, Parenthesized, FieldSelection, EmptyCall,
     CaseExpression, CaseArm, ConstructorCasePattern, ReferenceCasePattern, CaseValueReceiver, BlockSyntax, BlockItem, ReturnValue,
     Call, ArgumentItem, RangeHeader, RangeLoop, LocalBinding, ArithmeticExpression,
+};
+using "./../syntax/ParserStorage.cod" ExprPayload {
+    AnnotatedBinding, DeferredInvocation, NamedArgument, NullCasePattern,
+    OwnerQualifiedType, RawExtentCasePattern, ReturnVoid, ScopeSyntax, Transfer,
 };
 using "./NameResolution.cod" { builtin_u8, builtin_u64, builtin_bool };
 using "./../syntax/ParserStorage.cod" BinarySyntax { ArithmeticBinary, ComparisonBinary, IdentityBinary };
@@ -128,10 +132,16 @@ func delayed_failure_flag() -> UInt64 { 128:UInt64 }
 func case_break_flag() -> UInt64 { 256:UInt64 }
 func finally_context_flag() -> UInt64 { 512:UInt64 }
 
+export enum NominalOrigins:UInt8 { OpenNominalOrigins, CollectingNominalOrigins, ClosedNominalOrigins, }
+
+func direct_nominal_escape_flag() -> UInt64 { 1024:UInt64 }
+func entered_cleanup_flag() -> UInt64 { 2048:UInt64 }
+
 export data CompletionSite {
     event:UInt8,
     presence:UInt8,
     can_continue:UInt8,
+    nominal_origins:NominalOrigins,
     # Bits 4 and 5 hold the checked route, including open arrivals hidden
     # by the current exit. The other bits hold independent completion facts.
     flags:UInt64,
@@ -548,6 +558,7 @@ func initialize_site(sites:CompletionSites in X, at:UInt64) -> void where {owner
     sites[at].event <- 0:UInt8;
     sites[at].presence <- 0:UInt8;
     sites[at].can_continue <- 1:UInt8;
+    sites[at].nominal_origins <- (OpenNominalOrigins:NominalOrigins);
     sites[at].flags <- 0:UInt64;
     sites[at].delayed_action <- no_node();
     sites[at].supplied_body <- no_node();
@@ -1782,17 +1793,188 @@ func entered_region_path_excludes(sites:const CompletionSites in X, call:UInt64,
     return true
 }
 
+export func no_user_nominal_exit(sites:const CompletionSites in X, definition:UInt64)
+    -> bool where {const owner X} {
+    return sites[definition].nominal_origins == (ClosedNominalOrigins:NominalOrigins) && sites[definition].category == no_node()
+}
+
+# An admitted operation either contributes a sealed local entry, or its own
+# built-in behavior. The operands have their own completion rows.
+func nominal_entry(facts:const OperandFacts in F, links:const NameWork in L,
+    views:const SuppliedViews in V, at:UInt64) -> UInt64
+    where {const owner F, const owner L, const owner V} {
+    if (prepared_native_scalars_only(views, at) ||
+        links[at].imported_interface != (no_node()):InterfaceRow) return no_node();
+    return facts[at].call_definition
+}
+
+func closed_primitive_nominal_origin(nodes:const ExprNodes in N, facts:const OperandFacts in F,
+    links:const NameWork in L, views:const SuppliedViews in V, at:UInt64) -> bool
+    where {const owner N, const owner F, const owner L, const owner V} {
+    if (prepared_native_scalars_only(views, at)) return true;
+    if (links[at].imported_interface != (no_node()):InterfaceRow)
+        return links[at].imported_no_user_nominal_exit;
+    if (facts[at].generic_operand != NoGenericOperand || addition_call_kind(facts, at) != 0:UInt8 ||
+        operand_text_intrinsic(facts, at) != 0:UInt64) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            IntegerLiteral -> true;
+            TypedIntegerLiteral -> true;
+            BooleanLiteral -> true;
+            NameReference -> true;
+            Parenthesized -> true;
+            DiscardedExpression -> true;
+            ComparisonExpression -> true;
+            Conditional -> true;
+            ReturningCondition -> true;
+            Conjunction -> true;
+            Disjunction -> true;
+            FieldSelection -> true;
+            Transfer -> true;
+            LocalBinding -> true;
+            AnnotatedBinding -> true;
+            OwnerQualifiedType -> true;
+            BlockSyntax -> true;
+            BlockItem -> true;
+            ScopeSyntax -> true;
+            ArgumentItem -> true;
+            NamedArgument -> true;
+            CaseExpression -> true;
+            CaseArm -> true;
+            NullCasePattern -> true;
+            RawExtentCasePattern -> true;
+            ReferenceCasePattern -> true;
+            ReturnValue -> true;
+            ReturnVoid -> true;
+            # Its invocation contributes separately, including the fixed C
+            # adapter at drain. Registration itself only has builtin faults.
+            DeferredInvocation -> true;
+            _ -> false
+        };
+        Vacant -> false
+    }
+}
+
+func exact_named_throw(nodes:const ExprNodes in N, at:UInt64) -> bool where {const owner N} {
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of { NamedThrow -> true; _ -> false };
+        Vacant -> false
+    }
+}
+
+func retain_nominal_origin(sites:CompletionSites in X, definition:UInt64, module:UInt64, category:UInt64)
+    -> void where {owner X} {
+    if (module == 0:UInt64 || category == no_node()) return;
+    if (sites[definition].category == no_node()) {
+        sites[definition].category_module <- module;
+        (sites[definition].category <- category):void
+    } else {
+        if (sites[definition].category_module != module || sites[definition].category != category) {
+            (sites[definition].nominal_origins <- (OpenNominalOrigins:NominalOrigins)):void
+        }
+    }
+}
+
+# The checked ordinary definition row has no failure event of its own.
+# Until that row is visited, its category words collect the bounded union
+# of contributions; other entries may only read a closed definition.
+func record_nominal_origins(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, facts:const OperandFacts in F, views:const SuppliedViews in V,
+    sites:CompletionSites in X, at:UInt64, used:UInt64, revision:UInt64) -> void
+    where {const owner N, const owner B, const owner L, const owner F, const owner V, owner X} {
+    if (sites[at].event == skipped_operand()) return;
+    if (sites[at].nominal_origins == (CollectingNominalOrigins:NominalOrigins)) {
+        (sites[at].nominal_origins <- (ClosedNominalOrigins:NominalOrigins)):void;
+        return
+    };
+    val definition <- enclosing_callable(nodes, names, names[at].scope);
+    if (definition >= used || sites[definition].nominal_origins != (CollectingNominalOrigins:NominalOrigins)) return;
+    if (exact_named_throw(nodes, at)) {
+        if (sites[at].event == definite_failure()) {
+            retain_nominal_origin(sites, definition, sites[at].category_module, sites[at].category);
+            if (sites[at].destination == definition && sites[at].delayed_action == no_node() &&
+                sites[at].replacing_try == no_node() && sites[at].category_module != 0:UInt64) {
+                mark_completion_flag(sites, definition, direct_nominal_escape_flag())
+            }
+        };
+        return
+    };
+    if (cleanup_invocation(sites, at)) {
+        mark_completion_flag(sites, definition, entered_cleanup_flag())
+    };
+    val callee <- nominal_entry(facts, links, views, at);
+    if (callee != no_node()) {
+        if (!invocation_reached(nodes, sites, at, used, revision)) return;
+        if (callee < at && sites[callee].nominal_origins == (ClosedNominalOrigins:NominalOrigins) &&
+            sites[at].supplied_body == no_node()) {
+            retain_nominal_origin(sites, definition, sites[callee].category_module, sites[callee].category);
+            return
+        }
+    } else {
+        if (closed_primitive_nominal_origin(nodes, facts, links, views, at)) return
+    };
+    (sites[definition].nominal_origins <- (OpenNominalOrigins:NominalOrigins)):void
+}
+
+func direct_preparation_arrival(nodes:const ExprNodes in N, links:const NameWork in L,
+    facts:const OperandFacts in F, sites:const CompletionSites in X, at:UInt64, handler:UInt64,
+    used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner L, const owner F, const owner X} {
+    val input <- ungrouped(nodes, revision, used, at);
+    if (input >= used || links[input].imported_interface != (no_node()):InterfaceRow) return false;
+    val definition <- facts[input].call_definition;
+    if (definition >= input || sites[definition].nominal_origins != (ClosedNominalOrigins:NominalOrigins) ||
+        !completion_flag_set(sites[definition].flags, direct_nominal_escape_flag()) ||
+        completion_flag_set(sites[definition].flags, entered_cleanup_flag()) ||
+        !invocation_reached(nodes, sites, input, used, revision)) return false;
+    ref invoked = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    return inspect_invocation(nodes, revision, used, input, invoked) == OrdinaryInvocation &&
+        matching_handler(nodes, links, facts, sites, input, sites[definition].category_module,
+            sites[definition].category, 0:UInt8, used, revision) == handler
+}
+
+func unchecked_entered_path_excludes(nodes:const ExprNodes in N, facts:const OperandFacts in F,
+    links:const NameWork in L, views:const SuppliedViews in V, sites:const CompletionSites in X,
+    call:UInt64, body:UInt64, handler:UInt64, binding:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner F, const owner L, const owner V, const owner X} {
+    # Only the fixed guarded path with no outstanding caller cleanup is
+    # represented. Callee cleanup contributes to the sealed entry summary.
+    if (sites[body].last_defer != no_node()) return false;
+    val callee <- no_node();
+    for (site in call .. body + 1:UInt64) {
+        if (sites[site].destination == handler || checked_route(sites, site) == (OpenCheckedRoute:CheckedRoute))
+            return false;
+        if (sites[site].event != skipped_operand()) {
+            callee <- nominal_entry(facts, links, views, site);
+            if (callee != no_node()) {
+                if (invocation_reached(nodes, sites, site, used, revision) &&
+                    (callee >= site || sites[callee].nominal_origins != (ClosedNominalOrigins:NominalOrigins) ||
+                        sites[site].supplied_body != no_node() ||
+                        (sites[callee].category != no_node() && covers(facts, binding,
+                            sites[callee].category_module, sites[callee].category, 0:UInt8))))
+                    return false
+            } else {
+                if (!closed_primitive_nominal_origin(nodes, facts, links, views, site)) return false
+            }
+        }
+    };
+    return true
+}
+
 # The handler body follows the protected body in postorder. A checked
 # handler can use the original holder after a proved preparation arrival
 # when the completed guarded body has no entered arrival to that handler.
 func checked_preentry_region_use(nodes:const ExprNodes in N, links:const NameWork in L,
-    facts:const OperandFacts in F, sites:const CompletionSites in X,
+    facts:const OperandFacts in F, views:const SuppliedViews in V, sites:const CompletionSites in X,
     call:UInt64, handler:UInt64, used:UInt64, revision:UInt64) -> bool
-    where {const owner N, const owner L, const owner F, const owner X} {
+    where {const owner N, const owner L, const owner F, const owner V, const owner X} {
     if (handler >= used) return false;
     ref caught = make HandlerSites { binding <- no_node(); body <- no_node() };
-    if (!inspect_handler(nodes, revision, used, handler, caught) || facts[caught.binding].checked_exception == 0:UInt8)
-        return false;
+    if (!inspect_handler(nodes, revision, used, handler, caught)) return false;
+    val checked <- facts[caught.binding].checked_exception != 0:UInt8;
+    if (facts[caught.binding].identity == no_node() ||
+        (facts[caught.binding].identity_module == 0:UInt64 &&
+            (!checked || facts[caught.binding].identity == exception_root_identity()))) return false;
     val guard <- sites[call].guarded_by;
     ref protected = make ProtectedSites { body <- no_node(); clauses <- no_node(); discarded <- false };
     if (!inspect_protected(nodes, revision, used, guard, protected) ||
@@ -1807,17 +1989,22 @@ func checked_preentry_region_use(nodes:const ExprNodes in N, links:const NameWor
     for (unused in 0:UInt64 .. used) {
         if (argument == no_node()) return false;
         input <- ordinary_argument_value(nodes, used, revision, argument);
-        if (input < argument && (sites[input].destination == handler || sites[argument].destination == handler))
-            return entered_region_path_excludes(sites, call, protected.body, handler);
+        if (input < argument) {
+            if (checked && (sites[input].destination == handler || sites[argument].destination == handler))
+                return entered_region_path_excludes(sites, call, protected.body, handler);
+            if (!checked && direct_preparation_arrival(nodes, links, facts, sites, input, handler, used, revision))
+                return unchecked_entered_path_excludes(nodes, facts, links, views, sites,
+                    call, protected.body, handler, caught.binding, used, revision)
+        };
         (argument <- links[argument].next):void
     };
     return false
 }
 
 func requires_live_consumed_region(nodes:const ExprNodes in N, names:const NameBindings in B,
-    links:const NameWork in L, facts:const OperandFacts in F, sites:const CompletionSites in X,
-    at:UInt64, owner_site:UInt64, used:UInt64, revision:UInt64) -> bool
-    where {const owner N, const owner B, const owner L, const owner F, const owner X} {
+    links:const NameWork in L, facts:const OperandFacts in F, views:const SuppliedViews in V,
+    sites:const CompletionSites in X, at:UInt64, owner_site:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner B, const owner L, const owner F, const owner V, const owner X} {
     if (owner_site >= used) return false;
     val call <- region_consumption_link(facts, owner_site);
     if (call >= used || facts[call].call_definition >= used ||
@@ -1826,7 +2013,7 @@ func requires_live_consumed_region(nodes:const ExprNodes in N, names:const NameB
         enclosing_callable(nodes, names, names[at].scope) != enclosing_callable(nodes, names, names[call].scope))
         return true;
     if (at <= call || !invocation_reached(nodes, sites, call, used, revision)) return false;
-    return !checked_preentry_region_use(nodes, links, facts, sites,
+    return !checked_preentry_region_use(nodes, links, facts, views, sites,
         call, sites[at].incoming_handler, used, revision)
 }
 
@@ -1856,7 +2043,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     val required_region <- if (names[at].kind == owned_region_binding() && names[at].declaration < at) {
         region_identity(names, names[at].declaration)
     } else { place_owner };
-    if (requires_live_consumed_region(nodes, names, links, facts, sites, at, required_region, used, revision))
+    if (requires_live_consumed_region(nodes, names, links, facts, views, sites, at, required_region, used, revision))
         return unproved_region_after_entry();
     val later_use <- sites[at].delayed_action;
     if (later_use != no_node() && sites[at].presence != absent_target() &&
@@ -3395,7 +3582,11 @@ func prepare_completion_context(nodes:const ExprNodes in N, tree:const ParseResu
                 report.node <- at;
                 return false;
             };
-            (sites[at].throws_clause <- failure):void;
+            sites[at].throws_clause <- failure;
+            if (form == ModuleCallable && callable.body < at && names[at].kind == callable_binding() &&
+                names[at].declaration == at && sites[at].event != skipped_operand() && needs_body_check(demand, at)) {
+                (sites[at].nominal_origins <- (CollectingNominalOrigins:NominalOrigins)):void
+            }
         };
     };
     val site <- tree.root;
@@ -3529,6 +3720,7 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
                     };
                     retain_completion_rejection(nodes, recovery, state, at, report.diagnostic, tree.used, tree.revision)
                 } else {
+                    record_nominal_origins(nodes, names, links, facts, views, sites, at, tree.used, tree.revision);
                     deferred_aggregates <- deferred_aggregates || sites[at].event == publishes_deferred_failures();
                     text_bounds <- text_bounds || (at < text.size && text[at].bounds);
                     text_slice <- text_slice || (operand_text_intrinsic(facts, at) == (text_slice_export():UInt64) &&
