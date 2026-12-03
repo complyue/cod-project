@@ -21,7 +21,9 @@ using "./../packages/ModulePaths.cod" {
     classify_module_path, module_target_length, write_module_target, entry_target, namespace_descendant,
     ModulePathKind { InvalidPath, SourceRelative },
 };
-using "./../NativeDiagnostics.cod" PackageDiagnosticKind { InvalidModulePath };
+using "./../NativeDiagnostics.cod" PackageDiagnosticKind { InvalidModulePath, PackageInputFailure };
+using "./../NativeModuleInputs.cod" DirectoryStorageException;
+using "./../packages/LoadPackageInputs.cod" load_package_inputs;
 using "./../packages" {
     PackageInputs, PackageEdge, prepare_logical_dependency, report_package_issue, prepare_host_module, matches_host_module,
     package_issue, package_delivery_failure, dependency_diagnostics_incomplete,
@@ -90,6 +92,7 @@ using "./ModuleExports.cod" {
     checked_lexical_selection_kind, defining_symbol_row, symbol_export, callable_export, addition_family_shape,
     host_arguments_export, host_executable_export, host_launch_dir_export, ordinary_callable_shape, io_exception_identity,
     host_entry_module_path_export, host_launcher_executable_export,
+    host_entry_module_dir_export, host_project_root_export,
     StagedExportNames, StagedExportUses, SelectionSpelling { SourceSpelling, GraphSpelling },
     measure_module_selections, stage_module_selections, project_written_selections,
 };
@@ -226,6 +229,8 @@ export data ObjectPublications {
     initializer_used:UInt64,
     method_used:UInt64,
     host_launch_paths:UInt64,
+    hosted_project_first:UInt64,
+    hosted_project_past:UInt64,
 }
 
 
@@ -2910,7 +2915,7 @@ proc stage_host_exports(strings:StringTable in G, progress:ModuleProgressRows in
     staged:ModuleExports in F, export_names:StagedExportNames in F, ref var interfaces:ModuleInterfaces in F)
     -> bool where {owner G, owner F} {
     if (progress[0:UInt64].count != 0:UInt64 || progress[0:UInt64].named_count != 0:UInt64 ||
-        progress[0:UInt64].interface_count != 0:UInt64 || staged.size < 7:UInt64 || export_names.size < 7:UInt64)
+        progress[0:UInt64].interface_count != 0:UInt64 || staged.size < 9:UInt64 || export_names.size < 9:UInt64)
         return false;
     val module <- progress[0:UInt64].identity;
     if (!stage_host_name(strings, staged, export_names, 0:UInt64, "argv", module, host_arguments_export(), 0:UInt8) ||
@@ -2919,7 +2924,9 @@ proc stage_host_exports(strings:StringTable in G, progress:ModuleProgressRows in
         !stage_host_name(strings, staged, export_names, 3:UInt64, "launch_dir", module, host_launch_dir_export(), 0:UInt8) ||
         !stage_host_name(strings, staged, export_names, 4:UInt64, "pwd", module, callable_export(), ordinary_callable_shape()) ||
         !stage_host_name(strings, staged, export_names, 5:UInt64, "entry_module_path", module, host_entry_module_path_export(), 0:UInt8) ||
-        !stage_host_name(strings, staged, export_names, 6:UInt64, "launcher_executable", module, host_launcher_executable_export(), 0:UInt8))
+        !stage_host_name(strings, staged, export_names, 6:UInt64, "launcher_executable", module, host_launcher_executable_export(), 0:UInt8) ||
+        !stage_host_name(strings, staged, export_names, 7:UInt64, "entry_module_dir", module, host_entry_module_dir_export(), 0:UInt8) ||
+        !stage_host_name(strings, staged, export_names, 8:UInt64, "project_root", module, host_project_root_export(), 0:UInt8))
         return false;
     val exit_identity <- staged[1:ExportRow].identity;
     reserve_interfaces(interfaces, 0:UInt64, 3:UInt64);
@@ -2938,8 +2945,8 @@ proc stage_host_exports(strings:StringTable in G, progress:ModuleProgressRows in
     interfaces[2:InterfaceRow].failure_identity <- io_exception_identity();
     interfaces[2:InterfaceRow].failure_checked <- 1:UInt8;
     interfaces[2:InterfaceRow].payload <- make HostWorkingDirectory {};
-    progress[0:UInt64].count <- 7:UInt64;
-    progress[0:UInt64].named_count <- 7:UInt64;
+    progress[0:UInt64].count <- 9:UInt64;
+    progress[0:UInt64].named_count <- 9:UInt64;
     progress[0:UInt64].interface_count <- 3:UInt64;
     return true
 }
@@ -3121,7 +3128,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         };
         const val host_module <- matches_host_module(packages, graph_bytes, key_first, key_past);
         val named_capacity <- add_span(publication_capacity, 0:UInt64, private_capacity, no_node());
-        if (host_module) { (named_capacity <- add_span(named_capacity, 0:UInt64, 7:UInt64, no_node())):void };
+        if (host_module) { (named_capacity <- add_span(named_capacity, 0:UInt64, 9:UInt64, no_node())):void };
         if (named_capacity == no_node()) return ScratchFailed;
         val extra_defaults <- measure_default_members(nodes, parsed_tree.used, parsed_tree.revision);
         val default_capacity <- add_span(publication_capacity, 0:UInt64, extra_defaults, no_node());
@@ -3336,6 +3343,41 @@ export proc complete_graph_profile(handle diagnostic:DiagnosticDestination in D,
     }
 }
 
+proc complete_hosted_project(handle opened:SourceRevision in S, handle canonical:PathOwner in A,
+    handle diagnostic:DiagnosticDestination in D, key:const KeyLookup in K,
+    strings:StringTable in G, packages:PackageInputs in G, objects:ObjectPublications in G,
+    run:DiagnosticRuns in G) -> CompilerStatus where {const owner S, const owner A, owner D, const owner K, owner G} {
+    ref os_error = make UInt64 { 0:UInt64 };
+    val selected <- try {
+        load_package_inputs(canonical, strings, packages, os_error, false)
+    } catch (error:const DirectoryStorageException) {
+        os_error <- error.os_error;
+        Rejected
+    };
+    if (selected == ScratchFailed) {
+        report_scratch_error(diagnostic, 3:UInt32);
+        return ScratchFailed
+    };
+    if (selected != Complete) {
+        # A relative-only graph has no logical import to attach this setup
+        # diagnostic to. Its selected command is the lookup context.
+        ref target = make PackageEdge {
+            first <- 0:UInt64; past <- 1:UInt64;
+            spelling_first <- key.first; spelling_past <- key.past;
+            importer_first <- key.first; importer_past <- key.past
+        };
+        const ref keys = strings.bytes;
+        val finding <- report_package_issue(opened, diagnostic, PackageInputFailure, os_error,
+            keys, keys, target, run);
+        if (finding == package_issue()) return Rejected;
+        if (finding == dependency_diagnostics_incomplete()) return DiagnosticsIncomplete;
+        return ScratchFailed
+    };
+    objects.hosted_project_first <- packages.project_first;
+    objects.hosted_project_past <- packages.project_past;
+    return Complete
+}
+
 export proc compile_graph(handle input:Path in A, handle diagnostic:DiagnosticDestination in D, purpose:GraphPurpose,
                           builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B,
                           strings:StringTable in G, index:ModuleIndex in G, packages:PackageInputs in G,
@@ -3364,9 +3406,12 @@ export proc compile_graph(handle input:Path in A, handle diagnostic:DiagnosticDe
         ref failure = make VisitFailure { rejection <- 0:UInt8; finding <- no_node() };
         ref target = make ABITypeLayouts(if (purpose != (Declarations:GraphPurpose)) { host_layout_entries() } else { 0:UInt64 },
             make ABITypeLayout { size <- 0:UInt64; alignment <- 0:UInt64 }) in G;
-        return visit_open_revision(opened, path, canonical, diagnostic, purpose, builtin_spellings, builtins,
+        val checked <- visit_open_revision(opened, path, canonical, diagnostic, purpose, builtin_spellings, builtins,
             strings, index, packages, published, objects,
-            revision, key.id, key.first, key.past, 0:UInt64, failure, target, run)
+            revision, key.id, key.first, key.past, 0:UInt64, failure, target, run);
+        if (checked != Complete || purpose != (HostedRun:GraphPurpose) ||
+            objects.host_launch_paths / 32:UInt64 % 2:UInt64 == 0:UInt64) return checked;
+        return complete_hosted_project(opened, canonical, diagnostic, key, strings, packages, objects, run)
     } catch (error:const SourceOpenException) {
         report_source_open_error(diagnostic, error.os_error);
         return SourceOpenFailed;

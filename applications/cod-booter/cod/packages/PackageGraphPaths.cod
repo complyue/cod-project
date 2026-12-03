@@ -80,13 +80,12 @@ proc load_for_edge(
     if (run[0:UInt64].package_input_failure != no_node()) return package_issue();
     ref os_error = make UInt64 { 0:UInt64 };
     try {
-        val result <- load_package_inputs(entry, strings, packages, os_error);
+        val result <- load_package_inputs(entry, strings, packages, os_error, true);
         if (result == ScratchFailed) return package_delivery_failure();
         if (result == OpenFailed) return remember_package_input_failure(
             opened, diagnostic, PackageInputFailure, os_error, keys, spelling, edge, run);
         if (result != Complete) return remember_package_input_failure(
             opened, diagnostic, PackageInputFailure, 0:UInt64, keys, spelling, edge, run);
-        packages.ready <- true;
         return 0:UInt8
     } catch (error:const DirectoryStorageException) {
         return remember_package_input_failure(

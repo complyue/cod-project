@@ -195,7 +195,8 @@ static void cod_llvm_supply_exception_site(cod_llvm_construction *state);
 
 static bool cod_llvm_host_path_selector(uint64_t path) {
   return path == COD_HOST_EXECUTABLE || path == COD_HOST_LAUNCH_DIR ||
-      path == COD_HOST_ENTRY_MODULE_PATH || path == COD_HOST_LAUNCHER_EXECUTABLE;
+      path == COD_HOST_ENTRY_MODULE_PATH || path == COD_HOST_LAUNCHER_EXECUTABLE ||
+      path == COD_HOST_ENTRY_MODULE_DIR || path == COD_HOST_PROJECT_ROOT;
 }
 
 static bool cod_llvm_construct_exception(cod_llvm_construction *state, cod_llvm_command command) {
