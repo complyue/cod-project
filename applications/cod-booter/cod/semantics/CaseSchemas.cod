@@ -137,7 +137,7 @@ export data ConstructorCaseFact =
     RegionFactory { schema:UInt64, name:UInt64, return_site:UInt64, } |
     RegionFactoryCallee {} |
     RegionReturn { holder:UInt64, actual:UInt64, } |
-    ProtectedRegionInitializer { call_site:UInt64, } |
+    ProtectedRegionInitializer { call_site:UInt64, cleanup:UInt64, } |
     BitsFieldInitializer {
         construction:UInt64, ordinal:UInt64, field:UInt64, operand:UInt64, value_type:DeclaredType,
         readonly:bool, repeated:bool, binds_storage:bool,
@@ -2803,8 +2803,7 @@ func prepare_region_roots(nodes:const ExprNodes in N, names:const NameBindings i
 
 
 func single_region_finally(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
-    protected:ProtectedSites in P) -> bool where {const owner N, owner P} {
-    ref cleanup = make GuardClauseSites { target <- no_node(); previous <- no_node() };
+    protected:ProtectedSites in P, cleanup:GuardClauseSites in C) -> bool where {const owner N, owner P, owner C} {
     return inspect_protected(nodes, revision, used, at, protected) && !protected.discarded &&
         inspect_guard_clause(nodes, revision, used, protected.clauses, cleanup) == CleanupClause &&
         cleanup.previous == no_node()
@@ -2847,7 +2846,8 @@ func prepare_region_factory(nodes:const ExprNodes in N, names:const NameBindings
         inspect_sequence_entry(nodes, revision, used, tail, entry) != BlockSequence)
         return case_problem(report, clause, unsupported_owning_region_result());
     val body <- callable.body;
-    if (single_region_finally(nodes, revision, used, entry.item, protected)) {
+    ref cleanup = make GuardClauseSites { target <- no_node(); previous <- no_node() };
+    if (single_region_finally(nodes, revision, used, entry.item, protected, cleanup)) {
         # A pending return in this fixed shape cannot be intercepted by
         # another handler in the same activation after escaping finally.
         if (entry.previous != no_node())
@@ -2916,11 +2916,12 @@ func prepare_region_local(nodes:const ExprNodes in N, names:const NameBindings i
         return true
     };
     ref protected = make ProtectedSites { body <- no_node(); clauses <- no_node(); discarded <- false };
+    ref cleanup = make GuardClauseSites { target <- no_node(); previous <- no_node() };
     val invocation <- input;
     if (inspect_protected(nodes, revision, used, input, protected)) {
         ref tail = make UInt64 { no_node() };
         ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
-        if (!single_region_finally(nodes, revision, used, input, protected) ||
+        if (!single_region_finally(nodes, revision, used, input, protected, cleanup) ||
             !block_tail(nodes, revision, used, protected.body, tail) || tail == no_node() ||
             inspect_sequence_entry(nodes, revision, used, tail, entry) != BlockSequence ||
             entry.previous != no_node())
@@ -2935,7 +2936,7 @@ func prepare_region_local(nodes:const ExprNodes in N, names:const NameBindings i
             return case_problem(report, input, unsupported_owning_region_result());
         facts[call.callee] <- make RegionFactoryCallee {};
         if (input != invocation) {
-            (facts[input] <- make ProtectedRegionInitializer { call_site <- invocation }):void
+            (facts[input] <- make ProtectedRegionInitializer { call_site <- invocation; cleanup <- cleanup.target }):void
         }
     } else {
         if (!prepare_region_roots(nodes, names, work, aggregate, facts, input, schema, used, revision, report))
