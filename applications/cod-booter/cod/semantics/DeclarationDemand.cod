@@ -14,7 +14,7 @@ using "./../syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCa
 using "./../syntax/ParserStorage.cod" SignatureSyntax { ThrowsSignatureClause, ValueResultClause };
 using "./../syntax/ParserStorage.cod" { case_pattern, direct_case_receiver, CasePatternSyntax { ReferenceCaseTarget, IntegerCaseTarget } };
 using "./NameResolution.cod" {
-    NameBindings, NameWork, IntegerContext { NoIntegerContext }, enclosing_callable, host_argument_projection, bound_host_path,
+    NameBindings, NameWork, IntegerContext { NoIntegerContext }, enclosing_callable, host_argument_projection, bound_host_path, named_override,
     callable_binding, function_value_reference, local_binding, formal_binding, record_type,
     builtin_bool, builtin_u8, numeric_brand_type,
     uninstantiated_method, procedure_symbol_binding, selected_scoped_handler
@@ -587,7 +587,8 @@ export func discover_declaration_demand(
             return false
         };
         if (scope >= used || (!names[scope].template_body && !uninstantiated_method(names[scope].kind))) {
-            if (links[site].addition_method && !require_receipt_body(demand, site, count, receipt_count, used)) {
+            if ((links[site].addition_method || named_override(links, site)) &&
+                !require_receipt_body(demand, site, count, receipt_count, used)) {
                 problem <- site;
                 return false
             };

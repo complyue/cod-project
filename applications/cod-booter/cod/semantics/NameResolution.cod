@@ -15,7 +15,8 @@ using "./../syntax/ParserStorage.cod" ArithmeticOperation { Addition };
 using "./../graph/ModuleExportStorage.cod" addition_family_interface;
 using "./../graph/ModuleExports.cod" addition_family_shape;
 using "./../syntax/ParserStorage.cod" ExprPayload {
-    IntegerLiteral, TypedIntegerLiteral, NameReference, Call, EmptyCall, PrecedingAddition, ReturnValue, ReturnVoid, BlockSyntax, ScopeSyntax,
+    IntegerLiteral, TypedIntegerLiteral, NameReference, Call, EmptyCall, PrecedingAddition, PrecedingNamedMethod,
+    ReturnValue, ReturnVoid, BlockSyntax, ScopeSyntax,
     SymbolReference, SymbolicInvocation, HereInvocation, HereSupply, NamedArgument, ContinueValue, ContinueVoid, BreakValue, BreakVoid, RangeLoop,
     Parenthesized, Transfer, Rebind, InitializerTransfer, InitializerRebind, NamedConstruction,
     BooleanLiteral, EnumInteger, Negation, Conjunction, Disjunction, ArithmeticExpression, ComparisonExpression, ReferenceIdentity, Concatenation,
@@ -254,6 +255,13 @@ export data NameWorkSlot {
     expects_here:UInt8,
 }
 export array NameWork[UInt64]:NameWorkSlot;
+
+# A local definition may retain the explicit selection of its preceding view.
+export func named_override(work:const NameWork in W, definition:UInt64) -> bool where {const owner W} {
+    return work[definition].module_kind == callable_export() &&
+        work[definition].module_selection != no_node() &&
+        work[definition].imported_interface != (no_node():InterfaceRow)
+}
 
 # Low three bits hold the raw operand use. Bits 3 and 4 record construction
 # and repetition. Bit 5 records whether a local selection can be rebound.
@@ -2020,6 +2028,22 @@ func resolve_preceding_addition(nodes:const ExprNodes in N, bindings:NameBinding
     (bindings[at].declaration <- definition):void
 }
 
+func resolve_preceding_method(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    bindings:NameBindings in B, work:NameWork in W, state:NameState in R, at:UInt64, name:UInt64) -> void
+    where {const owner S, const owner N, owner B, owner W, owner R} {
+    val definition <- enclosing_callable(nodes, bindings, state.scope_node);
+    val visible <- lookup(source, nodes, work, name, 0:UInt64, state.module_names);
+    if (definition >= state.syntax_used || visible == no_node() ||
+        bindings[visible].kind != callable_binding() || bindings[visible].declaration != definition ||
+        !named_override(work, definition)) {
+        reject_name(state, name, unproved_module_binding());
+        return
+    };
+    work[at].module_selection <- work[definition].module_selection;
+    remember(bindings, at, at, ordinary_selection());
+    (bindings[at].module_use <- (SelectedValue:ModuleNameUse)):void
+}
+
 func resolve_addition_use(source:const SourceBytes in S, nodes:const ExprNodes in N,
     bindings:NameBindings in B, work:NameWork in W, state:NameState in R, at:UInt64) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
@@ -3610,6 +3634,14 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     resolve_preceding_addition(nodes, bindings, work, state, at);
                     return
                 };
+                (PrecedingNamedMethod { val name <-, }) -> {
+                    if (!published_syntax_id(nodes, state.syntax_revision, state.syntax_used, name)) {
+                        reject_name(state, at, invalid_module_tree());
+                        return
+                    };
+                    resolve_preceding_method(source, nodes, bindings, work, state, at, name.index);
+                    return
+                };
                 (NameReference) -> {
                     if (bindings[at].kind == raw_array_fill()) return;
                     if (addition_name(source, nodes, at)) {
@@ -4264,6 +4296,27 @@ func addition_selection(selections:const CheckedSelections in C, used:UInt64, se
     }
 }
 
+func named_predecessor_selection(selections:const CheckedSelections in C, used:UInt64, selection:UInt64,
+    revision:UInt64, interfaces:const ModuleInterfaces in I, published:UInt64) -> InterfaceRow
+    where {const owner C, const owner I} {
+    if (selection >= used || used > selections.size) return (no_node()):InterfaceRow;
+    val header <- (no_node()):InterfaceRow;
+    return case selections[selection] of {
+        SelectedResource { val origin <- revision, val mode <-, val kind <- export_kind, val shape <-,
+            val module <- defining_module, val publisher <- publishing_module, val declaration <- identity, } -> {
+            if (origin != revision || mode != ImportResource || kind != callable_export() ||
+                shape != ordinary_callable_shape() || module != publisher) return (no_node()):InterfaceRow;
+            header <- find_interface(interfaces, published, module, declaration);
+            if (header == (no_node():InterfaceRow) || interfaces[header].interface_kind != callable_binding() ||
+                interfaces[header].membership != FixedMethods || interfaces[header].callable_kind != CheckedFunction ||
+                interfaces[header].entry_count != 1:UInt64 || interfaces[header].owner_count != 0:UInt64 ||
+                interfaces[header].has_here != 0:UInt8) return (no_node()):InterfaceRow;
+            return header
+        };
+        _ -> (no_node()):InterfaceRow
+    }
+}
+
 func register_addition_method(source:const SourceBytes in S, nodes:const ExprNodes in N,
     bindings:NameBindings in B, work:NameWork in W, state:NameState in R,
     name:UInt64, form:UInt64, found:UInt64, predecessor:InterfaceRow) -> void
@@ -4309,6 +4362,29 @@ func register_addition_method(source:const SourceBytes in S, nodes:const ExprNod
     remember(bindings, form, family, callable_binding())
 }
 
+func register_named_override(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    bindings:NameBindings in B, work:NameWork in W, state:NameState in R,
+    name:UInt64, form:UInt64, found:UInt64, selection:UInt64, predecessor:InterfaceRow) -> void
+    where {const owner S, const owner N, owner B, owner W, owner R} {
+    if (found == no_node()) {
+        declare_name(source, nodes, bindings, work, state, name, form, callable_binding(), unproved_module_binding())
+    } else {
+        if (bindings[found].kind != ordinary_selection()) {
+            reject_name(state, name, unproved_module_binding());
+            return
+        };
+        append_declared_name(bindings, work, state, name, form, callable_binding())
+    };
+    if (state.diagnostic != 0:UInt8) return;
+    # Keep the checked selection of the preceding view on the receiving
+    # definition. Ordinary calls still bind to this local definition.
+    work[form].module_selection <- selection;
+    work[form].module_kind <- callable_export();
+    work[form].imported_interface <- predecessor;
+    remember(bindings, name, form, callable_binding());
+    remember(bindings, form, form, callable_binding())
+}
+
 func register_callables(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
                          selected:const SelectedExports in E, selections:const CheckedSelections in C,
                          selected_used:UInt64, work:NameWork in W, state:NameState in R,
@@ -4329,6 +4405,7 @@ func register_callables(source:const SourceBytes in S, nodes:const ExprNodes in 
     val inherited <- (UnprovedMembership:FamilyMembership);
     val candidate <- no_node();
     val predecessor <- (no_node()):InterfaceRow;
+    val named_predecessor <- (no_node()):InterfaceRow;
     for (unused in 0:UInt64 .. syntax_len(nodes)) {
         if (item == no_node()) return;
         if (inspect_sequence_entry(nodes, state.syntax_revision, state.syntax_used, item, entry) != ModuleSequence) {
@@ -4348,6 +4425,8 @@ func register_callables(source:const SourceBytes in S, nodes:const ExprNodes in 
             found <- lookup(source, nodes, work, name, 0:UInt64, state.used);
             candidate <- work[name].module_selection;
             predecessor <- addition_selection(selections, selected_used, candidate, state.syntax_revision, interfaces, published);
+            named_predecessor <- named_predecessor_selection(selections, selected_used, candidate,
+                state.syntax_revision, interfaces, published);
             if (addition_name(source, nodes, name) || predecessor != (no_node()):InterfaceRow) {
                 if (candidate != no_node() && (predecessor == (no_node()):InterfaceRow ||
                     !permits_module_family_extension(selections, selected_used, candidate, state.syntax_revision))) {
@@ -4359,6 +4438,12 @@ func register_callables(source:const SourceBytes in S, nodes:const ExprNodes in 
                     return
                 };
                 register_addition_method(source, nodes, bindings, work, state, name, form, found, predecessor)
+            } else { if (named_predecessor != (no_node():InterfaceRow)) {
+                if (!sites.function_form || module_item_publication(nodes, state.syntax_used, item)) {
+                    reject_name(state, name, unproved_module_binding());
+                    return
+                };
+                register_named_override(source, nodes, bindings, work, state, name, form, found, candidate, named_predecessor)
             } else { if (found != no_node() && bindings[found].kind == generic_product_binding()) {
                 product <- bindings[found].declaration;
                 if (work[product].next_method != no_node()) {
@@ -4453,7 +4538,7 @@ func register_callables(source:const SourceBytes in S, nodes:const ExprNodes in 
                 };
                 if (state.diagnostic != 0:UInt8) return;
                 remember(bindings, form, bindings[name].declaration, callable_binding());
-            } } };
+            } } } };
             if (state.diagnostic != 0:UInt8) return
         };
         item <- work[item].next;
@@ -5666,6 +5751,10 @@ func resolve_publication(source:const SourceBytes in S, nodes:const ExprNodes in
         if (state.diagnostic != 0:UInt8) return
     };
     if (bindings[found].kind == callable_binding()) {
+        if (named_override(work, bindings[found].declaration)) {
+            reject_name(state, name, unproved_module_binding());
+            return
+        };
         record_extent_publication(nodes, work, state, bindings[found].declaration, name);
         if (state.diagnostic != 0:UInt8) return
     };
