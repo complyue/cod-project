@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-02 — Grow private built-in regions during allocation
+
+<a id="h-private-region-growth-20261202"></a>
+**H-PRIVATE-REGION-GROWTH-20261202.** The project user proposed “`make own region` 时的 capacity 作为初始值，DBMR也考虑上看看” and approved the reviewed RAM and private DBMR contract with “同意，通知主对话落实”. [Human decision](codex://threads/01a23a9a-9695-7903-8683-c4d861d74ced)
+
+[D-28 r53→54](design/RegionalAndLexicalStorageRefactor.md#live-growth-of-private-regions) and [D-14 r157→158](design/RegionalOwnership.md) supersede the [H-430 exclusion at its prior revision](https://github.com/complyue/cod-project/blob/82f38112e928a3f66e32598963f92b6db4c31df3/design/RegionalAndLexicalStorageRefactor.md#explicit-resize-consumes-and-replaces-the-region) under [P-837](design/DesignAuthorityRegistry.md#p-837). Live growth keeps the actual owner, graph offsets, selected places and one release. The separate consuming replacement proposal continues. [D-17 r155→156](design/ExceptionControl.md#selected-direction) distinguishes an explicit hard budget from RAM backing refusal, including Reuse fallback. [Module graph r104→105](applications/cod-booter/docs/ModuleGraph.md#graph-and-stringtable-capacity-options) carries the configured graph byte limit. Compare the regional deque under a 72-byte initial capacity and an explicit 72-byte budget. [Reuse plan r10→11](design/ReuseImplementationPlan.md#4-integrate-traversal-and-region-operations) exercises two managers and a selected destination through a forced base change and a failed grow.
+
+[D-22 r88→89](design/ConstructionAndAcquisition.md#anonymous-backing-and-capacity) extends the private builder on its selected filesystem. Keep an older published catalog open while its successor outgrows the estimate, trims, completes its checksum and flush, and installs under an absent name. Publication failure preserves the destination. The hard-limit spelling, backing growth strategy, disk pre-reservation and exact disk error identity and timing remain open.
+
 ## 2026-12-02 — Inherit the current reuser for each actual owner
 
 <a id="h-reuse-owner-context-20261202"></a>
