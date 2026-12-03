@@ -21,7 +21,8 @@ using "./AggregateObjectPlan.cod" {
     ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity,
     ObjectAggregateOperation {
         ErasePlacedField, EraseRegionalByteArray, InitializeStoredExtent, ProjectStoredExtent,
-        NoObjectAggregateOperation, ConstructNullFields, ConstructBits, AcquireRegion, BindRegion, TransferRegion, ReceiveRegionParameter, ProjectRegionRoot,
+        NoObjectAggregateOperation, ConstructNullFields, ConstructBits, AcquireRegion, BindRegion, TransferRegion,
+        ReceiveRegionParameter, ReturnRegionHolder, ReceiveProtectedRegion, ProjectRegionRoot,
         SumConstructorEntry, SumConstructorField, SumConstructorArgument, CallSumConstructor,
         DeliverBitsResult, SnapshotBitsReturn, ReceiveBitsCall, AdditionCopies, SnapshotProductArgument, SnapshotProductLocal,
         ConstructReferenceRecord, ReadProductRootReceiver, ProjectProductRoot, ProjectStoredReference,
@@ -315,6 +316,7 @@ data LoweringState {
     return_slot:UInt64,
     return_ready:UInt64,
     fitted_result_destination:UInt64,
+    pending_region_return:UInt64,
     observes_return:bool,
     observes_value:bool,
     observed_normal:UInt64,
@@ -706,12 +708,15 @@ func exception_exit(plan:NativePlan in P, target:UInt64) -> UInt64 where {owner 
 }
 
 func dispose_on_exit(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
-    exit:UInt64, owner_slot:UInt64, target:UInt64, local_view:UInt64, protected_view:UInt64)
+    exit:UInt64, owner_slot:UInt64, region_slot:UInt64, target:UInt64, local_view:UInt64, protected_view:UInt64)
     -> void where {owner C, owner P, owner R} {
     if (exit == no_node()) return;
     position(code, plan, state, exit);
     restore_cleanup_views(code, plan, local_view, protected_view);
     emit(code, plan, release_exception(), owner_slot, 0:UInt64);
+    if (region_slot != no_node()) {
+        emit(code, plan, region_release(), region_slot, 0:UInt64)
+    };
     finish_block(code, plan, state, target)
 }
 
@@ -743,16 +748,16 @@ func protect_exception_owner(plan:NativePlan in P, state:LoweringState in R,
 }
 
 func leave_exception_owner(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
-    held:UInt64, outer:const ExceptionDestinations in O) -> void where {owner C, owner P, owner R, const owner O} {
-    dispose_on_exit(code, plan, state, state.exception_target, held, outer.failure, outer.local_view, outer.protected_view);
+    held:UInt64, region_slot:UInt64, outer:const ExceptionDestinations in O) -> void where {owner C, owner P, owner R, const owner O} {
+    dispose_on_exit(code, plan, state, state.exception_target, held, region_slot, outer.failure, outer.local_view, outer.protected_view);
     if (plan.actor_outcomes) {
-        dispose_on_exit(code, plan, state, state.actor_target, held, outer.actor, outer.local_view, outer.protected_view)
+        dispose_on_exit(code, plan, state, state.actor_target, held, region_slot, outer.actor, outer.local_view, outer.protected_view)
     };
-    dispose_on_exit(code, plan, state, state.return_target, held, outer.returned, outer.local_view, outer.protected_view);
-    if (state.case_completed) { dispose_on_exit(code, plan, state, state.case_join, held, outer.case_join, outer.local_view, outer.protected_view) };
-    if (state.case_resumed) { dispose_on_exit(code, plan, state, state.case_next, held, outer.case_next, outer.local_view, outer.protected_view) };
-    if (state.pending_break) { dispose_on_exit(code, plan, state, state.break_landing, held, outer.breaking, outer.local_view, outer.protected_view) };
-    if (state.pending_scan) { dispose_on_exit(code, plan, state, state.scan_landing, held, outer.scanning, outer.local_view, outer.protected_view) };
+    dispose_on_exit(code, plan, state, state.return_target, held, region_slot, outer.returned, outer.local_view, outer.protected_view);
+    if (state.case_completed) { dispose_on_exit(code, plan, state, state.case_join, held, region_slot, outer.case_join, outer.local_view, outer.protected_view) };
+    if (state.case_resumed) { dispose_on_exit(code, plan, state, state.case_next, held, region_slot, outer.case_next, outer.local_view, outer.protected_view) };
+    if (state.pending_break) { dispose_on_exit(code, plan, state, state.break_landing, held, region_slot, outer.breaking, outer.local_view, outer.protected_view) };
+    if (state.pending_scan) { dispose_on_exit(code, plan, state, state.scan_landing, held, region_slot, outer.scanning, outer.local_view, outer.protected_view) };
     state.exception_target <- outer.failure;
     state.actor_target <- outer.actor;
     state.return_target <- outer.returned;
@@ -2810,7 +2815,7 @@ func lower_owned_handler(nodes:const ExprNodes in N, names:const NameBindings in
         emit(code, plan, release_exception(), held, 0:UInt64);
         finish_block(code, plan, state, next)
     };
-    leave_exception_owner(code, plan, state, held, departures);
+    leave_exception_owner(code, plan, state, held, no_node(), departures);
     return normal
 }
 
@@ -2908,6 +2913,16 @@ func lower_try(nodes:const ExprNodes in N, names:const NameBindings in B, links:
         plan.diagnostic <- invalid_native_module();
         return;
     };
+    val initializer_call <- if (at < state.aggregates.size) {
+        case state.aggregates[at] of {
+            ReceiveProtectedRegion { val call_site <-, } -> call_site;
+            _ -> no_node()
+        }
+    } else { no_node() };
+    val pending_initializer <- if (initializer_call != no_node()) { new_slot(plan) } else { no_node() };
+    if (pending_initializer != no_node()) {
+        emit(code, plan, word_constant(), pending_initializer, 0:UInt64)
+    };
     val last <- protected.clauses;
     ref closing = make GuardClauseSites { target <- no_node(); previous <- no_node(); };
     ref opening = make GuardClauseSites { target <- no_node(); previous <- no_node(); };
@@ -2969,7 +2984,20 @@ func lower_try(nodes:const ExprNodes in N, names:const NameBindings in B, links:
         emit(code, plan, write_flow_flag(), reason, 0:UInt64);
     } else {};
     state.exception_target <- if (has_catches) { at } else { on_failure };
-    val body <- lower_result_arm(nodes, names, links, interfaces, facts, sites, code, plan, state, protected.body, at, after_arm, read_result);
+    val body <- false;
+    if (pending_initializer == no_node()) {
+        (body <- lower_result_arm(nodes, names, links, interfaces, facts, sites, code, plan, state,
+            protected.body, at, after_arm, read_result)):void
+    } else {
+        # The checked block has one direct owning call. Its normal result
+        # belongs to this initializer while finally runs, before local binding.
+        lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, initializer_call);
+        if (state.live && plan.diagnostic == 0:UInt8) {
+            emit(code, plan, copy_word(), pending_initializer, slot(initializer_call));
+            finish_block(code, plan, state, after_arm);
+            (body <- true):void
+        }
+    };
     state.exception_target <- on_failure;
     val handled <- lower_handlers(nodes, names, links, interfaces, facts, sites, code, plan, state,
         at, first, after_arm, read_result, on_failure, no_node());
@@ -3039,7 +3067,7 @@ func lower_try(nodes:const ExprNodes in N, names:const NameBindings in B, links:
             finish_block(code, plan, state, cleanup_tail)
         };
         state.return_target <- replaced;
-        leave_exception_owner(code, plan, state, held, departures);
+        leave_exception_owner(code, plan, state, held, pending_initializer, departures);
         val cleanup_returned <- state.local_return;
         if (plan.here_outcomes && !cleanup_returned) {
             # Nested protected guards can emit a return edge with no live
@@ -3088,6 +3116,10 @@ func lower_try(nodes:const ExprNodes in N, names:const NameBindings in B, links:
     } else {};
     if (continues) {
         position(code, plan, state, join);
+        if (pending_initializer != no_node()) {
+            emit(code, plan, copy_word(), slot(at), pending_initializer);
+            emit(code, plan, word_constant(), pending_initializer, 0:UInt64)
+        };
         if (!has_finally && !in_cleanup) {
             divert_new_actor_completion(code, plan, state, actor_before, outer_actor)
         }
@@ -4300,9 +4332,18 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
     }
 }
 
-func lower_null_fields(code:NativeCommands in C, plan:NativePlan in P, destination:UInt64, count:UInt64)
-    -> void where {owner C, owner P} {
-    emit(code, plan, allocate_words(), destination, if (count == 0:UInt64) { 1:UInt64 } else { count });
+func lower_null_fields(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    destination:UInt64, count:UInt64, owner_site:UInt64, source_offset:UInt64)
+    -> void where {owner C, owner P, owner R} {
+    val words <- if (count == 0:UInt64) { 1:UInt64 } else { count };
+    if (owner_site == no_node()) { emit(code, plan, allocate_words(), destination, words) }
+    else {
+        val controller <- region_controller(state, owner_site);
+        if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+        val extent <- new_slot(plan);
+        emit(code, plan, word_constant(), extent, words * 8:UInt64);
+        reserve_regional_extent(code, plan, state, destination, controller, extent, 8:UInt64, source_offset)
+    };
     val zero <- new_slot(plan);
     val field <- new_slot(plan);
     emit(code, plan, word_constant(), zero, 0:UInt64);
@@ -4562,6 +4603,27 @@ func text_place_reservation(nodes:const ExprNodes in N, names:const NameBindings
     return no_node();
 }
 
+func finish_region_return(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    pending:UInt64) -> void where {owner C, owner P, owner R} {
+    val normal <- new_block(plan);
+    val failed <- new_block(plan);
+    val done <- new_block(plan);
+    command(code, plan, branch_equal(), pending_category(), 0:UInt64, normal, failed);
+    position(code, plan, state, normal);
+    if (plan.actor_outcomes) {
+        val ordinary <- new_block(plan);
+        command(code, plan, branch_equal(), pending_actor_completion(), 0:UInt64, ordinary, failed);
+        position(code, plan, state, ordinary)
+    };
+    emit(code, plan, copy_word(), returned_word(), pending);
+    finish_block(code, plan, state, done);
+    position(code, plan, state, failed);
+    emit(code, plan, region_release(), pending, 0:UInt64);
+    emit(code, plan, word_constant(), returned_word(), 0:UInt64);
+    finish_block(code, plan, state, done);
+    position(code, plan, state, done)
+}
+
 func lower_return(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
                   facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                   plan:NativePlan in P, state:LoweringState in R, at:UInt64, value:UInt64) -> void
@@ -4571,7 +4633,25 @@ func lower_return(nodes:const ExprNodes in N, names:const NameBindings in B, lin
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, value);
         if (!state.live) return
     };
-    if (carries_value) {
+    val pending <- state.pending_region_return;
+    if (carries_value && pending != no_node() && names[at].scope == state.active_function &&
+        facts[value].kind == owned_region_value()) {
+        val selected <- slot(value);
+        val holder <- no_node();
+        case state.aggregates[at] of {
+            ReturnRegionHolder { val original <- holder, val actual <-, } -> {
+                holder <- original;
+                (selected <- region_controller(state, actual)):void
+            };
+            _ -> { lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, value) }
+        };
+        if (!state.live || plan.diagnostic != 0:UInt8) return;
+        if (selected == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+        emit(code, plan, copy_word(), pending, selected);
+        if (holder != no_node()) {
+            emit(code, plan, write_flow_flag(), slot(holder), 0:UInt64)
+        }
+    } else { if (carries_value) {
         val layout <- no_node();
         val words <- 0:UInt64;
         if (at < state.aggregates.size) {
@@ -4612,7 +4692,7 @@ func lower_return(nodes:const ExprNodes in N, names:const NameBindings in B, lin
         if (state.return_slot != no_node()) {
             emit(code, plan, copy_word(), state.return_slot, prepared)
         }
-    };
+    } };
     state.local_return <- true;
     emit(code, plan, word_constant(), pending_category(), 0:UInt64);
     if (state.supplier_return != no_node() && names[at].scope == state.active_scope) {
@@ -5000,7 +5080,7 @@ func lower_constructing_throw(nodes:const ExprNodes in N, names:const NameBindin
         emit(code, plan, move_exception(), pending_exception_owner(), owner_slot);
         finish_block(code, plan, state, outer_exception)
     };
-    leave_exception_owner(code, plan, state, owner_slot, departures)
+    leave_exception_owner(code, plan, state, owner_slot, no_node(), departures)
 }
 
 func reference_cell(code:NativeCommands in C, plan:NativePlan in P, state:const LoweringState in R,
@@ -5298,7 +5378,8 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (at < state.aggregates.size) {
         case state.aggregates[at] of {
             ConstructNullFields { val count <-, } -> {
-                lower_null_fields(code, plan, slot(at), count);
+                lower_null_fields(code, plan, state, slot(at), count, facts[at].allocation_owner,
+                    syntax_first(nodes, state.syntax_used, at));
                 return
             };
             ConstructBits { val words <-, val tag <-, val first <-, } -> {
@@ -6731,6 +6812,7 @@ func reset_activation(state:LoweringState in R, scope:UInt64, cleanup:UInt64,
     state.return_slot <- return_slot;
     state.return_ready <- return_ready;
     state.fitted_result_destination <- no_node();
+    state.pending_region_return <- no_node();
     state.observes_return <- false;
     state.observes_value <- false;
     state.observed_normal <- no_node();
@@ -7296,7 +7378,7 @@ func lower_activation(nodes:const ExprNodes in N, tree:const ParseResult in T, n
     val result_layout <- bits_result_layout(state, scope);
     val fitted_result <- result_kind == fitted_extent();
     val result_destination <- if (result_layout != no_node() || fitted_result) { new_slot(plan) } else { no_node() };
-    val return_slot <- if (scalar_kind(result_kind) || result_kind == owned_region_value() || result_kind == function_value_result() ||
+    val return_slot <- if (scalar_kind(result_kind) || result_kind == function_value_result() ||
         borrowed_reception(facts[scope].reception) || result_destination != no_node()) {
         returned_word()
     } else { no_node() };
@@ -7305,6 +7387,10 @@ func lower_activation(nodes:const ExprNodes in N, tree:const ParseResult in T, n
     state.observes_return <- observes_value || names[scope].runtime_state == ObservesReturn;
     state.observes_value <- observes_value;
     start_activation(code, plan, state, entry);
+    if (result_kind == owned_region_value()) {
+        state.pending_region_return <- new_slot(plan);
+        emit(code, plan, word_constant(), state.pending_region_return, 0:UInt64)
+    };
     val successor <- no_node();
     val foreign <- no_node();
     val fatal <- no_node();
@@ -7360,6 +7446,9 @@ func lower_activation(nodes:const ExprNodes in N, tree:const ParseResult in T, n
     drain_scope(nodes, names, links, interfaces, facts, sites, code, plan, state, scope);
     restore_effects(code, plan, state, scope);
     release_lexical_owner(facts, code, plan, state, scope);
+    if (state.pending_region_return != no_node()) {
+        finish_region_return(code, plan, state, state.pending_region_return)
+    };
     if (retains) { finish_retained_startup(code, plan, state, foreign, fatal) };
     if (module_scope && state.module_entry && !program) {
         emit(code, plan, word_constant(), returned_word(), 0:UInt64)
@@ -7862,7 +7951,7 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         active_function <- no_node(); active_scope <- no_node(); defer_head <- no_node(); exception_target <- no_node();
         actor_target <- no_node(); in_actor_cleanup <- false;
         return_target <- no_node(); return_slot <- no_node(); return_ready <- no_node();
-        fitted_result_destination <- no_node();
+        fitted_result_destination <- no_node(); pending_region_return <- no_node();
         observes_return <- false; observes_value <- false;
         observed_normal <- no_node(); observed_ready <- no_node(); observed_value <- no_node();
         caught_failure <- no_node(); live <- true; local_return <- false;

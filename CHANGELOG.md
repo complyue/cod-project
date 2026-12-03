@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-03 — Bind explicit region owners on local scalar pointers
+
+<a id="k-booter-explicit-scalar-pointer-owner-20261203"></a>
+**K-BOOTER-EXPLICIT-SCALAR-POINTER-OWNER-20261203.** A local scalar pointer can name its live region in its type annotation. Binding preserves target access and requires the actual matching region. A linked write through the selected pointer changes its root from 17 to 42 and leaves the peer root at 73. Both compiler generations pass the same null, owner and access controls. The regional deque now reaches its first push call, which still needs regional method lowering. [Implementation](https://github.com/complyue/cod-project/commit/caac349d03d9069cb06446c96ceb9a8955413629) · [Regional ownership](design/RegionalOwnership.md)
+
+## 2026-12-02 — Deliver local owning results and named-region deque construction
+
+<a id="k-booter-local-owning-region-result-20261202"></a>
+**K-BOOTER-LOCAL-OWNING-REGION-RESULT-20261202.** A fixed ordinary local result can return a live owning holder or a fresh acquisition. Reached cleanup retains the pending result until delivery or cancellation. A callee cleanup failure releases the pending owner before caller handling. A normally returned owner belongs to the receiving initializer until binding. If that initializer's cleanup cancels completion, it releases the result before the catch. The linked cases cover late argument failure, a second still-live region, and a handled cleanup failure that leaves the result pending. [Implementation](https://github.com/complyue/cod-project/commit/4284b172a381124fd2f893642c041fc99625e5f9) · [Consuming calls and results](design/ExceptionControl.md#e4--consuming-calls-and-results)
+
+<a id="k-booter-regional-empty-deque-20261202"></a>
+**K-BOOTER-REGIONAL-EMPTY-DEQUE-20261202.** The checked niladic constructor reserves the closed layout in the selected writable region and initializes its nullable fields before publication. The real empty deque observes two zero relative slots and one release. A capacity refusal preserves the root and skips construction. A selected method with lexical pointer-field encoding requires the actual lexical receiver through direct and forwarded calls. Independent scalar helpers accept the regional receiver. Regional push and detached pop remain open. [Implementation](https://github.com/complyue/cod-project/commit/707fe276b55462cc378d8e08cc48e1eada9e20f4) · [Collection workload](design/CollectionsAndBuiltinContainers.md#first-edition-scope)
+
 ## 2026-12-02 — Grow private built-in regions during allocation
 
 <a id="h-private-region-growth-20261202"></a>

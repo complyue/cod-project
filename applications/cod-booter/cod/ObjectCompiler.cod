@@ -48,6 +48,7 @@ using "./graph/ModuleExportStorage.cod" { DefaultExportRef, DefaultExportRefs, D
 using "./syntax/ParserStorage.cod" ResourceNature { OrdinaryResource };
 
 using "./packages/PackageInputs.cod" { PackageInputs, PackageSourceRoots, PackageSourceRoot }
+using "./semantics/GenericBodyChecking.cod" { GenericBodyOperations, GenericBodyOperation { NoGenericOperation } };
 using "./semantics/GenericTypes.cod" { GenericMethodEntries, GenericMethodEntry, GenericMethodKey, TypeKey, TypeCategory { UnknownType } }
 
 region GraphRoot {
@@ -220,20 +221,22 @@ func fresh_graph(graph_budget:UInt64, string_limit:UInt64) -> own region :GraphR
                 ordinal <- no_node(); retained <- false; actor_outcomes <- false; fragments <- no_node(); frame_words <- 0:UInt64
             });
             methods = make GenericMethodEntries(0:UInt64, make GenericMethodEntry {
-                key <- make GenericMethodKey {
-                    interface_row <- no_node();
-                    argument <- make TypeKey {
-                        category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
-                    }
-                };
-                ordinal <- no_node(); allocation <- no_node()
+                    key <- make GenericMethodKey {
+                        interface_row <- no_node();
+                        argument <- make TypeKey {
+                            category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
+                        }
+                    };
+                    ordinal <- no_node(); allocation <- no_node(); fields_first <- 0:UInt64; fields_past <- 0:UInt64
             });
+            method_fields = make GenericBodyOperations(0:UInt64, make NoGenericOperation {});
             command_used <- 0:UInt64;
             unit_used <- 0:UInt64;
             literal_used <- 0:UInt64;
             function_used <- 0:UInt64;
             initializer_used <- 0:UInt64;
             method_used <- 0:UInt64;
+            method_fields_used <- 0:UInt64;
             host_launch_paths <- 0:UInt64;
             hosted_project_first <- 0:UInt64;
             hosted_project_past <- 0:UInt64;
