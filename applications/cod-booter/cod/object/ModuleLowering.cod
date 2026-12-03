@@ -195,7 +195,7 @@ data ObjectNativeSite =
     NativeHandleRelease { header:UInt64, acquisition:UInt64, } |
     NativeAdapterOperand { input:UInt64, width:UInt64, } |
     NativeTextAdapterOperand { input:UInt64, } |
-    NativeArrayAdapterOperand { input:UInt64, };
+    NativeArrayAdapterOperand { input:UInt64, owner_site:UInt64, owner_view:UInt64, };
 array ObjectNativeSites[UInt64]:ObjectNativeSite;
 
 func first_native_adapter(views:const SuppliedViews in V, used:UInt64) -> UInt64 where {const owner V} {
@@ -206,15 +206,18 @@ func first_native_adapter(views:const SuppliedViews in V, used:UInt64) -> UInt64
     return no_node()
 }
 
-func stage_native_operands(views:const SuppliedViews in V, links:const NameWork in L,
+func stage_native_operands(views:const SuppliedViews in V, links:const NameWork in L, facts:const OperandFacts in F,
     native:ObjectNativeSites in A, first:UInt64, arity:UInt64) -> void
-    where {const owner V, const owner L, owner A} {
+    where {const owner V, const owner L, const owner F, owner A} {
     val argument <- first;
     for (position in 0:UInt64 .. arity) {
         case views[argument] of {
             PreparedNativeOperand { val input <-, val kind <-, val width <- object_width, } -> {
                 if (kind == array_type()) {
-                    (native[argument] <- make NativeArrayAdapterOperand { input <- input }):void
+                    (native[argument] <- make NativeArrayAdapterOperand {
+                        input <- input; owner_site <- facts[argument].owner;
+                        owner_view <- incoming_storage_view(facts, facts[argument].owner)
+                    }):void
                 } else {
                     if (kind == builtin_string() || kind == builtin_c_string()) {
                         (native[argument] <- make NativeTextAdapterOperand { input <- input }):void
@@ -229,11 +232,11 @@ func stage_native_operands(views:const SuppliedViews in V, links:const NameWork 
     };
 }
 
-func stage_native_adapters(views:const SuppliedViews in V, links:const NameWork in L,
+func stage_native_adapters(views:const SuppliedViews in V, links:const NameWork in L, facts:const OperandFacts in F,
     native:ObjectNativeSites in A, interfaces:const ModuleInterfaces in I, published:UInt64,
     local_types:const ModuleInterfaces in K, type_prefix:UInt64, module:UInt64,
     first:UInt64, used:UInt64) -> UInt64
-    where {const owner V, const owner L, owner A, const owner I, const owner K} {
+    where {const owner V, const owner L, const owner F, owner A, const owner I, const owner K} {
     ref failure = make ExceptionObjectLayout { tag <- 0:UInt64; size <- 0:UInt64; alignment <- 0:UInt64; offset <- 0:UInt64; width <- 0:UInt64 };
     for (at in first .. used) {
         case views[at] of {
@@ -242,7 +245,7 @@ func stage_native_adapters(views:const SuppliedViews in V, links:const NameWork 
                     native[at] <- make NativeAdapterCall {
                         header <- header; first <- start; arity <- arity; width <- object_native_width(result)
                     };
-                    stage_native_operands(views, links, native, start, arity)
+                    stage_native_operands(views, links, facts, native, start, arity)
                 }
             };
             PreparedObjectNativeHere { val header <-, val supplier <-, val formal <-, val offers <-, val width <-, } -> {
@@ -265,7 +268,7 @@ func stage_native_adapters(views:const SuppliedViews in V, links:const NameWork 
                     if (owner_site <= at || owner_site >= used) return at;
                     (native[owner_site] <- make NativeHandleRelease { header <- header; acquisition <- at }):void
                 };
-                stage_native_operands(views, links, native, start, arity)
+                stage_native_operands(views, links, facts, native, start, arity)
             };
             _ -> {}
         }
@@ -1551,15 +1554,68 @@ func lower_text_intrinsic(nodes:const ExprNodes in N, links:const NameWork in L,
     command(code, plan, text_byte(), slot(at), slot(text), slot(index), 0:UInt64);
 }
 
-# A C view carries the selected data pointer and count in that order.
-func emit_native_array_view(code:NativeCommands in C, plan:NativePlan in P, view:UInt64, array:UInt64)
+func emit_native_array_view(code:NativeCommands in C, plan:NativePlan in P, view:UInt64, base:UInt64, count:UInt64)
     -> void where {owner C, owner P} {
+    emit(code, plan, allocate_words(), view, 2:UInt64);
+    emit(code, plan, store_target(), view, base);
+    emit(code, plan, store_target(), descriptor_word(code, plan, view, 1:UInt64), count)
+}
+
+func prepare_native_array_view(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    view:UInt64, array:UInt64, direct:UInt64, owner_view:UInt64) -> void where {owner C, owner P, owner R} {
     val count <- descriptor_load(code, plan, array, 0:UInt64);
     val data <- new_slot(plan);
     emit(code, plan, array_data(), data, array);
-    emit(code, plan, allocate_words(), view, 2:UInt64);
-    emit(code, plan, store_target(), view, data);
-    emit(code, plan, store_target(), descriptor_word(code, plan, view, 1:UInt64), count)
+    if (direct == no_node() && owner_view == no_node()) {
+        emit_native_array_view(code, plan, view, data, count);
+        return
+    };
+    val controller <- if (direct != no_node()) { direct } else { descriptor_load(code, plan, owner_view, 0:UInt64) };
+    val location <- new_slot(plan);
+    val ready <- no_node();
+    if (direct == no_node()) {
+        val regional <- new_block(plan);
+        ready <- new_block(plan);
+        emit(code, plan, copy_word(), location, data);
+        command(code, plan, branch_equal(), controller, 0:UInt64, ready, regional);
+        position(code, plan, state, regional)
+    };
+    command(code, plan, region_locator(), location, controller, data, 0:UInt64);
+    if (ready != no_node()) {
+        finish_block(code, plan, state, ready);
+        position(code, plan, state, ready)
+    };
+    emit(code, plan, allocate_words(), view, 3:UInt64);
+    emit(code, plan, store_target(), view, location);
+    emit(code, plan, store_target(), descriptor_word(code, plan, view, 1:UInt64), count);
+    emit(code, plan, store_target(), descriptor_word(code, plan, view, 2:UInt64), controller)
+}
+
+func resolve_native_array_view(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    selection:UInt64, forwarded:bool) -> UInt64 where {owner C, owner P, owner R} {
+    val location <- descriptor_load(code, plan, selection, 0:UInt64);
+    val count <- descriptor_load(code, plan, selection, 1:UInt64);
+    val controller <- descriptor_load(code, plan, selection, 2:UInt64);
+    val base <- new_slot(plan);
+    val zero <- new_slot(plan);
+    val view <- new_slot(plan);
+    val ready <- no_node();
+    if (forwarded) {
+        val regional <- new_block(plan);
+        ready <- new_block(plan);
+        emit(code, plan, copy_word(), base, location);
+        command(code, plan, branch_equal(), controller, 0:UInt64, ready, regional);
+        position(code, plan, state, regional)
+    };
+    # The checked array establishes the extent. Resolve its first byte at provider entry.
+    emit(code, plan, word_constant(), zero, 0:UInt64);
+    command(code, plan, region_address(), base, controller, location, zero);
+    if (ready != no_node()) {
+        finish_block(code, plan, state, ready);
+        position(code, plan, state, ready)
+    };
+    emit_native_array_view(code, plan, view, base, count);
+    return view
 }
 
 func emit_native_text_view(code:NativeCommands in C, plan:NativePlan in P, view:UInt64, text:UInt64)
@@ -1588,10 +1644,11 @@ func lower_native_arguments(nodes:const ExprNodes in N, names:const NameBindings
     val argument <- first;
     for (position in 0:UInt64 .. arity) {
         case state.adapters[argument] of {
-            NativeArrayAdapterOperand { val input <-, } -> {
+            NativeArrayAdapterOperand { val input <-, val owner_site <-, val owner_view <-, } -> {
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
                 if (!state.live || plan.diagnostic != 0:UInt8) return;
-                emit_native_array_view(code, plan, slot(argument), slot(input))
+                prepare_native_array_view(code, plan, state, slot(argument), slot(input),
+                    region_controller(state, owner_site), owner_view)
             };
             NativeTextAdapterOperand { val input <-, } -> {
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
@@ -1611,14 +1668,18 @@ func lower_native_arguments(nodes:const ExprNodes in N, names:const NameBindings
 }
 
 func pass_native_arguments(links:const NameWork in L, code:NativeCommands in C, plan:NativePlan in P,
-    state:const LoweringState in R, first:UInt64, arity:UInt64) -> void
-    where {const owner L, owner C, owner P, const owner R} {
+    state:LoweringState in R, first:UInt64, arity:UInt64) -> void
+    where {const owner L, owner C, owner P, owner R} {
     val argument <- first;
     for (position in 0:UInt64 .. arity) {
         case state.adapters[argument] of {
             NativeAdapterOperand { val input <-, val bytes <- width, } ->
                 emit(code, plan, native_argument(), slot(input), bytes);
-            NativeArrayAdapterOperand -> emit(code, plan, native_argument(), slot(argument), 0:UInt64);
+            NativeArrayAdapterOperand { val owner_site <-, val owner_view <-, } -> {
+                emit(code, plan, native_argument(),
+                    if (region_controller(state, owner_site) == no_node() && owner_view == no_node()) { slot(argument) }
+                    else { resolve_native_array_view(code, plan, state, slot(argument), owner_view != no_node()) }, 0:UInt64)
+            };
             NativeTextAdapterOperand -> emit(code, plan, native_argument(), slot(argument), 0:UInt64);
             _ -> { plan.diagnostic <- invalid_native_module(); return; }
         };
@@ -1627,7 +1688,7 @@ func pass_native_arguments(links:const NameWork in L, code:NativeCommands in C, 
 }
 
 func enter_native_provider(links:const NameWork in L, code:NativeCommands in C, plan:NativePlan in P,
-    state:const LoweringState in R, at:UInt64) -> UInt64 where {const owner L, owner C, owner P, const owner R} {
+    state:LoweringState in R, at:UInt64) -> UInt64 where {const owner L, owner C, owner P, owner R} {
     val status <- no_node();
     val output <- 0:UInt64;
     return case state.adapters[at] of {
@@ -8064,7 +8125,7 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
     ref adapters = make ObjectNativeSites(if (first_native == no_node()) { 0:UInt64 } else { (tree.used) },
         make NoNativeSite {});
     if (first_native != no_node()) {
-        val native_problem <- stage_native_adapters(views, links, adapters, interfaces, published,
+        val native_problem <- stage_native_adapters(views, links, facts, adapters, interfaces, published,
             local_types, type_prefix, module, first_native, tree.used);
         if (native_problem != no_node()) {
             plan.node <- native_problem;

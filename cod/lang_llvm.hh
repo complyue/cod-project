@@ -72,6 +72,9 @@ class LLVMEmission {
       llvm::StructType::create(context_, {array_header_, b_.getPtrTy()}, "cod.array.borrowed");
   llvm::StructType *native_array_view_ =
       llvm::StructType::create(context_, {b_.getPtrTy(), b_.getInt64Ty()}, "cod.native.array.view");
+  enum NativeArrayLoanField { native_array_base, native_array_count, native_array_owner, native_array_offset };
+  llvm::StructType *native_array_loan_ = llvm::StructType::create(context_,
+      {b_.getPtrTy(), b_.getInt64Ty(), b_.getPtrTy(), b_.getInt64Ty()}, "cod.native.array.selection");
   llvm::StructType *allocation_capability_ =
       llvm::StructType::create(context_, {b_.getInt1Ty(), b_.getPtrTy()}, "cod.owner.allocation");
   llvm::StructType *lexical_span_layout_ =
@@ -548,11 +551,38 @@ class LLVMEmission {
     data->addIncoming(external, loan);
     return data;
   }
-  llvm::Value *native_array_loan(llvm::Value *array, const Type &type) {
-    auto *loan = slot(native_array_view_, "native.array.loan");
+  llvm::Value *native_array_region_owner(const Expression &operand) {
+    const auto &owners = checked_.at(&operand).owners;
+    if (owners.size() != 1) return null_pointer();
+    const auto owner = *owners.begin();
+    if (region_controllers_ && region_controllers_->contains(owner)) return selected_owner(operand);
+    // An allocating formal already carries the backing kind for its actual owner.
+    const auto incoming = allocation_capabilities_.find(null_target - 1 - owner);
+    if (incoming == allocation_capabilities_.end()) return null_pointer();
+    auto *regional = b_.CreateExtractValue(incoming->second, 0);
+    auto *backing = b_.CreateExtractValue(incoming->second, 1);
+    return b_.CreateSelect(regional, backing, null_pointer());
+  }
+  llvm::Value *prepare_native_array_loan(llvm::Value *array, const Type &type, const Expression &operand) {
+    auto *loan = slot(native_array_loan_, "native.array.loan");
     auto *element = inline_layout(program_->arrays.at(type.identity).element);
-    b_.CreateStore(array_data(array, element), b_.CreateStructGEP(native_array_view_, loan, 0));
-    b_.CreateStore(array_length(array), b_.CreateStructGEP(native_array_view_, loan, 1));
+    auto *data = array_data(array, element);
+    auto *owner = native_array_region_owner(operand);
+    auto *offset = b_.CreateStructGEP(native_array_loan_, loan, native_array_offset);
+    b_.CreateStore(integer(0), offset);
+    if (!llvm::isa<llvm::ConstantPointerNull>(owner)) {
+      auto *regional = block("native.loan.regional"), *ready = block("native.loan.ready");
+      auto *direct = b_.CreateIsNull(owner);
+      b_.CreateCondBr(direct, ready, regional);
+      b_.SetInsertPoint(regional);
+      b_.CreateStore(regional_locator(owner, data), offset);
+      b_.CreateBr(ready);
+      b_.SetInsertPoint(ready);
+      data = b_.CreateSelect(direct, data, null_pointer());
+    }
+    b_.CreateStore(data, b_.CreateStructGEP(native_array_loan_, loan, native_array_base));
+    b_.CreateStore(array_length(array), b_.CreateStructGEP(native_array_loan_, loan, native_array_count));
+    b_.CreateStore(owner, b_.CreateStructGEP(native_array_loan_, loan, native_array_owner));
     return loan;
   }
   llvm::Value *pack_allocation_capability(bool regional, llvm::Value *backing) {
@@ -1935,7 +1965,7 @@ class LLVMEmission {
       auto *argument = input.owner ? emit_expression(operand, Projection::target) : native_scalar_argument(operand, input.type);
       if (!reachable()) return {};
       if (input.type.kind == Type::array)
-        argument = native_array_loan(checked_address(argument, operand, operand.at), input.type);
+        argument = prepare_native_array_loan(checked_address(argument, operand, operand.at), input.type, operand);
       else if (input.type.kind == Type::c_type_marker && (delayed || i + 1 < native.inputs.size()))
         argument = snapshot_native_handle(argument);
       arguments.push_back(argument);
@@ -1965,11 +1995,47 @@ class LLVMEmission {
                         builder.CreateStructGEP(native_text_view_, descriptor, 2));
     return descriptor;
   }
+  llvm::Value *native_array_view(llvm::IRBuilder<> &builder, llvm::Value *loan, const Type &type) {
+    auto *function = builder.GetInsertBlock()->getParent();
+    auto &entry = function->getEntryBlock();
+    llvm::IRBuilder<> allocation(&entry, entry.begin());
+    auto *view = allocation.CreateAlloca(native_array_view_, nullptr, "native.array.view");
+    auto *pointer = builder.getPtrTy();
+    auto *word = builder.getInt64Ty();
+    auto *owner = builder.CreateLoad(pointer, builder.CreateStructGEP(native_array_loan_, loan, native_array_owner));
+    auto *count = builder.CreateLoad(word, builder.CreateStructGEP(native_array_loan_, loan, native_array_count));
+    auto *direct = llvm::BasicBlock::Create(context_, "native.array.direct", function);
+    auto *regional = llvm::BasicBlock::Create(context_, "native.array.regional", function);
+    auto *ready = llvm::BasicBlock::Create(context_, "native.array.ready", function);
+    builder.CreateCondBr(builder.CreateIsNull(owner), direct, regional);
+    builder.SetInsertPoint(direct);
+    auto *base = builder.CreateLoad(pointer, builder.CreateStructGEP(native_array_loan_, loan, native_array_base));
+    builder.CreateBr(ready);
+    builder.SetInsertPoint(regional);
+    auto *offset = builder.CreateLoad(word, builder.CreateStructGEP(native_array_loan_, loan, native_array_offset));
+    auto *element = inline_layout(program_->arrays.at(type.identity).element);
+    const auto stride = module_.getDataLayout().getTypeAllocSize(element).getFixedValue();
+    auto *extent = builder.CreateMul(count, builder.getInt64(stride));
+    auto *address = builder.CreateCall(runtime("cod_lang_region_address", pointer, {pointer, word, word}),
+                                       {owner, offset, extent});
+    builder.CreateBr(ready);
+    builder.SetInsertPoint(ready);
+    auto *data = builder.CreatePHI(pointer, 2);
+    data->addIncoming(base, direct);
+    data->addIncoming(address, regional);
+    builder.CreateStore(data, builder.CreateStructGEP(native_array_view_, view, 0));
+    builder.CreateStore(count, builder.CreateStructGEP(native_array_view_, view, 1));
+    return view;
+  }
   llvm::CallInst *call_native_provider(llvm::IRBuilder<> &builder, const CheckedNativeOperation &native,
                                        std::vector<llvm::Value *> arguments) {
-    for (size_t i = 0; i < native.inputs.size(); ++i)
-      if (text_type(native.inputs[i].type))
+    for (size_t i = 0; i < native.inputs.size(); ++i) {
+      const auto &type = native.inputs[i].type;
+      if (type.kind == Type::array)
+        arguments[i] = native_array_view(builder, arguments[i], type);
+      else if (text_type(type))
         arguments[i] = native_text_view(builder, arguments[i]);
+    }
     const auto types = argument_types(arguments);
     auto *status = builder.CreateCall(runtime(native_operation_name(native) + "_call", builder.getInt32Ty(), types), arguments);
     for (size_t i = 0; i < native.inputs.size(); ++i)
@@ -2479,7 +2545,7 @@ class LLVMEmission {
     if (fact.native_call) {
       const auto &inputs = program_->native_operations.at(*fact.native_call).inputs;
       for (size_t i = 0; i < inputs.size(); ++i) {
-        if (inputs[i].type.kind == Type::array) copies.push_back({Location::pointer, i, native_array_view_});
+        if (inputs[i].type.kind == Type::array) copies.push_back({Location::pointer, i, native_array_loan_});
         else if (inputs[i].type.kind == Type::c_type_marker) copies.push_back({Location::pointer, i, native_handle_pair()});
       }
     } else if (fact.invokes_here || fact.callee) {
