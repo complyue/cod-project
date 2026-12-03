@@ -42,6 +42,25 @@ void cod_lang_retain_deferred_failure(void *aggregate, uint64_t position, uint64
                                       uint64_t object);
 void *cod_lang_lexical_text_create(void **allocations, const void *input);
 void *cod_lang_native_text_snapshot(const void *input, int c_string);
+
+typedef struct cod_lang_host_arguments cod_lang_host_arguments;
+enum cod_host_arguments_status {
+    COD_HOST_ARGUMENTS_READY,
+    COD_HOST_ARGUMENTS_INVALID,
+    COD_HOST_ARGUMENTS_OUT_OF_MEMORY,
+};
+/* For positive argc the host supplies argc readable pointers. Non-null
+   items must be readable NUL-terminated strings throughout the call.
+   Publish result only on success. Write bad_index only on INVALID, using
+   UINT64_MAX when the vector itself is invalid. */
+int cod_lang_host_arguments_snapshot(int argc, char *const *argv,
+                                     cod_lang_host_arguments **result, uint64_t *bad_index);
+uint64_t cod_lang_host_arguments_count(const cod_lang_host_arguments *arguments);
+/* The immutable CString payload is borrowed until release. Out of range
+   returns NULL, including index zero for an empty snapshot. */
+const void *cod_lang_host_arguments_at(const cod_lang_host_arguments *arguments, uint64_t index);
+void cod_lang_host_arguments_release(cod_lang_host_arguments *arguments);
+
 void *cod_lang_lexical_extent_allocate(void **allocations, uint64_t bytes, uint64_t alignment);
 /* Private activation storage. Keep the zero-initialized record outside
    its span. Existing stable allocations remain on the separate list. */
