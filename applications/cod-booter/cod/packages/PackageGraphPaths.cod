@@ -18,6 +18,7 @@ using "./PackageDiagnostics.cod" {
     report_package_path, package_issue, package_delivery_failure, dependency_diagnostics_incomplete,
 };
 using "./../SourceStorage.cod" SourceBytes;
+using "std:text-storage" { utf8_size, utf8_byte };
 using "./ModulePaths.cod" { module_target_length, write_module_target };
 using "./../syntax/ParserStorage.cod" no_node;
 using "./PackageInputs.cod" { PackageInputs, PackageSourceRoots };
@@ -235,23 +236,28 @@ proc resolve_host_module(handle destination:PathOwner in P, bundle:const SourceB
     return if (prepared == 0:UInt64) { Complete } else { OpenFailed }
 }
 
-func retain_host_module(packages:PackageInputs in G, key:const SourceBytes in K)
+func retain_host_module(packages:PackageInputs in G, key:const SourceBytes in K, runtime:bool)
     -> CompilerStatus where {owner G, const owner K} {
     ref retained = make SourceBytes(key.size, 0:UInt8) in G;
     for (index in 0:UInt64 .. key.size) { (retained[index] <- key[index]):void };
-    (packages.host_module = retained):void;
+    if (runtime) { (packages.runtime_module = retained):void }
+    else { (packages.host_module = retained):void };
     return Complete
 }
 
 proc read_installed_host_module(packages:PackageInputs in G, handle directory:BundledDirectory in B,
-    handle destination:PathOwner in P, module:const SourceBytes in M) -> CompilerStatus
+    handle destination:PathOwner in P, spelling:const String in M, runtime:bool) -> CompilerStatus
     throws PathNotReadyException where {owner G, const owner B, owner P, const owner M} {
+    ref name = make SourceBytes(utf8_size(spelling), 0:UInt8);
+    for (at in 0:UInt64 .. name.size) { name[at] <- utf8_byte(spelling, at) };
+    ref module = make SourceBytes(module_target_length(name, 0:UInt64, name.size), 0:UInt8);
+    write_module_target(name, 0:UInt64, name.size, module);
     val prepared <- bundled_directory_use(directory) (bundle) => {
         continue resolve_host_module(destination, bundle, module);
     };
     if (prepared != Complete) return Complete;
     const ref inputs = packages;
-    val retained <- path_key(destination) (key) => { continue retain_host_module(inputs, key); };
+    val retained <- path_key(destination) (key) => { continue retain_host_module(inputs, key, runtime); };
     return retained;
 }
 
@@ -261,12 +267,9 @@ export proc prepare_host_module(packages:PackageInputs in G) -> CompilerStatus w
     try {
         own handle directory:BundledDirectory <- make own handle BundledDirectory();
         own handle destination:PathOwner <- make own handle PathOwner();
-        ref name = make SourceBytes(2:UInt64, 0:UInt8);
-        name[0:UInt64] <- 111:UInt8;
-        name[1:UInt64] <- 115:UInt8;
-        ref module = make SourceBytes(module_target_length(name, 0:UInt64, name.size), 0:UInt8);
-        write_module_target(name, 0:UInt64, name.size, module);
-        return read_installed_host_module(packages, directory, destination, module);
+        val os <- read_installed_host_module(packages, directory, destination, "os", false);
+        if (os != Complete) return os;
+        return read_installed_host_module(packages, directory, destination, "runtime", true);
     } catch (error:const BundledDirectoryException) {
         return Complete
     } catch (error:const PathStorageException) {
@@ -276,14 +279,23 @@ export proc prepare_host_module(packages:PackageInputs in G) -> CompilerStatus w
     }
 }
 
-export func matches_host_module(packages:const PackageInputs in G, keys:const SourceBytes in G,
-    first:UInt64, past:UInt64) -> bool where {const owner G} {
-    const ref host = packages.host_module;
+func matches_bundled_key(host:const SourceBytes in H, keys:const SourceBytes in G,
+    first:UInt64, past:UInt64) -> bool where {const owner H, const owner G} {
     if (host.size == 0:UInt64 || first >= past || past - first != host.size || past > keys.size) return false;
     for (index in 0:UInt64 .. host.size) {
         if (keys[first + index] != host[index]) return false
     };
     return true
+}
+
+export func matches_host_module(packages:const PackageInputs in G, keys:const SourceBytes in G,
+    first:UInt64, past:UInt64) -> bool where {const owner G} {
+    return matches_bundled_key(packages.host_module, keys, first, past)
+}
+
+export func matches_runtime_module(packages:const PackageInputs in G, keys:const SourceBytes in G,
+    first:UInt64, past:UInt64) -> bool where {const owner G} {
+    return matches_bundled_key(packages.runtime_module, keys, first, past)
 }
 
 export proc prepare_logical_dependency(

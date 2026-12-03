@@ -1,5 +1,6 @@
 using "./../semantics/OperandChecking.cod" { arm_result_mode, case_item_status, case_match_kind, case_guard_behavior, case_resume_mode, case_end_reachability, addition_call_kind, addition_copy_modes };
-using "./NativeCommands.cod" { host_arguments, host_argument_count, host_argument_at, host_process_exit, host_path, host_working_directory };
+using "./NativeCommands.cod" { host_arguments, host_argument_count, host_argument_at, host_process_exit, host_path, host_working_directory, actor_completion, request_actor_completion,
+    pending_actor_completion, called_actor_completion };
 using "./../syntax/ParserStorage.cod" ExprPayload { IndexSelection };
 using "./../semantics/OperandChecking.cod" {
     observes_host_argument_count, observes_host_argument_item, observed_host_path, unentered_host_callable,
@@ -103,7 +104,7 @@ using "./../syntax/ParserStorage.cod" AssignmentSyntax {
 using "./../syntax/ParserStorage.cod" LiteralRange { EmptyLiteralRange, NonemptyLiteralRange, InvalidRange };
 using "./../syntax/ParserInput.cod" ParseResult;
 using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, find_interface, enum_type,
-    host_process_exit_interface, host_working_directory_interface };
+    host_process_exit_interface, host_working_directory_interface, runtime_actor_done_interface };
 using "./../semantics/ExceptionConstructionFacts.cod" ExceptionConstructionFacts;
 using "./../semantics/ExceptionPayload.cod" CaughtFieldUses;
 using "./ExceptionObjectLayout.cod" {
@@ -305,6 +306,8 @@ data LoweringState {
     active_scope:UInt64,
     defer_head:UInt64,
     exception_target:UInt64,
+    actor_target:UInt64,
+    in_actor_cleanup:bool,
     return_target:UInt64,
     return_slot:UInt64,
     return_ready:UInt64,
@@ -425,6 +428,16 @@ func finish_block(code:NativeCommands in C, plan:NativePlan in P, state:Lowering
     emit(code, plan, jump(), destination, 0:UInt64);
     state.live <- false;
     return;
+}
+
+func divert_actor_completion(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    source:UInt64, target:UInt64) -> void where {owner C, owner P, owner R} {
+    if (!plan.actor_outcomes || target == no_node()) return;
+    val reason <- new_slot(plan);
+    val ready <- new_block(plan);
+    emit(code, plan, actor_completion(), reason, source);
+    command(code, plan, branch_equal(), reason, 0:UInt64, ready, target);
+    position(code, plan, state, ready)
 }
 
 func forward_return(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
@@ -1705,6 +1718,16 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
     };
     prepare_arguments(nodes, names, links, interfaces, facts, sites, code, plan, state, first_argument);
     if (!state.live) return;
+    if (!symbolic && runtime_actor_done_interface(interfaces, links[at].imported_interface)) {
+        if (!plan.actor_outcomes || state.actor_target == no_node() || state.in_actor_cleanup) {
+            plan.node <- at;
+            plan.diagnostic <- native_unsupported();
+            return
+        };
+        emit(code, plan, actor_completion(), 0:UInt64, request_actor_completion());
+        finish_block(code, plan, state, state.actor_target);
+        return
+    };
     if (!symbolic && host_process_exit_interface(interfaces, links[at].imported_interface)) {
         if (plan.diagnostic != 0:UInt8) return;
         emit(code, plan, host_process_exit(), slot(first_argument), 0:UInt64);
@@ -1785,6 +1808,7 @@ func propagate_invocation_failure(code:NativeCommands in C, plan:NativePlan in P
     invocation_failure(code, plan);
     finish_block(code, plan, state, state.exception_target);
     position(code, plan, state, ready);
+    divert_actor_completion(code, plan, state, called_actor_completion(), state.actor_target);
 }
 
 func lower_transfer_call(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
@@ -2765,6 +2789,7 @@ func lower_startup_module(nodes:const ExprNodes in N, names:const NameBindings i
     if (lower_handlers(nodes, names, links, interfaces, facts, sites, code, plan, state,
         root, handler, resumed, false, outer, no_node())) {
         position(code, plan, state, resumed);
+        divert_actor_completion(code, plan, state, pending_actor_completion(), state.actor_target);
         item <- suffix;
         for (unused in 0:UInt64 .. state.syntax_used) {
             if (item != no_node()) {
@@ -2816,6 +2841,8 @@ func lower_try(nodes:const ExprNodes in N, names:const NameBindings in B, links:
     val has_finally <- inspect_guard_clause(nodes, state.syntax_revision, state.syntax_used, last, closing) == CleanupClause;
     val has_catches <- inspect_guard_clause(nodes, state.syntax_revision, state.syntax_used, first, opening) == HandlerClause;
     val outer_exception <- state.exception_target;
+    val outer_actor <- state.actor_target;
+    val in_cleanup <- state.in_actor_cleanup;
     val outer_return <- state.return_target;
     val outer_slot <- state.return_slot;
     val returned_earlier <- state.local_return;
@@ -2829,6 +2856,7 @@ func lower_try(nodes:const ExprNodes in N, names:const NameBindings in B, links:
     val after_arm <- join;
     val on_failure <- outer_exception;
     val on_return <- no_node();
+    val on_actor <- no_node();
     val prepared <- no_node();
     val on_break <- no_node();
     val prepared_break <- no_node();
@@ -2838,6 +2866,10 @@ func lower_try(nodes:const ExprNodes in N, names:const NameBindings in B, links:
         after_arm <- new_block(plan);
         on_failure <- new_block(plan);
         on_return <- new_block(plan);
+        if (plan.actor_outcomes) {
+            on_actor <- new_block(plan);
+            (state.actor_target <- on_actor):void
+        };
         reason <- new_slot(plan);
         if (has_case_break(sites, at)) {
             on_break <- new_block(plan);
@@ -2868,6 +2900,7 @@ func lower_try(nodes:const ExprNodes in N, names:const NameBindings in B, links:
     val handled <- lower_handlers(nodes, names, links, interfaces, facts, sites, code, plan, state,
         at, first, after_arm, read_result, on_failure, no_node());
     state.exception_target <- outer_exception;
+    state.actor_target <- outer_actor;
     state.return_target <- outer_return;
     state.return_slot <- outer_slot;
     val normal <- body || handled;
@@ -2884,6 +2917,7 @@ func lower_try(nodes:const ExprNodes in N, names:const NameBindings in B, links:
         state.pending_break <- earlier_break;
         state.pending_scan <- earlier_scan;
         enter_finalizer(code, plan, state, on_failure, reason, 1:UInt64, after_arm);
+        if (on_actor != no_node()) { enter_finalizer(code, plan, state, on_actor, reason, 5:UInt64, after_arm) };
         position(code, plan, state, on_return);
         if (state.supplier_return != no_node() && prepared != no_node()) {
             emit(code, plan, copy_word(), returned_word(), prepared)
@@ -2917,7 +2951,9 @@ func lower_try(nodes:const ExprNodes in N, names:const NameBindings in B, links:
             observe_finalizer_return(code, plan, state, reason, prepared);
             (departures.local_view <- observe_scope_return(code, plan, state)):void
         };
+        state.in_actor_cleanup <- true;
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, closing.target);
+        state.in_actor_cleanup <- in_cleanup;
         state.observed_normal <- prior_observation;
         state.observed_ready <- prior_ready;
         state.observed_value <- prior_value;
@@ -2960,6 +2996,7 @@ func lower_try(nodes:const ExprNodes in N, names:const NameBindings in B, links:
         val resume_break <- if (pending_break) { new_block(plan) } else { no_node() };
         val resume_scan <- if (pending_scan) { new_block(plan) } else { no_node() };
         match_finalizer_exit(code, plan, state, reason, 1:UInt64, outer_exception);
+        if (!in_cleanup) { divert_actor_completion(code, plan, state, pending_actor_completion(), outer_actor) };
         match_finalizer_exit(code, plan, state, reason, 2:UInt64, forward_to);
         if (pending_break) { match_finalizer_exit(code, plan, state, reason, 3:UInt64, resume_break); } else {};
         if (pending_scan) { match_finalizer_exit(code, plan, state, reason, 4:UInt64, resume_scan); } else {};
@@ -2975,7 +3012,12 @@ func lower_try(nodes:const ExprNodes in N, names:const NameBindings in B, links:
             deliver_case_scan(nodes, names, code, plan, state);
         } else {};
     } else {};
-    if (continues) { position(code, plan, state, join); } else {};
+    if (continues) {
+        position(code, plan, state, join);
+        if (!has_finally && !in_cleanup) {
+            divert_actor_completion(code, plan, state, pending_actor_completion(), outer_actor)
+        }
+    };
 }
 
 func lower_binding(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
@@ -5923,7 +5965,10 @@ func lower_delayed_block(nodes:const ExprNodes in N, names:const NameBindings in
         saved <- no_node(); failed <- no_node(); returned <- no_node()
     };
     begin_delayed_action(code, plan, state, control);
+    val in_cleanup <- state.in_actor_cleanup;
+    state.in_actor_cleanup <- true;
     lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, body);
+    state.in_actor_cleanup <- in_cleanup;
     complete_delayed_action(code, plan, state, arrivals, control, member, next)
 }
 
@@ -6283,6 +6328,7 @@ func lower_full_scope(nodes:const ExprNodes in N, names:const NameBindings in B,
     val outer_scope <- state.active_scope;
     val outer_defer_head <- state.defer_head;
     val outer_exception <- state.exception_target;
+    val outer_actor <- state.actor_target;
     val outer_return_target <- state.return_target;
     val outer_return_slot <- state.return_slot;
     val outer_return_ready <- state.return_ready;
@@ -6311,6 +6357,7 @@ func lower_full_scope(nodes:const ExprNodes in N, names:const NameBindings in B,
     state.scope_scan_pending <- false;
     if (takes_scan) { emit(code, plan, write_flow_flag(), scan_flag, 0:UInt64); } else {};
     state.exception_target <- cleanup;
+    state.actor_target <- cleanup;
     val destination <- if (scalar_kind(facts[scope].kind)) { slot(scope) } else { no_node() };
     val observes_value <- names[scope].runtime_state == ObservesReturnValue;
     val return_ready <- if (observes_value) { new_slot(plan) } else { no_node() };
@@ -6354,6 +6401,7 @@ func lower_full_scope(nodes:const ExprNodes in N, names:const NameBindings in B,
     state.return_identity <- outer_identity;
     state.supplier_return <- outer_supplier_return;
     state.exception_target <- outer_exception;
+    state.actor_target <- outer_actor;
     state.return_target <- outer_return_target;
     state.return_slot <- outer_return_slot;
     state.return_ready <- outer_return_ready;
@@ -6366,7 +6414,10 @@ func lower_full_scope(nodes:const ExprNodes in N, names:const NameBindings in B,
     state.scope_cleanup <- outer_cleanup;
     state.scope_scan_flag <- outer_scan_flag;
     state.scope_scan_pending <- outer_scan_pending;
-    if (!resumes && !scan_pending) { finish_block(code, plan, state, outer_exception); return; } else {};
+    if (!resumes && !scan_pending && (!plan.actor_outcomes || state.in_actor_cleanup)) {
+        finish_block(code, plan, state, outer_exception);
+        return
+    };
     val ready <- new_block(plan);
     if (plan.here_outcomes) {
         val unprotected <- new_block(plan);
@@ -6375,6 +6426,13 @@ func lower_full_scope(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
     command(code, plan, branch_equal(), pending_category(), 0:UInt64, ready, outer_exception);
     position(code, plan, state, ready);
+    if (!state.in_actor_cleanup) {
+        divert_actor_completion(code, plan, state, pending_actor_completion(), outer_actor)
+    };
+    if (!resumes && !scan_pending) {
+        finish_block(code, plan, state, outer_exception);
+        return
+    };
     if (scan_pending) {
         state.case_resumed <- true;
         if (!resumes) {
@@ -6397,6 +6455,8 @@ func reset_activation(state:LoweringState in R, scope:UInt64, cleanup:UInt64,
     state.active_scope <- scope;
     state.defer_head <- no_node();
     state.exception_target <- cleanup;
+    state.actor_target <- cleanup;
+    state.in_actor_cleanup <- false;
     state.return_target <- returned;
     state.return_slot <- return_slot;
     state.return_ready <- return_ready;
@@ -6571,6 +6631,8 @@ func lower_startup_calls(initializers:const NativeInitializers in I, first:UInt6
     successor:UInt64, command_entry:UInt64, fatal:UInt64, finished:UInt64,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R) -> UInt64
     where {const owner I, owner C, owner P, owner R} {
+    val previous_actor <- state.actor_target;
+    state.actor_target <- finished;
     val result <- new_slot(plan);
     for (at in first .. used) {
         if (initializers[at].retained) {
@@ -6579,6 +6641,7 @@ func lower_startup_calls(initializers:const NativeInitializers in I, first:UInt6
             command(code, plan, invoke_function(), initializers[at].ordinal, fatal, call_category(), call_site());
             invocation_failure(code, plan);
             finish_block(code, plan, state, finished);
+            state.actor_target <- previous_actor;
             return at + 1:UInt64
         };
         command(code, plan, invoke_function(), initializers[at].ordinal, result, call_category(), call_site());
@@ -6587,6 +6650,7 @@ func lower_startup_calls(initializers:const NativeInitializers in I, first:UInt6
     command(code, plan, invoke_function(), command_entry, fatal, call_category(), call_site());
     invocation_failure(code, plan);
     finish_block(code, plan, state, finished);
+    state.actor_target <- previous_actor;
     return used
 }
 
@@ -6825,7 +6889,8 @@ func lower_fixed_startup_driver(code:NativeCommands in C, plan:NativePlan in P, 
         invocation_failure(code, plan);
         emit(code, plan, word_constant(), original_module, steps[index].module);
         finish_block(code, plan, state, steps[index].drain);
-        position(code, plan, state, ordinary)
+        position(code, plan, state, ordinary);
+        divert_actor_completion(code, plan, state, called_actor_completion(), steps[index].drain)
     };
     if (!entry) {
         command(code, plan, invoke_function_value(), successor, fatal, call_category(), call_site());
@@ -7037,6 +7102,7 @@ func lower_activation(nodes:const ExprNodes in N, tree:const ParseResult in T, n
         };
         command(code, plan, branch_equal(), pending_category(), 0:UInt64, normal, done);
         position(code, plan, state, normal);
+        divert_actor_completion(code, plan, state, pending_actor_completion(), done);
         command(code, plan, branch_equal(), return_ready, 0:UInt64, missing, done);
         position(code, plan, state, missing);
         source_failure(code, plan, missing_return_identity(), syntax_first(nodes, tree.used, scope));
@@ -7053,6 +7119,7 @@ func lower_activation(nodes:const ExprNodes in N, tree:const ParseResult in T, n
         };
         command(code, plan, branch_equal(), pending_category(), 0:UInt64, deliver, delivery_done);
         position(code, plan, state, deliver);
+        divert_actor_completion(code, plan, state, pending_actor_completion(), delivery_done);
         copy_active_bits(code, plan, state, result_destination, returned_word(), result_layout);
         emit(code, plan, word_constant(), returned_word(), 0:UInt64);
         finish_block(code, plan, state, delivery_done);
@@ -7340,7 +7407,8 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         facts.size < tree.used || sites.size < tree.used || initializer_used > initializers.size) return false;
     val retained <- 0:UInt64;
     for (at in 0:UInt64 .. initializer_used) {
-        if (initializers[at].retained) { (retained <- retained + 1:UInt64):void }
+        if (initializers[at].retained) { (retained <- retained + 1:UInt64):void };
+        if (initializers[at].actor_outcomes) { (plan.actor_outcomes <- true):void }
     };
     plan.here_outcomes <- needs_here_outcomes(nodes, views, tree.used);
     if (plan.here_outcomes) { (plan.split_startup <- false):void };
@@ -7512,6 +7580,7 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         supplier_call <- no_node(); descriptor <- no_node();
         syntax_revision <- tree.revision; syntax_used <- tree.used;
         active_function <- no_node(); active_scope <- no_node(); defer_head <- no_node(); exception_target <- no_node();
+        actor_target <- no_node(); in_actor_cleanup <- false;
         return_target <- no_node(); return_slot <- no_node(); return_ready <- no_node();
         observes_return <- false; observes_value <- false;
         observed_normal <- no_node(); observed_ready <- no_node(); observed_value <- no_node();
@@ -7574,7 +7643,7 @@ func lower_generic_units(bodies:const GenericObjectBodies in G, operations:const
     ref plan = make NativePlan {
         split_startup <- false; startup_frame_words <- 0:UInt64;
         retains_startup <- false; startup_functions <- 0:UInt64;
-        here_outcomes <- false; exception_names <- 0:UInt64; used <- ordinary.used; functions <- 1:UInt64; function_base <- 0:UInt64;
+        here_outcomes <- false; actor_outcomes <- false; exception_names <- 0:UInt64; used <- ordinary.used; functions <- 1:UInt64; function_base <- 0:UInt64;
         labels <- 0:UInt64; slots <- slot(0:UInt64); diagnostic <- 0:UInt8; node <- no_node();
         initialization_notes <- false; initialization_obligations <- false
     };

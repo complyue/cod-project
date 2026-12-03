@@ -156,6 +156,7 @@ export data InterfacePayload =
     CheckedNiladicProcedureSignature {} |
     HostProcessExit {} |
     HostWorkingDirectory {} |
+    RuntimeActorDone {} |
     CheckedLocalTextRoutine { out_of_memory:bool, invalid_slice:bool, numeric_fault:bool, bounds:bool, } |
     CheckedObjectCallExit { out_of_memory:bool, invalid_slice:bool, numeric_fault:bool, bounds:bool, } |
     CheckedTextWriter { target_module:UInt64, target_identity:UInt64, out_of_memory:bool, } |
@@ -328,6 +329,14 @@ export func host_working_directory_interface(interfaces:const ModuleInterfaces i
     -> bool where {const owner I} {
     return row:UInt64 < interfaces.size && (case interfaces[row].payload of {
         HostWorkingDirectory -> true;
+        _ -> false
+    })
+}
+
+export func runtime_actor_done_interface(interfaces:const ModuleInterfaces in I, row:InterfaceRow)
+    -> bool where {const owner I} {
+    return row:UInt64 < interfaces.size && (case interfaces[row].payload of {
+        RuntimeActorDone -> true;
         _ -> false
     })
 }

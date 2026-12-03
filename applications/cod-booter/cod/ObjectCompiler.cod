@@ -166,6 +166,7 @@ func fresh_graph(capacity:UInt64, string_limit:UInt64) -> own region :GraphRoot 
                 path_first <- 0:UInt64; path_past <- 0:UInt64
             });
             host_module = make SourceBytes(0:UInt64, 0:UInt8);
+            runtime_module = make SourceBytes(0:UInt64, 0:UInt8);
             used <- 0:UInt64;
             project_first <- 0:UInt64; project_past <- 0:UInt64;
             root_checked <- false; ready <- false
@@ -215,7 +216,7 @@ func fresh_graph(capacity:UInt64, string_limit:UInt64) -> own region :GraphRoot 
             });
             literals = make NativeLiteralRanges(0:UInt64, make NativeLiteralRange { first <- 0:UInt64; past <- 0:UInt64; });
             initializers = make NativeInitializers(0:UInt64, make NativeInitializer {
-                ordinal <- no_node(); retained <- false; fragments <- no_node(); frame_words <- 0:UInt64
+                ordinal <- no_node(); retained <- false; actor_outcomes <- false; fragments <- no_node(); frame_words <- 0:UInt64
             });
             methods = make GenericMethodEntries(0:UInt64, make GenericMethodEntry {
                 key <- make GenericMethodKey {

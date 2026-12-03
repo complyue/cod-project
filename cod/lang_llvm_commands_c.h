@@ -41,7 +41,7 @@ typedef enum cod_llvm_command_kind {
   COD_LLVM_LEXICAL_SPAN_RESERVE, COD_LLVM_LEXICAL_SPAN_ADDRESS, COD_LLVM_LEXICAL_SPAN_RELEASE,
   COD_LLVM_REGION_EXTENT_ALIGNMENT, COD_LLVM_HOST_ARGUMENTS,
   COD_LLVM_HOST_ARGUMENT_COUNT, COD_LLVM_HOST_ARGUMENT_AT, COD_LLVM_HOST_PROCESS_EXIT,
-  COD_LLVM_HOST_PATH, COD_LLVM_HOST_WORKING_DIRECTORY
+  COD_LLVM_HOST_PATH, COD_LLVM_HOST_WORKING_DIRECTORY, COD_LLVM_ACTOR_COMPLETION
 } cod_llvm_command_kind;
 
 /* TEXT_ALLOCATE.d selects the input layout (0 for String, 1 for builder).
@@ -97,6 +97,14 @@ typedef enum cod_llvm_command_kind {
 /* HOST_WORKING_DIRECTORY uses the caller's lexical head in a and replaces
    it with an immutable CString payload or null on failure. Slot b is set
    when the OS lookup failed, separately from allocation failure. c/d are zero. */
+
+/* ACTOR_COMPLETION selects a private command control operation in b.
+   REQUEST latches completion for this activation; a is zero. PENDING
+   and CALLED write the activation latch or the last entered CoD call's
+   reason as 0/1 into a. c/d are zero. */
+typedef enum cod_llvm_actor_completion_operation {
+  COD_LLVM_ACTOR_REQUEST, COD_LLVM_ACTOR_PENDING, COD_LLVM_ACTOR_CALLED
+} cod_llvm_actor_completion_operation;
 
 /* NATIVE_ENTRY names an adapter body in literal a, selects private function b,
    and describes c written inputs followed by d / 16 owner activation pointers

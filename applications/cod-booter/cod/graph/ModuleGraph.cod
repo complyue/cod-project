@@ -26,7 +26,7 @@ using "./../NativeDiagnostics.cod" PackageDiagnosticKind { InvalidModulePath, Pa
 using "./../NativeModuleInputs.cod" DirectoryStorageException;
 using "./../packages/LoadPackageInputs.cod" load_package_inputs;
 using "./../packages" {
-    PackageInputs, PackageEdge, prepare_logical_dependency, report_package_issue, prepare_host_module, matches_host_module,
+    PackageInputs, PackageEdge, prepare_logical_dependency, report_package_issue, prepare_host_module, matches_host_module, matches_runtime_module,
     package_issue, package_delivery_failure, dependency_diagnostics_incomplete,
 }
 using "./../NativeDiagnostics.cod" {
@@ -80,7 +80,7 @@ using "./../syntax/ParserStorage.cod" { integer_type_first, integer_type_past };
 using "./../syntax/ParserStorage.cod" LiteralRange { InvalidRange };
 using "./../syntax/ParserStorage.cod" FormalMode { ValueFormal };
 using "./ModuleExportStorage.cod" {
-    InterfacePayload { NoInterfacePayload, HostProcessExit, HostWorkingDirectory }, AggregateStorage { UnprovedAggregate }, write_interface_header,
+    InterfacePayload { NoInterfacePayload, HostProcessExit, HostWorkingDirectory, RuntimeActorDone }, AggregateStorage { UnprovedAggregate }, write_interface_header,
 };
 using "./ModuleExportStorage.cod" InterfaceCallableKind { NoCallableKind, CheckedProcedure };
 using "./../semantics/AggregateSchemas.cod" { AggregateFacts, AggregateFact };
@@ -170,8 +170,9 @@ using "./../semantics/OperandChecking.cod" {
     OmittedVoidNeeds, OmittedVoidNeed, apply_omitted_void_uses, unproved_result_contract, void_result,
         prepare_imported_calls, ScopedTextOutcomes, ScopedTextOutcome, collect_text_outcomes, first_explicit_completion_contract, append_callable_interfaces, addition_interface_capacity, append_addition_interfaces, mark_literal_source_bodies, append_array_slot_interfaces,
     check_source_value_families, unproved_text_receiver, scalar_kind, local_place,
-    observes_host_argument_count, observes_host_argument_item, omit_unentered_host_callable, never_result,
+    observes_host_argument_count, observes_host_argument_item, omit_unentered_host_callable, never_result, bound_runtime_actor_done,
 };
+using "./../semantics/CompletionChecking.cod" cleanup_invocation;
 using "./../semantics/CompletionChecking.cod" {
     CompletionSite, CompletionSites, CompletionCheckResult, CompletionRecovery, CompletionRecoverySite,
     completed_numeric_fault, unproved_delayed_failure, skipped_operand, can_continue, invocation_reached,
@@ -433,7 +434,7 @@ proc reserve_initializers(objects:ObjectPublications in G, required:UInt64) -> v
     if (required <= capacity) return;
     ref next = make NativeInitializers(growth_capacity(capacity, required),
         make NativeInitializer {
-            ordinal <- no_node(); retained <- false; fragments <- no_node(); frame_words <- 0:UInt64
+            ordinal <- no_node(); retained <- false; actor_outcomes <- false; fragments <- no_node(); frame_words <- 0:UInt64
         }) in G;
     for (i in 0:UInt64 .. objects.initializer_used) { next[i] <- rows[i]; };
     objects.initializers = next
@@ -789,6 +790,7 @@ data ModuleProgress {
     functions:UInt64,
     initializer:UInt64,
     initializer_retained:bool,
+    actor_outcomes:bool,
     initializer_frame_words:UInt64,
     startup_functions:UInt64,
     command_count:UInt64,
@@ -1312,7 +1314,7 @@ func fixed_startup_profile(nodes:const ExprNodes in N, tree:const ParseResult in
             }))) return false;
         if (at >= suffix_first && sites[at].event != skipped_operand()) {
             form <- inspect_invocation(nodes, revision, used, at, call);
-            if (form == EffectfulInvocation || (form == OrdinaryInvocation &&
+            if (form == EffectfulInvocation || (form == OrdinaryInvocation && !bound_runtime_actor_done(views, at) &&
                 (names[call.callee].kind != c_operation() || !prepared_native_scalars_only(views, at) ||
                     !has_object_native_call(views, at)))) return false;
             if (entry && name_syntax(nodes, used, at) == OrdinaryName && names[at].kind == local_binding() &&
@@ -1362,7 +1364,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
     ref plan = make NativePlan {
         retains_startup <- false; startup_functions <- 0:UInt64;
         split_startup <- false; startup_frame_words <- 0:UInt64;
-        here_outcomes <- false; exception_names <- 0:UInt64;
+        here_outcomes <- false; actor_outcomes <- progress[0:UInt64].actor_outcomes; exception_names <- 0:UInt64;
         used <- 0:UInt64; functions <- 0:UInt64; function_base <- 0:UInt64; labels <- 0:UInt64; slots <- 0:UInt64; diagnostic <- 0:UInt8; node <- no_node();
         initialization_notes <- false; initialization_obligations <- false;
     };
@@ -1399,7 +1401,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
                 interfaces, interface_count, exits, used, revision)
         };
         if (text.size != 0:UInt64 || ambient_handles) {
-            ref operands = make OperandCheckResult { regional_roles <- false; diagnostic <- 0:UInt8; node <- no_node() };
+            ref operands = make OperandCheckResult { actor_use <- false; regional_roles <- false; diagnostic <- 0:UInt8; node <- no_node() };
             checked <- check_scoped_effect_requirements(nodes, names, work, views, interfaces, facts, demand,
                 sites, exits, routines, progress[0:UInt64].identity, result.frontend.tree.root, used, revision,
                 interface_count, operands);
@@ -1411,7 +1413,10 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
     };
     checked <- checked && check_scalar_symbols(nodes, names, work, views, sites, result);
     if (checked && result.has_host_callables) {
-        val host_problem <- check_host_invocations(nodes, result.frontend.tree, names, facts, sites);
+        ref active_actor = make bool { false };
+        val host_problem <- check_host_invocations(nodes, result.frontend.tree, names, facts, sites, views, active_actor);
+        plan.actor_outcomes <- active_actor;
+        progress[0:UInt64].actor_outcomes <- active_actor;
         if (host_problem != no_node()) {
             binding_diagnostic(nodes, result, module_operands_failed(), 1:UInt8, host_problem);
             (checked <- false):void
@@ -1586,6 +1591,7 @@ data HostCallSite {
     requirement:UInt64,
     unentered_after:UInt64,
     entered:bool,
+    actor:bool,
 }
 array HostCallSites[UInt64]:HostCallSite;
 
@@ -1596,16 +1602,23 @@ func close_host_requirements(calls:HostCallSites in C, used:UInt64) -> void wher
     };
     val edge <- no_node();
     val caller <- no_node();
-    for (step in 0:UInt64 .. used + used) {
+    val actor <- false;
+    # Each activation contributes its host requirement and, at most once more,
+    # newly acquired Actor completion to the already recorded caller edges.
+    for (step in 0:UInt64 .. 4:UInt64 * used) {
         if (edge == no_node()) {
             case pop_back(pending) of {
                 (null) -> { return };
-                (ref activation:UInt64 in here) -> { (edge <- calls[activation].first_caller):void }
+                (ref activation:UInt64 in here) -> {
+                    actor <- calls[activation].actor;
+                    (edge <- calls[activation].first_caller):void
+                }
             }
         } else {
             caller <- calls[edge].caller;
-            if (calls[caller].requirement == no_node()) {
-                calls[caller].requirement <- edge;
+            if (calls[caller].requirement == no_node() || (actor && !calls[caller].actor)) {
+                if (calls[caller].requirement == no_node()) { (calls[caller].requirement <- edge):void };
+                if (actor) { (calls[caller].actor <- true):void };
                 push_back(pending, caller)
             };
             (edge <- calls[edge].next_caller):void
@@ -1641,14 +1654,15 @@ func enter_required_calls(calls:HostCallSites in C, facts:const OperandFacts in 
 # Read only prepared operand and call facts. Private ordinary methods may
 # inherit the invocation from their checked command or startup caller.
 proc check_host_invocations(nodes:const ExprNodes in N, tree:const ParseResult in T,
-    names:const NameBindings in B, facts:OperandFacts in F, sites:const CompletionSites in S) -> UInt64
-    where {const owner N, const owner T, const owner B, owner F, const owner S} {
+    names:const NameBindings in B, facts:OperandFacts in F, sites:const CompletionSites in S,
+    views:const SuppliedViews in V, active_actor:bool in A) -> UInt64
+    where {const owner N, const owner T, const owner B, owner F, const owner S, const owner V, owner A} {
     val used <- tree.used;
     val revision <- tree.revision;
     val root <- tree.root;
     ref calls = make HostCallSites(used, make HostCallSite {
         first_call <- no_node(); first_caller <- no_node(); next_call <- no_node(); next_caller <- no_node();
-        caller <- no_node(); requirement <- no_node(); unentered_after <- no_node(); entered <- false
+        caller <- no_node(); requirement <- no_node(); unentered_after <- no_node(); entered <- false; actor <- false
     });
     ref handlers = make UInt64 { no_node() };
     if (!module_startup_catches(nodes, revision, used, root, handlers)) return root;
@@ -1657,6 +1671,7 @@ proc check_host_invocations(nodes:const ExprNodes in N, tree:const ParseResult i
     val at <- root;
     val boundary <- no_node();
     val projection <- false;
+    val actor <- false;
     val callee <- no_node();
     val caller <- no_node();
     # A completed bottom prefix makes only the following item in that
@@ -1675,7 +1690,8 @@ proc check_host_invocations(nodes:const ExprNodes in N, tree:const ParseResult i
                 }
             }
         };
-        projection <- observes_host_argument_count(facts, at) || observes_host_argument_item(facts, at);
+        actor <- bound_runtime_actor_done(views, at);
+        projection <- observes_host_argument_count(facts, at) || observes_host_argument_item(facts, at) || actor;
         callee <- facts[at].call_definition;
         if ((projection && sites[at].event != skipped_operand()) ||
             (callee < used && invocation_reached(nodes, sites, at, used, revision))) {
@@ -1683,8 +1699,9 @@ proc check_host_invocations(nodes:const ExprNodes in N, tree:const ParseResult i
             if (caller >= used) return at;
             if (at <= calls[caller].unentered_after) {
                 if (projection) {
-                    if (sites[at].supplied_body < used) return at;
-                    (calls[caller].requirement <- at):void
+                    if (sites[at].supplied_body < used || (actor && cleanup_invocation(sites, at))) return at;
+                    calls[caller].requirement <- at;
+                    if (actor) { (calls[caller].actor <- true):void }
                 } else {
                     calls[at].caller <- caller;
                     calls[at].next_call <- calls[caller].first_call;
@@ -1716,7 +1733,11 @@ proc check_host_invocations(nodes:const ExprNodes in N, tree:const ParseResult i
         if (exposed < used && calls[exposed].requirement != no_node()) return at
     };
     enter_required_calls(calls, facts, root, used);
+    active_actor <- calls[root].actor;
     for (at in 0:UInt64 .. root) {
+        caller <- calls[at].caller;
+        if (caller < used && calls[caller].entered && calls[facts[at].call_definition].actor &&
+            (sites[at].supplied_body < used || cleanup_invocation(sites, at))) return at;
         if (calls[at].requirement != no_node() && !calls[at].entered) {
             omit_unentered_host_callable(facts, at)
         }
@@ -1887,7 +1908,8 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
         !check_scalar_symbols(nodes, names, work, views, sites, result) ||
         !finish_graph_omitted_void(nodes, omitted_void, sites, demand, facts, result, used)) return false;
     if (!executable && result.has_host_callables) {
-        val host_problem <- check_host_invocations(nodes, result.frontend.tree, names, facts, sites);
+        ref active_actor = make bool { false };
+        val host_problem <- check_host_invocations(nodes, result.frontend.tree, names, facts, sites, views, active_actor);
         if (host_problem != no_node()) {
             binding_diagnostic(nodes, result, module_operands_failed(), 1:UInt8, host_problem);
             return false
@@ -2444,7 +2466,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     val byte_function <- if (native) { no_node() } else { first_byte_function(views, used) };
     val array_slot_work <- if (native) { no_node() } else { first_array_slot_work(views, used) };
     ref required = make UInt64 { no_node() };
-    ref operands = make OperandCheckResult { regional_roles <- false; diagnostic <- 0:UInt8; node <- no_node(); };
+    ref operands = make OperandCheckResult { actor_use <- false; regional_roles <- false; diagnostic <- 0:UInt8; node <- no_node(); };
     if (!prepare_imported_calls(nodes, names, selected, work, published_interfaces, interface_count,
         catalog_exports, callable_uses, views, aggregate_facts, cases, visits, visit_count,
         members.products, members.arrays, members.arguments,
@@ -2457,6 +2479,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         if (delivered != Complete) return delivered;
         return Rejected
     };
+    if (operands.actor_use) { (result.has_host_callables <- true):void };
     val native_prefix <- generic_prefix;
     if (native) {
         native_prefix <- publish_type_interfaces(nodes, names, selected, work, aggregate_facts, used,
@@ -2992,6 +3015,7 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     if (initializer != no_node()) {
         objects.initializers[objects.initializer_used] <- make NativeInitializer {
             ordinal <- initializer; retained <- progress[0:UInt64].initializer_retained;
+            actor_outcomes <- progress[0:UInt64].actor_outcomes;
             fragments <- if (progress[0:UInt64].initializer_frame_words != 0:UInt64) { next_function } else { no_node() };
             frame_words <- progress[0:UInt64].initializer_frame_words
         };
@@ -3115,6 +3139,29 @@ proc stage_host_exports(strings:StringTable in G, progress:ModuleProgressRows in
     return true
 }
 
+proc stage_runtime_exports(strings:StringTable in G, progress:ModuleProgressRows in F,
+    staged:ModuleExports in F, export_names:StagedExportNames in F, ref var interfaces:ModuleInterfaces in F)
+    -> bool where {owner G, owner F} {
+    if (progress[0:UInt64].count != 0:UInt64 || progress[0:UInt64].named_count != 0:UInt64 ||
+        progress[0:UInt64].interface_count != 0:UInt64 || staged.size == 0:UInt64 || export_names.size == 0:UInt64)
+        return false;
+    val module <- progress[0:UInt64].identity;
+    if (!stage_host_name(strings, staged, export_names, 0:UInt64, "actor_done", module,
+        callable_export(), ordinary_callable_shape())) return false;
+    staged[0:ExportRow].checked <- 1:UInt8;
+    reserve_interfaces(interfaces, 0:UInt64, 1:UInt64);
+    write_interface_header(interfaces[0:InterfaceRow], module, staged[0:ExportRow].identity,
+        callable_binding(), builtin_bottom(), 0:UInt64);
+    interfaces[0:InterfaceRow].callable_kind <- CheckedProcedure;
+    interfaces[0:InterfaceRow].membership <- FixedMethods;
+    interfaces[0:InterfaceRow].failure_identity <- no_node();
+    interfaces[0:InterfaceRow].payload <- make RuntimeActorDone {};
+    progress[0:UInt64].count <- 1:UInt64;
+    progress[0:UInt64].named_count <- 1:UInt64;
+    progress[0:UInt64].interface_count <- 1:UInt64;
+    return true
+}
+
 proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in P,
                          handle entry:PathOwner in A,
                          handle diagnostic:DiagnosticDestination in D, const val purpose:GraphPurpose,
@@ -3163,7 +3210,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             count <- 0:UInt64; named_count <- 0:UInt64; default_count <- 0:UInt64; interface_count <- 0:UInt64;
             purpose <- purpose; entry <- if (depth == 0:UInt64) { 1:UInt8 } else { 0:UInt8 };
             function_base <- 0:UInt64; functions <- 0:UInt64; initializer <- no_node();
-            initializer_retained <- false; initializer_frame_words <- 0:UInt64; startup_functions <- 0:UInt64;
+            initializer_retained <- false; actor_outcomes <- false; initializer_frame_words <- 0:UInt64; startup_functions <- 0:UInt64;
             command_count <- 0:UInt64; exception_names <- 0:UInt64; primitive_namespace <- false;
             labels <- 0:UInt64; slots <- 0:UInt64;
             variadic_stop <- make VariadicProfileStop {
@@ -3291,8 +3338,10 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             measure_namespace_capacity(nodes, parsed_tree.revision, parsed_tree.used)
         };
         const val host_module <- matches_host_module(packages, graph_bytes, key_first, key_past);
+        const val runtime_module <- matches_runtime_module(packages, graph_bytes, key_first, key_past);
         val named_capacity <- add_span(publication_capacity, 0:UInt64, private_capacity, no_node());
         if (host_module) { (named_capacity <- add_span(named_capacity, 0:UInt64, 9:UInt64, no_node())):void };
+        if (runtime_module) { (named_capacity <- add_span(named_capacity, 0:UInt64, 1:UInt64, no_node())):void };
         if (named_capacity == no_node()) return ScratchFailed;
         val extra_defaults <- measure_default_members(nodes, parsed_tree.used, parsed_tree.revision);
         val default_capacity <- add_span(publication_capacity, 0:UInt64, extra_defaults, no_node());
@@ -3473,6 +3522,8 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             return bound
         };
         if (host_module && !stage_host_exports(strings, progress, staged, export_names, staged_interfaces))
+            return ScratchFailed;
+        if (runtime_module && !stage_runtime_exports(strings, progress, staged, export_names, staged_interfaces))
             return ScratchFailed;
         return publish_visit(opened, progress, staged, export_names, staged_defaults, staged_interfaces,
             staged_commands, generic_bodies, generic_units, generic_counts.count,

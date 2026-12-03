@@ -1755,6 +1755,7 @@ export data SuppliedView =
     ImportedProductLoanCall { readonly_product:bool, } |
     BoundHostProcessExit {} |
     BoundHostWorkingDirectory {} |
+    BoundRuntimeActorDone {} |
     CheckedScalarPredicateCall {} |
     CheckedReadonlyCall { aggregate_loan:bool, } |
     CheckedWriterCall {} |
