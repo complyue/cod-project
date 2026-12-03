@@ -1793,9 +1793,10 @@ func checked_preentry_region_use(nodes:const ExprNodes in N, links:const NameWor
     ref caught = make HandlerSites { binding <- no_node(); body <- no_node() };
     if (!inspect_handler(nodes, revision, used, handler, caught) || facts[caught.binding].checked_exception == 0:UInt8)
         return false;
+    val guard <- sites[call].guarded_by;
     ref protected = make ProtectedSites { body <- no_node(); clauses <- no_node(); discarded <- false };
-    if (!inspect_protected(nodes, revision, used, sites[call].guarded_by, protected) ||
-        call > protected.body || protected.body >= caught.body) return false;
+    if (!inspect_protected(nodes, revision, used, guard, protected) ||
+        call > protected.body || protected.body >= caught.body || handler >= guard) return false;
     ref invoked = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
     if (inspect_invocation(nodes, revision, used, call, invoked) != OrdinaryInvocation) return false;
     ref first = make UInt64 { no_node() };
