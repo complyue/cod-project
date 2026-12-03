@@ -1,4 +1,4 @@
-using "./NativeSource.cod" Path;
+using "./NativeSource.cod" { Path, HostLaunchCapture };
 using "./NativeCatalog.cod" { IntrinsicCatalog, catalog_use };
 using "./NativeDiagnostics.cod" DiagnosticDestination;
 using "./ObjectCompiler.cod" { compile_object, check_declarations, compile_providers, compile_hosted };
@@ -32,10 +32,11 @@ proc "C" providers_cli(handle input:Path in A, handle directory:Path in P,
 }
 
 proc "C" hosted_cli(handle input:Path in A, output:const String in A, handle directory:Path in P,
+                    handle capture:HostLaunchCapture in L,
                     handle diagnostic:DiagnosticDestination in D, graph_capacity:UInt64, string_limit:UInt64)
-    -> CompilerStatus where {const owner A, const owner P, owner D} {
+    -> CompilerStatus where {const owner A, const owner P, owner L, owner D} {
     own handle catalog:IntrinsicCatalog <- make own handle IntrinsicCatalog();
     return catalog_use(catalog) (spellings, exports) => {
-        continue compile_hosted(input, output, directory, diagnostic, graph_capacity, string_limit, spellings, exports);
+        continue compile_hosted(input, output, directory, capture, diagnostic, graph_capacity, string_limit, spellings, exports);
     };
 }

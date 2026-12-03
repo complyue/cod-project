@@ -1940,6 +1940,8 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
     };
     if (immutable_text_kind(declared_kind) || immutable_text_kind(facts[initializer].kind)) {
         if (value_binding || pointer) return unsupported_text_operation();
+        if (facts[initializer].reception == nullable_ptr() &&
+            selected_target_presence(facts, initializer) != present_target()) return unproved_nonnull_borrow();
     };
     if (declared_kind == 0:UInt8 && type_name != no_node()) return unproved_operand();
     if (declared_kind == scalar_enum() && facts[initializer].kind == scalar_enum() &&
@@ -8387,6 +8389,11 @@ func case_presence(present:bool, absent:bool) -> UInt8 {
     return unknown_target();
 }
 
+func optional_host_text(facts:const OperandFacts in F, subject:UInt64) -> bool where {const owner F} {
+    return facts[subject].owner == host_arguments_owner() && facts[subject].kind == c_string_kind() &&
+        facts[subject].reception == nullable_ptr() && facts[subject].target_readonly != 0:UInt8
+}
+
 func initialize_case_coverage(nodes:const ExprNodes in N, names:const NameBindings in B,
                               links:const NameWork in L, facts:OperandFacts in F,
                               interfaces:const ModuleInterfaces in I, published:UInt64, at:UInt64, subject:UInt64,
@@ -8404,9 +8411,9 @@ func initialize_case_coverage(nodes:const ExprNodes in N, names:const NameBindin
         coverage.remaining <- count;
         return true
     };
-    if ((kind == source_sum_target() || kind == source_product_loan() || kind == generic_member_loan() ||
-         kind == fitted_extent() || kind == erased_extent()) &&
-        facts[subject].reception == nullable_ptr()) {
+    if (optional_host_text(facts, subject) ||
+        ((kind == source_sum_target() || kind == source_product_loan() || kind == generic_member_loan() ||
+          kind == fitted_extent() || kind == erased_extent()) && facts[subject].reception == nullable_ptr())) {
         coverage.total <- 1:UInt64;
         coverage.remaining <- 1:UInt64;
         return true
@@ -8650,12 +8657,16 @@ func prepare_reference_case(nodes:const ExprNodes in N, names:const NameBindings
                 return impossible_case_type()
         }
     } else {
-        if (!native_scalar(kind) || (mode != nullable_ptr() && mode != borrowed_ref() && mode != local_place()))
-            return unsupported_case_pattern();
-        if (typed) {
-            val required <- declared_scalar(names[target].kind);
-            if (required == 0:UInt8) return unsupported_case_pattern();
-            if (kind != required) return impossible_case_type()
+        if (optional_host_text(facts, subject)) {
+            if (typed && names[target].kind != builtin_c_string()) return impossible_case_type()
+        } else {
+            if (!native_scalar(kind) || (mode != nullable_ptr() && mode != borrowed_ref() && mode != local_place()))
+                return unsupported_case_pattern();
+            if (typed) {
+                val required <- declared_scalar(names[target].kind);
+                if (required == 0:UInt8) return unsupported_case_pattern();
+                if (kind != required) return impossible_case_type()
+            }
         }
     };
     if (facts[subject].reservation != no_node()) return unsupported_case_pattern();
@@ -8669,6 +8680,7 @@ func prepare_reference_case(nodes:const ExprNodes in N, names:const NameBindings
     facts[pattern].identity_module <- module;
     set_byte_place(facts, pattern, has_byte_place(facts, subject));
     facts[pattern].target_readonly <- if (subject_readonly || receiver.readonly) { 1:UInt8 } else { 0:UInt8 };
+    if (kind == c_string_kind()) { (facts[pattern].text_nul <- nul_absent()):void };
     return 0:UInt8
 }
 
@@ -8967,6 +8979,7 @@ proc check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
     if (completed && kind != scalar_bool() && kind != scalar_enum() &&
         kind != null_literal() && kind != source_sum_target() && kind != independent_sum_bits() &&
         kind != fitted_extent() && kind != erased_extent() &&
+        !optional_host_text(facts, subject) &&
         !(kind == source_product_loan() && facts[subject].reception == nullable_ptr() && subject < cases.size &&
           (case cases[subject] of { StoredProductReference { val nullable <-, } -> nullable; _ -> false })) &&
         !(kind == generic_member_loan() && facts[subject].reception == nullable_ptr()) &&
@@ -10035,9 +10048,19 @@ func check_ordinary_here_array_receiver(facts:OperandFacts in F, views:const Sup
 }
 
 func check_bound_name(names:const NameBindings in B, links:const NameWork in L,
-                     facts:OperandFacts in F, views:const SuppliedViews in H, at:UInt64, source_only:bool)
+                     facts:OperandFacts in F, views:const SuppliedViews in H, at:UInt64, used:UInt64, source_only:bool)
     -> UInt8 where {const owner B, const owner L, owner F, const owner H} {
     val binding <- names[at].kind;
+    if (binding == raw_array_fill()) { only_void(facts, at); return 0:UInt8 };
+    val host_path_use <- bound_host_path(names, links, at, used);
+    if (host_path_use != 0:UInt64) {
+        if (names[at].scope != used - 1:UInt64) return unproved_operand();
+        val host_path_reception <- if (host_path_use >= 4:UInt64) { nullable_ptr() } else { borrowed_ref() };
+        set_fact(facts, at, c_string_kind(), host_path_reception, host_arguments_owner(), 0:UInt64, 0:UInt8);
+        facts[at].target_readonly <- 1:UInt8;
+        facts[at].text_nul <- nul_absent();
+        return 0:UInt8
+    };
     if (binding == owned_region_binding()) return 0:UInt8;
     if (binding == enum_value() && links[at].value_kind == enum_type() &&
         links[at].value_module != 0:UInt64 && links[at].value_identity != no_node()) {
@@ -12783,15 +12806,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     return check_group(nodes, facts, at, expression.index);
                 };
                 (NameReference) -> {
-                    if (names[at].kind == raw_array_fill()) { only_void(facts, at); return 0:UInt8 };
-                    if (bound_host_path(names, links, at, used) != 0:UInt64) {
-                        if (names[at].scope != used - 1:UInt64) return unproved_operand();
-                        set_fact(facts, at, c_string_kind(), borrowed_ref(), host_arguments_owner(), 0:UInt64, 0:UInt8);
-                        facts[at].target_readonly <- 1:UInt8;
-                        facts[at].text_nul <- nul_absent();
-                        return 0:UInt8
-                    };
-                    return check_bound_name(names, links, facts, views, at, source_only)
+                    return check_bound_name(names, links, facts, views, at, used, source_only)
                 };
                 (ScopedProcedureDefinition) -> { only_void(facts, at); return 0:UInt8 };
                 (BindSymbolEffect { val name <-, val input <-, }) -> {

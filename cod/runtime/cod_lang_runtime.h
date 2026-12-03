@@ -64,7 +64,10 @@ void cod_lang_host_arguments_release(cod_lang_host_arguments *arguments);
 enum cod_host_path {
     COD_HOST_EXECUTABLE = 1,
     COD_HOST_LAUNCH_DIR = 2,
+    COD_HOST_ENTRY_MODULE_PATH = 4,
+    COD_HOST_LAUNCHER_EXECUTABLE = 8,
 };
+#define COD_HOST_LAUNCH_METADATA (COD_HOST_ENTRY_MODULE_PATH | COD_HOST_LAUNCHER_EXECUTABLE)
 enum cod_host_paths_status {
     COD_HOST_PATHS_READY,
     COD_HOST_EXECUTABLE_UNAVAILABLE,
@@ -76,6 +79,19 @@ enum cod_host_paths_status {
    untouched. Success extends it or creates a path-only owner. */
 int cod_lang_host_paths_prepare(unsigned requested, cod_lang_host_arguments **owner);
 const void *cod_lang_host_path(const cod_lang_host_arguments *owner, unsigned path);
+
+enum cod_host_launch_status {
+    COD_HOST_LAUNCH_READY,
+    COD_HOST_LAUNCH_INVALID,
+    COD_HOST_LAUNCH_OUT_OF_MEMORY,
+};
+/* Private setup for an invocation with checked launch metadata demand. The
+   claim detaches only a matching child locator. A negative claim denotes
+   absence (-1) or failure after recognizing the handoff (-2). */
+int cod_lang_host_launch_claim(void);
+int cod_lang_host_launch_prepare(int descriptor, unsigned paths, cod_lang_host_arguments **owner);
+void cod_lang_host_launch_close(int descriptor);
+char *cod_lang_host_executable_path(void);
 
 enum cod_working_directory_status {
     COD_WORKING_DIRECTORY_READY,
