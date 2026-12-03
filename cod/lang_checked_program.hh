@@ -403,9 +403,9 @@ struct CheckedBinding {
   PayloadReadiness readiness = PayloadReadiness::ready;
   // A fixed binding retains the inline backing of a checked regional array allocation.
   bool regional_inline_array = false;
-  bool regional_array_loan = false;
-  // An outlined capture can still require a native reference slot.
-  bool outlined_reference_slot = false;
+  bool retained_regional_target = false;
+  // Rebinding or an exposed binding slot can still require the native slot.
+  bool native_reference_slot = false;
 };
 
 enum class ResultMode { value, borrowed_ref, borrowed_ptr, borrowed_handle, owned_region, owned_exception };
@@ -428,6 +428,8 @@ struct CheckedInput {
   size_t place;
   ArgumentMode mode;
   bool binding_slot = false;
+  // An ordinary record input carries an offset paired with this owner input.
+  std::optional<size_t> regional_record_owner = {};
   bool operator==(const CheckedInput &) const = default;
 };
 struct CheckedFrame {
