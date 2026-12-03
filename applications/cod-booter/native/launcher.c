@@ -787,8 +787,31 @@ static int child_status(const char *file, const char **arguments, bool search_pa
     return 70;
 }
 
+static int launch_image(const char *source, const char *image, char *const *tail) {
+    const char *empty_command[] = {source, NULL};
+    if (!tail[0]) return child_status(image, empty_command, false);
+
+    size_t count = 0;
+    while (tail[count]) ++count;
+    if (count > SIZE_MAX / sizeof(const char *) - 2) {
+        fputs("cod-booter: too many application arguments\n", stderr);
+        return 70;
+    }
+    const char **command = malloc((count + 2) * sizeof(*command));
+    if (!command) {
+        perror("cod-booter: prepare application arguments");
+        return 70;
+    }
+    command[0] = source;
+    for (size_t index = 0; index < count; ++index) command[index + 1] = tail[index];
+    command[count + 1] = NULL;
+    const int status = child_status(image, command, false);
+    free(command);
+    return status;
+}
+
 static int link_and_run(const char *source, const char *dir, const char *object,
-                        const char *providers, const char *image, const char *native_input) {
+                        const char *providers, const char *image, const char *native_input, char *const *tail) {
     const char *selected_runtime = getenv("COD_RUNTIME_ARCHIVE");
     char *runtime = selected_runtime && *selected_runtime ?
         realpath(selected_runtime, NULL) : cod_booter_toolchain_path("lib/libcod-runtime.a", true);
@@ -809,14 +832,11 @@ static int link_and_run(const char *source, const char *dir, const char *object,
     const int linked = child_status(cc, link, true);
     free(native);
     free(runtime);
-    if (linked) return linked;
-
-    const char *command[] = {source, NULL};
-    return child_status(image, command, false);
+    return linked ? linked : launch_image(source, image, tail);
 }
 
-static int run_source(const char *source, const char *native_input, cod_booter_diagnostic_sink *diagnostic,
-                      graph_limits limits) {
+static int run_source(const char *source, const char *native_input, char *const *tail,
+                      cod_booter_diagnostic_sink *diagnostic, graph_limits limits) {
     const char *temp = getenv("TMPDIR");
     if (!temp || temp[0] != '/') temp = "/tmp";
     char *directory = staged_path(temp, "cod-booter.XXXXXX");
@@ -834,7 +854,7 @@ static int run_source(const char *source, const char *native_input, cod_booter_d
         compiler_status status = 0;
         const cod_native_status compiled = compile_hosted(source, object, directory, diagnostic, limits, &status);
         result = finish_command(source, compiled, status, diagnostic);
-        if (!result) result = link_and_run(source, directory, object, providers, image, native_input);
+        if (!result) result = link_and_run(source, directory, object, providers, image, native_input, tail);
     } else {
         fputs("cod-booter: could not allocate staging paths\n", stderr);
     }
@@ -888,7 +908,12 @@ int main(int argc, char **argv) {
     size_t count = 0;
     uint64_t limit = 0;
     graph_limits limits = {0};
+    char **application_tail = argv + argc;
     for (int index = 1; index < argc; ++index) {
+        if (count >= 2 && strcmp(arguments[0], "--run") == 0 && strcmp(argv[index], "--") == 0) {
+            application_tail = argv + index + 1;
+            break;
+        }
         if (strcmp(argv[index], "--max-diagnostics") == 0) {
             if (limit || ++index >= argc || !parse_limit(argv[index], exact, UINT64_MAX, &limit)) {
                 fputs("cod-booter: --max-diagnostics requires one positive integer\n", stderr);
@@ -920,7 +945,7 @@ int main(int argc, char **argv) {
         fputs("usage: cod-booter [OPTIONS] SOURCE OUTPUT\n"
               "       cod-booter [OPTIONS] --check-declarations SOURCE\n"
               "       cod-booter [OPTIONS] --emit-c-provider SOURCE DIRECTORY\n"
-              "       cod-booter [OPTIONS] --run SOURCE [NATIVE_INPUT]\n"
+              "       cod-booter [OPTIONS] --run SOURCE [NATIVE_INPUT] [-- ARGUMENTS...]\n"
               "options: --max-diagnostics N, --graph-capacity N, --string-table-cap N\n", stderr);
         return 64;
     }
@@ -945,7 +970,8 @@ int main(int argc, char **argv) {
         return 70;
     }
 
-    if (hosted) return run_source(arguments[1], count == 3u ? arguments[2] : NULL, &diagnostic, limits);
+    if (hosted) return run_source(arguments[1], count == 3u ? arguments[2] : NULL, application_tail,
+                                  &diagnostic, limits);
     const cod_native_status result = compile(arguments[0], arguments[1], &diagnostic, limits, &status);
     return finish_command(arguments[0], result, status, &diagnostic);
 }
