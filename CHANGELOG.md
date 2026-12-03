@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-02 — Publish and select a fixed named method family
+
+<a id="k-booter-fixed-named-family-views-20261202"></a>
+**K-BOOTER-FIXED-NAMED-FAMILY-VIEWS-20261202.** An ordinary exported scalar family supplies the completed method signatures and their defining views. A receiving module replaces one signature, preserves its siblings and binds `default postage(args)` against its own predecessor. The linked two-layer tariff keeps the original, first override and final override distinct. A complete replacement and source-preserving re-export link. Duplicate signatures, independent sibling conflicts and potentially selected unsupported methods preserve prior outputs. A changed receiving interpretation outside the checked profile remains located. [Implementation](https://github.com/complyue/cod-project/commit/d0702bd1d57cbad636fa3b68dc3ecc6fda92aeb1) · [Named override contract](design/ModuleWorlds.md#imported-method-overrides)
+
 ## 2026-12-02 — Receive an owned region in a fixed local call
 
 <a id="k-booter-fixed-consuming-region-call-20261202"></a>
