@@ -1,3 +1,5 @@
+using "./NameResolution.cod" { owned_region_binding, region_identity };
+using "./OperandChecking.cod" { region_consumption_link };
 using "./OperandChecking.cod" { checks_text_assertion, operand_text_intrinsic };
 using "./OperandChecking.cod" { case_item_status, case_match_kind, case_body_use, case_end_reachability, addition_call_kind };
 using "./OperandChecking.cod" { array_bounds_checked, has_byte_place, has_local_handle_loan, has_scoped_aggregate_loan };
@@ -540,6 +542,7 @@ func unproved_scope_suffix() -> UInt8 { return 24:UInt8 }
 func incomplete_sum_constructor() -> UInt8 { return 25:UInt8 }
 func unproved_caught_place() -> UInt8 { return 26:UInt8 }
 func unproved_deferred_region_lifetime() -> UInt8 { return 217:UInt8 }
+func unproved_region_after_entry() -> UInt8 { return 218:UInt8 }
 
 func initialize_site(sites:CompletionSites in X, at:UInt64) -> void where {owner X} {
     sites[at].event <- 0:UInt8;
@@ -1746,20 +1749,84 @@ func loan_precedes_region_transfer(nodes:const ExprNodes in N, names:const NameB
     return transfer != no_node() && action < transfer && names[action].scope == names[transfer].scope
 }
 
-func has_loan_before_region_transfer(nodes:const ExprNodes in N, names:const NameBindings in B,
+func has_expired_region_loan(nodes:const ExprNodes in N, names:const NameBindings in B,
     links:const NameWork in L, facts:const OperandFacts in F, arguments:UInt64, action:UInt64,
     used:UInt64, revision:UInt64) -> bool
     where {const owner N, const owner B, const owner L, const owner F} {
     ref first = make UInt64 { no_node() };
     if (!first_sequence_entry(nodes, revision, used, arguments, ArgumentSequence, first)) return false;
     val argument <- first;
+    val owner_site <- no_node();
+    val call <- no_node();
     for (unused in 0:UInt64 .. used) {
         if (argument == no_node()) return false;
-        if (facts[argument].reception != independent_value() &&
-            loan_precedes_region_transfer(nodes, names, facts[argument].owner, action)) return true;
+        owner_site <- facts[argument].owner;
+        if (facts[argument].reception != independent_value() && owner_site < used &&
+            region_holder_access(nodes, owner_site) != NotRegionHolder) {
+            if (loan_precedes_region_transfer(nodes, names, owner_site, action)) return true;
+            call <- region_consumption_link(facts, owner_site);
+            if (call < used && facts[call].call_definition < used &&
+                names[action].scope == names[call].scope) return true
+        };
         (argument <- links[argument].next):void
     };
     return false
+}
+
+func entered_region_path_excludes(sites:const CompletionSites in X, call:UInt64,
+    body:UInt64, handler:UInt64) -> bool where {const owner X} {
+    for (site in call .. body + 1:UInt64) {
+        if (sites[site].destination == handler || checked_route(sites, site) == (OpenCheckedRoute:CheckedRoute))
+            return false
+    };
+    return true
+}
+
+# The handler body follows the protected body in postorder. A checked
+# handler can use the original holder after a proved preparation arrival
+# when the completed guarded body has no entered arrival to that handler.
+func checked_preentry_region_use(nodes:const ExprNodes in N, links:const NameWork in L,
+    facts:const OperandFacts in F, sites:const CompletionSites in X,
+    call:UInt64, handler:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner L, const owner F, const owner X} {
+    if (handler >= used) return false;
+    ref caught = make HandlerSites { binding <- no_node(); body <- no_node() };
+    if (!inspect_handler(nodes, revision, used, handler, caught) || facts[caught.binding].checked_exception == 0:UInt8)
+        return false;
+    ref protected = make ProtectedSites { body <- no_node(); clauses <- no_node(); discarded <- false };
+    if (!inspect_protected(nodes, revision, used, sites[call].guarded_by, protected) ||
+        call > protected.body || protected.body >= caught.body) return false;
+    ref invoked = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    if (inspect_invocation(nodes, revision, used, call, invoked) != OrdinaryInvocation) return false;
+    ref first = make UInt64 { no_node() };
+    if (!first_sequence_entry(nodes, revision, used, invoked.arguments, ArgumentSequence, first))
+        return false;
+    val argument <- first;
+    val input <- no_node();
+    for (unused in 0:UInt64 .. used) {
+        if (argument == no_node()) return false;
+        input <- ordinary_argument_value(nodes, used, revision, argument);
+        if (input < argument && (sites[input].destination == handler || sites[argument].destination == handler))
+            return entered_region_path_excludes(sites, call, protected.body, handler);
+        (argument <- links[argument].next):void
+    };
+    return false
+}
+
+func requires_live_consumed_region(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, facts:const OperandFacts in F, sites:const CompletionSites in X,
+    at:UInt64, owner_site:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner B, const owner L, const owner F, const owner X} {
+    if (owner_site >= used) return false;
+    val call <- region_consumption_link(facts, owner_site);
+    if (call >= used || facts[call].call_definition >= used ||
+        region_holder_access(nodes, owner_site) == NotRegionHolder) return false;
+    if (sites[at].delayed_action != no_node() || sites[at].supplied_body != no_node() ||
+        enclosing_callable(nodes, names, names[at].scope) != enclosing_callable(nodes, names, names[call].scope))
+        return true;
+    if (at <= call || !invocation_reached(nodes, sites, call, used, revision)) return false;
+    return !checked_preentry_region_use(nodes, links, facts, sites,
+        call, sites[at].incoming_handler, used, revision)
 }
 
 func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
@@ -1785,6 +1852,11 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     };
     sites[at].presence <- selected_target_presence(facts, at);
     val place_owner <- facts[at].owner;
+    val required_region <- if (names[at].kind == owned_region_binding() && names[at].declaration < at) {
+        region_identity(names, names[at].declaration)
+    } else { place_owner };
+    if (requires_live_consumed_region(nodes, names, links, facts, sites, at, required_region, used, revision))
+        return unproved_region_after_entry();
     val later_use <- sites[at].delayed_action;
     if (later_use != no_node() && sites[at].presence != absent_target() &&
         loan_precedes_region_transfer(nodes, names, place_owner, later_use)) return unproved_deferred_region_lifetime();
@@ -1797,6 +1869,8 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     };
     val delayed <- sites[at].registration != no_node() || sites[at].delayed_action != no_node() ||
         sites[at].supplied_body != no_node();
+    if (delayed && facts[at].call_definition < used && region_consumption_link(facts, at) != no_node())
+        return unproved_region_after_entry();
     val managed <- at < views.size && (case views[at] of { PreparedManagedArrayConstruction -> true; _ -> false });
     if (allocation_before_initializers(facts, at) && delayed) return unproved_deferred_error();
     val operands_complete <- operands_can_complete(nodes, sites, at, used, revision, facts[at].range_shape, true);
@@ -1903,7 +1977,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         return 0:UInt8
     };
     if (sites[at].registration != no_node() && call.arguments != no_node() &&
-        has_loan_before_region_transfer(nodes, names, links, facts, call.arguments,
+        has_expired_region_loan(nodes, names, links, facts, call.arguments,
             sites[at].registration, used, revision)) return unproved_deferred_region_lifetime();
     if (invocation == OrdinaryInvocation) {
         if (sites[at].delayed_action != no_node()) {

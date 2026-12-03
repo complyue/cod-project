@@ -1,3 +1,4 @@
+using "./../semantics/OperandChecking.cod" { owning_region_argument, region_consumption_link };
 using "./../semantics/OperandChecking.cod" { checks_text_assertion, has_writable_text_place, operand_text_intrinsic };
 using "./../semantics/OperandChecking.cod" { arm_result_mode, case_item_status, case_match_kind, case_guard_behavior, case_resume_mode, case_end_reachability, addition_call_kind, addition_copy_modes };
 using "./NativeCommands.cod" { host_arguments, host_argument_count, host_argument_at, host_process_exit, host_path, host_working_directory, actor_completion, request_actor_completion,
@@ -20,7 +21,7 @@ using "./AggregateObjectPlan.cod" {
     ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity,
     ObjectAggregateOperation {
         ErasePlacedField, EraseRegionalByteArray, InitializeStoredExtent, ProjectStoredExtent,
-        NoObjectAggregateOperation, ConstructNullFields, ConstructBits, AcquireRegion, BindRegion, TransferRegion, ProjectRegionRoot,
+        NoObjectAggregateOperation, ConstructNullFields, ConstructBits, AcquireRegion, BindRegion, TransferRegion, ReceiveRegionParameter, ProjectRegionRoot,
         SumConstructorEntry, SumConstructorField, SumConstructorArgument, CallSumConstructor,
         DeliverBitsResult, SnapshotBitsReturn, ReceiveBitsCall, AdditionCopies, SnapshotProductArgument, SnapshotProductLocal,
         ConstructReferenceRecord, ReadProductRootReceiver, ProjectProductRoot, ProjectStoredReference,
@@ -1111,6 +1112,12 @@ func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
             _ -> {}
         }
     };
+    if (facts[argument].reception == owning_region_argument()) {
+        val controller <- region_controller(state, facts[argument].owner);
+        if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+        emit(code, plan, copy_word(), slot(argument), controller);
+        return
+    };
     if (facts[argument].generic_operand == GenericTemporary) {
         lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, actual);
         if (state.live) { emit(code, plan, place_address(), slot(argument), slot(actual)) };
@@ -1431,6 +1438,7 @@ func invoke(nodes:const ExprNodes in N, links:const NameWork in L, facts:const O
     };
     val argument <- first;
     val target <- no_node();
+    val consumed <- region_consumption_link(facts, call);
     for (unused in 0:UInt64 .. syntax_len(nodes)) {
         if (argument == no_node()) {
             target <- facts[call].object_callee;
@@ -1441,6 +1449,7 @@ func invoke(nodes:const ExprNodes in N, links:const NameWork in L, facts:const O
             };
             if (allocator != no_node()) { emit(code, plan, pass_argument(), allocator, 0:UInt64) };
             if (destination != no_node()) { emit(code, plan, pass_argument(), destination, 0:UInt64) };
+            if (consumed != no_node()) { emit(code, plan, write_flow_flag(), slot(consumed), 0:UInt64) };
             command(code, plan, invoke_function(), target, slot(call), call_category(), call_site());
             return destination
         };
@@ -3214,6 +3223,7 @@ func region_controller(state:const LoweringState in R, owner_site:UInt64) -> UIn
         BindRegion { val input <-, } -> slot(input);
         TransferRegion { val input <-, } -> slot(input);
         AcquireRegion -> slot(owner_site);
+        ReceiveRegionParameter -> slot(owner_site);
         _ -> no_node()
     }
 }
@@ -5769,6 +5779,9 @@ func receive_formals(nodes:const ExprNodes in N, links:const NameWork in L, fact
             return;
         };
         emit(code, plan, receive_parameter(), slot(formal), index);
+        if (facts[formal].reception == owning_region_argument()) {
+            register_fixed_action(code, plan, state, formal)
+        };
         if (form == OrdinaryFormal && sites.mode == InitializingPlaceFormal) {
             storage_operation(code, plan, unbind_local(), 0:UInt64, 0:UInt64, formal, formal);
         };

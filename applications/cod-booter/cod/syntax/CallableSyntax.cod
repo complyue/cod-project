@@ -27,6 +27,7 @@ using "./ParserStorage.cod" ExprPayload {
 using "./ParserStorage.cod" FormalMode {
     ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal, PlaceFormal, InitializingPlaceFormal,
     HandleFormal, RetainedHandleFormal, ExceptionFormal, ReferenceSlotFormal, IdentityOnlyRefFormal,
+    OwningRegionFormal,
 };
 using "./ParserStorage.cod" BindingSyntax { TypedBinding };
 using "./../SourceStorage.cod" SourceBytes;
@@ -60,6 +61,8 @@ export func parse_parameter(source:const SourceBytes in S, tokens:const Tokens i
     val at <- result.next;
     if (at >= past) { result.diagnostic <- expected_name(); return false; } else {};
     val kind <- ValueFormal;
+    val owned_region <- !field && at + 1:UInt64 < past &&
+        own_word(source, tokens[at]) && region_word(source, tokens[at + 1:UInt64]);
     val identity_only <- !field && at + 1:UInt64 < past && not_word(source, tokens[at]) &&
         init_word(source, tokens[at + 1:UInt64]);
     val width <- exception_binder_width(source, tokens, at, past);
@@ -77,8 +80,8 @@ export func parse_parameter(source:const SourceBytes in S, tokens:const Tokens i
     val fixed_reference <- !field && const_prefix && !fixed_value && punct_at(source, tokens, at + 2:UInt64, past) == COLON;
     val binding_const <- fixed_value || fixed_reference || fixed_field ||
         (field && const_prefix && (raw_target || raw_extent));
-    if (raw_extent) {
-        kind <- PointerFormal;
+    if (owned_region || raw_extent) {
+        kind <- if (owned_region) { OwningRegionFormal } else { PointerFormal };
         (result.next <- extent_head + 2:UInt64):void
     } else { if (identity_only || reference_slot || binding_const || raw_target) {
         if (identity_only) {

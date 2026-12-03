@@ -24,6 +24,7 @@ export enum FormalMode:UInt8 {
     ExceptionFormal,
     ReferenceSlotFormal,
     IdentityOnlyRefFormal,
+    OwningRegionFormal,
 }
 
 export enum SyntaxRole:UInt8 {
@@ -2203,6 +2204,16 @@ export func inspect_region_binding(nodes:const ExprNodes in N, revision:UInt64, 
 
 export enum RegionHolderAccess:UInt8 { NotRegionHolder, ReadonlyRegionHolder, WritableRegionHolder, }
 
+func owning_formal_access(nodes:const ExprNodes in N, at:UInt64, binding:const NodeId in B)
+    -> RegionHolderAccess where {const owner N, const owner B} {
+    ref sites = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    if (inspect_binding(nodes, binding.revision, at, binding.index, sites) != (TypedBinding:BindingSyntax))
+        return NotRegionHolder:RegionHolderAccess;
+    return if (sites.readonly) { ReadonlyRegionHolder:RegionHolderAccess } else { WritableRegionHolder:RegionHolderAccess }
+}
+
 export func region_holder_access(nodes:const ExprNodes in N, at:UInt64) -> RegionHolderAccess
     where {const owner N} {
     if (at >= nodes.size) return NotRegionHolder:RegionHolderAccess;
@@ -2211,6 +2222,10 @@ export func region_holder_access(nodes:const ExprNodes in N, at:UInt64) -> Regio
             case syntax.payload of {
                 OwningRegionBinding { val readonly <-, } -> {
                     if (readonly) { ReadonlyRegionHolder:RegionHolderAccess } else { WritableRegionHolder:RegionHolderAccess }
+                };
+                Formal { val mode <-, val binding <-, } -> {
+                    if (mode == (OwningRegionFormal:FormalMode)) { owning_formal_access(nodes, at, binding) }
+                    else { NotRegionHolder:RegionHolderAccess }
                 };
                 _ -> NotRegionHolder:RegionHolderAccess
             }

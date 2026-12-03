@@ -64,7 +64,7 @@ using "./../syntax/ParserStorage.cod" { StructuralOwnerSites, inspect_structural
     OwnerRootViewSites, inspect_single_owner_root_view };
 using "./../syntax/ParserStorage.cod" BindingSyntax { BareBinding, InvalidBindingSyntax, TypedBinding };
 using "./../syntax/ParserStorage.cod" FormalMode { ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal,
-    PlaceFormal, InitializingPlaceFormal, HandleFormal, ReferenceSlotFormal };
+    PlaceFormal, InitializingPlaceFormal, HandleFormal, ReferenceSlotFormal, OwningRegionFormal };
 using "./../syntax/ParserStorage.cod" FormalSyntax { InvalidFormal, OrdinaryFormal, HereFormalSyntax };
 using "./../syntax/ParserStorage.cod" HandleBindingSyntax { OwnHandleBinding, BorrowHandleBinding };
 using "./../syntax/ParserStorage.cod" HandleConstructionSyntax { OwnHandleMake, BorrowHandleMake };
@@ -379,6 +379,7 @@ data NameState {
     source_only:bool,
     local_sum_input:UInt64,
     inline_field_input:UInt64,
+    region_actual:UInt64,
     lexical_reference_initializer:UInt64,
     field_reference_initializer:UInt64,
     runtime_floor:UInt64,
@@ -470,6 +471,7 @@ export func sum_constructor_binding() -> UInt8 { return 61:UInt8 }
 export func builtin_i32() -> UInt8 { return 62:UInt8 }
 export func raw_array_fill() -> UInt8 { return 63:UInt8 }
 export func value_symbol_binding() -> UInt8 { return 64:UInt8 }
+export func owned_region_actual_binding() -> UInt8 { return 65:UInt8 }
 export func brand_type(kind:UInt8) -> bool {
     return kind == numeric_brand_type() || kind == opaque_brand_type()
 }
@@ -889,7 +891,7 @@ func initialized_after_postpon(nodes:const ExprNodes in N, state:const NameState
         syntax_first(nodes, state.syntax_used, declaration) < state.postpon_start
 }
 
-func region_identity(bindings:const NameBindings in B, holder:UInt64)
+export func region_identity(bindings:const NameBindings in B, holder:UInt64)
     -> UInt64 where {const owner B} {
     val acquisition <- bindings[holder].declaration;
     return if (acquisition == no_node()) { holder } else { acquisition }
@@ -952,7 +954,11 @@ func resolve_value(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     if (kind == owned_region_binding()) {
         if (!live_region_holder(bindings, state, name, declaration)) return;
         if (region_receiver) { remember(bindings, name, region_identity(bindings, declaration), kind) }
-        else { reject_name(state, name, unsupported_named_region()) };
+        else {
+            if (name == state.region_actual && !symbolic) {
+                remember(bindings, name, declaration, owned_region_actual_binding())
+            } else { reject_name(state, name, unsupported_named_region()) }
+        };
         return
     };
     if (nominal_type_kind(kind) || builtin_type_kind(kind) || generic_type_binding(kind) ||
@@ -1613,6 +1619,7 @@ func resolve_list(source:const SourceBytes in S, nodes:const ExprNodes in N, bin
         return;
     };
     val saved_inline <- state.inline_field_input;
+    val saved_region_actual <- state.region_actual;
     val preceding <- no_node();
     for (unused in 0:UInt64 .. syntax_len(nodes)) {
         if (inspect_sequence_entry(nodes, state.syntax_revision, state.syntax_used, item, entry) != kind) {
@@ -1621,6 +1628,9 @@ func resolve_list(source:const SourceBytes in S, nodes:const ExprNodes in N, bin
         };
         bindings[item].scope <- state.scope_node;
         if (inline_actuals && kind == ArgumentSequence) {
+            if (!state.repeated && !state.loop_arm && !state.here_group && state.delayed == no_node()) {
+                (state.region_actual <- entry.item):void
+            };
             mark_integer_context(nodes, work, entry.item, state.syntax_used, state.syntax_revision, (PeerIntegerContext:IntegerContext));
             if (selected_inline_sum(source, nodes, bindings, work, state, entry.item, false)) {
                 (state.inline_field_input <- entry.item):void
@@ -1628,6 +1638,7 @@ func resolve_list(source:const SourceBytes in S, nodes:const ExprNodes in N, bin
         };
         resolve_expression(source, nodes, bindings, work, state, entry.item);
         state.inline_field_input <- saved_inline;
+        state.region_actual <- saved_region_actual;
         if (state.diagnostic != 0:UInt8) return;
         if (kind == BlockSequence) {
             remember_null_guard_read(nodes, bindings, work, preceding, entry.item, state.syntax_used, state.syntax_revision);
@@ -4874,6 +4885,25 @@ func resolve_ordinary_formal(source:const SourceBytes in S, nodes:const ExprNode
     bindings:NameBindings in B, work:NameWork in W, state:NameState in R, parameter:UInt64,
     formal:const FormalSites in F, binding:const BindingSites in F, names:FormalNameRole) -> void
     where {const owner S, const owner N, owner B, owner W, owner R, const owner F} {
+    if (formal.mode == OwningRegionFormal) {
+        val definition <- state.scope_node;
+        ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+        if (names != (OrdinaryParameters:FormalNameRole) || binding.owner_name != no_node() ||
+            state.generic_method != no_node() ||
+            inspect_callable(nodes, state.syntax_revision, state.syntax_used, definition, callable) != ModuleCallable ||
+            bindings[definition].kind != callable_binding() || work[definition].next_method != no_node() ||
+            formal_variadic_at(nodes, state.syntax_revision, state.syntax_used, parameter) != no_node()) {
+            reject_name(state, parameter, unsupported_named_region());
+            return
+        };
+        resolve_region_schema(source, nodes, bindings, work, state, binding.target_type, false);
+        if (state.diagnostic != 0:UInt8) return;
+        bindings[parameter].scope <- definition;
+        remember(bindings, parameter, parameter, owned_region_binding());
+        declare_name(source, nodes, bindings, work, state, binding.name,
+            parameter, owned_region_binding(), duplicate_binding());
+        return
+    };
     val fixed <- formal_binding_is_fixed(nodes, state.syntax_revision, state.syntax_used, parameter);
     val generic_field <- names == (GenericProductFields:FormalNameRole);
     val field <- names == (AggregateFields:FormalNameRole) || generic_field;
@@ -5341,7 +5371,7 @@ func resolve_nested_callable(source:const SourceBytes in S, nodes:const ExprNode
         used <- state.used; first <- state.used; module_names <- state.module_names; scope_node <- definition;
         generic_method <- no_node(); inside_type_argument <- false; has_closed_application <- false;
         module_candidates <- state.module_candidates;
-        source_only <- state.source_only; local_sum_input <- no_node(); inline_field_input <- no_node();
+        source_only <- state.source_only; local_sum_input <- no_node(); inline_field_input <- no_node(); region_actual <- no_node();
         lexical_reference_initializer <- no_node(); field_reference_initializer <- no_node();
         runtime_floor <- if (is_function(nodes, definition)) { mark } else { (state.runtime_floor) };
         postpon_start <- state.postpon_start;
@@ -5768,7 +5798,7 @@ func check_sum_publication(nodes:const ExprNodes in N, work:const NameWork in W,
     reject_name(state, site, invalid_module_tree())
 }
 
-func private_extent_formal(nodes:const ExprNodes in N, work:const NameWork in W,
+func publication_restricted_formal(nodes:const ExprNodes in N, work:const NameWork in W,
     definition:UInt64, used:UInt64, revision:UInt64) -> UInt64 where {const owner N, const owner W} {
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     ref first = make UInt64 { no_node() };
@@ -5778,7 +5808,8 @@ func private_extent_formal(nodes:const ExprNodes in N, work:const NameWork in W,
     for (unused in 0:UInt64 .. used) {
         if (parameter != no_node()) {
             if (inspect_formal(nodes, revision, used, parameter, syntax) == OrdinaryFormal &&
-                syntax.mode == PointerFormal && formal_raw_target(nodes, revision, used, parameter))
+                (syntax.mode == OwningRegionFormal ||
+                 (syntax.mode == PointerFormal && formal_raw_target(nodes, revision, used, parameter))))
                 return parameter;
             (parameter <- work[parameter].next):void
         } else {
@@ -5799,7 +5830,7 @@ func record_extent_publication(nodes:const ExprNodes in N, work:NameWork in W, s
     definition:UInt64, site:UInt64) -> void where {const owner N, owner W, owner R} {
     val used <- state.syntax_used;
     val revision <- state.syntax_revision;
-    val raw <- private_extent_formal(nodes, work, definition, used, revision);
+    val raw <- publication_restricted_formal(nodes, work, definition, used, revision);
     if (raw == no_node()) return;
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     ref first = make UInt64 { no_node() };
@@ -5811,7 +5842,7 @@ func record_extent_publication(nodes:const ExprNodes in N, work:NameWork in W, s
         !callable.function_form || callable.body >= used || work[definition].next_method != no_node() ||
         !signature_formals(nodes, revision, used, callable.signature, first) ||
         first != raw || work[raw].next != no_node() ||
-        inspect_formal(nodes, revision, used, raw, formal) != OrdinaryFormal ||
+        inspect_formal(nodes, revision, used, raw, formal) != OrdinaryFormal || formal.mode != PointerFormal ||
         inspect_binding(nodes, revision, used, formal.binding, binding) != TypedBinding ||
         !binding.readonly || binding.owner_name >= used) {
         reject_name(state, if (site == definition) { raw } else { site }, unsupported_module_declaration());
@@ -6161,7 +6192,7 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         postpon_start <- no_node();
         generic_method <- no_node(); inside_type_argument <- false; has_closed_application <- false;
         module_candidates <- selected_used != 0:UInt64;
-        source_only <- declarations_only; local_sum_input <- no_node(); inline_field_input <- no_node();
+        source_only <- declarations_only; local_sum_input <- no_node(); inline_field_input <- no_node(); region_actual <- no_node();
         lexical_reference_initializer <- no_node(); field_reference_initializer <- no_node();
         transfer_binding <- no_node(); transfer_resolved <- false;
         addition_binding <- no_node(); addition_resolved <- false; effect_prefix <- no_node();

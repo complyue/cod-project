@@ -33,7 +33,7 @@ using "./../semantics/CaseSchemas.cod" {
         IndexedAggregateLoan, IndexedAggregateDestination, AggregateLoanInvocation,
         CaseProductField, CaseSumProjection, CaseSumReceipt, ReceiptCaseSubject, IndexedCaseSubject, LexicalSumRebind,
         BitsValueResult, BitsReturnSnapshot, ValueCaseSubject,
-        DirectRegionAcquisition, RegionLocalAcquisition, RegionLocalTransfer, RegionRootField, RegionalRootBorrow, RegionFactory, RegionFactoryCallee,
+        DirectRegionAcquisition, RegionLocalAcquisition, RegionLocalTransfer, RegionParameter, RegionRootField, RegionalRootBorrow, RegionFactory, RegionFactoryCallee,
         RegionReferenceInitializer, RegionalArrayInitializer,
         ArrayFieldRecordFormal, ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer,
         StoredArrayField, StoredProductReference, StoredProductAlias, StoredRecordCaseReceiver, StoredExtentField,
@@ -61,6 +61,7 @@ export data ObjectAggregateOperation =
     AcquireRegion { capacity:UInt64, words:UInt64, first:UInt64, } |
     BindRegion { input:UInt64, } |
     TransferRegion { source:UInt64, input:UInt64, } |
+    ReceiveRegionParameter {} |
     ConstructReferenceRecord { owner_site:UInt64, words:UInt64, first:UInt64, root:UInt64, root_offset:UInt64, formal_region:bool, } |
     ReadProductRootReceiver { formal:UInt64, } |
     ProjectProductRoot { receiver:UInt64, offset:UInt64, } |
@@ -871,6 +872,7 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             RegionLocalAcquisition { val input <-, } -> {
                 (plans[at] <- make BindRegion { input <- input }):void
             };
+            RegionParameter -> { (plans[at] <- make ReceiveRegionParameter {}):void };
             RegionLocalTransfer { val source <-, val acquisition <-, } -> {
                 case cases[acquisition] of {
                     RegionLocalAcquisition { val input <-, } -> {

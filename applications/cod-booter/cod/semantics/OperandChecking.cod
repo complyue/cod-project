@@ -23,7 +23,8 @@ using "./../graph/ModuleExportStorage.cod" {
 using "./GenericTypes.cod" { Products, ArrayMembers, TypeKeys, TypeKey, MemberFields,
     TypeCategory { UnknownType, BitsNominal, NonBitsNominal, ScalarType, ConcreteArrayType, ConcreteProductType }, matches_member_application };
 using "./NameResolution.cod" { source_aggregate_formal, source_call_scalar, source_place_scalar, declares_scalar_loan, named_override };
-using "./NameResolution.cod" { named_region_schema, owned_region_binding, unsupported_named_region, array_application_binding };
+using "./NameResolution.cod" { named_region_schema, owned_region_binding, owned_region_actual_binding,
+    region_identity, unsupported_named_region, array_application_binding };
 using "./NameResolution.cod" { brand_type, numeric_brand_type, opaque_brand_type, size_member_spelling };
 using "./NativeDeclarations.cod" {
     checked_source_array_call, published_sum_array, prepared_text_writer, prepared_formatting_method, independent_formal_type, describe_local_u64_array_element,
@@ -185,7 +186,7 @@ using "./CaseSchemas.cod" {
         StoredArrayElementReference, AssertedArrayElement, BitsPlaceTransfer, BitsValueResult,
         IndexedAggregateLoan, IndexedAggregateDestination, LexicalSumReference, ConstructedProductReference, LexicalSumRebind,
         FreshSumInvocation, AggregateLoanInvocation, FreshSumArgument, BitsConstruction, BitsFieldInitializer,
-        DirectRegionAcquisition, RegionLocalAcquisition, RegionLocalTransfer, RegionFactory, RegionFactoryCallee, RegionRootField, RegionalRootBorrow,
+        DirectRegionAcquisition, RegionLocalAcquisition, RegionLocalTransfer, RegionParameter, RegionFactory, RegionFactoryCallee, RegionRootField, RegionalRootBorrow,
         RegionReferenceInitializer, RegionalArrayInitializer,
         ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer,
         StoredProductReference, StoredProductAlias, StoredRecordCaseReceiver, StoredExtentField, ProductMemberFormal, ProductRootInput,
@@ -225,7 +226,7 @@ using "./NativeDeclarations.cod" SuppliedView {
     CheckedScalarFunctionCall, CheckedScalarPredicateCall, SourceLoanProcedureCall, ImportedNiladicProcedure, ImportedExtentFunction, ImportedProductLoanCall,
     CheckedWriterCall, CheckedParserWriterCall, CheckedWorkspaceWriterCall, CheckedSumWriterCall, CheckedArrayCall, CheckedArrayReaderCall, ImportedProductWriter, CheckedImportedArraySlotCall
 };
-using "./../syntax/ParserStorage.cod" FormalMode { HandleFormal, ReferenceSlotFormal };
+using "./../syntax/ParserStorage.cod" FormalMode { HandleFormal, ReferenceSlotFormal, OwningRegionFormal };
 using "./../syntax/ParserStorage.cod" FormalSyntax { HereFormalSyntax };
 
 export enum OwnerRequirement:UInt8 {
@@ -827,6 +828,14 @@ export func borrowed_ref() -> UInt8 { return 3:UInt8; }
 export func nullable_ptr() -> UInt8 { return 4:UInt8; }
 export func borrowed_reception(mode:UInt8) -> bool { return mode == borrowed_ref() || mode == nullable_ptr() }
 export func owning_exception() -> UInt8 { return 6:UInt8; }
+export func owning_region_argument() -> UInt8 { return 7:UInt8; }
+
+# The owner-use link on the acquisition names its fixed consuming call.
+# On that invocation the link names the exact caller holder to disarm.
+export func region_consumption_link(facts:const OperandFacts in F, at:UInt64)
+    -> UInt64 where {const owner F} {
+    return facts[at].owner_use_next
+}
 
 export func present_target() -> UInt8 { return 1:UInt8; }
 export func absent_target() -> UInt8 { return 2:UInt8; }
@@ -1206,6 +1215,13 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, lin
         !source_place_scalar(names[binding.target_type].kind))) return unproved_operand();
     if (formal < cases.size) {
         case cases[formal] of {
+            RegionParameter { val schema <-, } -> {
+                if (form != OwningRegionFormal || names[formal].scope != definition)
+                    return invalid_operand_tree();
+                set_fact(facts, formal, owned_region_value(), owning_region_argument(), formal, schema, 0:UInt8);
+                facts[formal].target_readonly <- if (binding.readonly) { 1:UInt8 } else { 0:UInt8 };
+                return 0:UInt8
+            };
             ValueProductFormal { val bound <- definition, val type <- value_type, } -> {
                 if (bound != definition) return invalid_operand_tree();
                 # The body accesses the callee-owned private copy as a live target.
@@ -3597,6 +3613,27 @@ func prepare_extent_argument(nodes:const ExprNodes in N, facts:OperandFacts in F
     return 0:UInt8
 }
 
+func check_consuming_region_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
+    facts:OperandFacts in F, argument:UInt64, operand:UInt64, formal:UInt64, invocation:UInt64)
+    -> UInt8 where {const owner N, const owner B, owner F} {
+    if (operand >= argument || names[operand].kind != owned_region_actual_binding() ||
+        facts[operand].kind != owned_region_value() || facts[operand].identity != facts[formal].identity ||
+        checked_ref_argument(nodes, argument)) return wrong_operand_type();
+    if (facts[operand].target_readonly != 0:UInt8 && facts[formal].target_readonly == 0:UInt8)
+        return readonly_owner_argument();
+    val holder <- names[operand].declaration;
+    val actual <- facts[operand].owner;
+    if (actual > holder || holder >= operand || names[holder].scope != names[invocation].scope ||
+        names[holder].guard_site < invocation || facts[holder].reception == owning_region_argument() ||
+        region_consumption_link(facts, actual) != no_node() ||
+        region_consumption_link(facts, invocation) != no_node())
+        return unproved_owner();
+    copy_fact(facts, argument, operand);
+    facts[actual].owner_use_next <- invocation;
+    (facts[invocation].owner_use_next <- holder):void;
+    return 0:UInt8
+}
+
 func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, links:const NameWork in L,
     facts:OperandFacts in F, owners:CallOwners in O, cases:const ConstructorCaseFacts in C,
@@ -3607,6 +3644,11 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (has_writable_text_place(facts, formal)) return unsupported_text_operation();
     val kind <- facts[formal].kind;
     val operand <- ordinary_argument_value(nodes, used, revision, argument);
+    if (kind == owned_region_value()) {
+        if (scoped_aggregate_call || slot_call || mixed_aggregate_loan)
+            return unproved_call_target();
+        return check_consuming_region_argument(nodes, names, facts, argument, operand, formal, invocation)
+    };
     if (kind == erased_extent() && operand < used && facts[operand].kind != never_result()) {
         val extent_problem <- prepare_extent_argument(nodes, facts, argument, operand, facts[formal].target_readonly);
         if (extent_problem != 0:UInt8) return extent_problem;
@@ -4859,6 +4901,7 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
         } else { (here_operand <- false):void };
         if (!here_operand && (facts[definition].kind == never_result() || ordinary_here ||
             checks_slot_call || checks_scoped_call || pending ||
+            facts[formal].reception == owning_region_argument() || region_consumption_link(facts, at) != no_node() ||
             is_text_call(facts, at) || (source_only && formatting))) {
             if (!ordinary_here) { (input <- ordinary_argument_value(nodes, used, revision, argument)):void };
             if (input >= argument || argument >= at || formal >= used) return invalid_operand_tree();
@@ -10287,6 +10330,14 @@ func check_bound_name(names:const NameBindings in B, links:const NameWork in L,
         return 0:UInt8
     };
     if (binding == owned_region_binding()) return 0:UInt8;
+    if (binding == owned_region_actual_binding()) {
+        val holder <- names[at].declaration;
+        val actual <- region_identity(names, holder);
+        if (facts[holder].kind == never_result()) { set_result(facts, at, never_result()); return 0:UInt8 };
+        set_fact(facts, at, owned_region_value(), owning_region_argument(), actual, facts[holder].identity, 0:UInt8);
+        facts[at].target_readonly <- facts[holder].target_readonly;
+        return 0:UInt8
+    };
     if (binding == enum_value() && links[at].value_kind == enum_type() &&
         links[at].value_module != 0:UInt64 && links[at].value_identity != no_node()) {
         set_fact(facts, at, scalar_enum(), independent_value(), no_node(), links[at].value_identity,
@@ -12837,11 +12888,18 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 if (facts[input].kind != owned_region_value() || facts[input].identity != schema)
                     return unsupported_named_region();
                 only_void(facts, at);
+                facts[at].identity <- schema;
+                facts[at].target_readonly <- if (region_holder_access(nodes, at) == ReadonlyRegionHolder) { 1:UInt8 } else { 0:UInt8 };
                 return 0:UInt8
             };
+            RegionParameter -> { return 0:UInt8 };
             RegionLocalTransfer { val source <-, } -> {
                 if (facts[source].kind == never_result()) { set_result(facts, at, never_result()) }
-                else { only_void(facts, at) };
+                else {
+                    only_void(facts, at);
+                    facts[at].identity <- facts[source].identity;
+                    (facts[at].target_readonly <- facts[source].target_readonly):void
+                };
                 return 0:UInt8
             };
             RegionRootField { val owner_site <-, val type <- value_type, val readonly <-, } -> {

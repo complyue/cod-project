@@ -126,6 +126,7 @@ export data ConstructorCaseFact =
         field_count:UInt64, first_initializer:UInt64, last_initializer:UInt64,
     } |
     RegionLocalAcquisition { input:UInt64, schema:UInt64, } |
+    RegionParameter { schema:UInt64, } |
     RegionLocalTransfer { source:UInt64, acquisition:UInt64, } |
     RegionRootField { owner_site:UInt64, field:UInt64, value_type:DeclaredType, readonly:bool, stored:bool, } |
     RegionReferenceInitializer {
@@ -2907,6 +2908,7 @@ func prepare_region_root_field(source:const SourceBytes in S, nodes:const ExprNo
     if (holder >= selection.receiver) return case_problem(report, at, unsupported_bits_construction());
     val schema <- case facts[holder] of {
         RegionLocalAcquisition { val schema <-, } -> schema;
+        RegionParameter { val schema <-, } -> schema;
         _ -> no_node()
     };
     ref declaration = make DeclarationSites {
@@ -4011,6 +4013,7 @@ export func needs_constructor_case_plan(nodes:const ExprNodes in N, names:const 
     val indexed_source <- no_node();
     for (at in 0:UInt64 .. used) {
         if (inspect_region_binding(nodes, revision, used, at, acquisition_site) ||
+            (names[at].kind == owned_region_binding() && names[at].declaration == at) ||
             (names[at].kind == owner_binding() && names[at].declaration == at &&
              inspect_signature(nodes, revision, used, at, signature) == StructuralOwnerSignatureClause) ||
             (names[at].declaration > at && names[at].declaration < used &&
@@ -4143,6 +4146,21 @@ func prepared_sum_loan(views:const SuppliedViews in V, work:const NameWork in W,
     }
 }
 
+func prepare_region_parameter(nodes:const ExprNodes in N, names:const NameBindings in B,
+    facts:ConstructorCaseFacts in F, at:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner B, owner F} {
+    ref formal = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal };
+    ref type = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    if (inspect_formal(nodes, revision, used, at, formal) != OrdinaryFormal ||
+        inspect_binding(nodes, revision, used, formal.binding, type) != TypedBinding ||
+        names[type.target_type].kind != named_region_schema()) return false;
+    val schema <- names[type.target_type].declaration;
+    (facts[at] <- make RegionParameter { schema <- schema }):void;
+    return true
+}
+
 export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const ExprNodes in N,
     names:const NameBindings in B, selected:const SelectedExports in E, work:NameWork in W,
     spellings:const SourceBytes in G, spelling_used:UInt64, interfaces:const ModuleInterfaces in G,
@@ -4211,6 +4229,11 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
             if (!prepare_guarded_sum_field(source, nodes, names, selected, work, spellings, spelling_used,
                 interfaces, published, facts, at, used, revision, report)) return false;
             if (first == no_node()) { (first <- at):void }
+        };
+        if (names[at].kind == owned_region_binding() && names[at].declaration == at) {
+            if (!prepare_region_parameter(nodes, names, facts, at, used, revision))
+                return case_problem(report, at, unsupported_owning_region_result());
+            if (first == no_node()) { (first <- at):void };
         };
         if (inspect_region_binding(nodes, revision, used, at, acquisition_site)) {
             if (!prepare_region_local(nodes, names, work, aggregate, facts, at, acquisition_site, used, revision, report))
