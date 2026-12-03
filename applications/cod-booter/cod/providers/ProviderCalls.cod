@@ -182,8 +182,15 @@ proc emit_call_input_checks(name:const String in N, visits:const Visits in G, ke
             } else {
                 related <- native_argument_array(rows, prefix.interfaces, input);
                 if (entry || related == no_node()) return false;
-                emit(" || ");
-                if (!emit_invalid_view(name, index, rows[related:InterfaceRow].element_kind, false)) return false;
+                emit(" || ((");
+                emit_arg_site(index, false, true);
+                emit("count || ");
+                emit_arg_site(index, false, true);
+                emit("storage != COD_NATIVE_STORAGE_DIRECT) && !");
+                emit_indexed_name(name, "_view", index);
+                emit("_data(*");
+                emit_arg_site(index, false, false);
+                emit("))");
             };
             emit(") return COD_NATIVE_BOUNDARY_ERROR;\n");
         };
@@ -376,7 +383,7 @@ export proc write_provider_call_views(header:StringBuilder in H, stubs:StringBui
         if (rows[input:InterfaceRow].value_kind == array_type()) {
             array_head <- native_argument_array(rows, prefix.interfaces, input);
             if (array_head == no_node() || rows[input:InterfaceRow].target_readonly == 0:UInt8 ||
-                !write_provider_view(header, stubs, target_layouts, name, index, true, rows, prefix.interfaces,
+                !write_provider_view(header, stubs, target_layouts, name, index, true, true, rows, prefix.interfaces,
                                      array_head, spellings, prefix.spellings)) return false;
         };
     };

@@ -1,6 +1,6 @@
 using "string" { StringBuilder, append };
 using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces };
-using "./../semantics/NameResolution.cod" { builtin_bool, builtin_c_string, builtin_string, c_operation, c_entry,
+using "./../semantics/NameResolution.cod" { array_type, builtin_bool, builtin_c_string, builtin_string, c_operation, c_entry,
     text_type };
 
 export proc begin_provider_pair(header:StringBuilder in H, stubs:StringBuilder in S) -> void
@@ -22,6 +22,7 @@ export data ProviderPreamble {
     boolean_results:bool,
     here_steps:bool,
     incoming_loans:bool,
+    outgoing_array_loans:bool,
     incoming_text:bool,
     bounded_text_output:bool,
     c_string_output:bool,
@@ -32,6 +33,7 @@ export func prepare_provider_preamble(interfaces:const ModuleInterfaces in G, us
     features.boolean_results <- false;
     features.here_steps <- false;
     features.incoming_loans <- false;
+    features.outgoing_array_loans <- false;
     features.incoming_text <- false;
     features.bounded_text_output <- false;
     features.c_string_output <- false;
@@ -57,6 +59,9 @@ export func prepare_provider_preamble(interfaces:const ModuleInterfaces in G, us
         };
         for (row in head + 1:UInt64 .. head + 1:UInt64 + count) {
             value_kind <- interfaces[row:InterfaceRow].value_kind;
+            if (kind == c_operation() && interfaces[head:InterfaceRow].has_here == 0:UInt8 && value_kind == array_type()) {
+                (features.outgoing_array_loans <- true):void
+            };
             if (kind == c_entry() && text_type(value_kind)) { (features.incoming_text <- true):void; };
             if (kind == c_operation() && value_kind == builtin_string()) { (features.bounded_text_output <- true):void; };
             if (kind == c_operation() && value_kind == builtin_c_string()) { (features.c_string_output <- true):void; };
@@ -78,6 +83,16 @@ export proc write_provider_preamble(header:StringBuilder in H, stubs:StringBuild
     };
     if (features.incoming_loans) {
         append(header, "/* The supplying native activation keeps the lent backing live through the call. */\ntypedef struct cod_native_loan {\n    const void *activation;\n    uint64_t owner;\n} cod_native_loan;\n\n");
+    };
+    if (features.outgoing_array_loans) {
+        append(header, "enum { COD_NATIVE_STORAGE_DIRECT = 0, COD_NATIVE_STORAGE_REGION = 1 };\n\n");
+        append(stubs, "extern void *cod_lang_region_address(void *owner, uint64_t offset, uint64_t bytes);\n\n");
+        append(stubs, "static const void *cod_array_data(const void *base, uint64_t count, void *owner, uint64_t offset,\n");
+        append(stubs, "                                  uint64_t storage, uint64_t stride, uint64_t alignment) {\n");
+        append(stubs, "    if (count > (uint64_t)PTRDIFF_MAX / stride) return NULL;\n");
+        append(stubs, "    if (storage == COD_NATIVE_STORAGE_REGION)\n        base = cod_lang_region_address(owner, offset, count * stride);\n");
+        append(stubs, "    else if (storage != COD_NATIVE_STORAGE_DIRECT) return NULL;\n");
+        append(stubs, "    return base && (uintptr_t)base % alignment == 0 ? base : NULL;\n}\n\n");
     };
     if (!features.incoming_text && !features.bounded_text_output && !features.c_string_output) return;
     append(header, "typedef struct cod_native_text {\n    const uint8_t *bytes;\n    uint64_t size;\n    uint64_t extent;\n} cod_native_text;\n\n");

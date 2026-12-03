@@ -40,8 +40,46 @@ static inline void cod_provider_invalid_view(cod_provider_text *output, const ch
     cod_provider_print(output, ")))");
 }
 
+static inline void cod_provider_array_preamble(cod_provider_text *header, cod_provider_text *stubs) {
+    cod_provider_print(header, "enum { COD_NATIVE_STORAGE_DIRECT = 0, COD_NATIVE_STORAGE_REGION = 1 };\n\n");
+    cod_provider_print(stubs,
+        "extern void *cod_lang_region_address(void *owner, uint64_t offset, uint64_t bytes);\n\n"
+        "static const void *cod_array_data(const void *base, uint64_t count, void *owner, uint64_t offset,\n"
+        "                                  uint64_t storage, uint64_t stride, uint64_t alignment) {\n"
+        "    if (count > (uint64_t)PTRDIFF_MAX / stride) return NULL;\n"
+        "    if (storage == COD_NATIVE_STORAGE_REGION)\n"
+        "        base = cod_lang_region_address(owner, offset, count * stride);\n"
+        "    else if (storage != COD_NATIVE_STORAGE_DIRECT) return NULL;\n"
+        "    return base && (uintptr_t)base %% alignment == 0 ? base : NULL;\n"
+        "}\n\n");
+}
+
+static inline void cod_provider_outbound_view(cod_provider_text *header, cod_provider_text *stubs,
+                                              const char *name, size_t index, cod_provider_view view) {
+    cod_provider_print(header, "typedef struct cod_native_%s_view%zu {\n    const ", name, index);
+    cod_provider_element(header, name, index, view);
+    cod_provider_print(header, " *native_base;\n    uint64_t count;\n    void *owner;\n    uint64_t offset;\n"
+        "    uint64_t storage;\n} cod_native_%s_view%zu;\n", name, index);
+    cod_provider_print(header, "const ");
+    cod_provider_element(header, name, index, view);
+    cod_provider_print(header, " *cod_native_%s_view%zu_data(cod_native_%s_view%zu loan);\n", name, index, name, index);
+    cod_provider_print(stubs, "_Static_assert(sizeof(cod_native_%s_view%zu) == 5 * sizeof(uint64_t)"
+        " && offsetof(cod_native_%s_view%zu, count) == sizeof(uint64_t)"
+        " && offsetof(cod_native_%s_view%zu, owner) == 2 * sizeof(uint64_t)"
+        " && offsetof(cod_native_%s_view%zu, offset) == 3 * sizeof(uint64_t)"
+        " && offsetof(cod_native_%s_view%zu, storage) == 4 * sizeof(uint64_t), \"unexpected native loan layout\");\nconst ",
+        name, index, name, index, name, index, name, index, name, index);
+    cod_provider_element(stubs, name, index, view);
+    cod_provider_print(stubs, " *cod_native_%s_view%zu_data(cod_native_%s_view%zu loan) {\n", name, index, name, index);
+    cod_provider_print(stubs, "    return cod_array_data(loan.native_base, loan.count, loan.owner, loan.offset, loan.storage,\n"
+        "                          sizeof(*loan.native_base), _Alignof(");
+    cod_provider_element(stubs, name, index, view);
+    cod_provider_print(stubs, "));\n}\n");
+}
+
 static inline void cod_provider_write_view(cod_provider_text *header, cod_provider_text *stubs, const char *name,
-                                           size_t index, cod_provider_view view, const cod_provider_row *row) {
+                                           size_t index, cod_provider_view view, const cod_provider_row *row,
+                                           bool outbound) {
     if (!view.scalar) {
         cod_provider_print(header, "typedef struct cod_native_%s_row%zu {\n", name, index);
         for (size_t i = 0; i < row->count; ++i)
@@ -53,6 +91,10 @@ static inline void cod_provider_write_view(cod_provider_text *header, cod_provid
         for (size_t i = 0; i < row->count; ++i)
             cod_provider_print(stubs, "_Static_assert(offsetof(cod_native_%s_row%zu, %s) == %" PRIu64
                 ", \"unexpected native row offset\");\n", name, index, row->fields[i].name, row->offsets[i]);
+    }
+    if (outbound) {
+        cod_provider_outbound_view(header, stubs, name, index, view);
+        return;
     }
     cod_provider_print(header, "typedef struct cod_native_%s_view%zu {\n    %s",
                        name, index, view.read_only ? "const " : "");

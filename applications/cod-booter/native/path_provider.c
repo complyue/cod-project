@@ -65,12 +65,13 @@ cod_native_status cod_native_prepare_root_impl(cod_native_PathOwner_borrow loan,
 
 static int prepare_child(cod_booter_path_owner *destination, const cod_booter_path_owner *parent,
                          cod_native_prepare_child_view2 decoded, uint64_t used) {
+    const uint8_t *decoded_bytes = cod_native_prepare_child_view2_data(decoded);
     if (destination->state != COD_BOOTER_PATH_EMPTY || parent->state != COD_BOOTER_PATH_CANONICAL ||
-        !used || used > decoded.count || !decoded.base || used >= (uint64_t)PTRDIFF_MAX) return EINVAL;
+        !used || used > decoded.count || !decoded_bytes || used >= (uint64_t)PTRDIFF_MAX) return EINVAL;
     const size_t length = (size_t)used;
-    if (memchr(decoded.base, 0, length)) return EINVAL;
+    if (memchr(decoded_bytes, 0, length)) return EINVAL;
     size_t prefix = 0;
-    if (decoded.base[0] != '/') {
+    if (decoded_bytes[0] != '/') {
         const char *separator = strrchr(parent->bytes, '/');
         if (!separator) return EINVAL;
         prefix = (size_t)(separator - parent->bytes) + 1;
@@ -79,7 +80,7 @@ static int prepare_child(cod_booter_path_owner *destination, const cod_booter_pa
     char *path = malloc(prefix + length + 1);
     if (!path) return ENOMEM;
     memcpy(path, parent->bytes, prefix);
-    memcpy(path + prefix, decoded.base, length);
+    memcpy(path + prefix, decoded_bytes, length);
     path[prefix + length] = 0;
     const int error = publish_canonical(destination, path);
     free(path);
@@ -144,8 +145,9 @@ static uint64_t module_path_result(cod_booter_path_owner *destination, path_byte
 cod_native_status cod_native_probe_package_module_impl(
     cod_native_probe_package_module_view0 root, uint64_t root_first, uint64_t root_past,
     cod_native_probe_package_module_view3 module, uint64_t first, uint64_t past, uint64_t *result) {
-    *result = module_path_result(NULL, bounded_path(root.base, root.count, root_first, root_past),
-        bounded_path(module.base, module.count, first, past));
+    *result = module_path_result(NULL,
+        bounded_path(cod_native_probe_package_module_view0_data(root), root.count, root_first, root_past),
+        bounded_path(cod_native_probe_package_module_view3_data(module), module.count, first, past));
     return COD_NATIVE_OK;
 }
 
@@ -155,8 +157,9 @@ cod_native_status cod_native_prepare_package_module_impl(
     uint64_t *result) {
     cod_booter_path_owner *destination = path_owner(loan);
     if (!destination) return COD_NATIVE_BOUNDARY_ERROR;
-    *result = module_path_result(destination, bounded_path(root.base, root.count, root_first, root_past),
-        bounded_path(module.base, module.count, first, past));
+    *result = module_path_result(destination,
+        bounded_path(cod_native_prepare_package_module_view1_data(root), root.count, root_first, root_past),
+        bounded_path(cod_native_prepare_package_module_view4_data(module), module.count, first, past));
     return COD_NATIVE_OK;
 }
 

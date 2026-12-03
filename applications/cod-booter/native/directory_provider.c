@@ -36,7 +36,7 @@ static int copy_directory_path(const uint8_t *base, uint64_t count, uint64_t use
 cod_native_status cod_native_probe_directory_impl(cod_native_probe_directory_view0 input, uint64_t used,
                                                   uint64_t *result) {
     char *path = NULL;
-    const int error = copy_directory_path(input.base, input.count, used, &path);
+    const int error = copy_directory_path(cod_native_probe_directory_view0_data(input), input.count, used, &path);
     if (error) {
         *result = (uint64_t)error;
         return COD_NATIVE_OK;
@@ -125,7 +125,7 @@ cod_native_status cod_native_read_directory_impl(cod_native_DirectorySnapshot_bo
     directory_snapshot *snapshot = snapshot_owner(loan);
     if (!snapshot || snapshot->ready) return COD_NATIVE_BOUNDARY_ERROR;
     char *path = NULL;
-    int error = copy_directory_path(input.base, input.count, used, &path);
+    int error = copy_directory_path(cod_native_read_directory_view1_data(input), input.count, used, &path);
     if (error) {
         *result = (uint64_t)error;
         return COD_NATIVE_OK;

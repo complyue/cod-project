@@ -177,7 +177,7 @@ export proc write_provider_here(header:StringBuilder in H, stubs:StringBuilder i
         array_head <- native_argument_array(rows, prefix.interfaces, input);
         if (array_head == no_node() ||
             !write_provider_view(header, stubs, target_layouts, name, index, rows[input:InterfaceRow].target_readonly != 0:UInt8,
-                                 rows, prefix.interfaces, array_head, spellings, prefix.spellings)) return false;
+                                 false, rows, prefix.interfaces, array_head, spellings, prefix.spellings)) return false;
     };
     {{ effect @sout = header; emit_here_declarations(name, handle_type, feedback, count); }};
     {{
