@@ -1389,7 +1389,7 @@ export func can_miss_return(nodes:const ExprNodes in N, facts:const OperandFacts
 }
 
 func operands_can_complete(nodes:const ExprNodes in N, sites:const CompletionSites in X,
-    at:UInt64, used:UInt64, revision:UInt64, range:LiteralRange) -> bool
+    at:UInt64, used:UInt64, revision:UInt64, range:LiteralRange, include_managed_fill:bool) -> bool
     where {const owner N, const owner X} {
     ref loop = make RangeSites { header <- no_node(); body <- no_node(); empty <- no_node(); };
     if (inspect_range_loop(nodes, revision, used, at, loop)) {
@@ -1422,7 +1422,14 @@ func operands_can_complete(nodes:const ExprNodes in N, sites:const CompletionSit
     if (shape == StorageReservation || shape == PositionalConstruction || shape == BracedConstruction)
         return can_continue(sites, construction.contents);
     val reuser <- inspect_managed_array_construction(nodes, revision, used, at, construction);
-    if (reuser != no_node()) return can_continue(sites, construction.contents) && can_continue(sites, reuser);
+    if (reuser != no_node()) {
+        if (!can_continue(sites, reuser)) return false;
+        if (include_managed_fill) return can_continue(sites, construction.contents);
+        # The claim enters after the count and manager, before the fill.
+        ref fill = make SequenceEntry { previous <- no_node(); item <- no_node(); };
+        return inspect_sequence_entry(nodes, revision, used, construction.contents, fill) == ArgumentSequence &&
+            can_continue(sites, fill.previous)
+    };
     ref acquisition_site = make RegionConstructionSites {
         schema <- no_node(); capacity <- no_node(); initializers <- no_node();
     };
@@ -1759,13 +1766,17 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     };
     val delayed <- sites[at].registration != no_node() || sites[at].delayed_action != no_node() ||
         sites[at].supplied_body != no_node();
+    val managed <- at < views.size && (case views[at] of { PreparedManagedArrayConstruction -> true; _ -> false });
     if (allocation_before_initializers(facts, at) && delayed) return unproved_deferred_error();
-    if (!operands_can_complete(nodes, sites, at, used, revision, facts[at].range_shape)) {
+    val operands_complete <- operands_can_complete(nodes, sites, at, used, revision, facts[at].range_shape, true);
+    if (!operands_complete) {
         sites[at].can_continue <- 0:UInt8;
         if (allocation_before_initializers(facts, at))
             return route_failure(nodes, names, links, facts, sites, at, used, revision,
                 region_capacity_identity(), 0:UInt8, possible_failure());
-        return 0:UInt8
+        if (!managed || facts[at].call_definition >= used || !invocation_reached(nodes, sites, at, used, revision))
+            return 0:UInt8;
+        if (delayed) return unproved_deferred_error()
     };
     if (region_holder_access(nodes, at) != NotRegionHolder) {
         if (delayed || names[at].scope == no_node()) return unproved_deferred_error();
@@ -1812,14 +1823,13 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     if (array_bounds_checked(facts, at))
         return route_failure(nodes, names, links, facts, sites, at, used, revision,
             index_out_of_bounds_identity(), 0:UInt8, possible_failure());
-    if (facts[at].allocation_owner != no_node()) {
+    if (operands_complete && facts[at].allocation_owner != no_node()) {
         val generic <- at < views.size && (case views[at] of { BoundGenericCall -> true; _ -> false });
         if ((allocated_source_array(facts, at) || generic) && delayed) return unproved_deferred_error();
         val owner_site <- facts[at].allocation_owner;
         ref acquisition = make RegionConstructionSites {
             schema <- no_node(); capacity <- no_node(); initializers <- no_node()
         };
-        val managed <- at < views.size && (case views[at] of { PreparedManagedArrayConstruction -> true; _ -> false });
         val regional <- managed || region_holder_access(nodes, owner_site) != NotRegionHolder ||
             inspect_region_construction(nodes, revision, used, owner_site, acquisition);
         val category <- if (regional) { region_capacity_identity() } else { out_of_memory_identity() };
@@ -2332,7 +2342,8 @@ func record_array_failure(failures:ByteArrayFailures in F, category:UInt64) -> b
 
 export func invocation_reached(nodes:const ExprNodes in N, sites:const CompletionSites in X,
     at:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner X} {
-    return sites[at].event != skipped_operand() && operands_can_complete(nodes, sites, at, used, revision, (DynamicRange:LiteralRange))
+    return sites[at].event != skipped_operand() &&
+        operands_can_complete(nodes, sites, at, used, revision, (DynamicRange:LiteralRange), false)
 }
 
 enum ScopePath:UInt8 { NoScopePath, NormalScopePath, OpenScopePath, }
