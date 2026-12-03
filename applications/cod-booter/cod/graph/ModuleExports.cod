@@ -316,6 +316,7 @@ export func aggregate_export_shape(storage:AggregateStorage, numeric:bool) -> UI
 }
 
 export func print_export_identity() -> UInt64 { return 0:UInt64; }
+export func niladic_void_procedure_symbol_shape() -> UInt8 { return 7:UInt8 }
 
 func export_nature(exports:const ModuleExports in E, row:UInt64, nature:ResourceNature in R)
     -> bool where {const owner E, owner R} {
@@ -324,7 +325,8 @@ func export_nature(exports:const ModuleExports in E, row:UInt64, nature:Resource
         nature <- OrdinaryResource;
         return true
     };
-    if (exports[row:ExportRow].origin_module == 0:UInt64 && exports[row:ExportRow].identity == print_export_identity()) {
+    if ((exports[row:ExportRow].origin_module == 0:UInt64 && exports[row:ExportRow].identity == print_export_identity()) ||
+        (exports[row:ExportRow].origin_module != 0:UInt64 && exports[row:ExportRow].shape == niladic_void_procedure_symbol_shape())) {
         nature <- ProcedureResource;
         return true
     };
@@ -368,12 +370,13 @@ func missing_sum_constructor() -> UInt8 { return 17:UInt8; }
 func conflicting_sum_constructors() -> UInt8 { return 18:UInt8; }
 
 func selection_profile(mode:ModuleSelectionMode, kind:UInt8, shape:UInt8, members:UInt64,
-                       declarations_only:bool) -> UInt8 {
+                       declarations_only:bool, named_procedure:bool) -> UInt8 {
     if (mode == MixinResource) return unproved_import_interpretation();
     if (mode == IdentityResource && kind != symbol_export()) return wrong_export_kind();
     if (mode == ImportResource && kind != scalar_type_export() && kind != brand_export() &&
         kind != enum_export() && kind != sum_export() &&
         kind != nominal_exception_export() &&
+        !(named_procedure && kind == symbol_export() && shape == niladic_void_procedure_symbol_shape()) &&
         !(kind == callable_export() && (shape == addition_family_shape() ||
             (declarations_only && shape == ordinary_callable_shape()))))
         return unproved_import_interpretation();
@@ -476,7 +479,7 @@ export func append_bulk_selections(
     for (ordinal in first .. first + (past - used)) {
         row <- selected_bulk_row(defaults, view, ordinal);
         diagnostic <- selection_profile(mode, exports[row:ExportRow].kind, exports[row:ExportRow].shape,
-                                        no_node(), declarations_only);
+                                        no_node(), declarations_only, false);
         if (diagnostic != 0:UInt8) return diagnostic;
         if (!export_nature(exports, row, nature)) return wrong_export_kind();
         if (view == DefaultPublic) {
@@ -599,7 +602,7 @@ func resolve_selection_row(
                         !matches_export_nature(exports, at, syntax.nature)) return wrong_export_kind();
                     profile <- selection_profile(
                         syntax.mode, exports[at:ExportRow].kind, exports[at:ExportRow].shape, syntax.members,
-                        declarations_only);
+                        declarations_only, syntax.nature == ProcedureResource);
                     if (profile != 0:UInt8) return profile;
                     row <- at;
                     return 0:UInt8;

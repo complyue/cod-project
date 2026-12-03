@@ -5784,10 +5784,6 @@ func resolve_publication(source:const SourceBytes in S, nodes:const ExprNodes in
         reject_name(state, name, expected_symbol_binding());
         return;
     };
-    if (bindings[found].kind == procedure_symbol_binding()) {
-        reject_name(state, name, unsupported_procedure_symbol());
-        return
-    };
     if (bindings[found].kind == sum_type()) {
         check_sum_publication(nodes, work, state, bindings[found].declaration, name);
         if (state.diagnostic != 0:UInt8) return
