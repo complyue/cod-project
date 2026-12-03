@@ -2211,11 +2211,11 @@ func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameB
                     if (adapted_owner_view(nodes, construction.placement)) {
                         (requests[requested].form <- ByAdaptedInitializer):void
                     };
-                    if (construction.queried_operand == no_node() && construction.placement < at &&
-                        names[construction.placement].kind == owned_region_binding()) {
-                        (requests[requested].owner_site <- names[construction.placement].declaration):void
-                    }
-                } else {
+                };
+                if (construction.queried_operand == no_node() && construction.placement < at &&
+                    names[construction.placement].kind == owned_region_binding()) {
+                    (requests[requested].owner_site <- names[construction.placement].declaration):void
+                } else { if (shape == PositionalConstruction) {
                     owner_site <- names[at].scope;
                     if (owner_site < used && construction.queried_operand == no_node() &&
                         (construction.placement == no_node() ||
@@ -2223,7 +2223,7 @@ func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameB
                           names[construction.placement].declaration == owner_site))) {
                         (requests[requested].owner_site <- owner_site):void
                     }
-                }
+                } }
             }
         }
     };

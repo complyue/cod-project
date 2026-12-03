@@ -12107,6 +12107,9 @@ func check_generic_call(nodes:const ExprNodes in N, names:const NameBindings in 
     };
     if (argument != no_node()) return wrong_argument_count();
     if (abrupt) { set_result(facts, at, never_result()); return 0:UInt8 };
+    if (products[anchor].constructor != no_node() &&
+        region_holder_access(nodes, facts[first_actual].owner) != NotRegionHolder)
+        return unsupported_generic_type();
     if (object) { (facts[at].generic_operand <- (GenericInvocation:GenericOperand)):void };
     return apply_generic_result(facts, interfaces, products, arguments, owners, at, first, past, signature, anchor, work)
 }
@@ -13221,7 +13224,15 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 return 0:UInt8
             };
             PreparedGenericConstruction { val owner_site <-, val member <-, } -> {
-                if (owner_site >= used || names[at].scope != owner_site) return unproved_owner();
+                if (owner_site >= used) return unproved_owner();
+                if (owner_site != names[at].scope) {
+                    if (owner_site >= at || region_holder_access(nodes, owner_site) == NotRegionHolder)
+                        return unproved_owner();
+                    if (region_holder_access(nodes, owner_site) == ReadonlyRegionHolder)
+                        return readonly_owner_argument();
+                    facts[at].allocation_owner <- owner_site;
+                    (mark_allocation_before_initializers(facts, at)):void
+                };
                 set_fact(facts, at, generic_member_loan(), borrowed_ref(), owner_site, member, 0:UInt8);
                 return 0:UInt8
             };
