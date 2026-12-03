@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-02 — Receive an owned region in a fixed local call
+
+<a id="k-booter-fixed-consuming-region-call-20261202"></a>
+**K-BOOTER-FIXED-CONSUMING-REGION-CALL-20261202.** An ordinary fixed local call can receive a named owning region. Later actuals prepare while the caller retains the controller and its release duty. An entered call transfers that duty to the callee. The mixed-root call returns 1329. A genuinely checked preparation failure reaches the caller with its updated live region, and a failure after entry runs the callee's cleanup and release before reaching the caller. A handler with either arrival can execute ordinary work, while a read of the original holder requires proof that it remains live. The original unchecked catch still needs proof about failure origins from the entered call. [Implementation](https://github.com/complyue/cod-project/commit/0d31e52503726fda9b15a9a30ad821ddbd635a5b) · [Consuming calls](design/ExceptionControl.md#e4--consuming-calls-and-results)
+
 ## 2026-12-02 — Transfer local region ownership without changing the selected region
 
 <a id="k-booter-local-region-transfer-20261202"></a>
