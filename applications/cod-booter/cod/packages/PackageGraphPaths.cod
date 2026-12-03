@@ -243,9 +243,9 @@ func retain_bundled_module(packages:PackageInputs in G, key:const SourceBytes in
     ref retained = make SourceBytes(key.size, 0:UInt8) in G;
     for (index in 0:UInt64 .. key.size) { (retained[index] <- key[index]):void };
     case selection of {
-        HostOS -> { (packages.host_module = retained):void },
-        HostRuntime -> { (packages.runtime_module = retained):void },
-        ManagedVector -> { (packages.managed_vector_module = retained):void },
+        HostOS -> { (packages.host_module = retained):void };
+        HostRuntime -> { (packages.runtime_module = retained):void };
+        ManagedVector -> { (packages.managed_vector_module = retained):void }
     };
     return Complete
 }
