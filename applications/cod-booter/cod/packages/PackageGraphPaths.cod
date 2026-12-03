@@ -269,7 +269,8 @@ export proc prepare_host_module(packages:PackageInputs in G) -> CompilerStatus w
         own handle destination:PathOwner <- make own handle PathOwner();
         val os <- read_installed_host_module(packages, directory, destination, "os", false);
         if (os != Complete) return os;
-        return read_installed_host_module(packages, directory, destination, "runtime", true);
+        own handle runtime_path:PathOwner <- make own handle PathOwner();
+        return read_installed_host_module(packages, directory, runtime_path, "runtime", true);
     } catch (error:const BundledDirectoryException) {
         return Complete
     } catch (error:const PathStorageException) {
