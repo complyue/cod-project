@@ -46,6 +46,8 @@ struct SyntaxErrorReference {
 };
 
 enum class TokenKind { identifier, symbol, integer, real, string, multiline_string, punctuation, invalid, end };
+inline constexpr char bottom_result_token[] = "⊥";
+inline constexpr char bottom_result_description[] = "bottom type (`⊥`): never returns normally";
 struct Token {
   TokenKind kind;
   std::string text;
@@ -110,6 +112,11 @@ inline std::vector<Token> tokenize(const std::shared_ptr<const IndexedSource> &r
       continue;
     }
     const auto offset = cursor;
+    if (source.substr(cursor).starts_with(bottom_result_token)) {
+      cursor += std::string_view(bottom_result_token).size();
+      emit(TokenKind::punctuation, bottom_result_token, offset);
+      continue;
+    }
     if (c == '@' || std::isalpha(static_cast<unsigned char>(c)) || c == '_') {
       const bool symbol = c == '@';
       if (symbol) {
@@ -217,7 +224,8 @@ struct Type {
   enum Kind { integer, uint8, uint32, uint64, boolean, void_type, procedure, float32, float64,
               named, unit, quantity, product, region_schema, region, regional, array, reference, null_ref, abstract_type, arguments, parameter,
               exception, never, c_type_marker, native_handle, exception_holder, enumeration, string, c_string, builder_storage,
-              sum, product_template, product_application, sum_template, sum_application };
+              sum, product_template, product_application, sum_template, sum_application, numeric_brand, opaque_brand,
+              array_template, array_application };
   Kind kind;
   std::string name;
   size_t identity = 0;
@@ -238,8 +246,8 @@ struct Type {
   bool owned = false;
   bool pure_callable = false;
   bool value_result = false;
-  // Set on a checked enum type from its nominal declaration.
-  Kind enum_backing = void_type;
+  // Defining representation, completed before a nominal scalar type is used.
+  Kind scalar_backing = void_type;
   Type(Kind kind = void_type, std::string name = {}, size_t identity = 0)
       : kind(kind), name(std::move(name)), identity(identity) {}
   bool same_capture_contract(const Type &other) const {
@@ -266,22 +274,33 @@ struct Type {
   }
 };
 inline bool nominal_application(const Type &type) {
-  return type.kind == Type::product_application || type.kind == Type::sum_application;
+  return type.kind == Type::product_application || type.kind == Type::sum_application ||
+      type.kind == Type::array_application;
 }
 inline bool nominal_template(const Type &type) {
-  return type.kind == Type::product_template || type.kind == Type::sum_template;
+  return type.kind == Type::product_template || type.kind == Type::sum_template || type.kind == Type::array_template;
 }
 inline Type::Kind application_kind(Type::Kind family) {
+  if (family == Type::array_template) return Type::array_application;
   return family == Type::sum_template ? Type::sum_application : Type::product_application;
 }
 inline bool floating(Type type) { return type.kind == Type::float32 || type.kind == Type::float64; }
 inline bool integral(Type type) {
   return type == Type::integer || type == Type::uint8 || type == Type::uint32 || type == Type::uint64;
 }
-inline bool numeric(Type type) { return integral(type) || floating(type); }
+inline bool branded(const Type &type) { return type.kind == Type::numeric_brand || type.kind == Type::opaque_brand; }
+inline Type brand_backing(const Type &type) { return branded(type) ? Type{type.scalar_backing} : type; }
+inline bool numeric(const Type &type) { return integral(type) || floating(type) || type.kind == Type::numeric_brand; }
 inline bool supplies_enum_code(const Type &source, const Type &target) {
-  return source.kind == Type::enumeration && source.enum_backing != Type::void_type &&
-      target == Type{source.enum_backing};
+  return source.kind == Type::enumeration && source.scalar_backing != Type::void_type &&
+      target == Type{source.scalar_backing};
+}
+inline bool explicit_scalar_conversion(const Type &from, const Type &to) {
+  if (from == to && branded(from)) return true;
+  if (branded(from) && branded(to)) return false;
+  if (from.kind == Type::opaque_brand || to.kind == Type::opaque_brand)
+    return brand_backing(from) == brand_backing(to);
+  return numeric(from) && numeric(to);
 }
 inline bool text_type(const Type &type) { return type.kind == Type::string || type.kind == Type::c_string; }
 inline bool widens_text(const Type &from, const Type &to) { return from.kind == Type::c_string && to.kind == Type::string; }
@@ -343,7 +362,7 @@ inline std::string type_name(const Type &type) {
   case Type::float64: return "Float64";
   case Type::quantity: return type_name(*type.target) + "(" + type.name + ")";
   case Type::unit: return type.name;
-  case Type::product_application: case Type::sum_application: {
+  case Type::product_application: case Type::sum_application: case Type::array_application: {
     auto name = type.name + "[";
     for (size_t i = 0; i < type.parameters.size(); ++i) {
       if (i) name += ", ";
@@ -351,9 +370,10 @@ inline std::string type_name(const Type &type) {
     }
     return name + "]";
   }
-  case Type::product_template: case Type::sum_template:
+  case Type::product_template: case Type::sum_template: case Type::array_template:
   case Type::named: case Type::product: case Type::sum: case Type::region_schema: case Type::regional: case Type::array:
-  case Type::abstract_type: case Type::c_type_marker: case Type::enumeration: case Type::builder_storage: return type.name;
+  case Type::abstract_type: case Type::c_type_marker: case Type::enumeration: case Type::builder_storage:
+  case Type::numeric_brand: case Type::opaque_brand: return type.name;
   case Type::region: return std::string(type.owned ? "own " : "") + "region" +
                            (type.target ? " :" + type_name(*type.target) : "");
   case Type::reference: return "stored reference to " + type_name(*type.target);
@@ -546,7 +566,8 @@ struct SumAlternative {
 struct Form {
   enum class Kind { symbol, symbol_from, function, procedure, data, sum_data, region_definition, array, unit, using_units, global,
                     using_resource, import_resource, mixin_resource, export_resource, export_from_resource, default_exports,
-                    expression, abstract_type, type_synonym, conformance, enumeration, native_handle_type, syntax_error };
+                    expression, abstract_type, type_synonym, conformance, enumeration, native_handle_type, syntax_error,
+                    numeric_brand, opaque_brand };
   enum class Selection { named, defaults, all_public };
   enum class ResourceNature { variable, procedure };
   struct DefaultMark {
@@ -605,7 +626,8 @@ struct Form {
 
   bool publishes_definition() const {
     return exporting && (kind == Kind::symbol || kind == Kind::data || kind == Kind::sum_data || kind == Kind::abstract_type || kind == Kind::native_handle_type || kind == Kind::array || kind == Kind::enumeration ||
-                         kind == Kind::type_synonym || kind == Kind::function || kind == Kind::procedure);
+                         kind == Kind::type_synonym || kind == Kind::numeric_brand || kind == Kind::opaque_brand ||
+                         kind == Kind::function || kind == Kind::procedure);
   }
   bool ordinary_procedure() const { return kind == Kind::procedure && !implicit_scope && !supplied_scope && !supplied_group; }
   bool returns_tail_value() const { return !supplied_group && (kind == Kind::function || implicit_scope || supplied_scope); }
@@ -1180,6 +1202,24 @@ class Parser {
     do { type.parameters.push_back(parse_type()); } while (take(","));
     expect("]");
   }
+  void nominal_type_parameters(Form &form) {
+    std::set<std::string> names;
+    do {
+      auto parameter = ordinary_name();
+      if (!names.insert(parameter.text).second)
+        fail(parameter.at, "duplicate type parameter '" + parameter.text + "'");
+      form.type_parameters.push_back({std::move(parameter.text), {}, parameter.at});
+    } while (take(","));
+    expect("]");
+  }
+  bool array_type_parameters() const {
+    for (size_t offset = 0; cursor_ + offset < tokens_.size() &&
+         tokens_[cursor_ + offset].kind == TokenKind::identifier; offset += 2) {
+      if (is("]", offset + 1)) return is("[", offset + 2);
+      if (!is(",", offset + 1)) break;
+    }
+    return false;
+  }
   Type parse_type_impl(Parameter *parameter) {
     if (take("(")) {
       auto type = parse_type(parameter);
@@ -1200,22 +1240,27 @@ class Parser {
           bool read_only = false;
           std::string mode;
           type.parameters.push_back(signature_type(read_only, mode));
+          if (type.pure_callable)
+            type.argument_modes.push_back(mode == "ref" ? ArgumentMode::borrowed_ref :
+                mode == "ptr" ? ArgumentMode::borrowed_ptr : ArgumentMode::value);
           type.const_views.push_back(read_only);
           type.nullable_views.push_back(mode == "ptr");
           type.variadic = take("...");
         } while (take(","));
         expect(")");
       }
+      if (std::ranges::all_of(type.argument_modes, [](auto mode) { return mode == ArgumentMode::value; }))
+        type.argument_modes.clear();
       expect("->");
       bool result_const = false;
       std::string result_mode;
-      type.target = std::make_shared<Type>(signature_type(result_const, result_mode));
+      type.target = std::make_shared<Type>(result_signature_type(result_const, result_mode));
       const bool named_procedure_result = !type.pure_callable && type.target->kind == Type::named && !type.target->target;
       if (result_mode == "val" && !numeric(*type.target) && *type.target != Type::boolean && !named_procedure_result)
         fail(token.at, "seed translation limit: explicit val callable results require a concrete scalar type");
       type.value_result = result_mode != "ref" && result_mode != "ptr" &&
           (result_const || result_mode == "val" || numeric(*type.target) || *type.target == Type::boolean ||
-           *type.target == Type::void_type || type.target->kind == Type::procedure);
+           *type.target == Type::void_type || *type.target == Type::never || type.target->kind == Type::procedure);
       type.const_views.push_back(result_const);
       type.nullable_views.push_back(result_mode == "ptr");
       if (std::none_of(type.const_views.begin(), type.const_views.end(), [](bool value) { return value; })) type.const_views.clear();
@@ -1379,6 +1424,10 @@ class Parser {
       return region_annotation(owned, &read_only);
     }
     return parse_type();
+  }
+  Type result_signature_type(bool &read_only, std::string &mode, bool native_handles = false) {
+    if (take(bottom_result_token)) return Type::never;
+    return signature_type(read_only, mode, native_handles);
   }
   Parameter parameter_declaration(bool native_handles = false, bool caller_places = false, bool protocol_field = false) {
     const bool fixed_binding = take("const");
@@ -1584,8 +1633,10 @@ class Parser {
     if (preceding_where) generic_clause(form);
     if (is("yields")) generator_contract(form);
     else if (take("->")) {
-      form.result_type = signature_type(form.result_const, form.result_kind, true);
+      form.result_type = result_signature_type(form.result_const, form.result_kind, true);
       if (take("in")) form.result_owner = ordinary_name().text;
+      if (form.result_type == Type::never && !form.result_owner.empty())
+        fail(form.at, bottom_result_description);
     }
     result_kind(form.result_kind, form.result_owner, form.at);
     if (take("throws")) form.throws_types.push_back(parse_type());
@@ -3237,6 +3288,10 @@ public:
         form->kind = Form::Kind::array;
         form->name = ordinary_name().text;
         expect("[");
+        if (array_type_parameters()) {
+          nominal_type_parameters(*form);
+          expect("[");
+        }
         form->index_type = parse_type();
         expect("]");
         type_separator();
@@ -3261,15 +3316,15 @@ public:
           form->c_data = true;
         }
         form->name = ordinary_name().text;
+        if (!region && !form->c_data && take("=:")) {
+          form->kind = data ? Form::Kind::opaque_brand : Form::Kind::numeric_brand;
+          form->result_type = parse_type();
+          take(";");
+          append(std::move(form));
+          return;
+        }
         if (data && !region && !form->c_data && take("[")) {
-          std::set<std::string> names;
-          do {
-            auto parameter = ordinary_name();
-            if (!names.insert(parameter.text).second)
-              fail(parameter.at, "duplicate type parameter '" + parameter.text + "'");
-            form->type_parameters.push_back({std::move(parameter.text), {}, parameter.at});
-          } while (take(","));
-          expect("]");
+          nominal_type_parameters(*form);
           if (!is("{") && !is("=")) fail(peek().at, "a generic data head requires fields or sum alternatives");
         }
         if (!data && take("=")) {

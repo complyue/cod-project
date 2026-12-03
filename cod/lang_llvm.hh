@@ -274,6 +274,7 @@ class LLVMEmission {
     return to.kind == Type::procedure ? value : pack(convert(value, from, to), to);
   }
   unsigned tag(const Type &type) {
+    if (branded(type)) return tag(brand_backing(type));
     const auto nominal_base = 8 + program_->exception_types.size();
     if (type.kind == Type::product || type.kind == Type::native_handle) return nominal_base + type.identity;
     const auto array_base = nominal_base + program_->schemas.size();
@@ -300,6 +301,7 @@ class LLVMEmission {
     }
   }
   llvm::Type *native_type(const Type &type) {
+    if (branded(type)) return native_type(brand_backing(type));
     switch (type.kind) {
     case Type::integer: case Type::uint64: case Type::procedure: return b_.getInt64Ty();
     case Type::uint8: return b_.getInt8Ty(); case Type::uint32: return b_.getInt32Ty();
@@ -526,8 +528,9 @@ class LLVMEmission {
     auto reserve = runtime("cod_lang_region_reserve", b_.getInt64Ty(),
         {b_.getPtrTy(), b_.getInt64Ty(), b_.getInt64Ty()});
     auto *offset = b_.CreateCall(reserve, {backing, bytes, integer(alignment)});
+    check_region_backing(offset, at);
     auto *reserved = block("region.extent.reserved"), *full = block("region.extent.full");
-    b_.CreateCondBr(b_.CreateICmpNE(offset, integer(UINT64_MAX)), reserved, full);
+    b_.CreateCondBr(b_.CreateICmpNE(offset, integer(COD_RUNTIME_REGION_FULL)), reserved, full);
     b_.SetInsertPoint(full);
     auto remaining = runtime("cod_lang_region_remaining", b_.getInt64Ty(), {b_.getPtrTy()});
     auto *available = b_.CreateCall(remaining, {backing});
@@ -536,6 +539,13 @@ class LLVMEmission {
     b_.CreateBr(control_->exit);
     b_.SetInsertPoint(reserved);
     return offset;
+  }
+  void check_region_backing(llvm::Value *offset, const Location &at) {
+    auto *ready = block("region.backing.ready"), *unavailable = block("region.backing.unavailable");
+    b_.CreateCondBr(b_.CreateICmpEQ(offset, integer(COD_RUNTIME_REGION_NO_BACKING)), unavailable, ready);
+    b_.SetInsertPoint(unavailable);
+    fail_path(ExceptionCategory::out_of_memory, at);
+    b_.SetInsertPoint(ready);
   }
   llvm::Value *allocate_lexical_extent(llvm::Value *owner, llvm::Value *bytes, std::uint64_t alignment,
                                       const Location &at) {
@@ -570,14 +580,13 @@ class LLVMEmission {
     storage->addIncoming(lexical_storage, lexical_predecessor);
     return storage;
   }
-  llvm::Value *emit_array_construction(const Expression &expr, bool discard) {
+  llvm::Value *emit_array_construction(const Expression &expr, bool discard, llvm::Value *regional_owner = nullptr) {
     const auto &length = *expr.children.front();
     const auto &fill = *expr.children.back();
     auto *count_value = emit_expression(length);
     if (!reachable()) return nullptr;
 
     const auto &fact = checked_.at(&expr);
-    const auto &allocator = fact.extent_allocator.value();
     const auto &array = program_->arrays.at(fact.operand_type.identity);
     const StorageFormat length_format{checked_.at(&length).type};
     const StorageFormat fill_format{checked_.at(&fill).type};
@@ -595,7 +604,11 @@ class LLVMEmission {
       implementation_gap(expr.at, "target layout for array backing");
 
     auto *count = convert(count_value, length_format.type(), Type::uint64);
-    auto *capability = allocation_capability(allocator);
+    auto *capability = static_cast<llvm::Value *>(nullptr);
+    if (regional_owner) {
+      capability = b_.CreateInsertValue(llvm::PoisonValue::get(allocation_capability_), b_.getTrue(), 0);
+      capability = b_.CreateInsertValue(capability, regional_owner, 1);
+    } else capability = allocation_capability(fact.extent_allocator.value());
     auto *fits = block("array.size.valid"), *overflow = block("array.size.overflow");
     b_.CreateCondBr(b_.CreateICmpULE(count, integer((limit - prefix) / stride)), fits, overflow);
     b_.SetInsertPoint(overflow);
@@ -636,7 +649,8 @@ class LLVMEmission {
       auto *result = builder.CreateInsertValue(empty_scalar(), value, 2);
       return builder.CreateInsertValue(result, builder.getInt32(tag(type)), 1);
     }
-    if (floating(type)) value = builder.CreateBitCast(value, builder.getIntNTy(type == Type::float32 ? 32 : 64));
+    const auto backing = brand_backing(type);
+    if (floating(backing)) value = builder.CreateBitCast(value, builder.getIntNTy(backing == Type::float32 ? 32 : 64));
     value = builder.CreateZExtOrTrunc(value, builder.getInt64Ty());
     auto *result = builder.CreateInsertValue(empty_scalar(), value, 0);
     return builder.CreateInsertValue(result, builder.getInt32(tag(type)), 1);
@@ -645,8 +659,9 @@ class LLVMEmission {
   llvm::Value *unpack(llvm::Value *value, const Type &type) {
     if (type.kind == Type::exception) return b_.CreateExtractValue(value, 2);
     value = b_.CreateExtractValue(value, 0);
-    if (floating(type)) {
-      value = b_.CreateTruncOrBitCast(value, b_.getIntNTy(type == Type::float32 ? 32 : 64));
+    const auto backing = brand_backing(type);
+    if (floating(backing)) {
+      value = b_.CreateTruncOrBitCast(value, b_.getIntNTy(backing == Type::float32 ? 32 : 64));
       return b_.CreateBitCast(value, native_type(type));
     }
     return b_.CreateTruncOrBitCast(value, native_type(type));
@@ -675,8 +690,9 @@ class LLVMEmission {
     const auto &fact = checked_.at(&expr);
     return pack_view(address, returned ? fact.operand_type : fact.type);
   }
-  llvm::Value *convert(llvm::Value *value, const Type &from, const Type &to) {
-    value = unpack(value, from);
+  llvm::Value *convert(llvm::Value *value, const Type &source, const Type &destination) {
+    value = unpack(value, source);
+    const auto from = brand_backing(source), to = brand_backing(destination);
     if (from == to || from.kind == Type::exception || supplies_enum_code(from, to)) return value;
     if (floating(from)) return b_.CreateFPExt(value, native_type(to));
     if (floating(to)) return from == Type::integer ? b_.CreateSIToFP(value, native_type(to)) : b_.CreateUIToFP(value, native_type(to));
@@ -685,13 +701,13 @@ class LLVMEmission {
   llvm::Value *explicit_numeric_conversion(const Expression &expr, const CheckedOperation &fact) {
     auto *value = emit_expression(*expr.children.front());
     if (!reachable()) return nullptr;
-    const auto &from = fact.operand_type, &to = fact.type;
-    if (transfers_value(from, to)) return pack(convert(value, from, to), to);
-    value = unpack(value, from);
+    const auto from = brand_backing(fact.operand_type), to = brand_backing(fact.type);
+    if (transfers_value(from, to)) return pack(convert(value, fact.operand_type, fact.type), fact.type);
+    value = unpack(value, fact.operand_type);
     auto *target = native_type(to);
     if (floating(to)) {
-      if (floating(from)) return pack(b_.CreateFPTrunc(value, target), to);
-      return pack(from == Type::integer ? b_.CreateSIToFP(value, target) : b_.CreateUIToFP(value, target), to);
+      if (floating(from)) return pack(b_.CreateFPTrunc(value, target), fact.type);
+      return pack(from == Type::integer ? b_.CreateSIToFP(value, target) : b_.CreateUIToFP(value, target), fact.type);
     }
     const auto require_exact = [&](llvm::Value *test) {
       auto *exact = block("conversion.exact"), *inexact = block("conversion.inexact");
@@ -713,7 +729,7 @@ class LLVMEmission {
       auto *result = signed_target ? b_.CreateFPToSI(value, target) : b_.CreateFPToUI(value, target);
       auto *round_trip = signed_target ? b_.CreateSIToFP(result, source) : b_.CreateUIToFP(result, source);
       require_exact(b_.CreateFCmpOEQ(value, round_trip));
-      return pack(result, to);
+      return pack(result, fact.type);
     }
     auto *wide = b_.getInt128Ty();
     const auto magnitude = llvm::APInt::getOneBitSet(128, limit_bits);
@@ -721,16 +737,17 @@ class LLVMEmission {
     auto *upper = llvm::ConstantInt::get(wide, magnitude);
     auto *extended = b_.CreateIntCast(value, wide, from == Type::integer);
     require_exact(b_.CreateAnd(b_.CreateICmpSGE(extended, minimum), b_.CreateICmpSLT(extended, upper)));
-    return pack(b_.CreateIntCast(extended, target, signed_target), to);
+    return pack(b_.CreateIntCast(extended, target, signed_target), fact.type);
   }
-  llvm::Value *emit_scalar_literal(const CheckedOperation &fact) {
-    auto *type = native_type(fact.type);
-    if (floating(fact.type)) {
-      const auto &semantics = fact.type == Type::float32 ? llvm::APFloat::IEEEsingle() : llvm::APFloat::IEEEdouble();
-      const auto width = fact.type == Type::float32 ? 32 : 64;
-      return pack(llvm::ConstantFP::get(context_, llvm::APFloat(semantics, llvm::APInt(width, fact.integer))), fact.type);
+  llvm::Value *emit_scalar_literal(std::uint64_t bits, const Type &destination) {
+    auto *type = native_type(destination);
+    const auto backing = brand_backing(destination);
+    if (floating(backing)) {
+      const auto &semantics = backing == Type::float32 ? llvm::APFloat::IEEEsingle() : llvm::APFloat::IEEEdouble();
+      const auto width = backing == Type::float32 ? 32 : 64;
+      return pack(llvm::ConstantFP::get(context_, llvm::APFloat(semantics, llvm::APInt(width, bits))), destination);
     }
-    return pack(llvm::ConstantInt::get(llvm::cast<llvm::IntegerType>(type), fact.integer), fact.type);
+    return pack(llvm::ConstantInt::get(llvm::cast<llvm::IntegerType>(type), bits), destination);
   }
   llvm::FunctionCallee runtime(const std::string &name, llvm::Type *result, std::vector<llvm::Type *> arguments) {
     return module_.getOrInsertFunction(name, llvm::FunctionType::get(result, arguments, false));
@@ -1826,6 +1843,13 @@ class LLVMEmission {
       throw std::logic_error("native call disagrees with its prepared parameter roles");
     return b_.CreateCall(target, arguments);
   }
+  llvm::FunctionType *function_value_signature(size_t operands) {
+    return llvm::FunctionType::get(outcome_, std::vector<llvm::Type *>(operands, scalar_), false);
+  }
+  llvm::Value *prepare_function_value(const CheckedOperation &call) {
+    auto *value = emit_expression(*call.function_value_operand);
+    return reachable() ? view_address(value) : nullptr;
+  }
   llvm::Value *native_call(const Expression &expr, llvm::Function *target, size_t method, std::vector<llvm::Value *> arguments,
                            std::vector<llvm::Value *> *here_sites = nullptr,
                            std::span<llvm::Value *const> current_owners = {}, llvm::Value *exception_result = nullptr) {
@@ -1907,7 +1931,7 @@ class LLVMEmission {
     if (fact.builtin == BuiltinOperation::bits_swap || fact.builtin == BuiltinOperation::reference_swap)
       return swap_builtin(arguments, fact.builtin, fact.arguments.front().type);
     if (fact.builtin != BuiltinOperation::print) throw std::logic_error("unchecked call reached native invocation");
-    const auto &type = fact.arguments.front().type;
+    const auto type = brand_backing(fact.arguments.front().type);
     auto *argument = unpack(arguments.front(), type);
     std::string suffix;
     if (type == Type::boolean) { suffix = "bool"; argument = b_.CreateZExt(argument, b_.getInt32Ty()); }
@@ -1994,11 +2018,15 @@ class LLVMEmission {
     if (breaking) outcome->addIncoming(break_outcome, breaking);
     return outcome;
   }
-  llvm::Value *propagate(llvm::Value *result) {
+  llvm::Value *propagate(llvm::Value *result, bool normal_result = true) {
     auto *bad = block("call.failed"), *good = block("call.completed");
     b_.CreateCondBr(abrupt_outcome(result), bad, good);
     b_.SetInsertPoint(bad); save_abrupt(result); b_.CreateBr(control_->exit);
     b_.SetInsertPoint(good);
+    if (!normal_result) {
+      b_.CreateUnreachable();
+      return nullptr;
+    }
     return b_.CreateExtractValue(result, 0);
   }
   void collect_cleanup(const Expression &expr, Scope &scope, bool only_resource_effects = false,
@@ -2203,7 +2231,13 @@ class LLVMEmission {
     const auto &fact = checked_.at(&expr);
     const bool supplier = storage == DeferredStorage::supplier;
     std::vector<llvm::Value *> saved;
-    if (fact.native_call) saved = prepare_native_provider(expr, true);
+    if (fact.function_value_operand) {
+      auto *entry = prepare_function_value(fact);
+      if (!reachable()) return nullptr;
+      saved = prepare_arguments(expr);
+      if (!reachable()) return nullptr;
+      saved.insert(saved.begin(), entry);
+    } else if (fact.native_call) saved = prepare_native_provider(expr, true);
     else {
       std::vector<llvm::Value *> current_owners;
       auto arguments = prepare_arguments(expr, nullptr, &current_owners, true);
@@ -2288,6 +2322,11 @@ class LLVMEmission {
     std::vector<llvm::Value *> saved;
     for (size_t i = 1; i <= action.saved_arguments; ++i)
       saved.push_back(b_.CreateLoad(action.layout->getElementType(i), b_.CreateStructGEP(action.layout, record, i)));
+    if (fact.function_value_operand) {
+      const auto operands = llvm::ArrayRef(saved).drop_front();
+      propagate(b_.CreateCall(function_value_signature(operands.size()), saved.front(), operands));
+      return;
+    }
     if (fact.native_call) {
       invoke_native_provider(expr, std::move(saved), true);
       return;
@@ -2324,6 +2363,7 @@ class LLVMEmission {
   struct DeferredOutcomes {
     DeferredFailures pending;
     llvm::AllocaInst *count, *fatal;
+    bool normal_fallthrough;
   };
   void clear_failures(const DeferredFailures &list) {
     b_.CreateStore(null_pointer(), list.head);
@@ -2466,8 +2506,8 @@ class LLVMEmission {
     const auto outer_return = observed_return_;
     if (inspected_result_ && (deferred || outer_return)) {
       auto *returned = b_.CreateICmpEQ(pending.kind, b_.getInt8(1));
-      const bool void_result = inspected_result_->type == Type::void_type;
-      auto *has_value = void_result ? b_.getFalse() : b_.CreateAnd(returned, pending.has_return);
+      const bool valueless_result = inspected_result_->type == Type::void_type || inspected_result_->type == Type::never;
+      auto *has_value = valueless_result ? b_.getFalse() : b_.CreateAnd(returned, pending.has_return);
       if (outer_return) {
         // Local cleanup can prepare a replacement. Unwinding a local failure
         // does not cancel the result suspended by an enclosing deferred entry.
@@ -2476,7 +2516,8 @@ class LLVMEmission {
             b_.CreateSelect(returned, has_value, outer_return->has_value),
             b_.CreateSelect(returned, pending.value, outer_return->value)};
       } else {
-        auto *normal = void_result ? b_.CreateOr(returned, b_.CreateIsNull(pending.kind)) : returned;
+        auto *normal = valueless_result || deferred->normal_fallthrough
+            ? b_.CreateOr(returned, b_.CreateIsNull(pending.kind)) : returned;
         observed_return_ = ReturnObservation{normal, has_value, pending.value};
       }
       if (supplier_return_) update_supplier_observation(*observed_return_);
@@ -2803,7 +2844,7 @@ class LLVMEmission {
     b_.SetInsertPoint(done);
   }
   void drain(Scope &scope, const Location &at, bool has_deferred_actions = false,
-             const ResultContract *group_result = nullptr) {
+             const ResultContract *group_result = nullptr, bool normal_fallthrough = false) {
     b_.SetInsertPoint(scope.cleanup);
     if (scope.group_defer_destination)
       b_.CreateStore(b_.getFalse(),
@@ -2812,7 +2853,8 @@ class LLVMEmission {
     std::optional<DeferredOutcomes> failures;
     auto *next = scope.cleanup;
     if (has_deferred_actions || scope.group_defer_destination) {
-      failures.emplace(empty_failures(), slot(b_.getInt64Ty(), "defer.failure.count"), slot(outcome_, "defer.fatal"));
+      failures.emplace(empty_failures(), slot(b_.getInt64Ty(), "defer.failure.count"),
+                       slot(outcome_, "defer.fatal"), normal_fallthrough);
       b_.CreateStore(integer(0), failures->count);
       b_.CreateStore(llvm::Constant::getNullValue(outcome_), failures->fatal);
       next = block("defer.next");
@@ -3105,7 +3147,9 @@ class LLVMEmission {
       b_.CreateBr(draining);
       scope.cleanup = draining;
     }
-    drain(scope, at, instance.has_deferred_actions, &instance.result); restore_effects(effects);
+    drain(scope, at, instance.has_deferred_actions, &instance.result,
+          ordinary_completion && method.source->ordinary_procedure());
+    restore_effects(effects);
     if (lexical_allocations_) {
       auto *head = load(lexical_allocations_);
       auto *release_storage = block("storage.release"), *done = block("storage.released");
@@ -3386,7 +3430,7 @@ class LLVMEmission {
       b_.SetInsertPoint(ready);
       result = outcome;
     }
-    auto *value = propagate(result);
+    auto *value = propagate(result, invocation.type != Type::never);
     return destination ? destination : value;
   }
   llvm::Value *region_address(llvm::Value *owner, llvm::Value *offset, llvm::Value *size) {
@@ -3444,8 +3488,7 @@ class LLVMEmission {
     auto *capacity = convert(capacity_value, checked_.at(&input).type, Type::uint64);
     const auto &fact = checked_.at(&make);
     const auto schema_id = fact.operand_type.identity;
-    const auto &order = fact.region_initializers;
-    auto *layout = product_layout(schema_id);
+    auto *layout = regional_product_layout(schema_id);
     const auto &roots = program_->schemas.at(schema_id).fields;
     const auto &target = module_.getDataLayout();
     const auto bytes = roots.empty() ? 0 : target.getTypeAllocSize(layout).getFixedValue();
@@ -3479,27 +3522,15 @@ class LLVMEmission {
     auto reserve = runtime("cod_lang_region_reserve", b_.getInt64Ty(),
         {b_.getPtrTy(), b_.getInt64Ty(), b_.getInt64Ty()});
     auto *offset = b_.CreateCall(reserve, {owner, integer(bytes), integer(alignment)}, "region.root.offset");
+    check_region_backing(offset, make.at);
     auto *reserved = block("region.root.reserved"), *failed = block("region.root.failed");
     b_.CreateCondBr(b_.CreateICmpEQ(offset, integer(0)), reserved, failed);
     b_.SetInsertPoint(failed);
     fail_path(ExceptionCategory::unsound_runtime_typing, make.at);
     b_.SetInsertPoint(reserved);
-    const auto items = make.initializer_items();
-    if (!items.empty()) {
+    if (!make.initializer_items().empty()) {
       auto *root = region_address(owner, offset, integer(bytes));
-      for (size_t i = 0; i < order.size(); ++i) {
-        const auto &value = *items[i]->children.back();
-        const auto &type = roots[order[i]].type;
-        const bool aggregate = inline_aggregate_type(type);
-        auto *operand = aggregate ? emit_aggregate_source(value) : emit_expression(value);
-        if (!reachable()) break;
-        auto *destination = b_.CreateStructGEP(layout, root, order[i]);
-        if (aggregate) b_.CreateCall(bits_transfer(type), {destination, operand});
-        else {
-          auto *prepared = convert_value(operand, checked_.at(&value).type, type);
-          store_place(destination, prepared, StorageFormat{type});
-        }
-      }
+      emit_product_fields(make, schema_id, layout, root, owner);
     }
     control_ = construction.parent;
     auto *completed = reachable() ? block("region.initialized") : nullptr;
@@ -3869,15 +3900,20 @@ class LLVMEmission {
   struct SelectedPlace {
     llvm::Value *address, *owner;
   };
-  SelectedPlace select_region_root(const Expression &written) {
+  SelectedPlace select_region_root(const Expression &written, Projection projection = Projection::target) {
     const auto &expr = ungrouped_expression(written);
     const auto &fact = checked_.at(&expr);
-    auto *layout = product_layout(fact.operand_type.identity);
+    const auto schema = fact.operand_type.identity;
+    auto *layout = regional_product_layout(schema);
     auto *owner = fact.region_holder ? load(storage_.at(*fact.region_holder))
                                     : emit_expression(*expr.children.front(), Projection::target);
     if (!reachable()) return {};
     auto *base = region_address(owner, integer(0), llvm::ConstantExpr::getSizeOf(layout));
-    return {b_.CreateStructGEP(layout, base, *fact.product_field), owner};
+    auto *member = b_.CreateStructGEP(layout, base, *fact.product_field);
+    const auto &field = program_->schemas.at(schema).fields.at(*fact.product_field);
+    if (projection != Projection::slot && field.stores_target())
+      member = regional_target(owner, b_.CreateLoad(b_.getInt64Ty(), member), regional_field_target_layout(field.type));
+    return {member, owner};
   }
   SelectedPlace prepare_reference(const Expression &source) {
     if (!checked_.at(&source).prepared_reference) {
@@ -3930,6 +3966,7 @@ class LLVMEmission {
     const auto &call = checked_.at(&expr);
     const auto &child = call.argument(expr, index);
     const auto &argument = call.arguments.at(index);
+    if (argument.literal_bits) return emit_scalar_literal(*argument.literal_bits, argument.type);
     const auto &operand = checked_.at(&child);
     using Preparation = CheckedArgument::ReferencePreparation;
     const auto check_selected_target = [&](llvm::Value *target) {
@@ -4070,12 +4107,20 @@ class LLVMEmission {
     return arguments;
   }
   llvm::Value *emit_ordinary_call(const Expression &expr, std::vector<llvm::Value *> &owners) {
+    const auto &call = checked_.at(&expr);
+    if (call.function_value_operand) {
+      auto *entry = prepare_function_value(call);
+      if (!reachable()) return nullptr;
+      const auto arguments = prepare_arguments(expr);
+      if (!reachable()) return nullptr;
+      return propagate(b_.CreateCall(function_value_signature(arguments.size()), entry, arguments));
+    }
     const auto arguments = prepare_arguments(expr, nullptr, &owners);
     if (!reachable()) return nullptr;
     std::vector<llvm::Value *> here_sites;
     auto *result = invoke(expr, arguments, &here_sites, owners);
     if (!here_sites.empty()) result = consume_here_transfer(result, here_sites, &checked_.at(&expr));
-    return propagate(result);
+    return propagate(result, checked_.at(&expr).type != Type::never);
   }
   llvm::Value *emit_reference_identity(const Expression &expr, bool discard) {
     const auto &fact = checked_.at(&expr);
@@ -4590,7 +4635,7 @@ class LLVMEmission {
     const auto &shape = program_->arrays.at(array_type.identity);
     const auto &index_type = checked_.at(&index_expr).type;
     auto *index = b_.CreateZExtOrTrunc(convert(index_value, index_type, shape.index), b_.getInt64Ty());
-    if (bounds_checks_) check_index_bounds(index, array_length(view), shape.index == Type::integer, expr.at);
+    if (bounds_checks_) check_index_bounds(index, array_length(view), brand_backing(shape.index) == Type::integer, expr.at);
     auto *element = inline_layout(shape.element);
     return b_.CreateGEP(element, array_data(view, element), index);
   }
@@ -4674,7 +4719,7 @@ class LLVMEmission {
       return discard ? empty_scalar() : pack(code, fact.type);
     }
     if (fact.enum_assertion) return emit_expression(*expr.children.front(), projection, discard);
-    if (fact.scalar_literal) return discard ? empty_scalar() : emit_scalar_literal(fact);
+    if (fact.scalar_literal) return discard ? empty_scalar() : emit_scalar_literal(fact.integer, fact.type);
     if (fact.numeric_conversion) return explicit_numeric_conversion(expr, fact);
     if (fact.native_call)
       return program_->native_operations.at(*fact.native_call).has_here() ? emit_native_here(expr) : emit_native_call(expr);
@@ -4772,6 +4817,13 @@ class LLVMEmission {
       }
     }
     case K::name: {
+      if (fact.function_value_entry) {
+        const auto method = program_->instances.at(*fact.function_value_entry).method;
+        auto *entry = methods_.at(method);
+        if (entry->getFunctionType() != function_value_signature(fact.type.parameters.size()))
+          throw std::logic_error("function value disagrees with its selected entry signature");
+        return pack(b_.CreatePtrToInt(entry, b_.getInt64Ty()), fact.type);
+      }
       if (fact.region_holder) {
         // Moving custody leaves the backing address used by earlier loans intact.
         auto *owner = take_pointer(b_, region_custody(*fact.region_holder));
@@ -4885,10 +4937,11 @@ class LLVMEmission {
       llvm::Value *matches;
       if (reads_supplier_return_) {
         auto *transfer = visible_supplier_return();
-        auto *base = b_.CreateLoad(b_.getInt1Ty(), supplier_observation_field(fact.binding ? supplier_has_value : supplier_normal));
-        // A matching value plan already requires a nonvoid supplier result.
+        auto *base = b_.CreateLoad(b_.getInt1Ty(), supplier_observation_field(
+            plan.needs_prepared_value ? supplier_has_value : supplier_normal));
+        // A plan that needs a payload already requires a nonvoid supplier result.
         matches = b_.CreateOr(b_.CreateIsNotNull(transfer), base);
-      } else matches = fact.binding ? observed_return_->has_value : observed_return_->normal;
+      } else matches = plan.needs_prepared_value ? observed_return_->has_value : observed_return_->normal;
       if (plan.compared_owners) {
         const auto [result_owner, written_owner] = *plan.compared_owners;
         auto *result = owner_identity(result_owner, expr.at);
@@ -5031,6 +5084,9 @@ class LLVMEmission {
       } else if (region_result) {
         result_owner = emit_region_source(*expr.children.front());
         if (!reachable()) return nullptr;
+      } else if (!expr.children.empty() && fact.operand_type == Type::void_type) {
+        emit_expression(*expr.children.front(), Projection::value, true);
+        if (!reachable()) return nullptr;
       } else if (!expr.children.empty() && inline_aggregate_type(fact.operand_type) && !fact.borrowed_result) {
         const auto &source = *expr.children.front();
         auto *input = emit_aggregate_source(source);
@@ -5087,7 +5143,7 @@ class LLVMEmission {
     case K::field: {
       if (fact.type == Type::never) return emit_expression(*expr.children.front(), Projection::value, true);
       if (fact.operand_type.kind == Type::region_schema) {
-        const auto selected = select_region_root(expr);
+        const auto selected = select_region_root(expr, projection);
         if (!reachable()) return nullptr;
         if (!read) return selected.address;
         return discard ? empty_scalar() : load_place(selected.address, expr);
@@ -5370,7 +5426,11 @@ class LLVMEmission {
           continue;
         }
         llvm::Value *offset;
-        if (write.allocates_scalar_field) {
+        if (write.initialize_nested_array) {
+          auto *target = emit_array_construction(input, false, regional_owner);
+          if (!reachable()) return;
+          offset = regional_locator(regional_owner, target);
+        } else if (write.allocates_scalar_field) {
           auto *scalar = native_type(member.type);
           const auto &data = module_.getDataLayout();
           auto *bytes = integer(data.getTypeAllocSize(scalar).getFixedValue());
@@ -5994,6 +6054,7 @@ public:
             protected_aggregates.emplace(operation.operand_type.kind, operation.operand_type.identity);
         }
         if (operation.callee) retain_method(program.instances[*operation.callee].method);
+        if (operation.function_value_entry) retain_method(program.instances.at(*operation.function_value_entry).method);
         if (operation.delayed_supplier_defer) retain_method(program.instances[operation.delayed_supplier_defer->instance].method);
         if (operation.installs_handler) {
           const auto &plan = program.handler_plans.at(*operation.installs_handler);

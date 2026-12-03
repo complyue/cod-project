@@ -151,6 +151,162 @@ Acceptance distinguishes 80 + 40 capped to 100 across the import from a first-la
 <a id="h-collection-necessity-20261202"></a>
 **H-COLLECTION-NECESSITY-20261202.** The same user directed “严格杜绝过度设计” and asked that the next focused PR examine the business value of the independently owned exception collection. [D-30 r30](design/CollectionsAndBuiltinContainers.md#workloads-for-the-collection-design) requires an actual caller and comparison with the simplest sufficient existing operation. P-814 continues for workload-led design. D-17’s dedicated reporting and extraction remain qualified in their existing scope. No general collection interface is selected by this example.
 
+## 2026-12-02 — Observe an inferred supplier return from a synchronous here body
+
+<a id="k-booter-inferred-supplier-return-20261202"></a>
+**K-BOOTER-INFERRED-SUPPLIER-RETURN-20261202.** [The seed and booter](https://github.com/complyue/cod-project/commit/a653768465d114def77cad794b348661971be986) can bind a return pattern in a single-brace body supplied by an inferred scalar full scope during its drain. The callback uses the supplier's completed type and reads its live return state. Independent outward returns join the supplier's other returns even if the callback is skipped. The callback's separately declared feedback type still governs its own delivery. [D-24 result join](design/CallableResultInference.md#unique-least-common-results) · [D-17 return-state inspection](design/ExceptionControl.md#return-state-inspection-and-replacement)
+
+The linked seed and both booter generations agree on observation, widening across a skipped callback, a dependent replacement and positional inline scalar feedback. An impossible annotation and missing required feedback reject at their original sites with previous artifacts intact. Native crossings and nested dependencies outside the represented pattern arms keep their existing limits.
+
+Both booter generations check the whole source, reproduce the seed's provider pair and emit the identical full object with SHA-256 `6be8894bf75dc447d3fb0dac303e082bd631e8cd9af547e52db29aeba9038c86`. Dense declaration, provider and object peaks were 71,612, 72,388 and 95,468 KiB over three runs. The dense, damaged dense and Lexer workloads all remained within their existing budgets.
+
+## 2026-12-02 — Translate generic named arrays in the seed
+
+<a id="k-seed-generic-named-arrays-20261202"></a>
+**K-SEED-GENERIC-NAMED-ARRAYS-20261202.** [The seed](https://github.com/complyue/cod-project/commit/4880bf4f344648f59ca24efd7c6b7766c3e4e6a9) translates `array VectorCells[T][UInt64]:T` and ordinary length and fill construction of its concrete members. One bracket group still declares the index domain. A member retains its defining family and canonical arguments through aliases and re-exports. Its completed layout feeds placement, indexing and bounds. Bare numerals use the selected numeric length, fill and index types. [D-07 named arrays](https://github.com/complyue/cod-project/blob/c74ae29ee20318b7adb3436da47e9f5d448d0c0a/design/DomainLanguageDesign.md#generic-named-arrays)
+
+Linked controls read packed `UInt8` storage, catch bounds, read the real `VisitSlot` and use a `UInt32` index domain. The exact bare-literal example returns zero. Even a zero-length construction prepares both operands in order. Distinct nominal types and invalid arity, layouts, literals, owner or access reject while preserving prior artifacts. The predecessor and isolated array candidate produced byte-identical LLVM IR and C providers from the same pinned full booter source. The integrated seed repeated the linked byte, visit, literal and zero-length controls.
+
+## 2026-12-02 — Observe live supplier returns during synchronous cleanup
+
+<a id="k-booter-live-supplier-return-20261202"></a>
+**K-BOOTER-LIVE-SUPPLIER-RETURN-20261202.** [The booter object route](https://github.com/complyue/cod-project/commit/9a7aa44add4623775b1f4901818415ed7e2b1313) supports return observation through single-brace bodies passed to fixed local ordinary here calls during the supplier's deferred execution. The exact supplier activation owns the live view. Receiver finally, delayed blocks, bodyless visits and prepared eager calls can read a successful outward return while its outcome is suspended. Each suspension keeps its own payload. Cleanup restores the earlier view on exit. The same completed owner roles supply borrowed result reception. [D-17 return-state contract](design/ExceptionControl.md#return-state-inspection-and-replacement)
+
+The linked booter and seed agree on the `9, 11, 9` overlap and cancellation trace, recursive supplier activations, an eager receiver defer and a receiver-local return. An attachment-local break leaves the pending supplier value at 7. Linked controls also distinguish typed null from an unprepared return, preserve feedback and borrowed-owner forwarding, and check prior files after rejection. Native callback crossings and a bound observation whose inferred supplier result remains unavailable retain located limits.
+
+The integrated seed-built and object-built booter check the full source, reproduce the seed's C providers and emit identical self-objects with SHA-256 `cd5d7e3f24691f7efdf4d6e5ef106937e58df5038d944b59e6c9a56dfaee0c3a`. The peak declaration, provider and object RSS over three runs on the existing dense fixtures is 71,580, 72,500 and 94,792 KiB. The Lexer and damaged dense inputs also meet their existing budgets.
+
+## 2026-12-02 — Use normal delivery from an immediate scope in omitted void results
+
+<a id="k-booter-omitted-void-scope-20261202"></a>
+**K-BOOTER-OMITTED-VOID-SCOPE-20261202.** [The booter](https://github.com/complyue/cod-project/commit/044901c0a8531924647f8bd6f891e629b10b2eb8) completes an omitted void function result using the existing result paths for an ordinary immediate full scope. A child-local return supplies successful delivery of that invocation. The parent still needs its own reached return or normal void tail. Entered calls and cleanup whose delivery is unrepresented cannot supply that evidence. [D-24 explicit return of a void expression](design/CallableResultInference.md#explicit-return-of-a-void-expression)
+
+On the integrated linked booter, all three commands admit `InferredFuncNested` and its void controls. The resulting program delivers 7 as in the seed. An explicitly typed scalar child delivers 19. Separate explicit-child controls observe 17 normally and 23 through a catch on body or cleanup failure. Required nonvoid results and functions with no independently established normal path reject with the previous provider pair and object intact.
+
+## 2026-12-02 — Save a returned function value for seed defer
+
+<a id="k-seed-stored-function-defer-20261202"></a>
+**K-SEED-STORED-FUNCTION-DEFER-20261202.** [The seed](https://github.com/complyue/cod-project/commit/175466697fc8d700384f28342ea287f9b95e4cfe) translates `defer init(...)()` when an ordinary factory returns a capture-free function value with a fixed signature. The factory and the outer call's independent scalar operands prepare in order. Each successful registration retains its selected entry and operands for one invocation during the ordinary drain. The immediate invocation uses the same private signature. [D-17 registration and drain](design/ExceptionControl.md#deferred-work-and-explicit-scopes) · [Native handle disposal](applications/cod-booter/docs/LLVMInterop.md#native-handle-disposal)
+
+Linked seed probes distinguish normal registration, an initializer or operand failure, an unchecked cleanup failure and skipped registration. The native observer confirms that the selected cleanup sees the handle's acquisition still live and that native disposal runs exactly once, after the deferred work. Repeated registration retains the separate selections and prints `12` then `1`. The existing direct-call control produces identical bitcode and C providers. A procedure target, a borrowed callable signature and a signature mismatch through a renamed import reject with prior artifacts intact. Receiver-bound functor values and booter support remain open.
+
+## 2026-12-02 — Check supplier return patterns in synchronous here bodies
+
+<a id="k-booter-supplier-return-source-20261202"></a>
+**K-BOOTER-SUPPLIER-RETURN-SOURCE-20261202.** [The booter's declaration and provider commands](https://github.com/complyue/cod-project/commit/29d8b32af1b8db6af4b63dd6382d2c9d7e7823c3) check return patterns in single-brace bodies supplied by a deferred entry of an ordinary callable. The pattern uses that lexical supplier's declared result. The callback's feedback can have a different type. Ordinary bodies and separate helpers still require their own lexical deferred entry. [D-17 return state](design/ExceptionControl.md#return-state-inspection-and-replacement)
+
+Accepted source probes reproduce the seed's C provider pair. Linked seed controls distinguish typed null from an unprepared result, scalar feedback from the supplier result, and a live replacement from the earlier suspended result. The same controls cover an eager receiver-deferred invocation, attachment-local break, cancellation and recursion. Incompatible types and ineligible placement reject with both previous provider files intact. The booter's object command retains a located limit for these synchronous observations and preserves the earlier object.
+
+Both booter generations check the full source, reproduce the seed's C provider pair and emit identical self-objects with SHA-256 `731a58c1af8f1a584d820b649fc8a0328470f8d53df8ed6d81640c4e0552ccd6`.
+
+## 2026-12-02 — Compare actual owners during deferred return inspection
+
+<a id="k-booter-returning-owner-identity-20261202"></a>
+**K-BOOTER-RETURNING-OWNER-IDENTITY-20261202.** [The booter](https://github.com/complyue/cod-project/commit/a191243dd189d10b163c21ef852111d943b692d3) can compare the actual owners of two established input roles in an ordinary callable's deferred return pattern. The existing private storage view carries the regional controller or the lexical scope's identity. A successful named match binds the selected target or typed null under the matched role and preserves access. An unprepared result skips the comparison. [D-17 return state](design/ExceptionControl.md#return-state-inspection-and-replacement)
+
+Linked probes agree with the seed for distinct targets sharing an owner, different live lexical and regional owners, mixed placement, and forwarding through a renamed module import. The nullable probe distinguishes a matching typed null from a missing return. The bound product probe checks live writes and independent rebinding, and the readonly control rejects a write with prior outputs intact. The object route still rejects a comparison with an enclosing callable's owner at the pattern site, preserving the previous object. Supplier-state observations inside synchronous here bodies retain a located limit.
+
+Both booter generations check the full source, match the seed's C provider pair and emit the same self-object with SHA-256 `e9f2f13f2ee54f6abce56950fb1c8d8ca4356acd5eea4b4cdf352c62344385f1`. The three-run dense declaration, provider and object peaks on x86-64 Linux are 71,388, 72,376 and 95,072 KiB. Lexer and damaged-input checks also meet their existing budgets.
+
+## 2026-12-02 — Carry scalar loans across checked module calls
+
+<a id="k-booter-imported-scalar-loans-20261202"></a>
+**K-BOOTER-IMPORTED-SCALAR-LOANS-20261202.** [The booter](https://github.com/complyue/cod-project/commit/b250b43e89837ff509d11bbacfb29785fb16a5a3) publishes fixed ordinary scalar `ref` and `ptr` result contracts after checking the defining body. The callable header retains the result mode, access and owner role. Source and object callers use the actual owner established by preparation at that role. A renamed or re-exported selection resolves through the defining callable's checked interface. [Scalar call results](design/ScalarCallResults.md#result-mode-belongs-to-the-callable)
+
+The linked seed and booter agree on present and null `UInt64` and `bool` results, reference reception, a result tied to the second argument and a failure after callee entry. A malformed defining body, a return under the wrong owner, an unproved non-null reception and access strengthening reject with previous outputs intact. Distinct-owner comparisons in deferred return patterns and unsupported delayed imported invocations still have located limits.
+
+Both booter generations check the full source, reproduce the seed's C provider pair and emit the same self-object with SHA-256 `b0aba570abd073bcd48a5f85cbfb4b3a391f526528467337b41030665429eeec`. The three-run dense declaration, provider and object peaks on x86-64 Linux are 71,264, 72,440 and 94,848 KiB. The Lexer and damaged dense checks also meet their existing budgets.
+
+## 2026-12-02 — Carry nullable scalar results through deferred cleanup
+
+<a id="k-booter-nullable-returning-20261202"></a>
+**K-BOOTER-NULLABLE-RETURNING-20261202.** [The booter](https://github.com/complyue/cod-project/commit/dcd939bf7546402106b5e968f647ec85a86dd3c3) admits fixed local nullable scalar results under an input owner. Explicit procedure returns and supported function tails preserve the selected address and readiness. A null word is delivered even through a grouped or braced tail. Deferred `ptr` patterns bind the selected address or typed null in their own slot, and an owner-only pattern can match a prepared null. [D-17 return state](design/ExceptionControl.md#return-state-inspection-and-replacement)
+
+Linked `UInt64` and `bool` controls agree with the seed on a present selection, typed null and abrupt body exit. Rebinding the matched pointer leaves the retained result intact. A nested finalizer observes a replacement null while its earlier binding keeps its original selection. Discarding a call statement performs no target read. Invalid result bits, a wrong owner, access strengthening, and a `ref` initialization without a non-null proof reject with prior artifacts intact. A renamed import still reaches the located interface limit.
+
+Both booter generations check the full source, reproduce the seed's C provider pair and emit the same self-object with SHA-256 `2b54ecd4d925296839d40d8083c3344c286439988211d4dfea9f377f5c8e87c2`. The three-run dense declaration, provider and object peaks on x86-64 Linux are 71,388, 72,364 and 95,236 KiB. The Lexer and damaged dense checks also meet their existing budgets.
+
+## 2026-12-02 — Observe prepared loans in deferred cleanup
+
+<a id="k-booter-borrowed-returning-20261202"></a>
+**K-BOOTER-BORROWED-RETURNING-20261202.** [The booter](https://github.com/complyue/cod-project/commit/123a7534f622d387103f2959fb4c1f561271c9f1) checks and emits `if returning (ref saved:T in O)` for admitted ordinary non-null scalar and product results. The return carrier supplies the selected target. The matched binding has its own slot and retains the result's access and owner. `if returning (in O)` tests a prepared loan when the declared owner role establishes the match. [The seed](https://github.com/complyue/cod-project/commit/7d8eac88dc39766c7cfb6b8d2093976da67a9d74) now checks readiness for this owner-only test in both the callable and the synchronous supplier paths. [D-17 return state](design/ExceptionControl.md#return-state-inspection-and-replacement)
+
+Linked controls agree on scalar forwarding, target mutation, independent rebinding, readonly access, result replacement and observation in a nested finally. On normal fallthrough without a prepared loan, the empty test matches and the owner-only test skips its arm before the missing-result failure. A seed callback control matches the owner of a prepared typed null. Impossible concrete types, wrong result types or owners, forbidden writes and unsupported comparisons between distinct roles reject with prior booter artifacts intact. Nullable booter results and cross-callback observation of the supplier's result remain open.
+
+Both booter generations check the full source, reproduce the seed's C provider pair and emit the same self-object with SHA-256 `1cd2e70045df113b1116bc818bbbe8f3cd442e804d5bb8408132a042b8f1ee95`. The updated seed repeats the full translation with identical providers and LLVM IR. The three-run dense declaration, provider and object peaks on x86-64 Linux are 71,544, 72,544 and 95,060 KiB. The Lexer and damaged dense checks also meet their existing budgets.
+
+## 2026-12-02 — Let deferred cleanup supply a procedure result
+
+<a id="k-seed-cleanup-prepared-result-20261202"></a>
+**K-SEED-CLEANUP-PREPARED-RESULT-20261202.** [The seed](https://github.com/complyue/cod-project/commit/29d955543c5cabda4de065f2a5c8bb5f5e319afc) carries a valued procedure's normal body fallthrough into its drain as an unprepared result. The empty return test matches, and a bound pattern waits for a prepared payload. A cleanup return can supply the value. Ordinary completion still owing a result raises `MissingReturnError` after cleanup. A residual failure follows the existing propagation rule. The entered-call summary retains this distinction across represented cleanup and keeps an open outcome where the drain is unrepresented. [D-17 return state](design/ExceptionControl.md#return-state-inspection-and-replacement) · [Explicit callable returns](design/ExceptionControl.md#explicit-callable-returns)
+
+Linked scalar controls agree in the seed and booter. They distinguish a prepared body result, cleanup supplying a result, missing-result failure after cleanup, an escaping deferred aggregate and a pending body exception. A final statement returning a scalar has its effect and discards its value. The seed's replay control uses the captured handler for a direct missing return, a receiver whose drain leaves the result unprepared and an ordinary unrepresented drain. An explicit bare return from a valued procedure rejects with prior artifacts intact.
+
+The specialized seed translates the unchanged full booter to byte-identical C providers and LLVM IR with SHA-256 `157f1b5dba1ca5e93508b9bfc881ae493aae52d00b63d782ab320dfdcb6faa04`. Existing bound, empty and supplier-owned return-observation controls pass.
+
+## 2026-12-02 — Admit call sequences in deferred return patterns
+
+<a id="k-booter-returning-call-sequence-20261202"></a>
+**K-BOOTER-RETURNING-CALL-SEQUENCE-20261202.** [The seed and booter](https://github.com/complyue/cod-project/commit/0d0b7016081d0ae664319dc8e22cafca38e6276a) admit a sequence of direct calls with scalar operands in a pending matched arm. The calls can precede a dependent replacement, an independent terminal return or normal completion. The existing operand driver checks the postponed calls once after result completion. An independent terminal operand contributes to the result join before those calls are checked. [D-24 result join](design/CallableResultInference.md#unique-least-common-results) · [D-17 return state](design/ExceptionControl.md#return-state-inspection-and-replacement)
+
+Linked controls preserve written call order. Skipping registration still selects the widened overload when the arm supplies independent `UInt64` evidence. An exception in the second call skips the third and the replacement return, then reaches the aggregate catch after older cleanup. Overflow preparing that call also skips entry and runs older cleanup before fatal propagation. An impossible pattern and nested control with independent returns retain their located diagnostics and prior artifacts.
+
+The specialized seed builds the booter. Both generations check the full source, reproduce the C provider pair and emit the same self-object with SHA-256 `796feb1ffc61f4e96929c862e38c6c849ec3e70b36874fef4082144fb79c5a44`. The three-run dense declarations, provider and object peaks on x86-64 Linux are 71,836, 73,040 and 95,408 KiB. The Lexer and damaged dense cases also fit their existing budgets.
+
+## 2026-12-02 — Size dependency-edge workspace from the token scan
+
+<a id="k-booter-edge-workspace-20261202"></a>
+**K-BOOTER-EDGE-WORKSPACE-20261202.** [The module visit](https://github.com/complyue/cod-project/commit/c59a0869db2c3462e392f0ca0a886b7958156bde) reserves dependency rows using the quoted-token and comma count from the existing scan. Every dependency directive uses a quoted path and every extra item in that group uses a comma. The parsed prefix continues to drive traversal. The 31,713-byte dense source requests an 88-byte edge extent in both builds. The previous object-built compiler mapped about 1 MiB for that table.
+
+Both builds accept zero dependencies and three selectors sharing one path. The grouped executable prints 6. The malformed group preserves diagnostic order, the invocation cap and prior output. Refusing the grouped edge allocation returns scratch status 6, closes the one opened revision and preserves earlier artifacts in all three commands.
+
+The specialized seed builds the booter. Both generations check the full source, reproduce the C provider pair and emit the same self-object with SHA-256 `2f43faa90c4d7207960c07230ed8bb8717eceb6b491824b9cc9a0f960a996511`. The three-run dense command peaks on x86-64 Linux are 71,752, 72,844 and 95,568 KiB. Dense provider generation has 884 KiB of headroom under its existing limit, with byte-identical output on the same source. The Lexer commands and the damaged dense variant also meet the existing budgets. The dense variant reports the missing final callee at 516:15 and leaves earlier artifacts intact.
+
+## 2026-12-02 — Keep independent returns after a deferred result observation
+
+<a id="k-booter-mixed-returning-20261202"></a>
+**K-BOOTER-MIXED-RETURNING-20261202.** [The seed and booter](https://github.com/complyue/cod-project/commit/89647db344ed4794d954b3abcf817a218b37fc11) admit a matched `if returning` arm with one direct call that reads the binding before an independently typed scalar return. The return contributes to the supplier's inferred type. The call is checked once against that completed type and executes before the return at drain. Longer dependent prefixes retain a located limit. [D-24 result join](design/CallableResultInference.md#unique-least-common-results) · [D-17 return state](design/ExceptionControl.md#return-state-inspection-and-replacement)
+
+Linked controls select the `UInt64` overload on both registration paths. A failure in the deferred call bypasses the replacement, runs the older cleanup and reaches the enclosing aggregate catch. An impossible `UInt32` pattern and an unsupported longer prefix reject with prior artifacts intact.
+
+The specialized seed builds the booter. Both booter generations check the full source and reproduce the C provider pair and self-object with SHA-256 `8d22b76d6a48f76607e7395a0dd6026c7b8ab3a85bb8495ccef9ddca59d76ee2`. On x86-64 Linux the three-run dense declarations and object peaks are 72,976 and 96,564 KiB. Dense provider generation peaks at 73,960 KiB against 73,728 KiB. The predecessor peaked at 74,020 KiB in the same comparison. Both Lexer commands meet their budgets.
+
+## 2026-12-02 — Bind the scalar result observed by deferred actions
+
+<a id="k-booter-bound-returning-20261202"></a>
+**K-BOOTER-BOUND-RETURNING-20261202.** [The booter implementation](https://github.com/complyue/cod-project/commit/2c4b31bd9cb16a06d06923fde979b9025c1da98e) checks and emits declared scalar return patterns and bounded inferred `if returning (val saved)` patterns in ordinary and supplier-owned drains. A dependent arm uses the sealed supplier result. Independent returns in supported arms and later statements contribute to inference, including when the action is skipped. At drain a match binds a copy of the actual prepared scalar. A nested finally can see a newer prepared return, and cancellation preserves an independently suspended result. [D-24 result join](design/CallableResultInference.md#unique-least-common-results) · [D-17 return state](design/ExceptionControl.md#return-state-inspection-and-replacement)
+
+Linked controls cover `UInt32` replacement, widening to `UInt64` on both registration paths, nested observation and cancellation, an implicit value tail, and ordinary checked return conversion. A booter-only control distinguishes normal completion before payload preparation from a match that binds a scalar. An impossible concrete type match, an out-of-scope binding and a write through a readonly pattern reject with previous artifacts intact. A dependent arm mixing a read of the binding with an independent return retains a located limit, as do ref, ptr and owner patterns and synchronous here observations needing an untransported completion.
+
+The specialized seed builds the booter. Both booter generations check the full source and reproduce the C provider pair and self-object with SHA-256 `616c684dcc6f1fd2dd19d73d80d556e303eb3782021396b94a0e5c5f998e766e`. On x86-64 Linux the three-run dense declarations and object peaks are 73,012 and 96,564 KiB. Dense provider generation peaks at 73,876 KiB against 73,728 KiB. The predecessor peaked at 73,956 KiB in the same comparison. The dense provider budget remains open.
+
+## 2026-12-02 — Observe normal completion in the booter's deferred actions
+
+<a id="k-booter-returning-completion-20261202"></a>
+**K-BOOTER-RETURNING-COMPLETION-20261202.** [The booter](https://github.com/complyue/cod-project/commit/0d9eb64641af4e9d5dc37c270f69bd3ba7d35491) checks and emits `if returning ()` in delayed blocks and bodyless visits of an ordinary callable or explicit scope, including supported supplier-owned registrations. Each condition observes that activation's completion at execution. A nested ordinary finally observes a return prepared for that destination. A queued failure and a supplier transfer passing through receiver cleanup retain their separate dispositions. [D-17 return state](design/ExceptionControl.md#return-state-inspection-and-replacement)
+
+Linked controls match the seed on natural void completion, escaping body failures, explicit replacement and cancellation, FIFO visits and nested finalizers, and outward return through a receiver. The reader records the bounded binding and owner forms. Bound patterns and synchronous callback observations requiring the supplier's completion record retain located checking limits. Placement errors and three damaged patterns preserve previous artifacts. The expired supplier-capture diagnostic has its own code so the ordinary here-slot error keeps its established text.
+
+The specialized seed builds the booter. Both generations check the full source and reproduce the C provider pair and self-object with SHA-256 `89ccea65043e86838876921c5821f13197a155a99374d7e91c9f6a0d284fb1f9`. On x86-64 Linux the dense declarations and object peaks are 73,096 and 96,292 KiB. The dense provider peaks at 73,940 KiB against 73,728 KiB. The predecessor also exceeded that budget at 73,912 KiB. The existing dense provider memory follow-up remains open.
+
+## 2026-12-02 — Infer the supplier result before binding delayed observations
+
+<a id="k-seed-inferred-supplier-defer-20261202"></a>
+**K-SEED-INFERRED-SUPPLIER-DEFER-20261202.** [The seed](https://github.com/complyue/cod-project/commit/041ecb9c5bf5b96d34a97490a41e80b875980f15) admits delayed actions registered from a closed ordinary single-brace group in its inferred full-scope supplier. The extraction driver gathers independent return evidence from the action and joins it with the supplier's other returns. The retained pattern fragment binds against that completed contract. A deferred return reads or replaces the completion of the actual activation at drain. [D-24 result join](design/CallableResultInference.md#unique-least-common-results) · [D-17 return state](design/ExceptionControl.md#return-state-inspection-and-replacement)
+
+The linked seed and booter agree on the explicit-scope late read and the 18/21/18 widening case. Seed controls cover independent literal returns in both arms of a pending match, a dependent replacement, bare void returns, observation of an earlier replacement, and refusal preserving the successful prefix. A statically impossible concrete guard is diagnosed after the result join. Three negative controls preserve the previous LLVM IR and provider files. Guarded composite operands and continuations with unrepresented result evidence retain located limits. The booter reader still rejects bound return patterns.
+
+The specialized seed translates the full booter to byte-identical LLVM IR and C provider files. The existing supplier and scope-result controls pass.
+
+## 2026-12-02 — Run delayed blocks and handlers in the supplier's drain
+
+<a id="k-booter-supplier-delayed-defer-20261202"></a>
+**K-BOOTER-SUPPLIER-DELAYED-DEFER-20261202.** [The booter](https://github.com/complyue/cod-project/commit/2cbb45234a770b855e3631315e1572e224da4aff) checks and emits delayed blocks and bodyless deferred handlers registered from an ordinarily attached single-brace here group. Each successful occurrence links to its actual supplier's registration head. The supplier runs the bound action against its live places, with fresh local and caught bindings on each invocation. [D-18 supplier scope](design/CallableStorageAndHereAccess.md#single-brace-bodies-for-a-here-callable) · [D-17 deferred failure visits](design/ExceptionControl.md#exceptions-between-deferred-actions)
+
+Linked controls cover mutable values and ref slots read at drain, shared ordering with eager actions, forwarding during receiver cleanup, and repeated registration into an explicit full scope. Acquisition refusal drains only the successful prefix. An older handler visits two nominal failures in FIFO order, runs its finally once even on empty input, and forwards an unmatched member. Both source commands and object emission reject a missing checked handler and unsupported captures before replacing prior artifacts. A delayed action in an inferred explicit supplier scope still reaches a located seed result limit.
+
+The specialized seed builds the booter. Both generations check the full source and reproduce the C provider pair and self-object with SHA-256 `95d894873add21908f62da740dda82cd391377d22c2208207c5368bd5e900178`. On x86-64 Linux the three-run dense peaks are 72,880, 73,712 and 96,112 KiB for declarations, providers and object. Lexer peaks are 69,932 and 70,948 KiB for the source commands. The dense provider also exceeded 72 MiB in earlier runs of both this and the predecessor executable. Budget stability remains open.
+
 ## 2026-12-01 — Workload-led collection design and owner root view proposal
 
 <a id="h-collection-design-direction-20261201"></a>
@@ -211,11 +367,231 @@ Acceptance distinguishes 80 + 40 capped to 100 across the import from a first-la
 
 <a id="h-host-environment-and-paths-20261201"></a>
 **H-HOST-ENVIRONMENT-AND-PATHS-20261201.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) the project user requested environment reads, `pwd()`, canonical executable paths and practical OS queries. Asked which executable to expose for a cached run, they chose “各自用不同变量名都只读提供出来呗” and added “包括入口模块所在路径”. [D-15 r110](design/ModuleWorlds.md#host-environment-and-paths) gives the running image and CoD launcher distinct readonly names, and identifies the selected source file, containing directory, logical namespace, project root and launch directory. The delegated everyday query set also covers target kind, canonicalization, home and temporary directories, and OS process ID. [R109](https://github.com/complyue/cod-project/blob/5a75b4c66fd07c390e5fc224dde697f183d07731/design/ModuleWorlds.md#command-body-and-host-modules) had ordinary host modules but left cached launch identity open. Acceptance distinguishes these paths from the working directory and checks absent, empty and retained environment values. Registry r1445→1446 continues P-452–P-454 and P-674/P-675.
+## 2026-12-01 — Complete scalar scope results through ordinary here transfers
+
+<a id="k-booter-scope-here-result-20261201"></a>
+**K-BOOTER-SCOPE-HERE-RESULT-20261201.** [The booter](https://github.com/complyue/cod-project/commit/92e8030cfc05db4c0e53325b3654a954a0800ca7) joins an independent unsigned return from an ordinary single-brace here group with the other returns and value tail of its explicit supplying scope. Following uses see the completed type. A separate completion obligation checks a syntactic void suffix against the selected single-slot receiver and the bound actual. The ordinary return carrier delivers the scalar after receiver and supplier cleanup. [D-24 result join](design/CallableResultInference.md#unique-least-common-results) · [D-18 return destination](design/CallableStorageAndHereAccess.md#single-brace-bodies-for-a-here-callable)
+
+The linked controls cover trailing and named inline attachments, a receiver written later, and cleanup that cancels the outward return. The result selects the `UInt64` overload even when the receiver skips the callback. A `UInt32` addition still overflows at its own width. Skipped handoff and feedback that can reach a void suffix produce the missing-value diagnostic. A nested callback during receiver operand preparation retains a located completion limit. Rejections preserve both prior provider files and the prior object.
+
+Both booter generations check the full source, reproduce the C provider pair, and emit identical self-objects with SHA-256 `a196cb7867b705f058fd78e27b5a344665bdb6a9b8c66149e18886e0c7f49907`. The defer regressions and Lexer checks pass. Dense provider and object peak RSS are 73,724 and 96,148 KiB within their established budgets.
+
+## 2026-12-01 — Infer full-scope results from ordinary here returns
+
+<a id="k-seed-scope-here-return-20261201"></a>
+**K-SEED-SCOPE-HERE-RETURN-20261201.** [The seed](https://github.com/complyue/cod-project/commit/6b073b87be29ee2e947b645eb20f0ae23fc9abec) admits ordinary here literals supplied by directly entered full scopes. An independent scalar or void outward return contributes to that supplier's result. The extraction driver visits each contributing group once. Result completion joins the frozen operands with the supplier's own returns, and application uses the sealed result at the transfer site. [D-24 result join](design/CallableResultInference.md#unique-least-common-results) · [D-18 return destination](design/CallableStorageAndHereAccess.md#single-brace-bodies-for-a-here-callable)
+
+Linked probes cover repeated scope entries, bare and scalar outward returns, and receiver cleanup followed by the supplier's drain. A `UInt64` group return widens a `UInt32` scope return even on the path that invokes no callback. A receiver that must take the outward return leaves no reachable void fallthrough. A possible skipped callback with a void suffix requires a value, and a closed supplier still rejects. Both rejections preserve previous artifacts. The specialized seed translates the unchanged booter to byte-identical LLVM IR and C provider files. The booter's wider result-join and callback-only result cases remain outside its checked operand profile.
+
+## 2026-12-01 — Register eager defers in the live supplier activation
+
+<a id="k-booter-supplier-eager-defer-20261201"></a>
+**K-BOOTER-SUPPLIER-EAGER-DEFER-20261201.** [The booter](https://github.com/complyue/cod-project/commit/c6d5c8835565899d56c350faaa53158ac7c21fbc) admits fixed local module calls with by-value scalar arguments as eager defers in ordinarily attached single-brace groups. The checked action belongs to its lexical supplier. The descriptor borrows the head cell of that live activation, and each successful record links after its arguments have prepared and acquisition has succeeded. [D-18 supplier scope](design/CallableStorageAndHereAccess.md#single-brace-bodies-for-a-here-callable) · [D-17 registration](design/ExceptionControl.md#deferred-work-and-accumulation)
+
+Linked controls cover two callback slots, recursion, separate full-scope entries, local value delivery after receiver and supplier cleanup, and forwarding from receiver cleanup with an open supplier. Failed preparation and record refusal preserve the successful prefix and bypass receiver catches. Escaping saved actions use the supplier's FIFO and checked coverage. Aggregate refusal releases its body and member holders. A closed supplier or a missing supplier handler rejects with prior provider and object files intact. The booter links the explicit nested-scope controls, which still reach the seed's outlined supplier limit at this checkpoint.
+
+The specialized seed builds the booter. Both booter generations check the full source, match the established C provider pair, and emit the same self-object with SHA-256 `e7530564acf685292bc0fb4269c3782cf16d29974e63677c2048570ae6b57b0b`. Existing defer regressions and Lexer checks pass. Dense provider and object peaks are 73,636 and 96,412 KiB within their established budgets.
+
+## 2026-12-01 — Drain repeated defers in independent full scopes
+
+<a id="k-booter-full-scope-drains-20261201"></a>
+**K-BOOTER-FULL-SCOPE-DRAINS-20261201.** [The booter](https://github.com/complyue/cod-project/commit/6a20d25e2dca1536875920fba2c4e4ccf0d4cd2f) admits repeated defer registrations in independently entered ordinary full scopes. Each entry owns its successful prefix and local return. The checked residual proof uses only that drain. An aggregate or publication failure leaves the drained scope through its enclosing ordinary catch and finally context. Callable summaries consume escaping categories separately from normal scope completion. [D-17 deferred execution](design/ExceptionControl.md#deferred-work-and-explicit-scopes)
+
+Linked controls verify separate prefixes on two entries, local return and zero-count continuation, record refusal, an aggregate caught outside the scope, and publication refusal that releases both error holders before the outer catch. The enclosing finally runs once. An outer deferred handler cannot cover an inner checked member. Rejection preserves prior provider and object files.
+
+The specialized seed builds the booter. Both booter generations check the full source, match the established C provider pair, and emit the same self-object with SHA-256 `39736d8900a78aa4344c3bb3951baa8171617762255eed05c13f75a6a874fd22`. The defer regressions and Lexer checks pass. Dense provider and object peaks are 73,268 and 96,268 KiB within their established budgets.
+
+## 2026-12-01 — Snapshot finite-bits product arguments for local calls
+
+<a id="k-booter-product-arguments-20261201"></a>
+**K-BOOTER-PRODUCT-ARGUMENTS-20261201.** [The booter](https://github.com/complyue/cod-project/commit/217ab0ac2c3daf366663a2e30729740680f98e6c) admits word-backed finite-bits products by value in fixed local calls. The completed nominal copy recipe snapshots each value at its written operand position. A repeated eager defer completes preparation before acquiring its record, then copies the value into the inline payload. Each call uses private formal storage through cleanup. [Bits layout](design/ConstructionAndAcquisition.md#bits-classification-and-representation-obligations) · [D-17 preparation](design/ExceptionControl.md#loop-control-snapshots-and-borrowing)
+
+The linked seed and both booter generations agree on exact nominal and nested product layout, operand order, isolated formal mutation, a cleanup read, and two independent deferred snapshots of one source product. A throwing later operand skips record acquisition. A refused acquisition leaves the earlier registration available. A same-layout independent nominal type rejects with prior provider files and object intact.
+
+The specialized seed builds the booter. Both booter generations check the full source, match the established C provider pair, and emit the same self-object with SHA-256 `95374a020cf047a5da839b4854b48659e61953aeffbf3386dd151b04f9027a3f`. The defer regressions and Lexer checks pass. Dense provider and object peaks are 73,508 and 96,144 KiB within their established budgets.
+
+## 2026-12-01 — Save selected scalar borrows in repeated defers
+
+<a id="k-booter-repeated-borrows-20261201"></a>
+**K-BOOTER-REPEATED-BORROWS-20261201.** [The booter](https://github.com/complyue/cod-project/commit/5e702e5ef5f0da5ea57dbfd41dec73e05c0e3ee4) admits scalar `ref` and nullable `ptr` operands from address-stable local and formal places for repeated fixed local defers. A successful registration retains the prepared address or null with the target's lifetime checked through the owning drain. The drain reads the saved target's live contents. [D-17 loop borrowing](design/ExceptionControl.md#loop-control-snapshots-and-borrowing) · [D-28 selected places](design/RegionalAndLexicalStorageRefactor.md#selected-addresses-across-allocation)
+
+Linked seed and booter controls agree on live reads of two saved targets after rebinding, forwarding through an owner role, writes through saved references, null delivery, checked selection before later operands, and exact record disposal after refusal. Borrowing a range index past its iteration or passing a readonly place to a writable formal rejects with prior provider and object files intact.
+
+The specialized seed builds the booter. Both booter generations check the full source, match the established C provider pair, and emit the same self-object with SHA-256 `3f1aae87a981894d6381732699f217c8fd3dac1ca9caa3ebcf5be029ec2d7708`. The existing defer regressions and Lexer checks pass. Dense provider and object peaks are 73,584 and 96,500 KiB within their established budgets.
+
+## 2026-12-01 — Run repeated delayed blocks and bodyless handlers
+
+<a id="k-booter-repeated-delayed-20261201"></a>
+**K-BOOTER-REPEATED-DELAYED-20261201.** [The booter](https://github.com/complyue/cod-project/commit/35a4a3da1dff97078812ff1691665c9baaac39f0) registers delayed blocks and bodyless handlers in ordinary ranges under the enclosing callable. Each successful occurrence gets its own record. At drain, a block reads current lexical storage. Each handler occurrence sees its incoming FIFO and runs its finally once, with or without a match. An escaping finally can leave its own occurrence in the queue. Failed acquisition preserves the earlier registrations. [D-17 loop accumulation](design/ExceptionControl.md#deferred-work-and-accumulation)
+
+Linked controls verify reads after mutation, independent prepared returns, checked handling within the same iteration, empty visits after record refusal, and FIFO publication and disposal of multiple escaping finalizers. A scope entered during an iteration can drain while its index remains live. A scope entered later in a delayed body cannot use the expired index. The booter rejects that use, checked coverage that requires an earlier iteration, post-loop coverage with a possible zero count, and an uncovered checked handler rethrow. Prior provider and object files survive rejection.
+
+The specialized seed builds the booter. Both booter generations check the full source, match the established C provider pair, and emit the same self-object with SHA-256 `475e561be70a10291a4d383ba822f94dea1a1dca47bfad6738bec7dac729ccbf`. Existing range, fixed defer and protected return regressions pass. Dense provider and object peaks are 73,408 and 95,920 KiB. The Lexer checks meet their existing budgets.
+
+## 2026-12-01 — Drain repeated eager calls from ordinary ranges
+
+<a id="k-booter-repeated-range-defer-20261201"></a>
+**K-BOOTER-REPEATED-RANGE-DEFER-20261201.** [The booter](https://github.com/complyue/cod-project/commit/b519c9ddce38780fa887b907c30027a3a6cf9d90) prepares each fixed local scalar call before it acquires a record. The owning activation links the record on success and drains fixed calls, repeated occurrences and implicit releases in reverse registration order. A failed operand or record allocation preserves the previously registered prefix. Per-iteration full scopes drain independently. [D-17 loop accumulation](design/ExceptionControl.md#deferred-work-and-accumulation)
+
+Linked controls cover zero iterations, two repeated sites, recursion, implicit region release, forced registration refusal, checked forwarding, aggregate refusal, and a fatal arithmetic failure that still runs older actions. The residual FIFO retains the body exception separately and can take several occurrences from the same site. Borrowed loop indices, delayed loop-index reads and an uncovered checked failure reject with prior files intact. The two-site recursion probe uses the same emitted object for both counts. Four and eight live single-argument records request 224 and 448 bytes from the booter runtime allocator. Repeated delayed bodies, repeated bodyless handlers and non-scalar saved operands retain located limits.
+
+The specialized seed builds the booter. Both booter generations check the full source, match the established C provider pair, and emit the same self-object with SHA-256 `2fb4044dcc15d01a92c4dfc09211f26cd49f9bb85e29a9ae7c561fc9c79cb46c`. Fixed deferred coverage, FIFO and protected-return controls pass. Dense provider and object peaks are 73,696 and 95,792 KiB. The Lexer checks meet their existing budgets.
+
+## 2026-12-01 — Check deferred failures against the owning drain
+
+<a id="k-booter-checked-defer-20261201"></a>
+**K-BOOTER-CHECKED-DEFER-20261201.** [The booter](https://github.com/complyue/cod-project/commit/6a26fa8e9cdf0cf2eadba3a065f7c8691f59e952) checks the declared bound of a fixed local delayed call or an escaping checked failure against earlier successful registrations in its owning drain. Each continuing branch can supply a different covering handler. A checked failure from a handler or its once-only finally uses the strictly older prefix. Failed call preparation follows ordinary exception handling. Diagnostic recovery reads the completed coverage results and reports independent sites under the invocation cap. [D-17 checked coverage](design/ExceptionControl.md#exceptions-between-deferred-actions)
+
+Linked controls agree on prepared calls, checked forwarding with one release, ordinary local catches, a declared `Exception` bound and finally on an empty queue. The booter rejects wrong order, missing branch coverage, uncovered handler or finally failures and a catch narrower than the declared bound. Both source commands preserve independent diagnostic locations and the cap. Prior objects and provider files survive rejection. Repeated registration, imported delayed calls and proof of new registrations through unrepresented protected joins remain open.
+
+The specialized seed builds the full booter. Both booter generations check the full source, match the established C provider pair and reproduce self-object SHA-256 `495d8297ae8f6e0c55bac086472cbd00cefea14a3a67ba2537e9052ef4936843`. FIFO, protected return and aggregate-allocation refusal regressions pass. Dense providers and object emission peak at 73,316 and 95,392 KiB. The Lexer checks meet their existing budgets.
+
+## 2026-12-01 — Diagnose failed entry-source opens
+
+<a id="k-exception-storage-control-init-20261201"></a>
+**K-EXCEPTION-STORAGE-CONTROL-INIT-20261201.** [Exception acquisition](https://github.com/complyue/cod-project/commit/7553516f4ec01cf5b6dc579249bc183e6db3cdde) starts the heap-backed region control empty. An allocator probe that seeds reused control storage with stale activation and close callbacks now reserves and closes normally. A failed backing allocation releases the unpublished control once. The hosted region path retains its own activation and close callbacks.
+
+Both linked booter generations report the selected missing or nonregular entry path and its original OS error in all three commands. They exit with SourceOpenFailed and preserve the earlier object or provider pair. A nonregular dependency keeps its parent import location and prior files, and replacing that dependency with a valid source produces a linked result of 42.
+
+The compiler source and seed are unchanged. Both generations check the full source and reproduce the established providers and self-object SHA-256 `36065ae7999d6b0bd2e176f14ddef7b4a8abe427a235839ad26ac0a63bec69be`. Dense and Lexer memory checks and the deferred and hosted-region controls pass.
+
+## 2026-12-01 — Visit queued failures in bodyless deferred catches
+
+<a id="k-booter-bodyless-defer-20261201"></a>
+**K-BOOTER-BODYLESS-DEFER-20261201.** [The booter](https://github.com/complyue/cod-project/commit/2ec5bc158a99f496a060e9d111c66d04c050f32e) supports bodyless catches for fixed local registrations and unchecked arrivals in ordinary callables. Each visit processes its incoming FIFO once and leaves nonmatches ahead of handler outputs. A matched occurrence transfers custody to its catch. A forwarded or replacement failure can reuse its queue record. Finally runs once, including on empty input. The active return or body exception remains separate from the queue. [D-17 defer dispatch](design/ExceptionControl.md#exceptions-between-deferred-actions)
+
+The linked controls cover selective forwarding and a fresh append after consuming an earlier record, successive return replacements, empty visits, and exact disposal on aggregate refusal. A receiver's cleanup return preserves a suspended supplier return. Fatal arithmetic still drains and bypasses ordinary catches. Inputs with an unresolved checked deferred arrival or a bottom proof invalidated by a possible consuming handler reject with prior files intact.
+
+The specialized seed builds the full booter. Both booter generations check the complete source, match the previous C provider pair, and reproduce self-object SHA-256 `36065ae7999d6b0bd2e176f14ddef7b4a8abe427a235839ad26ac0a63bec69be`. Dense providers peak at 73,076 KiB and the dense object at 95,720 KiB, within the existing budgets. The Lexer and prior direct-registration controls also pass.
+
+## 2026-12-01 — Prove bottom drains across conditional branches
+
+<a id="k-booter-branch-bottom-drains-20261201"></a>
+**K-BOOTER-BRANCH-BOTTOM-DRAINS-20261201.** [The booter](https://github.com/complyue/cod-project/commit/61d94edff9ad08db84c76ac7db63eb0b11627934) carries completed registration evidence through ordinary block items in one owning drain. A return inside an arm uses that arm's prefix. A join requires evidence on each continuing path and may rely on different actions. Declaring a lexical bottom callable continues normally. Entering it uses its callable result contract. [D-24 bottom result](design/CallableResultInference.md#the-bottom-result) · [D-17 deferred completion](design/ExceptionControl.md#exceptions-between-deferred-actions)
+
+Linked seed and booter controls agree on branch-local returns, the joined call and block registrations, an all-abrupt join, and a preparation failure before registration. The other arm, omitted else, and a caught inner drain cannot prove a reachable return. Rejected inputs preserve the existing provider pair and object.
+
+The specialized seed builds the full booter. Both generations check the full source, match the established C provider pair, and reproduce self-object SHA-256 `d172f583c55dd017a91779055993230e2965545c920c55306c853c651a13a2aa`. The linked direct-return and finally controls pass. Dense providers peak at 73,348 KiB and the dense object at 95,564 KiB, within their existing limits. Lexer checks also pass.
+
+## 2026-12-01 — Check bottom returns canceled by the owning drain
+
+<a id="k-booter-bottom-return-drains-20261201"></a>
+**K-BOOTER-BOTTOM-RETURN-DRAINS-20261201.** A direct, definitely completed registration can now prove that a later explicit bottom return has no normal delivery. The booter shares the first proved registration across the return sites in that callable and reuses the same proof for fallthrough. The return and its cleanup use the ordinary lowering path. [D-24 bottom result](design/CallableResultInference.md#the-bottom-result)
+
+The linked controls cover a bare return, a scalar return with finally, a returned void operand, and a later return from the drain itself. They distinguish failure while preparing a return from failure while preparing registration. Late and conditional registrations, and a cleanup action that can return normally, still reject with prior outputs intact.
+
+The specialized seed builds [the complete change](https://github.com/complyue/cod-project/commit/b4be118c49e91ccfc5e8d82beac26e705979edbb). Both booter generations check the full source, reproduce the existing C provider pair, and emit the same self-compiled object with SHA-256 `93b014b8126f88c41e6097089eb9eeeb15fdce21c4568fb2bbe2326e79c7a5e1`. Linked finally and direct-defer regressions pass. The dense and Lexer cases meet their existing memory budgets.
+
+## 2026-12-01 — Drain checked ordinary deferred calls in the booter
+
+<a id="k-booter-direct-defer-drains-20261201"></a>
+**K-BOOTER-DIRECT-DEFER-DRAINS-20261201.** A selected ordinary local call with a checked body and no declared checked obligation can contribute to its owning fixed drain. The body runs after successful argument preparation and registration, while invocation waits for cleanup. The booter retains the callee's unchecked failure as a queue member and retains an inner aggregate as one member. A catch around registration handles preparation failures. The later invocation follows the owning drain's failure route.
+
+Both compilers use a definite direct registration of a fixed local bottom callable to prove abrupt fallthrough. The seed reuses the exact prepared call's ordinary completion at drain. Linked controls distinguish ordinary completion, failed preparation, an unchecked declared exit, nested ownership and forced refusal of the outer aggregate. An optional bottom registration gives no such proof. A declared checked obligation, even on an empty callee, and an invalid selected callee both reject with prior outputs intact. [D-17 drain and publication](design/ExceptionControl.md#when-a-defer-pass-cannot-publish-its-aggregate)
+
+The specialized seed builds [the complete change](https://github.com/complyue/cod-project/commit/60f3c79f41f280d32fe60920013fc42d8c570ceb). Both booter generations check the full source, reproduce the established C provider pair, and emit the same self-compiled object with SHA-256 `6ef56f3c59db54cba10a4b7b0f5e981b7aef6b6b169df607b48c30da84e59379`. The linked regressions pass for bodied actions, recursive deferred calls, and a terminal callee fault that still runs the older action. The existing memory checks pass, including a dense-provider peak of 73,684 KiB against 73,728 KiB.
+
+## 2026-12-01 — Aggregate fixed deferred failures in the booter
+
+<a id="k-booter-deferred-aggregate-20261201"></a>
+**K-BOOTER-DEFERRED-AGGREGATE-20261201.** The booter records the owning registration for a locally escaping unchecked delayed operation. Fixed bodied registrations use activation-local arrival storage. The callable continues running older actions while it retains the ordinary body completion. The admitted direct definite registration also proves bottom fallthrough. [D-17 drain and publication](design/ExceptionControl.md#when-a-defer-pass-cannot-publish-its-aggregate)
+
+The linked object path catches one aggregate after the last action, retains the body separately from the FIFO, and preserves custody through rethrow. Ordinary failures from already admitted calls in that drain join the same FIFO. An older return can replace the body exception before publication. Allocation refusal releases every unpublished holder before the caller catches `OutOfMemoryError`. A terminal arithmetic fault still drains the pending actions and releases the discarded members. Conditional bottom, a checked residual, a delayed call with an unrepresented drain, and a bodyless handler remain located rejections.
+
+The specialized seed builds [the complete change](https://github.com/complyue/cod-project/commit/e85b4a60fba6297393970c418ddb4fbbf508cdc2). Both generations check the full source and match the existing C provider pair. Their self-compiled object has SHA-256 `9fa427e9c807d3994a534e68d4983d7a6011b0797346c36ab10f36cdb917f103`. The dense and Lexer memory checks pass. Linked controls also exercise separate recursive activations and a failed registration operand whose checked exception is retained separately from the residual member.
+
+## 2026-12-01 — Keep native handle disposal out of CoD replay
+
+<a id="k-seed-native-only-disposal-20261201"></a>
+**K-SEED-NATIVE-ONLY-DISPOSAL-20261201.** The seed applies [H-NATIVE-HANDLE-DISPOSAL-20261130](#h-native-handle-disposal-20261130) by dropping the replay edge for implicit handle disposal. It still records explicit native constructor and callback routes. A linked loan probe keeps the callback and release trace while eliminating the spurious capture from the inner drain. On normal return and ordinary throw, explicit deferred work runs before the earlier handle's single release. The default specialized build of the unchanged booter reproduces the previous executable and provider pair, and the linked booter checks its full source through both source commands. The seed still reports its direct-deferred-call limit at `defer init()()`.
+
+## 2026-12-01 — Check bottom results after cleanup
+
+<a id="k-bottom-result-cleanup-20261201"></a>
+**K-BOTTOM-RESULT-CLEANUP-20261201.** [The compiler changes](https://github.com/complyue/cod-project/commit/a2232cc85bbf27dc607c0b78f0056410ead32663) admit a prepared scalar, bare or void return whose enclosing finalizer cancels it. The seed consults its completed exit rules. The booter checks the bound finalizer chain and checks a replacement return at its own site. The linked probe preserves operand effects and runs two nested finalizers in order before delivering the outer throw, including for a body that reaches its end. A return that survives either an empty or locally recovering finalizer rejects. A finalizer that would deliver a normal replacement also rejects. Earlier artifacts survive rejections.
+
+The seed also proves bottom delivery after a represented defer drain. The linked fallthrough probe records the ordinary body and the older action's observation of the pending normal completion before the caller catches `UnhandledDeferError`. Optional registration and a bodyless handler that can consume the residual both reject. The booter continues to diagnose a failure escaping its delayed block at the D-17 aggregate boundary.
+
+The specialized seed builds the full booter. Both generations check the complete source, reproduce the previous C provider pair and emit self-object SHA-256 `6c11e74cb178b454cf87ec044dc7f1d5c0b405f5949385315433b5bef6de81c3`. The self-built compiler passes the cleanup controls and meets the existing dense-module and Lexer memory budgets.
+
+## 2026-12-01 — Check and emit fixed bottom-result calls in the booter
+
+<a id="k-booter-explicit-bottom-result-20261201"></a>
+**K-BOOTER-EXPLICIT-BOTTOM-RESULT-20261201.** [The booter change](https://github.com/complyue/cod-project/commit/9e3114152aa2de3d1489b2a00293d69b58a3c0b6) reads `⊥` in result contracts, checks fixed bottom bodies and publishes their checked ordinary signatures. A selected call transfers escaping failures through the existing private outcome. Its normal continuation is unreachable after successful operand preparation. A fixed local scoped handler uses the same continuation boundary for `behave`.
+
+Linked local, renamed-import, checked-exception and scoped-handler probes agree with the seed. They distinguish failed preparation, entered failure, cleanup and the other arm's scalar result. All three commands reject a missing checked-failure contract, including through the renamed import, as well as misplaced bottom syntax and unsupported normal exits. Earlier provider files and objects survive these rejections.
+
+The specialized seed builds the full booter. Both booter generations check their source, reproduce the previous C provider pair and emit the same self-object SHA-256 `a19d8475536d8ed68b7f63e0585907f8a94c5e7dd55710616d49aaf566933819`. The self-built booter passes the linked probes and the existing dense-module and Lexer memory budgets. Bottom bodies whose normal return or fallthrough can be canceled by cleanup, broader symbolic dispatch and hosted `os.exit` remain open.
+
+## 2026-12-01 — Translate fixed bottom-result calls in the seed
+
+<a id="k-seed-explicit-bottom-result-20261201"></a>
+**K-SEED-EXPLICIT-BOTTOM-RESULT-20261201.** [The seed change](https://github.com/complyue/cod-project/commit/691944c4b29c02c0e0b6ddcc0360b3f8976c07cd) reads `-> ⊥` for fixed ordinary CoD callables and fixed symbolic procedure contracts. An entered call has no normal successor and still carries failures through the ordinary cleanup and catch routes. Direct deferred calls register after successful preparation and enter at drain. The private outcome and generated C interfaces retain their existing conventions.
+
+The linked probe covers a renamed import, a recursive function, pre-entry failure, deferred invocation and handler restoration through `behave` and `perform`. Fallthrough, bare and valued returns, catch fallthrough and a return from `finally` that replaces a pending throw reject with prior LLVM and provider files intact. The booter reader, source checks and object path for `⊥`, the hosted OS integration and seed returns that are canceled by cleanup remain open.
+
+The specialized build reproduces the previous booter executable byte for byte. Both the seed-built and self-built booter check the full source tree, emit the same C provider files as the previous checkpoint and reproduce self-object SHA-256 `85800d2e86107f9739db22146affa9b1c220b23edd95e18a9b92a26f5fb520a0`.
+
+## 2026-12-01 — Expose semantic checking and object lowering as namespaces
+
+<a id="k-booter-phase-namespaces-20261201"></a>
+**K-BOOTER-PHASE-NAMESPACES-20261201.** [The source layout](https://github.com/complyue/cod-project/commit/8c2f71dc280b89810998cf87b3681dc7008f133b) puts semantic checking under `cod/semantics` and object planning, lowering and initialization checking under `cod/object`. The graph selects the phase entry points from those namespaces. Checked storage and row consumers select their defining files directly.
+
+The specialized seed builds the complete booter. Both generations check its source, match the previous C provider files and reproduce self-object SHA-256 `85800d2e86107f9739db22146affa9b1c220b23edd95e18a9b92a26f5fb520a0`. The linked deferred-initialization workload prints 3 and 4. An uninitialized read and capped source diagnostics preserve the prior objects and provider files. The repeated here-capture object matches the previous compiler, and the canonical path, capacity, dense and Lexer controls pass.
+
+## 2026-12-01 — Give the booter module graph a namespace
+
+<a id="k-booter-module-graph-namespace-20261201"></a>
+**K-BOOTER-MODULE-GRAPH-NAMESPACE-20261201.** [The graph namespace](https://github.com/complyue/cod-project/commit/efef728e2593f8eea9c305db51b76d4e04bcbe39) exposes graph compilation and final profile checks to the command driver. The visit index, workspace, selection, publication and per-unit orchestration live under `cod/graph`. Consumers of the checked storage keep direct dependencies on its defining modules.
+
+The specialized seed builds the full booter. Both generations check its complete source, generate byte-identical C providers against the previous compiler and reproduce self-object SHA-256 `af8d4773da9925e038517f36cfcf95c481aac2d7a69e93f7a3e46c0eb926afb2`. Both link the `VisitId` probe at 42 and reject `StringId` and raw `UInt64` subscripts with prior outputs intact. Dependency recovery matches the previous diagnostics and cap outcomes exactly. The canonical path, UTF-8, capacity, dense and lexer controls pass.
+
+## 2026-12-01 — Keep bound here capture links stable during layout
+
+<a id="k-booter-stable-here-captures-20261201"></a>
+**K-BOOTER-STABLE-HERE-CAPTURES-20261201.** [Here capture completion](https://github.com/complyue/cod-project/commit/93ec705dbb52740aad77adb464d328748a05dc19) walks the collected occurrence links and records per-use offsets, which occurrences initialize a descriptor word, and the descriptor word count. Lowering keeps their initialization order and uses the completed count to place owner words at both ends of the call.
+
+The specialized seed builds the full booter. Both generations check its complete source, match the previous C provider pair, and reproduce self-object SHA-256 `ad98b26f5f35e5a9e9d1dadfaa83c382dc15118e5b4bf15c2f7dab2a5ceaeba3`. A linked repeated-capture probe emits the same object as the previous compiler and returns 1151144 and 2807204 from separate supplier activations. The unbound capture is rejected at the same site with prior output intact. The native package lookup cases and the dense and lexer memory checks pass.
+
+## 2026-12-01 — Group package resolution behind its namespace
+
+<a id="k-booter-package-namespace-20261201"></a>
+**K-BOOTER-PACKAGE-NAMESPACE-20261201.** [The package namespace](https://github.com/complyue/cod-project/commit/2a4209c0a3426b0f4dd3553807d910e20622380b) publishes the graph's logical dependency entry and its diagnostic results. The resolver, root loader, path helpers and reporting implementation live under `cod/packages`. The source checker applies the defining array-slot contract through a source-preserving re-export after validating the selected export row and its shape.
+
+The specialized seed builds the full booter. Both booter generations check the complete source, match the pre-move C provider pair byte for byte and reproduce self-object SHA-256 `0307e1979b10fb5710bbce3312e1394b248601e15ef6bd6bd991ad868e2b6f5d`. Both link the selected package and bundled fallback at 42. All three commands retain the shadow warning at the importing child, report the dangling winner and ambiguous UTF-8 claims, and preserve prior artifacts on rejection. Both source commands accept a renamed slot call through two namespace selections and reject the wrong nominal edge and conflicting owner. The relocated lexer and dense fixture meet their existing memory budgets.
+
+## 2026-12-01 — Group the booter syntax reader and its implementation
+
+<a id="k-booter-syntax-namespace-20261201"></a>
+**K-BOOTER-SYNTAX-NAMESPACE-20261201.** [The syntax namespace](https://github.com/complyue/cod-project/commit/c9a4e2d08be22d75cb277679e0b3078500dfc62b) supplies the graph's reader and result types. Lexer, token buffer, parser and syntax storage files live together under `cod/syntax`. Workspace sizing and semantic consumers select the specific lexer or syntax data they need directly.
+
+The specialized seed builds the full booter. Both booter generations check the complete source, match the pre-move C provider pair byte for byte and reproduce self-object SHA-256 `efcbf192df44f3b38aeb99f08e0f72f4735e9f9df8a2f59ab228a9ede5a321e1`. Both link a parsed call returning 42. All three commands preserve the two ordered parser diagnostics and prior outputs on a damaged file, and report incomplete coverage at a diagnostic cap of one. The relocated lexer and the dense fixture meet their existing memory budgets across three serial runs.
+
+## 2026-12-01 — Route booter provider calls through their namespace
+
+<a id="k-booter-provider-namespace-20261201"></a>
+**K-BOOTER-PROVIDER-NAMESPACE-20261201.** [The provider namespace](https://github.com/complyue/cod-project/commit/702a7bbaf7c849da299d61959432faa31889db7d) exposes the rendering and layout names needed by the booter. The files inside the namespace keep their defining identities. Both source commands resolve an unchanged callable interpretation through the published selection and apply the defining contract. The object path also uses the selected executable ordinal.
+
+The specialized seed builds and links the full booter. Both generations check the complete source, emit the pre-move C provider pair byte for byte, and reproduce self-object SHA-256 `a3e863464cd03a0f3d1a478e9142c28c79321fa23200e76bc3f56cdf02540ad2`. Three serial object-built runs meet the existing dense and Lexer memory budgets. Both booters link direct and renamed scalar provider calls at 42. The focused layout calls accept a renamed re-export in both source commands. A different nominal layout and an unexposed helper reject with the prior provider pair intact. The existing standalone object profile still limits independent code that constructs `ABIRecordLayout`.
+
+## 2026-12-01 — Keep graph backings with their published counts
+
+<a id="k-booter-graph-table-holders-20261201"></a>
+**K-BOOTER-GRAPH-TABLE-HOLDERS-20261201.** [The implementation](https://github.com/complyue/cod-project/commit/732c62c4f193b99af09a464b584264fec89dd6bc) places the visit, package, module publication and object publication tables in same-owner products rooted in `GraphRoot`. The scoped dependency handler borrows the holders. After child work, the visitor selects the current array backings and occupied counts. `VisitId` indexes the visit array and remains distinct from string IDs, counts and one-based module ordinals. Published record-field facts distinguish rebindable array fields from fixed fields, and the existing source contracts check the actual owner, target access and escaping failures.
+
+The default specialized seed builds the full compiler. Both booter generations check the full source, match the seed’s C provider pair and reproduce the full object at SHA-256 `8a63eb39c4c2d8f82e1ac8cafc8e7eb967cfb0fa26f35791ee212d224841052a`. Both link the `VisitId` and imported array-field controls at 42. Backing and sibling brands, wrong nominal arrays, foreign owners, fixed fields and readonly receivers reject with prior outputs intact. The exact-capacity, canonical alias, UTF-8 and retained diagnostic controls also pass. Three self-built runs met the dense and lexer memory budgets.
 
 ## 2026-12-01 — Ordinary host modules and direct OS exit
 
 <a id="h-ordinary-host-modules-20261201"></a>
 **H-ORDINARY-HOST-MODULES-20261201.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) the project user chose ordinary procedures and `CString` argument data in preinitialized `os` and `runtime` modules: “只要 using 了就随时可用。” They reserved C `atexit` for native components and module `defer` for CoD, and answered the registered `flush_report()` case: “No. Explicit OS exit calls C `exit` directly.” [D-15 r109](design/ModuleWorlds.md#command-body-and-host-modules) supersedes the [r108 symbolic host exit and predecessor chain](https://github.com/complyue/cod-project/blob/9e4fdb3608d8e0cf70e8ba941712a1797454b324/design/ModuleWorlds.md#command-body-and-exit-handlers) from PRs #107–109. [D-10 r300](design/SymbolicDynamicScope.md#captured-values-and-call-behavior) restores general installed-handler selection. [D-24 r17](design/CallableResultInference.md#the-bottom-result) and glossary edition 5 retain the explicit bottom type and illustrate a direct call. Registry r1444→1445. Acceptance pairs an early dependency read of `argv` with a normal module drain and an explicit OS exit that skips a pending CoD action. Native `atexit` follows C termination rules in the latter case.
+
+## 2026-12-01 — Retain graph spellings and enforce compiler capacity limits
+
+<a id="k-booter-retained-graph-text-20261201"></a>
+**K-BOOTER-RETAINED-GRAPH-TEXT-20261201.** [The booter](https://github.com/complyue/cod-project/commit/8ae359751cf673d015e41db2de464331676066a9) uses one `StringTable` for canonical paths, package roots, retained interface names, and exact quoted literals. Separate revision-relative source sites survive retention, and the LLVM call borrows the graph text until construction returns. The three commands accept the [hard limits](applications/cod-booter/docs/ModuleGraph.md#graph-and-stringtable-capacity-options) from the [confirmed graph contract](#h-booter-graph-capacity-20261201). The launcher adds two `UInt64` arguments to each of its three private generated entries.
+
+The default specialized seed builds the full booter. The seed-built and self-built executables check the unchanged compiler source, emit the seed's provider pair byte for byte, and reproduce the full object at SHA-256 `44ace383b1bef7afe666c2f096e64e1f0e80c981798331eb373f27bf2f432452`. Both link a canonical alias at the entry cap and retain prior artifacts on graph exhaustion, a failed insertion or a failed child open. Two spellings of U+0000 require two entries and decode to the same byte. UTF-8 package ambiguity retains both claims, a UTF-8 enum origin is escaped byte by byte in the C pair, and a linked child reports the exact canonical throw location and renamed exception after its source files are removed. Three self-built fixture runs stayed within the existing memory budgets. The remaining visit and publication backing slots still need grouping with their counts under `GraphRoot`.
 
 ## 2026-12-01 — Nested exit handlers delegate one level outward
 
@@ -283,6 +659,207 @@ On a `MacPro6,1` running macOS 12.7.6, the probe checked the SHA-256 digests of 
 
 <a id="h-domain-composition-type-evaluation-20261130"></a>
 **H-DOMAIN-COMPOSITION-TYPE-EVALUATION-20261130.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50), the project user specified “按需编译将领域模型组合起来的程序，再去执行” and “parse 好以后生成 here-callables 或者 functors， 由 type eval engine 这个 hlvm 执行”. [D-00 §§1/5.2/12](design/RegionalSemanticPlatformCharter.md#52-阶段不是进程的唯一全局属性) clarifies the [prior service example](https://github.com/complyue/cod-project/blob/2bf05112845790e5350ba06f2b4688154a8e5029/design/RegionalSemanticPlatformCharter.md#52-阶段不是进程的唯一全局属性). For [D-15 r101→102](design/ModuleWorlds.md#type-evaluation-engine), parsing `'elem deque[UInt64]'` supplies syntax and evaluation yields `UInt64` under the selected mapping. P-102/P-208 and charter §§5.1/5.4 continue for receiving interpretation, nominal identity and trusted acceptance. This qualifies the production design. The seed and booter retain their existing scope.
+
+## 2026-12-01 — Intern canonical paths in the compiler graph
+
+<a id="k-booter-canonical-paths-20261201"></a>
+**K-BOOTER-CANONICAL-PATHS-20261201.** The [normal compiler graph](https://github.com/complyue/cod-project/commit/9b6c1a5fea8d93071bdf715dcdbd71d4a94b2114) holds its StringTable and path directory in the graph region. The directory maps a canonical `StringId` to a distinct `VisitId`. The root opens its written input before canonicalization. A child miss opens its source before key publication. The synchronous path callback uses the original native byte view and the actual graph holder and allocator. LLVM borrows terminated unit names directly from graph storage. Retained declaration and literal spellings and the public capacity options remain separate work.
+
+In all three commands, a symlink and its multibyte UTF-8 target share one definition. Both generations publish the C provider pair in a UTF-8 directory and link the result, which returns 42. Missing resolution, a distinct conflicting module and a canonical target that fails source open preserve the earlier outputs. The object-built Lexer also exercises an array length over a captured regional field. Its operand now inherits the callback context needed to capture that field’s receiver.
+
+The default specialized seed builds the full booter. The self-built compiler checks the entire compiler closure, matches the previous provider pair and reproduces self-object SHA-256 `185c3ce4c77fbe63d7a8a59a3f590eb0ddfe5aa9312980315ebc95a40a8472ea`. Across three serial object-built runs, dense declarations, providers and object emission peak at 72,692/73,516/95,632 KiB. The Lexer peaks at 69,564/69,924 KiB in its two source modes.
+
+## 2026-12-01 — Initialize regional reference roots
+
+<a id="k-booter-regional-reference-roots-20261201"></a>
+**K-BOOTER-REGIONAL-REFERENCE-ROOTS-20261201.** The [seed and booter](https://github.com/complyue/cod-project/commit/8877b6d024792c00db36b12964ae663886138b35) construct a required product reference root in its actual region, including nested named-array backing. Root projection resolves a relative locator and retains the target's given access. The linked split StringTable runs through the seed and both booter generations. A refused first activation skips every initializer, a refused nested activation preserves the completed marker write, and logical exhaustion requires only the first host activation. Each path releases the acquired region once. An omitted initializer and a writable loan of a readonly root reject with existing artifacts intact. The application graph still uses separate path and spelling storage.
+
+The default specialized seed builds the full booter. The self-built compiler checks the full compiler closure and reproduces the prior provider pair. The two generations emit the same self-object, SHA-256 `e6a3eba17ab57908dd30fae3c323be88accdf016a7f8d3347663171dd50638d2`. Across three serial object-built runs, dense declarations, providers and object emission peak at 72,596/73,340/95,796 KiB. The lexer peaks at 69,432/69,832 KiB in the two source modes.
+
+## 2026-12-01 — Check imported StringTable operations
+
+<a id="k-booter-string-table-imports-20261201"></a>
+**K-BOOTER-STRING-TABLE-IMPORTS-20261201.** The [source call contract](https://github.com/complyue/cod-project/commit/cfb01dd96c5fb343c2af05c8a50f36a097175a47) describes fixed methods on checked array holders using the existing prepared-formal and entered-call completion facts. Holder formals lend their initialized products, and explicit ref-var formals retain their slot semantics. Importers check the selected nominal result, actual owner, access and required allocation capability against the completed interface. Bounds and regional failures follow the represented callee exits.
+
+Both generations check, generate providers for, and link the unchanged split-module StringTable probe. It returns 42 after growth, a duplicate lookup at the cap and UTF-8 retention. A failed growth returns through the capacity catch with the earlier entry visible. A readonly holder, a wrong brand and an invalid return in the exporter preserve the earlier outputs. The compiler graph still uses its existing separate path and spelling storage.
+
+The default specialized seed builds the full booter. Both generations check the full unchanged compiler closure, match the earlier provider pair and reproduce self-object SHA-256 `b033f8209de9e47cc89708737f5bc25dc0b0671b91a4af02dfd6852f317fe6d8`. Across three serial object-built runs, dense declarations, providers and object emission peak at 72,604/73,412/95,980 KiB. The lexer peaks at 69,620/69,876 KiB in the two source modes.
+
+## 2026-12-01 — Consume mixed holders and branded literal results from imports
+
+<a id="k-booter-imported-array-holder-20261201"></a>
+**K-BOOTER-IMPORTED-ARRAY-HOLDER-20261201.** The [published schemas](https://github.com/complyue/cod-project/commit/48e53e292fa91059d956f455a14880e001c5c26b) support imported regional holders with admitted named-array loans and scalar fields. Imported construction consumes the checked defining rows and requires one initializer per field in this profile. Numeric literal results retain their defining brands. Literal-call publication reads the completed type prefix. Both source commands and the object command check the imported holder and link the focused probe with result 42. A duplicate scalar initializer, a different brand with the same backing, and a wrong-owner field preserve earlier outputs.
+
+The unchanged split-module StringTable links and returns 42 through both object compilers, including growth, duplicate lookup at the cap and UTF-8 storage. The two source commands still stop at the ordinary signature for the first imported `intern_string` call. The linked probe uses the generated adapter for its equivalent `proc "C" probe() -> UInt64` entry. Its own provider output remains pending on that source signature.
+
+The default specialized seed builds the full booter. Both compiler generations check the full unchanged booter source closure, reproduce the prior provider pair and emit self-object SHA-256 `14e897112017e69bf0235c68528390c690a4b562a5429339445c469b9876c33e`. Across three serial object-built runs, dense declarations, providers and object emission peak at 72,576/73,304/95,764 KiB. The lexer peaks at 69,400/69,936 KiB in the two source modes.
+
+## 2026-12-01 — Check regional holders with replaceable array fields
+
+<a id="k-booter-regional-array-holder-20261201"></a>
+**K-BOOTER-REGIONAL-ARRAY-HOLDER-20261201.** The [booter checker](https://github.com/complyue/cod-project/commit/3e288bfaba8f1eabf9dd2b08c067d9a204015072) accepts local regional holders with multiple replaceable array fields and scalar bookkeeping. Declaration checking records the branded array schema before field selection. A selected array keeps its index and element domains. A grouped discard accepts a checked array rebind, and an initialized mutable alias of a stored branded-index array can supply an indexed product copy. Previously prepared loans continue to select their original backings. Wrong-owner and readonly replacements fail in all three commands with existing outputs intact.
+
+Both linked compiler generations check, emit and link the local StringTable probe. It returns 42 after growing its regional arrays, preserving an existing ID at the distinct-entry limit and retaining exact UTF-8 bytes and a trailing zero. The split-module StringTable still needs imported branded-result and mixed-holder support.
+
+The default specialized seed builds the full booter. Both generations check the full unchanged entry and its dependencies, match the earlier provider pair and reproduce self-object SHA-256 `ae6fe3b8cb0248a47a62994e8342d0108fda22c97ec833f4f3ac442f64549264`. Across three serial object-built runs, dense declarations, providers and object emission peak at 72,564/73,288/95,796 KiB. The lexer peaks at 69,360/70,124 KiB in the two source modes.
+
+## 2026-12-01 — Store numeric brands in named arrays
+
+<a id="k-booter-branded-array-elements-20261201"></a>
+**K-BOOTER-BRANDED-ARRAY-ELEMENTS-20261201.** The [booter array schema](https://github.com/complyue/cod-project/commit/c124a1ee253433701ea76e2f66ffb30515ba49bd) preserves a `UInt64`-backed numeric element brand independently of the index domain. Regional arrays through renamed imports retain their maximum-value sentinel, typed transfers and checked indexing. Both source commands and the object command reject a different brand, a raw backing fill and a raw backing index on a branded domain. Failed commands preserve the previous provider files and object. The annotated and contextual-fill controls both link and return 42, including the caught bounds path.
+
+The default specialized seed builds the full booter. Both linked generations check the unchanged entry, match the earlier provider files and reproduce self-object SHA-256 `dd7b5bef3a0a0538581a34ab3cbdec4c249d2b0b2a45883bd86a2e77168c3b84`. Across three serial object-built runs, dense declarations, providers and object output peak at 72,476/73,288/95,996 KiB. The lexer peaks at 69,140/69,888 KiB in the two source modes.
+
+## 2026-12-01 — Activate hosted region backing on demand
+
+<a id="k-booter-hosted-region-backing-20261201"></a>
+**K-BOOTER-HOSTED-REGION-BACKING-20261201.** The [hosted POSIX runtime](https://github.com/complyue/cod-project/commit/129fb7062267d969cb04a57c7d660cc88c742b09) reserves a virtual range and activates backing during checked regional reservations. A 2 GiB reservation activates no pages at acquisition. An in-budget refusal keeps the previous prefix and leaves the same aligned offset available on retry. Logical exhaustion requests no host activation. The seed and booter both deliver out of memory on host refusal, including through a forwarded allocator role. A failed root activation skips its initializers and releases the acquired mapping once. A failed virtual reservation acquires no mapping to release. All three booter commands report scratch out of memory and preserve earlier output on injected activation failure. [Graph backing contract](https://github.com/complyue/cod-project/blob/6de509fde64ae66920c598cb8dfcfcb8ed8fa926/applications/cod-booter/docs/ModuleGraph.md#graph-and-stringtable-capacity-options)
+
+The default specialized seed builds the full booter. Both generations check the unchanged entry, match the earlier provider files and reproduce self-object SHA-256 `8794f596c544e0996e45941131c78cc0414cc597faae1659a62ce1c67692769f`. Across three serial object-built runs, dense declarations, providers and object output peak at 72,664/73,104/95,924 KiB. The lexer peaks at 69,268/69,760 KiB in the two source modes.
+
+## 2026-12-01 — Preserve pending completion through dependency visits
+
+<a id="k-booter-pending-dependency-proof-20261201"></a>
+**K-BOOTER-PENDING-DEPENDENCY-PROOF-20261201.** The [module graph](https://github.com/complyue/cod-project/commit/a233507c73a16cbc431dc285611b315e7f856860) carries a proof-only failure through canonical repeats, grouped selectors and re-exports. Both source commands mark the pending-only import incomplete without using a diagnostic slot. A sibling's completion error at 20:11 remains visible at cap one. A missing file keeps its ordinary diagnostic, and a repeated dependency retains its actual finding once with notes at the selecting sites. Rejected visits preserve prior provider files and objects. The importer still needs its dependencies before semantic binding. [Graph publication](applications/cod-booter/docs/ModuleGraph.md#selecting-and-publishing-a-completed-visit)
+
+The [source read](https://github.com/complyue/cod-project/commit/b35c96c732e4e2f00410822c1daf869c8bfec612) releases its tokens before visiting children or binding. Both generations retain the same parser findings through the end of a damaged input. Injecting a token allocation failure reports scratch out of memory in all three commands and preserves the previous outputs.
+
+The default specialized seed builds the full booter. Both generations check the unchanged entry, match the earlier C provider pair and reproduce self-object SHA-256 `6ef8819686bfd5536185120061e529778b2fc31dcc1c0cc45f53aaa60d497c48`. Across three serial object-built runs, dense declarations, providers and object output peak at 72,816/73,492/97,304 KiB. The dense executable prints 42. The lexer peaks at 69,208/69,688 KiB in its two source modes.
+
+## 2026-12-01 — Recover deferred summary findings by call site
+
+<a id="k-booter-deferred-summary-recovery-20261201"></a>
+**K-BOOTER-DEFERRED-SUMMARY-RECOVERY-20261201.** The [completion summary](https://github.com/complyue/cod-project/commit/744adc2c33fca7ca359d845b75036cd4761db348) retains all reached delayed uses of the selected callee. It combines the represented categories into one diagnostic per written site, after ordinary completion findings and under the invocation cap. The shared-callee and distinct-callee controls both report 20:11 and 27:11. Two failure categories use one slot at a single site. Two nested delayed calls sort by written position at 11:13 and 11:18. Cap controls include ordinary findings and sibling imports.
+
+An outer delayed use stays outstanding when its only apparent escape crosses an unresolved earlier drain. Moving the same operation before registration supplies an independent path. A checked harmless registration preserves later evidence, and a mutually dependent pair reports incomplete coverage. The catch and failed-preparation controls still pass. Injected failure allocating diagnostic order preserves the first written finding and the earlier provider pair. The ordinary object command retains its existing first finding and preserves prior objects on rejection. Healthy linked clients return 17/42/9. [Recovery profile](applications/cod-booter/docs/ModuleGraph.md#completing-independent-bodies-after-rejection)
+
+The default specialized seed builds the full booter. Both generations check the unchanged entry, match the earlier C provider pair and reproduce self-object SHA-256 `02c52d3faab30b702464f3dca148693cfbbd670045b889cd3f1aad17b1ef4be1`. Across three serial object-built runs, dense declarations, providers and object output peak at 72,788/73,688/97,696 KiB. The dense executable prints 42. The lexer peaks at 71,536/71,740 KiB in its two source modes.
+
+## 2026-12-01 — Recover from standalone completion failures
+
+<a id="k-booter-standalone-completion-20261201"></a>
+**K-BOOTER-STANDALONE-COMPLETION-20261201.** The [completion walk](https://github.com/complyue/cod-project/commit/311ccfebc0bf9c8255cb0af952294727c90ed8f7) resumes after the first failed event using its recorded finding, bound scopes and first untouched site. Source commands report both standalone checked escapes at 3:25 and 4:24. Cap one leaves work pending and cap two rejects with complete coverage. Sibling imports share the cap. A caught or declared escape is still handled by its ordinary contract. A declared throws bound can feed another caller after the defining body fails. Unexamined same-body work and missing deferred body proofs remain outstanding. A standalone constructor failure can also precede an independent completion finding. [Recovery profile](applications/cod-booter/docs/ModuleGraph.md#completing-independent-bodies-after-rejection)
+
+Both linked generations preserve the first finding and earlier provider files when initial recovery storage fails after either a construction or completion finding. The healthy linked witness returns 17/42/9. The ordinary object command preserves the previous object on rejection. Failure first reported by a late deferred summary still stops at the first retained summary finding.
+
+The default specialized seed builds the full booter. Both generations check the unchanged entry, match the earlier C provider pair and reproduce self-object SHA-256 `b01ecd2670953138e040603f2bcdfcc58328d740a151e96c3c2cb4a9050424b3`. Across three serial runs of the object-built compiler, dense declarations, providers and object output peak at 72,976/73,256/97,204 KiB. The dense executable prints 42. The lexer peaks at 69,728/71,372 KiB in its two source modes.
+
+## 2026-12-01 — Complete independent bodies after operand rejection
+
+<a id="k-booter-independent-completion-20261201"></a>
+**K-BOOTER-INDEPENDENT-COMPLETION-20261201.** The [source checker](https://github.com/complyue/cod-project/commit/5330d392410161c4e6109b67622bbc5dd2f61b81) uses completed operand prerequisites to select independent bodies for ordinary exception construction and completion after a rejected return. Both source commands report the bad return and unrelated checked escape at their original sites. Cap one leaves work pending and cap two is complete. The two-escape case retains both completion findings in phase order. A sibling dependency shares the cap and holds its own import note. Caught and declared exceptions keep their previous treatment. A caller can still use a rejected callee's declared bound, while a deferred use through a relay leaves its missing body proof outstanding. A constructor failure retains its own finding before the independent completion error. Standalone completion-only rejection still stops at its first completion finding. [Recovery profile](applications/cod-booter/docs/ModuleGraph.md#completing-independent-bodies-after-operand-rejection)
+
+Both linked generations preserve the first finding and earlier provider pair when recovery storage or exception-field preparation fails. Healthy clients return 17/42/9, and object rejection preserves the previous object. Non-slot escaping graphs now require a [delayed local consumer](https://github.com/complyue/cod-project/commit/7134987f6d43c214eb642d647ad34549be328af2). The known deferred writer and relay retain their completion diagnostics.
+
+The default specialized seed builds the full booter. Both generations check the unchanged entry, match the earlier C provider pair and reproduce self-object SHA-256 `bd05f78bd98b301d69f9d7ec3ac02d4af34459da4921b914ec2abe2f86606bbc`. Across three serial runs of the object-built compiler, dense declarations, providers and object output peak at 73,024/73,396/96,416 KiB. The linked dense executable prints 42. The lexer peaks at 71,024/69,908 KiB in its two source modes.
+
+## 2026-12-01 — Recover return checks through nested conditionals
+
+<a id="k-booter-nested-return-recovery-20261201"></a>
+**K-BOOTER-NESTED-RETURN-RECOVERY-20261201.** The [operand walker](https://github.com/complyue/cod-project/commit/f637915f52d0374191546812cfe40dc7f21a74ce) reads a rejected body's terminal structure once and keeps the original operand cursor. Independent branches and Boolean guard checks remain available. A blocked wrapper supplies no result or extra finding. The saved nested input reports three arm errors and a later body's independent error in both source commands. Cap three is complete for the nested body alone and incomplete with the fourth check pending. A 12-level conditional reports all 13 returns at its exact cap. An ordinary `else if`, mixed valid and invalid arms, and two separately rejected bodies exercise the same path.
+
+A prior valid division leaves independent completion work outstanding. A bad guard retains its ordinary diagnostic after the prepared arm operands. Injecting failure at each of the recovery plan's two allocations preserves the first return diagnostic and marks remaining checks incomplete. Both source commands preserve the prior provider files. Healthy linked clients return 17/42/9. Rejected object compilation preserves the previous object. [Operand recovery profile](applications/cod-booter/docs/ModuleGraph.md#recovering-from-a-fixed-result-mismatch)
+
+The default specialized seed builds the full booter. Both generations check the unchanged entry, produce the earlier provider pair byte for byte and emit self-objects with SHA-256 `79969a795008734dbbbee0e80d3e266d57e2015f3301a8d52bedb9878d7a1ff0`. Across three serial runs of the object-built compiler, dense declarations, providers and object output peak at 73,304/73,636/96,764 KiB. The dense executable prints 42. The real lexer peaks at 69,436/70,068 KiB in the two source modes.
+
+## 2026-11-30 — Recover independent returns in opposite arms
+
+<a id="k-booter-conditional-return-recovery-20261130"></a>
+**K-BOOTER-CONDITIONAL-RETURN-RECOVERY-20261130.** The [operand walker](https://github.com/complyue/cod-project/commit/f7713100d88ce93275292178d8ad7d1629b74ee6) continues to the second isolated return arm of a sole conditional under its prepared Boolean guard and completed declared result. It skips the dependent join, preserves the first mismatch and checks the other arm once in source order. The saved opposite-arm fixture now reports its two returns and the independent later body's error. A cap of two is ordinary rejection for the isolated two-arm body and incomplete with a further independent body. Both source commands preserve the prior provider pair. Unbraced consequent and C entry controls report both returns. Healthy linked entries return 17 and 42 for the two guard values. Rejected object compilation preserves the previous object.
+
+Nonliteral operands can leave completion work pending. Nested conditionals and an unproved guard continue to report incomplete coverage when a mismatch cuts off independent checks in that body. [Operand recovery profile](applications/cod-booter/docs/ModuleGraph.md#recovering-from-a-fixed-result-mismatch)
+
+The default specialized seed builds the full booter. Both compiler generations check the unchanged entry and match the earlier C provider files byte for byte. Both self-objects have SHA-256 `6338f8256c8a5e781ab72094550c4e44bbe0128cb6c56425b50a20318b0f6d08`. Across three serial runs of the object-built compiler, dense declarations, providers and object output peak at 72,980/73,304/96,260 KiB. The dense executable prints 42. The real lexer peaks at 69,552/69,924 KiB in the two source modes.
+
+## 2026-11-30 — Report independent fixed-result return errors
+
+<a id="k-booter-return-recovery-20261130"></a>
+**K-BOOTER-RETURN-RECOVERY-20261130.** The [source operand walk](https://github.com/complyue/cod-project/commit/8088798bf9f5700424d7dde731cfc306ccf8a0a8) retains explicit scalar return mismatches in fixed ordinary and C entry bodies. It continues from completed declared signatures and withholds rejected body exit facts. Both source commands report two independent literal return errors in source order. A cap of one marks coverage incomplete. A cap of two gives ordinary rejection when those are the only independent obligations. A caller still checks its return against the rejected callee's declared result. A skipped independent branch or pending completion is reported as incomplete even without a cap.
+
+A repeated child retains its two findings once with both import notes. An independent sibling still reports its operand error. All source rejections preserve both provider files. The healthy C entry prints 42 in linked clients of both compiler generations. A rejected object command preserves its prior object.
+
+The default specialized seed builds the full booter. Both generations check the unchanged entry and match the earlier provider files byte for byte. The self-objects have SHA-256 `07daaad939fc43e9accd5a6eeb897c0da246233efe002595d349135f7bc9fc8c`. Across three serial runs of the object-built compiler, dense declarations, providers and object output peak at 73,112/73,632/95,780 KiB. The real lexer peaks at 69,544/70,024 KiB in the two source commands. [Operand recovery and coverage](applications/cod-booter/docs/ModuleGraph.md#recovering-from-a-fixed-result-mismatch)
+
+## 2026-11-30 — Check independent concrete booter source bodies
+
+<a id="k-booter-independent-source-bodies-20261130"></a>
+**K-BOOTER-INDEPENDENT-SOURCE-BODIES-20261130.** The [body demand](https://github.com/complyue/cod-project/commit/56440fe335d4244297fc6634dc6842967630472e) checks each bound concrete ordinary, lexical and C entry body in the source visit. Both source commands reject bad returns in independently uncalled functions, an unselected fixed overload, a lexical definition and a dependency selected only for its type. The builder controls check two-piece construction, readonly allocation and result owner identity. Rejection retains the previous provider pair.
+
+The [formatter checker](https://github.com/complyue/cod-project/commit/421330875cf43509670b1360d499e84d6da8804e) checks the bundled string bodies through the selected local calls and records the exact terminal writer. Local and imported use sites share the completed availability graph. The visible family supplies incoming symbol requirements and the selected method supplies receiver and exit facts. A supplied local call succeeds even when only its unselected overload requires `@sout`. The same call without a binding and the call after restoration reject at the closed use.
+
+The default specialized seed builds the full booter. Both linked generations check the unchanged entry and generate the earlier C provider pair byte for byte. The two self-objects have SHA-256 `3647c31d069936f017309a9aaa6db5f94cf0414229255a9deb5c423511704eca`. With [source tables sized from bound uses](https://github.com/complyue/cod-project/commit/82378d585f5873d056c096a21e255d07728bb8ba), the object-built booter stays within the existing memory budgets. Across three serial Linux runs, dense declarations, providers and object output peak at 72,836/73,468/97,696 KiB. The dense executable prints 42. The real lexer peaks at 69,340/69,804 KiB in the two source modes.
+
+Full template-body and selected-interpretation coverage remain open under [D-20](design/DesignAuthorityRegistry.md#d-20-world-diagnostics). Two independent bad returns in one file still report only the first semantic error.
+
+## 2026-11-30 — Check native entry bodies in both booter source commands
+
+<a id="k-booter-c-entry-source-20261130"></a>
+**K-BOOTER-C-ENTRY-SOURCE-20261130.** The [source checker](https://github.com/complyue/cod-project/commit/2a25630681ffbd58a71cc35226a145ddccfb0de8) derives body obligations from bound C entries and follows their uniquely bound fixed local calls. This covers the three unchanged launcher procedures and their ordinary imports `compile_object`, `check_declarations` and `compile_providers`. The defining visit checks each admitted procedure before publishing its fixed source signature. The caller applies the ordered handle, readonly text and nominal array loans and checks repeated actual owners. The declared enum types the successful result. Existing completed array-read contracts continue to supply their exit facts.
+
+Both source commands reject direct, transitive, cyclic and untaken bad returns reached by a C entry. A renamed mixed-loan import succeeds in both generations. A mismatched shared owner and an invalid exporter with the same header reject with the earlier provider pair intact. Both generations also accept the indexed array-loan compatibility controls. Independent ordinary bodies and other fused-world interpretations remain open under [D-20](design/DesignAuthorityRegistry.md#d-20-world-diagnostics).
+
+The default specialized seed builds the full booter. Both linked generations pass both source commands on the unchanged entry and its dependencies and generate byte-identical provider files matching the seed and prior baseline. Both full self-objects have SHA-256 `6a35ef44287f1c1f3115df3dab86a4e5de3563d1c2ea61355408862a32e6f4eb`.
+
+## 2026-11-30 — Classify intermediate calls without an aggregate plan
+
+<a id="k-booter-statement-result-use-20261130"></a>
+**K-BOOTER-STATEMENT-RESULT-USE-20261130.** [Operand checking](https://github.com/complyue/cod-project/commit/7e62d1f4f0ae48bae328291abdcfe1ccbcb779f7) derives the intermediate statement role from the bound block sequence. The same pending-result path now applies in scalar-only blocks. It seals the omitted void result from the defining body's independent evidence, including a bare return or a return of a declared void call. Using the pending result as a value still gives a located limit and preserves the prior object.
+
+The linked caller-first and scalar controls each return 7. With a writable scalar formal, an operand failure before entry leaves the original 7, an entered failure exposes the callee's write of 11, and successful completion reaches the caller's continuation and returns 111.
+
+Both linked booter generations check the full source and generate the seed's provider pair byte for byte. Both reproduce the focused traces and emit full self-objects with SHA-256 `408e489cded7e48f6a401fd8b69d746233bb94ef4879b1303d42d6e350c12ac0`.
+
+## 2026-11-30 — Return void expressions through their cleanup
+
+<a id="k-booter-void-expression-return-20261130"></a>
+**K-BOOTER-VOID-EXPRESSION-RETURN-20261130.** The [implementation](https://github.com/complyue/cod-project/commit/665fe3bf86e3105357c89ef463f6add82f4c470b) lets the seed translate `return flush()` and `return {{ return; }}` under [D-24](design/CallableResultInference.md#explicit-return-of-a-void-expression). A normally completing void operand contributes independent void evidence. A child with only a throwing path supplies no normal exit. The booter evaluates the operand before routing the existing void return. Its single-brace callback lowering skips the payload copy that previously crashed after the operand ran. The numeric and quoted-token branches of [`scan_token`](applications/cod-booter/cod/Lexer.cod) now use explicit void returns.
+
+Linked direct-call, nested-scope and supplied-callback controls observe operand effects once, then the applicable cleanup. A failure from the operand's finalizer runs receiver cleanup, bypasses the receiver catch for a protected supplier exit and reaches the supplier's caller. The seed's deferred return-state observation sees a pending return only after successful operand cleanup. The booter's body-checking paths reject a void operand in a required-value return and preserve existing artifacts. A minimal C entry without a source body demand still exposes the separate source-checking coverage gap.
+
+The default seed builds the migrated lexer and full booter. Both linked generations pass both full-source commands and produce the same C provider pair as the seed and the previous baseline. Both full self-objects have SHA-256 `757a0fcdfaad8d469040333bdda8c0d8a01dc92182242ba6a983d90c6af0cc4e`.
+
+## 2026-11-30 — Cut over the booter and bundled libraries to namespaces
+
+<a id="k-booter-namespace-cutover-20261130"></a>
+**K-BOOTER-NAMESPACE-CUTOVER-20261130.** The [coordinated layout and loader migration](https://github.com/complyue/cod-project/commit/566a567398a0d3fd9373e0eba5f6a3e3c5bb679b) moves the entry to `applications/cod-booter/cod/__main__.cod`, groups the provider sources, and moves string, ASCII and Deque to `__modu__.cod`. Both frontends accept extensionless namespace operands and explicit ordinary `.cod` operands. The standalone build, library packaging and current examples use these paths under the [existing namespace contract](design/NamespaceModules.md#booter-cutover).
+
+The [booter's checked module visits](https://github.com/complyue/cod-project/commit/c35df6c195d75d276b6accadc56a4721616880aa) publish public and private ranges together. A named relative selection from a parent `__modu__.cod` can reach the canonical descendant's own private binding on a public miss. Bulk and default selections remain public. Both linked booter generations verify a public-first visit, public precedence, private aliases and types, and two nested carriers. Rejected unrelated, escaping, logical and stale private selections preserve the previous object and provider pair.
+
+The default seed builds the migrated booter. Both linked generations check the entire source closure with `--check-declarations` and `--emit-c-provider`. The provider pair matches the seed and the pre-move baseline byte for byte. Both full self-objects have SHA-256 `a4c3e764972c78c76ed02c880616eca91d3673d72e6a68ba12637e19235cbd42`.
+
+## 2026-11-30 — Brand published booter interface rows
+
+<a id="k-booter-interface-row-20261130"></a>
+**K-BOOTER-INTERFACE-ROW-20261130.** [Published interface storage and call receipts](https://github.com/complyue/cod-project/commit/f55bc5dc76c213f4921f24b4c1d1e7b91eef3789) use `InterfaceRow` for module interface headers. The lookup preserves the completed prefix and returns a typed absent row. The caller keeps the row identity through `contracts[header]` and reads the separate executable ordinal from the selected row. The fixed readonly source-query and ordinary object-call profiles preserve the identity and unsigned backing of a branded scalar result. Counts and existing range cursors retain explicit backing boundaries.
+
+Both linked compilers ran the same probe against the real `ModuleInterfaces` definition and a renamed `find_interface` import. It skipped an intervening member row, obtained executable ordinal 61 and caught the one-past bounds error. Prefix and malformed extent checks returned the typed absence. Swapping a raw ordinal into the subscript or passing a row to a raw ordinal formal rejected in all three commands and preserved the existing artifacts.
+
+The default seed builds the full booter. Both linked generations check its full source and produce the seed’s C provider pair byte for byte. The self-object from both generations has SHA-256 `bd0e6a2ec556e53ba79c9526d7491e02ee16e25d1dcf04d24aa5132dd4d8c40d`. The object-built compiler also reproduces the grouped-literal and branded native catalog artifacts.
+
+## 2026-11-30 — Brand syntax rows in the booter
+
+<a id="k-booter-ast-row-20261130"></a>
+**K-BOOTER-AST-ROW-20261130.** [Syntax storage and checked selection provenance](https://github.com/complyue/cod-project/commit/951d16b18426617aedaccefdd5724c09622163aa) use `AstRow` for `ExprNodes`, the aligned `SelectedExports` table and the directive carried by selection and callable receipts. Parser call profiles consume completed branded-array facts and retain their existing owner and completion checks. Revision, prefix and occupancy checks still govern access.
+
+The linked production parser probe fills an occupied slot, then exhausts the one-slot buffer and observes the original slot, root and published count. The callable proof probe accepts correctly typed operands and rejects swapped `AstRow` and `ExportRow` inputs. Both probes reject a raw `UInt64` in place of the branded row. The three rejection routes preserve existing objects and provider files.
+
+The default seed builds the full booter. Both linked generations run both source commands and emit the seed's provider pair byte for byte. The second generation reproduces both probe artifacts and the full self-object with SHA-256 `7069e59e431d2a7bc7aa3db92afe9903ef25c9d522aeffb8dc03730d83f7df57`.
+
+## 2026-11-30 — Brand the booter export table index
+
+<a id="k-booter-export-row-20261130"></a>
+**K-BOOTER-EXPORT-ROW-20261130.** [`ModuleExports` uses `ExportRow`](https://github.com/complyue/cod-project/commit/5b82a09efd72fa480c9b1ac4b5eabe56258968ae) for catalog reads, staging, growth, publication and lookup. Counts and prefix lengths retain their existing representation. A fixed reference field and the workspace callable contracts carry the resolved array identity and index into operand checking. C-backed array views still use the existing `ModuleExport` wire layout. The earlier [branded catalog loan](https://github.com/complyue/cod-project/commit/54b686dee6ddd8875bf5a235e3ba890716acdf5e) and [array slot growth](https://github.com/complyue/cod-project/commit/7379f68b) checks cover foreign backing and saved loans across rebind.
+
+The default seed builds the full booter. Both linked generations check the full source and emit the seed's C provider pair byte for byte. Their self-objects have SHA-256 `cef89439d381c88b7f13fcbbcfa6e449c4f4b07b4651e09ee68d2c30378e0f16`. The object-built compiler also reproduces the grouped-literal and branded-native-catalog artifacts. A fixed workspace field supplies a branded C-record array to an ordinary reader. The reader obtains 61 from the second row and the caller catches the one-past bounds error. A `UInt64` supplied in place of the same branded argument is rejected in all three commands with prior artifacts intact.
+
+<a id="k-booter-branded-fields-20261130"></a>
+**K-BOOTER-BRANDED-FIELDS-20261130.** [Private aggregate fields backed by `UInt8`, `UInt32` or `UInt64`](https://github.com/complyue/cod-project/commit/03b2dabe828761aa59fa051559bcac2b03063b03) retain the declared brand through initialization, field reads and case reception. Linked local and imported product reads and a local sum reception each use the received brand to index its matching table and return 61. Same-width backing and sibling brands reject with prior files intact. The existing C field profile still rejects these fields. The default seed rebuilds the booter, both source commands pass on its full source, and the object-built successor reproduces the fixture objects and provider files byte for byte.
+
+<a id="k-booter-export-row-provenance-20261130"></a>
+**K-BOOTER-EXPORT-ROW-PROVENANCE-20261130.** [Default references, checked selections and callable receipts](https://github.com/complyue/cod-project/commit/53d8825447683657dd8a907080760b2f9b3caad7) preserve `ExportRow`, including its absent value. Fixed ordinary imported calls preserve the identity of an explicitly typed unsigned branded value formal in source checking and object emission. The linked renamed reader and default and explicit selection clients return 61. A backing or sibling brand passed to the reader rejects in all three commands with prior artifacts intact. A bare integer at that imported formal remains a located limit. The seed builds the full booter, the source commands match its provider pair, and the booter links a self-object that reproduces the focused provider and object files.
+
+<a id="k-booter-imported-brand-literals-20261130"></a>
+**K-BOOTER-IMPORTED-BRAND-LITERALS-20261130.** [Fixed imported numeric formals](https://github.com/complyue/cod-project/commit/d46fee68b1daf18ab6309b8ad84b095a269530ac) now type bare and parenthesized nonnegative integer actuals from the completed selected formal. With a `UInt8`-backed brand both linked clients return 61. A bare 256 and an explicitly backing-typed 1 each reject in all three commands with prior artifacts intact. The full source and self-object commands pass and the linked self-built compiler reproduces both focused objects and C provider pairs.
 
 ## 2026-11-30 — Switch bootstrap numeric literals to postfix types
 

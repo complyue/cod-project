@@ -34,7 +34,7 @@ endif
 endif
 find_library = $(or $(shell test -f $(call quote,$(1)) && realpath -e -- $(call quote,$(1))),\
                     $(error CoD library input not found for $(seed): $(1)))
-seed_libraries := $(foreach file,string.cod ASCII.cod,$(call find_library,$(seed_library_dir)/$(file)))
+seed_libraries := $(foreach file,string/__modu__.cod ASCII/__modu__.cod,$(call find_library,$(seed_library_dir)/$(file)))
 llvm_config := $(abspath $(call find_tool,$(LLVM_CONFIG),LLVM_CONFIG))
 clang := $(abspath $(call find_tool,$(CLANG),CLANG))
 runtime_archive := $(abspath $(COD_RUNTIME_ARCHIVE))
@@ -62,8 +62,8 @@ llvm_ldflags := $(call llvm_query,--link-shared --ldflags --libs $(llvm_componen
 llvm_libfiles := $(call llvm_query,--link-shared --libfiles $(llvm_components))
 llvm_libdir := $(call llvm_query,--libdir)
 
-entry := src/__main__.cod
-cod_sources := $(sort $(shell find src -type f -name '*.cod'))
+entry := cod/__main__.cod
+cod_sources := $(sort $(shell find cod -type f -name '*.cod'))
 # A prepared package can shadow the library. Record the marker's presence
 # so removing the package layout also invalidates a previously selected group.
 source_package_marker := $(shell directory=$$(dirname -- "$(or $(realpath $(entry)),$(abspath $(entry)))"); \
