@@ -275,6 +275,11 @@ struct cod_text {
     uint8_t bytes[];
 };
 
+struct cod_lang_host_arguments {
+    uint64_t count;
+    struct cod_text *items[];
+};
+
 struct cod_lexical_allocation {
     struct cod_lexical_allocation *previous;
     void (*release)(void *);
@@ -469,6 +474,13 @@ static void initialize_text(struct cod_text *text, const uint8_t *bytes, uint64_
     text->bytes[size] = 0;
 }
 
+static struct cod_text *copy_text(const uint8_t *bytes, size_t size) {
+    if (size > PTRDIFF_MAX - sizeof(struct cod_text) - 1) return NULL;
+    struct cod_text *text = malloc(sizeof(*text) + size + 1);
+    if (text) initialize_text(text, bytes, size);
+    return text;
+}
+
 static struct cod_text *lexical_text(void **allocations, const uint8_t *bytes, uint64_t size) {
     if (size > PTRDIFF_MAX - sizeof(struct cod_lexical_text) - sizeof(struct cod_text) - 1) return NULL;
     struct cod_lexical_text *object = malloc(sizeof(*object) + sizeof(struct cod_text) + (size_t)size + 1);
@@ -491,14 +503,63 @@ void *cod_lang_native_text_snapshot(const void *input, int c_string) {
         return NULL;
     const size_t size = (size_t)source->size;
     if (c_string && (source->extent == size || source->bytes[size] != 0)) return NULL;
-    struct cod_text *text = malloc(sizeof(*text) + size + 1);
+    struct cod_text *text = copy_text(source->bytes, size);
     if (!text) return NULL;
-    initialize_text(text, source->bytes, size);
     if (!cod_utf8_valid(text->bytes, size) || (c_string && memchr(text->bytes, 0, size))) {
         free(text);
         return NULL;
     }
     return text;
+}
+
+void cod_lang_host_arguments_release(cod_lang_host_arguments *arguments) {
+    if (!arguments) return;
+    for (uint64_t index = 0; index < arguments->count; ++index)
+        free(arguments->items[index]);
+    free(arguments);
+}
+
+int cod_lang_host_arguments_snapshot(int argc, char *const *argv,
+                                     cod_lang_host_arguments **result, uint64_t *bad_index) {
+    if (argc < 0 || (argc && !argv)) {
+        *bad_index = UINT64_MAX;
+        return COD_HOST_ARGUMENTS_INVALID;
+    }
+
+    const uint64_t count = (uint64_t)argc;
+    if (count > (PTRDIFF_MAX - sizeof(cod_lang_host_arguments)) / sizeof(struct cod_text *))
+        return COD_HOST_ARGUMENTS_OUT_OF_MEMORY;
+    cod_lang_host_arguments *arguments =
+        malloc(sizeof(*arguments) + (size_t)count * sizeof(*arguments->items));
+    if (!arguments) return COD_HOST_ARGUMENTS_OUT_OF_MEMORY;
+    arguments->count = 0;
+
+    for (uint64_t index = 0; index < count; ++index) {
+        const char *argument = argv[index];
+        const size_t size = argument ? strlen(argument) : 0;
+        if (!argument || !cod_utf8_valid((const uint8_t *)argument, size)) {
+            cod_lang_host_arguments_release(arguments);
+            *bad_index = index;
+            return COD_HOST_ARGUMENTS_INVALID;
+        }
+        struct cod_text *text = copy_text((const uint8_t *)argument, size);
+        if (!text) {
+            cod_lang_host_arguments_release(arguments);
+            return COD_HOST_ARGUMENTS_OUT_OF_MEMORY;
+        }
+        arguments->items[index] = text;
+        arguments->count++;
+    }
+    *result = arguments;
+    return COD_HOST_ARGUMENTS_READY;
+}
+
+uint64_t cod_lang_host_arguments_count(const cod_lang_host_arguments *arguments) {
+    return arguments->count;
+}
+
+const void *cod_lang_host_arguments_at(const cod_lang_host_arguments *arguments, uint64_t index) {
+    return index < arguments->count ? arguments->items[index] : NULL;
 }
 
 static int utf8_boundary(const struct cod_text *text, uint64_t at) {
