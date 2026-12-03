@@ -524,7 +524,7 @@ void *cod_lang_native_text_snapshot(const void *input, int c_string) {
     return text;
 }
 
-void cod_lang_host_arguments_release(cod_lang_host_arguments *arguments) {
+static void discard_host_arguments(cod_lang_host_arguments *arguments) {
     if (!arguments) return;
     for (uint64_t index = 0; index < arguments->count; ++index)
         free(arguments->items[index]);
@@ -533,6 +533,10 @@ void cod_lang_host_arguments_release(cod_lang_host_arguments *arguments) {
     free(arguments->entry_module_path);
     free(arguments->launcher_executable);
     free(arguments);
+}
+
+void cod_lang_host_arguments_release(cod_lang_host_arguments *arguments) {
+    discard_host_arguments(arguments);
 }
 
 int cod_lang_host_arguments_snapshot(int argc, char *const *argv,
@@ -554,13 +558,13 @@ int cod_lang_host_arguments_snapshot(int argc, char *const *argv,
         const char *argument = argv[index];
         const size_t size = argument ? strlen(argument) : 0;
         if (!argument || !cod_utf8_valid((const uint8_t *)argument, size)) {
-            cod_lang_host_arguments_release(arguments);
+            discard_host_arguments(arguments);
             *bad_index = index;
             return COD_HOST_ARGUMENTS_INVALID;
         }
         struct cod_text *text = copy_text((const uint8_t *)argument, size);
         if (!text) {
-            cod_lang_host_arguments_release(arguments);
+            discard_host_arguments(arguments);
             return COD_HOST_ARGUMENTS_OUT_OF_MEMORY;
         }
         arguments->items[index] = text;
