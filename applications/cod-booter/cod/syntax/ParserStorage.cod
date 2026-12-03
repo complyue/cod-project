@@ -3380,6 +3380,26 @@ export func inspect_construction(nodes:const ExprNodes in N, revision:UInt64, us
     };
 }
 
+export func inspect_managed_array_construction(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    sites:ConstructionSites in R) -> UInt64 where {const owner N, owner R} {
+    if (at >= used || at >= nodes.size) return no_node();
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            ManagedConstruction { val requested <-, val initializer <-, val reuser <-, } -> {
+                if (!read_construction_type(nodes, revision, at, requested, sites) ||
+                    !published_syntax_id(nodes, revision, at, initializer) ||
+                    !published_syntax_id(nodes, revision, at, reuser)) return no_node();
+                sites.initializer <- initializer.index;
+                if (construction_initializer(nodes, revision, initializer.index, sites) != (PositionalConstruction:ConstructionSyntax))
+                    return no_node();
+                reuser.index
+            };
+            _ -> no_node()
+        };
+        Vacant -> no_node()
+    }
+}
+
 export func reserves_storage(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64) -> bool
     where {const owner N} {
     ref sites = make ConstructionSites {

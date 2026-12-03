@@ -87,7 +87,7 @@ using "./../syntax/ParserStorage.cod" {
 using "./../syntax/ParserStorage.cod" {
     ExprNodes, published_syntax_id, len as syntax_len, no_node,
     is_function,
-    inspect_assignment, AssignmentSites, ConstructionSites, inspect_construction,
+    inspect_assignment, AssignmentSites, ConstructionSites, inspect_construction, inspect_managed_array_construction,
     inspect_bounded_erasure, ReservationInitializerSites, inspect_reservation_initializer, formal_raw_target,
     inspect_group, is_scope_block, SequenceEntry, inspect_sequence_entry, first_sequence_entry, block_tail,
     DeferSites, inspect_defer, syntax_first, syntax_past, owner_constraint_syntax, binds_local_storage, is_lexical_callable_definition,
@@ -219,7 +219,8 @@ using "./NativeDeclarations.cod" SuppliedView {
     OrdinaryHereArrayReceiver, ImportedHereCall, ImportedHereArrayReceiver,
     PreparedArgumentLabel, OrdinaryHereWrapper, OrdinaryHereInvocation,
     PreparedSumConstructor, PreparedSumField, PreparedSumFieldDestination, PreparedSumConstruction, PreparedSumArgument,
-    ObjectScalarIndex, ReadonlyByteRead, PreparedArrayConstruction, PreparedGenericConstruction, CheckedArrayMember, CompletedProductMember, BoundGenericCall, ArraySlotFormal, IndexedArrayDestination,
+    ObjectScalarIndex, ReadonlyByteRead, PreparedArrayConstruction, PreparedManagedArrayConstruction, PreparedGenericConstruction,
+    CheckedArrayMember, CompletedProductMember, BoundGenericCall, ArraySlotFormal, IndexedArrayDestination,
     IndexedArraySource, EmptySumArrayFill, CheckedArraySlotBody, CheckedLiteralCall, CheckedReadonlyCall,
     CheckedScalarFunctionCall, CheckedScalarPredicateCall, SourceLoanProcedureCall, ImportedNiladicProcedure, ImportedExtentFunction, ImportedProductLoanCall,
     CheckedWriterCall, CheckedParserWriterCall, CheckedWorkspaceWriterCall, CheckedSumWriterCall, CheckedArrayCall, CheckedArrayReaderCall, ImportedProductWriter, CheckedImportedArraySlotCall
@@ -2119,14 +2120,16 @@ func check_prepared_array_construction(nodes:const ExprNodes in N, names:const N
     selected:const SelectedExports in E, facts:OperandFacts in F, at:UInt64, used:UInt64, revision:UInt64,
     requested:UInt64, placement:UInt64, length:UInt64, fill:UInt64, owner_site:UInt64,
     type_module_id:UInt64, type_identity_id:UInt64, array_member:UInt64,
-    element:ArraySlotElement, element_module:UInt64, element_identity:UInt64, contextual_region:bool) -> UInt8
+    element:ArraySlotElement, element_module:UInt64, element_identity:UInt64, contextual_region:bool, reuser:UInt64) -> UInt8
     where {const owner N, const owner B, const owner E, owner F} {
     ref syntax = make ConstructionSites {
         requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
         initializer <- no_node(); contents <- no_node()
     };
-    if (requested >= at || length >= at || owner_site >= used ||
-        inspect_construction(nodes, revision, used, at, syntax) != PositionalConstruction ||
+    val matching_shape <- if (reuser == no_node()) {
+        inspect_construction(nodes, revision, used, at, syntax) == PositionalConstruction
+    } else { inspect_managed_array_construction(nodes, revision, used, at, syntax) == reuser };
+    if (requested >= at || length >= at || owner_site >= used || !matching_shape ||
         syntax.requested != requested || syntax.placement != placement || syntax.queried_operand != no_node())
         return invalid_operand_tree();
     ref count_entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
@@ -2149,7 +2152,7 @@ func check_prepared_array_construction(nodes:const ExprNodes in N, names:const N
     val sum <- element == (SumArrayElement:ArraySlotElement);
     val local_region <- placement != no_node() && names[placement].kind == owned_region_binding();
     if (placement == no_node()) {
-        if (!contextual_region && names[at].scope != owner_site) return unproved_owner()
+        if (!contextual_region && reuser == no_node() && names[at].scope != owner_site) return unproved_owner()
     } else {
         if (placement >= at || owner_site >= placement || names[placement].declaration != owner_site)
             return unproved_owner();
@@ -2179,6 +2182,10 @@ func check_prepared_array_construction(nodes:const ExprNodes in N, names:const N
         complete_integer_operand(facts, length, scalar_u64(), 0:UInt64, 0:UInt64, builtin_u64())
     } else { require_widening_u64(nodes, facts, length) };
     if (diagnostic != 0:UInt8) return diagnostic;
+    if (reuser != no_node() && facts[reuser].kind == never_result()) {
+        set_result(facts, at, never_result());
+        return 0:UInt8
+    };
     if (!raw) {
         if (facts[fill].kind == never_result()) { set_result(facts, at, never_result()); return 0:UInt8 };
         if (element_kind != 0:UInt8) {
@@ -2214,6 +2221,32 @@ func check_prepared_array_construction(nodes:const ExprNodes in N, names:const N
     facts[at].allocation_owner <- owner_site;
     # An explicit owner role carries an allocator requirement to its caller.
     if (placement != no_node() && !local_region) { require_owner(facts, owner_site, (ManagedAllocator:OwnerRequirement)) };
+    return 0:UInt8
+}
+
+func check_managed_reuser(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    facts:const OperandFacts in F, at:UInt64, claim:UInt64, reuser:UInt64, member:UInt64,
+    used:UInt64, revision:UInt64) -> UInt8 where {const owner N, const owner B, const owner L, const owner F} {
+    if (claim >= used || reuser >= at || facts[claim].kind != fitted_extent() ||
+        facts[claim].reception != nullable_ptr() || facts[claim].array_member != member)
+        return unproved_call_target();
+    val scope <- enclosing_callable(nodes, names, names[at].scope);
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    if (inspect_callable(nodes, revision, used, scope, callable) != ModuleCallable || callable.function_form ||
+        inspect_callable(nodes, revision, used, claim, callable) != ModuleCallable)
+        return unproved_call_target();
+    ref first = make UInt64 { no_node() };
+    if (!signature_formals(nodes, revision, used, callable.signature, first) || first >= used)
+        return unproved_call_target();
+    val count <- links[first].next;
+    if (count >= used || links[count].next != no_node() || facts[count].kind != scalar_u64() ||
+        facts[count].reception != local_place() || facts[first].owner != facts[claim].owner ||
+        facts[first].reception != borrowed_ref() || facts[first].target_readonly != 0:UInt8)
+        return unproved_call_target();
+    if (facts[reuser].reception != borrowed_ref() || facts[reuser].identity == no_node() ||
+        facts[reuser].identity != facts[first].identity || facts[reuser].identity_module != facts[first].identity_module)
+        return wrong_operand_type();
+    if (facts[reuser].target_readonly != 0:UInt8) return expected_writable_place();
     return 0:UInt8
 }
 
@@ -12557,7 +12590,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 actual_owner <- if (contextual == no_node()) { owner_site } else { contextual };
                 array_problem <- check_prepared_array_construction(nodes, names, selected, facts, at, used, revision,
                     requested, placement, length, fill, actual_owner, module, identity, member, element, element_module,
-                    declared_element, contextual != no_node());
+                    declared_element, contextual != no_node(), no_node());
                 if (array_problem == 0:UInt8 && facts[at].kind == source_array_loan()) {
                     facts[at].array_index_module <- index_module;
                     facts[at].array_index_identity <- index_identity;
@@ -12572,6 +12605,37 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     if (contextual == no_node()) { require_owner(facts, owner_site, (ManagedAllocator:OwnerRequirement)) }
                 };
                 return array_problem
+            };
+            PreparedManagedArrayConstruction {
+                val requested <-, val placement <-, val length <-, val fill <-, val owner_site <-,
+                val member <-, val reuser <-, val claim <-,
+            } -> {
+                actual_owner <- owner_site;
+                if (facts[length].kind != never_result() && facts[reuser].kind != never_result()) {
+                    array_problem <- check_managed_reuser(nodes, names, links, facts, at, claim, reuser, member, used, revision);
+                    if (array_problem != 0:UInt8) return array_problem;
+                    actual_owner <- facts[reuser].owner;
+                    if (placement != no_node() && actual_owner != owner_site)
+                        return owner_conflict(nodes, actual_owner, owner_site);
+                    if (actual_owner >= used || (!owner_parameter(nodes, actual_owner) &&
+                        region_holder_access(nodes, actual_owner) != WritableRegionHolder))
+                        return unproved_owner();
+                    if (owner_constraint_syntax(nodes, actual_owner) == ReadonlyOwnerConstraint)
+                        return readonly_owner_argument();
+                };
+                array_problem <- check_prepared_array_construction(nodes, names, selected, facts, at, used, revision,
+                    requested, placement, length, fill, actual_owner, 0:UInt64, no_node(), member, ByteArrayElement,
+                    0:UInt64, no_node(), false, reuser);
+                if (array_problem != 0:UInt8 || facts[length].kind == never_result() || facts[reuser].kind == never_result())
+                    return array_problem;
+                facts[at].call_definition <- claim;
+                facts[at].allocation_owner <- actual_owner;
+                facts[at].array_index_backing <- builtin_u64();
+                if (owner_parameter(nodes, actual_owner)) {
+                    require_owner(facts, actual_owner, (ManagedAllocator:OwnerRequirement));
+                    require_regional_owner(facts, actual_owner)
+                };
+                return 0:UInt8
             };
             PreparedGenericConstruction { val owner_site <-, val member <-, } -> {
                 if (owner_site >= used || names[at].scope != owner_site) return unproved_owner();
@@ -14585,6 +14649,9 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
             StoredExtentField { val formal_owner <-, } -> formal_owner;
             _ -> false
         }))) { (formal_regions <- true):void };
+        if (at < views.size && (case views[at] of { PreparedManagedArrayConstruction -> true; _ -> false })) {
+            (formal_regions <- true):void
+        };
         if (inspect_declaration(nodes, tree.revision, tree.used, at, declaration) == NominalRecord) {
             prepare_product_layout(nodes, names, links, facts, at, tree.revision, tree.used, declaration.entries);
         };

@@ -23,7 +23,7 @@ using "./AggregateObjectPlan.cod" {
         DeliverBitsResult, SnapshotBitsReturn, ReceiveBitsCall, AdditionCopies, SnapshotProductArgument, SnapshotProductLocal,
         ConstructReferenceRecord, ReadProductRootReceiver, ProjectProductRoot, ProjectStoredReference,
         InitializeStoredReference, InitializeBitsField, ReceiveBitsFields, ReceiveBitsField,
-        ProjectBitsField, ConstructArray, IndexArray, ReplaceBits, GenericOperationCopy, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField
+        ProjectBitsField, ConstructArray, ConstructManagedArray, IndexArray, ReplaceBits, GenericOperationCopy, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField
     }
 };
 using "./../semantics/OperandChecking.cod" { unsigned_conversion_extent, scalar_representation, unresolved_integer };
@@ -915,6 +915,13 @@ func prepare_call_owner(nodes:const ExprNodes in N, facts:const OperandFacts in 
         prepare_owner_address(nodes, facts, code, plan, state, owner_site, destination);
         return
     };
+    prepare_storage_owner_view(nodes, facts, code, plan, state, owner_site, destination)
+}
+
+func prepare_storage_owner_view(nodes:const ExprNodes in N, facts:const OperandFacts in F,
+    code:NativeCommands in C, plan:NativePlan in P, state:const LoweringState in R,
+    owner_site:UInt64, destination:UInt64) -> void
+    where {const owner N, const owner F, owner C, owner P, const owner R} {
     val view <- incoming_storage_view(facts, owner_site);
     if (view != no_node()) {
         emit(code, plan, copy_word(), destination, view);
@@ -3553,6 +3560,74 @@ func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, link
         data_offset, stride, words, layout, packed_byte, c_layout)
 }
 
+func lower_managed_array(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in I, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    at:UInt64, length:UInt64, fill:UInt64, reuser:UInt64, claim:UInt64) -> void
+    where {const owner N, const owner B, const owner L, const owner I, const owner F, const owner S,
+           owner C, owner P, owner R} {
+    lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, length);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, reuser);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    if (facts[at].call_definition != claim) { plan.diagnostic <- invalid_native_module(); return };
+    val owner_site <- facts[at].allocation_owner;
+    val view <- new_slot(plan);
+    prepare_storage_owner_view(nodes, facts, code, plan, state, owner_site, view);
+    if (plan.diagnostic != 0:UInt8) return;
+    val selection <- new_slot(plan);
+    val presence <- new_slot(plan);
+    emit(code, plan, allocate_words(), selection, fitted_descriptor_words());
+    emit(code, plan, pass_argument(), slot(reuser), 0:UInt64);
+    emit(code, plan, pass_argument(), view, 0:UInt64);
+    emit(code, plan, pass_argument(), slot(length), 0:UInt64);
+    emit(code, plan, pass_argument(), selection, 0:UInt64);
+    command(code, plan, invoke_function(), plan.function_base + claim, presence, call_category(), call_site());
+    propagate_invocation_failure(code, plan, state, presence, no_node());
+    val fill_value <- no_node();
+    if (fill != no_node()) {
+        lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, fill);
+        if (!state.live || plan.diagnostic != 0:UInt8) return;
+        (fill_value <- slot(fill)):void
+    };
+    initialize_managed_storage(code, plan, state, slot(at), selection, presence, view, slot(length), fill_value,
+        syntax_first(nodes, state.syntax_used, at))
+}
+
+func initialize_managed_storage(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    storage:UInt64, selection:UInt64, presence:UInt64, view:UInt64, length:UInt64, fill:UInt64, first:UInt64)
+    -> void where {owner C, owner P, owner R} {
+    val controller <- descriptor_load(code, plan, view, 0:UInt64);
+    val reuse <- new_block(plan);
+    val fresh <- new_block(plan);
+    val ready <- new_block(plan);
+    val count <- new_slot(plan);
+    val header <- new_slot(plan);
+    emit(code, plan, word_constant(), header, 16:UInt64);
+    command(code, plan, branch_equal(), presence, 0:UInt64, fresh, reuse);
+    position(code, plan, state, reuse);
+    val offset <- descriptor_load(code, plan, selection, extent_offset_word());
+    val bytes <- descriptor_load(code, plan, selection, extent_bytes_word());
+    val shape <- descriptor_load(code, plan, selection, fit_count_word());
+    emit(code, plan, copy_word(), count, shape);
+    command(code, plan, region_address(), storage, controller, offset, bytes);
+    finish_block(code, plan, state, ready);
+    position(code, plan, state, fresh);
+    val maximum <- new_slot(plan);
+    val fits <- new_slot(plan);
+    val stride <- new_slot(plan);
+    emit(code, plan, copy_word(), count, length);
+    emit(code, plan, word_constant(), maximum, 9223372036854775807:UInt64 - 16:UInt64);
+    emit(code, plan, word_constant(), stride, 1:UInt64);
+    command(code, plan, compare_words(), fits, count, maximum, at_most_words());
+    reserve_array_extent(code, plan, state, storage, controller, no_node(), count, fits,
+        stride, header, 8:UInt64, first, false);
+    finish_block(code, plan, state, ready);
+    position(code, plan, state, ready);
+    initialize_array_payload(code, plan, state, storage, count, fill, header,
+        16:UInt64, 1:UInt64, 1:UInt64, no_node(), true, no_node())
+}
+
 func initialize_array_payload(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
     storage:UInt64, count:UInt64, fill_value:UInt64, header:UInt64, data_offset:UInt64, stride:UInt64,
     words:UInt64, layout:UInt64, packed_byte:bool, c_layout:UInt64) -> void
@@ -5101,6 +5176,11 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
             ConstructArray { val length <-, val fill <-, val words <-, val layout <-, val packed_byte <-, val c_layout <-, } -> {
                 lower_array(nodes, names, links, interfaces, facts, sites, code, plan, state,
                     at, length, fill, words, layout, packed_byte, c_layout);
+                return
+            };
+            ConstructManagedArray { val length <-, val fill <-, val reuser <-, val claim <-, } -> {
+                lower_managed_array(nodes, names, links, interfaces, facts, sites, code, plan, state,
+                    at, length, fill, reuser, claim);
                 return
             };
             IndexArray { val array <-, val index <-, val stride <-, val byte_stride <-, } -> {

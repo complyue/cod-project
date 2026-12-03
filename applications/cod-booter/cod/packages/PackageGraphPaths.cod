@@ -229,35 +229,39 @@ proc prepare_resolved_module(
     }
 }
 
-proc resolve_host_module(handle destination:PathOwner in P, bundle:const SourceBytes in B,
+proc resolve_bundled_module(handle destination:PathOwner in P, bundle:const SourceBytes in B,
     module:const SourceBytes in M) -> CompilerStatus where {owner P, const owner B, const owner M} {
     val prepared <- prepare_package_module(destination, bundle, 0:UInt64, bundle.size, module, 0:UInt64, module.size);
     return if (prepared == 0:UInt64) { Complete } else { OpenFailed }
 }
 
-func retain_host_module(packages:PackageInputs in G, key:const SourceBytes in K)
+func retain_bundled_module(packages:PackageInputs in G, key:const SourceBytes in K, managed_vector:bool)
     -> CompilerStatus where {owner G, const owner K} {
     ref retained = make SourceBytes(key.size, 0:UInt8) in G;
     for (index in 0:UInt64 .. key.size) { (retained[index] <- key[index]):void };
-    (packages.host_module = retained):void;
+    if (managed_vector) {
+        (packages.managed_vector_module = retained):void
+    } else {
+        (packages.host_module = retained):void
+    };
     return Complete
 }
 
-proc read_installed_host_module(packages:PackageInputs in G, handle directory:BundledDirectory in B,
-    handle destination:PathOwner in P, module:const SourceBytes in M) -> CompilerStatus
+proc read_installed_bundled_module(packages:PackageInputs in G, handle directory:BundledDirectory in B,
+    handle destination:PathOwner in P, module:const SourceBytes in M, managed_vector:bool) -> CompilerStatus
     throws PathNotReadyException where {owner G, const owner B, owner P, const owner M} {
     val prepared <- bundled_directory_use(directory) (bundle) => {
-        continue resolve_host_module(destination, bundle, module);
+        continue resolve_bundled_module(destination, bundle, module);
     };
     if (prepared != Complete) return Complete;
     const ref inputs = packages;
-    val retained <- path_key(destination) (key) => { continue retain_host_module(inputs, key); };
+    val retained <- path_key(destination) (key) => { continue retain_bundled_module(inputs, key, managed_vector); };
     return retained;
 }
 
 # Capture the actual bundled resource before a relative alias can publish its visit.
 # An unavailable bundled resource leaves ordinary package diagnostics to their existing path.
-export proc prepare_host_module(packages:PackageInputs in G) -> CompilerStatus where {owner G} {
+export proc prepare_bundled_module_paths(packages:PackageInputs in G) -> CompilerStatus where {owner G} {
     try {
         own handle directory:BundledDirectory <- make own handle BundledDirectory();
         own handle destination:PathOwner <- make own handle PathOwner();
@@ -266,7 +270,16 @@ export proc prepare_host_module(packages:PackageInputs in G) -> CompilerStatus w
         name[1:UInt64] <- 115:UInt8;
         ref module = make SourceBytes(module_target_length(name, 0:UInt64, name.size), 0:UInt8);
         write_module_target(name, 0:UInt64, name.size, module);
-        return read_installed_host_module(packages, directory, destination, module);
+        val host <- read_installed_bundled_module(packages, directory, destination, module, false);
+        if (host != Complete) return host;
+        ref vector = make SourceBytes(12:UInt64, 0:UInt8);
+        vector[0:UInt64] <- 114:UInt8; vector[1:UInt64] <- 101:UInt8; vector[2:UInt64] <- 117:UInt8;
+        vector[3:UInt64] <- 115:UInt8; vector[4:UInt64] <- 101:UInt8; vector[5:UInt64] <- 47:UInt8;
+        vector[6:UInt64] <- 118:UInt8; vector[7:UInt64] <- 101:UInt8; vector[8:UInt64] <- 99:UInt8;
+        vector[9:UInt64] <- 116:UInt8; vector[10:UInt64] <- 111:UInt8; vector[11:UInt64] <- 114:UInt8;
+        ref vector_file = make SourceBytes(module_target_length(vector, 0:UInt64, vector.size), 0:UInt8);
+        write_module_target(vector, 0:UInt64, vector.size, vector_file);
+        return read_installed_bundled_module(packages, directory, destination, vector_file, true);
     } catch (error:const BundledDirectoryException) {
         return Complete
     } catch (error:const PathStorageException) {
@@ -276,16 +289,24 @@ export proc prepare_host_module(packages:PackageInputs in G) -> CompilerStatus w
     }
 }
 
-export func matches_host_module(packages:const PackageInputs in G, keys:const SourceBytes in G,
-    first:UInt64, past:UInt64) -> bool where {const owner G} {
-    const ref host = packages.host_module;
-    if (host.size == 0:UInt64 || first >= past || past - first != host.size || past > keys.size) return false;
-    for (index in 0:UInt64 .. host.size) {
-        if (keys[first + index] != host[index]) return false
+func matches_bundled_module(module:const SourceBytes in M, keys:const SourceBytes in G,
+    first:UInt64, past:UInt64) -> bool where {const owner M, const owner G} {
+    if (module.size == 0:UInt64 || first >= past || past - first != module.size || past > keys.size) return false;
+    for (index in 0:UInt64 .. module.size) {
+        if (keys[first + index] != module[index]) return false
     };
     return true
 }
 
+export func matches_host_module(packages:const PackageInputs in G, keys:const SourceBytes in G,
+    first:UInt64, past:UInt64) -> bool where {const owner G} {
+    return matches_bundled_module(packages.host_module, keys, first, past)
+}
+
+export func matches_managed_vector_module(packages:const PackageInputs in G, keys:const SourceBytes in G,
+    first:UInt64, past:UInt64) -> bool where {const owner G} {
+    return matches_bundled_module(packages.managed_vector_module, keys, first, past)
+}
 export proc prepare_logical_dependency(
     handle entry:PathOwner in A, handle opened:SourceRevision in S,
     handle diagnostic:DiagnosticDestination in D, handle destination:PathOwner in P,

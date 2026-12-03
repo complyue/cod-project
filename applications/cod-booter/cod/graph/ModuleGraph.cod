@@ -26,7 +26,8 @@ using "./../NativeDiagnostics.cod" PackageDiagnosticKind { InvalidModulePath, Pa
 using "./../NativeModuleInputs.cod" DirectoryStorageException;
 using "./../packages/LoadPackageInputs.cod" load_package_inputs;
 using "./../packages" {
-    PackageInputs, PackageEdge, prepare_logical_dependency, report_package_issue, prepare_host_module, matches_host_module,
+    PackageInputs, PackageEdge, prepare_logical_dependency, report_package_issue, prepare_bundled_module_paths,
+    matches_host_module, matches_managed_vector_module,
     package_issue, package_delivery_failure, dependency_diagnostics_incomplete,
 }
 using "./../NativeDiagnostics.cod" {
@@ -127,7 +128,7 @@ using "./../semantics/NativeDeclarations.cod" { forwarded_array_reader, finish_a
 using "./../semantics/SourceContracts.cod" { finish_text_predicates, finish_closed_source_functions, object_exit_exports, complete_object_scoped_exits, publish_object_call_exits, finish_text_writer_contracts, finish_niladic_procedure };
 using "./../semantics/NativeDeclarations.cod" {
     ModulePublication, NativeDeclarationResult, prepare_module_calls, prepare_object_array_operands, check_module_interfaces,
-    complete_named_array_operands,
+    complete_named_array_operands, prepare_managed_vector_claim,
     publish_interfaces, first_source_handle_callable, first_byte_function, finish_byte_function, first_array_slot_work,
     finish_array_slot_body, first_source_call_profile, readonly_indexed_byte_reader, prepared_formatting_method,
     publish_module_exports, publish_namespace_bindings, has_object_native_interface, stage_object_native_interfaces, prepare_object_native_calls, SuppliedViews, SuppliedView { NoSuppliedView, CheckedReadonlyReader },
@@ -883,7 +884,8 @@ func bind_graph_names(source:const SourceBytes in S, nodes:const ExprNodes in W,
                       interfaces:const ModuleInterfaces in G, interface_count:UInt64, selected:SelectedExports in W,
                       names:NameBindings in W, work:NameWork in W, facts:AggregateFacts in F,
                       views:SuppliedViews in H,
-                      result:ModuleBindingResult in R, native:bool, allow_structural:bool, recovery:ProductTypeRecovery in P) -> bool
+                      result:ModuleBindingResult in R, native:bool, allow_structural:bool,
+                      bundled_managed_vector:bool, recovery:ProductTypeRecovery in P) -> bool
     where {const owner S, owner W, const owner G, const owner C, owner F, owner H, owner R, owner P} {
     ref members = make ExportResolutionResult { diagnostic <- 0:UInt8; node <- no_node(); };
     if (!resolve_enum_selections(source, nodes, result.frontend.tree.used, result.frontend.tree.revision,
@@ -917,6 +919,10 @@ func bind_graph_names(source:const SourceBytes in S, nodes:const ExprNodes in W,
             }
         };
         return false
+    };
+    if (bundled_managed_vector) {
+        prepare_managed_vector_claim(source, nodes, names, work, views,
+            result.frontend.tree.root, used, result.frontend.tree.revision)
     };
     ref checked = make NativeDeclarationResult { diagnostic <- 0:UInt8; node <- no_node(); source_interface_rows <- no_node() };
     val prepared <- prepare_module_calls(nodes, names, selected, interfaces, interface_count, facts, work, views,
@@ -2122,6 +2128,7 @@ data ModuleBindingWorkspace {
     const ref object_prefixes:const ObjectPrefixes,
     const ref progress:ModuleProgressRows,
     interface_allowance:UInt64,
+    bundled_managed_vector:bool,
     const ref facts:OperandFacts,
     const ref owners:CallOwners,
     const ref sites:CompletionSites,
@@ -2304,7 +2311,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     if (!bind_graph_names(source, nodes, spellings, spelling_size, checked_selections, checked_used,
                           published_interfaces, interface_count, selected, names, work,
-                          aggregate_facts, views, result, native, structural, recovery)) {
+                          aggregate_facts, views, result, native, structural, workspace.bundled_managed_vector, recovery)) {
         if (recovery.count != 0:UInt64) {
             val reported <- report_product_type_failures(source, lines, diagnostic, nodes, work,
                 recovery, used, keys, key_first, key_past, run);
@@ -3450,6 +3457,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             staged = staged; export_names = export_names; export_uses = export_uses; defaults = staged_defaults;
             checked_selections = checked_selections; callable_uses = callable_uses; object_prefixes = object_prefixes;
             progress = progress; interface_allowance <- interface_allowance; facts = facts;
+            bundled_managed_vector <- matches_managed_vector_module(packages, graph_bytes, key_first, key_past);
             owners = owners; sites = sites;
         };
         const ref checked_methods = objects.methods;
@@ -3559,7 +3567,7 @@ export proc compile_graph(handle input:Path in A, handle diagnostic:DiagnosticDe
         ref key = make KeyLookup {
             id <- no_visit(); canonical <- no_string(); first <- 0:UInt64; past <- 0:UInt64
         };
-        if (prepare_host_module(packages) != Complete) {
+        if (prepare_bundled_module_paths(packages) != Complete) {
             report_scratch_error(diagnostic, 3:UInt32);
             return ScratchFailed
         };

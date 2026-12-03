@@ -79,7 +79,7 @@ using "./../syntax/ParserStorage.cod" SelectionSyntax { InvalidSelection, Select
 using "./../syntax/ParserStorage.cod" LogicalSyntax { LogicalNot, LogicalAnd, LogicalOr };
 using "./../syntax/ParserStorage.cod" RhsEvaluation { ConditionalRhs };
 using "./../syntax/ParserStorage.cod" ConstructionSyntax {
-    PositionalConstruction, BracedConstruction, StorageReservation
+    PositionalConstruction, BracedConstruction, StorageReservation, InvalidConstruction
 };
 using "./../syntax/ParserStorage.cod" AssignmentSyntax {
     PlaceTransfer, PlaceRebind, FieldTransfer, FieldRebind, AugmentedPlaceTransfer,
@@ -107,7 +107,7 @@ using "./../syntax/ParserStorage.cod" {
     HereSites, inspect_here_invocation, inspect_here_actual, name_syntax, completion_operand, RangeSites, RangeBounds, inspect_range_header, inspect_range_loop, no_node,
     is_function,
     BinaryOperands, named_operator_at, inspect_assignment, AssignmentSites,
-    ConstructionSites, inspect_construction, NamedThrowSites, inspect_named_throw,
+    ConstructionSites, inspect_construction, inspect_managed_array_construction, NamedThrowSites, inspect_named_throw,
     IndexSites, inspect_index_selection, FieldSelectionSites, inspect_field_selection,
     SumArmSites, inspect_sum_arm,
     LogicalSites, inspect_logical,
@@ -2328,7 +2328,7 @@ func resolve_sum_construction(source:const SourceBytes in S, nodes:const ExprNod
 }
 
 func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
-                          work:NameWork in W, state:NameState in R, at:UInt64) -> void
+                          work:NameWork in W, state:NameState in R, at:UInt64, managed:bool) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
     if (state.delayed != no_node()) {
         reject_name(state, at, declaration_in_deferred_group());
@@ -2339,7 +2339,11 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
         requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
         initializer <- no_node(); contents <- no_node();
     };
-    val shape <- inspect_construction(nodes, state.syntax_revision, state.syntax_used, at, construction);
+    val reuser <- no_node();
+    val shape <- if (managed) {
+        reuser <- inspect_managed_array_construction(nodes, state.syntax_revision, state.syntax_used, at, construction);
+        if (reuser == no_node()) { InvalidConstruction } else { PositionalConstruction }
+    } else { inspect_construction(nodes, state.syntax_revision, state.syntax_used, at, construction) };
     val adapted <- adapted_owner_view(nodes, construction.placement);
     val repeated_array_field <- state.repeated && state.field_reference_initializer == at &&
         shape == PositionalConstruction && construction.placement == no_node() && construction.queried_operand == no_node();
@@ -2355,7 +2359,7 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
         reject_name(state, at, invalid_module_tree());
         return;
     };
-    if (resolve_sum_construction(source, nodes, bindings, work, state, at, construction, shape)) return;
+    if (!managed && resolve_sum_construction(source, nodes, bindings, work, state, at, construction, shape)) return;
     val requested <- construction.requested;
     val inline_sum <- state.inline_field_input == at && state.local_sum_input != at;
     if ((state.local_sum_input == at || inline_sum) &&
@@ -2411,7 +2415,7 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
         };
         val imported_enum <- shape == BracedConstruction && kind == ordinary_selection() &&
             bindings[definition].imported_kind == enum_export();
-        val has_array_destination <- construction.placement != no_node() ||
+        val has_array_destination <- managed || construction.placement != no_node() ||
             state.lexical_reference_initializer == at || state.field_reference_initializer == at;
         array_initializer <- shape == PositionalConstruction &&
             !text_initializer && !builder_initializer && !record_initializer &&
@@ -2431,6 +2435,10 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
         } else {};
     };
     if (state.diagnostic != 0:UInt8) return;
+    if (managed && !array_initializer) {
+        reject_name(state, reuser, unsupported_managed_construction());
+        return
+    };
     val owner_name <- construction.placement;
     if (owner_name != no_node()) {
         if (adapted) {
@@ -2504,6 +2512,9 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
         resolve_list(source, nodes, bindings, work, state, tail, false);
         state.local_sum_input <- previous_input;
         state.inline_field_input <- previous_inline;
+        if (managed && state.diagnostic == 0:UInt8) {
+            resolve_expression(source, nodes, bindings, work, state, reuser)
+        };
         return;
     } else {};
     val body <- construction.contents;
@@ -3274,12 +3285,8 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
             case syntax.payload of {
                 OwningRegionBinding -> { resolve_region_local(source, nodes, bindings, work, state, at); return };
                 RegionConstruction -> { reject_name(state, at, unsupported_named_region()); return };
-                ManagedConstruction { val reuser <-, } -> {
-                    if (!published_syntax_id(nodes, state.syntax_revision, at, reuser)) {
-                        reject_name(state, at, invalid_module_tree());
-                        return
-                    };
-                    reject_name(state, reuser.index, unsupported_managed_construction());
+                ManagedConstruction -> {
+                    resolve_construction(source, nodes, bindings, work, state, at, true);
                     return
                 };
                 (Parenthesized { val expression <- expression, }) -> {
@@ -3309,7 +3316,7 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                 };
                 (InitializerRebind) -> { reject_name(state, at, unsupported_initializer_rebind()); return; };
                 (NamedConstruction) -> {
-                    resolve_construction(source, nodes, bindings, work, state, at);
+                    resolve_construction(source, nodes, bindings, work, state, at, false);
                     return;
                 };
                 (LocalBinding { val binding <- binding, val initializer <- initializer, val mode <- mode, }) -> {

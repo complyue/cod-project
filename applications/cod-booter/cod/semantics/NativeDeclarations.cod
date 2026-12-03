@@ -25,7 +25,8 @@ using "./../syntax/ParserStorage.cod" {
     LogicalSyntax { LogicalOr }, RhsEvaluation { ConditionalRhs },
     is_function, ConstructionSites, inspect_construction, AssignmentSites, inspect_assignment,
     AssignmentSyntax { PlaceTransfer },
-    ConstructionSyntax { PositionalConstruction, BracedConstruction, StorageReservation }, local_resource_name, IndexSites, inspect_index_selection,
+    ConstructionSyntax { PositionalConstruction, BracedConstruction, StorageReservation }, inspect_managed_array_construction,
+    local_resource_name, IndexSites, inspect_index_selection,
     SumArmSites, inspect_sum_arm, block_tail,
 };
 using "./../syntax/ParserStorage.cod" HereSyntax { HereReady, InvalidHere };
@@ -57,7 +58,7 @@ using "./../syntax/ParserStorage.cod" CallableSyntax {
     ModuleCallable, ModuleCallablePromise, LexicalCallable, CProvider, CEntry, InvalidCallable
 };
 using "./../syntax/ParserStorage.cod" SignatureSyntax {
-    SignatureHead, ValueResultClause, BorrowedResultClause, OwningRegionResultClause, ThrowsSignatureClause,
+    SignatureHead, ValueResultClause, BorrowedResultClause, OwningRegionResultClause, ThrowsSignatureClause, FittedResultClause,
     OwnerSignatureClause, StructuralOwnerSignatureClause, InvalidSignature, OtherSignatureSyntax,
 };
 using "./../syntax/ParserStorage.cod" OwnerConstraintSyntax { NotOwnerConstraint, ReadonlyOwnerConstraint, WritableOwnerConstraint };
@@ -1649,6 +1650,12 @@ export data SuppliedView =
     CompletedArrayMember { member:UInt64, } |
     CheckedArrayMember { member:UInt64, schema:NamedArraySchema, } |
     PendingArrayConstruction { inputs:ArrayConstructionInputs, } |
+    ManagedVectorClaim { definition:UInt64, } |
+    PendingManagedArrayConstruction { inputs:ArrayConstructionInputs, reuser:UInt64, claim:UInt64, } |
+    PreparedManagedArrayConstruction {
+        requested:UInt64, placement:UInt64, length:UInt64, fill:UInt64, owner_site:UInt64,
+        member:UInt64, reuser:UInt64, claim:UInt64,
+    } |
     BoundGenericCall { header:UInt64, past:UInt64, arguments:UInt64, } |
     SuppliedArrayView { type_module:UInt64, type_identity:UInt64, owner_role:UInt64, body:UInt64, readonly:bool,
         index_module:UInt64, index_identity:UInt64, index_backing:UInt8,
@@ -2581,11 +2588,51 @@ func prepare_ordinary_array_construction(nodes:const ExprNodes in N, names:const
     return true
 }
 
+func managed_vector_claim_spelling(source:const SourceBytes in S, first:UInt64, past:UInt64) -> bool
+    where {const owner S} {
+    if (first >= past || past - first != 18:UInt64 || past > source.size) return false;
+    # claim_vector_cells, selected only inside the canonical bundled visit.
+    return source[first] == 99:UInt8 && source[first + 1:UInt64] == 108:UInt8 &&
+        source[first + 2:UInt64] == 97:UInt8 && source[first + 3:UInt64] == 105:UInt8 &&
+        source[first + 4:UInt64] == 109:UInt8 && source[first + 5:UInt64] == 95:UInt8 &&
+        source[first + 6:UInt64] == 118:UInt8 && source[first + 7:UInt64] == 101:UInt8 &&
+        source[first + 8:UInt64] == 99:UInt8 && source[first + 9:UInt64] == 116:UInt8 &&
+        source[first + 10:UInt64] == 111:UInt8 && source[first + 11:UInt64] == 114:UInt8 &&
+        source[first + 12:UInt64] == 95:UInt8 && source[first + 13:UInt64] == 99:UInt8 &&
+        source[first + 14:UInt64] == 101:UInt8 && source[first + 15:UInt64] == 108:UInt8 &&
+        source[first + 16:UInt64] == 108:UInt8 && source[first + 17:UInt64] == 115:UInt8
+}
+
+export func prepare_managed_vector_claim(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    names:const NameBindings in B, work:const NameWork in W,
+    views:SuppliedViews in V, root:UInt64, used:UInt64, revision:UInt64) -> void
+    where {const owner S, const owner N, const owner B, const owner W, owner V} {
+    if (root != used - 1:UInt64) return;
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    ref signature = make SignatureSites {
+        previous <- no_node(); name <- no_node(); annotation <- no_node();
+        parameter_tail <- no_node(); readonly <- false
+    };
+    ref clause = make UInt64 { no_node() };
+    for (definition in 0:UInt64 .. root) {
+        if (names[definition].declaration == definition && work[definition].next_method == no_node() &&
+            inspect_callable(nodes, revision, used, definition, callable) == ModuleCallable && !callable.function_form &&
+            find_signature_clause(nodes, revision, used, callable.signature, SignatureHead, clause) &&
+            inspect_signature(nodes, revision, used, clause, signature) == SignatureHead &&
+            managed_vector_claim_spelling(source, syntax_first(nodes, used, signature.name),
+                syntax_past(nodes, used, signature.name)) &&
+            find_signature_clause(nodes, revision, used, callable.signature, FittedResultClause, clause)) {
+            (views[root] <- make ManagedVectorClaim { definition <- definition }):void;
+            return
+        }
+    }
+}
+
 func prepare_source_array_construction(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, contracts:const ModuleInterfaces in C, published:UInt64,
     aggregate:const AggregateFacts in A, work:const NameWork in W,
     views:SuppliedViews in V, at:UInt64, used:UInt64, revision:UInt64,
-    construction:const ConstructionSites in S, report:NativeDeclarationResult in R) -> bool
+    construction:const ConstructionSites in S, reuser:UInt64, report:NativeDeclarationResult in R) -> bool
     where {const owner N, const owner B, const owner E, const owner C, const owner A, const owner W,
            owner V, const owner S, owner R} {
     ref inputs = make ArrayConstructionInputs {
@@ -2594,12 +2641,32 @@ func prepare_source_array_construction(nodes:const ExprNodes in N, names:const N
     if (!bind_array_construction_inputs(nodes, names, at, used, revision, construction, inputs, report))
         return false;
     val requested <- inputs.requested;
+    if (reuser != no_node()) {
+        val claim <- case views[used - 1:UInt64] of {
+            ManagedVectorClaim { val definition <-, } -> definition;
+            _ -> no_node()
+        };
+        if (claim == no_node() || !array_application_binding(names[requested].kind)) {
+            reject_declaration(report, reuser, unsupported_ordinary_construction());
+            return false
+        };
+        (views[at] <- make PendingManagedArrayConstruction { inputs <- inputs; reuser <- reuser; claim <- claim }):void;
+        return true
+    };
     if (array_application_binding(names[requested].kind)) {
         (views[at] <- make PendingArrayConstruction { inputs <- inputs }):void;
         return true
     };
     return prepare_ordinary_array_construction(nodes, names, selected, contracts, published,
         aggregate, work, views, at, used, revision, inputs, report)
+}
+
+func inspect_array_source(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    construction:ConstructionSites in S, reuser:UInt64 in R) -> bool where {const owner N, owner S, owner R} {
+    reuser <- no_node();
+    if (inspect_construction(nodes, revision, used, at, construction) == PositionalConstruction) return true;
+    reuser <- inspect_managed_array_construction(nodes, revision, used, at, construction);
+    return reuser != no_node()
 }
 
 func completed_array_index(members:const ConcreteMembers in M, member:UInt64, work:const NameWork in W,
@@ -2692,6 +2759,26 @@ export func complete_named_array_operands(members:const ConcreteMembers in M, ag
             };
             PendingArrayConstruction { val inputs <-, } -> {
                 if (!prepare_completed_array_construction(views, at, inputs, report)) return false
+            };
+            PendingManagedArrayConstruction { val inputs <-, val reuser <-, val claim <-, } -> {
+                case views[inputs.requested] of {
+                    CheckedArrayMember { val member <-, val schema <-, } -> {
+                        if (schema.element != (ByteArrayElement:ArraySlotElement) || schema.index.identity != no_node() ||
+                            schema.index.backing != builtin_u64()) {
+                            reject_declaration(report, reuser, unsupported_ordinary_construction());
+                            return false
+                        };
+                        (views[at] <- make PreparedManagedArrayConstruction {
+                            requested <- inputs.requested; placement <- inputs.placement;
+                            length <- inputs.length; fill <- inputs.fill; owner_site <- inputs.owner_site;
+                            member <- member; reuser <- reuser; claim <- claim
+                        }):void
+                    };
+                    _ -> {
+                        reject_declaration(report, inputs.requested, unsupported_ordinary_construction());
+                        return false
+                    }
+                }
             };
             _ -> {}
         }
@@ -6971,15 +7058,17 @@ export func prepare_object_array_operands(nodes:const ExprNodes in N, names:cons
     };
     ref indexed = make IndexSites { target <- no_node(); index <- no_node() };
     ref transfer = make AssignmentSites { destination <- no_node(); input <- no_node(); operator_at <- 0:UInt64 };
+    ref reuser = make UInt64 { no_node() };
     for (at in 0:UInt64 .. used) {
         if (is_array_construction(work, at) &&
             !(case views[at] of {
                 PreparedArrayConstruction { val member <- array_member, } -> member != no_node();
+                PreparedManagedArrayConstruction -> true;
                 _ -> false
             }) &&
-            (inspect_construction(nodes, revision, used, at, construction) != PositionalConstruction ||
+            (!inspect_array_source(nodes, revision, used, at, construction, reuser) ||
              !prepare_source_array_construction(nodes, names, selected, contracts, published, aggregate,
-                work, views, at, used, revision, construction, report))) return false;
+                work, views, at, used, revision, construction, reuser, report))) return false;
         if (inspect_index_selection(nodes, revision, used, at, indexed) && !host_argument_projection(work, at)) {
             (views[at] <- make ObjectScalarIndex {
                 target <- indexed.target; index <- indexed.index; writable <- false
@@ -7037,13 +7126,14 @@ export func prepare_module_calls(nodes:const ExprNodes in N, names:const NameBin
             requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
             initializer <- no_node(); contents <- no_node()
         };
+        ref object_reuser = make UInt64 { no_node() };
         val object_head <- no_node();
         for (site in 0:UInt64 .. used) {
             if (is_array_construction(work, site) &&
-                inspect_construction(nodes, revision, used, site, object_array) == PositionalConstruction &&
+                inspect_array_source(nodes, revision, used, site, object_array, object_reuser) &&
                 object_array.requested < site && array_application_binding(names[object_array.requested].kind) &&
                 !prepare_source_array_construction(nodes, names, selected, contracts, interface_count,
-                    aggregate, work, views, site, used, revision, object_array, report)) return false;
+                    aggregate, work, views, site, used, revision, object_array, object_reuser, report)) return false;
             if (case views[site] of { NoSuppliedView -> true; _ -> false }) {
                 prepare_niladic_scalar_source(nodes, names, work, views, site, used, revision)
             };
@@ -7078,16 +7168,17 @@ export func prepare_module_calls(nodes:const ExprNodes in N, names:const NameBin
         initializer <- no_node(); contents <- no_node()
     };
     ref assignment = make AssignmentSites { destination <- no_node(); input <- no_node(); operator_at <- 0:UInt64 };
+    ref reuser = make UInt64 { no_node() };
     val profile <- (NoSourceHandle:SourceHandleProfile);
     for (at in 0:UInt64 .. used) {
         prepare_niladic_scalar_source(nodes, names, work, views, at, used, revision);
         if (is_array_construction(work, at)) {
-            if (inspect_construction(nodes, revision, used, at, construction) != PositionalConstruction) {
+            if (!inspect_array_source(nodes, revision, used, at, construction, reuser)) {
                 reject_declaration(report, at, unsupported_ordinary_construction());
                 return false
             };
             if (!prepare_source_array_construction(nodes, names, selected, contracts, interface_count,
-                aggregate, work, views, at, used, revision, construction, report)) return false
+                aggregate, work, views, at, used, revision, construction, reuser, report)) return false
         };
         if (inspect_index_selection(nodes, revision, used, at, indexed)) {
             prepare_source_byte_read(nodes, names, selected, contracts, interface_count,
