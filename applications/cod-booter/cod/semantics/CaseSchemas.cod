@@ -16,7 +16,7 @@ using "./../syntax/ParserStorage.cod" { ReadinessAssertionSites, inspect_ref_rea
 using "./../SourceStorage.cod" SourceBytes;
 using "./../SourceAccess.cod" same_bytes;
 using "./../syntax/ParserStorage.cod" {
-    AstRow, AstSlot { Occupied }, ExprPayload { Formal, RegionDefinition },
+    AstRow, AstSlot { Occupied }, ExprPayload { Formal, RegionDefinition, DiscardedExpression },
     ExprNodes, no_node, checked_ref_argument, block_tail, ungrouped, binds_local_storage, syntax_first, syntax_past, DeclarationSites, inspect_declaration,
     SumArmSites, inspect_sum_arm, first_sequence_entry, FormalSites, inspect_formal, formal_binding_is_fixed, formal_raw_target,
     BindingSites, inspect_binding, DeclarationSyntax { ArrayTypeDeclaration, NativeRecord, NominalRecord, NominalSum, NamedRegion },
@@ -41,11 +41,12 @@ using "./../syntax/ParserStorage.cod" {
     SignatureSites, inspect_signature, find_signature_clause, explicit_value_result_type, is_function,
     SignatureSyntax { SignatureHead, OwningRegionResultClause, ValueResultClause, StructuralOwnerSignatureClause },
     completion_operand, completion_syntax,
+    ProtectedSites, inspect_protected, GuardClauseSites, inspect_guard_clause, GuardClauseSyntax { CleanupClause },
     CompletionSyntax { ReturnCompletion }, DeferSites, inspect_defer,
     DeferSyntax { NotADefer, DeferCall, DeferBody, DeferFallback }
 };
 using "./NameResolution.cod" {
-    named_region_schema, owned_region_binding,
+    named_region_schema, owned_region_binding, owned_region_actual_binding, region_identity,
     NameBindings, NameWork, builtin_bool, builtin_u8, builtin_u64, builtin_void, record_type, find_named_field, locate_named_field, locate_record_field, array_type, formal_binding, ordinary_selection,
     owner_binding, local_binding, callable_binding, native_scalar, record_initializer_label, enclosing_callable,
     readonly_sum_loan_parameter, sum_constructor_binding, unsupported_structural_owner, same_name
@@ -133,8 +134,10 @@ export data ConstructorCaseFact =
         acquisition:UInt64, field:UInt64, operand:UInt64, value_type:DeclaredType,
     } |
     RegionalArrayInitializer { owner_site:UInt64, } |
-    RegionFactory { schema:UInt64, name:UInt64, } |
+    RegionFactory { schema:UInt64, name:UInt64, return_site:UInt64, } |
     RegionFactoryCallee {} |
+    RegionReturn { holder:UInt64, actual:UInt64, } |
+    ProtectedRegionInitializer { call_site:UInt64, cleanup:UInt64, } |
     BitsFieldInitializer {
         construction:UInt64, ordinal:UInt64, field:UInt64, operand:UInt64, value_type:DeclaredType,
         readonly:bool, repeated:bool, binds_storage:bool,
@@ -2799,52 +2802,98 @@ func prepare_region_roots(nodes:const ExprNodes in N, names:const NameBindings i
 }
 
 
+func single_region_finally(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    protected:ProtectedSites in P, cleanup:GuardClauseSites in C) -> bool where {const owner N, owner P, owner C} {
+    return inspect_protected(nodes, revision, used, at, protected) && !protected.discarded &&
+        inspect_guard_clause(nodes, revision, used, protected.clauses, cleanup) == CleanupClause &&
+        cleanup.previous == no_node()
+}
+
+func region_return_prefix(nodes:const ExprNodes in N, at:UInt64, used:UInt64, revision:UInt64)
+    -> bool where {const owner N} {
+    ref local = make LocalBindingSites {
+        binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false
+    };
+    if (inspect_local_binding(nodes, revision, used, at, local))
+        return local.mode == ValueLocal && local.declaration_const && local.initializer < at;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of { DiscardedExpression -> true; _ -> false };
+        _ -> false
+    }
+}
+
 func prepare_region_factory(nodes:const ExprNodes in N, names:const NameBindings in B,
-    work:const NameWork in W, aggregate:const AggregateFacts in A, facts:ConstructorCaseFacts in F,
+    work:const NameWork in W, facts:ConstructorCaseFacts in F,
     definition:UInt64, callable:const CallableSites in C, used:UInt64, revision:UInt64,
     report:DeclaredExpressionResult in R) -> bool
-    where {const owner N, const owner B, const owner W, const owner A, owner F, const owner C, owner R} {
+    where {const owner N, const owner B, const owner W, owner F, const owner C, owner R} {
     ref signature = make SignatureSites {
-        previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false;
+        previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
     };
     val clause <- callable.signature;
     if (inspect_signature(nodes, revision, used, clause, signature) != OwningRegionResultClause ||
         names[clause].declaration != definition)
         return case_problem(report, clause, unsupported_owning_region_result());
     val schema <- names[signature.annotation].declaration;
-    val head <- signature.previous;
-    if (inspect_signature(nodes, revision, used, head, signature) != SignatureHead)
+    if (inspect_signature(nodes, revision, used, signature.previous, signature) != SignatureHead)
         return case_problem(report, clause, unsupported_owning_region_result());
     val name <- signature.name;
     ref tail = make UInt64 { no_node() };
     ref first = make UInt64 { no_node() };
-    if (!block_tail(nodes, revision, used, callable.body, tail) ||
-        !first_sequence_entry(nodes, revision, used, tail, BlockSequence, first) || first == no_node())
-        return case_problem(report, clause, unsupported_owning_region_result());
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
-    ref local = make LocalBindingSites {
-        binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false
+    ref protected = make ProtectedSites { body <- no_node(); clauses <- no_node(); discarded <- false };
+    if (!block_tail(nodes, revision, used, callable.body, tail) || tail == no_node() ||
+        inspect_sequence_entry(nodes, revision, used, tail, entry) != BlockSequence)
+        return case_problem(report, clause, unsupported_owning_region_result());
+    val body <- callable.body;
+    ref cleanup = make GuardClauseSites { target <- no_node(); previous <- no_node() };
+    if (single_region_finally(nodes, revision, used, entry.item, protected, cleanup)) {
+        # A pending return in this fixed shape cannot be intercepted by
+        # another handler in the same activation after escaping finally.
+        if (entry.previous != no_node())
+            return case_problem(report, entry.item, unsupported_owning_region_result());
+        body <- protected.body;
+        if (!block_tail(nodes, revision, used, body, tail) || tail == no_node())
+            return case_problem(report, body, unsupported_owning_region_result())
     };
-    ref input = make UInt64 { no_node() };
+    if (!first_sequence_entry(nodes, revision, used, tail, BlockSequence, first) || first == no_node())
+        return case_problem(report, body, unsupported_owning_region_result());
     val item <- first;
     for (unused in 0:UInt64 .. used) {
         if (inspect_sequence_entry(nodes, revision, used, item, entry) != BlockSequence)
-            return case_problem(report, clause, unsupported_owning_region_result());
+            return case_problem(report, body, unsupported_owning_region_result());
         if (item == tail) {
-            if (completion_syntax(nodes, entry.item) != ReturnCompletion ||
-                !completion_operand(nodes, revision, used, entry.item, input) || input >= entry.item)
+            if (completion_syntax(nodes, entry.item) != ReturnCompletion)
                 return case_problem(report, entry.item, unsupported_owning_region_result());
-            if (!prepare_region_roots(nodes, names, work, aggregate, facts, input, schema, used, revision, report))
-                return false;
-            facts[definition] <- make RegionFactory { schema <- schema; name <- name };
+            facts[definition] <- make RegionFactory { schema <- schema; name <- name; return_site <- entry.item };
             return true
         };
-        if (!inspect_local_binding(nodes, revision, used, entry.item, local) ||
-            local.mode != ValueLocal || !local.declaration_const || local.initializer >= entry.item)
+        if (!region_return_prefix(nodes, entry.item, used, revision))
             return case_problem(report, entry.item, unsupported_owning_region_result());
         item <- work[item].next
     };
     return case_problem(report, clause, unsupported_owning_region_result())
+}
+
+func prepare_owned_region_return(nodes:const ExprNodes in N, names:const NameBindings in B,
+    work:const NameWork in W, aggregate:const AggregateFacts in A, facts:ConstructorCaseFacts in F,
+    at:UInt64, input:UInt64, schema:UInt64, used:UInt64, revision:UInt64, report:DeclaredExpressionResult in R)
+    -> bool where {const owner N, const owner B, const owner W, const owner A, owner F, owner R} {
+    if (names[input].kind != owned_region_actual_binding()) {
+        return prepare_region_roots(nodes, names, work, aggregate, facts, input, schema, used, revision, report)
+    };
+    val holder <- names[input].declaration;
+    if (holder >= input) return case_problem(report, input, unsupported_owning_region_result());
+    val actual <- region_identity(names, holder);
+    if (actual >= input) return case_problem(report, input, unsupported_owning_region_result());
+    val selected <- case facts[actual] of {
+        RegionParameter { val schema <-, } -> schema;
+        RegionLocalAcquisition { val schema <-, } -> schema;
+        _ -> no_node()
+    };
+    if (selected != schema) return case_problem(report, input, unsupported_owning_region_result());
+    facts[at] <- make RegionReturn { holder <- holder; actual <- actual };
+    return true
 }
 
 func prepare_region_local(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -2866,13 +2915,29 @@ func prepare_region_local(nodes:const ExprNodes in N, names:const NameBindings i
         (facts[at] <- make RegionLocalTransfer { source <- source; acquisition <- acquisition }):void;
         return true
     };
+    ref protected = make ProtectedSites { body <- no_node(); clauses <- no_node(); discarded <- false };
+    ref cleanup = make GuardClauseSites { target <- no_node(); previous <- no_node() };
+    val invocation <- input;
+    if (inspect_protected(nodes, revision, used, input, protected)) {
+        ref tail = make UInt64 { no_node() };
+        ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+        if (!single_region_finally(nodes, revision, used, input, protected, cleanup) ||
+            !block_tail(nodes, revision, used, protected.body, tail) || tail == no_node() ||
+            inspect_sequence_entry(nodes, revision, used, tail, entry) != BlockSequence ||
+            entry.previous != no_node())
+            return case_problem(report, input, unsupported_owning_region_result());
+        invocation <- entry.item
+    };
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
-    if (direct_invocation(nodes, revision, at, input, call) == DirectInvocationReady) {
+    if (direct_invocation(nodes, revision, at, invocation, call) == DirectInvocationReady) {
         val definition <- names[call.callee].declaration;
         if (names[call.callee].kind != callable_binding() || definition >= used ||
             !(case facts[definition] of { RegionFactory { val result <- schema, } -> result == schema; _ -> false }))
             return case_problem(report, input, unsupported_owning_region_result());
-        (facts[call.callee] <- make RegionFactoryCallee {}):void
+        facts[call.callee] <- make RegionFactoryCallee {};
+        if (input != invocation) {
+            (facts[input] <- make ProtectedRegionInitializer { call_site <- invocation; cleanup <- cleanup.target }):void
+        }
     } else {
         if (!prepare_region_roots(nodes, names, work, aggregate, facts, input, schema, used, revision, report))
             return false
@@ -4177,7 +4242,7 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
     for (at in 0:UInt64 .. used) {
         mode <- inspect_callable(nodes, revision, used, at, callable);
         if (mode == ModuleCallable && names[callable.signature].declaration == at) {
-            if (!prepare_region_factory(nodes, names, work, aggregate, facts, at, callable, used, revision, report))
+            if (!prepare_region_factory(nodes, names, work, facts, at, callable, used, revision, report))
                 return false;
             has_factory <- true;
             if (first == no_node()) { (first <- at):void };
@@ -4264,6 +4329,12 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
             scope <- names[at].scope;
             if (scope < used) {
                 case facts[scope] of {
+                    RegionFactory { val schema <-, val return_site <-, } -> {
+                        if (return_site != at)
+                            return case_problem(report, at, unsupported_owning_region_result());
+                        if (!prepare_owned_region_return(nodes, names, work, aggregate, facts, at, returned,
+                            schema, used, revision, report)) return false
+                    };
                     BitsValueResult { val type <- value_type, } -> {
                         if (aggregate_initializer_syntax(nodes, names, returned, at, revision, construction) &&
                             !prepare_bits_construction(nodes, names, selected, work, interfaces, published, facts,

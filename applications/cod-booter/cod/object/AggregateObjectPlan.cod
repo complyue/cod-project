@@ -33,7 +33,8 @@ using "./../semantics/CaseSchemas.cod" {
         IndexedAggregateLoan, IndexedAggregateDestination, AggregateLoanInvocation,
         CaseProductField, CaseSumProjection, CaseSumReceipt, ReceiptCaseSubject, IndexedCaseSubject, LexicalSumRebind,
         BitsValueResult, BitsReturnSnapshot, ValueCaseSubject,
-        DirectRegionAcquisition, RegionLocalAcquisition, RegionLocalTransfer, RegionParameter, RegionRootField, RegionalRootBorrow, RegionFactory, RegionFactoryCallee,
+        DirectRegionAcquisition, RegionLocalAcquisition, RegionLocalTransfer, RegionParameter, RegionRootField, RegionalRootBorrow,
+        RegionFactory, RegionFactoryCallee, RegionReturn, ProtectedRegionInitializer,
         RegionReferenceInitializer, RegionalArrayInitializer,
         ArrayFieldRecordFormal, ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer,
         StoredArrayField, StoredProductReference, StoredProductAlias, StoredRecordCaseReceiver, StoredExtentField,
@@ -62,6 +63,8 @@ export data ObjectAggregateOperation =
     BindRegion { input:UInt64, } |
     TransferRegion { source:UInt64, input:UInt64, } |
     ReceiveRegionParameter { place:UInt64, } |
+    ReturnRegionHolder { holder:UInt64, actual:UInt64, } |
+    ReceiveProtectedRegion { call_site:UInt64, } |
     ConstructReferenceRecord { owner_site:UInt64, words:UInt64, first:UInt64, root:UInt64, root_offset:UInt64, formal_region:bool, } |
     ReadProductRootReceiver { formal:UInt64, } |
     ProjectProductRoot { receiver:UInt64, offset:UInt64, } |
@@ -874,6 +877,12 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             };
             RegionParameter { val place <-, } -> {
                 (plans[at] <- make ReceiveRegionParameter { place <- place }):void
+            };
+            RegionReturn { val holder <-, val actual <-, } -> {
+                (plans[at] <- make ReturnRegionHolder { holder <- holder; actual <- actual }):void
+            };
+            ProtectedRegionInitializer { val call_site <-, } -> {
+                (plans[at] <- make ReceiveProtectedRegion { call_site <- call_site }):void
             };
             RegionLocalTransfer { val source <-, val acquisition <-, } -> {
                 case cases[acquisition] of {

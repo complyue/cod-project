@@ -194,6 +194,7 @@ using "./CaseSchemas.cod" {
         IndexedAggregateLoan, IndexedAggregateDestination, LexicalSumReference, ConstructedProductReference, LexicalSumRebind,
         FreshSumInvocation, AggregateLoanInvocation, FreshSumArgument, BitsConstruction, BitsFieldInitializer,
         DirectRegionAcquisition, RegionLocalAcquisition, RegionLocalTransfer, RegionParameter, RegionFactory, RegionFactoryCallee, RegionRootField, RegionalRootBorrow,
+        ProtectedRegionInitializer,
         RegionReferenceInitializer, RegionalArrayInitializer,
         ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer,
         StoredProductReference, StoredProductAlias, StoredRecordCaseReceiver, StoredExtentField, ProductMemberFormal, ProductRootInput,
@@ -9903,7 +9904,8 @@ func validate_return(nodes:const ExprNodes in N, names:const NameBindings in B, 
     } else {};
     if (value == no_node()) return wrong_return_type();
     if (facts[result_site].kind == owned_region_value()) {
-        return if (facts[value].kind == owned_region_value() && facts[value].identity == facts[result_site].identity) {
+        return if (facts[value].kind == owned_region_value() && facts[value].identity == facts[result_site].identity &&
+            facts[value].target_readonly == 0:UInt8) {
             0:UInt8
         } else { wrong_return_type() }
     };
@@ -13325,6 +13327,19 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 val begin <- first_initializer, val last <- last_initializer,
             } -> {
                 return check_region_initialization(nodes, facts, links, cases, at, used, schema, capacity, count, begin, last)
+            };
+            ProtectedRegionInitializer { val call_site <-, val cleanup <-, } -> {
+                # The sole normal arm carries an owning call result. The
+                # ordinary scalar block join has no region-result category.
+                if (call_site >= at || cleanup >= at) return invalid_operand_tree();
+                if (facts[call_site].kind == never_result() || facts[cleanup].kind == never_result()) {
+                    set_result(facts, at, never_result());
+                    return 0:UInt8
+                };
+                if (facts[cleanup].kind != void_result()) return wrong_finally_result();
+                if (facts[call_site].kind != owned_region_value()) return unsupported_named_region();
+                copy_fact(facts, at, call_site);
+                return 0:UInt8
             };
             RegionLocalAcquisition { val input <-, val schema <-, } -> {
                 if (input >= at) return unsupported_named_region();

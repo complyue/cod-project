@@ -2349,7 +2349,9 @@ func resolve_region_local(source:const SourceBytes in S, nodes:const ExprNodes i
             return
         };
         ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
-        if (direct_invocation(nodes, state.syntax_revision, state.syntax_used, holder.input, call) != DirectInvocationReady) {
+        ref protected = make ProtectedSites { body <- no_node(); clauses <- no_node(); discarded <- false };
+        if (direct_invocation(nodes, state.syntax_revision, state.syntax_used, holder.input, call) != DirectInvocationReady &&
+            !inspect_protected(nodes, state.syntax_revision, state.syntax_used, holder.input, protected)) {
             reject_name(state, holder.input, unsupported_named_region());
             return
         };
@@ -3328,10 +3330,23 @@ func resolve_return_operand(source:const SourceBytes in S, nodes:const ExprNodes
             ref acquisition = make RegionConstructionSites {
                 schema <- no_node(); capacity <- no_node(); initializers <- no_node();
             };
-            if (inspect_signature(nodes, state.syntax_revision, state.syntax_used, callable.signature, result) == OwningRegionResultClause &&
-                inspect_region_construction(nodes, state.syntax_revision, state.syntax_used, operand, acquisition)) {
-                resolve_region_acquisition(source, nodes, bindings, work, state, operand, result.annotation, acquisition);
-                return
+            if (inspect_signature(nodes, state.syntax_revision, state.syntax_used, callable.signature, result) == OwningRegionResultClause) {
+                if (inspect_region_construction(nodes, state.syntax_revision, state.syntax_used, operand, acquisition)) {
+                    resolve_region_acquisition(source, nodes, bindings, work, state, operand, result.annotation, acquisition);
+                    return
+                };
+                if (name_syntax(nodes, state.syntax_used, operand) == OrdinaryName) {
+                    val earlier_region <- state.region_actual;
+                    state.region_actual <- operand;
+                    resolve_expression(source, nodes, bindings, work, state, operand);
+                    state.region_actual <- earlier_region;
+                    if (state.diagnostic == 0:UInt8 && bindings[operand].kind == owned_region_actual_binding()) {
+                        # The fixed return consumes this holder after selection.
+                        # Cleanup cannot use the retired name as a new source.
+                        (bindings[bindings[operand].declaration].guard_site <- operand):void
+                    };
+                    return
+                }
             }
         };
     };
@@ -4881,7 +4896,7 @@ func bind_private_region_result(source:const SourceBytes in S, nodes:const ExprN
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     if (signature.annotation == no_node() || signature.readonly ||
         inspect_callable(nodes, state.syntax_revision, state.syntax_used, definition, callable) != ModuleCallable ||
-        !callable.function_form || callable.signature != clause ||
+        callable.signature != clause ||
         bindings[definition].declaration != definition || work[definition].next_method != no_node()) {
         reject_name(state, clause, unsupported_named_region());
         return
