@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-02 — Use the destination collection’s manager for backing construction
+
+<a id="h-make-by-reuser-20261202"></a>
+**H-MAKE-BY-REUSER-20261202.** The project user proposed recording the selected manager in a collection field and using it for `make`. For two arguments in the same owner, they settled the implementation’s responsibility with “容器实现 by 错 reuser 定性为 UB就完了”. [Design discussion](codex://threads/01a23998-dacc-7e80-8d36-d3a25186c54d)
+
+[D-14 r155→156](design/RegionalOwnership.md#owner-root-binding-at-placement), [D-22 r86→87](design/ConstructionAndAcquisition.md#managed-backing-construction), D-07 r259→260 and [Reuse plan r8→9](design/ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload) refine [P-815](https://github.com/complyue/cod-project/blob/4b6be4510a6192a5a1b1139427aa8795bcde729a/design/RegionalOwnership.md#owner-root-binding-at-placement) under [P-835](design/DesignAuthorityRegistry.md#p-835). Placement selects once, and a fixed manager field retains the instance through later root rebinding. The new `by` clause preserves fit, ordinary construction on a miss and normal-only publication. A same-owner wrong manager in the collection implementation is author-responsibility UB. Verify correct selection with two managers in one owner and preserve ordinary owner/access diagnostics.
+
 ## 2026-12-02 — Keep live working-directory results in the caller’s scope
 
 <a id="h-pwd-result-and-failure-20261202"></a>

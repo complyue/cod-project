@@ -1,8 +1,10 @@
 # Reuse implementation and practical validation plan
 
-Plan revision: 8 · Recorded: 2026-12-02 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
+Plan revision: 9 · Recorded: 2026-12-02 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
 
 ## Design authority
+
+Revision 9 applies [P-835](DesignAuthorityRegistry.md#p-835) to the existing [stage-three growth path](#3-deliver-the-actual-cod-workload). R8/P-808 is **continued** for actual reuse, both refusal paths, normal publication and the separate stage-four field traversal. [User decision](../CHANGELOG.md#h-make-by-reuser-20261202)
 
 Revision 8 adds the conditional dictionary example to [stage four](#4-integrate-traversal-and-region-operations) under [P-832](DesignAuthorityRegistry.md#p-832). P-808 and revision 7 are **continued** for the staged manager and vector workload. [User decision](../CHANGELOG.md#h-canonical-reuse-family-20261202)
 
@@ -126,6 +128,8 @@ If native persistent locators are retained, build nontrivial free structures in 
 Use the [typed fitted place](RegionalOwnership.md#fitting-and-reusing-storage) for a reusable extent and ordinary construction on a miss. Managers can choose which residuals merit bookkeeping. Use the generic growable vector as the first general Reuse consumer, following the [booter roadmap](../applications/cod-booter/README.md). Write the intended CoD source first and identify the smallest coherent seed/booter increment needed by its confirmed contracts. Keep an explicit unsupported diagnostic for missing paths; a native-only replacement does not count as source delivery. Start with the vector backing's applicable shallow field policy through the common offer path; stage 4 adds recursive field policies and their diagnostic combinations.
 
 The workload has one region and the three roots above. Interleave vector growth and reuse through one variable-size manager with activity through the fixed-slot manager and the second variable-size instance. Include storage initially obtained by ordinary `make` and a selected-field offer, rather than exercising only blocks produced by the same manager. Exercise a reuse hit and a miss that falls back to ordinary `make`. Check the preserved vector prefix, initialized tail and data in another live backing. Verify that each root selects its own manager state. On a hit the manager chooses which eligible extent to use.
+
+For the managed construction, keep the selected manager in the destination’s fixed `reuser` field. Exercise a growth helper with two collections in the same owner bound to different managers. Use the existing vector backing with a filled construction and a raw construction. Check the initialized prefix before publication on the raw path. Observe the destination’s manager on both backing acquisition and handoff. Retain the existing equal-owner A/B and root-rebinding controls. Using the wrong otherwise admissible manager is collection-author UB and has no prescribed runtime result or mandatory diagnostic. Wrong owner, insufficient access and fixed-field rebinding remain checked.
 
 Before rebinding the vector, secure enough same-owner bookkeeping capacity to register its old backing with the selected manager. The implementation can use a standing reserve or prepare the needed records during growth. The old backing remains live and unavailable for reuse while the replacement is being prepared. After initialization succeeds, publish the replacement and hand off the old backing using the reserved capacity. This final handoff must complete without allocation or another fallible step.
 

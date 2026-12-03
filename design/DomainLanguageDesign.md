@@ -1,12 +1,14 @@
 # Domain language design: discussion and decision tracker
 
-Discussion revision: 259
+Discussion revision: 260
 
 Recorded: 2026-12-02
 
 Phase: coordinated language/SNN design, implementation planning and validation.
 
 ## Design authority
+
+R260 shows the selected manager as a fixed field in [a collection family with a placement requirement](#element-modes-and-placement-in-a-family-head). R259 and P-812/P-815 are **continued** for member identity and root selection. [P-835](DesignAuthorityRegistry.md#p-835) qualifies manager use inside the implementation. [User decision](../CHANGELOG.md#h-make-by-reuser-20261202)
 
 R259 clarifies [receiver dispatch](#how-receiver-dispatch-works) and multiple dispatch within a family under [P-833](DesignAuthorityRegistry.md#p-833). R258 and the storage-parent rules are **continued** for concrete receivers, access and operation-specific family priority. [Human decision](../CHANGELOG.md#h-named-method-overrides-20261202)
 
@@ -541,7 +543,7 @@ data Bad { ptr examples:ReportField[ptr Exemplar], }   # Rejected at the applica
 
 A value slot receives its element under ordinary transfer rules. A required-reference slot binds an initialized target in the containing owner. Relocating the backing preserves that selected target, and retiring the backing alone never surrenders the pointee. Spare capacity contributes no logical elements. A positive-length ordinary array of required references still requires a valid fill.
 
-An author whose collection needs a root can bind its placement owner alongside its type parameter, as in `data WorkList[T, owner O:CollectionStore] { size:UInt64, }`. The placement requirement applies to an instance, including an empty or inline instance. The family takes one written type argument and its member identity is independent of the actual owner. Subsequent reuse uses the instance’s [root binding](RegionalOwnership.md#owner-root-binding-at-placement). Element-mode selection and a structural placement requirement can be used independently or in the same head.
+An author whose collection needs a root can bind its placement owner alongside its type parameter, as in `data WorkList[T, owner O:CollectionStore] { const ref reuser:Reuse, size:UInt64, }`. The placement requirement applies to an instance, including an empty or inline instance. The family takes one written type argument and its member identity is independent of the actual owner. Placement initializes `reuser` with the selected manager. Subsequent backing acquisition through `self.reuser` uses that instance’s [root binding](RegionalOwnership.md#owner-root-binding-at-placement). Element-mode selection and a structural placement requirement can be used independently or in the same head.
 
 <a id="specializing-the-operations-of-a-type-family"></a>
 
