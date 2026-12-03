@@ -1,6 +1,7 @@
 using "./../semantics/OperandChecking.cod" { arm_result_mode, case_item_status, case_match_kind, case_guard_behavior, case_resume_mode, case_end_reachability, addition_call_kind, addition_copy_modes };
-using "./NativeCommands.cod" { host_arguments, host_argument_count };
-using "./../semantics/OperandChecking.cod" observes_host_argument_count;
+using "./NativeCommands.cod" { host_arguments, host_argument_count, host_argument_at };
+using "./../syntax/ParserStorage.cod" ExprPayload { IndexSelection };
+using "./../semantics/OperandChecking.cod" { observes_host_argument_count, observes_host_argument_item };
 using "./../semantics/OperandChecking.cod" { has_byte_place, uses_c_record_storage };
 using "./../semantics/OperandChecking.cod" { is_raw_array_element, array_slot_alias };
 using "./../semantics/OperandChecking.cod" { selected_addition_call, builtin_addition_call, ordinary_argument_value };
@@ -3767,6 +3768,24 @@ func lower_array_index(nodes:const ExprNodes in N, names:const NameBindings in B
     }
 }
 
+func lower_host_argument_item(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    at:UInt64, target:UInt64, index:UInt64) -> void
+    where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
+        owner C, owner P, owner R} {
+    val owner_word <- slot(target);
+    lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, index);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    val count <- new_slot(plan);
+    val in_bounds <- new_slot(plan);
+    emit(code, plan, host_arguments(), owner_word, 0:UInt64);
+    emit(code, plan, host_argument_count(), count, owner_word);
+    command(code, plan, compare_words(), in_bounds, slot(index), count, less_words());
+    guard_word(code, plan, state, in_bounds, true, index_out_of_bounds_identity(), syntax_first(nodes, state.syntax_used, at));
+    command(code, plan, host_argument_at(), slot(at), owner_word, slot(index), 0:UInt64)
+}
+
 func lower_bits_replacement(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
@@ -5099,6 +5118,18 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 (NameReference) -> {
                     lower_bound_name(nodes, names, links, interfaces, facts, sites, code, plan, state, at);
                     return;
+                };
+                IndexSelection { val target <-, val index <-, } -> {
+                    if (observes_host_argument_item(facts, at)) {
+                        if (!published_syntax_id(nodes, state.syntax_revision, at, target) ||
+                            !published_syntax_id(nodes, state.syntax_revision, at, index)) {
+                            plan.diagnostic <- invalid_native_module();
+                            return
+                        };
+                        lower_host_argument_item(nodes, names, links, interfaces, facts, sites, code, plan, state,
+                            at, target.index, index.index);
+                        return
+                    }
                 };
                 (ModuleSelection) -> { return; };
                 DefaultPublicSet -> { return; };
