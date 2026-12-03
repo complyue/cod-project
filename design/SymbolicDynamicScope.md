@@ -1,8 +1,10 @@
 # CoD symbols, dynamic scope and callable kinds
 
-Design revision: 307 · Recorded: 2026-12-03 · Phase: language/application co-design.
+Design revision: 308 · Recorded: 2026-12-03 · Phase: language/application co-design.
 
 ## Design authority
+
+R308 updates the [self-reference rule](#graph-self-reference) under [P-853](DesignAuthorityRegistry.md#p-853). R307 is **continued** for symbolic storage, target owners and the native loan boundary. [User decision](../CHANGELOG.md#h-backed-graph-ptr-bits-20261203)
 
 R307 reserves `handle` as an owner name under [P-852](DesignAuthorityRegistry.md#p-852). R306 is **continued** for owner capabilities. The [contextual name rule](#clause-words-and-lexical-variable-names) distinguishes the intrinsic owner from ordinary values named `handle`. [User decision](../CHANGELOG.md#h-handle-owner-spelling-20261203)
 
@@ -2506,9 +2508,10 @@ Acceptance uses repeated mutating calls, alias-sensitive reads, returned views, 
 
 Persistent code identity, captured regional values and transient native access paths remain separate. Existing C++ pointer layouts do not settle their language representation. A TLS offset or native procedure address is not a portable stored program reference.
 
-### Accepted temporary self-reference limitation
+<a id="accepted-temporary-self-reference-limitation"></a>
+### Graph self-reference
 
-H-146 retains the current field-relative pointer encoding. When the first pointer field has the same address as its enclosing object and is assigned that object, its displacement is zero and it reads back as null. This known issue remains for ptr fields. A non-null ref field has a runtime representation guard rejecting the unrepresentable edge; the encoding has no new marker. The expected future resolution is the introduction of intrinsic object fields. Their contents, layout, representation and compatibility consequences remain to be designed; the current increment adds no such fields. Nonzero-distance references and cycles retain their existing behavior.
+A backed graph’s first pointer field can refer to its enclosing object. The stored value is the object’s positive offset from its backing base. A cleared nullable field stores zero. A symbol or local that temporarily borrows a target continues to carry that target’s actual owner and lifetime. [Graph layout](RegionalAndLexicalStorageRefactor.md#backed-graph-pointer-layout)
 
 ### Logical relationships between regions
 

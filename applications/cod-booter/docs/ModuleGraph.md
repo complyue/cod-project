@@ -2,6 +2,8 @@
 
 ## Design authority
 
+R108 applies [P-853](../../../design/DesignAuthorityRegistry.md#p-853) to the graph workspace constructor and its byte accounting. R107 is **continued** for canonical lookup, graph-local identity and admission on failure. [Decision](../../../CHANGELOG.md#h-backed-graph-ptr-bits-20261203)
+
 R107 **continues** r106 and P-680/P-681. The [module index](#module-index-and-visit-policy) can reuse a completed canonical-path lookup through source opening. Exact string identity, graph-local visits, capacity checks and failure ordering govern insertion. [Review record](../../../CHANGELOG.md#k-canonical-path-miss-20261203)
 
 R106 specifies `max_capacity` for the graph factory under [P-839](../../../design/DesignAuthorityRegistry.md#p-839). R105’s configured hard limits, failure and publication are **continued**. [Delegated constructor design](../../../CHANGELOG.md#h-region-construction-arguments-20261202)
@@ -221,11 +223,11 @@ Count each distinct spelling the compiler must retain after a visit closes, incl
 
 ### Graph and StringTable capacity options
 
-The booter accepts both limits for declaration checking, provider generation and the `cod-booter SOURCE OUTPUT` object command. Each invocation applies them to its compilation graph. The graph factory passes the configured byte ceiling as `max_capacity`, independently of the initial sizing hint. The compiler's private workspace acquisition selects stable virtual reservation with sparse page activation. The StringTable option limits the number of entries.
+The booter accepts both limits for declaration checking, provider generation and the `cod-booter SOURCE OUTPUT` object command. Each invocation applies them to its compilation graph. The current compiler source passes the configured byte ceiling as `max_capacity`. Under P-853 the factory passes it as `max_backing_size` and counts the complete logical backing, including its header. The initial sizing hint is independent. The compiler's private workspace acquisition selects stable virtual reservation with sparse page activation. The StringTable option limits the number of entries.
 
 | Option | Unit of a bare integer | Suffix multipliers (case-insensitive) | Initial default |
 | --- | --- | --- | --- |
-| `--graph-capacity N` | Bytes available to the graph region | `K` = 2¹⁰, `M` = 2²⁰, `G` = 2³⁰ | `2G` (2 GiB) |
+| `--graph-capacity N` | Total logical graph backing in bytes | `K` = 2¹⁰, `M` = 2²⁰, `G` = 2³⁰ | `2G` (2 GiB) |
 | `--string-table-cap N` | Distinct entries in the graph’s StringTable | `K` = 1,000, `M` = 1,000,000, `B` = 1,000,000,000 | `1M` (1,000,000 entries) |
 
 Write a positive decimal integer, optionally followed immediately by one suffix from its option’s row. For example, `--graph-capacity 512m --string-table-cap 64K` allows 512 MiB of graph storage and 64,000 distinct strings. A bare `1000000` sets exactly one million in the option’s base unit. A missing, malformed, zero or overflowing value is a command-line error before compilation. This includes `--graph-capacity 1B`, `--string-table-cap 1G`, and `1T` for either option. Check multiplication before converting to the host representation.
@@ -378,7 +380,7 @@ The real object driver declares a structural root schema and later acquires one 
 
 ```cod
 region GraphRoot { used:UInt64, next_revision:UInt64 }
-own region graph:GraphRoot <- make region GraphRoot(budget -> max_capacity) {
+own region graph:GraphRoot <- make region GraphRoot(budget -> max_backing_size) {
     used <- 0u64;
     next_revision <- 1u64;
 };
@@ -394,7 +396,7 @@ The [two-node group](../../../design/ConstructionAndAcquisition.md#in-place-cons
 
 Resolve the local schema name once in the type namespace. In the visit frame F, keep distinct facts for the schema and its checked field range, the construction and its ordered operands, and the owning holder established on successful completion. Use the defining declaration identity and validate current revision, row kind, links and extent before reading any range. Check unused schemas as declarations. Reject duplicate declared field names and unknown root labels. Each invocation of a successful acquisition establishes a fresh actual owner. Two holders of the same schema can coexist. Schema identity proves which fields are required. A compatible but differently named structural schema outside the direct profile gets a located unsupported diagnostic. Preserve root storage kind, type and access when judging compatibility.
 
-For the direct scalar profile, prepare each written `capacity_hint` or `max_capacity` operand once, in written order, under the ordinary transfer rules for an independent `UInt64`. Only after acquisition and root reservation succeed do initializer operands run, once in written order. Repeated writes to a writable root are legal. Check each operand and its effects, including overwritten writes. Track definite initialization by root on every normal completion. Missing roots reject, and an empty schema can complete with an empty block. Preserve the declared access on the completed holder, including readonly access when written. The holder cannot supply its own initializer. On abrupt completion keep earlier external effects and the original failure, release any acquired unfinished region exactly once and leave the holder uninitialized. A source-checking result records these possible completions without executing a constructor.
+Prepare `capacity_hint` and `max_backing_size` as independent `UInt64` operands. Evaluate all written options once in order, including a runtime `ptr_bits` when supplied. Check its value at that option. Only after acquisition and root reservation succeed do initializer operands run, once in written order. Repeated writes to a writable root are legal. Check each operand and its effects, including overwritten writes. Track definite initialization by root on every normal completion. Missing roots reject, and an empty schema can complete with an empty block. Preserve the declared access on the completed holder, including readonly access when written. The holder cannot supply its own initializer. On abrupt completion keep earlier external effects and the original failure, release any acquired unfinished region exactly once and leave the holder uninitialized. A source-checking result records these possible completions without executing a constructor.
 
 Verify out-of-declaration-order and repeated initializers, incompatible capacity or field types, a missing root, distinct same-schema owners, a readonly holder and a damaged or foreign-revision range. Compare a capacity failure with a later throwing initializer. Use the original `GraphRoot` rows, including the Boolean initializer. A complete acquisition proof for the factory needs the bound `graph_budget` operand and its checked type. Report a schema or initializer-only probe at that scope if budget checking is still unavailable. Replace an unsupported-form stop only where the command has complete source evidence. Verify the unchanged `NodeCycle` reaches the next genuine boundary, and preserve prior provider and object outputs on rejection. The owning-result, reserved-peer, placement-constructor and user-object lowering paths retain their own checks. This slice adds no native service or runtime representation.
 
@@ -410,7 +412,7 @@ At expression start, recognize the consecutive tokens `const val` with bounded l
 
 The parser can accept the declaration before the checker supports readonly locals. Until checking carries the access restriction through direct writes and writable borrows, report a located unsupported form wherever a checked or executable body would otherwise proceed as an ordinary mutable local. Declaration inspection can expose the syntax. This review covers that safeguard, the typed parser and its direct consumers.
 
-During the constructor migration, inspect the actual object driver’s budget initializer, all roots of `GraphRoot` and the `max_capacity` argument naming the budget. Compare inferred and annotated `const val` with ordinary `val`. Check missing name, wrong assignment operator and missing initializer at their source sites. A focused write or writable loan of the initialized constant must fail before emission. Keep existing local and parameter forms working.
+During the constructor migration, inspect the actual object driver’s budget initializer, all roots of `GraphRoot` and the `max_backing_size` argument naming the total budget. Compare inferred and annotated `const val` with ordinary `val`. Check missing name, wrong assignment operator and missing initializer at their source sites. A focused write or writable loan of the initialized constant must fail before emission. Keep existing local and parameter forms working.
 
 ### Typed syntax consumers
 
@@ -1200,7 +1202,7 @@ using "std:compiler-workspace" workspace_limit;
 
 func fresh_graph() -> own region :GraphRoot {
     const val graph_budget <- 64u64 * 1024u64 * 1024u64;
-    return make region GraphRoot(workspace_limit(graph_budget) -> max_capacity) {
+    return make region GraphRoot(workspace_limit(graph_budget) -> max_backing_size) {
         used <- 0u64; key_used <- 0u64; next_revision <- 1u64;
         export_used <- 0u64; interface_used <- 0u64; spelling_used <- 0u64;
         command_used <- 0u64; unit_used <- 0u64; literal_used <- 0u64; function_used <- 0u64;

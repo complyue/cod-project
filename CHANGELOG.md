@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-03 — Unify backed graph pointers and select their width per region
+
+<a id="h-backed-graph-ptr-bits-20261203"></a>
+**H-BACKED-GRAPH-PTR-BITS-20261203.** The project user selected “lexical 和 intrinsic region （包括 DBMR）都统一到 base-relative 指针方案，存offset，要求放 magic bytes 保证 offset=0 不可能是 CoD field” and clarified “只有 lexical owner 允许非 backing 分配，native owner 是 malloc 分配，region 是纯 backing 分配”. A lexical payload can use register or stack storage only with proof that its storage cannot enter a graph. Every backed graph edge stays within the same backing. `crt` uses malloc-family allocation and `in handle` retains the original provider loan. [Original decisions](codex://threads/01a23c22-d819-7cf0-94f0-3202ee1150c0)
+
+[P-853](design/DesignAuthorityRegistry.md#p-853) supersedes the [field-relative encoding and self-link workaround](https://github.com/complyue/cod-project/blob/d9729e8834049dfe27d68211c7e98bbe563b2b6d/design/RegionalAndLexicalStorageRefactor.md#known-first-field-self-reference-quirk). The comparison on one x86-64 host found overlapping seed translation times and similar optimized dereference costs. The [verified slot-relative seed implementation](https://github.com/complyue/cod-project/commit/d0d8225f827ee8320e511c1d2c2aeeba82788a7c) and booter now require field-layout, allocation and access changes. Their live movement, original target and cleanup evidence applies independently. Check a first-field self-link without padding, positive offsets across remap, both graph widths in one process and supported versus unsupported reads. [D-28r61](design/RegionalAndLexicalStorageRefactor.md#backed-graph-pointer-layout)
+
+The user selected `ptr_bits` and `max_backing_size`, runtime width evaluation with immediate rejection of unsupported values, and caller responsibility for selecting a DBMR’s width before opening. Implementations document which UB checks they perform and which exceptions they may raise. D-22r94 replaces the [payload-only constructor budget](https://github.com/complyue/cod-project/blob/d9729e8834049dfe27d68211c7e98bbe563b2b6d/design/ConstructionAndAcquisition.md#arguments-to-built-in-region-construction) with a ceiling including the fixed header. Verify the exact representable end, the header’s contribution to the budget and any documented DBMR width check on the opened image. Compiler integration and persistent image delivery remain development work. [Construction](design/ConstructionAndAcquisition.md#arguments-to-built-in-region-construction) · [DBMR](design/ConstructionAndAcquisition.md#dbmr-modes). Registry r1487→1488.
+
+The rollout updates the [compiler workspace budget](applications/cod-booter/docs/ModuleGraph.md#graph-and-stringtable-capacity-options), [regional constructor acceptance](design/ImplementationArchitecture.md#checking-in-place-construction-of-a-regional-cycle) and [vector and manager workload](design/ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload). Recheck stored manager identities, offer extents and layout-dependent refusal thresholds in each width. The existing linked offer and manager results describe the encodings their compilers actually used.
+
 ## 2026-12-03 — Reuse a canonical-path miss during visit insertion
 
 <a id="k-canonical-path-miss-20261203"></a>
