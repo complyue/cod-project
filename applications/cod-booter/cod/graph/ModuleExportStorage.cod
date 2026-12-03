@@ -164,7 +164,7 @@ export data InterfacePayload =
     SumInterface {} |
     AdditionFamily { predecessor:InterfaceRow, } |
     AdditionMethod { left:OperatorOperand, right:OperatorOperand, fixed_context:bool, entry_admitted:bool, } |
-    NamedValueMethod { formal_kind:UInt8, entry_admitted:bool, } |
+    NamedValueMethod { formal_kind:UInt8, entry_admitted:bool, operator_lookup:bool, } |
     ConstructorReference { defining_module:UInt64, declaration:UInt64, } |
     ConstructorInterface { sum_module:UInt64, sum_declaration:UInt64, } |
     ConstructorField { field_kind:UInt8, field_module:UInt64, field_identity:UInt64, mode:FormalMode, readonly:bool, } |
