@@ -565,30 +565,47 @@ class LLVMEmission {
     auto *backing = b_.CreateExtractValue(incoming->second, 1);
     return b_.CreateSelect(regional, backing, null_pointer());
   }
-  llvm::Value *prepare_native_array_loan(llvm::Value *array, const Type &type, const Expression &operand) {
+  llvm::Value *native_array_selection(llvm::Value *data, llvm::Value *count, llvm::Value *owner,
+                                      llvm::Value *offset, llvm::Value *storage) {
     auto *loan = slot(native_array_loan_, "native.array.loan");
+    b_.CreateStore(data, b_.CreateStructGEP(native_array_loan_, loan, native_array_base));
+    b_.CreateStore(count, b_.CreateStructGEP(native_array_loan_, loan, native_array_count));
+    b_.CreateStore(owner, b_.CreateStructGEP(native_array_loan_, loan, native_array_owner));
+    b_.CreateStore(offset, b_.CreateStructGEP(native_array_loan_, loan, native_array_offset));
+    b_.CreateStore(storage, b_.CreateStructGEP(native_array_loan_, loan, native_array_storage));
+    return loan;
+  }
+  llvm::Value *prepare_native_array_loan(llvm::Value *array, const Type &type, const Expression &operand) {
     auto *element = inline_layout(program_->arrays.at(type.identity).element);
     auto *data = array_data(array, element);
     auto *owner = native_array_region_owner(operand);
-    auto *offset = b_.CreateStructGEP(native_array_loan_, loan, native_array_offset);
+    llvm::Value *offset = integer(0);
     llvm::Value *storage = integer(0);
-    b_.CreateStore(integer(0), offset);
     if (!llvm::isa<llvm::ConstantPointerNull>(owner)) {
+      auto *selected = b_.GetInsertBlock();
       auto *regional = block("native.loan.regional"), *ready = block("native.loan.ready");
       auto *direct = b_.CreateIsNull(owner);
       b_.CreateCondBr(direct, ready, regional);
       b_.SetInsertPoint(regional);
-      b_.CreateStore(regional_locator(owner, data), offset);
+      auto *relative = regional_locator(owner, data);
       b_.CreateBr(ready);
       b_.SetInsertPoint(ready);
+      auto *position = b_.CreatePHI(b_.getInt64Ty(), 2);
+      position->addIncoming(integer(0), selected);
+      position->addIncoming(relative, regional);
+      offset = position;
       data = b_.CreateSelect(direct, data, null_pointer());
       storage = b_.CreateZExt(b_.CreateNot(direct), b_.getInt64Ty());
     }
-    b_.CreateStore(data, b_.CreateStructGEP(native_array_loan_, loan, native_array_base));
-    b_.CreateStore(array_length(array), b_.CreateStructGEP(native_array_loan_, loan, native_array_count));
-    b_.CreateStore(owner, b_.CreateStructGEP(native_array_loan_, loan, native_array_owner));
-    b_.CreateStore(storage, b_.CreateStructGEP(native_array_loan_, loan, native_array_storage));
-    return loan;
+    return native_array_selection(data, array_length(array), owner, offset, storage);
+  }
+  llvm::Value *prepare_native_span_loan(llvm::AllocaInst *header, const Type &type, const Expression &operand) {
+    auto *span = span_for_array(operand);
+    auto *position = load(header);
+    auto *element = inline_layout(program_->arrays.at(type.identity).element);
+    auto *prefix = integer(array_prefix(element));
+    auto *array = span_address(span, position, prefix);
+    return native_array_selection(null_pointer(), array_length(array), span, b_.CreateAdd(position, prefix), integer(2));
   }
   llvm::Value *pack_allocation_capability(bool regional, llvm::Value *backing) {
     auto *capability = b_.CreateInsertValue(llvm::PoisonValue::get(allocation_capability_), b_.getInt1(regional), 0);
@@ -1967,6 +1984,11 @@ class LLVMEmission {
     for (size_t i = 0; i < native.inputs.size(); ++i) {
       const auto &input = native.inputs[i];
       const auto &operand = *expr.children[i];
+      const auto &selected = ungrouped_expression(operand);
+      if (auto *header = span_header(selected)) {
+        arguments.push_back(prepare_native_span_loan(header, input.type, selected));
+        continue;
+      }
       auto *argument = input.owner ? emit_expression(operand, Projection::target) : native_scalar_argument(operand, input.type);
       if (!reachable()) return {};
       if (input.type.kind == Type::array)

@@ -1554,6 +1554,16 @@ func lower_text_intrinsic(nodes:const ExprNodes in N, links:const NameWork in L,
     command(code, plan, text_byte(), slot(at), slot(text), slot(index), 0:UInt64);
 }
 
+func write_native_array_view(code:NativeCommands in C, plan:NativePlan in P, view:UInt64,
+    data:UInt64, count:UInt64, owner:UInt64, offset:UInt64, storage:UInt64) -> void where {owner C, owner P} {
+    emit(code, plan, allocate_words(), view, 5:UInt64);
+    emit(code, plan, store_target(), view, data);
+    emit(code, plan, store_target(), descriptor_word(code, plan, view, 1:UInt64), count);
+    emit(code, plan, store_target(), descriptor_word(code, plan, view, 2:UInt64), owner);
+    emit(code, plan, store_target(), descriptor_word(code, plan, view, 3:UInt64), offset);
+    emit(code, plan, store_target(), descriptor_word(code, plan, view, 4:UInt64), storage)
+}
+
 func prepare_native_array_view(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
     view:UInt64, array:UInt64, direct:UInt64, owner_view:UInt64) -> void where {owner C, owner P, owner R} {
     val count <- descriptor_load(code, plan, array, 0:UInt64);
@@ -1584,12 +1594,26 @@ func prepare_native_array_view(code:NativeCommands in C, plan:NativePlan in P, s
             position(code, plan, state, ready)
         }
     };
-    emit(code, plan, allocate_words(), view, 5:UInt64);
-    emit(code, plan, store_target(), view, data);
-    emit(code, plan, store_target(), descriptor_word(code, plan, view, 1:UInt64), count);
-    emit(code, plan, store_target(), descriptor_word(code, plan, view, 2:UInt64), controller);
-    emit(code, plan, store_target(), descriptor_word(code, plan, view, 3:UInt64), offset);
-    emit(code, plan, store_target(), descriptor_word(code, plan, view, 4:UInt64), storage)
+    write_native_array_view(code, plan, view, data, count, controller, offset, storage)
+}
+
+func prepare_native_span_view(code:NativeCommands in C, plan:NativePlan in P, state:const LoweringState in R,
+    facts:const OperandFacts in F, view:UInt64, array:UInt64, owner_site:UInt64)
+    -> void where {owner C, owner P, const owner R, const owner F} {
+    val array_header <- resolve_span_place(code, plan, state, facts, owner_site, array, 16:UInt64);
+    val count <- descriptor_load(code, plan, array_header, 0:UInt64);
+    val owner <- new_slot(plan);
+    val prefix <- new_slot(plan);
+    val offset <- new_slot(plan);
+    val zero <- new_slot(plan);
+    val storage <- new_slot(plan);
+    # Word zero is the stable allocation chain. The span record follows it.
+    command(code, plan, offset_address(), owner, span_anchor(code, plan, state, facts, owner_site), 1:UInt64, 0:UInt64);
+    emit(code, plan, word_constant(), prefix, 16:UInt64);
+    command(code, plan, checked_add(), offset, array, prefix, arithmetic_fault());
+    emit(code, plan, word_constant(), zero, 0:UInt64);
+    emit(code, plan, word_constant(), storage, 2:UInt64);
+    write_native_array_view(code, plan, view, zero, count, owner, offset, storage)
 }
 
 func emit_native_text_view(code:NativeCommands in C, plan:NativePlan in P, view:UInt64, text:UInt64)
@@ -1621,8 +1645,12 @@ func lower_native_arguments(nodes:const ExprNodes in N, names:const NameBindings
             NativeArrayAdapterOperand { val input <-, val owner_site <-, val owner_view <-, } -> {
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
                 if (!state.live || plan.diagnostic != 0:UInt8) return;
-                prepare_native_array_view(code, plan, state, slot(argument), slot(input),
-                    region_controller(state, owner_site), owner_view)
+                if (moving_array_owner(state, owner_site)) {
+                    prepare_native_span_view(code, plan, state, facts, slot(argument), slot(input), owner_site)
+                } else {
+                    prepare_native_array_view(code, plan, state, slot(argument), slot(input),
+                        region_controller(state, owner_site), owner_view)
+                }
             };
             NativeTextAdapterOperand { val input <-, } -> {
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);

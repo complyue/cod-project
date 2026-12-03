@@ -3,7 +3,7 @@ using "./../semantics/NameResolution.cod" { NameBindings, NameWork, array_receiv
 using "./../semantics/OperandChecking.cod" {
     discarded_result_mode,
     OperandFacts, is_statement_operand, scalar_kind, source_array_loan, borrowed_ref, independent_value,
-    present_target, local_place, array_slot_alias, array_slot_loan,
+    present_target, local_place, array_slot_alias, array_slot_loan, outbound_array_loan,
     OwnerRequirement { ManagedAllocator, LexicalAllocator },
 };
 using "./../syntax/ParserStorage.cod" {
@@ -129,7 +129,9 @@ func represented_span_uses(nodes:const ExprNodes in N, tree:const ParseResult in
                 if (facts[at].owner != owner || facts[at].reception != borrowed_ref() ||
                     facts[at].target_presence != present_target() || facts[at].array_scalar == 0:UInt8) return false;
                 if (at != call.formal && at != call.argument && at != call.actual) {
-                    if (ready_span_array(places, at)) {
+                    if (outbound_array_loan(facts, at) && name_syntax(nodes, tree.used, at) != (OrdinaryName:NameSyntax)) {
+                        (extra <- extra + 24:UInt64):void
+                    } else { if (ready_span_array(places, at)) {
                         if (facts[at].allocation_owner != owner) return false;
                         extra <- extra + 16:UInt64;
                         if (scope == owner_site) { (outer <- true):void } else { (inner <- true):void }
@@ -138,14 +140,14 @@ func represented_span_uses(nodes:const ExprNodes in N, tree:const ParseResult in
                             !ready_span_array(places, local.initializer)) return false
                     } else {
                         if (name_syntax(nodes, tree.used, at) != (OrdinaryName:NameSyntax) ||
-                            !array_receiver_use(links, at)) return false;
+                            (!array_receiver_use(links, at) && !outbound_array_loan(facts, at))) return false;
                         binding <- names[at].declaration;
                         if (binding != call.formal &&
                             (!inspect_local_binding(nodes, tree.revision, tree.used, binding, local) ||
                              !ready_span_array(places, local.initializer))) return false;
                         # A checked subscript uses two resolutions. A size read uses one.
                         (extra <- extra + 16:UInt64):void
-                    } }
+                    } } }
                 }
             };
             if (inspect_assignment(nodes, tree.revision, tree.used, at, transfer) == (PlaceTransfer:AssignmentSyntax) &&

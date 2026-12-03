@@ -41,14 +41,19 @@ static inline void cod_provider_invalid_view(cod_provider_text *output, const ch
 }
 
 static inline void cod_provider_array_preamble(cod_provider_text *header, cod_provider_text *stubs) {
-    cod_provider_print(header, "enum { COD_NATIVE_STORAGE_DIRECT = 0, COD_NATIVE_STORAGE_REGION = 1 };\n\n");
+    cod_provider_print(header, "enum { COD_NATIVE_STORAGE_DIRECT = 0, COD_NATIVE_STORAGE_REGION = 1, "
+        "COD_NATIVE_STORAGE_LEXICAL = 2 };\n\n");
     cod_provider_print(stubs,
-        "extern void *cod_lang_region_address(void *owner, uint64_t offset, uint64_t bytes);\n\n"
+        "extern void *cod_lang_region_address(void *owner, uint64_t offset, uint64_t bytes);\n"
+        "struct cod_lang_lexical_span;\n"
+        "extern void *cod_lang_lexical_span_address(const struct cod_lang_lexical_span *span, uint64_t offset, uint64_t bytes);\n\n"
         "static const void *cod_array_data(const void *base, uint64_t count, void *owner, uint64_t offset,\n"
         "                                  uint64_t storage, uint64_t stride, uint64_t alignment) {\n"
         "    if (count > (uint64_t)PTRDIFF_MAX / stride) return NULL;\n"
         "    if (storage == COD_NATIVE_STORAGE_REGION)\n"
         "        base = cod_lang_region_address(owner, offset, count * stride);\n"
+        "    else if (storage == COD_NATIVE_STORAGE_LEXICAL)\n"
+        "        base = cod_lang_lexical_span_address(owner, offset, count * stride);\n"
         "    else if (storage != COD_NATIVE_STORAGE_DIRECT) return NULL;\n"
         "    return base && (uintptr_t)base %% alignment == 0 ? base : NULL;\n"
         "}\n\n");

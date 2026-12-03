@@ -6673,7 +6673,8 @@ func native_loan_scalar_result(kind:UInt8) -> bool {
 func prepare_local_native_loans(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, work:const NameWork in W, views:SuppliedViews in V,
     definition:UInt64, signature:UInt64, first_parameter:UInt64, first_argument:UInt64,
-    at:UInt64, used:UInt64, revision:UInt64, row:ModuleInterfaceRow in P, report:NativeDeclarationResult in R)
+    at:UInt64, used:UInt64, revision:UInt64, function_form:bool,
+    row:ModuleInterfaceRow in P, report:NativeDeclarationResult in R)
     -> bool where {const owner N, const owner B, const owner E, const owner W, owner V, owner P, owner R} {
     ref failure = make UInt64 { no_node() };
     val result <- work[at].value_kind;
@@ -6694,7 +6695,7 @@ func prepare_local_native_loans(nodes:const ExprNodes in N, names:const NameBind
         if (argument == no_node() && parameter == no_node()) {
             views[at] <- make PreparedNativeLoanCall {
                 module <- 0:UInt64; definition <- definition; revision <- revision;
-                activation <- enclosing_callable(nodes, names, names[at].scope); arity <- position; first <- no_node(); object_header <- no_node(); object_result <- 0:UInt8; requires_body <- true; function_form <- true; scalars_only <- false;
+                activation <- enclosing_callable(nodes, names, names[at].scope); arity <- position; first <- no_node(); object_header <- no_node(); object_result <- 0:UInt8; requires_body <- true; function_form <- function_form; scalars_only <- false;
             };
             return true
         };
@@ -6885,9 +6886,9 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
             return check_native_here_forward(nodes, names, selected, work, views, at, parameter, argument,
                 call.arguments, used, revision, row, report)
         };
-        if (callable.function_form && has_readonly_array_formal(nodes, names, selected, work, parameter, used, revision))
+        if (has_readonly_array_formal(nodes, names, selected, work, parameter, used, revision))
             return prepare_local_native_loans(nodes, names, selected, work, views, definition,
-                callable.signature, parameter, argument, at, used, revision, row, report);
+                callable.signature, parameter, argument, at, used, revision, callable.function_form, row, report);
         ref role = make SignatureSites {
             previous <- no_node(); name <- no_node(); annotation <- no_node();
             parameter_tail <- no_node(); readonly <- false;

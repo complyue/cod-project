@@ -322,6 +322,7 @@ export array OperandFacts[UInt64]:OperandFact;
 # Bytes 3 and 4 retain the addition call and its copy modes.
 # Bytes 5 and 6 retain the result-use mode and the membership plan.
 # Bit 56 marks an ordinary closed record argument using its owner's storage view.
+# Bit 57 marks a checked outbound array loan and its selected source use.
 # set_fact clears bits 6 through 10 and the value-product flag.
 # copy_fact keeps its selective copies.
 export func integer_conversion(facts:const OperandFacts in F, at:UInt64)
@@ -2543,6 +2544,14 @@ func mark_record_locator_operand(facts:OperandFacts in F, at:UInt64) -> void whe
     (facts[at].operation_checks <- with_operand_flag(facts[at].operation_checks, 72057594037927936:UInt64, true)):void
 }
 
+export func outbound_array_loan(facts:const OperandFacts in F, at:UInt64) -> bool where {const owner F} {
+    return facts[at].operation_checks / 144115188075855872:UInt64 % 2:UInt64 != 0:UInt64
+}
+
+func mark_outbound_array_loan(facts:OperandFacts in F, at:UInt64) -> void where {owner F} {
+    (facts[at].operation_checks <- with_operand_flag(facts[at].operation_checks, 144115188075855872:UInt64, true)):void
+}
+
 func record_owner_argument(nodes:const ExprNodes in N, facts:OperandFacts in F, owners:CallOwners in O,
                            formal:UInt64, actual_owner:UInt64, argument:UInt64, invocation:UInt64) -> UInt8
     where {const owner N, owner F, owner O} {
@@ -4243,9 +4252,12 @@ func check_prepared_native_operand(nodes:const ExprNodes in N, names:const NameB
                     if (diagnostic != 0:UInt8) return diagnostic;
                     view <- ungrouped(nodes, revision, used, input);
                     if (has_object_native_call(views, at) && facts[view].array_scalar != scalar_u8() &&
+                        facts[view].array_scalar != scalar_u64() &&
                         !uses_c_record_storage(facts, view))
                         return unsupported_imported_call();
-                    copy_fact(facts, argument, view)
+                    copy_fact(facts, argument, view);
+                    mark_outbound_array_loan(facts, view);
+                    mark_outbound_array_loan(facts, argument)
                 } else {
                     diagnostic <- check_prepared_native_text(nodes, facts, input, kind, used, revision);
                     if (diagnostic != 0:UInt8) return diagnostic;
