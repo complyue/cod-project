@@ -8,6 +8,9 @@
 <a id="k-booter-root-actor-completion-20261202"></a>
 **K-BOOTER-ROOT-ACTOR-COMPLETION-20261202.** The canonical bundled `runtime.actor_done()` requests completion during entry or supported dependency startup, including ordinary helpers and fixed interleaving. Reached cleanup runs before the root returns. A normal cleanup cannot cancel the request, and a residual failure keeps its original report and release. Independently callable C bridges still require an appropriate checked entitlement. [Implementation](https://github.com/complyue/cod-project/commit/8d46f9c4cb6b9eed9df3ce68887e93453c86053b) · [Actor contract](design/ActorChannels.md#finishing-the-current-actor)
 
+<a id="k-booter-fitted-residual-and-mixed-roots-20261202"></a>
+**K-BOOTER-FITTED-RESIDUAL-AND-MIXED-ROOTS-20261202.** Fitted residuals keep their own bounds, actual owner and access through ordinary storage and a further fit. The mixed-root workload interleaves both vector managers and an independent fixed slot, checking its inline storage, live neighbors and one release. [Residual implementation](https://github.com/complyue/cod-project/commit/212b9f5f455931622bfffb256be21af46088e340) · [Workload](applications/cod-booter/workloads/reuse-multiple-roots.cod)
+
 ## 2026-12-02 — Preserve raw packed backing in closed generic products
 
 <a id="k-closed-generic-raw-backing-20261202"></a>

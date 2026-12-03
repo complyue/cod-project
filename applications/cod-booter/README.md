@@ -660,7 +660,24 @@ Both frontends admit a required product reference root initialized by a fresh br
 
 The booter also checks and places the admitted imported closed generic products. Initializer labels and qualifiers come from the defining family's published recipe. Each make checks the actual region and required root, records its own field readiness, and keeps the selected manager for that instance. Reservation failure skips written initializers. A later failure preserves earlier effects and leaves the product unpublished. Imported closed-member array fields support the checked ordinary read, borrow, update and rebind paths. Initialized imported `Offers` roots can store the bounded raw extent and the nullable regional record reference. An explicit imported `SavedExtent` can initialize a bounded raw offer in its locally owned region. The imported raw-offer field can be read through a retained manager and rebound when its binding and access allow it. Fixed imported helpers receive the checked canonical readonly vector or the retained nominal `Offers` reference. The direct and forwarded vector splits link with their own generated providers. [Owner root binding](../../design/RegionalOwnership.md#owner-root-binding-at-placement)
 
-A matching declared `const ref reuser` field receives its manager from placement before the written initializers. The fixed binding retains that manager after the region root changes. Separate readonly and writable receiving views govern access through the field. A written initializer or later rebind of that field is rejected. The declared-field path supports the admitted named-regional and imported-family forms. The bundled byte-vector growth and append helpers use `make … in O by destination.reuser`. They initialize fitted storage on an exact whole-donor hit and reserve fresh on a miss. The provider uses the region's actual manager for acquisition and handoff. Lexical managed construction, other manager and array shapes, residual registration, and the mixed-strategy workload remain separate. [Managed backing construction](../../design/ConstructionAndAcquisition.md#managed-backing-construction)
+A matching declared `const ref reuser` field receives its manager from placement before the written initializers. The fixed binding retains that manager after the region root changes. Separate readonly and writable receiving views govern access through the field. A written initializer or later rebind of that field is rejected. The declared-field path supports the admitted named-regional and imported-family forms. The bundled byte-vector growth and append helpers use `make … in O by destination.reuser`. They initialize fitted storage on an exact whole-donor hit and reserve fresh on a miss. The same captured manager receives the outgoing backing. Lexical managed construction, other `by` manager and array shapes, and manager residual registration remain separate. [Managed backing construction](../../design/ConstructionAndAcquisition.md#managed-backing-construction)
+
+The [mixed-root workload](workloads/reuse-multiple-roots.cod) interleaves two vector managers and an ordinary fixed-slot manager in one region. The [native observer](workloads/reuse-multiple-roots-observer.c) verifies the selected managers, the original fixed cell and its neighbors, and one region release. Both modes exercise the written vector `by` form. The second vector uses fresh backing in mode 0 and its own donor in mode 1. On Linux, set `REUSE_BOOTER`, `REUSE_CLANG` and `REUSE_RUNTIME_ARCHIVE` to the matching tools and archive and use an existing `REUSE_WORK` output directory.
+
+```sh
+source=applications/cod-booter/workloads/reuse-multiple-roots.cod
+observer=applications/cod-booter/workloads/reuse-multiple-roots-observer.c
+"$REUSE_BOOTER" --check-declarations "$source" &&
+"$REUSE_BOOTER" --emit-c-provider "$source" "$REUSE_WORK" &&
+"$REUSE_BOOTER" "$source" "$REUSE_WORK/reuse-multiple-roots.o" &&
+"$REUSE_CLANG" -I "$REUSE_WORK" -I cod/runtime \
+  "$REUSE_WORK/reuse-multiple-roots.o" "$REUSE_WORK/cod_providers.c" \
+  "$observer" "$REUSE_RUNTIME_ARCHIVE" \
+  -Wl,--wrap=cod_lang_region_reserve,--wrap=cod_lang_region_release \
+  -o "$REUSE_WORK/reuse-multiple-roots" &&
+"$REUSE_WORK/reuse-multiple-roots" 0 &&
+"$REUSE_WORK/reuse-multiple-roots" 1
+```
 
 A product made in a live regional holder can bind a same-owner named array field such as `SourceBytePool.spare`. The field stores a locator relative to that holder. Each read resolves the current locator, and a saved loan continues to select its earlier array. A later reference binding publishes the new locator only after successful preparation. The linked control keeps two live owners distinct and resolves their locators after copying the managed bytes to a different base. An ordinary fixed call receives the actual placement for a reached field use. A placed array construction also receives the allocation capability for that owner. The same emitted growth routine can reserve in a lexical scope or in an explicit region.
 
