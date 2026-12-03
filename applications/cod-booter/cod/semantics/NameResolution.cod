@@ -100,7 +100,7 @@ using "./../syntax/ParserStorage.cod" {
     MembershipSites, inspect_type_membership, AssertionSites, inspect_type_assertion,
     CasePatternSyntax { RawExtentCaseTarget },
     BoundHandleSites, HandleConstructionSites, inspect_handle_binding, inspect_handle_construction, inspect_group,
-    RegionBindingSites, RegionConstructionSites, inspect_region_binding, inspect_region_construction, next_region_option,
+    RegionBindingSites, RegionConstructionSites, inspect_region_binding, inspect_region_construction, earlier_region_option,
     ProtectedSites, inspect_protected, GuardClauseSites, inspect_guard_clause, CatchSites, inspect_catch_binding,
     HandlerSites, inspect_handler, EnumMemberSites, inspect_enum_member, EnumIntegerSyntax, inspect_enum_integer, completion_syntax, syntax_first, syntax_past, published_syntax_id,
     NodeLink, SequenceEntry, inspect_sequence_entry, first_sequence_entry, first_module_item, first_module_postpon, module_startup_catches, block_tail,
@@ -2274,12 +2274,16 @@ func resolve_region_acquisition(source:const SourceBytes in S, nodes:const ExprN
     bindings[input].scope <- state.scope_node;
     bindings[input].finalizer <- state.finalizer;
     work[input].effect_prefix <- state.effect_prefix;
-    val option <- next_region_option(acquisition.capacity_hint, acquisition.max_capacity, acquisition.publish_hint, no_node());
+    val previous <- no_node();
+    val option <- no_node();
+    val numeric <- no_node();
     for (unused in 0:UInt64 .. 3:UInt64) {
+        numeric <- earlier_region_option(acquisition.capacity_hint, acquisition.max_capacity, previous, no_node());
+        option <- earlier_region_option(numeric, acquisition.publish_hint, previous, no_node());
         if (option != no_node()) {
             resolve_expression(source, nodes, bindings, work, state, option);
             if (state.diagnostic != 0:UInt8) return;
-            option <- next_region_option(acquisition.capacity_hint, acquisition.max_capacity, acquisition.publish_hint, option)
+            (previous <- option):void
         }
     };
     resolve_record_initializer(source, nodes, bindings, work, state, acquisition.initializers, true)

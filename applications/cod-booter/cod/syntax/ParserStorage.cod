@@ -2247,13 +2247,11 @@ export data RegionConstructionSites {
     initializers:UInt64,
 }
 
-# Operand sites are numbered in written order. Absence uses the last possible index.
-export func next_region_option(hint:UInt64, maximum:UInt64, publication:UInt64, previous:UInt64) -> UInt64 {
-    val next <- no_node();
-    if (previous == no_node() || hint > previous) { (next <- hint):void };
-    if ((previous == no_node() || maximum > previous) && maximum < next) { (next <- maximum):void };
-    if ((previous == no_node() || publication > previous) && publication < next) { (next <- publication):void };
-    return next
+# Operand sites are numbered in written order. The absent site sorts last.
+export func earlier_region_option(left:UInt64, right:UInt64, previous:UInt64, absent:UInt64) -> UInt64 {
+    return if (previous == absent || left > previous) {
+        if ((previous != absent && right <= previous) || left < right) { left } else { right }
+    } else { if (right > previous) { right } else { absent } }
 }
 
 export func inspect_region_construction(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,

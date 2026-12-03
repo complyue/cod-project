@@ -84,7 +84,7 @@ using "./../syntax/ParserStorage.cod" native_installation_input;
 using "./../syntax/ParserStorage.cod" { HereSites, HereSyntax { HereReady }, inspect_here_invocation, inspect_here_actual };
 using "./../syntax/ParserStorage.cod" SignatureSyntax { ThrowsSignatureClause, ValueResultClause, OwnerSignatureClause };
 using "./../syntax/ParserStorage.cod" {
-    RegionBindingSites, RegionConstructionSites, inspect_region_binding, inspect_region_construction, next_region_option
+    RegionBindingSites, RegionConstructionSites, inspect_region_binding, inspect_region_construction, earlier_region_option
 };
 using "./../syntax/ParserStorage.cod" LogicalSyntax { LogicalNot, LogicalAnd, LogicalOr, InvalidLogical };
 using "./../syntax/ParserStorage.cod" BooleanSyntax { LiteralTrue, LiteralFalse };
@@ -917,16 +917,18 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
         publish_hint <- no_node(); initializers <- no_node();
     };
     if (inspect_region_construction(nodes, revision, used, at, acquisition_site)) {
-        val option <- next_region_option(acquisition_site.capacity_hint, acquisition_site.max_capacity,
-            acquisition_site.publish_hint, no_node());
+        val previous <- no_node();
+        val option <- no_node();
+        val numeric <- no_node();
         val abrupt <- false;
         for (unused in 0:UInt64 .. 3:UInt64) {
+            numeric <- earlier_region_option(acquisition_site.capacity_hint, acquisition_site.max_capacity, previous, no_node());
+            option <- earlier_region_option(numeric, acquisition_site.publish_hint, previous, no_node());
             if (option != no_node()) {
                 inherit_context(sites, at, option, guard, incoming, replacing);
                 if (abrupt) { (sites[option].event <- skipped_operand()):void };
                 abrupt <- abrupt || facts[option].kind == never_result();
-                option <- next_region_option(acquisition_site.capacity_hint, acquisition_site.max_capacity,
-                    acquisition_site.publish_hint, option)
+                (previous <- option):void
             }
         };
         inherit_context(sites, at, acquisition_site.initializers, guard, incoming, replacing);

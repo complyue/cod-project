@@ -2411,10 +2411,25 @@ func append_named_throw(nodes:ExprNodes in A, result:ParseResult in R, first:UIn
     });
 }
 
+func append_region_option(nodes:ExprNodes in A, result:ParseResult in R, operand:UInt64,
+                          previous:UInt64, kind:UInt8, past:UInt64) -> void
+    where {owner A, owner R} {
+    ref options = make NoLink {};
+    if (previous != no_node()) {
+        options = make LinkTo { node <- make NodeId { revision <- result.revision; index <- previous } };
+        {}
+    };
+    append_syntax_node(nodes, result, syntax_first(nodes, result.used, operand), past, make RegionOption {
+        operand <- make NodeId { revision <- result.revision; index <- operand };
+        previous <- options;
+        kind <- kind
+    })
+}
+
 func parse_region_options(source:const SourceBytes in S, tokens:const Tokens in T,
                           nodes:ExprNodes in A, result:ParseResult in R, past:UInt64) -> UInt64
     where {const owner S, const owner T, owner A, owner R} {
-    ref options = make NoLink {};
+    val previous <- no_node();
     val hint_seen <- false;
     val limit_seen <- false;
     val publication_seen <- false;
@@ -2453,18 +2468,13 @@ func parse_region_options(source:const SourceBytes in S, tokens:const Tokens in 
         kind <- if (is_hint) { capacity_hint_option() } else {
             if (is_limit) { max_capacity_option() } else { publish_hint_option() }
         };
-        append_syntax_node(nodes, result, syntax_first(nodes, result.used, operand), tokens[result.next].past,
-            make RegionOption {
-                operand <- make NodeId { revision <- result.revision; index <- operand };
-                previous <- options;
-                kind <- kind
-            });
+        append_region_option(nodes, result, operand, previous, kind, tokens[result.next].past);
         if (result.diagnostic != 0:UInt8) return no_node();
+        previous <- result.root;
         result.next <- result.next + 1:UInt64;
         separator <- punct_at(source, tokens, result.next, past);
-        if (separator == RIGHT_PAREN) return result.root;
+        if (separator == RIGHT_PAREN) return previous;
         if (separator != COMMA) { result.diagnostic <- expected_argument_separator(); return no_node() };
-        options = make LinkTo { node <- make NodeId { revision <- result.revision; index <- result.root } };
         result.next <- result.next + 1:UInt64
     };
     result.diagnostic <- expected_argument_separator();
