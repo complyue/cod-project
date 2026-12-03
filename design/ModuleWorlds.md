@@ -1,8 +1,10 @@
 # Module worlds and flat TLS bindings
 
-Design revision: 113 · Recorded: 2026-12-02 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
+Design revision: 114 · Recorded: 2026-12-02 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
 
 ## Design authority
+
+R114 uses the readonly argument count in the [ordinary command example](#command-body-and-host-modules). R113/D-15-ENTRY and P-819 are **continued** for host initialization, explicit process exit and the count exposed by `.size`. [Example correction](../CHANGELOG.md#k-host-argv-example-20261202)
 
 Revision 113 specifies [same-signature takeover on an explicit operator import](#taking-over-an-imported-operator-signature), P-818. The source and receiving interpretations, diamond deduplication and conflict rules for independent branches continue. [User decision](../CHANGELOG.md#h-array-size-operator-default-20261202)
 
@@ -820,16 +822,18 @@ The selected `__main__.cod` runs its ordinary top-level code as the command body
 
 The host initializes the builtin or intrinsic `os` and `runtime` facilities before any CoD module executes initialization code. An ordinary `using` selection makes their exported data and procedures available in the selecting module, including a dependency’s first initializer and the entry’s `postpon` blocks. The source uses normal lexical lookup, call-kind rules and the selected signature. These facilities require no dynamic installation or handler capture.
 
-For example, a dependency can read the startup arguments, or a procedure can explicitly terminate the hosting OS process:
+A dependency can read the startup arguments. This command reads their count and calls a procedure that exits if the program received no operand. The example uses explicit module-item separators between the selection, binding, declaration and call. [Semicolon omission](SymbolicDynamicScope.md#semicolon-omission-and-syntax-ux)
 
 ```cod
-using "os" { argv, exit }
+using "os" { argv, exit };
 
-val has_operands <- len(argv) > 1
+val has_operands <- argv.size > 1;
 
 proc require_operand() -> void {
-    if (len(argv) <= 1) { exit(64) }
-}
+    if (argv.size <= 1) { exit(64) }
+};
+
+require_operand();
 ```
 
 `argv` exposes the host-supplied argument vector as a readonly sequence of `CString` elements. Preserve the supplied count, order and empty elements. The native wrapper can borrow the original argument payload where the backing satisfies the [immutable UTF-8 text and lifetime contract](Utf8Strings.md#source-text). A command-line library may parse that data and offer its typed results to consumers, including through the library’s own symbolic interfaces. A consumer that needs a parsed result during module initialization depends on the producer’s readiness.
