@@ -1,8 +1,10 @@
 # Reuse implementation and practical validation plan
 
-Plan revision: 11 · Recorded: 2026-12-02 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
+Plan revision: 12 · Recorded: 2026-12-03 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
 
 ## Design authority
+
+Revision 12 adds the [public policy header and exception cases](RegionalOwnership.md#intrinsic-field-selection-for-reuse) to stage four under [P-844](DesignAuthorityRegistry.md#p-844). Revision 11 is **continued** for manager selection, traversal, live growth and publication. [Human decision](../CHANGELOG.md#h-entry-and-family-contracts-20261203)
 
 Revision 11 adds [live growth of private regions](RegionalAndLexicalStorageRefactor.md#live-growth-of-private-regions) to [stage four](#4-integrate-traversal-and-region-operations) under [P-837](DesignAuthorityRegistry.md#p-837). Revision 10’s manager selection, fallback and publication coverage is **continued**. The two-manager vector workload now exercises actual movement during allocation. [User decision](../CHANGELOG.md#h-private-region-growth-20261202)
 
@@ -161,6 +163,8 @@ The current booter uses `SOURCE OUTPUT`; record any actual additional link input
 **Question:** does the complete manager preserve the established Reuse and region contracts when used by the first consumer?
 
 Use the [Page policy](RegionalOwnership.md#intrinsic-field-selection-for-reuse) with two concrete managers. Compare `reuse Page { bytes }` with an explicitly imported method that offers only the buffer. Then use the conditional method on two pages. A shared dictionary stays live. A private dictionary is offered after the buffer and before its page. A failing dictionary visit leaves the buffer offered and the page unavailable. Verify that the selected instance receives each completed extent once, a type without a policy stays shallow, and a foreign policy declaration rejects. Apply the existing cycle and duplicate diagnostics, including independent warning settings and cleanup when logging fails. Store traversal bookkeeping so it remains valid if an offered object's bytes are overwritten. Do not require a new overlap detector or stale-reference scan.
+
+Check the real two-argument `"cod/lang"` header with a manager and item in the same owner. Reject a cross-owner pair, a policy declaring `throws IOException` and an uncovered checked child call. A handled child failure permits the parent offer on normal policy completion. An unchecked OOM on the dictionary after the byte buffer offer leaves only the buffer available.
 
 Exercise [live private-region growth](RegionalAndLexicalStorageRefactor.md#live-growth-of-private-regions) with two vectors that captured different managers in the same owner. Force the base to move between selection of a destination and its write. Use the original borrows and a deferred read, then withdraw and offer stored extents through the corresponding managers. Inject RAM growth failure on direct fallback and observe the original OOM once, the old backing and prior publications.
 

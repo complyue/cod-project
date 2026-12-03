@@ -1,8 +1,10 @@
 # CoD exception control and regional cleanup
 
-Design revision: 157 · Recorded: 2026-12-02 · Status: confirmed bounded exception, lifecycle, scope, defer and return contracts; full-scope control and live lexical input contracts; current implementation availability is recorded in the source capability reference.
+Design revision: 158 · Recorded: 2026-12-03 · Status: confirmed bounded exception, lifecycle, scope, defer and return contracts; full-scope control and live lexical input contracts; current implementation availability is recorded in the source capability reference.
 
 ## Design authority
+
+R158 records the [checked-exception ceiling of a method family](#checked-exception-ceiling-of-a-method-family) under [P-843](DesignAuthorityRegistry.md#p-843). R157 is **continued** for checked declarations, unchecked errors, caller obligations and cleanup. The defining family publishes one bound that applies across receiver worlds. [Human decision](../CHANGELOG.md#h-entry-and-family-contracts-20261203)
 
 R157 aligns E5’s initial capacity with [P-838](DesignAuthorityRegistry.md#p-838). R156/P-837 is **continued** for hard-budget exhaustion, RAM backing failure, checked extent arithmetic and ordinary cleanup. [User decision](../CHANGELOG.md#h-shared-region-pages-20261202)
 
@@ -854,6 +856,14 @@ The option controls source-level builtin bounds checking only; compiler/runtime 
 The current source compiler exposes `--no-bounds-checks` for an entire compiled source artifact, including imported modules and every general/specialized implementation. Generated calls retain the selected policy independently of runtime-source emission. A failed checked index reports the call site, requested index and available count through the existing exception fields. The source capability reference owns runnable coverage. Broader indexing, separate artifact/link/cache integration and static range diagnosis remain implementation work. Generated/shared/cached code must preserve the requested policy: an unchecked variant cannot silently satisfy a request for default-checked execution. This policy selects no permanent ABI or runtime registry.
 
 Acceptance requires default no-throws invocation, optional catch with normal cleanup, empty/boundary accesses, preserved operand effects, consistent read/write/view behavior, proven check elision, and an explicit opt-out affecting only its chosen bounds checks. Opt-out acceptance must not assert a particular result from invalid unchecked execution. Current capability evidence must distinguish implemented source/native indexing paths from the remaining acceptance scope.
+
+## Checked-exception ceiling of a method family
+
+An explicit bodyless family declaration sets the upper bound on checked exceptions for every overload and extension. Its written `throws` names the permitted checked set, including covered subtypes. Omission gives the empty checked set. Only a family without a bodyless declaration takes its ceiling from the first bodied declaration in its defining module, with the same rule for omission. Publish the ceiling with the defining family identity. Renames, independent extensions and import traversal order preserve it.
+
+Each overload’s declared checked exceptions must fit the ceiling. Its body must handle or declare any checked exception it can let escape. A same-signature override also honors a narrower applicable upstream promise. Ordinary selection uses the receiver and arguments. `throws` has no part in choosing the overload. A caller must cover the applicable declared signature even when the selected implementation never raises a declared exception. Unchecked `Error` propagation and cleanup retain their ordinary rules.
+
+For acceptance, publish a bodyless header with `throws Exception` and require coverage at a call through that contract even with a nonthrowing body. With an explicit header that omits `throws`, reject a first method declaring `throws IOException`. In a family defined only by bodies, use a first method declaring `throws IOException`, admit a narrower overload and reject an unrelated checked exception from either of two importing modules in either order. A same-signature replacement of the narrower overload must keep its promise. Repeat with a first body omitting `throws` to verify the empty ceiling.
 
 ## Checked NullPointerException
 

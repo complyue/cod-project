@@ -1,8 +1,10 @@
 # Module worlds and flat TLS bindings
 
-Design revision: 116 · Recorded: 2026-12-02 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
+Design revision: 117 · Recorded: 2026-12-03 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
 
 ## Design authority
+
+R117 fixes the logical command name and environment query under [P-840](DesignAuthorityRegistry.md#p-840) and [P-841](DesignAuthorityRegistry.md#p-841), and ties public OO families to their type view under [P-842](DesignAuthorityRegistry.md#p-842). R116 is **continued** for launch paths, use-site text ownership, source-preserving selection and override dispatch. Check a renamed deployed command, a missing or malformed environment value, and independent member and free families named `score`. [Human decision](../CHANGELOG.md#h-entry-and-family-contracts-20261203)
 
 R116 fixes the result owner and checked OS failure of [the live working-directory query](#live-working-directory) under [P-834](DesignAuthorityRegistry.md#p-834). R115/D-15-ENTRY and P-674/P-675 are **continued** for call-time host state, UTF-8 text and owner-valid immutable reads. [User decision](../CHANGELOG.md#h-pwd-result-and-failure-20261202)
 
@@ -204,6 +206,8 @@ This candidate comparison does not merge the published identities or edit any so
 <a id="imported-method-overrides"></a>
 **Imported method overrides.** When a module explicitly imports a family for extension and declares a local implementation with the same declared signature as an upstream method, the local definition occupies that signature in the receiving view. This applies to named free methods, named OO methods and operators. An operator override is the operator instance of this rule. For an OO override the receiver type is part of the signature, and the declaration must have extension authority for the nominal receiver and selected family. Specializing an inherited operation on a child is a receiver override. Adding a different argument signature adds an overload. Other overloads remain candidates. The declared extension and its explicit import establish this relationship even for a complete replacement. Inside the definition, a [`default` call](SymbolicDynamicScope.md#delegating-to-the-preceding-method-family) resolves against the predecessor view. Every layer retains its own predecessor. Source lines, scan order, and the order of imports grant no precedence.
 
+A public named OO member family travels with the owning type view through `export`, `import` and `using`. A free method family has its own selection. An extension must identify the exact family and have extension authority for it, including the nominal receiver where applicable. Importing the `Sub` type for extension carries its public `Sub.score` family. An override identifies that member on `Sub`. An unrelated free `score` requires its own import and its own explicit extension. Selecting `Sub` through `using` permits ordinary member calls and preserves the source interpretation. Across either kind of family, enforce the published [checked-exception ceiling](ExceptionControl.md#checked-exception-ceiling-of-a-method-family).
+
 Two local definitions of the same signature are an error. A `using` selection or a re-export preserves the selected interpretation. Combining independent sibling replacements that claim the same signature reports a conflict in either import order. Reaching the same definition with the same interpretation through two aliases follows the ordinary identity rule.
 
 Future diagnostics issue a **warning** when a cross-module imported method override contains no bound delegation to its predecessor. The author can opt in to **info** severity for this diagnostic. Full replacement is legal. A delegation in one branch suffices, including when a particular invocation takes another branch. This diagnostic applies only to an imported same-signature override. Adding an overload or specializing a child receiver carries no obligation to delegate.
@@ -245,11 +249,11 @@ proc use(x:Node in O) -> u64 where {owner O} {
 
 A dotted named call can reach this namespace after the receiver and its declared abstractions have supplied no applicable member. The call’s selected interpretation then resolves the free name once. For instance, a local `quote` that shadows an associated callable is the free family considered for `x.quote()`. A rename preserves the chosen callable’s identity. [Named member fallback and its diagnostic](DomainLanguageDesign.md#when-a-dotted-call-uses-a-free-callable)
 
-To extend a source family, explicitly select that callable with import under the intended local alias, then use the established extension rules. Importing a type still grants its existing type-level permissions; this name rule does not remove permitted explicit conformance declarations. Explicit callable import, using's preserved implementation context, import's receiving interpretation, mixin body redefinition and explicit same-alias unions remain separate operations. Local shadowing alone is not explicit overload-conflict arbitration inside a composed family.
+To extend a free source family, use its explicit import binding under the intended local alias. To extend a named OO member family carried by an imported type view, identify that exact member family on the nominal receiver. Importing a type still grants its existing type-level permissions; this name rule does not remove permitted explicit conformance declarations. Explicit callable import, using's preserved implementation context, import's receiving interpretation, mixin body redefinition and explicit same-alias unions remain separate operations. Local shadowing alone is not explicit overload-conflict arbitration inside a composed family.
 
 ### Merging type-owned method families
 
-When several `using` or `import` declarations select views of the same nominal data type, the receiving module merges the published contributions by family identity for its constructors, data call operator and the indexing operations it provides. All names for that type in the receiving world see the merged information. A definition reached by multiple paths with the same interpretation contributes once. Compatible overloads coexist. Conflicting contributions reject the module composition even when no expression uses the disputed method. The diagnostic identifies both definitions. Import order gives neither definition precedence. A separate world retains its own selections.
+When several `using` or `import` declarations select views of the same nominal data type, the receiving module merges the published contributions by family identity for its public named OO methods, constructors, data call operator and the indexing operations it provides. All names for that type in the receiving world see the merged information. A definition reached by multiple paths with the same interpretation contributes once. Compatible overloads coexist. Conflicting contributions reject the module composition even when no expression uses the disputed method. The diagnostic identifies both definitions. Import order gives neither definition precedence. A separate world retains its own selections.
 
 The constructor overload family belongs to the nominal type. Its dctors are methods of that family. For a sum, `export Receipt;` publishes every dctor and its visible initializer overloads. A constructor selector makes the named dctors explicit, and importing a dctor permits extending it. In the merged family, the overloads for the dctor named at the `make` site determine whether braced initialization is available. See the [constructor selectors and combined-world example](DomainLanguageDesign.md#publishing-and-selecting-data-constructors).
 
@@ -817,6 +821,8 @@ acme-tools/                         dependency package
 
 This is an illustrative source layout, not selected CLI argument syntax. Selecting tools/server resolves that namespace's `__main__` and its actual dependency closure. It does not run `tools/client/__main__` or initialize every module in acme-tools. A library package/namespace need not contain an entry. Selecting a namespace without an entry, or without a unique package/namespace identity, rejects; the compiler must not guess among packages, versions or entries. Concrete package qualification, path separators, source-root mapping and CLI flags remain separate surface work.
 
+Every command launch selects one unambiguous logical entry. Reject a direct loose-file launch that supplies no such identity before running any initializer. Compute the entry name from namespace segments relative to the actual package root. For example, a staged package at `.cod/packages/vendor/` supplies `tools/report` for its own `tools/report/__main__.cod`. Its staging directory contributes no segment. The package-root `__main__.cod` has zero segments. [Project and staged package roots](CodProjectStructureAndPkgMgmt.md#directory-layout)
+
 An entry module is an execution root and cannot be selected or re-exported by another module. This restriction applies to using/import, symbol-from, mixin, export-from and indirect aliases/fallback; selecting its definitions by another route must not evade the restriction. Entry modules may select ordinary library modules. Put reusable definitions in ordinary modules rather than importing another `__main__`. The rule concerns source-module selection; it does not prohibit an entry from passing an otherwise valid runtime value or callback. Publishing a name inside an entry does not make that entry selectable.
 
 <a id="command-body-and-exit-handlers"></a>
@@ -857,7 +863,7 @@ A module can use `using "os" { argv, executable, launcher_executable, entry_modu
 | `launcher_executable` | The CoD launcher that started this execution. The launcher can supply its own canonical path across the launch. Direct execution of an installed command has no CoD launcher. |
 | `entry_module_path` | The selected CoD entry source file, including the `__main__.cod` basename for a namespace entry. The selector supplies this location even when it is several directories below the project root. |
 | `entry_module_dir` | The directory containing that same file. It lets a source-run tool locate a file beside its entry module from any working directory. |
-| `entry_namespace` | The logical namespace selected for a command, such as `tools/report`. A compiled command can carry this name even on a host without its source tree. |
+| `cod_entry_name` | Non-null immutable `CString` containing the selected command’s slash-separated logical name. A package-root entry yields `""`. The compiled command retains the name across deployment. |
 | `launch_dir` | The working directory at application launch. This gives relative launch arguments a stable base if the program later changes its working directory. |
 | `project_root` | The resolved project source root for this invocation, as selected by the toolchain. Nested command namespaces in one project can share this root and have different entry directories. |
 
@@ -867,7 +873,7 @@ The same module provides ordinary queries for process and filesystem state.
 
 | Operation | Result |
 | --- | --- |
-| `getenv(name)` | Reads the named process environment variable. An unset name returns absence. A present empty value returns an empty string. A successful text result stays valid in its owner if native code subsequently replaces the environment value. |
+| `getenv(name)` | Takes a readonly `CString` key. An unset key returns `null`. A present value, including `""`, returns an immutable `CString` owned by the full lexical scope containing the call. |
 | `pwd()` | The ordinary niladic procedure queries the OS for the current absolute working directory each time. It works with a missing or stale `PWD`. [Result and failure](#live-working-directory) |
 | `realpath(path)` | Resolves an existing path to its canonical absolute spelling, including relative components and symbolic links under the host’s rules. A missing or inaccessible target reports lookup failure. |
 | `path_kind(path)` | Queries the target of a path and distinguishes a regular file, directory, other kind and missing target. A failed inspection such as denied access reports an error. |
@@ -875,6 +881,8 @@ The same module provides ordinary queries for process and filesystem state.
 | `getpid()` | Returns the hosting OS process ID. CoD workers in the same OS process observe the same ID. |
 
 Apply the existing [OS path contract](Utf8Strings.md#operating-system-paths) and [text borrowing rules](Utf8Strings.md#source-text). A successful text read yields immutable, owner-valid text. Use stable host backing or take a snapshot while it is valid. An environment value requested as text must satisfy the ordinary UTF-8 text boundary. Report an actual query failure separately from a successful empty value or an absent variable. These exports are available before any ordinary module initializer. Each query reads the host state when called.
+
+`os.getenv` declares `throws IOException`. An empty key, a key containing `=`, an actual host lookup failure or malformed UTF-8 in the returned value raises this checked exception. A valid missing key is a successful query. A caller can retain a present value through a native edit or replacement of the environment and observe the new value on a later call. Allocation follows the ordinary storage failure rules. Check both invalid keys and a malformed value independently of an unset key, an empty value and an allocation refusal.
 
 <a id="live-working-directory"></a>
 **Live working directory.** A successful `os.pwd()` returns a non-null, immutable `CString` owned by the full lexical scope containing the call. A caller may keep the first result, change directories, and call again. The first result still names the original directory and the second names the new one. Ordinary borrowing and escape checks apply to both. `launch_dir` continues to name the directory at launch. [Use-site ownership for text](StringBuilding.md#library-and-intrinsic-boundary)
@@ -889,7 +897,7 @@ The following values are available from the first dependency initializer. Suppos
 
 | Value | `cod` runs the selected source command | The host starts the deployed `cfe` command directly |
 | --- | --- | --- |
-| `entry_namespace` | `tools/report` | `tools/report`, preserved across copying and renaming |
+| `cod_entry_name` | `"tools/report"` | `"tools/report"`, including after renaming the image and removing its sources |
 | `entry_module_path`, `entry_module_dir`, `project_root` | Canonical locations from source selection | All three are `null` by default, including when the original source tree is still present on the build machine |
 | `executable` | The actual running image, including a cached binary | The running image on this host, here `/opt/bin/audit` |
 | `launcher_executable` | The CoD launcher for this invocation | `null` |

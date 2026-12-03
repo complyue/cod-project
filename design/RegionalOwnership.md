@@ -1,8 +1,10 @@
 # CoD regional ownership: syntax, semantics and use
 
-Design revision: 159 · Recorded: 2026-12-02 · Status: design draft with scoped confirmed requirements.
+Design revision: 160 · Recorded: 2026-12-03 · Status: design draft with scoped confirmed requirements.
 
 ## Design authority
+
+R160 fixes the [public reuse family header](#intrinsic-field-selection-for-reuse) under [P-844](DesignAuthorityRegistry.md#p-844). R159 and P-832 are **continued** for manager identity, defining-module authority and the order of child and parent offers. Its empty checked-exception ceiling applies to both forms of item policy. [Human decision](../CHANGELOG.md#h-entry-and-family-contracts-20261203)
 
 R159 records the advisory initial capacity of built-in regions under [P-838](DesignAuthorityRegistry.md#p-838) and adopts the [region constructor arguments](ConstructionAndAcquisition.md#arguments-to-built-in-region-construction) under [P-839](DesignAuthorityRegistry.md#p-839). R158/P-837 is **continued** for the actual owner, selected places and one cleanup through growth. [User decision](../CHANGELOG.md#h-shared-region-pages-20261202)
 
@@ -864,6 +866,16 @@ Acceptance interleaves reuse through two different strategies and a second insta
 
 The bundled module `"cod/lang"` declares the nominal abstract type `Reuse` and the symbolic procedure family `@reuse`. Its source belongs at `cod/library/cod/lang/__modu__.cod`. Concrete managers such as `LinkedReuse` and `SizeClassReuse` live in libraries and declare ordinary nominal conformance. The caller selects the manager instance that receives offers.
 
+The public declarations in `"cod/lang"` give the policy both borrowed arguments explicitly.
+
+```cod
+export type Reuse
+symbol @reuse : proc(pool:Reuse in O, item:T in O) -> void where {T, owner O}
+export proc @reuse
+```
+
+The manager and item must belong to the same actual owner. The item’s defining module specializes `T` on its nominal type. The header omits `throws`, giving it the empty [checked-exception ceiling](ExceptionControl.md#checked-exception-ceiling-of-a-method-family). A policy may call a helper that declares a checked failure if it handles that failure within the method. An overload declaring `throws` or letting a checked exception escape rejects. An unchecked failure such as `OutOfMemoryError` can escape after a child offer.
+
 ```cod
 array PageBytes[UInt64]:UInt8
 data Dictionary { version:UInt64, }
@@ -887,7 +899,7 @@ if (page.dictionary_is_private) {
 }
 ```
 
-For a shared dictionary the offer order is the byte buffer, then the page. For a private dictionary it is the byte buffer, dictionary, then page. If the dictionary visit throws, the completed buffer offer stands and the page stays unavailable. Calling only `pool.spare(page.bytes)` in the explicit method gives the same order as the shorthand. Each child call on the supplied manager continues the current traversal.
+For a shared dictionary the offer order is the byte buffer, then the page. For a private dictionary it is the byte buffer, dictionary, then page. If the dictionary visit propagates an unchecked failure, the completed buffer offer stands and the page stays unavailable. If the policy handles a checked child failure and completes normally, the common operation offers the page once. Calling only `pool.spare(page.bytes)` in the explicit method gives the same order as the shorthand. Each child call on the supplied manager continues the current traversal.
 
 Only the defining module can supply a policy for its nominal type. A type with neither form receives shallow reuse in every application. An import, rename or re-export preserves the policy. Reject a foreign module's attempt to add or replace it, including for a type that defaults to shallow reuse. The entry composes the canonical family before the first use. Each call supplies the actual manager and item under their same-owner relationship. Erased extents retain the owner and access established at selection. [Entry preparation](AheadOfTimeExecutionPreparation.md#entry-installation-and-unused-dependency-code)
 
@@ -899,7 +911,7 @@ Acceptance uses distinct page instances with the two concrete managers above, sh
 
 #### Reuse traversal diagnostics
 
-Classify the repeated edge by the state of its exact target in the current traversal. Both categories raise an unchecked runtime `Error` by default. Each category has an independent compile-time opt-in to emit a runtime warning when the program reaches that edge. With warning severity, deliver the occurrence through [runtime logging](SymbolicDynamicScope.md#runtime-logging). When reporting returns normally, skip the repeated edge and continue in field order. If reporting propagates `IOException`, apply ordinary abrupt traversal cleanup. Previously offered children stay offered and the unfinished parent stays unavailable. The target is neither traversed nor offered a second time. These settings belong to the compiled program and apply across concrete `Reuse` implementations. [Unchecked errors and catch](ExceptionControl.md#checked-exception-and-unchecked-error-roots)
+Classify the repeated edge by the state of its exact target in the current traversal. Both categories raise an unchecked runtime `Error` by default. Each category has an independent compile-time opt-in to emit a runtime warning when the program reaches that edge. With warning severity, deliver the occurrence through [runtime logging](SymbolicDynamicScope.md#runtime-logging). When reporting returns normally, skip the repeated edge and continue in field order. If reporting propagates `IOException`, apply ordinary abrupt cleanup to the failing traversal call. An enclosing `@reuse` policy that invokes that checked operation must handle the exception within its method. Completed offers survive the failing visit. A parent whose policy terminates abruptly stays unavailable. The repeated edge is skipped. These settings belong to the compiled program and apply across concrete `Reuse` implementations. [Unchecked errors and catch](ExceptionControl.md#checked-exception-and-unchecked-error-roots)
 
 | Category | Example | Default error | When the warning handler returns normally |
 | --- | --- | --- | --- |
