@@ -2414,8 +2414,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     val object_base <- if (native) { (progress[0:UInt64].function_base) } else { no_node() };
     # Publish completed loan signatures before declaration-only fallbacks.
     val loan_prefix <- native_prefix;
-    if (operands.regional_roles || result.has_closed_application) {
-        (loan_prefix <- append_callable_interfaces(nodes, names, work, facts, views, routines, staged, count, cases, used,
+    if (operands.regional_roles || result.has_closed_application || source_cases || object_cases) {
+        (loan_prefix <- append_callable_interfaces(nodes, names, work, facts, views, routines, staged, count, cases, aggregate_facts, used,
             revision, publication.module_identity, false, true, object_base, native_prefix, staged_interfaces, operands)):void
     };
     val interfaces <- if (loan_prefix == no_node()) { no_node() } else {
@@ -2458,7 +2458,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             staged_interfaces, publication.module_identity, interfaces, used, revision, operands)):void
     };
     if (interfaces != no_node() && (native || declared != no_node() || source_cases)) {
-        (interfaces <- append_callable_interfaces(nodes, names, work, facts, views, routines, staged, count, cases, used,
+        (interfaces <- append_callable_interfaces(nodes, names, work, facts, views, routines, staged, count, cases, aggregate_facts, used,
             revision, publication.module_identity, declared == no_node(), false,
                                                   object_base, interfaces, staged_interfaces,
                                                       operands)):void;

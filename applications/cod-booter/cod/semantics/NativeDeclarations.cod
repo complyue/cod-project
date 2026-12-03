@@ -112,7 +112,7 @@ using "./../graph/ModuleExportStorage.cod" {
     CallableUseProofs, checked_callable_context,
     ModuleInterfaceRow, ModuleInterfaces, find_interface, write_interface_header, enum_type, sum_type, checked_aggregate_storage,
     array_length_family_interface, source_text_family_interface, text_writer_family_interface, ScopedRoutineContracts,
-    InterfacePayload { NoInterfacePayload, CheckedTextReceiver, CheckedLocalTextRoutine, CheckedSourceLoanSignature, CheckedNiladicProcedureSignature, CheckedTextWriter, CheckedRegionalSignature, CheckedReadonlyMemberSignature }, constructor_type,
+    InterfacePayload { NoInterfacePayload, CheckedTextReceiver, CheckedLocalTextRoutine, CheckedSourceLoanSignature, CheckedNiladicProcedureSignature, CheckedTextWriter, CheckedRegionalSignature, CheckedReadonlyProductSignature }, constructor_type,
     AggregateStorage { UnprovedAggregate, CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate },
 };
 using "./DeclarationTypes.cod" { DeclaredType, describe_type, type_module, type_identity, interior_nul_in_c_string,
@@ -1752,7 +1752,7 @@ export data SuppliedView =
     CheckedNiladicProcedure {} |
     ImportedNiladicProcedure {} |
     ImportedExtentFunction {} |
-    ImportedProductLoanCall {} |
+    ImportedProductLoanCall { readonly_product:bool, } |
     CheckedScalarPredicateCall {} |
     CheckedReadonlyCall { aggregate_loan:bool, } |
     CheckedWriterCall {} |
@@ -8693,7 +8693,7 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
                 if (ordinary && has_checked_loan_signatures) {
                     loan_header <- find_interface(contracts, start, defining_module, at);
                     if (loan_header != (no_node()):InterfaceRow && (case contracts[loan_header].payload of {
-                        CheckedRegionalSignature -> true; CheckedReadonlyMemberSignature -> true; _ -> false
+                        CheckedRegionalSignature -> true; CheckedReadonlyProductSignature -> true; _ -> false
                     })) { (ordinary <- false):void }
                 };
                 source_handle <- ordinary &&
