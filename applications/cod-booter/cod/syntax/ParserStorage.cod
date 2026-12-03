@@ -203,7 +203,9 @@ export data ExprPayload =
     | RawExtentCasePattern { binding:NodeId, }
     | StructuralOwnerConstraint { previous:NodeLink, declared_owner:NodeId, schema:NodeId, readonly:bool, }
     | OwnerRootRename { previous:NodeLink, actual:NodeId, required:NodeId, }
-    | OwnerRootView { actual_owner:NodeId, schema:NodeId, renames:NodeId, };
+    | OwnerRootView { actual_owner:NodeId, schema:NodeId, renames:NodeId, }
+    | ManagedConstruction { requested:NodeId, initializer:NodeId, reuser:NodeId, }
+    | FittedResult { previous:NodeId, owner_qualified_type:NodeId, readonly:bool, };
 
 export data ExprNode { span:SourceSpan, payload:ExprPayload, }
 export data AstSlot = Vacant {} | Occupied { node:ExprNode, };
@@ -1582,6 +1584,7 @@ export enum SignatureSyntax:UInt8 {
     ScopedProcedureHead,
     PointerResultClause,
     StructuralOwnerSignatureClause,
+    FittedResultClause,
 }
 
 export data SignatureSites {
@@ -1644,6 +1647,9 @@ export func inspect_signature(nodes:const ExprNodes in N, revision:UInt64, used:
                 };
                 (PointerResult { val previous <- previous, val target <- owner_qualified_type, val readonly <- readonly, }) -> {
                     signature_step(nodes, revision, at, previous, target, readonly, sites, PointerResultClause:SignatureSyntax)
+                };
+                FittedResult { val previous <-, val target <- owner_qualified_type, val readonly <-, } -> {
+                    signature_step(nodes, revision, at, previous, target, readonly, sites, FittedResultClause:SignatureSyntax)
                 };
                 (ExceptionResult { val previous <- previous, val target <- type_name, val readonly <- readonly, }) -> {
                     signature_step(nodes, revision, at, previous, target, readonly, sites, ExceptionResultClause:SignatureSyntax)
@@ -3372,6 +3378,26 @@ export func inspect_construction(nodes:const ExprNodes in N, revision:UInt64, us
             }
         };
     };
+}
+
+export func inspect_managed_array_construction(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    sites:ConstructionSites in R) -> UInt64 where {const owner N, owner R} {
+    if (at >= used || at >= nodes.size) return no_node();
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            ManagedConstruction { val requested <-, val initializer <-, val reuser <-, } -> {
+                if (!read_construction_type(nodes, revision, at, requested, sites) ||
+                    !published_syntax_id(nodes, revision, at, initializer) ||
+                    !published_syntax_id(nodes, revision, at, reuser)) return no_node();
+                sites.initializer <- initializer.index;
+                if (construction_initializer(nodes, revision, initializer.index, sites) != (PositionalConstruction:ConstructionSyntax))
+                    return no_node();
+                reuser.index
+            };
+            _ -> no_node()
+        };
+        Vacant -> no_node()
+    }
 }
 
 export func reserves_storage(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64) -> bool

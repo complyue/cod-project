@@ -37,6 +37,8 @@ using "./NativeDeclarations.cod" SuppliedView {
     PreparedNativeSourceHere, PreparedSynchronousLoanHere, SourceLoanProcedureCall
 };
 using "./NativeDeclarations.cod" SuppliedView { OrdinaryHereCall };
+using "./NativeDeclarations.cod" SuppliedView { PreparedManagedArrayConstruction };
+using "./../syntax/ParserStorage.cod" inspect_managed_array_construction;
 using "./NativeDeclarations.cod" { has_prepared_native_loans, has_object_native_call, prepared_native_scalars_only,
     prepared_deferred_handle_owner, prepared_synchronous_group, checked_native_supplier_owner,
     SuppliedView { BoundHandleLoan, PreparedObjectAcquisition, BoundHandleSymbolInstallation } };
@@ -655,6 +657,23 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (construction_form == StorageReservation || construction_form == PositionalConstruction || construction_form == BracedConstruction) {
         inherit_context(sites, at, construction.contents, guard, incoming, replacing);
         return;
+    };
+    val reuser <- inspect_managed_array_construction(nodes, revision, used, at, construction);
+    if (reuser != no_node()) {
+        inherit_context(sites, at, construction.contents, guard, incoming, replacing);
+        inherit_context(sites, at, reuser, guard, incoming, replacing);
+        ref fill = make SequenceEntry { previous <- no_node(); item <- no_node() };
+        ref count = make SequenceEntry { previous <- no_node(); item <- no_node() };
+        if (inspect_sequence_entry(nodes, revision, used, construction.contents, fill) == ArgumentSequence &&
+            inspect_sequence_entry(nodes, revision, used, fill.previous, count) == ArgumentSequence) {
+            if (facts[count.item].kind == never_result()) {
+                (sites[reuser].event <- skipped_operand()):void
+            };
+            if (facts[reuser].kind == never_result()) {
+                (sites[fill.item].event <- skipped_operand()):void
+            }
+        };
+        return
     };
     ref constructed = make NamedThrowSites { requested <- no_node(); fields <- no_node(); cause <-
         no_node(); };
@@ -1402,6 +1421,8 @@ func operands_can_complete(nodes:const ExprNodes in N, sites:const CompletionSit
     val shape <- inspect_construction(nodes, revision, used, at, construction);
     if (shape == StorageReservation || shape == PositionalConstruction || shape == BracedConstruction)
         return can_continue(sites, construction.contents);
+    val reuser <- inspect_managed_array_construction(nodes, revision, used, at, construction);
+    if (reuser != no_node()) return can_continue(sites, construction.contents) && can_continue(sites, reuser);
     ref acquisition_site = make RegionConstructionSites {
         schema <- no_node(); capacity <- no_node(); initializers <- no_node();
     };
@@ -1798,14 +1819,15 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         ref acquisition = make RegionConstructionSites {
             schema <- no_node(); capacity <- no_node(); initializers <- no_node()
         };
-        val regional <- region_holder_access(nodes, owner_site) != NotRegionHolder ||
+        val managed <- at < views.size && (case views[at] of { PreparedManagedArrayConstruction -> true; _ -> false });
+        val regional <- managed || region_holder_access(nodes, owner_site) != NotRegionHolder ||
             inspect_region_construction(nodes, revision, used, owner_site, acquisition);
         val category <- if (regional) { region_capacity_identity() } else { out_of_memory_identity() };
         val allocation_diagnostic <- route_failure(nodes, names, links, facts, sites, at, used, revision,
             category, 0:UInt8, possible_failure());
-        if (allocation_diagnostic != 0:UInt8 || !(at < views.size && (case views[at] of {
+        if (allocation_diagnostic != 0:UInt8 || (!managed && !(at < views.size && (case views[at] of {
             PreparedSumConstruction -> true; _ -> false
-        }))) return allocation_diagnostic
+        })))) return allocation_diagnostic
     };
     ref failure = make ExceptionType {
         defining_module <- 0:UInt64; declaration <- no_node(); checked <- false;

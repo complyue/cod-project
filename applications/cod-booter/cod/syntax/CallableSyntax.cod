@@ -20,7 +20,7 @@ using "./ParserStorage.cod" {
 };
 using "./ParserStorage.cod" NodeLink { NoLink, LinkTo };
 using "./ParserStorage.cod" ExprPayload {
-    CallableHeader, ValueResult, BorrowedResult, PointerResult, ExceptionResult, OwningRegionResult, ThrowsClause, Formal, HereFormal,
+    CallableHeader, ValueResult, BorrowedResult, PointerResult, FittedResult, ExceptionResult, OwningRegionResult, ThrowsClause, Formal, HereFormal,
     OwnerConstraint, TypeConstraint, ProcedureSymbol, ProcedureTypeInput, ProcedureTypeAnnotation, FunctionValueType, ScopedProcedureHeader,
     NameReference,
 };
@@ -317,7 +317,12 @@ func parse_type_clause(source:const SourceBytes in S, tokens:const Tokens in T, 
     result.next <- result.next + 1:UInt64;
     val clause_kind <- kind;
     val explicit_value <- false;
-    if (kind == result_clause_node() && result.next < past) {
+    val fitted <- kind == result_clause_node() && result.next + 1:UInt64 < past &&
+        raw_word(source, tokens[result.next]) && ptr_word(source, tokens[result.next + 1:UInt64]);
+    if (fitted) {
+        result.next <- result.next + 2:UInt64;
+        (clause_kind <- pointer_result_node()):void
+    } else { if (kind == result_clause_node() && result.next < past) {
         val at <- result.next;
         if (at + 1:UInt64 < past && own_word(source, tokens[at]) && region_word(source, tokens[at + 1:UInt64]))
             return parse_owning_region_result(source, tokens, nodes, result, previous, first, past);
@@ -350,7 +355,7 @@ func parse_type_clause(source:const SourceBytes in S, tokens:const Tokens in T, 
                 };
             };
         };
-    } else {};
+    } };
     val readonly <- kind == result_clause_node() && result.next < past && const_word(source, tokens[result.next]);
     if (readonly) { (result.next <- result.next + 1:UInt64):void; } else {};
     val bottom <- result.next < past && tokens[result.next].kind == bottom_token();
@@ -396,9 +401,15 @@ func parse_type_clause(source:const SourceBytes in S, tokens:const Tokens in T, 
     ref previous_item = make NodeId { revision <- result.revision; index <- previous; };
     ref selected_type = make NodeId { revision <- result.revision; index <- annotation; };
     if (clause_kind == pointer_result_node()) {
-        append_syntax_node(nodes, result, first, end, make PointerResult {
-            previous <- previous_item; owner_qualified_type <- selected_type; readonly <- readonly;
-        });
+        if (fitted) {
+            append_syntax_node(nodes, result, first, end, make FittedResult {
+                previous <- previous_item; owner_qualified_type <- selected_type; readonly <- readonly;
+            })
+        } else {
+            append_syntax_node(nodes, result, first, end, make PointerResult {
+                previous <- previous_item; owner_qualified_type <- selected_type; readonly <- readonly;
+            })
+        };
         return result.diagnostic == 0:UInt8
     };
     if (clause_kind == throws_clause_node()) {

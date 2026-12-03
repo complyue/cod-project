@@ -88,6 +88,7 @@ class ModuleBinder {
     std::map<std::string, Resource> exports;
     std::vector<std::string> public_order;
     std::vector<DefaultSelection> defaults;
+    std::optional<size_t> managed_array_claim;
     bool publication_ready = false;
   };
   std::vector<ModuleNames> modules_;
@@ -238,7 +239,7 @@ class ModuleBinder {
     }
     if (bits_type(type) || binder(method, type) || (result && (type == Type::void_type || type == Type::never))) return;
     if (borrowed_target && !method.source->c_linkage &&
-        ((!result && type.kind == Type::raw_extent) || (result && type.kind == Type::array))) return;
+        (type.kind == Type::raw_extent || (result && type.kind == Type::array))) return;
     if (borrowed_target && (type.kind == Type::product ||
                             (nominal_application(type) && (!result || type.kind != Type::array_application)) || text_type(type) ||
                             (!result && (type.kind == Type::array || type.kind == Type::sum ||
@@ -1965,8 +1966,18 @@ class ModuleBinder {
       if (!constructor) prepared.result.owner = form->result_owner;
       if (!prepared.result.owner.empty()) {
         prepared.result.mode = handle_result ? ResultMode::borrowed_handle :
-            form->result_kind == "ptr" ? ResultMode::borrowed_ptr : ResultMode::borrowed_ref;
+            (form->result_kind == "ptr" || form->result_kind == "raw ptr") ? ResultMode::borrowed_ptr : ResultMode::borrowed_ref;
         prepared.result.read_only = form->result_const;
+      }
+      if (form->result_kind == "raw ptr") {
+        if (form->c_linkage || form->exporting || form->symbolic || form->implicit_scope || constructor || here ||
+            !operation.empty() || !form->type_parameters.empty() || form->result_const ||
+            form->kind != Form::Kind::procedure || prepared.result.type->kind != Type::array)
+          implementation_gap(form->at, "a fitted result outside the ordinary writable raw array procedure");
+        const auto &array = program_.arrays.at(prepared.result.type->identity);
+        if (array.index != Type::uint64 || array.element != Type::uint8)
+          implementation_gap(form->at, "a fitted result outside the fixed UInt8 array layout");
+        prepared.result.type = raw_extent_type(std::move(*prepared.result.type));
       }
       if (prepared.result.type && text_type(*prepared.result.type) &&
           (prepared.result.mode != ResultMode::borrowed_ref || !prepared.result.read_only))
@@ -2309,6 +2320,27 @@ class ModuleBinder {
     }
   }
 
+  void bind_managed_array_claim(size_t module) {
+    auto &names = modules_.at(module);
+    const auto family_name = names.callables.find("claim_vector_cells");
+    const auto manager = names.types.find("Offers");
+    if (family_name == names.callables.end() || manager == names.types.end()) return;
+    const auto &family = program_.families.at(family_name->second);
+    if (family.module != module || family.imported_from || !family.union_members.empty() ||
+        !family.declarations.empty() || family.methods.size() != 1) return;
+    const auto id = family.methods.front();
+    const auto &method = program_.methods.at(id);
+    const auto roles = method.input_owners();
+    const auto formals = method.input_parameters();
+    if (method.module != module || method.interpretation || method.parameters.size() != 2 ||
+        method.parameters.front() != manager->second || method.parameters.back() != Type::uint64 ||
+        roles.size() != 1 || roles.front().read_only || formals.size() != 2 ||
+        formals.front().owner != roles.front().name || formals.front().read_only ||
+        !formals.back().owner.empty() || !method.result.fitted_extent() ||
+        method.result.owner != roles.front().name) return;
+    names.managed_array_claim = id;
+  }
+
   bool register_source_modules(const SourceProgram &source, CompilationDiagnostics &diagnostics) {
     modules_.resize(source.modules.size());
     std::optional<size_t> print_symbol;
@@ -2337,6 +2369,7 @@ class ModuleBinder {
     }
     if (!registered || diagnostics.has_error() || !diagnostics.continue_work()) return false;
     check_native_type_names();
+    if (source.bundled_reuse_vector) bind_managed_array_claim(*source.bundled_reuse_vector);
     return true;
   }
 

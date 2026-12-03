@@ -413,6 +413,7 @@ struct ResultContract {
   bool aggregate_value() const { return mode == ResultMode::value && type && inline_aggregate_type(*type); }
   bool borrowed() const { return mode == ResultMode::borrowed_ref || mode == ResultMode::borrowed_ptr || native_borrow(); }
   bool nullable() const { return mode == ResultMode::borrowed_ptr; }
+  bool fitted_extent() const { return nullable() && type && type->kind == Type::raw_extent; }
   bool native_borrow() const { return mode == ResultMode::borrowed_handle; }
   bool owns_region() const { return mode == ResultMode::owned_region; }
   bool owns_exception() const { return mode == ResultMode::owned_exception; }

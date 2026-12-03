@@ -44,6 +44,7 @@ using "./CaseSchemas.cod" {
     }
 };
 using "./CaseSchemas.cod" ConstructorCaseFact { DirectRegionAcquisition, RegionLocalAcquisition, RegionRootField };
+using "./NativeDeclarations.cod" SuppliedView { PreparedManagedArrayConstruction };
 using "./DeclarationTypes.cod" { uses_scalar_brand, selected_brand_kind, DeclaredType, describe_type };
 
 export data DeclarationDemand {
@@ -587,6 +588,21 @@ export func discover_declaration_demand(
             return false
         };
         if (scope >= used || (!names[scope].template_body && !uninstantiated_method(names[scope].kind))) {
+            if (site < views.size) {
+                case views[site] of {
+                    PreparedManagedArrayConstruction { val claim <-, } -> {
+                        if (scope >= used || !require_receipt_body(demand, claim, count, receipt_count, used) ||
+                            !require_receipt_body(demand, scope, count, receipt_count, used)) {
+                            problem <- site;
+                            return false
+                        };
+                        demand[site].callee <- claim;
+                        demand[site].next_call <- demand[scope].first_call;
+                        (demand[scope].first_call <- site):void
+                    };
+                    _ -> {}
+                }
+            };
             if ((links[site].addition_method || named_override(links, site)) &&
                 !require_receipt_body(demand, site, count, receipt_count, used)) {
                 problem <- site;

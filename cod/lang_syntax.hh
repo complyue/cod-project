@@ -451,6 +451,7 @@ struct Expression {
   std::string declaration_kind = {};
   std::string owner_name = {};
   std::optional<OwnerRootView> owner_root_view;
+  std::unique_ptr<Expression> construction_reuser;
   std::shared_ptr<ReceivingHeader> receiving = {};
   std::vector<std::unique_ptr<Expression>> case_bindings;
   std::unique_ptr<PipelineEndpoints> endpoints = {};
@@ -820,6 +821,7 @@ class Parser {
       if (!ready) {
         work.emplace_back(node, true);
         for (const auto &child : node->children) work.emplace_back(child.get(), false);
+        if (node->construction_reuser) work.emplace_back(node->construction_reuser.get(), false);
         if (node->definition && node->definition->body) work.emplace_back(node->definition->body.get(), false);
         continue;
       }
@@ -828,6 +830,10 @@ class Parser {
         depth = std::max(depth, depths_.at(child.get()) + 1);
         node->span.first = std::min(node->span.first, child->span.first);
         node->span.past = std::max(node->span.past, child->span.past);
+      }
+      if (const auto &reuser = node->construction_reuser) {
+        depth = std::max(depth, depths_.at(reuser.get()) + 1);
+        node->span.past = std::max(node->span.past, reuser->span.past);
       }
       const auto include_type = [&](const Type &type) { depth = std::max(depth, type_depth(type, node->at) + 1); };
       if (node->annotation) include_type(*node->annotation);
@@ -1468,6 +1474,13 @@ class Parser {
   }
   Type result_signature_type(bool &read_only, std::string &mode, bool native_handles = false) {
     if (take(bottom_result_token)) return Type::never;
+    if (is("raw") && is("ptr", 1)) {
+      expect("raw");
+      expect("ptr");
+      mode = "raw ptr";
+      read_only = take("const");
+      return parse_type();
+    }
     return signature_type(read_only, mode, native_handles);
   }
   Parameter parameter_declaration(bool native_handles = false, bool caller_places = false, bool protocol_field = false) {
@@ -1525,7 +1538,7 @@ class Parser {
   static void result_kind(const std::string &mode, const std::string &owner, const Location &at) {
     if (mode == "val" && !owner.empty())
       fail(at, "a val result has no owner association; use ref T in O for a borrowed result");
-    if ((mode == "ref" || mode == "ptr") && owner.empty())
+    if ((mode == "ref" || mode == "ptr" || mode == "raw ptr") && owner.empty())
       fail(at, "a ref/ptr result requires an explicit external owner: use in O");
     if (mode == "handle" && owner.empty())
       fail(at, "a handle result requires an explicit input owner: use in O");
@@ -2403,6 +2416,8 @@ class Parser {
             expect(")");
           }
         }
+        if (take("by"))
+          expr->construction_reuser = expression(unary_precedence, HereAttachment::initializer_operand, false);
         if (expr->constructor_arguments) return expr;
         if (!is("{")) return expr;
         expr->initializer_block = true;

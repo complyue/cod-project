@@ -16,7 +16,7 @@ using "./../semantics/GenericTypes.cod" TypeCategory { BitsNominal };
 using "./../semantics/GenericBodyChecking.cod" { GenericBodyOperations, GenericBodyOperation { TransferGenericValue } };
 using "./../semantics/NameResolution.cod" { NameWork, record_type, named_region_schema, array_type, builtin_void };
 using "./../semantics/NativeDeclarations.cod" {
-    SuppliedViews, SuppliedView { PreparedArrayConstruction, PreparedGenericConstruction, ObjectScalarIndex,
+    SuppliedViews, SuppliedView { PreparedArrayConstruction, PreparedManagedArrayConstruction, PreparedGenericConstruction, ObjectScalarIndex,
         PreparedSumConstructor, PreparedSumConstruction, PreparedSumArgument, PreparedSumField },
     ArraySlotElement { ProductArrayElement, SumArrayElement, ByteArrayElement }, declared_c_layout,
 };
@@ -72,6 +72,7 @@ export data ObjectAggregateOperation =
     ProjectBitsField { receiver:UInt64, offset:UInt64, byte_offset:bool, } |
     ErasePlacedField { operand:UInt64, bytes:UInt64, } |
     ConstructArray { length:UInt64, fill:UInt64, words:UInt64, layout:UInt64, packed_byte:bool, c_layout:UInt64, } |
+    ConstructManagedArray { length:UInt64, fill:UInt64, reuser:UInt64, claim:UInt64, } |
     IndexArray { array:UInt64, index:UInt64, stride:UInt64, byte_stride:bool, } |
     ReplaceBits { destination:UInt64, input:UInt64, words:UInt64, layout:UInt64, c_layout:UInt64, } |
     GenericOperationCopy { layout:UInt64, } |
@@ -267,6 +268,7 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
                     }
                 }
             };
+            ConstructManagedArray -> { (commands <- add_commands(commands, 64:UInt64)):void };
             ReplaceBits { val input <-, val layout <-, } -> {
                 copy <- copy_command_count(plans, layout);
                 commands <- add_commands(commands, copy);
@@ -618,6 +620,12 @@ func prepare_allocation(views:const SuppliedViews in V, layouts:const AggregateF
             };
             return true
         }};
+        PreparedManagedArrayConstruction { val length <-, val fill <-, val reuser <-, val claim <-, } -> {
+            (plans[at] <- make ConstructManagedArray {
+                length <- length; fill <- fill; reuser <- reuser; claim <- claim
+            }):void;
+            true
+        };
         _ -> true
     }
 }
