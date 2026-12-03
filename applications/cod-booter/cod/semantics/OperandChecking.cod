@@ -4785,19 +4785,21 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
             return check_imported_call(nodes, names, selected, links, facts, cases, views, at, arguments, used, revision,
                 source_only, selected[site:AstRow].shape == array_slot_callable_shape())
         };
-        case cases[at] of {
-            WorkspaceRegionLimit { val input <-, } -> {
-                if (input >= at) return invalid_operand_tree();
-                if (facts[input].kind == never_result()) {
-                    set_result(facts, at, never_result());
+        if (at < cases.size) {
+            case cases[at] of {
+                WorkspaceRegionLimit { val input <-, } -> {
+                    if (input >= at) return invalid_operand_tree();
+                    if (facts[input].kind == never_result()) {
+                        set_result(facts, at, never_result());
+                        return 0:UInt8
+                    };
+                    call_problem <- require_widening_u64(nodes, facts, input);
+                    if (call_problem != 0:UInt8) return call_problem;
+                    scalar_fact(facts, at, independent_value(), no_node());
                     return 0:UInt8
                 };
-                call_problem <- require_widening_u64(nodes, facts, input);
-                if (call_problem != 0:UInt8) return call_problem;
-                scalar_fact(facts, at, independent_value(), no_node());
-                return 0:UInt8
-            };
-            _ -> {}
+                _ -> {}
+            }
         };
         return check_text_intrinsic(nodes, names, links, facts, at, arguments, selected[site:AstRow].kind, source_only, used, revision);
     };
