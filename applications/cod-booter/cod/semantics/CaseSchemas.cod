@@ -60,7 +60,7 @@ using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow,
     ModuleInterfaces, find_interface, published_region_root, sum_type, enum_type, constructor_type, generic_product_interface, checked_aggregate_storage,
     AggregateStorage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate, UnprovedAggregate },
-    InterfacePayload { ConstructorField, RebindableArrayField, RawArrayField, RawExtentField, CheckedRegionalSignature, RecipeField }, ArrayReadCompletion { NoArrayRead }
+    InterfacePayload { ConstructorField, RebindableArrayField, RawArrayField, RawExtentField, CheckedPlacementSignature, RecipeField }, ArrayReadCompletion { NoArrayRead }
 };
 
 export data ConstructorCaseFact =
@@ -315,7 +315,7 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const 
                 call_header <- find_interface(interfaces, published,
                     selected[call_selection:AstRow].origin_module, selected[call_selection:AstRow].identity);
                 if (call_header != (no_node()):InterfaceRow && (case interfaces[call_header].payload of {
-                    CheckedRegionalSignature -> true; _ -> false
+                    CheckedPlacementSignature -> true; _ -> false
                 })) return true
             }
         };

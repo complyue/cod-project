@@ -68,6 +68,7 @@ export data ObjectAggregateOperation =
     ReceiveProtectedRegion { call_site:UInt64, } |
     ConstructReferenceRecord { owner_site:UInt64, words:UInt64, first:UInt64, root:UInt64, root_offset:UInt64, formal_region:bool, } |
     ReadProductRootReceiver { formal:UInt64, } |
+    ReceiveArrayFieldRecord { words:UInt64, } |
     ProjectProductRoot { receiver:UInt64, offset:UInt64, } |
     ProjectStoredReference { receiver:UInt64, owner_site:UInt64, offset:UInt64, extent:UInt64, nullable:bool, } |
     InitializeStoredReference { operand:UInt64, offset:UInt64, next:UInt64, nullable:bool, } |
@@ -837,7 +838,9 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                 if (object_extent(type, layouts, interfaces, published) == 0:UInt64) return at
             };
             ArrayFieldRecordFormal { val type <- value_type, } -> {
-                if (object_extent(type, layouts, interfaces, published) == 0:UInt64) return at
+                words <- object_extent(type, layouts, interfaces, published);
+                if (words == 0:UInt64 || words > 1152921504606846975:UInt64) return at;
+                (plans[at] <- make ReceiveArrayFieldRecord { words <- words }):void
             };
             DirectCaseSubject -> {};
             ConstructedSumLoan -> {};

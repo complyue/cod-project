@@ -4702,6 +4702,13 @@ class LLVMEmission {
     if (!owner) return {address, nullptr};
     const bool nullable_field = destination.product_field &&
         destination.operand_type.kind != Type::exception && fact.nullable_view;
+    if (written.kind == Expression::Kind::field && destination.product_field &&
+        (destination.operand_type.kind == Type::product || destination.operand_type.kind == Type::region_schema)) {
+      auto *layout = regional_product_layout(destination.operand_type.identity);
+      auto *cell = layout->getElementType(*destination.product_field);
+      const auto bytes = module_.getDataLayout().getTypeAllocSize(cell).getFixedValue();
+      return {address, owner, nullable_field, regional_locator(owner, address), bytes};
+    }
     return {address, owner, nullable_field};
   }
   llvm::Value *prepare_assignment_source(const Expression &expr) {

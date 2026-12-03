@@ -1,5 +1,5 @@
 using "./../semantics/OperandChecking.cod" { uses_c_record_storage };
-using "./../semantics/OperandChecking.cod" array_slot_alias;
+using "./../semantics/OperandChecking.cod" { array_slot_alias, record_locator_operand };
 using "./../syntax/ParserInput.cod" ParseResult;
 using "./../syntax/ParserStorage.cod" {
     ExprNodes, no_node, is_here_formal, direct_invocation, DirectCallSites,
@@ -153,7 +153,7 @@ func formal_order(links:const NameWork in L, map:HereArgumentMap in M, here:Here
 array HereArgumentMap[UInt64]:UInt64;
 
 func capturable_place(nodes:const ExprNodes in N, facts:const OperandFacts in F,
-    used:UInt64, place:UInt64, binding:UInt8, imported:bool) -> bool where {const owner N, const owner F} {
+    used:UInt64, place:UInt64, binding:UInt8, imported:bool, mixed_native:bool) -> bool where {const owner N, const owner F} {
     if (is_here_formal(nodes, used, place)) return true;
     if (facts[place].kind == source_handle_loan()) {
         # A handle formal's slot already holds the prepared borrow descriptor.
@@ -167,7 +167,8 @@ func capturable_place(nodes:const ExprNodes in N, facts:const OperandFacts in F,
         return imported && facts[place].reception == borrowed_ref()
     };
     if (facts[place].kind == source_product_loan()) {
-        return imported && facts[place].reception == borrowed_ref() && !uses_c_record_storage(facts, place)
+        return facts[place].reception == borrowed_ref() && !uses_c_record_storage(facts, place) &&
+            (imported || (mixed_native && binding == formal_binding() && record_locator_operand(facts, place)))
     };
     if (facts[place].kind == product_kind()) {
         # The formal already holds a live address of the checked flat product.
@@ -252,7 +253,7 @@ func complete_capture_layout(facts:const OperandFacts in F, cases:const Construc
     for (unused in 0:UInt64 .. here[outline].capture_count) {
         case here[use].operation of {
             HereCaptureUse { val place <-, val requires_binding <-, val indirect <-, } -> {
-                if (here[place].regional_array_slot) {
+                if (here[place].regional_array_slot || record_locator_operand(facts, place)) {
                     owner_site <- facts[place].owner;
                     if (!has_captured_controller(here, owners, outline, owner_site) &&
                         !capture_here_owner(cases, facts, completes, here, owners, owner_count,
@@ -490,7 +491,7 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
                             facts[place].kind == source_array_loan() && facts[place].reception == borrowed_ref() &&
                             regional_here_owner(cases, facts[place].owner);
                         if (facts[place].reservation != no_node() ||
-                            (!regional_array && !capturable_place(nodes, facts, used, place, binding, imported)))
+                            (!regional_array && !capturable_place(nodes, facts, used, place, binding, imported, mixed_native)))
                             return at;
                         if (regional_array) {
                             (here[place].regional_array_slot <- true):void
