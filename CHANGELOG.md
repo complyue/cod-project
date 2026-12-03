@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-03 — Resolve CoD payloads in each resumed C callback frame
+
+<a id="h-callback-owner-address-20261203"></a>
+**H-CALLBACK-OWNER-ADDRESS-20261203.** The project user clarified “C和CoD允许任意深度交替callback” and identified the “CoD owner address” as the only candidate for a stable address of CoD storage across reentry. [Design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50)
+
+[P-847](design/DesignAuthorityRegistry.md#p-847) supersedes the [interop r37 alternative of retaining a CoD payload pointer across a callback](https://github.com/complyue/cod-project/blob/fa53d8152006515e02a264fa1e4126a558f4fe0e/applications/cod-booter/docs/LLVMInterop.md#regional-loans-across-callbacks). [Interop r38](applications/cod-booter/docs/LLVMInterop.md#regional-loans-across-callbacks) and [D-28 r58](design/RegionalAndLexicalStorageRefactor.md#foreign-interfaces-adapt-to-cod-semantics) require each resumed C frame to resolve its own live selection before further payload access. Test two suspended frames after the innermost callback moves the backing and rebinds the source slot, and after a handled refusal and abrupt exit. Prior instrumented evidence exercised one callback. [UTF-8 r8](design/Utf8Strings.md#borrowing-text-for-a-c-call) specifies the backing for a whole-call native string pointer. [Glossary edition 10](docs/CoDGlossary.md#owner-and-payload-addresses) names both addresses. Registry r1482→1483.
+
 ## 2026-12-03 — Clarify what a generated C regional loan carries
 
 <a id="h-c-regional-loans-20261203"></a>
