@@ -5442,6 +5442,7 @@ func remember_imported_call(links:NameWork in L, contracts:const ModuleInterface
     links[at].imported_failure <- contracts[header].failure_identity;
     links[at].imported_failure_module <- contracts[header].failure_module;
     links[at].imported_failure_checked <- contracts[header].failure_checked;
+    links[at].imported_no_user_nominal_exit <- contracts[header].no_user_nominal_exit;
     return
 }
 
