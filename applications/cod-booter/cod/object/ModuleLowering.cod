@@ -26,7 +26,7 @@ using "./AggregateObjectPlan.cod" {
         ReceiveRegionParameter, ReturnRegionHolder, ReceiveProtectedRegion, ProjectRegionRoot, InitializeRegionRoot,
         SumConstructorEntry, SumConstructorField, SumConstructorArgument, CallSumConstructor,
         DeliverBitsResult, SnapshotBitsReturn, ReceiveBitsCall, AdditionCopies, SnapshotProductArgument, SnapshotProductLocal,
-        ConstructReferenceRecord, ReadProductRootReceiver, ReceiveArrayFieldRecord, ProjectProductRoot, ProjectStoredReference,
+        ConstructReferenceRecord, ReadProductRootReceiver, ReceiveArrayFieldRecord, ReceiveBackedProduct, ProjectStoredReference,
         InitializeStoredReference, InitializeBitsField, ReceiveBitsFields, ReceiveBitsField,
         ProjectBitsField, ProjectRecordField, ConstructArray, ConstructManagedArray, IndexArray, ReplaceBits, GenericOperationCopy, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField
     }
@@ -1250,26 +1250,39 @@ func retain_storage_address(facts:const OperandFacts in F, code:NativeCommands i
     position(code, plan, state, ready)
 }
 
-func resolve_storage_address(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
-    state:LoweringState in R, owner_site:UInt64, address:UInt64, bytes:UInt64) -> void
+func resolve_storage_range(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
+    state:LoweringState in R, owner_site:UInt64, address:UInt64, size32:UInt64, size64:UInt64) -> void
     where {const owner F, owner C, owner P, owner R} {
     val controller <- region_controller(state, owner_site);
     val view <- incoming_storage_view(facts, owner_site);
     if (controller == no_node() && view == no_node()) return;
-    val extent <- new_slot(plan);
-    emit(code, plan, word_constant(), extent, bytes);
-    if (controller != no_node()) {
-        command(code, plan, region_address(), address, controller, address, extent);
-        return
+    val selected <- controller;
+    val ready <- no_node();
+    if (controller == no_node()) {
+        selected <- descriptor_load(code, plan, view, 0:UInt64);
+        val regional <- new_block(plan);
+        ready <- new_block(plan);
+        command(code, plan, branch_equal(), selected, 0:UInt64, ready, regional);
+        position(code, plan, state, regional)
     };
-    val selected <- descriptor_load(code, plan, view, 0:UInt64);
-    val regional <- new_block(plan);
-    val ready <- new_block(plan);
-    command(code, plan, branch_equal(), selected, 0:UInt64, ready, regional);
-    position(code, plan, state, regional);
+    val extent <- new_slot(plan);
+    val width <- no_node();
+    if (size32 != size64) {
+        width <- new_slot(plan);
+        command(code, plan, graph_width(), width, selected, 0:UInt64, 0:UInt64)
+    };
+    choose_graph_word(code, plan, state, extent, width, size32, size64);
     command(code, plan, region_address(), address, selected, address, extent);
-    finish_block(code, plan, state, ready);
-    position(code, plan, state, ready)
+    if (ready != no_node()) {
+        finish_block(code, plan, state, ready);
+        position(code, plan, state, ready)
+    }
+}
+
+func resolve_storage_address(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
+    state:LoweringState in R, owner_site:UInt64, address:UInt64, bytes:UInt64) -> void
+    where {const owner F, owner C, owner P, owner R} {
+    resolve_storage_range(facts, code, plan, state, owner_site, address, bytes, bytes)
 }
 
 func new_destination(code:NativeCommands in C, plan:NativePlan in P) -> UInt64 where {owner C, owner P} {
@@ -3748,14 +3761,6 @@ func decode_reference_field(code:NativeCommands in C, plan:NativePlan in P,
     }
 }
 
-func project_required_relative_field(code:NativeCommands in C, plan:NativePlan in P,
-    place:UInt64, receiver:UInt64, offset:UInt64) -> void where {owner C, owner P} {
-    val displacement <- new_slot(plan);
-    command(code, plan, offset_address(), place, receiver, offset, 0:UInt64);
-    emit(code, plan, load_target(), displacement, place);
-    command(code, plan, advance_bytes(), place, place, displacement, 1:UInt64)
-}
-
 func access_relative_pointer_field(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
     place:UInt64, target:UInt64, controller:UInt64) -> void where {owner C, owner P, owner R} {
     val displacement <- new_slot(plan);
@@ -4316,7 +4321,13 @@ func lower_managed_array(nodes:const ExprNodes in N, names:const NameBindings in
     val selection <- new_slot(plan);
     val presence <- new_slot(plan);
     emit(code, plan, allocate_words(), selection, fitted_descriptor_words());
-    emit(code, plan, pass_argument(), slot(reuser), 0:UInt64);
+    val manager <- slot(reuser);
+    if (storage_locator_operand(facts, at)) {
+        manager <- new_slot(plan);
+        emit(code, plan, copy_word(), manager, slot(reuser));
+        retain_storage_address(facts, code, plan, state, owner_site, manager)
+    };
+    emit(code, plan, pass_argument(), manager, 0:UInt64);
     emit(code, plan, pass_argument(), view, 0:UInt64);
     emit(code, plan, pass_argument(), slot(length), 0:UInt64);
     emit(code, plan, pass_argument(), selection, 0:UInt64);
@@ -5053,7 +5064,7 @@ func lower_reference_record(nodes:const ExprNodes in N, names:const NameBindings
     links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F,
     sites:const CompletionSites in S, code:NativeCommands in C, plan:NativePlan in P,
     state:LoweringState in R, at:UInt64, owner_site:UInt64, words:UInt64, first:UInt64,
-    root:UInt64, root_offset:UInt64, formal_region:bool,
+    root:UInt64, root_offset32:UInt64, root_offset64:UInt64, formal_region:bool,
     size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F,
         const owner S, owner C, owner P, owner R} {
@@ -5104,10 +5115,10 @@ func lower_reference_record(nodes:const ExprNodes in N, names:const NameBindings
         if (!state.live || plan.diagnostic != 0:UInt8) return;
         current_initializer_target(code, plan, slot(at), controller, locator, extent);
         val root_slot <- new_slot(plan);
-        val displacement <- new_slot(plan);
-        command(code, plan, offset_address(), root_slot, slot(at), root_offset, 0:UInt64);
-        command(code, plan, region_locator(), displacement, controller, slot(root), root_slot);
-        emit(code, plan, store_target(), root_slot, displacement)
+        val width <- new_slot(plan);
+        command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
+        graph_field_address(code, plan, state, root_slot, slot(at), width, root_offset32, root_offset64);
+        access_graph_reference(code, plan, state, root_slot, slot(root), controller, width, 0:UInt64, 0:UInt64, false)
     };
     initialize_aggregate_fields(nodes, names, links, interfaces, facts, sites, code, plan, state,
         slot(at), no_node(), first, controller, locator, extent);
@@ -5443,9 +5454,13 @@ func read_record_formal(facts:const OperandFacts in F, code:NativeCommands in C,
     where {const owner F, owner C, owner P, owner R} {
     emit(code, plan, copy_word(), slot(at), slot(formal));
     if (facts[formal].kind != generic_member_loan()) return;
-    val words <- facts[formal].product_words;
-    if (words > 1152921504606846975:UInt64) { plan.diagnostic <- invalid_native_module(); return };
-    resolve_storage_address(facts, code, plan, state, facts[formal].owner, slot(at), words * 8:UInt64)
+    case state.aggregates[formal] of {
+        ReceiveBackedProduct { val size32 <-, val size64 <-, } -> {
+            resolve_storage_range(facts, code, plan, state, facts[formal].owner, slot(at), size32, size64)
+        };
+        _ -> { (plan.diagnostic <- invalid_native_module()):void }
+    };
+    return
 }
 
 func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
@@ -6172,19 +6187,14 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 return
             };
             ConstructReferenceRecord { val owner_site <-, val words <-, val first <-, val root <-,
-                val root_offset <-, val formal_region <-, val size32 <-, val align32 <-, val size64 <-, val align64 <-, } -> {
+                val root_offset32 <-, val root_offset64 <-, val formal_region <-,
+                val size32 <-, val align32 <-, val size64 <-, val align64 <-, } -> {
                 lower_reference_record(nodes, names, links, interfaces, facts, sites, code, plan, state,
-                    at, owner_site, words, first, root, root_offset, formal_region, size32, align32, size64, align64);
+                    at, owner_site, words, first, root, root_offset32, root_offset64, formal_region, size32, align32, size64, align64);
                 return
             };
             ReadProductRootReceiver { val formal <-, } -> {
                 read_record_formal(facts, code, plan, state, at, formal);
-                return
-            };
-            ProjectProductRoot { val receiver <-, val offset <-, } -> {
-                lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, receiver);
-                if (!state.live || plan.diagnostic != 0:UInt8) return;
-                project_required_relative_field(code, plan, slot(at), slot(receiver), offset);
                 return
             };
             ProjectStoredExtent { val receiver <-, val owner_site <-, val offset32 <-, val offset64 <-, } -> {

@@ -2387,8 +2387,8 @@ func check_prepared_array_construction(nodes:const ExprNodes in N, names:const N
 }
 
 func check_managed_reuser(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
-    facts:const OperandFacts in F, at:UInt64, claim:UInt64, reuser:UInt64, member:UInt64,
-    used:UInt64, revision:UInt64) -> UInt8 where {const owner N, const owner B, const owner L, const owner F} {
+    facts:OperandFacts in F, at:UInt64, claim:UInt64, reuser:UInt64, member:UInt64,
+    used:UInt64, revision:UInt64) -> UInt8 where {const owner N, const owner B, const owner L, owner F} {
     if (claim >= used || reuser >= at || facts[claim].kind != fitted_extent() ||
         facts[claim].reception != nullable_ptr() || facts[claim].array_member != member)
         return unproved_call_target();
@@ -2409,6 +2409,7 @@ func check_managed_reuser(nodes:const ExprNodes in N, names:const NameBindings i
         facts[reuser].identity != facts[first].identity || facts[reuser].identity_module != facts[first].identity_module)
         return wrong_operand_type();
     if (facts[reuser].target_readonly != 0:UInt8) return expected_writable_place();
+    if (storage_locator_operand(facts, first)) { mark_storage_locator_operand(facts, at) };
     return 0:UInt8
 }
 

@@ -2405,7 +2405,9 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         module <- 0:UInt64; declaration <- no_node(); arguments <- no_node(); arity <- 0:UInt64;
         complete <- false; bits <- true; constructor <- no_node(); first_field <- no_node(); field_count <- 0:UInt64;
         object_words <- 0:UInt64; root_schema_module <- 0:UInt64; root_schema <- no_node();
-        root_field <- no_node(); root_member <- no_node()
+        root_field <- no_node(); root_member <- no_node();
+        backed <- make BackedLayout { size32 <- 0:UInt64; align32 <- 0:UInt64; offset32 <- 0:UInt64;
+            size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64 }
     });
     ref array_members = make ArrayMembers(member_capacity, make ArrayMember {
         module <- 0:UInt64; declaration <- no_node(); arguments <- no_node(); arity <- 0:UInt64; complete <- false;
@@ -2419,7 +2421,9 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         declaration <- no_node();
         target <- make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
         mode <- ValueFormal; readonly <- false; fixed <- false; raw_target <- false; next <- no_node(); ordinal <- no_node();
-        object_offset <- no_node(); object_words <- no_node()
+        object_offset <- no_node(); object_words <- no_node();
+        backed <- make BackedLayout { size32 <- 0:UInt64; align32 <- 0:UInt64; offset32 <- 0:UInt64;
+            size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64 }
     });
     ref members = make ConcreteMembers {
         products = member_products; arrays = array_members; arguments = member_arguments; fields = member_fields

@@ -181,7 +181,7 @@ func private_brand_backing(work:const NameWork in W, interfaces:const ModuleInte
     return if (backing == builtin_u8() || backing == builtin_u32() || backing == builtin_u64()) { backing } else { 0:UInt8 }
 }
 
-func graph_scalar_size(kind:UInt8) -> UInt64 {
+export func graph_scalar_size(kind:UInt8) -> UInt64 {
     if (kind == builtin_u8() || kind == builtin_bool()) return 1:UInt64;
     if (kind == builtin_u32() || kind == builtin_i32() || kind == builtin_f32()) return 4:UInt64;
     if (kind == builtin_u64() || kind == builtin_i64() || kind == builtin_f64()) return 8:UInt64;
@@ -437,12 +437,13 @@ func begin_schema(steps:const SchemaSteps in T, cursors:SchemaCursors in C, sche
     }
 }
 
-func align_graph_size(bytes:UInt64, alignment:UInt64) -> UInt64 {
-    if (alignment == 0:UInt64 || bytes > 9223372036854775807:UInt64) return no_node();
-    val remainder <- bytes % alignment;
-    val padding <- if (remainder == 0:UInt64) { 0:UInt64 } else { alignment - remainder };
-    if (padding > 9223372036854775807:UInt64 - bytes) return no_node();
-    return bytes + padding
+export func align_graph_size(bytes:UInt64, alignment:UInt64) -> UInt64 {
+    if (alignment != 0:UInt64 && bytes <= 9223372036854775807:UInt64) {
+        val remainder <- bytes % alignment;
+        val padding <- if (remainder == 0:UInt64) { 0:UInt64 } else { alignment - remainder };
+        return if (padding <= 9223372036854775807:UInt64 - bytes) { bytes + padding } else { no_node() }
+    };
+    return no_node()
 }
 
 func append_graph_field(cursors:SchemaCursors in C, schema:UInt64, facts:AggregateFacts in F, field:UInt64)
