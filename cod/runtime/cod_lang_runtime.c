@@ -14,6 +14,7 @@
 
 #include "cod_lang_runtime.h"
 #include "cod_lang_deferred_layout.h"
+#include "cod_lang_host_launch.h"
 
 #include "../../include/cod_region_storage.h"
 #include "../../include/cod_utf8.h"
@@ -24,6 +25,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#if defined(__linux__)
+#include <fcntl.h>
+#include <limits.h>
+#include <sys/stat.h>
+#endif
 
 enum cod_exception_category {
 #define COD_RUNTIME_CATEGORY(key, spelling, id, checked) COD_EXCEPTION_##key = id,
@@ -280,6 +287,8 @@ struct cod_lang_host_arguments {
     uint64_t count;
     struct cod_text *executable;
     struct cod_text *launch_dir;
+    struct cod_text *entry_module_path;
+    struct cod_text *launcher_executable;
     struct cod_text *items[];
 };
 
@@ -521,6 +530,8 @@ void cod_lang_host_arguments_release(cod_lang_host_arguments *arguments) {
         free(arguments->items[index]);
     free(arguments->executable);
     free(arguments->launch_dir);
+    free(arguments->entry_module_path);
+    free(arguments->launcher_executable);
     free(arguments);
 }
 
@@ -567,7 +578,7 @@ const void *cod_lang_host_arguments_at(const cod_lang_host_arguments *arguments,
     return index < arguments->count ? arguments->items[index] : NULL;
 }
 
-static char *host_executable_path(void) {
+char *cod_lang_host_executable_path(void) {
 #if defined(__linux__)
     size_t capacity = 256;
     char *path = NULL;
@@ -613,7 +624,7 @@ static char *host_working_directory(void) {
 }
 
 static int host_path_payload(unsigned path, struct cod_text **result) {
-    char *bytes = path == COD_HOST_EXECUTABLE ? host_executable_path() : host_working_directory();
+    char *bytes = path == COD_HOST_EXECUTABLE ? cod_lang_host_executable_path() : host_working_directory();
     if (!bytes) {
         if (errno == ENOMEM) return COD_HOST_PATHS_OUT_OF_MEMORY;
         return path == COD_HOST_EXECUTABLE ? COD_HOST_EXECUTABLE_UNAVAILABLE : COD_HOST_LAUNCH_DIR_UNAVAILABLE;
@@ -648,7 +659,138 @@ int cod_lang_host_paths_prepare(unsigned requested, cod_lang_host_arguments **ow
 }
 
 const void *cod_lang_host_path(const cod_lang_host_arguments *owner, unsigned path) {
-    return path == COD_HOST_EXECUTABLE ? owner->executable : owner->launch_dir;
+    if (!owner) return NULL;
+    switch (path) {
+    case COD_HOST_EXECUTABLE: return owner->executable;
+    case COD_HOST_LAUNCH_DIR: return owner->launch_dir;
+    case COD_HOST_ENTRY_MODULE_PATH: return owner->entry_module_path;
+    case COD_HOST_LAUNCHER_EXECUTABLE: return owner->launcher_executable;
+    default: return NULL;
+    }
+}
+
+#if defined(__linux__)
+static uint64_t launch_locator_word(const char *bytes, size_t length) {
+    uint64_t value = 0;
+    for (size_t i = 0; i < length; ++i) {
+        const unsigned char digit = (unsigned char)bytes[i];
+        if (digit >= '0' && digit <= '9') value = (value << 4) | (unsigned)(digit - '0');
+        else if (digit >= 'a' && digit <= 'f') value = (value << 4) | (unsigned)(digit - 'a' + 10);
+        else return UINT64_MAX;
+    }
+    return value;
+}
+
+static int claim_launch_locator(void) {
+    const char *locator = getenv(COD_HOST_LAUNCH_LOCATOR);
+    if (!locator || strlen(locator) != COD_HOST_LAUNCH_LOCATOR_SIZE ||
+        locator[8] != ':' || locator[25] != ':' || locator[42] != ':') return -1;
+    const uint64_t descriptor = launch_locator_word(locator, 8);
+    const uint64_t device = launch_locator_word(locator + 9, 16);
+    const uint64_t inode = launch_locator_word(locator + 26, 16);
+    const uint64_t child = launch_locator_word(locator + 43, COD_HOST_LAUNCH_PID_DIGITS);
+    if (descriptor < 3 || descriptor > INT_MAX || child != (uint64_t)getpid() ||
+        device == UINT64_MAX || inode == UINT64_MAX) return -1;
+    const int fd = (int)descriptor;
+    struct stat info;
+    if (fstat(fd, &info) || !S_ISREG(info.st_mode) ||
+        (uint64_t)info.st_dev != device || (uint64_t)info.st_ino != inode) return -1;
+    const int seals = fcntl(fd, F_GET_SEALS);
+    if (seals < 0 || (seals & COD_HOST_LAUNCH_SEALS) != COD_HOST_LAUNCH_SEALS) return -1;
+    if (unsetenv(COD_HOST_LAUNCH_LOCATOR) || fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) {
+        close(fd);
+        return -2;
+    }
+    return fd;
+}
+
+static bool read_launch_bytes(int fd, void *bytes, size_t size, off_t offset) {
+    uint8_t *cursor = bytes;
+    while (size) {
+        const ssize_t received = pread(fd, cursor, size, offset);
+        if (received < 0 && errno == EINTR) continue;
+        if (received <= 0) return false;
+        cursor += received;
+        size -= (size_t)received;
+        offset += received;
+    }
+    return true;
+}
+
+static int read_launch_path(int fd, uint64_t size, off_t offset, struct cod_text **result) {
+    if (!size) return COD_HOST_LAUNCH_READY;
+    if (size > PTRDIFF_MAX - sizeof(struct cod_text) - 1) return COD_HOST_LAUNCH_INVALID;
+    struct cod_text *text = malloc(sizeof(*text) + (size_t)size + 1);
+    if (!text) return COD_HOST_LAUNCH_OUT_OF_MEMORY;
+    if (!read_launch_bytes(fd, text->bytes, (size_t)size, offset) || text->bytes[0] != '/' ||
+        memchr(text->bytes, 0, (size_t)size) || !cod_utf8_valid(text->bytes, size)) {
+        free(text);
+        return COD_HOST_LAUNCH_INVALID;
+    }
+    text->size = size;
+    text->bytes[size] = 0;
+    *result = text;
+    return COD_HOST_LAUNCH_READY;
+}
+#endif
+
+int cod_lang_host_launch_claim(void) {
+#if defined(__linux__)
+    return claim_launch_locator();
+#else
+    return -1;
+#endif
+}
+
+void cod_lang_host_launch_close(int descriptor) {
+#if defined(__linux__)
+    if (descriptor >= 0) close(descriptor);
+#else
+    (void)descriptor;
+#endif
+}
+
+int cod_lang_host_launch_prepare(int descriptor, unsigned paths, cod_lang_host_arguments **owner) {
+    if (descriptor == -1) return COD_HOST_LAUNCH_READY;
+#if defined(__linux__)
+    cod_host_launch_record record;
+    struct stat info;
+    if (descriptor < 0 || fstat(descriptor, &info) || info.st_size < (off_t)sizeof(record) ||
+        !read_launch_bytes(descriptor, &record, sizeof(record), 0) ||
+        record.signature != COD_HOST_LAUNCH_SIGNATURE || record.paths != paths ||
+        ((paths & COD_HOST_ENTRY_MODULE_PATH) != 0) != (record.entry_size != 0) ||
+        ((paths & COD_HOST_LAUNCHER_EXECUTABLE) != 0) != (record.launcher_size != 0))
+        return COD_HOST_LAUNCH_INVALID;
+    const uint64_t bytes = (uint64_t)info.st_size - sizeof(record);
+    if (record.entry_size > bytes || record.launcher_size != bytes - record.entry_size)
+        return COD_HOST_LAUNCH_INVALID;
+
+    struct cod_text *source = NULL, *launcher = NULL;
+    int status = read_launch_path(descriptor, record.entry_size, sizeof(record), &source);
+    if (status == COD_HOST_LAUNCH_READY) {
+        const off_t launcher_at = (off_t)(sizeof(record) + record.entry_size);
+        status = read_launch_path(descriptor, record.launcher_size, launcher_at, &launcher);
+    }
+    cod_lang_host_arguments *prepared = *owner;
+    if (status == COD_HOST_LAUNCH_READY && !prepared) {
+        prepared = malloc(sizeof(*prepared));
+        if (prepared) *prepared = (cod_lang_host_arguments){0};
+        else status = COD_HOST_LAUNCH_OUT_OF_MEMORY;
+    }
+    if (status != COD_HOST_LAUNCH_READY) {
+        free(source);
+        free(launcher);
+        return status;
+    }
+    prepared->entry_module_path = source;
+    prepared->launcher_executable = launcher;
+    *owner = prepared;
+    return COD_HOST_LAUNCH_READY;
+#else
+    (void)paths;
+    (void)owner;
+    return COD_HOST_LAUNCH_INVALID;
+#endif
 }
 
 int cod_lang_lexical_working_directory(void **allocations, void **result) {

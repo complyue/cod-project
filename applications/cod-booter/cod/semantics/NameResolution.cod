@@ -124,8 +124,9 @@ using "./../graph/ModuleExports.cod" {
     array_export, enum_export, sum_export, abstract_type_export, nominal_exception_export,
     native_handle_export, scalar_type_export, brand_export, permits_module_family_extension,
     generic_product_export, generic_array_export, region_schema_export, host_arguments_export,
-    host_executable_export, host_launch_dir_export,
+    host_executable_export, host_launch_dir_export, host_entry_module_path_export, host_launcher_executable_export,
 };
+using "./../object/NativeCommands.cod" { host_entry_module_path_selector, host_launcher_executable_selector };
 using "./../graph/ModuleExportStorage.cod" {
     enum_type, sum_type, constructor_type, ModuleInterfaces, find_interface, array_length_family_interface, published_region_root,
     FamilyMembership { UnprovedMembership, PromiseOnly, FixedMethods, VariadicMethod },
@@ -1461,6 +1462,8 @@ export func bound_host_path(names:const NameBindings in B, links:const NameWork 
     val kind <- links[binding].module_kind;
     if (kind == host_executable_export()) return 1:UInt64;
     if (kind == host_launch_dir_export()) return 2:UInt64;
+    if (kind == host_entry_module_path_export()) return host_entry_module_path_selector();
+    if (kind == host_launcher_executable_export()) return host_launcher_executable_selector();
     return 0:UInt64
 }
 
