@@ -527,20 +527,28 @@ func read_published_array_field(interfaces:const ModuleInterfaces in I, publishe
     return true
 }
 
+# The checked record interface publishes a void pointer only for an erased offer.
+func published_erased_offer_field(interfaces:const ModuleInterfaces in I, field:UInt64)
+    -> bool where {const owner I} {
+    return interfaces[field:InterfaceRow].field_mode == PointerFormal &&
+        interfaces[field:InterfaceRow].value_kind == builtin_void() &&
+        interfaces[field:InterfaceRow].type_module == 0:UInt64 &&
+        interfaces[field:InterfaceRow].type_identity == no_node() &&
+        interfaces[field:InterfaceRow].target_readonly <= 1:UInt8
+}
+
 func read_published_initializer_field(interfaces:const ModuleInterfaces in I, published:UInt64,
     field:UInt64, target:StoredReferenceType in R) -> bool where {const owner I, owner R} {
     if (read_published_array_field(interfaces, published, field, target)) return true;
-    if (field >= published || interfaces[field:InterfaceRow].field_mode != PointerFormal ||
-        interfaces[field:InterfaceRow].target_readonly > 1:UInt8) return false;
+    if (field >= published) return false;
     val kind <- interfaces[field:InterfaceRow].value_kind;
     val module <- interfaces[field:InterfaceRow].type_module;
     val identity <- interfaces[field:InterfaceRow].type_identity;
-    # The checked record interface publishes a void pointer only for an erased offer.
-    val erased <- kind == builtin_void();
-    if (erased) {
-        if (module != 0:UInt64 || identity != no_node()) return false
-    } else {
-        if (kind != record_type() || module == 0:UInt64) return false;
+    val erased <- published_erased_offer_field(interfaces, field);
+    if (!erased) {
+        if (interfaces[field:InterfaceRow].field_mode != PointerFormal ||
+            interfaces[field:InterfaceRow].target_readonly > 1:UInt8 || kind != record_type() || module == 0:UInt64)
+            return false;
         val header <- (find_interface(interfaces, published, module, identity)):UInt64;
         if (header == no_node() || interfaces[header:InterfaceRow].interface_kind != record_type() ||
             interfaces[header:InterfaceRow].declared_c || interfaces[header:InterfaceRow].aggregate_storage == UnprovedAggregate)
@@ -669,6 +677,19 @@ func read_workspace_scalar_field(nodes:const ExprNodes in N, names:const NameBin
 }
 
 enum ReferenceRecordSchema:UInt8 { UnrepresentedReferenceRecord, OrdinaryReferenceRecord, RegionalOfferRecord }
+
+func published_regional_offer_record(interfaces:const ModuleInterfaces in I, published:UInt64,
+    module:UInt64, declaration:UInt64) -> bool where {const owner I} {
+    val record <- (find_interface(interfaces, published, module, declaration)):UInt64;
+    if (record == no_node() || interfaces[record:InterfaceRow].interface_kind != record_type() ||
+        interfaces[record:InterfaceRow].aggregate_storage != NonBitsAggregate ||
+        interfaces[record:InterfaceRow].declared_c) return false;
+    # The ordinary initializer checks the written fields and completed result.
+    for (field in record + 1:UInt64 .. record + 1:UInt64 + interfaces[record:InterfaceRow].entry_count) {
+        if (published_erased_offer_field(interfaces, field)) return true
+    };
+    return false
+}
 
 func local_reference_field_record(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, interfaces:const ModuleInterfaces in I, published:UInt64,
@@ -3444,7 +3465,9 @@ func prepare_product_reference(source:const SourceBytes in S, nodes:const ExprNo
     } else {
         val storage <- checked_aggregate_storage(interfaces, published, type.defining_module, type.identity, record_type());
         if (storage == NonBitsAggregate) {
-            reference_record <- published_array_field_record(interfaces, published, type.defining_module, type.identity);
+            reference_record <- published_array_field_record(interfaces, published, type.defining_module, type.identity) ||
+                (regional && !owner_formal &&
+                 published_regional_offer_record(interfaces, published, type.defining_module, type.identity));
             if (!reference_record) return true
         } else { if (storage != CLayoutBitsRecord && storage != CoDBitsAggregate) return true }
     };
