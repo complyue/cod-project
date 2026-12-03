@@ -1,6 +1,7 @@
 using "./OperandChecking.cod" { case_item_status, case_match_kind, case_body_use, case_end_reachability, addition_call_kind };
 using "./OperandChecking.cod" { array_bounds_checked, has_byte_place, has_local_handle_loan, has_scoped_aggregate_loan };
 using "./OperandChecking.cod" array_slot_loan;
+using "./OperandChecking.cod" bound_host_working_directory;
 using "./OperandChecking.cod" { selected_addition_call, builtin_addition_call };
 using "./../syntax/ParserStorage.cod" { AstRow, region_holder_access, RegionHolderAccess { NotRegionHolder } };
 using "./../syntax/ParserStorage.cod" AssignmentSyntax { AugmentedPlaceTransfer };
@@ -249,7 +250,7 @@ export data CompletionRecovery {
     # failed event followed by the first untouched site.
     resume_after:UInt64,
     slot_bodies:bool,
-    builder_append:bool,
+    text_allocation:bool,
     deferred_aggregates:bool,
     text_slice:bool,
     text_bounds:bool,
@@ -1874,6 +1875,14 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
             return 0:UInt8
         };
         if (links[at].imported_interface != (no_node()):InterfaceRow && facts[at].text_method == no_node()) {
+            if (bound_host_working_directory(views, at)) {
+                if (sites[at].registration != no_node() || sites[at].delayed_action != no_node() ||
+                    sites[at].supplied_body != no_node()) return unproved_deferred_error();
+                # Keep the declared checked exit in the completed row.
+                val allocation <- route_failure(nodes, names, links, facts, sites, at, used, revision,
+                    out_of_memory_identity(), 0:UInt8, possible_failure());
+                if (allocation != 0:UInt8) return allocation
+            };
             val diagnostic <- check_call_completion(nodes, names, links, facts, sites, at,
                 links[at].imported_failure_module, links[at].imported_failure,
                                                     links[at].imported_failure_checked, used, revision);
@@ -2681,9 +2690,7 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
                            recovery:const CompletionRecoverySites in P, edges:EscapingFailureEdges in W, base:UInt64,
                            used:UInt64, revision:UInt64, category:UInt64, array_summary:bool) -> bool
     where {const owner N, const owner B, const owner L, const owner F, const owner X, const owner H, const owner D, const owner Q, const owner P, owner W} {
-    # This non-array allocation pass follows only the checked builder
-    # append origin and ordinary local calls.
-    val builder_summary <- !array_summary && category == out_of_memory_identity();
+    val text_allocation_summary <- !array_summary && category == out_of_memory_identity();
     val aggregate_summary <- category == unhandled_defer_identity() ||
         category == out_of_memory_identity() || category == invalid_capacity_identity();
     val slice_summary <- !array_summary && category == type_assertion_failed_identity();
@@ -2702,6 +2709,7 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
     val broad_rethrow <- false;
     val replacement <- false;
     val invalid_slice <- false;
+    val directory_allocation <- false;
     val text_bounds <- false;
     for (at in 0:UInt64 .. used) {
         if (recovery_body_available(recovery, at) && (!array_summary || in_slot_summary(demand, sites, at, used))) {
@@ -2721,9 +2729,9 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
                 }
             } else {};
             event <- sites[at].event;
-            routed <- (array_summary || (builder_summary && ((facts[at].text_intrinsic == builder_append_export() || facts[at].text_intrinsic == text_slice_export()) || facts[at].text_method != no_node()))) &&
+            routed <- (array_summary || (text_allocation_summary && ((facts[at].text_intrinsic == builder_append_export() || facts[at].text_intrinsic == text_slice_export()) || facts[at].text_method != no_node()))) &&
                 (event == possible_failure() || event == definite_failure());
-            if ((routed || (!builder_summary && !slice_summary && is_failure_statement(nodes, at))) &&
+            if ((routed || (!text_allocation_summary && !slice_summary && is_failure_statement(nodes, at))) &&
                 sites[at].category_module == 0:UInt64 && sites[at].category == category) {
                 definition <- enclosing_callable(nodes, names, names[at].scope);
                 if (sites[at].destination == definition && completion_body(nodes, definition, revision, used) != no_node()) {
@@ -2731,7 +2739,7 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
                     (present <- true):void;
                 } else {};
             } else {};
-            imported <- !builder_summary && !slice_summary && !text_bounds_summary &&
+            imported <- !text_allocation_summary && !slice_summary && !text_bounds_summary &&
                 (array_summary || facts[at].text_method == no_node()) && links[at].imported_interface != (no_node()):InterfaceRow &&
                 (if (array_summary) {
                     invocation_reached(nodes, sites, at, used, revision) &&
@@ -2757,9 +2765,12 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
             # Its catch test is independent of the recorded allocation exit.
             invalid_slice <- slice_summary && (facts[at].text_intrinsic == text_slice_export() ||
                 (at < text.size && text[at].invalid_slice)) && invocation_reached(nodes, sites, at, used, revision);
+            directory_allocation <- text_allocation_summary && bound_host_working_directory(views, at) &&
+                invocation_reached(nodes, sites, at, used, revision);
             text_bounds <- text_bounds_summary && at < text.size && text[at].bounds &&
                 invocation_reached(nodes, sites, at, used, revision);
-            if (needs_body_check(demand, at) && (imported || allocation || broad_rethrow || replacement || invalid_slice || text_bounds) &&
+            if (needs_body_check(demand, at) && (imported || allocation || broad_rethrow || replacement ||
+                invalid_slice || directory_allocation || text_bounds) &&
                 (array_summary || sites[at].replacing_try == no_node()) &&
                 matching_handler(nodes, links, facts, sites, at, 0:UInt64, category, 0:UInt8, used,
                     revision) == no_node()) {
@@ -3079,7 +3090,7 @@ func collect_source_delayed_failures(nodes:const ExprNodes in N, names:const Nam
     facts:const OperandFacts in F, sites:CompletionSites in X, views:const SuppliedViews in H,
     demand:const DeclarationDemands in D, text:const ScopedTextOutcomes in Q, recovery:const CompletionRecoverySites in P,
     state:CompletionRecovery in A, report:CompletionCheckResult in R, used:UInt64, revision:UInt64,
-    slot_bodies:bool, builder_append:bool, text_slice:bool, text_bounds:bool, deferred_aggregates:bool)
+    slot_bodies:bool, text_allocation:bool, text_slice:bool, text_bounds:bool, deferred_aggregates:bool)
     -> bool where {const owner N, const owner B, const owner L, const owner F, owner X, const owner H, const owner D,
         const owner Q, const owner P, owner A, owner R} {
     if (slot_bodies && !mark_slot_summary_dependencies(nodes, facts, demand, sites, used, revision, report)) return false;
@@ -3088,7 +3099,7 @@ func collect_source_delayed_failures(nodes:const ExprNodes in N, names:const Nam
     });
     val category_count <- append_failure_category(categories, 0:UInt64, missing_return_identity(), false);
     category_count <- append_failure_category(categories, category_count, unexpected_case_identity(), false);
-    if (builder_append || text_slice || deferred_aggregates) {
+    if (text_allocation || text_slice || deferred_aggregates) {
         (category_count <- append_failure_category(categories, category_count, out_of_memory_identity(), false)):void
     };
     if (deferred_aggregates) {
@@ -3290,7 +3301,7 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
         retain_completion_rejection(nodes, recovery, state, report.node, report.diagnostic, tree.used, tree.revision)
     };
     val slot_bodies <- state.slot_bodies;
-    val builder_append <- state.builder_append;
+    val text_allocation <- state.text_allocation;
     val deferred_aggregates <- state.deferred_aggregates;
     val text_slice <- state.text_slice;
     val text_bounds <- state.text_bounds;
@@ -3355,7 +3366,7 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
                     if (!recovering) {
                         state.resume_after <- at;
                         state.slot_bodies <- slot_bodies;
-                        state.builder_append <- builder_append;
+                        state.text_allocation <- text_allocation;
                         state.deferred_aggregates <- deferred_aggregates;
                         state.text_slice <- text_slice;
                         state.text_bounds <- text_bounds;
@@ -3369,7 +3380,8 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
                     text_bounds <- text_bounds || (at < text.size && text[at].bounds);
                     text_slice <- text_slice || (facts[at].text_intrinsic == text_slice_export() &&
                         sites[at].event == possible_failure()) || (at < text.size && text[at].invalid_slice);
-                    builder_append <- builder_append || ((facts[at].text_intrinsic == builder_append_export() ||
+                    text_allocation <- text_allocation || bound_host_working_directory(views, at) ||
+                        ((facts[at].text_intrinsic == builder_append_export() ||
                         facts[at].text_method != no_node()) && sites[at].event == possible_failure());
                     definition <- if (at < demand.size) { (demand[at].scope) } else { no_node() };
                     if (definition < tree.used && definition != at &&
@@ -3454,7 +3466,7 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
             !complete_checked_drains(sites, prefixes, facts, links, recovery, report, tree.used)) return false;
         if (!retain_checked_drain_failures(nodes, sites, recovery, state, report, first_drain_finding, tree.used, tree.revision)) {
             state.slot_bodies <- slot_bodies;
-            state.builder_append <- builder_append;
+            state.text_allocation <- text_allocation;
             state.deferred_aggregates <- deferred_aggregates;
             state.text_slice <- text_slice;
             state.text_bounds <- text_bounds;
@@ -3471,7 +3483,7 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
     };
     if (can_recover && delayed_calls) {
         return collect_source_delayed_failures(nodes, names, links, facts, sites, views, demand, text, recovery,
-            state, report, tree.used, tree.revision, slot_bodies, builder_append, text_slice, text_bounds, deferred_aggregates)
+            state, report, tree.used, tree.revision, slot_bodies, text_allocation, text_slice, text_bounds, deferred_aggregates)
     };
     # Only a delayed local use consumes the non-slot escaping summaries.
     return (!delayed_calls || (check_escaping_failure_paths(
@@ -3479,7 +3491,7 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
         missing_return_identity(), false) &&
         check_escaping_failure_paths(nodes, names, links, facts, sites, views, demand, text, recovery, report,
             tree.used, tree.revision, unexpected_case_identity(), false) &&
-        (!(builder_append || text_slice || deferred_aggregates) || check_escaping_failure_paths(nodes, names, links, facts, sites, views, demand,
+        (!(text_allocation || text_slice || deferred_aggregates) || check_escaping_failure_paths(nodes, names, links, facts, sites, views, demand,
             text, recovery, report, tree.used, tree.revision, out_of_memory_identity(), false)) &&
         (!deferred_aggregates || (check_escaping_failure_paths(nodes, names, links, facts, sites, views, demand,
             text, recovery, report, tree.used, tree.revision, unhandled_defer_identity(), false) &&

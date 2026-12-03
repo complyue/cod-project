@@ -77,6 +77,15 @@ enum cod_host_paths_status {
 int cod_lang_host_paths_prepare(unsigned requested, cod_lang_host_arguments **owner);
 const void *cod_lang_host_path(const cod_lang_host_arguments *owner, unsigned path);
 
+enum cod_working_directory_status {
+    COD_WORKING_DIRECTORY_READY,
+    COD_WORKING_DIRECTORY_UNAVAILABLE,
+    COD_WORKING_DIRECTORY_OUT_OF_MEMORY,
+};
+/* Attach a fresh immutable CString to the caller's lexical allocations.
+   On failure leave the allocation chain and result unchanged. */
+int cod_lang_lexical_working_directory(void **allocations, void **result);
+
 void *cod_lang_lexical_extent_allocate(void **allocations, uint64_t bytes, uint64_t alignment);
 /* Private activation storage. Keep the zero-initialized record outside
    its span. Existing stable allocations remain on the separate list. */

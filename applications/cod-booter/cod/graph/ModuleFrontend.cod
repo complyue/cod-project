@@ -794,7 +794,7 @@ export func analyze_bound_declaration_completion(nodes:const ExprNodes in N,
     ref state = make CompletionRecovery {
         entry <- result.entry;
         remaining <- 0:UInt64; findings <- 0:UInt64; summary_findings <- 0:UInt64; outstanding <- false;
-        resume_after <- no_node(); slot_bodies <- false; builder_append <- false; deferred_aggregates <- false;
+        resume_after <- no_node(); slot_bodies <- false; text_allocation <- false; deferred_aggregates <- false;
         text_slice <- false; text_bounds <- false; deferred_checks <- false; delayed_calls <- false;
         first_scope_suffix <- no_node();
         root_postpon_first <- no_node(); root_prefix_last <- no_node(); root_prefix_oldest <- no_node()

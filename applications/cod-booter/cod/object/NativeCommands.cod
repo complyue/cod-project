@@ -190,6 +190,7 @@ export func host_argument_count() -> UInt8 { return 95:UInt8 }
 export func host_argument_at() -> UInt8 { return 96:UInt8 }
 export func host_process_exit() -> UInt8 { return 97:UInt8 }
 export func host_path() -> UInt8 { return 98:UInt8 }
+export func host_working_directory() -> UInt8 { return 99:UInt8 }
 
 export func has_native_adapter_name(opcode:UInt8) -> bool {
     return opcode == native_call() || opcode == native_construct() || opcode == native_destroy() ||

@@ -78,7 +78,7 @@ using "./../syntax/ParserStorage.cod" { integer_type_first, integer_type_past };
 using "./../syntax/ParserStorage.cod" LiteralRange { InvalidRange };
 using "./../syntax/ParserStorage.cod" FormalMode { ValueFormal };
 using "./ModuleExportStorage.cod" {
-    InterfacePayload { NoInterfacePayload, HostProcessExit }, AggregateStorage { UnprovedAggregate }, write_interface_header,
+    InterfacePayload { NoInterfacePayload, HostProcessExit, HostWorkingDirectory }, AggregateStorage { UnprovedAggregate }, write_interface_header,
 };
 using "./ModuleExportStorage.cod" InterfaceCallableKind { NoCallableKind, CheckedProcedure };
 using "./../semantics/AggregateSchemas.cod" { AggregateFacts, AggregateFact };
@@ -89,7 +89,7 @@ using "./ModuleExports.cod" {
     invalid_export_tree, missing_module_export, wrong_export_kind, missing_enum_member, unproved_import_interpretation,
     CheckedSelections, CheckedSelection { UnpublishedSelection, SelectedResource },
     checked_lexical_selection_kind, defining_symbol_row, symbol_export, callable_export, addition_family_shape,
-    host_arguments_export, host_executable_export, host_launch_dir_export, ordinary_callable_shape,
+    host_arguments_export, host_executable_export, host_launch_dir_export, ordinary_callable_shape, io_exception_identity,
     StagedExportNames, StagedExportUses, SelectionSpelling { SourceSpelling, GraphSpelling },
     measure_module_selections, stage_module_selections, project_written_selections,
 };
@@ -114,9 +114,9 @@ using "./../semantics/CaseSchemas.cod" {
 using "./../semantics/NameResolution.cod" LocalRuntimeState { NoLocalRuntimeState };
 using "./../semantics/NameResolution.cod" {
     protected_symbol_name, unsupported_scoped_procedure, unsupported_named_region,
-    NameBinding, NameBindings, NameWorkSlot, NameWork, ProductTypeRecovery, record_type, c_entry, c_operation, local_binding, enclosing_callable, function_value_reference,
-    handle_binding, owned_region_binding, callable_binding, builtin_i32, builtin_bottom,
-    project_module_selection_candidates,
+    NameBinding, NameBindings, NameWorkSlot, NameWork, ProductTypeRecovery, record_type, c_entry, c_operation, local_binding,
+    handle_binding, owned_region_binding, callable_binding, builtin_i32, builtin_bottom, builtin_c_string,
+    enclosing_callable, function_value_reference, project_module_selection_candidates,
     ModuleNameUse { LexicalName }, first_module_variadic_formal
 };
 using "./../semantics/NativeDeclarations.cod" { forwarded_array_reader, finish_array_reader_forward };
@@ -2523,7 +2523,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             entry <- result.entry;
             remaining <- if (native) { 0:UInt64 } else { maximum }; findings <- 0:UInt64; summary_findings <- 0:UInt64;
             outstanding <- false;
-            resume_after <- no_node(); slot_bodies <- false; builder_append <- false; deferred_aggregates <- false;
+            resume_after <- no_node(); slot_bodies <- false; text_allocation <- false; deferred_aggregates <- false;
             text_slice <- false; text_bounds <- false; deferred_checks <- false; delayed_calls <- false;
             first_scope_suffix <- no_node();
             root_postpon_first <- no_node(); root_prefix_last <- no_node(); root_prefix_oldest <- no_node()
@@ -3064,16 +3064,17 @@ proc stage_host_exports(strings:StringTable in G, progress:ModuleProgressRows in
     staged:ModuleExports in F, export_names:StagedExportNames in F, ref var interfaces:ModuleInterfaces in F)
     -> bool where {owner G, owner F} {
     if (progress[0:UInt64].count != 0:UInt64 || progress[0:UInt64].named_count != 0:UInt64 ||
-        progress[0:UInt64].interface_count != 0:UInt64 || staged.size < 4:UInt64 || export_names.size < 4:UInt64)
+        progress[0:UInt64].interface_count != 0:UInt64 || staged.size < 5:UInt64 || export_names.size < 5:UInt64)
         return false;
     val module <- progress[0:UInt64].identity;
     if (!stage_host_name(strings, staged, export_names, 0:UInt64, "argv", module, host_arguments_export(), 0:UInt8) ||
         !stage_host_name(strings, staged, export_names, 1:UInt64, "exit", module, callable_export(), ordinary_callable_shape()) ||
         !stage_host_name(strings, staged, export_names, 2:UInt64, "executable", module, host_executable_export(), 0:UInt8) ||
-        !stage_host_name(strings, staged, export_names, 3:UInt64, "launch_dir", module, host_launch_dir_export(), 0:UInt8))
+        !stage_host_name(strings, staged, export_names, 3:UInt64, "launch_dir", module, host_launch_dir_export(), 0:UInt8) ||
+        !stage_host_name(strings, staged, export_names, 4:UInt64, "pwd", module, callable_export(), ordinary_callable_shape()))
         return false;
     val exit_identity <- staged[1:ExportRow].identity;
-    reserve_interfaces(interfaces, 0:UInt64, 2:UInt64);
+    reserve_interfaces(interfaces, 0:UInt64, 3:UInt64);
     write_interface_header(interfaces[0:InterfaceRow], module, exit_identity, callable_binding(), builtin_bottom(), 1:UInt64);
     interfaces[0:InterfaceRow].callable_kind <- CheckedProcedure;
     interfaces[0:InterfaceRow].membership <- FixedMethods;
@@ -3081,9 +3082,17 @@ proc stage_host_exports(strings:StringTable in G, progress:ModuleProgressRows in
     interfaces[0:InterfaceRow].payload <- make HostProcessExit {};
     write_interface_header(interfaces[1:InterfaceRow], module, exit_identity, 0:UInt8, 0:UInt8, 0:UInt64);
     interfaces[1:InterfaceRow].value_kind <- builtin_i32();
-    progress[0:UInt64].count <- 4:UInt64;
-    progress[0:UInt64].named_count <- 4:UInt64;
-    progress[0:UInt64].interface_count <- 2:UInt64;
+    staged[4:ExportRow].checked <- 1:UInt8;
+    write_interface_header(interfaces[2:InterfaceRow], module, staged[4:ExportRow].identity, callable_binding(), builtin_c_string(), 0:UInt64);
+    interfaces[2:InterfaceRow].callable_kind <- CheckedProcedure;
+    interfaces[2:InterfaceRow].membership <- FixedMethods;
+    interfaces[2:InterfaceRow].target_readonly <- 1:UInt8;
+    interfaces[2:InterfaceRow].failure_identity <- io_exception_identity();
+    interfaces[2:InterfaceRow].failure_checked <- 1:UInt8;
+    interfaces[2:InterfaceRow].payload <- make HostWorkingDirectory {};
+    progress[0:UInt64].count <- 5:UInt64;
+    progress[0:UInt64].named_count <- 5:UInt64;
+    progress[0:UInt64].interface_count <- 3:UInt64;
     return true
 }
 
@@ -3264,7 +3273,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         };
         const val host_module <- matches_host_module(packages, graph_bytes, key_first, key_past);
         val named_capacity <- add_span(publication_capacity, 0:UInt64, private_capacity, no_node());
-        if (host_module) { (named_capacity <- add_span(named_capacity, 0:UInt64, 4:UInt64, no_node())):void };
+        if (host_module) { (named_capacity <- add_span(named_capacity, 0:UInt64, 5:UInt64, no_node())):void };
         if (named_capacity == no_node()) return ScratchFailed;
         val extra_defaults <- measure_default_members(nodes, parsed_tree.used, parsed_tree.revision);
         val default_capacity <- add_span(publication_capacity, 0:UInt64, extra_defaults, no_node());

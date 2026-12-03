@@ -41,7 +41,7 @@ typedef enum cod_llvm_command_kind {
   COD_LLVM_LEXICAL_SPAN_RESERVE, COD_LLVM_LEXICAL_SPAN_ADDRESS, COD_LLVM_LEXICAL_SPAN_RELEASE,
   COD_LLVM_REGION_EXTENT_ALIGNMENT, COD_LLVM_HOST_ARGUMENTS,
   COD_LLVM_HOST_ARGUMENT_COUNT, COD_LLVM_HOST_ARGUMENT_AT, COD_LLVM_HOST_PROCESS_EXIT,
-  COD_LLVM_HOST_PATH
+  COD_LLVM_HOST_PATH, COD_LLVM_HOST_WORKING_DIRECTORY
 } cod_llvm_command_kind;
 
 /* TEXT_ALLOCATE.d selects the input layout (0 for String, 1 for builder).
@@ -92,6 +92,10 @@ typedef enum cod_llvm_command_kind {
 /* HOST_PATH borrows the immutable launch path b from the invocation owner
    into slot a. Path 1 is executable and 2 is launch directory. Operands
    c/d are zero. This operation demands just its selected path. */
+
+/* HOST_WORKING_DIRECTORY uses the caller's lexical head in a and replaces
+   it with an immutable CString payload or null on failure. Slot b is set
+   when the OS lookup failed, separately from allocation failure. c/d are zero. */
 
 /* NATIVE_ENTRY names an adapter body in literal a, selects private function b,
    and describes c written inputs followed by d / 16 owner activation pointers
