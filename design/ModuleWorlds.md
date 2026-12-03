@@ -1,10 +1,16 @@
 # Module worlds and flat TLS bindings
 
-Design revision: 113 · Recorded: 2026-12-02 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
+Design revision: 116 · Recorded: 2026-12-02 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
 
 ## Design authority
 
-Revision 113 specifies [same-signature takeover on an explicit operator import](#taking-over-an-imported-operator-signature), P-818. The source and receiving interpretations, diamond deduplication and conflict rules for independent branches continue. [User decision](../CHANGELOG.md#h-array-size-operator-default-20261202)
+R116 fixes the result owner and checked OS failure of [the live working-directory query](#live-working-directory) under [P-834](DesignAuthorityRegistry.md#p-834). R115/D-15-ENTRY and P-674/P-675 are **continued** for call-time host state, UTF-8 text and owner-valid immutable reads. [User decision](../CHANGELOG.md#h-pwd-result-and-failure-20261202)
+
+R115 generalizes the same-signature [imported method override](#imported-method-overrides) to named free and OO methods under [P-833](DesignAuthorityRegistry.md#p-833). R114 and P-818 are **continued** for identity, extension authority, source-preserving selections, independent conflicts and the delegation diagnostic. [Human decision](../CHANGELOG.md#h-named-method-overrides-20261202)
+
+R114 uses the readonly argument count in the [ordinary command example](#command-body-and-host-modules). R113/D-15-ENTRY and P-819 are **continued** for host initialization, explicit process exit and the count exposed by `.size`. [Example correction](../CHANGELOG.md#k-host-argv-example-20261202)
+
+Revision 113 specifies [same-signature override on an explicit operator import](#imported-method-overrides), P-818. The source and receiving interpretations, diamond deduplication and conflict rules for independent branches continue. [User decision](../CHANGELOG.md#h-array-size-operator-default-20261202)
 
 Revision 112 adds [module-local startup recovery](#recovering-a-module-initializer) and [Actor completion](ActorChannels.md#finishing-the-current-actor). D-15-POSTPON retains the fixed schedule and requires recovered paths to establish the same successor inputs. D-15-SHUTDOWN retains global cleanup order and supersedes the application-wide handler scope with module-local handling and reporting. [User decision](../CHANGELOG.md#h-actor-and-module-completion-20261201)
 
@@ -192,14 +198,15 @@ If one module declares overloads through several local aliases of the same calla
 
 An imported helper retains the source-to-receiver sequence of its selected implementation contexts. Each receiving interpretation considers inherited definitions and the source-related callable information selected in that world, by identity. Several aliases of one identity contribute its information once. A repeated view of a declaration supplies its selected interpretation only through the same identity or its explicit receiver import. Sibling identities remain distinct even when they share a source body, so nested helper interpretations cannot silently replace one another. A distinct overload definition remains a dispatch candidate. Ordinary typed dispatch must have a unique best candidate. In H-253's case, A's score(Sample)=7 and B's score(Sample)=11 conflict when B is selected while importing A's helper, so compilation rejects and identifies both definitions.
 
-This candidate comparison does not merge the published identities or edit any source world. Direct calls through distinct aliases still select those identities, while `using` preserves the helper's existing interpretation. `import` adds the receiving interpretation. The specific same-signature operator takeover below keeps its predecessor available for delegation. Explicit syntax for informed conflict arbitration is a future design possibility, not a current feature. Source globals, non-callable names, procedure captures and runtime data layout retain their separate contracts. No arbitrary choice by alias order, original ancestor or preferred source identity resolves a conflicting overload.
+This candidate comparison does not merge the published identities or edit any source world. Direct calls through distinct aliases still select those identities, while `using` preserves the helper's existing interpretation. `import` adds the receiving interpretation. An explicit same-signature imported method override keeps its predecessor available for delegation. Explicit syntax for informed conflict arbitration is a future design possibility, not a current feature. Source globals, non-callable names, procedure captures and runtime data layout retain their separate contracts. No arbitrary choice by alias order, original ancestor or preferred source identity resolves a conflicting overload.
 
 <a id="taking-over-an-imported-operator-signature"></a>
-**Taking over an imported operator signature.** When a module explicitly imports an operator family for extension and declares a local implementation with the same declared signature as an upstream implementation, the local definition occupies that signature in the receiving view. Other overloads remain candidates. The declared extension and its explicit import establish this relationship even for a complete replacement. Inside the definition, a [`default` call](SymbolicDynamicScope.md#delegating-to-the-preceding-operator-family) resolves against the predecessor view. Every layer retains its own predecessor. Source lines, scan order, and the order of imports grant no precedence.
+<a id="imported-method-overrides"></a>
+**Imported method overrides.** When a module explicitly imports a family for extension and declares a local implementation with the same declared signature as an upstream method, the local definition occupies that signature in the receiving view. This applies to named free methods, named OO methods and operators. An operator override is the operator instance of this rule. For an OO override the receiver type is part of the signature, and the declaration must have extension authority for the nominal receiver and selected family. Specializing an inherited operation on a child is a receiver override. Adding a different argument signature adds an overload. Other overloads remain candidates. The declared extension and its explicit import establish this relationship even for a complete replacement. Inside the definition, a [`default` call](SymbolicDynamicScope.md#delegating-to-the-preceding-method-family) resolves against the predecessor view. Every layer retains its own predecessor. Source lines, scan order, and the order of imports grant no precedence.
 
 Two local definitions of the same signature are an error. A `using` selection or a re-export preserves the selected interpretation. Combining independent sibling replacements that claim the same signature reports a conflict in either import order. Reaching the same definition with the same interpretation through two aliases follows the ordinary identity rule.
 
-Future diagnostics issue a **warning** when a cross-module takeover contains no bound delegation to its predecessor. The author can opt in to **info** severity for this diagnostic. Full replacement is legal. A delegation in one branch suffices, including when a particular invocation takes another branch. A new overload with a different signature has no obligation to delegate.
+Future diagnostics issue a **warning** when a cross-module imported method override contains no bound delegation to its predecessor. The author can opt in to **info** severity for this diagnostic. Full replacement is legal. A delegation in one branch suffices, including when a particular invocation takes another branch. This diagnostic applies only to an imported same-signature override. Adding an overload or specializing a child receiver carries no obligation to delegate.
 
 Export means **make an identity importable under a public alias** (H-247). For a symbol-identified callable it publishes the entire method set available in that module (H-374); no per-method private subset is hidden inside the published family. The complete family can have zero methods, including when a procedure symbol has only its declared procedure type. View compatibility constrains usable calls, not publication privacy. Public aliases are a separate mapping from local lookup names. An ordinary `export name;` publishes the identity selected by that local name. `export from "source.cod" name [as public_name];` instead publishes the explicitly selected upstream object without creating an own local alias or extension target; a private local namesake remains private. `export import` publishes the identities selected by the import, including admitted associated callables. A competing local name does not retarget that publication. Two public aliases may expose the same identity; a single public alias cannot denote two conflicting identities. Selection-as followed by export can publish that local alias; export from also permits an independently chosen public alias.
 
@@ -820,16 +827,18 @@ The selected `__main__.cod` runs its ordinary top-level code as the command body
 
 The host initializes the builtin or intrinsic `os` and `runtime` facilities before any CoD module executes initialization code. An ordinary `using` selection makes their exported data and procedures available in the selecting module, including a dependency’s first initializer and the entry’s `postpon` blocks. The source uses normal lexical lookup, call-kind rules and the selected signature. These facilities require no dynamic installation or handler capture.
 
-For example, a dependency can read the startup arguments, or a procedure can explicitly terminate the hosting OS process:
+A dependency can read the startup arguments. This command reads their count and calls a procedure that exits if the program received no operand. The example uses explicit module-item separators between the selection, binding, declaration and call. [Semicolon omission](SymbolicDynamicScope.md#semicolon-omission-and-syntax-ux)
 
 ```cod
-using "os" { argv, exit }
+using "os" { argv, exit };
 
-val has_operands <- len(argv) > 1
+val has_operands <- argv.size > 1;
 
 proc require_operand() -> void {
-    if (len(argv) <= 1) { exit(64) }
-}
+    if (argv.size <= 1) { exit(64) }
+};
+
+require_operand();
 ```
 
 `argv` exposes the host-supplied argument vector as a readonly sequence of `CString` elements. Preserve the supplied count, order and empty elements. The native wrapper can borrow the original argument payload where the backing satisfies the [immutable UTF-8 text and lifetime contract](Utf8Strings.md#source-text). A command-line library may parse that data and offer its typed results to consumers, including through the library’s own symbolic interfaces. A consumer that needs a parsed result during module initialization depends on the producer’s readiness.
@@ -859,13 +868,18 @@ The same module provides ordinary queries for process and filesystem state.
 | Operation | Result |
 | --- | --- |
 | `getenv(name)` | Reads the named process environment variable. An unset name returns absence. A present empty value returns an empty string. A successful text result stays valid in its owner if native code subsequently replaces the environment value. |
-| `pwd()` | Returns the current absolute working directory at the time of the call. Reading the OS directory also works when the environment variable `PWD` is missing or stale. |
+| `pwd()` | The ordinary niladic procedure queries the OS for the current absolute working directory each time. It works with a missing or stale `PWD`. [Result and failure](#live-working-directory) |
 | `realpath(path)` | Resolves an existing path to its canonical absolute spelling, including relative components and symbolic links under the host’s rules. A missing or inaccessible target reports lookup failure. |
 | `path_kind(path)` | Queries the target of a path and distinguishes a regular file, directory, other kind and missing target. A failed inspection such as denied access reports an error. |
 | `home_dir()`, `temp_dir()` | Report the current user’s home directory and the host’s selected temporary directory, respectively, when available. The result is a directory location. Creating a temporary file or checking write access is a separate operation. |
 | `getpid()` | Returns the hosting OS process ID. CoD workers in the same OS process observe the same ID. |
 
 Apply the existing [OS path contract](Utf8Strings.md#operating-system-paths) and [text borrowing rules](Utf8Strings.md#source-text). A successful text read yields immutable, owner-valid text. Use stable host backing or take a snapshot while it is valid. An environment value requested as text must satisfy the ordinary UTF-8 text boundary. Report an actual query failure separately from a successful empty value or an absent variable. These exports are available before any ordinary module initializer. Each query reads the host state when called.
+
+<a id="live-working-directory"></a>
+**Live working directory.** A successful `os.pwd()` returns a non-null, immutable `CString` owned by the full lexical scope containing the call. A caller may keep the first result, change directories, and call again. The first result still names the original directory and the second names the new one. Ordinary borrowing and escape checks apply to both. `launch_dir` continues to name the directory at launch. [Use-site ownership for text](StringBuilding.md#library-and-intrinsic-boundary)
+
+The procedure declares `throws IOException`. If the host cannot resolve the current directory, the caller must catch that checked exception or declare it. Earlier successful results remain readable while their owner lives. Allocation follows the existing unchecked allocation and capacity failure rules. For acceptance, exercise an OS query failure after a successful read, as when a Unix process's current directory has been removed. Check the earlier result inside the catch and a caller that propagates the exception through ordinary cleanup. [Storage failures](ExceptionControl.md)
 
 For acceptance, launch a command through a symlink from an unrelated working directory and compare `argv[0]`, both executable paths, the nested entry source and the project root. Repeat by starting an installed command directly. Read a missing, an empty and a nonempty environment variable, retain the last result across a subsequent native update, and change the working directory between two calls to `pwd()` while `launch_dir` retains its initial value. The booter already has distinct native consumers for [locating its toolchain](../applications/cod-booter/native/toolchain_path.h) and [canonicalizing an input path](../applications/cod-booter/native/path_provider.c).
 

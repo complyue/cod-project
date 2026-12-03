@@ -1,12 +1,18 @@
 # Domain language design: discussion and decision tracker
 
-Discussion revision: 257
+Discussion revision: 260
 
 Recorded: 2026-12-02
 
 Phase: coordinated language/SNN design, implementation planning and validation.
 
 ## Design authority
+
+R260 shows the selected manager as a fixed field in [a collection family with a placement requirement](#element-modes-and-placement-in-a-family-head). R259 and P-812/P-815 are **continued** for member identity and root selection. [P-835](DesignAuthorityRegistry.md#p-835) qualifies manager use inside the implementation. [User decision](../CHANGELOG.md#h-make-by-reuser-20261202)
+
+R259 clarifies [receiver dispatch](#how-receiver-dispatch-works) and multiple dispatch within a family under [P-833](DesignAuthorityRegistry.md#p-833). R258 and the storage-parent rules are **continued** for concrete receivers, access and operation-specific family priority. [Human decision](../CHANGELOG.md#h-named-method-overrides-20261202)
+
+R258 records the two ways the defining module contributes a reuse method under [P-832](DesignAuthorityRegistry.md#p-832). R257 is **continued** for ordinary nominal identity, module selection and conformance. [User decision](../CHANGELOG.md#h-canonical-reuse-family-20261202)
 
 R257 makes every executable direct item of a `case … of` body an [arm](#case-body-items). The parser identifies a misplaced expression or statement and retains its span. Checking rejects it wherever it occurs. P-828 supersedes the r206 permission for ordinary statements between arms and the r256 restriction to the first-arm boundary. Matching, explicit fallthrough, recovery and case-local formatting are **continued**. [User decision and acceptance](../CHANGELOG.md#h-case-body-items-20261202)
 
@@ -273,7 +279,7 @@ Both bootstrap readers and their internal CoD inputs switch together. Migrate bu
 
 H-209 separates declarations by purpose: `type` declares an abstract type; `data` declares a concrete product/sum representation. H-210 uses `<:` to declare subtype relationships. Both are type definitions with nominal module-defined identities; data is not a value declaration, and an abstract type is not a symbolic dynamic variable.
 
-The intrinsic abstract type `Reuse` admits concrete storage managers through ordinary nominal conformance. Only the defining module may write `reuse Page { bytes }` to specify the fields a manager follows. Omitting the declaration selects shallow reuse everywhere. [Field policy and example](RegionalOwnership.md#intrinsic-field-selection-for-reuse)
+The bundled module `"cod/lang"` declares the abstract type `Reuse` and the `@reuse` procedure family. Concrete storage managers declare ordinary nominal conformance. In the module defining `Page`, `reuse Page { bytes }` implicitly extends that family. For a per-instance choice the author writes `import "cod/lang" proc @reuse` and defines the method with ordinary CoD control flow. Omitting both forms selects shallow reuse everywhere. [Field policy and example](RegionalOwnership.md#intrinsic-field-selection-for-reuse)
 
 Illustrative product and abstract declaration headers follow. Abstract declarations have no Interface body:
 
@@ -352,7 +358,16 @@ Lean acceptance must show one data identity with head-only conformance declarati
 
 #### How receiver dispatch works
 
-CoD’s OO model gives the receiver a part in selecting the method family. An OO method receives `x` as its implicit `self`. The spelling of the operation determines where family lookup begins. Resolve the written operation in the module interpretation of the call. Within an eligible family, the receiver and the other arguments participate in ordinary applicability and specificity. A free call such as `quote(x)` starts with the lexical binding of `quote`. A local binding can therefore change the free call even when the type and object passed as `x` are unchanged.
+CoD combines receiver-based OO dispatch with multiple dispatch within a method family. The receiver and the written operation help select and prioritize eligible families. An OO method receives `x` as its implicit `self`. The spelling of the operation determines where family lookup begins. Resolve the written operation in the module interpretation of the call. Within an eligible family, the receiver and the other arguments participate in ordinary applicability and specificity. A free call such as `quote(x)` starts with the lexical binding of `quote`. A local binding can therefore change the free call even when the type and object passed as `x` are unchanged.
+
+Consider two methods in a shipping desk’s `quote` family.
+
+```cod
+func const ShippingDesk.quote(parcel:Letter) -> UInt64 { return 2:UInt64 }
+func const ShippingDesk.quote(parcel:Crate) -> UInt64 { return 15:UInt64 }
+```
+
+Hold `desk` fixed. At `desk.quote(parcel)`, a `Letter` supplied through a common abstract parcel view costs 2 and a `Crate` costs 15. The actual type of the non-receiver argument selects the overload. A **receiver override** specializes an inherited operation for a child receiver. An ordinary dotted call through a parent view can select it. Both rules describe which method runs, independently of how the compiler emits the call.
 
 | Written operation | What identifies the field or family |
 | --- | --- |
@@ -433,6 +448,14 @@ func const Leaf.score() -> u64 { return super(Base).score() + self.attempt }
 ```
 
 For a leaf whose `code`, `detail` and `attempt` fields hold 10, 3 and 1 respectively, an ordinary call through a borrowed `Base` returns 11. Replacing only `super(Base)` with `super` in the leaf body gives 14. Inside `Sub.score`, `super` continues to start at `Base` even on a leaf. An assertion such as `(leaf:Base).score()` uses [ordinary concrete-type dispatch](#concrete-data-dispatch-through-abstract-parameters) and gives the same result as `leaf.score()`.
+
+In an application module authorized to override the upstream `Sub.score()` of this example, the following method delegates with the current `self`.
+
+```cod
+func const Sub.score() -> u64 { return default score() }
+```
+
+On a `Sub` with `code` 10 and `detail` 3, this returns 13 through the upstream `Sub.score()`. Replacing the body with `return super.score()` returns 10 through `Base.score()` on that same object. The former selects the preceding module view of the family. The latter starts at the storage parent of the type declaring the body. [Imported method overrides](ModuleWorlds.md#imported-method-overrides)
 
 A super-call requires the implicit receiver of an OO member method, field accessor or functor call-operator body. An ordinary helper taking the same reference cannot perform that call. Neither an unrelated type nor a `<:` conformance supplies the required storage ancestry. The named form rejects the declaring type itself, a sibling or a descendant. There is no first-class `super` reference to store or pass. Check receiver access and ownership, other arguments in written order, checked failures, and normal cleanup just as for the selected ordinary signature. A readonly `self` cannot invoke a writable-only ancestor method. The restriction on receiver selection ends with the call.
 
@@ -520,7 +543,7 @@ data Bad { ptr examples:ReportField[ptr Exemplar], }   # Rejected at the applica
 
 A value slot receives its element under ordinary transfer rules. A required-reference slot binds an initialized target in the containing owner. Relocating the backing preserves that selected target, and retiring the backing alone never surrenders the pointee. Spare capacity contributes no logical elements. A positive-length ordinary array of required references still requires a valid fill.
 
-An author whose collection needs a root can bind its placement owner alongside its type parameter, as in `data WorkList[T, owner O:CollectionStore] { size:UInt64, }`. The placement requirement applies to an instance, including an empty or inline instance. The family takes one written type argument and its member identity is independent of the actual owner. Subsequent reuse uses the instance’s [root binding](RegionalOwnership.md#owner-root-binding-at-placement). Element-mode selection and a structural placement requirement can be used independently or in the same head.
+An author whose collection needs a root can bind its placement owner alongside its type parameter, as in `data WorkList[T, owner O:CollectionStore] { const ref reuser:Reuse, size:UInt64, }`. The placement requirement applies to an instance, including an empty or inline instance. The family takes one written type argument and its member identity is independent of the actual owner. Placement initializes `reuser` with the selected manager. Subsequent backing acquisition through `self.reuser` uses that instance’s [root binding](RegionalOwnership.md#owner-root-binding-at-placement). Element-mode selection and a structural placement requirement can be used independently or in the same head.
 
 <a id="specializing-the-operations-of-a-type-family"></a>
 

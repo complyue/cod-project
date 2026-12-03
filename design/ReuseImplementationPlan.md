@@ -1,8 +1,12 @@
 # Reuse implementation and practical validation plan
 
-Plan revision: 7 · Recorded: 2026-12-02 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
+Plan revision: 9 · Recorded: 2026-12-02 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
 
 ## Design authority
+
+Revision 9 applies [P-835](DesignAuthorityRegistry.md#p-835) to the existing [stage-three growth path](#3-deliver-the-actual-cod-workload). R8/P-808 is **continued** for actual reuse, both refusal paths, normal publication and the separate stage-four field traversal. [User decision](../CHANGELOG.md#h-make-by-reuser-20261202)
+
+Revision 8 adds the conditional dictionary example to [stage four](#4-integrate-traversal-and-region-operations) under [P-832](DesignAuthorityRegistry.md#p-832). P-808 and revision 7 are **continued** for the staged manager and vector workload. [User decision](../CHANGELOG.md#h-canonical-reuse-family-20261202)
 
 Revision 7 continues P-808's workload, manager tuning and validation order. Stage three consumes the user-selected [bounded raw fit and construction](RegionalOwnership.md#fitting-and-reusing-storage), P-824. The [stage-one extraction](../experiments/reuse/README.md) and [stage-two external offer](../experiments/reuse/representation/README.md) supply experimental evidence. Neither chooses production metadata. [User decision](../CHANGELOG.md#h-fitted-place-catalog-20261202)
 
@@ -125,6 +129,8 @@ Use the [typed fitted place](RegionalOwnership.md#fitting-and-reusing-storage) f
 
 The workload has one region and the three roots above. Interleave vector growth and reuse through one variable-size manager with activity through the fixed-slot manager and the second variable-size instance. Include storage initially obtained by ordinary `make` and a selected-field offer, rather than exercising only blocks produced by the same manager. Exercise a reuse hit and a miss that falls back to ordinary `make`. Check the preserved vector prefix, initialized tail and data in another live backing. Verify that each root selects its own manager state. On a hit the manager chooses which eligible extent to use.
 
+For the managed construction, keep the selected manager in the destination’s fixed `reuser` field. Exercise a growth helper with two collections in the same owner bound to different managers. Use the existing vector backing with a filled construction and a raw construction. Check the initialized prefix before publication on the raw path. Observe the destination’s manager on both backing acquisition and handoff. Retain the existing equal-owner A/B and root-rebinding controls. Using the wrong otherwise admissible manager is collection-author UB and has no prescribed runtime result or mandatory diagnostic. Wrong owner, insufficient access and fixed-field rebinding remain checked.
+
 Before rebinding the vector, secure enough same-owner bookkeeping capacity to register its old backing with the selected manager. The implementation can use a standing reserve or prepare the needed records during growth. The old backing remains live and unavailable for reuse while the replacement is being prepared. After initialization succeeds, publish the replacement and hand off the old backing using the reserved capacity. This final handoff must complete without allocation or another fallible step.
 
 Exercise payload exhaustion and, separately, force the bookkeeping reservation to fail while payload space is available. In both cases verify that the original vector still selects its initialized backing and the manager cannot reissue that backing. On success, check that the published replacement is initialized and the old backing is offered once. Earlier effects and permitted capacity reservations retain their ordinary disposition. Check wrong-owner pairing and insufficient access through the ordinary checker.
@@ -148,7 +154,7 @@ The current booter uses `SOURCE OUTPUT`; record any actual additional link input
 
 **Question:** does the complete manager preserve the established Reuse and region contracts when used by the first consumer?
 
-Run the same type-defined field policy through two concrete managers. Verify the selected instance receives each completed extent once, while field order, shallow defaults and defining-module authority remain unchanged. Apply the existing cycle/duplicate errors, independent warning settings and logging-failure cleanup: completed children stay offered; an unfinished parent stays unavailable. Store traversal bookkeeping so it remains valid if an offered object's bytes are overwritten. Do not require a new overlap detector or stale-reference scan.
+Use the [Page policy](RegionalOwnership.md#intrinsic-field-selection-for-reuse) with two concrete managers. Compare `reuse Page { bytes }` with an explicitly imported method that offers only the buffer. Then use the conditional method on two pages. A shared dictionary stays live. A private dictionary is offered after the buffer and before its page. A failing dictionary visit leaves the buffer offered and the page unavailable. Verify that the selected instance receives each completed extent once, a type without a policy stays shallow, and a foreign policy declaration rejects. Apply the existing cycle and duplicate diagnostics, including independent warning settings and cleanup when logging fails. Store traversal bookkeeping so it remains valid if an offered object's bytes are overwritten. Do not require a new overlap detector or stale-reference scan.
 
 Verify the admitted whole-region transport/relocation path with live payload and nonempty metadata structures, reacquiring views under the correct resulting owner/access context. Distinguish static image relocation, lexical backing growth, ordinary owner transfer and consuming region replacement in the report. A result for one does not establish the others; copying cost and active-execution support must not be inferred from relocatable graph edges. Preserve old-view invalidation where the existing operation consumes and replaces an owner.
 

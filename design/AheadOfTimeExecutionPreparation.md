@@ -1,6 +1,6 @@
 # Ahead-of-time execution preparation and runtime micro-dispatch
 
-Design revision: 41 · Recorded: 2026-11-30 America/Los_Angeles · Status: AOT execution-preparation behavior and native-coverage contract; bounded experimental evidence; permanent mechanisms retain their separate review scopes.
+Design revision: 42 · Recorded: 2026-12-02 America/Los_Angeles · Status: AOT execution-preparation behavior and native-coverage contract; bounded experimental evidence; permanent mechanisms retain their separate review scopes.
 
 The ordinary `cod` driver uses the fast path to compile and run a program. The seed uses that path to build and keep `cod-booter`. The production `cfe` (Compile for Ever) command can spend more compile time improving the machine code and saves the executable for later use. [Compiler modes and release milestones](../applications/cod-booter/docs/CompilerPipeline.md#default-execution-and-optimized-builds)
 
@@ -11,6 +11,8 @@ Semantic method selection uses actual argument types, declared conformance, any 
 Function preparation selects code under a static signature. Here invocation resolves live access to the actual defining activation. Maintain current owner-plus-locator resolution across nested calls and backing growth. Internal symbolic handler replay data and borrowed activation references have separate lifetime and cleanup responsibilities.
 
 ## Design authority
+
+R42 composes both forms of defining-module reuse method under [P-832](DesignAuthorityRegistry.md#p-832). R41 and P-794 are **continued** for entry availability, scoped effects and actual owner requirements. [User decision](../CHANGELOG.md#h-canonical-reuse-family-20261202)
 
 [Type family terminology](../CHANGELOG.md#h-family-specializations-20261201) is aligned editorially. The existing semantic scope and acceptance are **continued**.
 
@@ -336,7 +338,7 @@ For a symbolic procedure family extended by the entry, a successful default acti
 
 CoD must expose correct roots to LLVM so genuinely unused dependency-world code can be excluded from the final image. Removing a write alone does not prove code elimination. Operand effects or retained source views can keep code reachable. Native reachability/linkage and final-image verification remain production work; the fixture checks the installation boundary, not a complete module composer/linker implementation.
 
-**Intrinsic reuse policy.** Compose the field policies from their defining modules in the selected entry's interpretation. Make them available before a dependency initializer, an entry `postpon` block or the ordinary entry prefix can call `spare`. The policy consists of field declarations and can refer recursively to itself. Its availability requires no live pool or installed predecessor. Recursive visits use the same policy. A scoped handler cannot override intrinsic field selection. A child running the same application starts with that compiled policy and fresh TLS. Each call needs its own valid manager under the ordinary owner rules. The design specifies no TLS representation or module-initializer replay. Ordinary effects used by concrete provider code follow their usual rules at the call. [Field policy](RegionalOwnership.md#intrinsic-field-selection-for-reuse) · [Go effects boundary](SymbolicDynamicScope.md#go-process-launch)
+**Reuse policy at entry.** Compose the methods of the canonical `@reuse` family declared in `"cod/lang"` in the selected entry's interpretation. Include implicit field-list methods and methods explicitly contributed by each item's defining module. Follow canonical identity across renamed imports and re-exports. Make them available before a dependency initializer, an entry `postpon` block or the ordinary entry prefix can call `spare`. At a call, the selected method evaluates its field choices against the actual item. Child calls on the supplied manager share the active traversal. Entry preparation requires only the family definitions. The composed policy remains in effect across scoped handler installations. A child running the same application starts with that compiled policy and fresh TLS. Each call needs its own valid manager under the ordinary owner rules. The design specifies no TLS representation or module-initializer replay. Ordinary effects used by concrete provider code follow their usual rules at the call. [Field policy](RegionalOwnership.md#intrinsic-field-selection-for-reuse) · [Go effects boundary](SymbolicDynamicScope.md#go-process-launch)
 
 **D21-Q-entry-composition:** alias/extension identity matching, conditional entry-installation coverage, binding availability and dependency encounter order still require concrete mechanisms. Do not treat a future entry write as already executed or erase operands to make the code graph smaller.
 

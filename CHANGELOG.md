@@ -259,6 +259,44 @@ The booter excludes a direct `fallthrough` after a proved abrupt prefix from cov
 
 The private case flags share one fact word while preserving presence, discriminator and result lifetime. The Dense operand workspace mapping decreases from 5,517,312 to 5,320,704 bytes. Both booter generations check their full source, emit byte-identical providers and reproduce self-object `c31cc68c1e543ae245080e2ff090f01230fc55ec3a6acfe6c932a092846901de`. Dense declaration, provider and object peaks are 72,928, 73,480 and 96,524 KiB within the established budgets. The linked reference, Int32, raw-array, slot and exact ReserveCtor controls pass. [Packed source](https://github.com/complyue/cod-project/commit/fa10b0e0af3d8ab44eb6453d8fab46f8ced581dd)
 
+## 2026-12-02 — Show requests for user input first in the design backlog
+
+<a id="h-design-backlog-status-20261202"></a>
+**H-DESIGN-BACKLOG-STATUS-20261202.** The project user requested an undated filename and a notice near the top when no item needs their participation. [Registry r1477](design/DesignAuthorityRegistry.md#current-discussion-queue) updates the [r1476 queue location](https://github.com/complyue/cod-project/blob/b25c317a1092852732cef43ee020e51fccfe4078/design/DesignAuthorityRegistry.md#current-discussion-queue). The design discussion maintains the queue and its input count. [User request](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50)
+
+## 2026-12-02 — Use the destination collection’s manager for backing construction
+
+<a id="h-make-by-reuser-20261202"></a>
+**H-MAKE-BY-REUSER-20261202.** The project user proposed recording the selected manager in a collection field and using it for `make`. For two arguments in the same owner, they settled the implementation’s responsibility with “容器实现 by 错 reuser 定性为 UB就完了”. [Design discussion](codex://threads/01a23998-dacc-7e80-8d36-d3a25186c54d)
+
+[D-14 r155→156](design/RegionalOwnership.md#owner-root-binding-at-placement), [D-22 r86→87](design/ConstructionAndAcquisition.md#managed-backing-construction), D-07 r259→260 and [Reuse plan r8→9](design/ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload) refine [P-815](https://github.com/complyue/cod-project/blob/4b6be4510a6192a5a1b1139427aa8795bcde729a/design/RegionalOwnership.md#owner-root-binding-at-placement) under [P-835](design/DesignAuthorityRegistry.md#p-835). Placement selects once, and a fixed manager field retains the instance through later root rebinding. The new `by` clause preserves fit, ordinary construction on a miss and normal-only publication. A same-owner wrong manager in the collection implementation is author-responsibility UB. Verify correct selection with two managers in one owner and preserve ordinary owner/access diagnostics.
+
+## 2026-12-02 — Keep live working-directory results in the caller’s scope
+
+<a id="h-pwd-result-and-failure-20261202"></a>
+**H-PWD-RESULT-AND-FAILURE-20261202.** The project user chose “Caller-owned result and checked IOException” for `os.pwd()`, confirming an immutable `CString` in the full lexical scope of the call and ordinary allocation failure rules. [Human decision](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50)
+
+[D-15 r115→116](design/ModuleWorlds.md#live-working-directory), [P-834](design/DesignAuthorityRegistry.md#p-834), specifies ownership and checked failure for the [existing call-time query](https://github.com/complyue/cod-project/blob/dc2d47d0638c77922db461b8cae9ddd0a3301a8e/design/ModuleWorlds.md#host-environment-and-paths). Retain the first successful result across a directory change and a later lookup failure. Check catch or propagation through ordinary cleanup. Launch-time directory identity and immutable UTF-8 text continue.
+
+## 2026-12-02 — Distinguish receiver overrides and imported method overrides
+
+<a id="h-named-method-overrides-20261202"></a>
+**H-NAMED-METHOD-OVERRIDES-20261202.** The project user confirmed that an OO family selecting an overload by an argument other than `self` is multiple dispatch and approved generalizing imported overrides and `default same_name(...)` to named methods. “OO method family 根据 `self` 以外的其它参数增加 overload 确实是 multiple dispatch 概念。” [Human decision](codex://threads/01a23975-840c-72c0-803e-f87ca946a6bc)
+
+[D-07 r258→259](design/DomainLanguageDesign.md#how-receiver-dispatch-works), [D-10 r302→303](design/SymbolicDynamicScope.md#delegating-to-the-preceding-method-family) and [D-15 r114→115](design/ModuleWorlds.md#imported-method-overrides) extend the [existing operator rule](https://github.com/complyue/cod-project/blob/044ae7ecfca50022ee86f64865839e9923f6c86a/design/ModuleWorlds.md#taking-over-an-imported-operator-signature) under [P-833](design/DesignAuthorityRegistry.md#p-833). [Glossary edition 9](docs/CoDGlossary.md#binding-dispatch-and-call-entry) uses *receiver override*, *imported method override* and *operator override*. Compare two parcel types on one desk, an imported free postage method, and `default score()` (13) versus `super.score()` (10) in the same override on the same receiver. P-818 continues for selection of the predecessor, same-signature conflicts and the no-delegation diagnostic.
+
+## 2026-12-02 — Use the host argument count in the command example
+
+<a id="k-host-argv-example-20261202"></a>
+**K-HOST-ARGV-EXAMPLE-20261202.** [D-15 r113→114](design/ModuleWorlds.md#command-body-and-host-modules) applies the [array size decision](#h-array-size-operator-default-20261202) to the [previous command example](https://github.com/complyue/cod-project/blob/87376f00382074efdb78f40d7916b0316d8c8019/design/ModuleWorlds.md#command-body-and-host-modules). The command calls the helper and both read `argv.size`. Written separators delimit the module items. The [ordinary host-module decision](#h-ordinary-host-modules-20261201) and its launch, availability and exit behavior continue.
+
+## 2026-12-02 — Let the defining type choose reuse fields per instance
+
+<a id="h-canonical-reuse-family-20261202"></a>
+**H-CANONICAL-REUSE-FAMILY-20261202.** The project user chose `"cod/lang"` as the home of the nominal abstract type `Reuse` and the `@reuse` family. In the user's words, “`reuse Page { bytes }` 隐含扩展 `@reuse` method family；对于根据动态条件决定 `pool.spare()` 哪些字段的类型，作者应该显式 `import "cod/lang"` 然后扩展。” [Human decision](codex://threads/01a23966-3b89-74a0-8b15-b553eff74e36)
+
+[D-14 r154→155](design/RegionalOwnership.md#intrinsic-field-selection-for-reuse), D-07 r257→258 and D-21 r41→42 extend the [previous field-list policy](https://github.com/complyue/cod-project/blob/345e4e92be49de3ab7f6fc705aff7fe0815cdb41/design/RegionalOwnership.md#intrinsic-field-selection-for-reuse) under [P-832](design/DesignAuthorityRegistry.md#p-832). Both forms contribute to the same entry family. P-793–P-796 continue for defining-module authority, shallow default, same-traversal diagnostics and cleanup. D-30 r41→42 carries forward the detached deque slot guarantee. [Reuse plan r7→8](design/ReuseImplementationPlan.md#4-integrate-traversal-and-region-operations) checks the buffer, conditional dictionary and page offer order, including failure after the buffer is offered.
+
 ## 2026-12-02 — Preserve field bounds on erasure and raw qualification through projection
 
 <a id="h-raw-projection-and-erasure-20261202"></a>
