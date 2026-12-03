@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-03 — Pass owner-base offsets for CoD locations lent to C
+
+<a id="h-c-owner-base-offsets-20261203"></a>
+**H-C-OWNER-BASE-OFFSETS-20261203.** The project user selected “始终按相对于 owner base 的偏移传定位信息给C” and clarified “`handle` 始终是C解释，CoD总是原样传递”. [Design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50)
+
+[P-848](design/DesignAuthorityRegistry.md#p-848), [interop r39](applications/cod-booter/docs/LLVMInterop.md#passing-a-location-to-c) and [D-28 r59](design/RegionalAndLexicalStorageRefactor.md#foreign-interfaces-adapt-to-cod-semantics) settle the outbound locator left open at [interop r38](https://github.com/complyue/cod-project/blob/7a4b49c586efb5975ef02dd778cb627b31e41675/applications/cod-booter/docs/LLVMInterop.md#regional-loans-across-callbacks). Check offset 25 for the second byte of a sample at 24, present offset zero, and two leaf or reentrant loans whose owners differ. P-847 continues for resolving after callbacks. The [existing generated base/count view](https://github.com/complyue/cod-project/blob/7a4b49c586efb5975ef02dd778cb627b31e41675/cod/native/provider_here.h) needs migration for outbound CoD-managed locations, including leaves. [Glossary edition 11](docs/CoDGlossary.md#owner-and-payload-addresses). Registry r1483→1484.
+
+The user settled the native-buffer case with “CoD按 native C 是一个绝对指针的 virtual owner 来理解和追踪”. [P-849](design/DesignAuthorityRegistry.md#p-849) preserves ordinary cross-owner slot and target semantics. In the [existing provider](https://github.com/complyue/cod-project/blob/7a4b49c586efb5975ef02dd778cb627b31e41675/applications/cod-booter/native/source_use_provider.c) a single revision lends two native arrays. Forward a line reference using its absolute C pointer and original loan, then read its ordinary byte positions. A regional loan forwarded through C keeps its CoD owner and offset. [Native virtual owner contract](applications/cod-booter/docs/LLVMInterop.md#native-c-as-a-virtual-owner)
+
 ## 2026-12-03 — Preserve selected places across private RAM growth
 
 <a id="k-booter-private-ram-growth-20261203"></a>
