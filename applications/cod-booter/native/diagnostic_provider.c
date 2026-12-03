@@ -92,10 +92,12 @@ cod_native_status cod_native_append_package_diagnostic_impl(
     if (!sink || !valid_finding_range(sink, finding, 1) || !first_line || !first_column || !past_line || !past_column ||
         past_line < first_line || (past_line == first_line && past_column < first_column) ||
         kind < package_shadow || kind > invalid_module_path ||
-        !diagnostic_range(importer.base, importer.count, import_first, import_past, &ranges[0]) ||
-        !diagnostic_range(spelling.base, spelling.count, first, past, &ranges[1]) ||
-        !diagnostic_range(candidate.base, candidate.count, 0, candidate.count, &ranges[2]) ||
-        !diagnostic_range(other.base, other.count, 0, other.count, &ranges[3]) ||
+        !diagnostic_range(cod_native_append_package_diagnostic_view7_data(importer),
+                          importer.count, import_first, import_past, &ranges[0]) ||
+        !diagnostic_range(cod_native_append_package_diagnostic_view10_data(spelling), spelling.count, first, past, &ranges[1]) ||
+        !diagnostic_range(cod_native_append_package_diagnostic_view13_data(candidate),
+                          candidate.count, 0, candidate.count, &ranges[2]) ||
+        !diagnostic_range(cod_native_append_package_diagnostic_view14_data(other), other.count, 0, other.count, &ranges[3]) ||
         !ranges[0].size || !ranges[1].size)
         return COD_NATIVE_BOUNDARY_ERROR;
 
@@ -151,10 +153,13 @@ cod_native_status cod_native_append_symbol_diagnostic_impl(cod_native_Diagnostic
     if (!sink || !valid_finding_range(sink, finding, 1) || !stage || !code ||
         !first_line || !first_column || !past_line || !past_column ||
         past_line < first_line || (past_line == first_line && past_column <= first_column) ||
-        !diagnostic_range(keys.base, keys.count, key_first, key_past, &ranges[0]) ||
-        !diagnostic_range(spelling.base, spelling.count, name_first, name_past, &ranges[1]) ||
-        !diagnostic_range(module_key.base, module_key.count, module_first, module_past, &ranges[2]) ||
-        !diagnostic_range(definition.base, definition.count, definition_first, definition_past, &ranges[3]))
+        !diagnostic_range(cod_native_append_symbol_diagnostic_view7_data(keys), keys.count, key_first, key_past, &ranges[0]) ||
+        !diagnostic_range(cod_native_append_symbol_diagnostic_view10_data(spelling),
+                          spelling.count, name_first, name_past, &ranges[1]) ||
+        !diagnostic_range(cod_native_append_symbol_diagnostic_view13_data(module_key),
+                          module_key.count, module_first, module_past, &ranges[2]) ||
+        !diagnostic_range(cod_native_append_symbol_diagnostic_view16_data(definition),
+                          definition.count, definition_first, definition_past, &ranges[3]))
         return COD_NATIVE_BOUNDARY_ERROR;
 
     size_t size = sizeof(cod_booter_symbol_diagnostic);
@@ -200,10 +205,12 @@ cod_native_status cod_native_write_source_reports_impl(cod_native_DiagnosticDest
     cod_native_write_source_reports_view3 path, uint64_t first, uint64_t past, uint8_t stage,
     uint64_t first_finding, uint8_t *status) {
     cod_booter_diagnostic_sink *sink = snapshot_destination(destination);
-    if (!sink || !rows.base || used > rows.count ||
+    const cod_native_write_source_reports_row1 *row_data = cod_native_write_source_reports_view1_data(rows);
+    const uint8_t *path_data = cod_native_write_source_reports_view3_data(path);
+    if (!sink || !row_data || used > rows.count ||
         used > SIZE_MAX / sizeof(cod_booter_diagnostic) ||
         !valid_finding_range(sink, first_finding, used) ||
-        !path.base || first >= past || past > path.count || past > SIZE_MAX || past - first >= SIZE_MAX)
+        !path_data || first >= past || past > path.count || past > SIZE_MAX || past - first >= SIZE_MAX)
         return COD_NATIVE_BOUNDARY_ERROR;
 
     const size_t path_size = (size_t)(past - first);
@@ -215,10 +222,10 @@ cod_native_status cod_native_write_source_reports_impl(cod_native_DiagnosticDest
         *status = 1;
         return COD_NATIVE_OK;
     }
-    const uint8_t *path_bytes = path.base + (size_t)first;
+    const uint8_t *path_bytes = path_data + (size_t)first;
     if (memchr(path_bytes, '\0', path_size)) return COD_NATIVE_BOUNDARY_ERROR;
     for (size_t i = 0; i < (size_t)used; ++i) {
-        const cod_native_write_source_reports_row1 *row = &rows.base[i];
+        const cod_native_write_source_reports_row1 *row = &row_data[i];
         const bool located = row->first_line && row->first_column && row->past_line && row->past_column &&
             (row->past_line > row->first_line ||
                 (row->past_line == row->first_line && row->past_column >= row->first_column));
@@ -242,7 +249,7 @@ cod_native_status cod_native_write_source_reports_impl(cod_native_DiagnosticDest
     memcpy(copied_path, path_bytes, path_size);
     copied_path[path_size] = '\0';
     for (size_t i = 0; i < batch->count; ++i) {
-        const cod_native_write_source_reports_row1 *row = &rows.base[i];
+        const cod_native_write_source_reports_row1 *row = &row_data[i];
         batch->reports[i] = (cod_booter_diagnostic){
             .stage = stage,
             .code = row->code,
@@ -278,7 +285,8 @@ cod_native_status cod_native_append_dependency_note_impl(cod_native_DiagnosticDe
         (past_line == first_line && past_column < first_column)) return COD_NATIVE_BOUNDARY_ERROR;
     diagnostic_bytes importer;
     cod_booter_diagnostic_event *event = retained_finding(sink, finding);
-    if (!event || !diagnostic_range(path.base, path.count, first, past, &importer) || !importer.size)
+    if (!event || !diagnostic_range(cod_native_append_dependency_note_view2_data(path), path.count, first, past, &importer) ||
+        !importer.size)
         return COD_NATIVE_BOUNDARY_ERROR;
     if (importer.size >= (size_t)PTRDIFF_MAX - sizeof(cod_booter_dependency_note)) {
         sink->snapshot_failed = true;

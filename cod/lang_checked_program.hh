@@ -73,6 +73,7 @@ struct CheckedArgument {
   bool prepares_reference_owner = false;
   ReferencePreparation reference = ReferencePreparation::operation_default;
   std::optional<std::uint64_t> literal_bits = {};
+  bool native_regional_view = false;
   bool aggregate_value() const { return mode == ArgumentMode::value && inline_aggregate_type(type); }
   bool operator==(const CheckedArgument &) const = default;
 };
@@ -266,7 +267,7 @@ struct CheckedOperation {
     std::vector<const Expression *> places;
     std::vector<size_t> owners;
     std::vector<size_t> lexical_here;
-    bool before_native_operand = false;
+    size_t native_operands_before = 0;
     std::vector<OwnerAllocator> allocators = {};
     auto operator<=>(const SuppliedHere &) const = default;
   };
@@ -375,6 +376,8 @@ struct ArrayTemplate {
 struct CheckedNativeInput {
   Type type;
   std::optional<size_t> owner;
+  bool intrinsic_handle_owner = false;
+  bool borrows() const { return owner.has_value() || intrinsic_handle_owner; }
 };
 
 struct CheckedNativeConstructor {

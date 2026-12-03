@@ -51,6 +51,7 @@ static inline void cod_provider_callable_input(cod_provider_text *out, const cod
             qualifier, input->type, pointer, i);
         break;
     case cod_provider_argument_view:
+    case cod_provider_argument_record:
         cod_provider_print(out, "%scod_native_%s_view%zu %sarg%zu",
             qualifier, shape->name, i, pointer, i);
         break;
@@ -79,7 +80,7 @@ static inline void cod_provider_call_signature(cod_provider_text *out, const cod
 }
 
 static inline void cod_provider_write_call(cod_provider_text *header, cod_provider_text *stubs,
-                                           const cod_provider_callable *shape, const cod_provider_view *views) {
+                                           const cod_provider_callable *shape) {
     cod_provider_call_signature(header, shape, false);
     cod_provider_print(header, ";\n");
     cod_provider_call_signature(header, shape, true);
@@ -90,16 +91,15 @@ static inline void cod_provider_write_call(cod_provider_text *header, cod_provid
     for (size_t i = 0; i < shape->count; ++i) {
         const cod_provider_argument *input = shape->inputs + i;
         if (input->kind == cod_provider_argument_view) {
-            char site[sizeof("arg") + 3 * sizeof(size_t)];
-            snprintf(site, sizeof(site), "arg%zu", i);
-            cod_provider_print(stubs, "    if (!%s || ", site);
-            cod_provider_invalid_view(stubs, site, "->", shape->name, i, views[i]);
-            cod_provider_print(stubs, ") return COD_NATIVE_BOUNDARY_ERROR;\n");
+            cod_provider_check_outbound_view(stubs, shape->name, i, i);
+        } else if (input->kind == cod_provider_argument_record) {
+            cod_provider_check_single_view(stubs, shape->name, i, i);
         } else if (input->kind == cod_provider_argument_handle) {
             cod_provider_print(stubs, "    if (!arg%zu", i);
             for (size_t j = 0; j < i; ++j) {
                 const cod_provider_argument *prior = shape->inputs + j;
-                if (prior->kind == cod_provider_argument_handle && prior->owner_role == input->owner_role) {
+                if (prior->kind == cod_provider_argument_handle && input->owner_role != SIZE_MAX &&
+                    prior->owner_role == input->owner_role) {
                     cod_provider_print(stubs, " || arg%zu->owner != arg%zu->owner", i, j);
                     break;
                 }

@@ -504,7 +504,7 @@ class BodyExtraction {
     MembershipTarget target;
     size_t operand;
   };
-  enum class OwnerPlacement { lexical, region };
+  enum class OwnerPlacement { lexical, region, native };
   using OwnerPlacements = std::map<size_t, OwnerPlacement>;
   struct OwnerFacts {
     const CheckedFrame &frame;
@@ -538,9 +538,18 @@ class BodyExtraction {
       return {};
     }
 
+    bool native_owner(size_t owner) const {
+      const auto placement = owner_placement(owner);
+      if (placement) return placement == OwnerPlacement::native;
+      return std::ranges::any_of(storage, [owner](const CheckedStorage &place) {
+        return place.scope == owner && place.type.kind == Type::native_handle;
+      });
+    }
+
     bool product_allocation_permitted(size_t owner) const {
       if (const auto place = region_controller(owner)) return !storage[*place].read_only;
-      return !frame.saved_reference_owners.contains(owner) && !const_input_owner(owner);
+      return !frame.saved_reference_owners.contains(owner) && !const_input_owner(owner) &&
+          owner_placement(owner) != OwnerPlacement::native;
     }
 
     std::optional<Allocator> allocator_for(size_t owner) const {
@@ -551,6 +560,7 @@ class BodyExtraction {
       }
       if (frame.exception_backings.contains(owner) || frame.saved_reference_owners.contains(owner) ||
           is_symbol_owner(owner, symbols)) return {};
+      if (owner_placement(owner) == OwnerPlacement::native) return {};
       if (owner > first_symbol_owner && !const_input_owner(owner))
         return Allocator{Allocator::input, null_target - 1 - owner};
       return {};
@@ -1325,9 +1335,13 @@ class BodyExtraction {
 
     const auto &target = method(method_id);
     // Specialize only an established representation for the same prepared roles.
-    const auto same_role = [](const auto &left, const auto &right) { return left.first == right.first; };
+    const auto contains_storage_roles = [](const OwnerPlacements &left, const OwnerPlacements &right) {
+      return std::ranges::all_of(right, [&](const auto &role) {
+        return role.second == OwnerPlacement::native || left.contains(role.first);
+      });
+    };
     if (target.source->c_linkage || target.scope_inputs || !target.here.empty() ||
-        !std::ranges::equal(original, placements, same_role))
+        !contains_storage_roles(original, placements) || !contains_storage_roles(placements, original))
       return demand_body(method_id, at, std::move(placements));
 
     const auto next = declarations_.declarations_.methods.size() + generated_methods_;
@@ -1395,7 +1409,16 @@ class BodyExtraction {
       const auto source = std::ranges::find(offer_owners, std::optional<size_t>{}) - offer_owners.begin();
       feedback_owner = input_owner(bind_role(source));
     }
+    OwnerPlacements received_placements;
+    const auto supplier = owner_facts(bodies_.at(outline.supplier));
+    for (size_t role = 0; role < reception.owner_sources.size(); ++role) {
+      const auto actual = offer_owners[reception.owner_sources[role]];
+      if (outline.here->handoff == HereHandoff::native ||
+          (actual && supplier.native_owner(*actual)))
+        received_placements.emplace(input_owner(role), OwnerPlacement::native);
+    }
     add_outline(std::move(outline), std::move(result));
+    bodies_.back().input_placements = std::move(received_placements);
     if (feedback_owner) bodies_.back().instance.frame.owners.try_emplace(*feedback_owner, std::nullopt);
   }
 
@@ -1498,6 +1521,8 @@ class BodyExtraction {
     }
     if (outline.delayed_defer && regional)
       body.input_placements.emplace(owner, OwnerPlacement::region);
+    if (owner_facts(provider).native_owner(actual))
+      body.input_placements.emplace(owner, OwnerPlacement::native);
     if (outline.here && !native_loan) {
       const auto facts = owner_facts(provider);
       const auto placement = facts.owner_placement(actual);
@@ -2085,6 +2110,8 @@ class BodyExtraction {
 
     size_t named_owner(const std::string &name, const Location &at, bool from_supplier = false,
                        bool allocate = false) {
+      if (name == "handle") fail(at, allocate ? "the native 'handle' owner cannot allocate" :
+                                              "the native 'handle' owner requires a live loan");
       const bool supplier_context = from_supplier || delayed_supplier_body();
       if (name.empty() || name == "here")
         return supplier_context ? capture_outer_owner(body_.outline->supplier, 0, at) : 0;
@@ -2861,10 +2888,12 @@ class BodyExtraction {
     }
 
     const CheckedOperation &provider_operand(const Expression &source, const CheckedNativeInput &input) {
-      const auto use = input.owner ? OperandUse::native_target : OperandUse::expression;
+      const auto use = input.borrows() ? OperandUse::native_target : OperandUse::expression;
       const auto &actual = native_operand(source, input.type, use);
-      // The array loan checks presence before preparation of the next operand.
-      if (actual.type != Type::never && input.type.kind == Type::array && actual.targets.contains(null_target))
+      // The loan checks presence before preparation of the next operand.
+      if (actual.type != Type::never && input.borrows() &&
+          (input.type.kind == Type::array || input.type.kind == Type::product || input.type == Type::uint8) &&
+          actual.targets.contains(null_target))
         record_exception_departure(ExceptionCategory::null_pointer);
       return actual;
     }
@@ -2940,7 +2969,7 @@ class BodyExtraction {
                                                   const CheckedOperation &actual, const Form &form,
                                                   const Expression &source, std::map<size_t, size_t> &owners) {
       const auto &at = source.at;
-      if (!input.owner) {
+      if (!input.borrows()) {
         takes_value(actual, input.type, at);
         return {ArgumentMode::value, input.type};
       }
@@ -2949,15 +2978,27 @@ class BodyExtraction {
         const bool text = text_type(input.type) && actual.read_only &&
             (actual.type == input.type || widens_text(actual.type, input.type) ||
              (actual.type == Type::string && input.type == Type::c_string && c_string_literal(source)));
-        expect(text || (input.type.kind == Type::array && actual.type == input.type),
+        const bool byte = input.type == Type::uint8 && actual.type == input.type && actual.view && !actual.mixed_view;
+        expect(text || byte || ((input.type.kind == Type::array || input.type.kind == Type::product) && actual.type == input.type),
                at, "C provider needs a loan of the declared type and access");
       }
       const auto owner = handle ? native_loan(actual, input.type, at) : single_owner(actual, at);
+      CheckedArgument argument{handle ? ArgumentMode::borrowed_handle : ArgumentMode::borrowed_ref, actual.type};
+      if (input.intrinsic_handle_owner) {
+        if (!handle && !facts.native_owner(owner))
+          fail(at, "a parameter in 'handle' requires a live native loan");
+        return argument;
+      }
+      if (input.type.kind == Type::product) {
+        argument.native_regional_view = facts.owner_placement(owner) == OwnerPlacement::region;
+        if (!argument.native_regional_view && !facts.native_owner(owner))
+          implementation_gap(at, "C record loan without a native or regional target");
+      }
       const auto &role = form.owner_parameters.at(*input.owner);
       if (!role.read_only && (actual.read_only || (handle ? facts.const_input_owner(owner) : !facts.allocator_for(owner))))
         fail(at, "readonly loan cannot supply a writable C provider owner");
       bind_native_owner(owners, *input.owner, owner, facts.symbols, at);
-      return {handle ? ArgumentMode::borrowed_handle : ArgumentMode::borrowed_ref, actual.type};
+      return argument;
     }
 
     static CheckedOperation abrupt_provider_call(CheckedOperation operation) {
@@ -2990,28 +3031,40 @@ class BodyExtraction {
       const auto &native = declarations().native_operations.at(id);
       const auto &form = *native.contract.source;
       const Expression *site = nullptr;
-      bool before_operand = false;
+      size_t operands_before = 0;
       std::optional<NativeHereReception> prepared;
       std::optional<HereFormal> forwarded;
       if (native.has_here()) {
         const auto actuals = bind_named_actuals(expr, native.contract, op);
         site = &ungrouped_expression(*actuals.front());
-        before_operand = &ungrouped_expression(written_argument(*expr.children.front())) == site;
-        if (before_operand) {
+        const auto written = std::ranges::find_if(expr.children, [&](const auto &child) {
+          return &ungrouped_expression(written_argument(*child)) == site;
+        });
+        operands_before = std::distance(expr.children.begin(), written);
+      }
+      std::map<size_t, size_t> owners;
+      op.arguments.resize(native.inputs.size());
+      for (size_t written = 0; written < native.inputs.size(); ++written) {
+        if (site && written == operands_before) {
           if (site->kind == Kind::here_body)
             prepared = prepare_native_here_reception(*site, native.contract.here.front(), native.contract.result);
           else
             forwarded = forwarded_here(*site);
         }
-      }
-      std::map<size_t, size_t> owners;
-      for (size_t i = 0; i < native.inputs.size(); ++i) {
+        const auto i = op.argument_order.empty() ? written : op.argument_order[written];
         const auto &input = native.inputs[i];
         const auto &source = op.argument(expr, i);
         const auto &actual = provider_operand(source, input);
         if (actual.type == Type::never) return abrupt_provider_call(std::move(op));
-        op.arguments.push_back(bind_provider_argument(extraction_.owner_facts(body_), input,
-                                                      actual, form, source, owners));
+        const auto facts = extraction_.owner_facts(body_);
+        auto argument = bind_provider_argument(facts, input, actual, form, source, owners);
+        if (native.has_here() && (input.type.kind == Type::array || input.type == Type::uint8)) {
+          const auto owner = single_owner(actual, source.at);
+          argument.native_regional_view = facts.owner_placement(owner) == OwnerPlacement::region;
+          if (!argument.native_regional_view && !facts.native_owner(owner))
+            implementation_gap(source.at, "C here operation loan without a native or regional target");
+        }
+        op.arguments[i] = std::move(argument);
       }
       if (form.kind != Form::Kind::function)
         for (auto &input : replay_inputs(expr.at, deferred))
@@ -3041,7 +3094,7 @@ class BodyExtraction {
         auto supplied = finish_here_supply(std::move(prepared->lexical),
             {&expr, 0, explicit_reception, native.contract.result, {}, std::move(prepared->reception),
              {}, {}, {}, HereHandoff::native}, *site, contract, std::span(&actual_owner, 1));
-        supplied.before_native_operand = before_operand;
+        supplied.native_operands_before = operands_before;
         op.here_arguments.emplace_back(std::move(supplied));
       }
       return op;
@@ -3661,6 +3714,10 @@ class BodyExtraction {
       const auto &role = target.input_owners()[loan.role];
       const bool exception_loan = materialized_exception(argument.type);
       const auto owner = *loan.owner;
+      if ((argument.type.kind == Type::array || argument.type.kind == Type::product) && facts.native_owner(owner)) {
+        expect(role.read_only, at, "the native 'handle' owner cannot supply an allocating owner role");
+        loans.placements.emplace(input_owner(loan.role), OwnerPlacement::native);
+      }
       if (role.structural_root)
         expect(!deferred && facts.owner_placement(owner) == OwnerPlacement::region, at,
                "seed needs a synchronous structural receiver in its actual region");
@@ -4791,7 +4848,8 @@ class BodyExtraction {
         const auto &initial = operand(expr, 0);
         if (initial.type == Type::never) return operand_result(initial);
         const auto owner = native_loan(initial, marker, expr.children.front()->at);
-        if (!expr.owner_name.empty() && established_native_owner(expr.owner_name, expr.at) != owner)
+        if (!expr.owner_name.empty() && expr.owner_name != "handle" &&
+            established_native_owner(expr.owner_name, expr.at) != owner)
           fail(expr.at, "borrowed handle initializer has a different actual owner");
         op.place = declare(expr.at, expr.text, initial.type, true, initial.read_only, expr.fixed_binding, owner).place;
       }
@@ -6321,7 +6379,10 @@ class BodyExtraction {
         if (body_.instance.frame.exception_backings.contains(owner))
           expect(!receiving && !deferred_binding_limit_, expr.at,
                  "seed needs a local exception loan outside deferred execution");
-        if (!expr.owner_name.empty() && owner != named_owner(expr.owner_name, expr.at, receiving))
+        if (expr.owner_name == "handle") {
+          if (null || !extraction_.owner_facts(body_).native_owner(owner))
+            fail(expr.at, "a reference in 'handle' requires a live native loan");
+        } else if (!expr.owner_name.empty() && owner != named_owner(expr.owner_name, expr.at, receiving))
           fail(expr.at, "reference initializer has a different owner from its declaration");
       }
       const auto local = declare(expr.at, expr.text, type, value,
@@ -8904,16 +8965,16 @@ class BodyExtraction {
       if (selected == names().native_operations.end() || names().text_primitives.contains(expr.text)) return {};
       const auto &native = declarations().native_operations.at(selected->second);
       if (native.has_here() || std::ranges::none_of(native.inputs, [&](const auto &input) {
-            return input.owner ? !deferred && text_type(input.type) : scalar_type(input.type);
+            return input.borrows() ? !deferred && text_type(input.type) : scalar_type(input.type);
           }) || std::ranges::any_of(native.inputs, [](const auto &input) {
-            return !input.owner && !scalar_type(input.type);
+            return !input.borrows() && !scalar_type(input.type);
           }) || std::ranges::any_of(expr.children, [](const auto &input) {
             return input->kind == Kind::named_argument;
           })) return {};
       auto operation = provider_invocation(expr, selected->second);
       if (!deferred) return OperandCall{FixedOperandCall{std::move(operation), nullptr, true}, {}, {}};
       for (const auto &input : native.inputs) {
-        const auto mode = !input.owner ? ArgumentMode::value
+        const auto mode = !input.borrows() ? ArgumentMode::value
             : input.type.kind == Type::c_type_marker ? ArgumentMode::borrowed_handle : ArgumentMode::borrowed_ref;
         operation.arguments.push_back({mode, input.type});
       }
@@ -9126,7 +9187,7 @@ class BodyExtraction {
         const auto &argument = methods ? methods->argument(expr, i) : operation->argument(expr, i);
         if (native && fixed->complete_provider_inputs) {
           const auto &input = native->inputs[i];
-          const auto actual = !input.owner || (text_type(input.type) && scalar_recipe_site(argument))
+          const auto actual = !input.borrows() || (text_type(input.type) && scalar_recipe_site(argument))
               ? bind_scalar_value(argument, recipes) : BoundOperand{&provider_operand(argument, input)};
           call.arguments[written] = actual;
           if (const auto *ready = std::get_if<const CheckedOperation *>(&actual); ready && (*ready)->type == Type::never) {

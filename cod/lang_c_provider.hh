@@ -109,9 +109,10 @@ inline const char *provider_result_type(const Type &type, const NativeEnumNames 
 
 inline cod_provider_view emit_c_view(const CheckedProgram &program, const Type &type, bool read_only,
                                      const std::string &name, size_t index, const NativeRowLayouts &layouts,
-                                     cod_provider_text &header, cod_provider_text &stubs) {
-  const auto &element = program.arrays.at(type.identity).element;
-  const cod_provider_view view{element.kind == Type::product ? nullptr : provider_scalar(element), read_only};
+                                     cod_provider_text &header, cod_provider_text &stubs, bool outbound) {
+  const auto &element = type.kind == Type::array ? program.arrays.at(type.identity).element : type;
+  const cod_provider_view view{element.kind == Type::product ? nullptr : provider_scalar(element), read_only,
+                               type.kind != Type::array};
   std::vector<cod_provider_field> fields;
   cod_provider_row row{};
   if (!view.scalar) {
@@ -120,7 +121,7 @@ inline cod_provider_view emit_c_view(const CheckedProgram &program, const Type &
     const auto &layout = layouts.at(element.identity);
     row = {fields.data(), layout.offsets.data(), fields.size(), layout.size, layout.alignment};
   }
-  cod_provider_write_view(&header, &stubs, name.c_str(), index, view, &row);
+  cod_provider_write_view(&header, &stubs, name.c_str(), index, view, &row, outbound);
   return view;
 }
 
@@ -130,16 +131,22 @@ inline void emit_c_here(const CheckedProgram &program, const CheckedNativeOperat
   std::vector<cod_provider_view> views;
   for (size_t i = 0; i < operation.arrays().size(); ++i) {
     const auto &input = operation.arrays()[i];
-    views.push_back(emit_c_view(program, input.type, input.read_only, name, i, layouts, header, stubs));
+    views.push_back(emit_c_view(program, input.type, input.read_only, name, i, layouts, header, stubs, false));
   }
+  std::vector<cod_provider_view> outbound;
+  for (size_t i = 1; i < operation.inputs.size(); ++i)
+    outbound.push_back(emit_c_view(program, operation.inputs[i].type, true, name, views.size() + i - 1,
+                                   layouts, header, stubs, true));
   const auto &handle = operation.here_handle();
   const auto &result = *operation.contract.result.type;
   cod_provider_write_here(&header, &stubs, name.c_str(), handle.name.c_str(), views.data(), views.size(),
+                          outbound.data(), outbound.size(),
                           result.kind == Type::enumeration ? provider_value_type(result, enums) : nullptr);
 }
 
 inline cod_provider_argument describe_c_argument(const CheckedNativeInput &input, const NativeEnumNames &enums) {
   if (input.type.kind == Type::array) return {nullptr, cod_provider_argument_view, false, input.owner.value_or(0), false};
+  if (input.type.kind == Type::product) return {nullptr, cod_provider_argument_record, false, input.owner.value_or(0), false};
   if (text_type(input.type)) return {nullptr, input.type == Type::c_string ? cod_provider_argument_c_string : cod_provider_argument_text,
                                     false, *input.owner, false};
   if (input.type.kind == Type::c_type_marker)
@@ -152,18 +159,17 @@ inline void emit_c_call(const CheckedProgram &program, const CheckedNativeOperat
                         const NativeEnumNames &enums, cod_provider_text &header, cod_provider_text &stubs) {
   const auto &name = operation.contract.source->name;
   std::vector<cod_provider_argument> inputs;
-  std::vector<cod_provider_view> views(operation.inputs.size());
   for (size_t i = 0; i < operation.inputs.size(); ++i) {
     const auto &input = operation.inputs[i];
     inputs.push_back(describe_c_argument(input, enums));
-    if (input.type.kind == Type::array)
-      views[i] = emit_c_view(program, input.type, true, name, i, layouts, header, stubs);
+    if (input.type.kind == Type::array || input.type.kind == Type::product)
+      emit_c_view(program, input.type, true, name, i, layouts, header, stubs, true);
   }
   const auto &result = *operation.contract.result.type;
   const cod_provider_callable shape{
       name.c_str(), inputs.data(), inputs.size(), provider_result_type(result, enums), 0,
       result.kind == Type::enumeration, result == Type::boolean};
-  cod_provider_write_call(&header, &stubs, &shape, views.data());
+  cod_provider_write_call(&header, &stubs, &shape);
 }
 
 inline void emit_c_entry(const CheckedNativeEntry &entry, const Form &form, const NativeEnumNames &enums,
@@ -200,6 +206,11 @@ inline NativeProviderFiles emit_native_providers(const CheckedProgram &program, 
       return std::ranges::any_of(operation.inputs, [&](const auto &input) { return input.type.kind == kind; });
     });
   };
+  if (std::ranges::any_of(program.native_operations, [](const auto &operation) {
+        return std::ranges::any_of(operation.inputs,
+            [](const auto &input) { return input.type.kind == Type::array || input.type.kind == Type::product ||
+                                           (input.type == Type::uint8 && input.borrows()); });
+      })) cod_provider_array_preamble(&header_text, &stubs_text);
   cod_provider_text_preamble(&header_text, &stubs_text, std::ranges::any_of(program.native_entries, has_text),
                             publishes_text(Type::string), publishes_text(Type::c_string));
   const auto enums = emit_c_enums(program, entry_path, header_text, stubs_text);

@@ -1217,7 +1217,10 @@ class ModuleBinder {
   bool check_schema_fields(CheckedSchema &schema, seed::NominalLayouts::Members &members,
                            CompilationDiagnostics *diagnostics) {
     if (schema.source->native_owner_type) {
-      const auto owner = resolve_type(*schema.source->native_owner_type);
+      const auto &written = *schema.source->native_owner_type;
+      if (written.kind == Type::named && written.name == "handle")
+        fail(schema.source->native_owner_at.value_or(schema.source->at), "a dependent handle type needs a nominal parent CType");
+      const auto owner = resolve_type(written);
       if (owner.kind != Type::c_type_marker || program_.schemas.at(owner.identity).source->native_owner_type)
         fail(schema.source->at, "a borrowed native handle requires a fieldless owning CType");
       schema.native_owner = owner.identity;
@@ -1481,14 +1484,18 @@ class ModuleBinder {
     return valid;
   }
 
+  bool native_record_layout(const Type &type, const Location &at) const {
+    if (!indexed_product(type, at)) return false;
+    const auto &fields = program_.schemas.at(type.identity).fields;
+    return !fields.empty() && std::ranges::all_of(fields, [](const auto &field) {
+      return cod_provider_member_name(field.source->name.c_str());
+    });
+  }
   void check_native_array(const Type &type, bool read_only, const Location &at) const {
     const auto &array = program_.arrays.at(type.identity);
     const bool readonly_bits = read_only && numeric(array.element) && !branded(array.element);
-    if (brand_backing(array.index) != Type::uint64 || (!readonly_bits &&
-        (!indexed_product(array.element, at) || program_.schemas.at(array.element.identity).fields.empty() ||
-         !std::ranges::all_of(program_.schemas.at(array.element.identity).fields, [](const auto &field) {
-           return cod_provider_member_name(field.source->name.c_str());
-         })))) implementation_gap(at, "C array loans outside the UInt64-indexed scalar and numeric record profile");
+    if (brand_backing(array.index) != Type::uint64 || (!readonly_bits && !native_record_layout(array.element, at)))
+      implementation_gap(at, "C array loans outside the UInt64-indexed scalar and numeric record profile");
   }
   void constrain_native_owner(std::map<std::string, size_t> &roles, const Parameter &parameter, const Type &type) const {
     const auto owner = program_.schemas.at(type.identity).native_owner.value_or(type.identity);
@@ -1498,12 +1505,13 @@ class ModuleBinder {
            program_.schemas.at(known->second).source->name + "' and '" + program_.schemas.at(owner).source->name + "'");
   }
   std::vector<CheckedNativeInput> checked_native_inputs(const Form &form, const std::string &boundary,
-                                                        bool readonly_arrays = false,
-                                                        std::optional<size_t> retained_parent = {}) const {
+                                                        bool readonly_views = false,
+                                                        std::optional<size_t> retained_parent = {},
+                                                        size_t first_operand = 0) const {
     std::vector<CheckedNativeInput> inputs;
     std::set<std::string> names;
     std::map<std::string, size_t> native_owners;
-    for (const auto &parameter : form.parameters) {
+    for (const auto &parameter : std::span(form.parameters).subspan(first_operand)) {
       if (!names.insert(parameter.name).second) fail(parameter.at, "duplicate " + boundary + " parameter name");
       if (parameter.selects_caller_place())
         implementation_gap(parameter.at, "a caller's direct place at a C boundary");
@@ -1512,14 +1520,25 @@ class ModuleBinder {
       const auto type = resolve_type(parameter.type);
       std::optional<size_t> role;
       const bool handle = parameter.declaration_kind == "handle";
-      const bool array = readonly_arrays && parameter.declaration_kind == "ref" && type.kind == Type::array;
-      const bool text = text_type(type) && (form.body || readonly_arrays);
+      const bool view = readonly_views && parameter.declaration_kind == "ref" &&
+          (type.kind == Type::array || type.kind == Type::product || (first_operand && type == Type::uint8));
+      const bool text = text_type(type) && (form.body || readonly_views);
       if (retained_parent == inputs.size()) {
         if (type.kind != Type::c_type_marker) fail(parameter.at, "C constructor parent requires a 'handle type' name");
         inputs.push_back({type, {}});
         continue;
       }
-      if (handle || array || text) {
+      if (parameter.owner == "handle") {
+        if (!readonly_views || (!handle && (!view || !parameter.read_only)))
+          implementation_gap(parameter.at, "this use of the native 'handle' owner");
+        if (handle && type.kind != Type::c_type_marker) fail(parameter.at, "handle parameter requires a 'handle type' name");
+        if (type.kind == Type::array) check_native_array(type, true, parameter.at);
+        if (type.kind == Type::product && !native_record_layout(type, parameter.at))
+          implementation_gap(parameter.at, "C record loans outside the numeric record profile");
+        inputs.push_back({type, {}, true});
+        continue;
+      }
+      if (handle || view || text) {
         const auto owner = std::ranges::find(form.owner_parameters, parameter.owner, &OwnerParameter::name);
         if (owner == form.owner_parameters.end() || owner->root || owner->explicit_parameter)
           fail(parameter.at, "C borrow requires a declared owner");
@@ -1528,17 +1547,19 @@ class ModuleBinder {
         if (handle) constrain_native_owner(native_owners, parameter, type);
         if (text && (argument_mode(parameter) != ArgumentMode::borrowed_ref || !owner->read_only || !parameter.read_only))
           fail(parameter.at, "C text parameters require readonly loans under a const owner");
-        if (array) {
+        if (view) {
           if (!owner->read_only || !parameter.read_only)
-            implementation_gap(parameter.at, "C operation array loans other than readonly views under a const owner");
-          check_native_array(type, true, parameter.at);
+            implementation_gap(parameter.at, "C operation loans other than readonly views under a const owner");
+          if (type.kind == Type::array) check_native_array(type, true, parameter.at);
+          else if (type.kind == Type::product && !native_record_layout(type, parameter.at))
+            implementation_gap(parameter.at, "C record loans outside the numeric record profile");
         }
-        if (readonly_arrays && handle && parameter.read_only && !owner->read_only)
+        if (readonly_views && handle && parameter.read_only && !owner->read_only)
           fail(parameter.at, "a readonly native handle cannot establish a writable provider owner");
         role = std::distance(form.owner_parameters.begin(), owner);
       } else {
         if (!parameter.owner.empty() || (parameter.declaration_kind != "val" && !parameter.declaration_kind.empty()))
-          fail(parameter.at, boundary + (readonly_arrays ? " parameters receive bits, a borrowed handle or a readonly array view"
+          fail(parameter.at, boundary + (readonly_views ? " parameters receive bits, a borrowed handle or a readonly view"
                                                          : " parameters receive bits or a borrowed handle"));
         reject_c_type_payload(type, parameter.at);
         if (type.kind == Type::exception) fail(parameter.at, "an exception object is not a " + boundary + " bits argument");
@@ -1611,20 +1632,21 @@ class ModuleBinder {
     if (form.symbolic || form.operation || form.explicit_captures || !form.type_parameters.empty() ||
         !form.result_owner.empty() || !form.throws_types.empty() ||
         (result != Type::uint8 && result.kind != Type::enumeration) ||
-        form.parameters.size() != 2 || form.owner_parameters.size() != 1)
+        form.parameters.size() < 2)
       implementation_gap(form.at, "C here providers outside the array loan and scalar feedback profile");
-    const auto &role = form.owner_parameters.front();
-    const auto &handle = form.parameters.back();
-    const auto type = resolve_type(handle.type);
-    if (role.root || role.explicit_parameter || handle.declaration_kind != "handle" ||
-        handle.here || handle.variadic || handle.automatic_conversion || handle.owner != role.name || type.kind != Type::c_type_marker)
-      implementation_gap(form.at, "C here provider requires one borrowed handle with an established owner");
-    if (handle.read_only && !role.read_only)
-      fail(handle.at, "a readonly native handle cannot establish a writable provider owner");
-    if (program_.schemas.at(type.identity).native_owner)
-      implementation_gap(handle.at, "native here operations supplied by an attached child handle");
     CheckedNativeOperation native;
-    native.inputs.push_back({type, 0});
+    native.inputs = checked_native_inputs(form, "C here operation", true, {}, 1);
+    const auto &handle = native.inputs.front();
+    if (handle.type.kind != Type::c_type_marker || !handle.owner)
+      implementation_gap(form.at, "C here provider requires one borrowed handle with an established owner");
+    if (program_.schemas.at(handle.type.identity).native_owner)
+      implementation_gap(form.parameters[1].at, "native here operations supplied by an attached child handle");
+    for (size_t i = 1; i < native.inputs.size(); ++i)
+      if (native.inputs[i].type.kind != Type::array &&
+          !(native.inputs[i].type == Type::uint8 && native.inputs[i].borrows()))
+        implementation_gap(form.parameters[i + 1].at,
+                           "C here operation operands outside the supplier handle and readonly array or byte loans");
+    const auto &role = form.owner_parameters.at(*handle.owner);
     auto &contract = native.contract;
     contract.source = &form;
     contract.module = module_;
@@ -1636,7 +1658,7 @@ class ModuleBinder {
     if (here.result.type != result)
       fail(form.at, "C here feedback and provider result require the same scalar type");
     for (const auto &input : here.inputs) {
-      if (input.type.kind != Type::array || input.mode != ArgumentMode::borrowed_ref || input.owner != 1)
+      if (input.type.kind != Type::array || input.mode != ArgumentMode::borrowed_ref || input.owner != *handle.owner + 1)
         implementation_gap(form.at, "C here array inputs must share the handle's owner");
       if (role.read_only && !input.read_only)
         fail(form.at, "a readonly native owner cannot supply a writable array loan");

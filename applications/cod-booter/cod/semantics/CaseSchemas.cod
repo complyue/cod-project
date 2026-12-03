@@ -8,7 +8,8 @@ using "./NativeDeclarations.cod" {
     ArrayIndexDomain, read_published_array_index,
     SuppliedView { BrandedArraySchema, PreparedArrayConstruction, ArraySlotFormal, IndexedArrayDestination, IndexedArraySource, ObjectScalarIndex,
         ImportedWorkspaceSumWriterCandidate, PreparedSumConstructor, PreparedSumConstruction,
-        CompletedProductMember, BoundPlacedMemberInitializer }, ArraySlotElement { ProductArrayElement, SumArrayElement },
+        CompletedProductMember, BoundPlacedMemberInitializer, SuppliedArrayView, ImportedHereArrayReceiver,
+        ImportedHereCall, PreparedObjectNativeHere, PreparedNativeOperand }, ArraySlotElement { ProductArrayElement, SumArrayElement },
     unsupported_owning_region_result
 };
 using "./NameResolution.cod" { brand_type, numeric_brand_type, size_member_spelling };
@@ -48,7 +49,7 @@ using "./../syntax/ParserStorage.cod" {
 using "./NameResolution.cod" {
     named_region_schema, owned_region_binding, owned_region_actual_binding, region_identity,
     NameBindings, NameWork, builtin_bool, builtin_u8, builtin_u64, builtin_void, record_type, find_named_field, locate_named_field, locate_record_field, array_type, formal_binding, ordinary_selection,
-    owner_binding, local_binding, callable_binding, native_scalar, record_initializer_label, enclosing_callable,
+    owner_binding, local_binding, callable_binding, here_receiver_binding, native_scalar, record_initializer_label, enclosing_callable,
     readonly_sum_loan_parameter, sum_constructor_binding, unsupported_structural_owner, same_name
 };
 using "./../graph/ModuleExports.cod" { SelectedExports, array_export, record_export, sum_export, callable_export,
@@ -59,7 +60,7 @@ using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow,
     ModuleInterfaces, find_interface, published_region_root, sum_type, enum_type, constructor_type, generic_product_interface, checked_aggregate_storage,
     AggregateStorage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate, UnprovedAggregate },
-    InterfacePayload { ConstructorField, RebindableArrayField, RawArrayField, RawExtentField, CheckedRegionalSignature, RecipeField }, ArrayReadCompletion { NoArrayRead }
+    InterfacePayload { ConstructorField, RebindableArrayField, RawArrayField, RawExtentField, CheckedPlacementSignature, RecipeField }, ArrayReadCompletion { NoArrayRead }
 };
 
 export data ConstructorCaseFact =
@@ -314,7 +315,7 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const 
                 call_header <- find_interface(interfaces, published,
                     selected[call_selection:AstRow].origin_module, selected[call_selection:AstRow].identity);
                 if (call_header != (no_node()):InterfaceRow && (case interfaces[call_header].payload of {
-                    CheckedRegionalSignature -> true; _ -> false
+                    CheckedPlacementSignature -> true; _ -> false
                 })) return true
             }
         };
@@ -427,6 +428,53 @@ func remember_indexed_aggregate_loan(nodes:const ExprNodes in N, facts:Construct
         index_binds_storage <- binds_local_storage(nodes, loan.index); writable <- writable;
     };
     return
+}
+
+func prepare_native_here_record_index(nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, interfaces:const ModuleInterfaces in G, published:UInt64,
+    views:const SuppliedViews in V, facts:ConstructorCaseFacts in F, at:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner B, const owner E, const owner G, const owner V, owner F} {
+    ref indexed = make IndexSites { target <- no_node(); index <- no_node() };
+    if (!inspect_index_selection(nodes, revision, used, at, indexed) ||
+        names[indexed.target].kind != here_receiver_binding()) return false;
+    val receiver <- names[indexed.target].declaration;
+    if (receiver >= at) return false;
+    ref loan = make IndexedCaseLoan {
+        expression <- at; array <- indexed.target; index <- indexed.index; owner_site <- no_node();
+        array_module <- 0:UInt64; array_type <- no_node()
+    };
+    case views[receiver] of {
+        SuppliedArrayView { val module <- type_module, val identity <- type_identity, val owner <- owner_role, } -> {
+            loan.array_module <- module;
+            loan.array_type <- identity;
+            (loan.owner_site <- owner):void
+        };
+        ImportedHereArrayReceiver { val call <-, val module <- type_module, val identity <- type_identity, } -> {
+            loan.array_module <- module;
+            loan.array_type <- identity;
+            (loan.owner_site <- case views[call] of {
+                ImportedHereCall { val actual_owner <-, } -> actual_owner;
+                PreparedObjectNativeHere { val actual_owner <-, } -> actual_owner;
+                _ -> no_node()
+            }):void
+        };
+        _ -> { return false }
+    };
+    if (loan.owner_site >= used) return false;
+    ref element = make DeclaredType { kind <- record_type(); defining_module <- 0:UInt64; identity <- no_node() };
+    if (loan.array_module == 0:UInt64) {
+        if (!describe_case_array_element(nodes, names, selected, loan.array_type, used, revision,
+            record_type(), element)) return false
+    } else {
+        val row <- (find_interface(interfaces, published, loan.array_module, loan.array_type)):UInt64;
+        if (row == no_node() || interfaces[row:InterfaceRow].interface_kind != array_type() ||
+            interfaces[row:InterfaceRow].array_index_kind != builtin_u64() ||
+            interfaces[row:InterfaceRow].element_kind != record_type()) return false;
+        element.defining_module <- interfaces[row:InterfaceRow].type_module;
+        (element.identity <- interfaces[row:InterfaceRow].type_identity):void
+    };
+    remember_indexed_aggregate_loan(nodes, facts, at, loan, element, false);
+    return true
 }
 
 func case_bits_type(type:const DeclaredType in T, aggregate:const AggregateFacts in F,
@@ -4095,6 +4143,10 @@ export func needs_constructor_case_plan(nodes:const ExprNodes in N, names:const 
     val product_source <- no_node();
     val indexed_source <- no_node();
     for (at in 0:UInt64 .. used) {
+        if (case views[at] of {
+            PreparedNativeOperand { val kind <-, } -> kind == record_type();
+            _ -> false
+        }) return true;
         if (inspect_region_binding(nodes, revision, used, at, acquisition_site) ||
             (names[at].kind == owned_region_binding() && names[at].declaration == at) ||
             (names[at].kind == owner_binding() && names[at].declaration == at &&
@@ -4301,6 +4353,8 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
         parameters <- no_node(); name <- no_node(); schema <- no_node(); readonly <- false
     };
     for (at in 0:UInt64 .. used) {
+        if (prepare_native_here_record_index(nodes, names, selected, interfaces, published,
+            views, facts, at, used, revision) && first == no_node()) { (first <- at):void };
         if (names[at].kind == owner_binding() && names[at].declaration == at &&
             inspect_structural_owner(nodes, revision, used, at, required) &&
             !(case facts[at] of { ProductRootInput { val compatible <-, } -> compatible; _ -> false }))

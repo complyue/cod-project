@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-03 — Preserve regional C loans through two suspended callbacks
+
+<a id="k-generated-regional-c-loans-20261203"></a>
+**K-GENERATED-REGIONAL-C-LOANS-20261203.** Both compilers link the [two-frame regional loan workload](applications/cod-booter/docs/LLVMInterop.md#regional-loans-across-callbacks) under [P-837](design/DesignAuthorityRegistry.md#p-837), [P-847](design/DesignAuthorityRegistry.md#p-847) and [P-848](design/DesignAuthorityRegistry.md#p-848). A real remap and a rebind of the original record field leave the two live C selections at their original byte subranges. Each C activation resolves again after reentry. Handled refusal preserves the field and both loans. Abrupt completion runs both C cleanups and releases the handles before their regional owner.
+
+The [implementation](https://github.com/complyue/cod-project/commit/cf6c5de7b0db9df16a9752c3a0f5139a3c4bdd68) preserves record selection in ordinary local and imported calls. Those calls retain the original selection through later argument evaluation and an allocating field assignment. The linked controls also cover lexical leaf offsets, present empty ranges, equal offsets in distinct owners and the original native source-line pointer. The rollout of [P-853](#h-backed-graph-ptr-bits-20261203) carries its own layout evidence.
+
 ## 2026-12-03 — Unify backed graph pointers and select their width per region
 
 <a id="h-backed-graph-ptr-bits-20261203"></a>

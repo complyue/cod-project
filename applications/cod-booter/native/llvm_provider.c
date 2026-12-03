@@ -66,8 +66,9 @@ cod_native_status cod_native_llvm_construct_impl(cod_native_LLVMSession_borrow r
     return COD_NATIVE_OK;
   }
   const cod_llvm_command_unit unit = {
-    .records = commands.base, .count = (size_t)used, .labels = (size_t)labels, .slots = (size_t)slots,
-    .source = source.base, .source_size = (size_t)source.count
+    .records = cod_native_llvm_construct_view1_data(commands), .count = (size_t)used,
+    .labels = (size_t)labels, .slots = (size_t)slots,
+    .source = cod_native_llvm_construct_view2_data(source), .source_size = (size_t)source.count
   };
   *status = cod_llvm_construct_units(session, &unit, 1, (size_t)functions) ? llvm_ok : llvm_construction_failed;
   return COD_NATIVE_OK;
@@ -88,13 +89,18 @@ cod_native_status cod_native_llvm_construct_units_impl(cod_native_LLVMSession_bo
     uint64_t literal_count, uint64_t spelling_size, uint64_t name_size, uint64_t functions, uint8_t *status) {
   cod_llvm_session *session = llvm_session(resource);
   if (!session) return COD_NATIVE_BOUNDARY_ERROR;
+  const cod_native_llvm_construct_units_row1 *command_rows = cod_native_llvm_construct_units_view1_data(commands);
+  const cod_native_llvm_construct_units_row2 *unit_rows = cod_native_llvm_construct_units_view2_data(units);
+  const cod_native_llvm_construct_units_row3 *literal_rows = cod_native_llvm_construct_units_view3_data(literals);
+  const uint8_t *spelling_bytes = cod_native_llvm_construct_units_view4_data(spellings);
+  const uint8_t *name_bytes = cod_native_llvm_construct_units_view5_data(names);
   *status = llvm_invalid_command_range;
   if (!unit_count || !functions || functions != (size_t)functions ||
-      !llvm_prefix(command_count, commands.count, sizeof(*commands.base), commands.base) ||
-      !llvm_prefix(unit_count, units.count, sizeof(*units.base), units.base) ||
-      !llvm_prefix(literal_count, literals.count, sizeof(*literals.base), literals.base) ||
-      !llvm_prefix(spelling_size, spellings.count, 1, spellings.base) ||
-      !llvm_prefix(name_size, names.count, 1, names.base) ||
+      !llvm_prefix(command_count, commands.count, sizeof(*command_rows), command_rows) ||
+      !llvm_prefix(unit_count, units.count, sizeof(*unit_rows), unit_rows) ||
+      !llvm_prefix(literal_count, literals.count, sizeof(*literal_rows), literal_rows) ||
+      !llvm_prefix(spelling_size, spellings.count, 1, spelling_bytes) ||
+      !llvm_prefix(name_size, names.count, 1, name_bytes) ||
       unit_count > PTRDIFF_MAX / sizeof(cod_llvm_command_unit) ||
       literal_count > PTRDIFF_MAX / sizeof(cod_llvm_literal_spelling))
     return COD_NATIVE_OK;
@@ -113,14 +119,14 @@ cod_native_status cod_native_llvm_construct_units_impl(cod_native_LLVMSession_bo
     }
   }
   for (size_t i = 0; i < (size_t)literal_count; ++i) {
-    const cod_native_llvm_construct_units_row3 *range = &literals.base[i];
+    const cod_native_llvm_construct_units_row3 *range = &literal_rows[i];
     if (!llvm_range(range->first, range->past, spelling_size) || range->past == range->first) goto done;
     native_literals[i] = (cod_llvm_literal_spelling){
-      .bytes = spellings.base + (size_t)range->first, .size = (size_t)(range->past - range->first)
+      .bytes = spelling_bytes + (size_t)range->first, .size = (size_t)(range->past - range->first)
     };
   }
   for (size_t i = 0; i < (size_t)unit_count; ++i) {
-    const cod_native_llvm_construct_units_row2 *row = &units.base[i];
+    const cod_native_llvm_construct_units_row2 *row = &unit_rows[i];
     if (!llvm_range(row->command_first, row->command_past, command_count) ||
         row->command_first == row->command_past ||
         !llvm_range(row->literal_first, row->literal_past, literal_count) ||
@@ -128,12 +134,12 @@ cod_native_status cod_native_llvm_construct_units_impl(cod_native_LLVMSession_bo
         row->source_size != (size_t)row->source_size ||
         row->labels != (size_t)row->labels || row->slots != (size_t)row->slots)
       goto done;
-    const uint8_t *spelling = names.base + (size_t)row->name_first;
+    const uint8_t *spelling = name_bytes + (size_t)row->name_first;
     const size_t length = (size_t)(row->name_past - row->name_first);
     if (spelling[length] || memchr(spelling, 0, length)) goto done;
     const size_t unit_literals = (size_t)(row->literal_past - row->literal_first);
     native_units[i] = (cod_llvm_command_unit){
-      .records = commands.base + (size_t)row->command_first,
+      .records = command_rows + (size_t)row->command_first,
       .count = (size_t)(row->command_past - row->command_first),
       .labels = (size_t)row->labels, .slots = (size_t)row->slots,
       .source_size = (size_t)row->source_size, .source_name = (const char *)spelling,

@@ -623,6 +623,7 @@ struct Form {
   bool c_linkage = false;
   std::optional<SyntaxErrorReference> syntax_error;
   std::optional<Type> native_owner_type;
+  std::optional<Location> native_owner_at;
   std::vector<SymbolMapping> mappings;
   std::vector<UnitSelection> units;
   std::vector<EnumMember> enum_members;
@@ -1124,6 +1125,11 @@ class Parser {
       fail(peek().at, "reserved expression name '" + peek().text + "' cannot declare a lexical value");
     return ordinary_name(true);
   }
+  Token owner_binder_name() {
+    auto token = ordinary_name();
+    if (token.text == "handle") fail(token.at, "'handle' is reserved for the native C owner");
+    return token;
+  }
   static bool operation_token(const Token &token) {
     return (token.kind == TokenKind::identifier && (intrinsic_name(token.text) || token.text == "not" || identity_operation(token.text))) ||
            (token.kind == TokenKind::punctuation &&
@@ -1243,7 +1249,7 @@ class Parser {
     do {
       if (allow_placement && is("owner") && is(":", 2)) {
         expect("owner");
-        const auto owner = ordinary_name();
+        const auto owner = owner_binder_name();
         if (!names.insert(owner.text).second)
           fail(owner.at, "duplicate placement owner '" + owner.text + "'");
         type_separator();
@@ -1635,7 +1641,7 @@ class Parser {
         const bool read_only = take("const");
         const bool regional = take("region");
         if (!regional) expect("owner");
-        auto owner = ordinary_name();
+        auto owner = owner_binder_name();
         OwnerParameter parameter{owner.text, {}, owner.at, false, read_only};
         if (regional) { type_separator(); parameter.root = parse_type(); }
         else if (take(":")) {
@@ -2393,6 +2399,7 @@ class Parser {
         if (!owns_handle) {
           expect("in");
           const auto owner = ordinary_name();
+          if (owner.text == "handle") fail(owner.at, "a dependent handle acquisition needs its live nominal parent");
           expr->children.push_back(make(Expression::Kind::name, owner));
         }
         return expr;
@@ -2423,7 +2430,9 @@ class Parser {
         }
         if (take("in")) {
           const bool adapted = take("(");
-          expr->owner_name = ordinary_name().text;
+          const auto owner = ordinary_name();
+          if (owner.text == "handle") fail(owner.at, "the native 'handle' owner cannot allocate");
+          expr->owner_name = owner.text;
           if (adapted) {
             type_separator();
             auto &view = expr->owner_root_view.emplace(OwnerRootView{parse_type(), {}});
@@ -3529,7 +3538,10 @@ public:
         expect("handle"); expect("type");
         form->kind = Form::Kind::native_handle_type;
         form->name = ordinary_name().text;
-        if (take("in")) form->native_owner_type = parse_type();
+        if (take("in")) {
+          form->native_owner_at = peek().at;
+          form->native_owner_type = parse_type();
+        }
         expect(";");
       } else if (((is("type") || is("data")) && tokens_[cursor_ + 1].kind == TokenKind::identifier) ||
                  (is("data") && tokens_[cursor_ + 1].kind == TokenKind::string) ||

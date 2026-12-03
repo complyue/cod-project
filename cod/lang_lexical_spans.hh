@@ -45,6 +45,17 @@ class LexicalSpanLayout {
     return false;
   }
 
+  static bool lends_array(const CheckedProgram &program, const Expression &call, const CheckedOperation &operation,
+                          const Expression *array) {
+    if (!operation.native_call) return false;
+    const auto &native = program.native_operations.at(*operation.native_call);
+    if (native.has_here() || native.inputs.size() != call.children.size()) return false;
+    for (size_t i = 0; i < native.inputs.size(); ++i)
+      if (call.children[i].get() == array)
+        return native.inputs[i].type.kind == Type::array;
+    return false;
+  }
+
   static bool complete_frame(const CheckedProgram &program, const CheckedInstance &body,
                              LexicalSpanFrame &frame, const Expression *forwarded_array) {
     std::map<const Expression *, const Expression *> parents;
@@ -91,8 +102,10 @@ class LexicalSpanLayout {
           !frame.array_bindings.contains(*operation.binding)) return false;
       if (expression == forwarded_array) continue;
       const auto *use = parent(expression);
-      if (!use || use->children.front().get() != expression) return false;
+      if (!use) return false;
       const auto &selection = body.operations.at(use);
+      if (lends_array(program, *use, selection, expression)) continue;
+      if (use->children.front().get() != expression) return false;
       if (selection.builtin == BuiltinOperation::array_length) continue;
       const bool transfer = selection.builtin == BuiltinOperation::array_transfer;
       if (!transfer && use->kind != Kind::index) return false;

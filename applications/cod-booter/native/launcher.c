@@ -144,6 +144,14 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: integer literal is outside the selected scalar type's range\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 179)
         fputs(": error: brand backing type must be a builtin numeric type\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 238)
+        fputs(": error: 'handle' is reserved for the native C owner\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 239)
+        fputs(": error: the native 'handle' owner cannot allocate\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 240)
+        fputs(": error: 'handle' cannot supply the nominal parent of a dependent handle\n", stderr);
+    else if (diagnostic->stage == 4 && diagnostic->code == 241)
+        fputs(": error: 'in handle' requires a live native loan\n", stderr);
     else if (diagnostic->stage == 5 && diagnostic->code == 22)
         fputs(": error: bottom type (`⊥`): never returns normally\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 183)
@@ -782,10 +790,10 @@ typedef struct {
     uint64_t first, past;
 } hosted_path_span;
 
-static bool valid_hosted_path(cod_native_stage_host_launch_view1 keys, hosted_path_span span) {
-    return keys.base && span.first < span.past && span.past <= keys.count &&
-        span.past - span.first < (uint64_t)PTRDIFF_MAX && keys.base[span.first] == '/' &&
-        !memchr(keys.base + span.first, 0, (size_t)(span.past - span.first));
+static bool valid_hosted_path(const uint8_t *keys, uint64_t count, hosted_path_span span) {
+    return keys && span.first < span.past && span.past <= count &&
+        span.past - span.first < (uint64_t)PTRDIFF_MAX && keys[span.first] == '/' &&
+        !memchr(keys + span.first, 0, (size_t)(span.past - span.first));
 }
 
 static void dispose_hosted_selection(hosted_selection *selection) {
@@ -800,21 +808,22 @@ cod_native_status cod_native_stage_host_launch_impl(cod_native_HostLaunchCapture
         !paths || (paths & ~(uint64_t)COD_HOST_LAUNCH_METADATA)) return COD_NATIVE_BOUNDARY_ERROR;
     hosted_selection *selected = (hosted_selection *)(uintptr_t)loan.owner;
     if (selected->paths) return COD_NATIVE_BOUNDARY_ERROR;
+    const uint8_t *key_bytes = cod_native_stage_host_launch_view1_data(keys);
     hosted_path_span spans[COD_HOST_LAUNCH_FIELD_COUNT] = {0};
     if (paths & (COD_HOST_ENTRY_MODULE_PATH | COD_HOST_ENTRY_MODULE_DIR)) {
         const hosted_path_span entry = {first, past};
-        if (!valid_hosted_path(keys, entry)) return COD_NATIVE_BOUNDARY_ERROR;
+        if (!valid_hosted_path(key_bytes, keys.count, entry)) return COD_NATIVE_BOUNDARY_ERROR;
         if (paths & COD_HOST_ENTRY_MODULE_PATH) spans[COD_HOST_LAUNCH_ENTRY] = entry;
         if (paths & COD_HOST_ENTRY_MODULE_DIR) {
             uint64_t parent = past;
-            while (keys.base[parent - 1] != '/') --parent;
+            while (key_bytes[parent - 1] != '/') --parent;
             if (parent > first + 1) --parent;
             spans[COD_HOST_LAUNCH_ENTRY_DIR] = (hosted_path_span){first, parent};
         }
     }
     if (project_first || project_past) {
         const hosted_path_span project = {project_first, project_past};
-        if (!(paths & COD_HOST_PROJECT_ROOT) || !valid_hosted_path(keys, project))
+        if (!(paths & COD_HOST_PROJECT_ROOT) || !valid_hosted_path(key_bytes, keys.count, project))
             return COD_NATIVE_BOUNDARY_ERROR;
         spans[COD_HOST_LAUNCH_PROJECT] = project;
     }
@@ -829,7 +838,7 @@ cod_native_status cod_native_stage_host_launch_impl(cod_native_HostLaunchCapture
             *result = ENOMEM;
             return COD_NATIVE_OK;
         }
-        memcpy(value, keys.base + span.first, length);
+        memcpy(value, key_bytes + span.first, length);
         value[length] = 0;
         prepared.values[field] = value;
     }
