@@ -1,8 +1,10 @@
 # Reuse implementation and practical validation plan
 
-Plan revision: 10 · Recorded: 2026-12-02 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
+Plan revision: 11 · Recorded: 2026-12-02 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
 
 ## Design authority
+
+Revision 11 adds [live growth of private regions](RegionalAndLexicalStorageRefactor.md#live-growth-of-private-regions) to [stage four](#4-integrate-traversal-and-region-operations) under [P-837](DesignAuthorityRegistry.md#p-837). Revision 10’s manager selection, fallback and publication coverage is **continued**. The two-manager vector workload now exercises actual movement during allocation. [User decision](../CHANGELOG.md#h-private-region-growth-20261202)
 
 Revision 10 adds the [owner-scoped acquisition and cross-manager offer](#3-deliver-the-actual-cod-workload) cases under [P-836](DesignAuthorityRegistry.md#p-836). Revision 9’s actual vector, fixed manager field, fit/miss, failure and publication checks are **continued**. A direct owner reserve supplies a managed miss. [User decision](../CHANGELOG.md#h-reuse-owner-context-20261202)
 
@@ -160,7 +162,9 @@ The current booter uses `SOURCE OUTPUT`; record any actual additional link input
 
 Use the [Page policy](RegionalOwnership.md#intrinsic-field-selection-for-reuse) with two concrete managers. Compare `reuse Page { bytes }` with an explicitly imported method that offers only the buffer. Then use the conditional method on two pages. A shared dictionary stays live. A private dictionary is offered after the buffer and before its page. A failing dictionary visit leaves the buffer offered and the page unavailable. Verify that the selected instance receives each completed extent once, a type without a policy stays shallow, and a foreign policy declaration rejects. Apply the existing cycle and duplicate diagnostics, including independent warning settings and cleanup when logging fails. Store traversal bookkeeping so it remains valid if an offered object's bytes are overwritten. Do not require a new overlap detector or stale-reference scan.
 
-Verify the admitted whole-region transport/relocation path with live payload and nonempty metadata structures, reacquiring views under the correct resulting owner/access context. Distinguish static image relocation, lexical backing growth, ordinary owner transfer and consuming region replacement in the report. A result for one does not establish the others; copying cost and active-execution support must not be inferred from relocatable graph edges. Preserve old-view invalidation where the existing operation consumes and replaces an owner.
+Exercise [live private-region growth](RegionalAndLexicalStorageRefactor.md#live-growth-of-private-regions) with two vectors that captured different managers in the same owner. Force the base to move between selection of a destination and its write. Use the original borrows and a deferred read, then withdraw and offer stored extents through the corresponding managers. Inject RAM growth failure on direct fallback and observe the original OOM once, the old backing and prior publications.
+
+Verify the admitted whole-region transport/relocation path with live payload and nonempty metadata structures, reacquiring views under the correct resulting owner/access context. Distinguish static image relocation, live regional growth, lexical backing growth, ordinary owner transfer and consuming region replacement in the report. A result for one does not establish the others; copying cost and active-execution support must not be inferred from relocatable graph edges. Preserve old-view invalidation where the existing operation consumes and replaces an owner.
 
 Unsupported broader operations remain explicitly open under their existing contracts. Do not expand this work into resolving the pending full resize ABI or claim that the first fixed-capacity run verifies moving execution. An unmet relocation obligation of the chosen provider is a concrete delivery gap to resolve or bring to design review.
 

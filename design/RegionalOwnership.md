@@ -1,8 +1,10 @@
 # CoD regional ownership: syntax, semantics and use
 
-Design revision: 157 · Recorded: 2026-12-02 · Status: design draft with scoped confirmed requirements.
+Design revision: 158 · Recorded: 2026-12-02 · Status: design draft with scoped confirmed requirements.
 
 ## Design authority
+
+R158 applies [P-837](DesignAuthorityRegistry.md#p-837) to private built-in owners, including the owner used by [Reuse managers](#reuse-managers-and-owner-roots). R157/P-836 is **continued** for manager selection, direct owner fallback and valid same-owner offers. Live growth preserves existing borrows and one cleanup responsibility. [User decision](../CHANGELOG.md#h-private-region-growth-20261202)
 
 R157 specifies [same-owner offers across managers](#reuse-managers-and-owner-roots) and links the current manager during [managed construction](ConstructionAndAcquisition.md#managed-backing-construction) under [P-836](DesignAuthorityRegistry.md#p-836). R156/P-835 is **continued** for placement capture and collection-author responsibility. P-806/P-807 continue for metadata custody and independently selected instances. [User decision](../CHANGELOG.md#h-reuse-owner-context-20261202)
 
@@ -695,7 +697,7 @@ The analysis may reject uncertain paths but cannot accept use after the actual o
 
 ### Explicit consuming resize
 
-H-430 directs capacity growth through consuming replacement; H-432 proposes resize(r, new_cap) for lossless growth and shrinkage. Ordinary automatic/in-place growth is not a CoD operation. [D-28](RegionalAndLexicalStorageRefactor.md#explicit-resize-consumes-and-replaces-the-region) states the replacement boundary and proposed capacity rules, separately from H-263's same-region local transfer. The original owner binding is consumed at callee entry, and successful replacement ends the old target lifetime: direct/external references do not follow the output. Fresh views must be obtained from the returned owner; the root type's equality does not equate owner identities.
+Ordinary allocation in a private built-in region preserves owner identity across [live growth of private regions](RegionalAndLexicalStorageRefactor.md#live-growth-of-private-regions). H-432 separately proposes resize(r, new_cap) for lossless consuming replacement. [D-28](RegionalAndLexicalStorageRefactor.md#explicit-resize-consumes-and-replaces-the-region) states the replacement boundary and proposed capacity rules, separately from H-263's same-region local transfer. The original owner binding is consumed at callee entry, and successful replacement ends the old target lifetime: direct/external references do not follow the output. Fresh views must be obtained from the returned owner; the root type's equality does not equate owner identities.
 
 H-431 retains D-17 E4: argument evaluation/conversion precedes entry; after entry, failure releases resources still owned by the callee without restoring input ownership. An owning result is delivered only after successful completion of required cleanup. Catching a failure cannot undo the transfer. General same-region ownership transfer still preserves borrows when their actual region remains alive; grow has the stronger replacement contract. Size policy, no-op requests and backend/mapping protocols remain pending, and no current implementation support is claimed.
 
@@ -1158,9 +1160,9 @@ region Packet { sequence:u64 }
 };
 ```
 
-H-264 confirms the named capacity argument and in-place root initializer; H-307 supplies the owning region declaration shown here. D-17 E5 governs this bounded construction; current implementation coverage remains in the source capability reference. Typed root access must preserve the same region provenance as the existing object-access operations. `make region Packet` chooses the structural root schema; the result carries whole-region ownership, while unqualified `region :Packet` supplies borrowed access. The initializer is an in-place root initializer in the newly allocated region, not evaluation of a stack Packet followed by copying it. Named root selection transfers no ownership.
+H-264 confirms the named capacity argument and in-place root initializer. H-307 supplies the owning region declaration shown here. D-17 E5 governs this construction; current implementation coverage remains in the source capability reference. Typed root access must preserve the same region provenance as the existing object-access operations. `make region Packet` chooses the structural root schema; the result carries whole-region ownership, while unqualified `region :Packet` supplies borrowed access. The initializer is an in-place root initializer in the newly allocated region, not evaluation of a stack Packet followed by copying it. Named root selection transfers no ownership.
 
-The parentheses supply region-allocation inputs, with capacity required. The braces initialize the root's fields. A root can therefore have its own field named `capacity` without colliding with the allocator parameter. Capacity can be a runtime expression; `make` is not compile-time enumeration of region instances. The suggested first interpretation is usable content capacity for the root and subsequent regional allocations, with system-header overhead accounted separately. Exact capacity units, rounding, minimum size and error behavior remain design work; this draft does not establish a new allocator ABI or automatic growth policy.
+The parentheses supply region-allocation inputs, with capacity required. The braces initialize the root's fields. A root can therefore have its own field named `capacity` without colliding with the allocator parameter. Capacity can be a runtime expression; `make` is not compile-time enumeration of region instances. For private built-in regions, capacity is the initial usable byte capacity for the root and later payload allocations, including alignment padding. The fixed region header is accounted separately. Ordinary allocation grows the backing as needed. An explicitly selected hard limit bounds subsequent placement.
 
 Useful semantic boundaries for the proposed expression:
 
@@ -1679,4 +1681,4 @@ effect @probe = read_state;
 
 Regional capture acceptance must distinguish live hidden owners, per-iteration cleanup, skipped acquisition and rejected extraction. Routing a dynamic region through a conditional or procedure result does not grant ownership. These requirements do not select ordinary packet-transfer syntax.
 
-Acceptance for the new type/construction increment must demonstrate initialized root access, actual editing, factory return and resource installation with exact cleanup, plus rejection of copies, dynamic extraction and expired views/captures. Named transfer, branches and optional send-error recovery require their coordinated source contract. Capacity/allocation errors require distinct coverage: H-265 selects unchecked ultimate OOM, while D-17 retains invalid-capacity and fixed-region-exhaustion classification for review. The examples must validate the user's lifecycle, not introduce a no-op ownership-disposal API to stand in for it.
+Acceptance for the new type/construction increment must demonstrate initialized root access, actual editing, factory return and resource installation with exact cleanup, plus rejection of copies, dynamic extraction and expired views/captures. Named transfer, branches and optional send-error recovery require their coordinated source contract. Capacity/allocation errors require distinct coverage: H-265 selects unchecked ultimate OOM, while D-17 distinguishes an invalid capacity from exceeding an explicit hard budget. The examples must validate the user's lifecycle, not introduce a no-op ownership-disposal API to stand in for it.
