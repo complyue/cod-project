@@ -5160,12 +5160,14 @@ func bind_imported_call(nodes:const ExprNodes in N, links:NameWork in L, contrac
             (links[argument].imported_type_identity <- contracts[row:InterfaceRow].type_identity):void
         };
         links[argument].imported_regional_owner <- contracts[row:InterfaceRow].regional_owner_required;
+        # The declared array kind shares a code with a checked product loan.
+        # Use the prepared operand kind to select the closed member.
         links[argument].imported_named_array <- contracts[row:InterfaceRow].closed_member_parameter &&
-            kind != generic_member_loan();
+            links[argument].imported_kind != generic_member_loan();
         if (contracts[row:InterfaceRow].closed_member_parameter) {
             links[argument].imported_member <- find_closed_member_parameter(contracts, published,
                 products, arrays, type_keys, contracts[row:InterfaceRow].type_module,
-                contracts[row:InterfaceRow].type_identity, kind == generic_member_loan());
+                contracts[row:InterfaceRow].type_identity, !links[argument].imported_named_array);
             links[argument].imported_type_module <- 0:UInt64;
             (links[argument].imported_type_identity <- no_node()):void
         };
