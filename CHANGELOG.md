@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-02 — Distinguish receiver overrides and imported method overrides
+
+<a id="h-named-method-overrides-20261202"></a>
+**H-NAMED-METHOD-OVERRIDES-20261202.** The project user confirmed that an OO family selecting an overload by an argument other than `self` is multiple dispatch and approved generalizing imported overrides and `default same_name(...)` to named methods. “OO method family 根据 `self` 以外的其它参数增加 overload 确实是 multiple dispatch 概念。” [Human decision](codex://threads/01a23975-840c-72c0-803e-f87ca946a6bc)
+
+[D-07 r258→259](design/DomainLanguageDesign.md#how-receiver-dispatch-works), [D-10 r302→303](design/SymbolicDynamicScope.md#delegating-to-the-preceding-method-family) and [D-15 r114→115](design/ModuleWorlds.md#imported-method-overrides) extend the [existing operator rule](https://github.com/complyue/cod-project/blob/044ae7ecfca50022ee86f64865839e9923f6c86a/design/ModuleWorlds.md#taking-over-an-imported-operator-signature) under [P-833](design/DesignAuthorityRegistry.md#p-833). [Glossary edition 9](docs/CoDGlossary.md#binding-dispatch-and-call-entry) uses *receiver override*, *imported method override* and *operator override*. Compare two parcel types on one desk, an imported free postage method, and `default score()` (13) versus `super.score()` (10) in the same override on the same receiver. P-818 continues for selection of the predecessor, same-signature conflicts and the no-delegation diagnostic.
+
 ## 2026-12-02 — Use the host argument count in the command example
 
 <a id="k-host-argv-example-20261202"></a>
