@@ -755,30 +755,65 @@ static cod_native_status compile(const char *source, const char *object, cod_boo
 
 typedef struct {
     unsigned paths;
-    char *entry;
+    char *values[COD_HOST_LAUNCH_FIELD_COUNT];
 } hosted_selection;
 
+typedef struct {
+    uint64_t first, past;
+} hosted_path_span;
+
+static bool valid_hosted_path(cod_native_stage_host_launch_view1 keys, hosted_path_span span) {
+    return keys.base && span.first < span.past && span.past <= keys.count &&
+        span.past - span.first < (uint64_t)PTRDIFF_MAX && keys.base[span.first] == '/' &&
+        !memchr(keys.base + span.first, 0, (size_t)(span.past - span.first));
+}
+
+static void dispose_hosted_selection(hosted_selection *selection) {
+    for (unsigned field = 0; field < COD_HOST_LAUNCH_FIELD_COUNT; ++field)
+        free(selection->values[field]);
+}
+
 cod_native_status cod_native_stage_host_launch_impl(cod_native_HostLaunchCapture_borrow loan,
-    cod_native_stage_host_launch_view1 keys, uint64_t first, uint64_t past, uint64_t paths, uint64_t *result) {
+    cod_native_stage_host_launch_view1 keys, uint64_t first, uint64_t past,
+    uint64_t project_first, uint64_t project_past, uint64_t paths, uint64_t *result) {
     if (!loan.owner || loan.payload != loan.owner || (uint64_t)(uintptr_t)loan.owner != loan.owner ||
         !paths || (paths & ~(uint64_t)COD_HOST_LAUNCH_METADATA)) return COD_NATIVE_BOUNDARY_ERROR;
     hosted_selection *selected = (hosted_selection *)(uintptr_t)loan.owner;
     if (selected->paths) return COD_NATIVE_BOUNDARY_ERROR;
-    char *entry = NULL;
-    if (paths & COD_HOST_ENTRY_MODULE_PATH) {
-        if (!keys.base || first >= past || past > keys.count || past - first >= (uint64_t)PTRDIFF_MAX ||
-            keys.base[first] != '/' || memchr(keys.base + first, 0, (size_t)(past - first)))
+    hosted_path_span spans[COD_HOST_LAUNCH_FIELD_COUNT] = {0};
+    if (paths & (COD_HOST_ENTRY_MODULE_PATH | COD_HOST_ENTRY_MODULE_DIR)) {
+        const hosted_path_span entry = {first, past};
+        if (!valid_hosted_path(keys, entry)) return COD_NATIVE_BOUNDARY_ERROR;
+        if (paths & COD_HOST_ENTRY_MODULE_PATH) spans[COD_HOST_LAUNCH_ENTRY] = entry;
+        if (paths & COD_HOST_ENTRY_MODULE_DIR) {
+            uint64_t parent = past;
+            while (keys.base[parent - 1] != '/') --parent;
+            if (parent > first + 1) --parent;
+            spans[COD_HOST_LAUNCH_ENTRY_DIR] = (hosted_path_span){first, parent};
+        }
+    }
+    if (project_first || project_past) {
+        const hosted_path_span project = {project_first, project_past};
+        if (!(paths & COD_HOST_PROJECT_ROOT) || !valid_hosted_path(keys, project))
             return COD_NATIVE_BOUNDARY_ERROR;
-        const size_t length = (size_t)(past - first);
-        entry = malloc(length + 1);
-        if (!entry) {
+        spans[COD_HOST_LAUNCH_PROJECT] = project;
+    }
+    hosted_selection prepared = {.paths = (unsigned)paths};
+    for (unsigned field = 0; field < COD_HOST_LAUNCH_FIELD_COUNT; ++field) {
+        const hosted_path_span span = spans[field];
+        if (span.first == span.past) continue;
+        const size_t length = (size_t)(span.past - span.first);
+        char *value = malloc(length + 1);
+        if (!value) {
+            dispose_hosted_selection(&prepared);
             *result = ENOMEM;
             return COD_NATIVE_OK;
         }
-        memcpy(entry, keys.base + first, length);
-        entry[length] = 0;
+        memcpy(value, keys.base + span.first, length);
+        value[length] = 0;
+        prepared.values[field] = value;
     }
-    *selected = (hosted_selection){(unsigned)paths, entry};
+    *selected = prepared;
     *result = 0;
     return COD_NATIVE_OK;
 }
@@ -858,11 +893,12 @@ static int make_launch_receipt(const hosted_selection *selection) {
         launcher = cod_lang_host_executable_path();
         if (!launcher) return -1;
     }
-    const cod_host_launch_record record = {
-        COD_HOST_LAUNCH_SIGNATURE, selection->paths,
-        selection->entry ? strlen(selection->entry) : 0,
-        launcher ? strlen(launcher) : 0
-    };
+    const char *values[COD_HOST_LAUNCH_FIELD_COUNT];
+    cod_host_launch_record record = {.signature = COD_HOST_LAUNCH_SIGNATURE, .paths = selection->paths};
+    for (unsigned field = 0; field < COD_HOST_LAUNCH_FIELD_COUNT; ++field) {
+        values[field] = field == COD_HOST_LAUNCHER_IMAGE ? launcher : selection->values[field];
+        if (values[field]) record.sizes[field] = strlen(values[field]);
+    }
     int fd = memfd_create("cod hosted launch", MFD_CLOEXEC | MFD_ALLOW_SEALING);
     if (fd >= 0 && fd < 3) {
         const int moved = fcntl(fd, F_DUPFD_CLOEXEC, 3);
@@ -871,14 +907,16 @@ static int make_launch_receipt(const hosted_selection *selection) {
         fd = moved;
         errno = error;
     }
-    if (fd >= 0 && (!write_launch_bytes(fd, &record, sizeof(record)) ||
-        !write_launch_bytes(fd, selection->entry, (size_t)record.entry_size) ||
-        !write_launch_bytes(fd, launcher, (size_t)record.launcher_size) ||
-        fcntl(fd, F_ADD_SEALS, COD_HOST_LAUNCH_SEALS) < 0)) {
-        const int error = errno;
-        close(fd);
-        fd = -1;
-        errno = error;
+    if (fd >= 0) {
+        bool written = write_launch_bytes(fd, &record, sizeof(record));
+        for (unsigned field = 0; written && field < COD_HOST_LAUNCH_FIELD_COUNT; ++field)
+            written = write_launch_bytes(fd, values[field], (size_t)record.sizes[field]);
+        if (!written || fcntl(fd, F_ADD_SEALS, COD_HOST_LAUNCH_SEALS) < 0) {
+            const int error = errno;
+            close(fd);
+            fd = -1;
+            errno = error;
+        }
     }
     free(launcher);
     return fd;
@@ -1028,7 +1066,7 @@ static int run_source(const char *source, const char *native_input, char *const 
         const cod_native_status compiled = compile_hosted(source, object, directory, &selected, diagnostic, limits, &status);
         result = finish_command(source, compiled, status, diagnostic);
         if (!result) result = link_and_run(source, directory, object, providers, image, native_input, tail, &selected);
-        free(selected.entry);
+        dispose_hosted_selection(&selected);
     } else {
         fputs("cod-booter: could not allocate staging paths\n", stderr);
     }

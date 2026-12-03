@@ -21,7 +21,8 @@ export func "C" prepare_child(handle destination:PathOwner in D, handle parent:P
                              decoded:const SourceBytes in B, used:UInt64)
     -> UInt64 where {owner D, const owner P, const owner B};
 export proc "C" stage_host_launch(handle capture:HostLaunchCapture in L,
-                                keys:const SourceBytes in G, first:UInt64, past:UInt64, paths:UInt64)
+                                keys:const SourceBytes in G, first:UInt64, past:UInt64,
+                                project_first:UInt64, project_past:UInt64, paths:UInt64)
     -> UInt64 where {owner L, const owner G};
 func "C" path_ready(handle prepared:PathOwner in P) -> bool where {const owner P};
 func "C" path_key_loan(here work(ref bytes:const SourceBytes in P) -> CompilerStatus,

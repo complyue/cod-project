@@ -287,8 +287,7 @@ struct cod_lang_host_arguments {
     uint64_t count;
     struct cod_text *executable;
     struct cod_text *launch_dir;
-    struct cod_text *entry_module_path;
-    struct cod_text *launcher_executable;
+    struct cod_text *launch_paths[COD_HOST_LAUNCH_FIELD_COUNT];
     struct cod_text *items[];
 };
 
@@ -530,8 +529,8 @@ static void discard_host_arguments(cod_lang_host_arguments *arguments) {
         free(arguments->items[index]);
     free(arguments->executable);
     free(arguments->launch_dir);
-    free(arguments->entry_module_path);
-    free(arguments->launcher_executable);
+    for (unsigned field = 0; field < COD_HOST_LAUNCH_FIELD_COUNT; ++field)
+        free(arguments->launch_paths[field]);
     free(arguments);
 }
 
@@ -664,13 +663,11 @@ int cod_lang_host_paths_prepare(unsigned requested, cod_lang_host_arguments **ow
 
 const void *cod_lang_host_path(const cod_lang_host_arguments *owner, unsigned path) {
     if (!owner) return NULL;
-    switch (path) {
-    case COD_HOST_EXECUTABLE: return owner->executable;
-    case COD_HOST_LAUNCH_DIR: return owner->launch_dir;
-    case COD_HOST_ENTRY_MODULE_PATH: return owner->entry_module_path;
-    case COD_HOST_LAUNCHER_EXECUTABLE: return owner->launcher_executable;
-    default: return NULL;
-    }
+    if (path == COD_HOST_EXECUTABLE) return owner->executable;
+    if (path == COD_HOST_LAUNCH_DIR) return owner->launch_dir;
+    for (unsigned field = 0; field < COD_HOST_LAUNCH_FIELD_COUNT; ++field)
+        if (path == cod_host_launch_selector(field)) return owner->launch_paths[field];
+    return NULL;
 }
 
 #if defined(__linux__)
@@ -762,18 +759,28 @@ int cod_lang_host_launch_prepare(int descriptor, unsigned paths, cod_lang_host_a
     if (descriptor < 0 || fstat(descriptor, &info) || info.st_size < (off_t)sizeof(record) ||
         !read_launch_bytes(descriptor, &record, sizeof(record), 0) ||
         record.signature != COD_HOST_LAUNCH_SIGNATURE || record.paths != paths ||
-        ((paths & COD_HOST_ENTRY_MODULE_PATH) != 0) != (record.entry_size != 0) ||
-        ((paths & COD_HOST_LAUNCHER_EXECUTABLE) != 0) != (record.launcher_size != 0))
+        !paths || (paths & ~COD_HOST_LAUNCH_METADATA))
         return COD_HOST_LAUNCH_INVALID;
     const uint64_t bytes = (uint64_t)info.st_size - sizeof(record);
-    if (record.entry_size > bytes || record.launcher_size != bytes - record.entry_size)
-        return COD_HOST_LAUNCH_INVALID;
+    uint64_t remaining = bytes;
+    for (unsigned field = 0; field < COD_HOST_LAUNCH_FIELD_COUNT; ++field) {
+        const bool requested = (paths & cod_host_launch_selector(field)) != 0;
+        const uint64_t size = record.sizes[field];
+        if (size > remaining || (size && !requested) ||
+            (!size && requested && field != COD_HOST_LAUNCH_PROJECT))
+            return COD_HOST_LAUNCH_INVALID;
+        remaining -= size;
+    }
+    if (remaining) return COD_HOST_LAUNCH_INVALID;
+    if (!bytes) return COD_HOST_LAUNCH_READY;
 
-    struct cod_text *source = NULL, *launcher = NULL;
-    int status = read_launch_path(descriptor, record.entry_size, sizeof(record), &source);
-    if (status == COD_HOST_LAUNCH_READY) {
-        const off_t launcher_at = (off_t)(sizeof(record) + record.entry_size);
-        status = read_launch_path(descriptor, record.launcher_size, launcher_at, &launcher);
+    struct cod_text *values[COD_HOST_LAUNCH_FIELD_COUNT] = {0};
+    off_t offset = sizeof(record);
+    int status = COD_HOST_LAUNCH_READY;
+    for (unsigned field = 0; field < COD_HOST_LAUNCH_FIELD_COUNT; ++field) {
+        status = read_launch_path(descriptor, record.sizes[field], offset, &values[field]);
+        if (status != COD_HOST_LAUNCH_READY) break;
+        offset += (off_t)record.sizes[field];
     }
     cod_lang_host_arguments *prepared = *owner;
     if (status == COD_HOST_LAUNCH_READY && !prepared) {
@@ -782,12 +789,11 @@ int cod_lang_host_launch_prepare(int descriptor, unsigned paths, cod_lang_host_a
         else status = COD_HOST_LAUNCH_OUT_OF_MEMORY;
     }
     if (status != COD_HOST_LAUNCH_READY) {
-        free(source);
-        free(launcher);
+        for (unsigned field = 0; field < COD_HOST_LAUNCH_FIELD_COUNT; ++field)
+            free(values[field]);
         return status;
     }
-    prepared->entry_module_path = source;
-    prepared->launcher_executable = launcher;
+    memcpy(prepared->launch_paths, values, sizeof(values));
     *owner = prepared;
     return COD_HOST_LAUNCH_READY;
 #else
