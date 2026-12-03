@@ -2,6 +2,8 @@
 
 ## Design authority
 
+R107 **continues** r106 and P-680/P-681. The [module index](#module-index-and-visit-policy) can reuse a completed canonical-path lookup through source opening. Exact string identity, graph-local visits, capacity checks and failure ordering govern insertion. [Review record](../../../CHANGELOG.md#k-canonical-path-miss-20261203)
+
 R106 specifies `max_capacity` for the graph factory under [P-839](../../../design/DesignAuthorityRegistry.md#p-839). R105’s configured hard limits, failure and publication are **continued**. [Delegated constructor design](../../../CHANGELOG.md#h-region-construction-arguments-20261202)
 
 At r105 [P-837](../../../design/DesignAuthorityRegistry.md#p-837) separates the graph’s [hard byte budget](#graph-and-stringtable-capacity-options) from its initial backing capacity. The r104 configured limits, failure categories and publication rules are **continued**. [User decision](../../../CHANGELOG.md#h-private-region-growth-20261202)
@@ -691,6 +693,10 @@ After a recoverable child failure, record its diagnostic and requesting edge, re
 1. Probe the canonical bytes while the resolver’s loan is live. An existing `StringId` can name text that has never identified a visit. Look up its `VisitId` independently. A checked hit works even at capacity, and a visiting or failed hit follows the existing cycle or diagnostic policy.
 2. On a child visit miss, apply the depth rule and open the source before spending a new string entry. Prepare the `Visiting` row with its canonical ID and fresh revision under G. Once all fallible preparation succeeds, publish the row, the path-to-visit association and any new string entry together before recursing. A preparation failure leaves the published tables unchanged. In particular a failed child open spends no entry for a previously unseen path.
 3. Publish `Checked` after the module succeeds and its interface ranges are complete. A failed visit ceases to be active and later uses preserve the original diagnostic. Private allocations can remain in G. Issued IDs and revision keys stay spent.
+
+When a visit needs insertion, use its completed path lookup. With an empty table, absence is known immediately. Hash the canonical bytes when insertion needs the hash. In a populated table the first probe establishes presence or absence by exact byte comparison on hash collisions. Carry the resulting `StringId` on a hit. On a string miss, retain the hash and, when available, the vacant bucket index.
+
+Keep this evidence scoped to the same graph table and the unchanged canonical path selected by its `PathOwner`. Opening the source reads that path and leaves the table untouched. Only scalar results survive the first byte loan. Borrow the path bytes again for the copy and resolve graph storage through its current holders. An insertion bucket is valid only while the probed bucket contents and geometry still apply. If insertion itself rebuilds the buckets from the same entries, place the new string using its saved hash in the new geometry. An intervening change that could have interned the key requires a fresh exact lookup. Keep insertion from consuming another path’s or table’s miss by construction. The scoped call path is sufficient where it establishes these conditions.
 
 Compile and link a root whose result depends on a named definition in a real child. Force table replacement and resolve the parent’s saved IDs through the current holders. Check equal-length keys that differ in their last byte, two spellings of one canonical key, distinct graph instances, a checked hit with exhausted append capacity, and a failed miss that publishes no entry. Preserve the parent import span and the previous output on child failure, and check disposal on both paths. Use the production CoD index and visit code for this proof. The full dependency graph, provider parity and protected-exit workloads retain their separate acceptance.
 
