@@ -72,7 +72,8 @@ export data ExprPayload =
     | SumArm { name:NodeId, previous:NodeLink, fields:NodeLink, }
     | RegionDefinition { name:NodeId, fields:NodeLink, }
     | OwningRegionBinding { name:NodeId, schema:NodeId, input:NodeId, readonly:bool, }
-    | RegionConstruction { schema:NodeId, capacity:NodeId, initializers:NodeId, }
+    | RegionConstruction { schema:NodeId, options:NodeLink, initializers:NodeId, }
+    | RegionOption { operand:NodeId, previous:NodeLink, kind:UInt8, }
     | AbstractType { heading:NodeId, }
     | TypeSynonym { name:NodeId, target:NodeId, }
     | ScalarBrand { name:NodeId, backing:NodeId, numeric:bool, }
@@ -2234,27 +2235,69 @@ export func region_holder_access(nodes:const ExprNodes in N, at:UInt64) -> Regio
     }
 }
 
+export func capacity_hint_option() -> UInt8 { return 1:UInt8 }
+export func max_capacity_option() -> UInt8 { return 2:UInt8 }
+export func publish_hint_option() -> UInt8 { return 3:UInt8 }
+
 export data RegionConstructionSites {
     schema:UInt64,
-    capacity:UInt64,
+    capacity_hint:UInt64,
+    max_capacity:UInt64,
+    publish_hint:UInt64,
     initializers:UInt64,
+}
+
+# Operand sites are numbered in written order. The absent site sorts last.
+export func earlier_region_option(left:UInt64, right:UInt64, previous:UInt64, absent:UInt64) -> UInt64 {
+    return if (previous == absent || left > previous) {
+        if ((previous != absent && right <= previous) || left < right) { left } else { right }
+    } else { if (right > previous) { right } else { absent } }
 }
 
 export func inspect_region_construction(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                          sites:RegionConstructionSites in S) -> bool where {const owner N, owner S} {
     if (at >= used || at >= nodes.size) return false;
+    ref next = make UInt64 { no_node() };
+    val option <- no_node();
     return case nodes[at:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
-                (RegionConstruction { val schema <- schema, val capacity <- capacity,
+                (RegionConstruction { val schema <- schema, val options <- options,
                                         val initializers <-, }) -> {
-                    if (!published_syntax_id(nodes, revision, at, schema) || !published_syntax_id(nodes, revision, at, capacity) ||
+                    if (!published_syntax_id(nodes, revision, at, schema) ||
                         !published_syntax_id(nodes, revision, at, initializers)) return false;
                     sites.schema <- schema.index;
-                    sites.capacity <- capacity.index;
                     sites.initializers <- initializers.index;
-                    return true;
+                    sites.capacity_hint <- no_node();
+                    sites.max_capacity <- no_node();
+                    sites.publish_hint <- no_node();
+                    if (!optional_syntax_link(nodes, revision, at, options, next)) return false;
+                    for (unused in 0:UInt64 .. 3:UInt64) {
+                        option <- next;
+                        if (option == no_node()) return true;
+                        case nodes[option:AstRow] of {
+                            Occupied { val selected <- node, } -> case selected.payload of {
+                                RegionOption { val operand <-, val previous <-, val kind <-, } -> {
+                                    if (!published_syntax_id(nodes, revision, option, operand) ||
+                                        !optional_syntax_link(nodes, revision, option, previous, next)) return false;
+                                    if (kind == capacity_hint_option()) {
+                                        if (sites.capacity_hint != no_node()) return false;
+                                        (sites.capacity_hint <- operand.index):void
+                                    } else { if (kind == max_capacity_option()) {
+                                        if (sites.max_capacity != no_node()) return false;
+                                        (sites.max_capacity <- operand.index):void
+                                    } else { if (kind == publish_hint_option()) {
+                                        if (sites.publish_hint != no_node()) return false;
+                                        (sites.publish_hint <- operand.index):void
+                                    } else { return false } } }
+                                };
+                                _ -> { return false }
+                            };
+                            _ -> { return false }
+                        }
+                    };
+                    return next == no_node();
                 };
                 (_) -> { false };
             }

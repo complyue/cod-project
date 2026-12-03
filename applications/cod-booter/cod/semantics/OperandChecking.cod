@@ -142,6 +142,7 @@ using "./NameResolution.cod" {
 using "./../graph/ModuleExports.cod" {
     SelectedExports, symbol_export, print_export_identity,
     exception_root_identity, exception_type_export, text_size_export, text_byte_export, text_slice_export, builder_append_export, lexical_result_export,
+    workspace_limit_export,
         callable_export, ordinary_callable_shape, array_slot_callable_shape, enum_export, array_export,
     generic_callable_export,
 };
@@ -193,7 +194,7 @@ using "./CaseSchemas.cod" {
         StoredArrayElementReference, AssertedArrayElement, BitsPlaceTransfer, BitsValueResult,
         IndexedAggregateLoan, IndexedAggregateDestination, LexicalSumReference, ConstructedProductReference, LexicalSumRebind,
         FreshSumInvocation, AggregateLoanInvocation, FreshSumArgument, BitsConstruction, BitsFieldInitializer,
-        DirectRegionAcquisition, RegionLocalAcquisition, RegionLocalTransfer, RegionParameter, RegionFactory, RegionFactoryCallee, RegionRootField, RegionalRootBorrow,
+        DirectRegionAcquisition, WorkspaceRegionLimit, RegionLocalAcquisition, RegionLocalTransfer, RegionParameter, RegionFactory, RegionFactoryCallee, RegionRootField, RegionalRootBorrow,
         ProtectedRegionInitializer,
         RegionReferenceInitializer, RegionalArrayInitializer,
         ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer,
@@ -320,6 +321,7 @@ export array OperandFacts[UInt64]:OperandFact;
 # Bits 22 and 23 hold omitted-result and fixed-signature facts.
 # Bytes 3 and 4 retain the addition call and its copy modes.
 # Bytes 5 and 6 retain the result-use mode and the membership plan.
+# Bit 56 marks an ordinary closed record argument using its owner's storage view.
 # set_fact clears bits 6 through 10 and the value-product flag.
 # copy_fact keeps its selective copies.
 export func integer_conversion(facts:const OperandFacts in F, at:UInt64)
@@ -1301,11 +1303,13 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, lin
                 facts[formal].target_readonly <- if (readonly) { 1:UInt8 } else { 0:UInt8 };
                 return 0:UInt8
             };
-            ProductMemberFormal { val bound <- definition, val member <-, val owner_site <-, val readonly <-, } -> {
+            ProductMemberFormal { val bound <- definition, val member <-, val owner_site <-, val readonly <-, val words <-, } -> {
                 if (bound != definition || form != ReferenceFormal || binding.readonly != readonly ||
                     binding.owner_name >= used || names[binding.owner_name].declaration != owner_site ||
                     !owner_parameter(nodes, owner_site)) return unproved_owner();
                 set_fact(facts, formal, generic_member_loan(), borrowed_ref(), owner_site, member, 0:UInt8);
+                facts[formal].product_words <- words;
+                require_owner(facts, owner_site, (OwnerPlacement:OwnerRequirement));
                 facts[formal].selection <- formal;
                 facts[formal].case_flags <- with_operand_flag(facts[formal].case_flags, 64:UInt64, true);
                 (facts[formal].target_readonly <- if (readonly) { 1:UInt8 } else { 0:UInt8 }):void;
@@ -2531,6 +2535,14 @@ func require_owner(facts:OperandFacts in F, site:UInt64, requirement:OwnerRequir
     }
 }
 
+export func record_locator_operand(facts:const OperandFacts in F, at:UInt64) -> bool where {const owner F} {
+    return facts[at].operation_checks / 72057594037927936:UInt64 % 2:UInt64 != 0:UInt64
+}
+
+func mark_record_locator_operand(facts:OperandFacts in F, at:UInt64) -> void where {owner F} {
+    (facts[at].operation_checks <- with_operand_flag(facts[at].operation_checks, 72057594037927936:UInt64, true)):void
+}
+
 func record_owner_argument(nodes:const ExprNodes in N, facts:OperandFacts in F, owners:CallOwners in O,
                            formal:UInt64, actual_owner:UInt64, argument:UInt64, invocation:UInt64) -> UInt8
     where {const owner N, owner F, owner O} {
@@ -3725,7 +3737,8 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
         # Argument rows bind the exact parameter independently of its owner role.
         owners[argument].call_site <- invocation;
         owners[argument].uses <- owners[formal].uses;
-        (owners[formal].uses <- argument):void;
+        owners[formal].uses <- argument;
+        mark_record_locator_operand(facts, argument);
         return record_owner_argument(nodes, facts, owners, formal, facts[operand].owner, argument, invocation)
     };
     val value_issue <- 0:UInt8;
@@ -4787,6 +4800,22 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
             return check_imported_call(nodes, names, selected, links, facts, cases, views, at, arguments, used, revision,
                 source_only, selected[site:AstRow].shape == array_slot_callable_shape())
         };
+        if (selected[site:AstRow].kind == workspace_limit_export() && at < cases.size) {
+            case cases[at] of {
+                WorkspaceRegionLimit { val input <-, } -> {
+                    if (input >= at) return invalid_operand_tree();
+                    if (facts[input].kind == never_result()) {
+                        set_result(facts, at, never_result());
+                        return 0:UInt8
+                    };
+                    call_problem <- require_widening_u64(nodes, facts, input);
+                    if (call_problem != 0:UInt8) return call_problem;
+                    scalar_fact(facts, at, independent_value(), no_node());
+                    return 0:UInt8
+                };
+                _ -> {}
+            }
+        };
         return check_text_intrinsic(nodes, names, links, facts, at, arguments, selected[site:AstRow].kind, source_only, used, revision);
     };
     if (names[callee].kind == formal_binding()) {
@@ -5189,6 +5218,7 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
             if (facts[value].target_readonly != 0:UInt8 && links[argument].imported_target_readonly == 0:UInt8)
                 return expected_writable_place();
             copy_fact(facts, argument, value);
+            mark_record_locator_operand(facts, argument);
             lexical_fields <- lexical_fields || links[argument].imported_passes_owner >= 128:UInt8;
             (facts[argument].target_readonly <- links[argument].imported_target_readonly):void
         } else { if (expected == source_handle_loan() || source_aggregate_loan) {
@@ -11720,15 +11750,24 @@ func check_bits_construction(facts:OperandFacts in F, links:const NameWork in L,
 
 func check_region_initialization(nodes:const ExprNodes in N, facts:OperandFacts in F,
     links:const NameWork in L, cases:const ConstructorCaseFacts in C, at:UInt64, used:UInt64,
-    schema:UInt64, capacity:UInt64, count:UInt64, begin:UInt64, last:UInt64) -> UInt8
+    schema:UInt64, hint:UInt64, maximum:UInt64, count:UInt64, begin:UInt64, last:UInt64) -> UInt8
     where {const owner N, owner F, const owner L, const owner C} {
-    if (capacity >= at) return invalid_operand_tree();
-    if (facts[capacity].kind == never_result()) {
-        set_result(facts, at, never_result());
-        return 0:UInt8
+    val first <- if (hint < maximum) { hint } else { maximum };
+    val second <- if (hint < maximum) { maximum } else { hint };
+    val option <- first;
+    val diagnostic <- 0:UInt8;
+    for (unused in 0:UInt64 .. 2:UInt64) {
+        if (option != no_node()) {
+            if (option >= at) return invalid_operand_tree();
+            if (facts[option].kind == never_result()) {
+                set_result(facts, at, never_result());
+                return 0:UInt8
+            };
+            diagnostic <- require_widening_u64(nodes, facts, option);
+            if (diagnostic != 0:UInt8) return diagnostic;
+            option <- second
+        };
     };
-    val diagnostic <- require_widening_u64(nodes, facts, capacity);
-    if (diagnostic != 0:UInt8) return diagnostic;
     ref type = make DeclaredType { kind <- named_region_schema(); defining_module <- 0:UInt64; identity <- schema };
     return check_bits_construction(facts, links, cases, at, type, count, begin, last, used)
 }
@@ -13489,10 +13528,10 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 return check_bits_construction(facts, links, cases, at, type, count, begin, last, used)
             };
             DirectRegionAcquisition {
-                val schema <-, val capacity <-, val count <- field_count,
+                val schema <-, val hint <- capacity_hint, val maximum <- max_capacity, val count <- field_count,
                 val begin <- first_initializer, val last <- last_initializer,
             } -> {
-                return check_region_initialization(nodes, facts, links, cases, at, used, schema, capacity, count, begin, last)
+                return check_region_initialization(nodes, facts, links, cases, at, used, schema, hint, maximum, count, begin, last)
             };
             ProtectedRegionInitializer { val call_site <-, val cleanup <-, } -> {
                 # The sole normal arm carries an owning call result. The

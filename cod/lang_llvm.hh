@@ -148,15 +148,22 @@ class LLVMEmission {
   std::vector<llvm::Value *> arguments_;
   std::vector<llvm::AllocaInst *> storage_;
   std::vector<StorageFormat> storage_formats_;
+  struct RegionalLoan {
+    llvm::AllocaInst *controller;
+    llvm::AllocaInst *offset;
+    std::uint64_t bytes;
+  };
   // A checked place role and its native slots describe one lexical binding.
   // Each payload place has its own index, independently of bindings.
   struct EmissionBinding {
     bool value_binding;
     llvm::Value *reference_slot = nullptr;
     llvm::Value *direct_place = nullptr;
+    std::optional<RegionalLoan> regional_loan = {};
   };
   std::vector<EmissionBinding> bindings_;
   std::map<size_t, llvm::Value *> owner_identities_;
+  const CheckedFrame *frame_ = nullptr;
   const std::map<size_t, size_t> *region_controllers_ = nullptr;
   std::map<size_t, llvm::AllocaInst *> saved_reference_owner_slots_;
   const std::map<size_t, size_t> *exception_backings_ = nullptr;
@@ -276,10 +283,14 @@ class LLVMEmission {
   }
   llvm::Value *load(llvm::AllocaInst *place) { return b_.CreateLoad(place->getAllocatedType(), place); }
   llvm::Value *binding_slot(size_t id) {
-    return bindings_.at(id).reference_slot;
+    const auto &binding = bindings_.at(id);
+    if (binding.regional_loan) throw std::logic_error("regional loan has no native reference slot");
+    return binding.reference_slot;
   }
   llvm::Value *binding_address(size_t id, std::optional<size_t> place) {
     const auto &binding = bindings_.at(id);
+    if (const auto &loan = binding.regional_loan)
+      return region_address(load(loan->controller), load(loan->offset), integer(loan->bytes));
     if (binding.reference_slot) return b_.CreateLoad(b_.getPtrTy(), binding.reference_slot);
     if (binding.direct_place) return binding.direct_place;
     return storage_.at(*place);
@@ -573,6 +584,11 @@ class LLVMEmission {
     return offset;
   }
   void check_region_backing(llvm::Value *offset, const Location &at) {
+    auto *valid = block("region.extent.valid"), *invalid = block("region.extent.invalid");
+    b_.CreateCondBr(b_.CreateICmpEQ(offset, integer(COD_RUNTIME_REGION_INVALID)), invalid, valid);
+    b_.SetInsertPoint(invalid);
+    fail_path(ExceptionCategory::invalid_capacity, at);
+    b_.SetInsertPoint(valid);
     auto *ready = block("region.backing.ready"), *unavailable = block("region.backing.unavailable");
     b_.CreateCondBr(b_.CreateICmpEQ(offset, integer(COD_RUNTIME_REGION_NO_BACKING)), unavailable, ready);
     b_.SetInsertPoint(unavailable);
@@ -1810,6 +1826,10 @@ class LLVMEmission {
   llvm::Value *selected_owner(const Expression &expr) {
     const auto &fact = checked_.at(&expr);
     if (fact.owners.size() != 1) throw std::logic_error("unchecked reference owner reached native transport");
+    const auto &selection = ungrouped_expression(expr);
+    if (selection.kind == Expression::Kind::name && fact.binding)
+      if (const auto &loan = bindings_.at(*fact.binding).regional_loan)
+        return load(loan->controller);
     return owner_identity(*fact.owners.begin(), expr.at);
   }
   static bool uses_here_activation(const CheckedOperation::SuppliedHere &body, const HereEntry &entry) {
@@ -2085,7 +2105,14 @@ class LLVMEmission {
     const auto &definition = program_->methods[instance.method];
     for (const auto &[owner, input] : instance.frame.owners) {
       const auto role = null_target - 1 - owner;
-      if (constructor_region && role == 0) {
+      const auto &inputs = instance.frame.inputs;
+      const auto regional = std::ranges::find(inputs, std::optional{owner}, &CheckedInput::regional_record_owner);
+      if (regional != inputs.end()) {
+        const auto operand = static_cast<size_t>(regional - inputs.begin());
+        if (current_owners.empty() || !current_owners[operand])
+          throw std::logic_error("regional record input lacks its prepared controller");
+        prepared.push_back(current_owners[operand]);
+      } else if (constructor_region && role == 0) {
         prepared.push_back(constructor_region);
       } else if (definition.exception_initializer && role == definition.source->owner_parameters.size()) {
         if (!exception_region) throw std::logic_error("initializer lacks its prepared exception owner");
@@ -3826,11 +3853,22 @@ class LLVMEmission {
     return allocate_lexical_extent(owner, bytes, data.getABITypeAlign(layout).value(), expr.at);
   }
   llvm::Value *construct_region(const Expression &make) {
-    const auto &input = *make.children.front();
-    auto *capacity_value = emit_expression(input);
-    if (!reachable()) return nullptr;
-    auto *capacity = convert(capacity_value, checked_.at(&input).type, Type::uint64);
     const auto &fact = checked_.at(&make);
+    llvm::Value *hint = integer(0);
+    llvm::Value *maximum = integer(COD_RUNTIME_REGION_NO_LIMIT);
+    bool has_maximum = false;
+    for (const auto &option : make.region_options()) {
+      const auto &written = *option->children.front();
+      const auto &input = fact.stable_workspace ? *written.children.front() : written;
+      auto *value = emit_expression(input);
+      if (!reachable()) return nullptr;
+      auto *bytes = convert(value, checked_.at(&input).type, Type::uint64);
+      if (option->text == "capacity_hint") hint = bytes;
+      else if (option->text == "max_capacity") {
+        maximum = bytes;
+        has_maximum = true;
+      } else throw std::logic_error("unchecked region option reached native acquisition");
+    }
     const auto schema_id = fact.operand_type.identity;
     auto *layout = regional_product_layout(schema_id);
     const auto &roots = program_->schemas.at(schema_id).fields;
@@ -3841,25 +3879,42 @@ class LLVMEmission {
     if (bytes > limit || alignment > alignof(std::max_align_t))
       implementation_gap(make.at, "target layout for region roots");
 
-    auto *valid = block("region.capacity.valid"), *invalid = block("region.capacity.invalid");
-    b_.CreateCondBr(b_.CreateICmpULE(capacity, integer(limit)), valid, invalid);
+    auto *invalid = block("region.capacity.invalid");
+    if (has_maximum) {
+      auto *valid = block("region.capacity.valid");
+      b_.CreateCondBr(b_.CreateICmpULE(maximum, integer(limit)), valid, invalid);
+      b_.SetInsertPoint(valid);
+    }
+    auto *prepared = slot(b_.getPtrTy(), "region.prepared.owner");
+    llvm::Value *status;
+    if (fact.stable_workspace) {
+      auto acquire = runtime("cod_lang_region_acquire_workspace", b_.getInt64Ty(),
+          {b_.getInt64Ty(), b_.getInt64Ty(), b_.getPtrTy()});
+      status = b_.CreateCall(acquire, {maximum, integer(bytes), prepared});
+    } else {
+      auto acquire = runtime("cod_lang_region_acquire_growable", b_.getInt64Ty(),
+          {b_.getInt64Ty(), b_.getInt64Ty(), b_.getInt64Ty(), b_.getPtrTy()});
+      status = b_.CreateCall(acquire, {hint, maximum, integer(bytes), prepared});
+    }
+    auto *ready = block("region.acquired"), *full = block("region.capacity.full");
+    auto *unavailable = block("region.unavailable"), *unexpected = block("region.status.invalid");
+    auto *disposition = b_.CreateSwitch(status, unexpected, 4);
+    disposition->addCase(integer(0), ready);
+    disposition->addCase(integer(COD_RUNTIME_REGION_FULL), full);
+    disposition->addCase(integer(COD_RUNTIME_REGION_INVALID), invalid);
+    disposition->addCase(integer(COD_RUNTIME_REGION_NO_BACKING), unavailable);
     b_.SetInsertPoint(invalid);
     fail_path(ExceptionCategory::invalid_capacity, make.at);
-    b_.SetInsertPoint(valid);
-    auto *allocate = block("region.allocate"), *full = block("region.capacity.full");
-    b_.CreateCondBr(b_.CreateICmpULE(integer(bytes), capacity), allocate, full);
     b_.SetInsertPoint(full);
     save_abrupt(outcome(empty_scalar(), integer(exception_id(ExceptionCategory::region_capacity_exceeded)),
-                        integer(site(make.at)), null_pointer(), integer(bytes), capacity));
+                        integer(site(make.at)), null_pointer(), integer(bytes), maximum));
     b_.CreateBr(control_->exit);
-    b_.SetInsertPoint(allocate);
-    auto acquire = runtime("cod_lang_region_acquire", b_.getPtrTy(), {b_.getInt64Ty()});
-    auto *owner = b_.CreateCall(acquire, {capacity}, "region.owner");
-    auto *ready = block("region.acquired"), *unavailable = block("region.unavailable");
-    b_.CreateCondBr(b_.CreateIsNotNull(owner), ready, unavailable);
     b_.SetInsertPoint(unavailable);
     fail_path(ExceptionCategory::out_of_memory, make.at);
+    b_.SetInsertPoint(unexpected);
+    fail_path(ExceptionCategory::unsound_runtime_typing, make.at);
     b_.SetInsertPoint(ready);
+    auto *owner = load(prepared);
 
     Control construction{control_, block("region.abandoned")};
     control_ = &construction;
@@ -4266,9 +4321,15 @@ class LLVMEmission {
   }
   llvm::Value *emit_instance_root(const Expression &expr, const CheckedOperation::InstanceRoot &root) {
     const auto &fact = checked_.at(&expr);
-    auto *receiver = view_address(arguments_.at(root.receiver));
+    auto *owner = selected_owner(expr);
+    auto *argument = arguments_.at(root.receiver);
+    const auto &input = frame_->inputs.at(root.receiver);
+    auto *receiver = input.regional_record_owner
+        ? region_address(owner, b_.CreateExtractValue(argument, 0),
+                         llvm::ConstantExpr::getSizeOf(regional_product_layout(fact.operand_type.identity)))
+        : view_address(argument);
     auto *slot = instance_root_slot(fact.operand_type.identity, receiver);
-    return load_instance_root(slot, selected_owner(expr), fact.type);
+    return load_instance_root(slot, owner, fact.type);
   }
   SelectedPlace select_region_root(const Expression &written, Projection projection = Projection::target) {
     const auto &expr = ungrouped_expression(written);
@@ -4344,6 +4405,15 @@ class LLVMEmission {
       return argument.reference == Preparation::checked
           ? checked_address(target, true, child.checked_ref_argument.value()) : target;
     };
+    if (call.callee && program_->instances.at(*call.callee).frame.inputs.at(index).regional_record_owner) {
+      if (!current_owners) throw std::logic_error("regional record argument lacks owner preparation");
+      const auto selected = prepare_reference(child);
+      if (!reachable()) return nullptr;
+      auto *target = check_selected_target(selected.address);
+      if (current_owners->empty()) current_owners->resize(call.argument_count(expr));
+      (*current_owners)[index] = selected.owner;
+      return b_.CreateInsertValue(empty_scalar(), regional_locator(selected.owner, target), 0);
+    }
     if (argument.prepares_reference_owner) {
       if (!current_owners) throw std::logic_error("current reference argument lacks owner preparation");
       // Both projections must survive preparation of all later operands.
@@ -4519,17 +4589,34 @@ class LLVMEmission {
     llvm::Value *slot = nullptr;
     llvm::Value *regional_owner = nullptr;
     bool regional_nullable_field = false;
+    llvm::Value *regional_offset = nullptr;
+    std::uint64_t regional_extent = 0;
   };
   AssignmentDestination prepare_assignment_destination(const Expression &expr) {
+    const auto &fact = checked_.at(&expr);
+    const auto &written = ungrouped_expression(fact.argument(expr, 0));
+    const auto &destination = checked_.at(&written);
+    if (expr.kind == Expression::Kind::transfer && written.kind == Expression::Kind::index &&
+        destination.regional_storage) {
+      const auto selected = select_indexed_place(written);
+      return {nullptr, selected.region, false, selected.position, selected.bytes};
+    }
     auto *prepared = prepare_argument(expr, 0);
     if (!reachable()) return {};
-    const auto &fact = checked_.at(&expr);
+    auto *address = view_address(prepared);
+    // Inline bits fields can live in a region without using its stored-reference encoding.
+    if (expr.kind == Expression::Kind::transfer && written.kind == Expression::Kind::field &&
+        destination.product_field && program_->bits_payload(destination.type) && destination.owners.size() == 1 &&
+        region_controllers_ && region_controllers_->contains(*destination.owners.begin())) {
+      auto *owner = selected_owner(written);
+      const auto bytes = module_.getDataLayout().getTypeAllocSize(inline_layout(destination.type)).getFixedValue();
+      return {nullptr, owner, false, regional_locator(owner, address), bytes};
+    }
     auto *owner = expr.kind == Expression::Kind::rebind && fact.regional_storage ? selected_owner(expr) : nullptr;
-    if (!owner) return {view_address(prepared), nullptr};
-    const auto &destination = checked_.at(&ungrouped_expression(fact.argument(expr, 0)));
+    if (!owner) return {address, nullptr};
     const bool nullable_field = destination.product_field &&
         destination.operand_type.kind != Type::exception && fact.nullable_view;
-    return {view_address(prepared), owner, nullable_field};
+    return {address, owner, nullable_field};
   }
   llvm::Value *prepare_assignment_source(const Expression &expr) {
     const auto &assignment = checked_.at(&expr);
@@ -4539,7 +4626,9 @@ class LLVMEmission {
     return reachable() ? pack_address(source) : nullptr;
   }
   llvm::Value *assign_prepared(const Expression &expr, AssignmentDestination prepared, llvm::Value *source) {
-    auto *destination = prepared.slot;
+    auto *destination = prepared.regional_offset
+        ? region_address(prepared.regional_owner, prepared.regional_offset, integer(prepared.regional_extent))
+        : prepared.slot;
     if (expr.kind == Expression::Kind::transfer) {
       const auto &type = checked_.at(&expr).operand_type;
       if (inline_aggregate_type(type))
@@ -4607,6 +4696,13 @@ class LLVMEmission {
     }
     if (binding.type == Type::never)
       return emit_expression(*declaration.children.front(), Projection::value, true);
+    if (const auto &loan = bindings_.at(*binding.binding).regional_loan) {
+      const auto selected = prepare_reference(*declaration.children.front());
+      if (!reachable()) return nullptr;
+      b_.CreateStore(selected.owner, loan->controller);
+      b_.CreateStore(regional_locator(selected.owner, selected.address), loan->offset);
+      return empty_scalar();
+    }
     if (const auto owner = saved_reference_owner_slots_.find(*binding.binding + 1);
         owner != saved_reference_owner_slots_.end()) {
       const auto saved = prepare_reference(*declaration.children.front());
@@ -5018,9 +5114,12 @@ class LLVMEmission {
   struct IndexedSelection {
     llvm::Value *position;
     llvm::Value *span = nullptr;
+    llvm::Value *region = nullptr;
     std::uint64_t bytes = 0;
   };
   llvm::Value *resolve_indexed(const IndexedSelection &selection) {
+    if (selection.region)
+      return region_address(selection.region, selection.position, integer(selection.bytes));
     return selection.span ? span_address(selection.span, selection.position, integer(selection.bytes))
                           : selection.position;
   }
@@ -5031,6 +5130,8 @@ class LLVMEmission {
     auto *view = header ? load(header) : emit_expression(array, Projection::target);
     if (!reachable()) return {};
     if (!span) view = checked_address(view, array, expr.at);
+    auto *region = !span && checked_.at(&expr).regional_storage ? selected_owner(array) : nullptr;
+    if (region) view = regional_locator(region, view);
     const auto &index_expr = *expr.children[1];
     auto *index_value = emit_expression(index_expr);
     if (!reachable()) return {};
@@ -5041,13 +5142,13 @@ class LLVMEmission {
     auto *index = b_.CreateZExtOrTrunc(convert(index_value, index_type, shape.index), b_.getInt64Ty());
     auto *element = inline_layout(shape.element);
     if (bounds_checks_) {
-      auto *address = span ? span_address(span, view, integer(array_prefix(element))) : view;
+      auto *address = resolve_indexed({view, span, region, array_prefix(element)});
       check_index_bounds(index, array_length(address), brand_backing(shape.index) == Type::integer, expr.at);
     }
-    if (span) {
+    if (span || region) {
       const auto bytes = module_.getDataLayout().getTypeAllocSize(element).getFixedValue();
       auto *displacement = b_.CreateAdd(integer(array_prefix(element)), b_.CreateMul(index, integer(bytes)));
-      return {b_.CreateAdd(view, displacement), span, bytes};
+      return {b_.CreateAdd(view, displacement), span, region, bytes};
     }
     return {b_.CreateGEP(element, array_data(view, element), index)};
   }
@@ -5770,11 +5871,14 @@ class LLVMEmission {
         auto *owner = fact.regional_storage ? selected_owner(expr) : nullptr;
         auto *layout = owner ? regional_product_layout(schema) : product_layout(schema);
         auto *address = allocate_aggregate(expr, layout, owner);
+        // A field initializer can grow the backing before the product is published.
+        auto *offset = owner && !fact.callee && !discard ? regional_locator(owner, address) : nullptr;
         if (const auto *root = std::get_if<CheckedOperation::PlacementRoot>(&fact.selected_root))
           capture_placement_root(*root, schema, address, owner);
         if (fact.callee) emit_product_initializer(expr, address, layout, owner);
         else emit_product_initializers(expr, address, owner);
         if (!reachable()) return nullptr;
+        if (offset) address = region_address(owner, offset, llvm::ConstantExpr::getSizeOf(layout));
         return discard ? empty_scalar() : address;
       }
       llvm::Value *address;
@@ -5860,6 +5964,13 @@ class LLVMEmission {
   void emit_product_fields(const Expression &expr, size_t schema_id, llvm::StructType *layout,
                            llvm::Value *address, llvm::Value *regional_owner, bool slot_relative_nullable = true) {
     const auto &schema = program_->schemas.at(schema_id);
+    const auto &data = module_.getDataLayout();
+    auto *row_offset = regional_owner ? regional_locator(regional_owner, address) : nullptr;
+    const auto field_address = [&](size_t index) {
+      auto *row = row_offset ? region_address(regional_owner, row_offset,
+          integer(data.getTypeAllocSize(layout).getFixedValue())) : address;
+      return b_.CreateStructGEP(layout, row, index);
+    };
     for (const auto &initializer : expr.initializer_items()) {
       const auto &input = *initializer->children.back();
       const auto &write = checked_.at(initializer.get());
@@ -5867,55 +5978,52 @@ class LLVMEmission {
       const auto &member = schema.fields[index];
       const bool direct = member.storage == PlaceKind::value;
       if (regional_owner && !direct) {
-        auto *slot = b_.CreateStructGEP(layout, address, index);
         if (member.type.kind == Type::raw_extent) {
           auto *descriptor = emit_expression(input, Projection::target);
           if (!reachable()) return;
-          store_extent(slot, regional_owner, descriptor);
+          store_extent(field_address(index), regional_owner, descriptor);
           continue;
         }
         const bool nullable = slot_relative_nullable && member.storage == PlaceKind::pointer;
+        llvm::Value *target;
         if (write.initialize_nested_product) {
-          auto *target = reserve_regional_row(regional_owner, regional_product_layout(member.type.identity), input.at);
+          auto *target_layout = regional_product_layout(member.type.identity);
+          target = reserve_regional_row(regional_owner, target_layout, input.at);
+          auto *target_offset = regional_locator(regional_owner, target);
           emit_product_initializers(input, target, regional_owner);
           if (!reachable()) return;
-          b_.CreateStore(regional_field_word(regional_owner, slot, target, nullable), slot);
-          continue;
-        }
-        llvm::Value *offset;
-        if (write.initialize_nested_array) {
-          auto *target = emit_array_construction(input, false, regional_owner);
+          target = region_address(regional_owner, target_offset,
+              integer(data.getTypeAllocSize(target_layout).getFixedValue()));
+        } else if (write.initialize_nested_array) {
+          target = emit_array_construction(input, false, regional_owner);
           if (!reachable()) return;
-          offset = regional_field_word(regional_owner, slot, target, nullable);
         } else if (write.allocates_scalar_field) {
           auto *scalar = native_type(member.type);
-          const auto &data = module_.getDataLayout();
           auto *bytes = integer(data.getTypeAllocSize(scalar).getFixedValue());
-          offset = reserve_region_extent(regional_owner, bytes, data.getABITypeAlign(scalar).value(), initializer->at);
+          auto *offset = reserve_region_extent(regional_owner, bytes, data.getABITypeAlign(scalar).value(), initializer->at);
           auto *value = emit_expression(input);
           if (!reachable()) return;
-          auto *target = region_address(regional_owner, offset, bytes);
+          target = region_address(regional_owner, offset, bytes);
           assign_place(target, convert_result(*initializer, input, value), *initializer, &CheckedOperation::operand_type);
-          if (nullable) offset = regional_field_word(regional_owner, slot, target, true);
         } else {
-          auto *target = emit_expression(input, Projection::target);
+          target = emit_expression(input, Projection::target);
           if (!reachable()) return;
-          offset = regional_field_word(regional_owner, slot, target, nullable);
         }
-        b_.CreateStore(offset, slot);
+        auto *slot = field_address(index);
+        b_.CreateStore(regional_field_word(regional_owner, slot, target, nullable), slot);
       } else if (member.direct_text_place()) {
-        emit_text_transfer(*initializer, b_.CreateStructGEP(layout, address, index));
+        emit_text_transfer(*initializer, field_address(index));
       } else if (write.initialize_nested_product) {
-        emit_product_initializers(input, b_.CreateStructGEP(layout, address, index));
+        emit_product_initializers(input, field_address(index), regional_owner);
       } else if (direct && inline_aggregate_type(member.type)) {
         auto *value = emit_aggregate_source(input);
         if (!reachable()) return;
-        auto *field = b_.CreateStructGEP(layout, address, index);
+        auto *field = field_address(index);
         b_.CreateCall(bits_transfer(member.type), {field, value});
       } else {
         auto *value = emit_expression(input, direct ? Projection::value : Projection::target);
         if (!reachable()) return;
-        auto *field = b_.CreateStructGEP(layout, address, index);
+        auto *field = field_address(index);
         if (direct) assign_place(field, convert_result(*initializer, input, value), *initializer, &CheckedOperation::operand_type);
         else b_.CreateStore(value, field);
       }
@@ -6076,7 +6184,7 @@ class LLVMEmission {
   }
   void begin(llvm::Function *function, const std::vector<CheckedStorage> &storage, const std::vector<CheckedBinding> &bindings,
              const CheckedFrame &frame, const LexicalSpanFrame *span_frame = nullptr) {
-    function_ = function; arguments_.clear(); here_arguments_.clear(); here_destination_ = nullptr;
+    function_ = function; frame_ = nullptr; arguments_.clear(); here_arguments_.clear(); here_destination_ = nullptr;
     for (size_t i = 0; i < frame.inputs.size(); ++i) arguments_.push_back(function->getArg(i));
     b_.SetInsertPoint(block("entry")); finish_ = block("completion"); scope_ = nullptr; control_ = nullptr;
     owner_identities_.clear();
@@ -6144,9 +6252,22 @@ class LLVMEmission {
     }
     bindings_.clear();
     for (const auto &binding : bindings) bindings_.push_back({binding.value_binding});
-    for (size_t i = 0; i < frame.inputs.size(); ++i) if (frame.inputs[i].binding_slot) {
-      const auto &place = storage.at(frame.inputs[i].place);
+    const auto make_regional_loan = [&](const Type &type) {
+      const auto bytes =
+          module_.getDataLayout().getTypeAllocSize(regional_field_target_layout(type)).getFixedValue();
+      return RegionalLoan{slot(b_.getPtrTy(), "region.loan.owner"), slot(b_.getInt64Ty(), "region.loan.offset"), bytes};
+    };
+    for (size_t i = 0; i < frame.inputs.size(); ++i) {
+      const auto &input = frame.inputs[i];
+      const auto &place = storage.at(input.place);
       auto &binding = bindings_.at(place.binding);
+      if (input.regional_record_owner) {
+        auto loan = make_regional_loan(place.type);
+        b_.CreateStore(owner_identities_.at(*input.regional_record_owner), loan.controller);
+        b_.CreateStore(b_.CreateExtractValue(arguments_[i], 0), loan.offset);
+        binding.regional_loan = loan;
+      }
+      if (!input.binding_slot) continue;
       const auto address = view_address(arguments_[i]);
       // A native handle slot stores the entire two-word selection inline.
       if (place.type.kind == Type::native_handle) binding.direct_place = address;
@@ -6155,14 +6276,18 @@ class LLVMEmission {
     for (size_t i = 0; i < bindings.size(); ++i) {
       auto &binding = bindings_[i];
       const auto &declaration = bindings[i];
-      if (span_headers_.contains(i)) continue;
+      if (span_headers_.contains(i) || binding.regional_loan) continue;
+      if (declaration.retained_regional_target && !declaration.native_reference_slot) {
+        binding.regional_loan = make_regional_loan(declaration.type);
+        continue;
+      }
       if (!binding.reference_slot && !binding.direct_place && !declaration.value_binding)
         binding.reference_slot = slot(b_.getPtrTy(), "reference.target");
     }
     for (size_t i = 0; i < arguments_.size(); ++i) {
       const auto &input = frame.inputs[i];
       const auto place = input.place, binding = storage.at(place).binding;
-      if (input.binding_slot) continue;
+      if (input.binding_slot || input.regional_record_owner) continue;
       if (const auto header = span_headers_.find(binding); header != span_headers_.end()) {
         b_.CreateStore(b_.CreateExtractValue(arguments_[i], 0), header->second);
         continue;
@@ -6212,6 +6337,7 @@ class LLVMEmission {
     if (function->arg_size() != call.parameter_count() + delayed_inputs)
       throw std::logic_error("native body disagrees with its parameter roles");
     begin(function, layout.storage, layout.bindings, layout.frame, lexical_span_layouts_.frame(layout.method));
+    frame_ = &layout.frame;
     current_group_entry_ = call.here_group ? &here_entries_.at(*method.instance) : nullptr;
     result_mode_ = layout.result.mode;
     if (call.aggregate_destination) aggregate_body_result_ = &*layout.result.type;

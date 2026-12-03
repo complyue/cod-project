@@ -54,6 +54,7 @@ export data HereObjectSite {
     supplier_drain:bool,
     reads_supplier_return:bool,
     lends_return_view:bool,
+    captured_slot:bool,
 }
 export array HereObjectSites[UInt64]:HereObjectSite;
 
@@ -446,6 +447,7 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
                             place <- place; offset <- no_node(); requires_binding <- requires_binding;
                             indirect <- array_slot_alias(facts, place); initializes_word <- false
                         };
+                        here[place].captured_slot <- true;
                         here[at].next <- here[outline].first_capture;
                         here[outline].first_capture <- at;
                         (here[outline].capture_count <- here[outline].capture_count + 1:UInt64):void;

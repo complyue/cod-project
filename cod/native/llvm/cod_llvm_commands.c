@@ -1029,6 +1029,27 @@ static bool cod_llvm_construct_region(cod_llvm_construction *state, cod_llvm_com
       cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, owner, state->word, ""));
       return true;
     }
+    case COD_LLVM_REGION_ACQUIRE_GROWABLE:
+    case COD_LLVM_REGION_ACQUIRE_WORKSPACE: {
+      const bool workspace = command.opcode == COD_LLVM_REGION_ACQUIRE_WORKSPACE;
+      if (a + 1 >= slots || b >= slots || c >= slots || (workspace ? d != 0 : d >= slots)) return false;
+      LLVMValueRef owner = cod_llvm_allocate_words(state, 1);
+      LLVMBuildStore(builder, LLVMConstNull(state->pointer), owner);
+      LLVMValueRef status;
+      if (workspace) {
+        LLVMTypeRef types[] = {state->word, state->word, state->pointer};
+        LLVMValueRef args[] = {cod_llvm_read_word(state, b), cod_llvm_read_word(state, c), owner};
+        status = cod_llvm_runtime_call(state, "cod_lang_region_acquire_workspace", state->word, types, args, 3);
+      } else {
+        LLVMTypeRef types[] = {state->word, state->word, state->word, state->pointer};
+        LLVMValueRef args[] = {cod_llvm_read_word(state, b), cod_llvm_read_word(state, c), cod_llvm_read_word(state, d), owner};
+        status = cod_llvm_runtime_call(state, "cod_lang_region_acquire_growable", state->word, types, args, 4);
+      }
+      cod_llvm_write_word(state, a, status);
+      LLVMValueRef acquired = LLVMBuildLoad2(builder, state->pointer, owner, "");
+      cod_llvm_write_word(state, a + 1, LLVMBuildPtrToInt(builder, acquired, state->word, ""));
+      return true;
+    }
     case COD_LLVM_REGION_RESERVE:
     case COD_LLVM_LEXICAL_SPAN_RESERVE: {
       if (b >= slots || c >= slots || !d || d > _Alignof(max_align_t) || (d & (d - 1))) return false;
@@ -1295,6 +1316,8 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
       return true;
     }
     case COD_LLVM_REGION_ACQUIRE:
+    case COD_LLVM_REGION_ACQUIRE_GROWABLE:
+    case COD_LLVM_REGION_ACQUIRE_WORKSPACE:
     case COD_LLVM_REGION_RESERVE:
     case COD_LLVM_REGION_ADDRESS:
     case COD_LLVM_REGION_RELEASE:

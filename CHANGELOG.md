@@ -9,6 +9,11 @@
 
 The user settled the native-buffer case with “CoD按 native C 是一个绝对指针的 virtual owner 来理解和追踪”. [P-849](design/DesignAuthorityRegistry.md#p-849) preserves ordinary cross-owner slot and target semantics. In the [existing provider](https://github.com/complyue/cod-project/blob/7a4b49c586efb5975ef02dd778cb627b31e41675/applications/cod-booter/native/source_use_provider.c) a single revision lends two native arrays. Forward a line reference using its absolute C pointer and original loan, then read its ordinary byte positions. A regional loan forwarded through C keeps its CoD owner and offset. [Native virtual owner contract](applications/cod-booter/docs/LLVMInterop.md#native-c-as-a-virtual-owner)
 
+## 2026-12-03 — Preserve selected places across private RAM growth
+
+<a id="k-booter-private-ram-growth-20261203"></a>
+**K-BOOTER-PRIVATE-RAM-GROWTH-20261203.** Linux private RAM growth keeps the live owner and object offsets when backing moves. The seed and booter preserve selected indexed places, inline fields, fixed array and record borrows, and prepared ordinary record arguments. An allocating right operand can move the backing and rebind the source slot while the transfer still reaches the original field. A refused grow leaves the prior contents usable. The original and continued mixed-vector workloads return 1329 with one release, including a real move and further growth through both original Reuse managers. Both booter generations reproduce the complete compiler object and C providers. Dense512 maxima are 72,712 KiB for declarations, 73,408 KiB for providers and 96,548 KiB for object emission. Generated C loans across reentry, movable deque loans and file-backed builders remain open. [Field implementation](https://github.com/complyue/cod-project/commit/2aa80acb9e83f1c489d5ab638c77384b5572c1dd) · [Live growth contract](design/RegionalAndLexicalStorageRefactor.md#live-growth-of-private-regions)
+
 ## 2026-12-03 — Resolve CoD payloads in each resumed C callback frame
 
 <a id="h-callback-owner-address-20261203"></a>

@@ -82,6 +82,21 @@ export func capacity_word(source:const SourceBytes in S, token:const Token in T)
     return word_is(source, token, "capacity")
 }
 
+export func capacity_hint_word(source:const SourceBytes in S, token:const Token in T) -> bool
+    where {const owner S, const owner T} {
+    return word_is(source, token, "capacity_hint")
+}
+
+export func max_capacity_word(source:const SourceBytes in S, token:const Token in T) -> bool
+    where {const owner S, const owner T} {
+    return word_is(source, token, "max_capacity")
+}
+
+export func publish_hint_word(source:const SourceBytes in S, token:const Token in T) -> bool
+    where {const owner S, const owner T} {
+    return word_is(source, token, "publish_hint")
+}
+
 export func defer_word(source:const SourceBytes in S, token:const Token in T) -> bool
     where {const owner S, const owner T} {
     return word_is(source, token, "defer")

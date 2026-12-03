@@ -177,6 +177,7 @@ struct CheckedOperation {
   std::optional<std::variant<ProjectReference, BorrowedCallOwner>> prepared_reference;
   // Interpret the selected owner's word as a region controller for this operation.
   bool regional_storage = false;
+  bool stable_workspace = false;
   bool allocates_scalar_field = false;
   struct NativeAcquisition {
     size_t constructor;
@@ -402,6 +403,9 @@ struct CheckedBinding {
   PayloadReadiness readiness = PayloadReadiness::ready;
   // A fixed binding retains the inline backing of a checked regional array allocation.
   bool regional_inline_array = false;
+  bool retained_regional_target = false;
+  // Rebinding or an exposed binding slot can still require the native slot.
+  bool native_reference_slot = false;
 };
 
 enum class ResultMode { value, borrowed_ref, borrowed_ptr, borrowed_handle, owned_region, owned_exception };
@@ -424,6 +428,8 @@ struct CheckedInput {
   size_t place;
   ArgumentMode mode;
   bool binding_slot = false;
+  // An ordinary record input carries an offset paired with this owner input.
+  std::optional<size_t> regional_record_owner = {};
   bool operator==(const CheckedInput &) const = default;
 };
 struct CheckedFrame {

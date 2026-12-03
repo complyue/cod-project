@@ -33,7 +33,7 @@ using "./../semantics/CaseSchemas.cod" {
         IndexedAggregateLoan, IndexedAggregateDestination, AggregateLoanInvocation,
         CaseProductField, CaseSumProjection, CaseSumReceipt, ReceiptCaseSubject, IndexedCaseSubject, LexicalSumRebind,
         BitsValueResult, BitsReturnSnapshot, ValueCaseSubject,
-        DirectRegionAcquisition, RegionLocalAcquisition, RegionLocalTransfer, RegionParameter, RegionRootField, RegionalRootBorrow,
+        DirectRegionAcquisition, WorkspaceRegionLimit, RegionLocalAcquisition, RegionLocalTransfer, RegionParameter, RegionRootField, RegionalRootBorrow,
         RegionFactory, RegionFactoryCallee, RegionReturn, ProtectedRegionInitializer,
         RegionReferenceInitializer, RegionalArrayInitializer,
         ArrayFieldRecordFormal, ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer,
@@ -59,7 +59,8 @@ export data ObjectAggregateOperation =
     } |
     SnapshotProductArgument { words:UInt64, layout:UInt64, } |
     SnapshotProductLocal { words:UInt64, layout:UInt64, } |
-    AcquireRegion { capacity:UInt64, words:UInt64, first:UInt64, } |
+    AcquireRegion { capacity_hint:UInt64, max_capacity:UInt64, words:UInt64, first:UInt64, workspace:bool, } |
+    WorkspaceRegionLimitValue { input:UInt64, } |
     BindRegion { input:UInt64, } |
     TransferRegion { source:UInt64, input:UInt64, } |
     ReceiveRegionParameter { place:UInt64, } |
@@ -342,7 +343,7 @@ func complete_copy_layout(kind:UInt8, module:UInt64, declaration:UInt64, table:c
 func prepare_construction(cases:const ConstructorCaseFacts in C, links:const NameWork in N,
     facts:const OperandFacts in F, layouts:const AggregateFacts in L, interfaces:const ModuleInterfaces in I,
     local_types:const ModuleInterfaces in T, prefixes:const LayoutPrefixes in B, plans:ObjectAggregateSites in P,
-    at:UInt64, type:const DeclaredType in D, tag:UInt64, first:UInt64, last:UInt64, capacity:UInt64) -> UInt64
+    at:UInt64, type:const DeclaredType in D, tag:UInt64, first:UInt64, last:UInt64) -> UInt64
     where {const owner C, const owner N, const owner F, const owner L, const owner I,
         const owner T, const owner B, owner P, const owner D} {
     val words <- object_extent(type, layouts, interfaces, prefixes.imported);
@@ -356,10 +357,13 @@ func prepare_construction(cases:const ConstructorCaseFacts in C, links:const Nam
     val single_word <- false;
     for (unused in 0:UInt64 .. at + 1:UInt64) {
         if (site == no_node()) {
-            if (capacity == no_node()) {
-                (plans[at] <- make ConstructBits { words <- words; tag <- tag; first <- first }):void
-            } else {
-                (plans[at] <- make AcquireRegion { capacity <- capacity; words <- words; first <- first }):void
+            case cases[at] of {
+                DirectRegionAcquisition { val capacity_hint <-, val max_capacity <-, } -> {
+                    (plans[at] <- make AcquireRegion { capacity_hint <- capacity_hint; max_capacity <- max_capacity;
+                        words <- words; first <- first; workspace <- max_capacity < at &&
+                            (case cases[max_capacity] of { WorkspaceRegionLimit -> true; _ -> false }) }):void
+                };
+                _ -> { (plans[at] <- make ConstructBits { words <- words; tag <- tag; first <- first }):void }
             };
             return no_node()
         };
@@ -384,7 +388,7 @@ func prepare_construction(cases:const ConstructorCaseFacts in C, links:const Nam
                 (site <- next):void
             };
             RegionReferenceInitializer { val acquisition <-, val field <-, val operand <-, } -> {
-                if (capacity == no_node() || acquisition != at || operand >= site) return site;
+                if (type.kind != named_region_schema() || acquisition != at || operand >= site) return site;
                 offset <- field_word_offset(0:UInt64, field, layouts, interfaces, prefixes.imported, true);
                 next <- if (site == last) { no_node() } else { (links[site].next) };
                 if (offset >= words || (site != last && (next <= site || next > last))) return site;
@@ -862,19 +866,22 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             };
             BitsConstruction { val type <- value_type, val tag <-, val first <- first_initializer, val last <- last_initializer, } -> {
                 problem <- prepare_construction(cases, links, facts, layouts, interfaces, local_types,
-                    prefixes, plans, at, type, tag, first, last, no_node());
+                    prefixes, plans, at, type, tag, first, last);
                 if (problem != no_node()) return problem
             };
             DirectRegionAcquisition {
-                val schema <-, val capacity <-, val first <- first_initializer, val last <- last_initializer,
+                val schema <-, val first <- first_initializer, val last <- last_initializer,
             } -> {
                 root_type.identity <- schema;
                 problem <- prepare_construction(cases, links, facts, layouts, interfaces, local_types,
-                    prefixes, plans, at, root_type, no_node(), first, last, capacity);
+                    prefixes, plans, at, root_type, no_node(), first, last);
                 if (problem != no_node()) return problem
             };
             RegionLocalAcquisition { val input <-, } -> {
                 (plans[at] <- make BindRegion { input <- input }):void
+            };
+            WorkspaceRegionLimit { val input <-, } -> {
+                (plans[at] <- make WorkspaceRegionLimitValue { input <- input }):void
             };
             RegionParameter { val place <-, } -> {
                 (plans[at] <- make ReceiveRegionParameter { place <- place }):void
