@@ -139,7 +139,9 @@ The [seed view generator](../../../cod/native/provider_here.h), [booter view gen
 
 Both compilers can pass a readonly regional array to a C operation that invokes a `here` callback with a native-owned offer. The linked booter callers resolve Sample before and after reentry for both local and imported provider declarations. A second booter case resolves offset 24 in two distinct owners and reads each original target. Both compilers preserve the supplier’s return on abrupt completion and release the handle and region once each.
 
-In the linked seed growth case, CoD grew the region through a forwarded owner role during the callback and rebound the slot used to select the original Sample. C resolved the original two bytes at offset 24 and read 17 and 31 after the move and after a handled refusal. A later-operand case moved the backing before C entry and preserved both prepared loans. The corresponding booter capture across callback growth, lexical arrays in this signature, and the two-frame case remain open.
+The seed grows through a forwarded owner role during the callback. The booter growth cases capture a writable local region and keep the captured array slots relative to that region. With either compiler, CoD rebinds the source slot to the new tail. C resolves the original bytes at offset 24 and reads 17 and 31 after the move and after a handled refusal. The booter also reads the original byte through a captured CoD alias after movement. Its abrupt-exit case resolves the loan during C cleanup while the owner is still live.
+
+The seed also verifies movement during later argument evaluation before C entry. Booter capture through a forwarded owner, passing a captured regional reference slot to a separate `ref var` formal, lexical arrays in this signature, and the two-frame case remain open.
 
 The instrumented one-callback comparator supplied the owner and locator in its test provider. C resolved original offset 24 and read 17 and 31 after a callback moved the backing and rebound the source slot. After a handled growth refusal it read the same bytes at the old base.
 

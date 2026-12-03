@@ -5344,6 +5344,15 @@ export func checked_native_supplier_owner(views:const SuppliedViews in V, call:U
     }
 }
 
+export func mixed_native_here_call(views:const SuppliedViews in V, call:UInt64) -> bool where {const owner V} {
+    if (call >= views.size) return false;
+    return case views[call] of {
+        BoundNativeHere { val arity <-, } -> arity > 1:UInt64;
+        PreparedObjectNativeHere { val arity <-, } -> arity > 1:UInt64;
+        _ -> false
+    }
+}
+
 export func prepared_synchronous_group(views:const SuppliedViews in V, wrapper:UInt64)
     -> bool where {const owner V} {
     if (wrapper >= views.size) return false;

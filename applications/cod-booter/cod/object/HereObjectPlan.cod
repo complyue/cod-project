@@ -17,7 +17,7 @@ using "./../semantics/NameResolution.cod" {
     NameBindings, NameWork, local_binding, formal_binding, loop_index, here_receiver_binding, return_pattern_binding,
 };
 using "./../semantics/NativeDeclarations.cod" {
-    SuppliedViews, checked_native_supplier_owner,
+    SuppliedViews, checked_native_supplier_owner, mixed_native_here_call,
     SuppliedView { OrdinaryHereCall, OrdinaryHereArgument, OrdinaryHereInvocation,
         OrdinaryHereBody, OrdinaryHereWrapper, OrdinaryHereReceiver, OrdinaryHereArrayReceiver,
         ImportedHereCall, ImportedHereArrayReceiver, PreparedObjectNativeHere },
@@ -28,7 +28,9 @@ using "./../semantics/OperandChecking.cod" {
 };
 using "./../semantics/CompletionChecking.cod" CompletionSites;
 using "./../semantics/CaseSchemas.cod" {
-    ConstructorCaseFacts, ConstructorCaseFact { StoredArrayField, StoredProductReference, RegionRootField, RegionLocalAcquisition },
+    ConstructorCaseFacts, ConstructorCaseFact {
+        StoredArrayField, StoredProductReference, RegionRootField, RegionLocalAcquisition, RegionLocalTransfer, RegionParameter
+    },
 };
 using "./NativeCommands.cod" slot;
 
@@ -55,10 +57,15 @@ export data HereObjectSite {
     reads_supplier_return:bool,
     lends_return_view:bool,
     captured_slot:bool,
+    # The reference slot stores its array header's offset in the actual region.
+    regional_array_slot:bool,
 }
 export array HereObjectSites[UInt64]:HereObjectSite;
 
-export data HereOwnerCapture { word:UInt64, next:UInt64, }
+export data HereOwnerStorage =
+    CapturedOwnerWord { word:UInt64, } |
+    CapturedRegionController { owner_site:UInt64, };
+export data HereOwnerCapture { storage:HereOwnerStorage, next:UInt64, }
 export array HereOwnerCaptures[UInt64]:HereOwnerCapture;
 
 export func needs_here_outcomes(nodes:const ExprNodes in N, views:const SuppliedViews in V, used:UInt64)
@@ -177,21 +184,35 @@ func capturable_place(nodes:const ExprNodes in N, facts:const OperandFacts in F,
 func regional_here_owner(cases:const ConstructorCaseFacts in C, owner_site:UInt64) -> bool
     where {const owner C} {
     return owner_site < cases.size &&
-        (case cases[owner_site] of { RegionLocalAcquisition -> true; _ -> false })
+        (case cases[owner_site] of {
+            RegionLocalAcquisition -> true;
+            RegionLocalTransfer -> true;
+            RegionParameter -> true;
+            _ -> false
+        })
 }
 
 func capture_here_owner(cases:const ConstructorCaseFacts in I, facts:const OperandFacts in F,
     completes:const CompletionSites in S, here:HereObjectSites in H, owners:HereOwnerCaptures in H,
-    count:UInt64 in C, outline:UInt64, owner_site:UInt64, used:UInt64) -> bool
+    count:UInt64 in C, outline:UInt64, owner_site:UInt64, used:UInt64, capture_controller:bool) -> bool
     where {const owner I, const owner F, const owner S, owner H, owner C} {
     if (owner_site == no_node()) return true;
     if (owner_site >= used) return false;
     if (owner_site == outline || completes[owner_site].supplied_body == outline ||
         here[owner_site].owner_seen_by == outline) return true;
     val chain <- facts[owner_site].owner_chain;
-    if (chain == no_node() || count >= owners.size ||
-        regional_here_owner(cases, owner_site)) return false;
-    owners[count] <- make HereOwnerCapture { word <- slot(chain); next <- here[outline].first_owner };
+    val regional <- regional_here_owner(cases, owner_site);
+    if (count >= owners.size || (if (regional) { !capture_controller } else { chain == no_node() }))
+        return false;
+    if (regional) {
+        (owners[count] <- make HereOwnerCapture {
+            storage <- make CapturedRegionController { owner_site <- owner_site }; next <- here[outline].first_owner
+        }):void
+    } else {
+        (owners[count] <- make HereOwnerCapture {
+            storage <- make CapturedOwnerWord { word <- slot(chain) }; next <- here[outline].first_owner
+        }):void
+    };
     here[owner_site].owner_seen_by <- outline;
     here[outline].first_owner <- count;
     here[outline].owners <- here[outline].owners + 1:UInt64;
@@ -199,22 +220,45 @@ func capture_here_owner(cases:const ConstructorCaseFacts in I, facts:const Opera
     return true
 }
 
+func has_captured_controller(here:const HereObjectSites in H, owners:const HereOwnerCaptures in H,
+    outline:UInt64, owner_site:UInt64) -> bool where {const owner H} {
+    if (here[owner_site].owner_seen_by == outline) return true;
+    val row <- here[outline].first_owner;
+    for (unused in 0:UInt64 .. here[outline].owners) {
+        if (case owners[row].storage of {
+            CapturedRegionController { val owner <- owner_site, } -> owner == owner_site;
+            _ -> false
+        }) return true;
+        row <- owners[row].next
+    };
+    return false
+}
+
 data ScalarCapture { outline:UInt64, offset:UInt64, }
 array ScalarCaptures[UInt64]:ScalarCapture;
 
 # Keep the bound occurrence links available to lowering. Assign one word to
 # each represented scalar slot, with its first occurrence initializing it.
-func complete_capture_layout(facts:const OperandFacts in F, here:HereObjectSites in H,
-    scalars:ScalarCaptures in S, outline:UInt64) -> UInt64
-    where {const owner F, owner H, owner S} {
+func complete_capture_layout(facts:const OperandFacts in F, cases:const ConstructorCaseFacts in I,
+    completes:const CompletionSites in C, here:HereObjectSites in H, owners:HereOwnerCaptures in H,
+    owner_count:UInt64 in O, scalars:ScalarCaptures in S, outline:UInt64, used:UInt64) -> UInt64
+    where {const owner F, const owner I, const owner C, owner H, owner O, owner S} {
     val use <- here[outline].first_capture;
     val words <- 0:UInt64;
     val offset <- no_node();
+    val owner_site <- no_node();
     val is_scalar <- false;
     val initializes_word <- false;
     for (unused in 0:UInt64 .. here[outline].capture_count) {
         case here[use].operation of {
             HereCaptureUse { val place <-, val requires_binding <-, val indirect <-, } -> {
+                if (here[place].regional_array_slot) {
+                    owner_site <- facts[place].owner;
+                    if (!has_captured_controller(here, owners, outline, owner_site) &&
+                        !capture_here_owner(cases, facts, completes, here, owners, owner_count,
+                            outline, owner_site, used, true)) return use;
+                    (here[owner_site].owner_seen_by <- outline):void
+                };
                 is_scalar <- scalar_kind(facts[place].kind);
                 initializes_word <- !is_scalar || scalars[place].outline != outline;
                 if (initializes_word) {
@@ -239,15 +283,17 @@ func complete_capture_layout(facts:const OperandFacts in F, here:HereObjectSites
     return no_node()
 }
 
-func complete_here_capture_layouts(facts:const OperandFacts in F, here:HereObjectSites in H,
-    first_outline:UInt64, used:UInt64) -> UInt64 where {const owner F, owner H} {
+func complete_here_capture_layouts(facts:const OperandFacts in F, cases:const ConstructorCaseFacts in I,
+    completes:const CompletionSites in C, here:HereObjectSites in H, owners:HereOwnerCaptures in H,
+    owner_count:UInt64 in O, first_outline:UInt64, used:UInt64) -> UInt64
+    where {const owner F, const owner I, const owner C, owner H, owner O} {
     if (first_outline == no_node()) return no_node();
     ref scalars = make ScalarCaptures(used, make ScalarCapture { outline <- no_node(); offset <- no_node() });
     val outline <- first_outline;
     val problem <- no_node();
     for (index in 0:UInt64 .. used) {
         if (outline == no_node()) return no_node();
-        problem <- complete_capture_layout(facts, here, scalars, outline);
+        problem <- complete_capture_layout(facts, cases, completes, here, owners, owner_count, scalars, outline, used);
         if (problem != no_node()) return problem;
         (outline <- here[outline].next):void
     };
@@ -282,6 +328,8 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
     val local_pattern <- false;
     val delayed <- no_node();
     val imported <- false;
+    val mixed_native <- false;
+    val regional_array <- false;
     val requires_binding <- false;
     val actual_owner <- no_node();
     ref owner_count = make UInt64 { 0:UInt64 };
@@ -373,6 +421,10 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
                     case views[call] of { ImportedHereCall -> true; _ -> false };
                 _ -> false
             };
+            mixed_native <- case views[outline] of {
+                OrdinaryHereBody { val call <-, } -> mixed_native_here_call(views, call);
+                _ -> false
+            };
             if (group_literal(here, outline) && inspect_returning(nodes, revision, used, at, returning)) {
                 supplier_scope <- case here[outline].operation of {
                     HereOutline { val body <-, } -> (names[body].scope);
@@ -390,19 +442,19 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
                     here[outline].reads_supplier_return <- true;
                     here[supplier_scope].lends_return_view <- true;
                     if (facts[at].owner != no_node() &&
-                        (!capture_here_owner(cases, facts, completes, here, owners, owner_count, outline, facts[at].owner, used) ||
-                         !capture_here_owner(cases, facts, completes, here, owners, owner_count, outline, facts[at].selection, used)))
+                        (!capture_here_owner(cases, facts, completes, here, owners, owner_count, outline, facts[at].owner, used, mixed_native) ||
+                         !capture_here_owner(cases, facts, completes, here, owners, owner_count, outline, facts[at].selection, used, mixed_native)))
                         return at
                 }
             };
             # Prepared owner arguments can use the supplier's owner words
             # even when the group binds the target from its return state.
-            if (imported || group_literal(here, outline)) {
+            if (imported || mixed_native || group_literal(here, outline)) {
                 actual_owner <- if (facts[at].owner_chain == no_node()) { no_node() } else { (facts[at].owner) };
-                if (!capture_here_owner(cases, facts, completes, here, owners, owner_count, outline, actual_owner, used))
+                if (!capture_here_owner(cases, facts, completes, here, owners, owner_count, outline, actual_owner, used, mixed_native))
                     return at;
-                if (imported && !capture_here_owner(cases, facts, completes, here, owners, owner_count, outline,
-                    facts[at].allocation_owner, used)) return at;
+                if ((imported || mixed_native) && !capture_here_owner(cases, facts, completes, here, owners, owner_count, outline,
+                    facts[at].allocation_owner, used, mixed_native)) return at;
                 if (at < cases.size) {
                     actual_owner <- case cases[at] of {
                         StoredArrayField { val owner_site <-, val formal_owner <-, } ->
@@ -413,7 +465,7 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
                         _ -> no_node()
                     };
                     if (!capture_here_owner(cases, facts, completes, here, owners, owner_count,
-                        outline, actual_owner, used)) return at
+                        outline, actual_owner, used, mixed_native)) return at
                 }
             };
             if (name_syntax(nodes, used, at) == OrdinaryName) {
@@ -434,11 +486,17 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
                                 trailing_sites[call] != no_node() && here[trailing_sites[call]].next == outline;
                             _ -> false
                         })) {
+                        regional_array <- mixed_native && binding == local_binding() &&
+                            facts[place].kind == source_array_loan() && facts[place].reception == borrowed_ref() &&
+                            regional_here_owner(cases, facts[place].owner);
                         if (facts[place].reservation != no_node() ||
-                            !capturable_place(nodes, facts, used, place, binding, imported))
+                            (!regional_array && !capturable_place(nodes, facts, used, place, binding, imported)))
                             return at;
+                        if (regional_array) {
+                            (here[place].regional_array_slot <- true):void
+                        };
                         requires_binding <- names[place].runtime_state == GuardsInitialization;
-                        if (requires_binding && !imported) return at;
+                        if (requires_binding && !imported && !regional_array) return at;
                         if (here[outline].first_capture == no_node()) {
                             here[outline].next <- first_capture_outline;
                             (first_capture_outline <- outline):void
@@ -456,5 +514,5 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
             };
         };
     };
-    return complete_here_capture_layouts(facts, here, first_capture_outline, used)
+    return complete_here_capture_layouts(facts, cases, completes, here, owners, owner_count, first_capture_outline, used)
 }
