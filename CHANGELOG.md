@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-02 — Preserve raw packed backing in closed generic products
+
+<a id="k-closed-generic-raw-backing-20261202"></a>
+**K-CLOSED-GENERIC-RAW-BACKING-20261202.** Closed generic products retain a raw reference to an admitted packed named-array member through initialization, import, rename, selection and rebind. Indexed initialization and asserted reads use the actual backing and owner, and the ready header supplies the count. The focused controls reject unasserted reads, raw-to-ready bindings and invalid access or ownership. The booter also rejects the unsupported raw field operations in a type-generic body at the reached call. [Seed implementation](https://github.com/complyue/cod-project/commit/cf72ee1a3f77da6967841e1fbf0bdbbb3fbb1a75) · [Booter implementation](https://github.com/complyue/cod-project/commit/587968107773347513dac25a4c9d158e3cf567c0)
+
 ## 2026-12-02 — Link the vector split and supply hosted entry directories and project roots
 
 <a id="k-booter-cross-module-vector-publication-20261202"></a>
