@@ -1889,6 +1889,14 @@ func record_nominal_origins(nodes:const ExprNodes in N, names:const NameBindings
     };
     val definition <- enclosing_callable(nodes, names, names[at].scope);
     if (definition >= used || sites[definition].nominal_origins != (CollectingNominalOrigins:NominalOrigins)) return;
+    # Formal roles and result annotations are checked signature syntax.
+    # Entered operations start after the exact ordinary callable's header.
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    if (inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable) {
+        (sites[definition].nominal_origins <- (OpenNominalOrigins:NominalOrigins)):void;
+        return
+    };
+    if (at <= callable.signature) return;
     if (exact_named_throw(nodes, at)) {
         if (sites[at].event == definite_failure()) {
             retain_nominal_origin(sites, definition, sites[at].category_module, sites[at].category);
@@ -3583,8 +3591,9 @@ func prepare_completion_context(nodes:const ExprNodes in N, tree:const ParseResu
                 return false;
             };
             sites[at].throws_clause <- failure;
-            if (form == ModuleCallable && callable.body < at && names[at].kind == callable_binding() &&
-                names[at].declaration == at && sites[at].event != skipped_operand() && needs_body_check(demand, at)) {
+            if (form == ModuleCallable && callable.signature < callable.body && callable.body < at &&
+                names[at].kind == callable_binding() && names[at].declaration == at && !names[at].template_body &&
+                sites[at].event != skipped_operand() && needs_body_check(demand, at)) {
                 (sites[at].nominal_origins <- (CollectingNominalOrigins:NominalOrigins)):void
             }
         };
