@@ -142,6 +142,7 @@ using "./NameResolution.cod" {
 using "./../graph/ModuleExports.cod" {
     SelectedExports, symbol_export, print_export_identity,
     exception_root_identity, exception_type_export, text_size_export, text_byte_export, text_slice_export, builder_append_export, lexical_result_export,
+    workspace_limit_export,
         callable_export, ordinary_callable_shape, array_slot_callable_shape, enum_export, array_export,
     generic_callable_export,
 };
@@ -4785,7 +4786,7 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
             return check_imported_call(nodes, names, selected, links, facts, cases, views, at, arguments, used, revision,
                 source_only, selected[site:AstRow].shape == array_slot_callable_shape())
         };
-        if (at < cases.size) {
+        if (selected[site:AstRow].kind == workspace_limit_export() && at < cases.size) {
             case cases[at] of {
                 WorkspaceRegionLimit { val input <-, } -> {
                     if (input >= at) return invalid_operand_tree();
