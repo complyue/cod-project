@@ -22,6 +22,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
 using "./../syntax/ParserStorage.cod" ExprPayload {
     AnnotatedBinding, DeferredInvocation, NamedArgument, NullCasePattern,
     OwnerQualifiedType, RawExtentCasePattern, ReturnVoid, ScopeSyntax, Transfer,
+    CatchBinding, CatchClause, CatchHandler, FinallyClause, OwningRegionBinding, ProtectedBlock,
 };
 using "./NameResolution.cod" { builtin_u8, builtin_u64, builtin_bool };
 using "./../syntax/ParserStorage.cod" BinarySyntax { ArithmeticBinary, ComparisonBinary, IdentityBinary };
@@ -1846,6 +1847,16 @@ func closed_primitive_nominal_origin(nodes:const ExprNodes in N, facts:const Ope
             ReferenceCasePattern -> true;
             ReturnValue -> true;
             ReturnVoid -> true;
+            # The entered child operations account for nominal origins in
+            # these guards. Rethrows and open invocations still widen the proof.
+            ProtectedBlock -> true;
+            CatchBinding -> true;
+            CatchHandler -> true;
+            CatchClause -> true;
+            FinallyClause -> true;
+            # A checked owning region registration supplies the native
+            # release action. Its initializer contributes separately.
+            OwningRegionBinding -> facts[at].kind == void_result() || facts[at].kind == never_result();
             # Its invocation contributes separately, including the fixed C
             # adapter at drain. Registration itself only has builtin faults.
             DeferredInvocation -> true;
