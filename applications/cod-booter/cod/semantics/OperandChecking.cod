@@ -220,7 +220,7 @@ using "./NativeDeclarations.cod" SuppliedView {
     PreparedSumConstructor, PreparedSumField, PreparedSumFieldDestination, PreparedSumConstruction, PreparedSumArgument,
     ObjectScalarIndex, ReadonlyByteRead, PreparedArrayConstruction, PreparedGenericConstruction, CheckedArrayMember, CompletedProductMember, BoundGenericCall, ArraySlotFormal, IndexedArrayDestination,
     IndexedArraySource, EmptySumArrayFill, CheckedArraySlotBody, CheckedLiteralCall, CheckedReadonlyCall,
-    CheckedScalarFunctionCall, CheckedScalarPredicateCall, SourceLoanProcedureCall, ImportedNiladicProcedure,
+    CheckedScalarFunctionCall, CheckedScalarPredicateCall, SourceLoanProcedureCall, ImportedNiladicProcedure, ImportedExtentFunction,
     CheckedWriterCall, CheckedParserWriterCall, CheckedWorkspaceWriterCall, CheckedSumWriterCall, CheckedArrayCall, CheckedArrayReaderCall, ImportedProductWriter, CheckedImportedArraySlotCall
 };
 using "./../syntax/ParserStorage.cod" FormalMode { HandleFormal, ReferenceSlotFormal };
@@ -3040,6 +3040,7 @@ func check_argument_operand(nodes:const ExprNodes in N, facts:OperandFacts in F,
         facts[argument].identity_module <- module;
         return 0:UInt8;
     } else {};
+    if (kind == erased_extent()) return prepare_extent_argument(nodes, facts, argument, actual, readonly);
     if (case_place_requires_read(facts, actual)) return unproved_case_place_lifetime();
     if (kind == source_builder_loan() && facts[actual].reception != borrowed_ref())
         return unproved_nonnull_borrow();
@@ -3303,6 +3304,16 @@ func regional_offer_argument(nodes:const ExprNodes in N, names:const NameBinding
     })
 }
 
+func prepare_extent_argument(nodes:const ExprNodes in N, facts:OperandFacts in F,
+    argument:UInt64, operand:UInt64, readonly:UInt8) -> UInt8 where {const owner N, owner F} {
+    if (facts[operand].kind != erased_extent() || facts[operand].reception != nullable_ptr() ||
+        checked_ref_argument(nodes, argument)) return wrong_operand_type();
+    if (facts[operand].target_readonly != 0:UInt8 && readonly == 0:UInt8) return expected_writable_place();
+    copy_fact(facts, argument, operand);
+    facts[argument].target_readonly <- readonly;
+    return 0:UInt8
+}
+
 func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, links:const NameWork in L,
     facts:OperandFacts in F, owners:CallOwners in O, cases:const ConstructorCaseFacts in C,
@@ -3314,11 +3325,8 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
     val kind <- facts[formal].kind;
     val operand <- ordinary_argument_value(nodes, used, revision, argument);
     if (kind == erased_extent() && operand < used && facts[operand].kind != never_result()) {
-        if (facts[operand].kind != erased_extent() || checked_ref_argument(nodes, argument))
-            return wrong_operand_type();
-        if (facts[operand].target_readonly != 0:UInt8 && facts[formal].target_readonly == 0:UInt8)
-            return expected_writable_place();
-        copy_fact(facts, argument, operand);
+        val extent_problem <- prepare_extent_argument(nodes, facts, argument, operand, facts[formal].target_readonly);
+        if (extent_problem != 0:UInt8) return extent_problem;
         return record_owner_argument(nodes, facts, owners, formal, facts[operand].owner, argument, invocation)
     };
     if (kind == generic_member_loan() && operand < used && facts[operand].kind != never_result()) {
@@ -5129,6 +5137,12 @@ func valid_ordinary_nominal_rows(contracts:const ModuleInterfaces in I, publishe
     return true
 }
 
+func readonly_extent_parameter(row:const ModuleInterfaceRow in R) -> bool where {const owner R} {
+    return row.interface_kind == 0:UInt8 && row.entry_count == 0:UInt64 && row.value_kind == erased_extent() &&
+        row.field_mode == PointerFormal && row.native_reception == nullable_ptr() && row.owner_role == 0:UInt64 &&
+        row.target_readonly == 1:UInt8 && row.owner_readonly == 1:UInt8 && !row.source_allocates
+}
+
 func checked_source_parameter(contracts:const ModuleInterfaces in I, published:UInt64, first:UInt64,
     position:UInt64, product_types_checked:bool) -> bool where {const owner I} {
     val row <- first + position;
@@ -5138,6 +5152,7 @@ func checked_source_parameter(contracts:const ModuleInterfaces in I, published:U
     val kind <- contracts[row:InterfaceRow].value_kind;
     if (contracts[row:InterfaceRow].interface_kind != 0:UInt8 || contracts[row:InterfaceRow].target_readonly > 1:UInt8 ||
         constraint > 1:UInt8 || contracts[row:InterfaceRow].native_passes_owner != 0:UInt8 || contracts[row:InterfaceRow].source_allocates) return false;
+    if (kind == erased_extent()) return readonly_extent_parameter(contracts[row:InterfaceRow]);
     if (kind == prepared_product_argument()) return checked_product_parameter(contracts, published, row, product_types_checked);
     if (nominal_source_loan(kind)) {
         if (reception != borrowed_ref() || contracts[row:InterfaceRow].entry_count != 0:UInt64 ||
@@ -6163,6 +6178,36 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
     val defining_view <- publisher == origin_module ||
         (source_only && matches_source_call(views, selected[site:AstRow].checked_resource, revision,
             selection, selected[site:AstRow].selection_row, publisher, origin_module, selected[site:AstRow].identity));
+    if (header_index < interface_count && contracts[header].entry_count == 1:UInt64 &&
+        header_index + 1:UInt64 < interface_count && contracts[header + 1:UInt64].value_kind == erased_extent()) {
+        val extent_definition <- selected[site:AstRow].identity;
+        val extent_entry <- contracts[header].native_function;
+        val extent_use <- selected[site:AstRow].checked_resource;
+        val extent_selection <- selected[site:AstRow].selection_row;
+        val extent_matched <- if (source_only) {
+            matches_source_call(views, extent_use, revision, selection, extent_selection, publisher, origin_module, extent_definition)
+        } else {
+            matches_object_call(views, extent_use, revision, selection, extent_selection, publisher, origin_module, extent_definition, extent_entry) &&
+                contains_checked_object_function(visits, visit_count, origin_module, extent_definition, extent_entry)
+        };
+        if (obligation || publisher != origin_module || !extent_matched || !direct_source_using(nodes, selection, used, revision) ||
+            !contains_checked_interface(visits, visit_count, origin_module, header_index, interface_count) ||
+            !contains_checked_interface(visits, visit_count, origin_module, header_index + 1:UInt64, interface_count) ||
+            contracts[header].interface_kind != callable_binding() || contracts[header].membership != FixedMethods ||
+            contracts[header].callable_kind != CheckedFunction || contracts[header].result_kind != scalar_u64() ||
+            contracts[header].failure_identity != no_node() ||
+            contracts[header].native_reception != 0:UInt8 || contracts[header].owner_role != no_node() ||
+            contracts[header].has_here != 0:UInt8 || !readonly_extent_parameter(contracts[header + 1:UInt64]) ||
+            (source_only && !checked_source_call(contracts, interface_count, header_index, false)))
+            return operand_problem(report, at, unsupported_imported_call());
+        if (!bind_imported_call(nodes, links, contracts, interface_count, products, arrays, type_keys,
+            at, header_index, call.arguments, used, revision, false, false))
+            return operand_problem(report, at, wrong_argument_count());
+        remember_imported_call(links, contracts, at, header, false);
+        supplied[at] <- make ImportedExtentFunction {};
+        if (required == no_node()) { (required <- at):void };
+        return true
+    };
     if (!source_only && header != (no_node()):InterfaceRow && contracts[header].has_here != 0:UInt8) {
         val ordinal <- contracts[header].native_function;
         val identity <- selected[site:AstRow].identity;
@@ -6872,6 +6917,10 @@ func interface_parameter(nodes:const ExprNodes in N, facts:const OperandFacts in
     if (mode == local_place())
         return scalar_kind(kind) && (syntax.mode == ValueFormal || syntax.mode == ExplicitValueFormal);
     if (facts[formal].writable_text_place != 0:UInt8) return false;
+    if (kind == erased_extent()) {
+        return mode == nullable_ptr() && syntax.mode == PointerFormal && facts[formal].target_readonly == 1:UInt8 &&
+            owner_constraint_syntax(nodes, facts[formal].owner) == ReadonlyOwnerConstraint
+    };
     if (facts[formal].value_product)
         return kind == source_product_loan() && (syntax.mode == ValueFormal || syntax.mode == ExplicitValueFormal);
     if (mode == borrowed_ref()) {
@@ -6911,11 +6960,12 @@ func needs_explicit_completion_check(nodes:const ExprNodes in N, names:const Nam
     return true
 }
 
-export func first_explicit_completion_contract(nodes:const ExprNodes in N, names:const NameBindings in B,
-    used:UInt64, revision:UInt64) -> UInt64 where {const owner N, const owner B} {
+export func first_explicit_completion_contract(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in W,
+    used:UInt64, revision:UInt64) -> UInt64 where {const owner N, const owner B, const owner W} {
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     val family <- no_node();
     for (at in 0:UInt64 .. used) {
+        if (links[at].published_extent_function) return at;
         if (inspect_callable(nodes, revision, used, at, callable) == ModuleCallable &&
             needs_explicit_completion_check(nodes, names, callable.signature, used, revision)) return at;
         family <- published_local_family(nodes, names, at, used, revision);
@@ -7318,7 +7368,8 @@ export func append_callable_interfaces(nodes:const ExprNodes in N, names:const N
     for (at in 0:UInt64 .. used) {
         if (inspect_callable(nodes, revision, used, at,
             callable) == ModuleCallable && names[at].declaration == at && !links[at].addition_method &&
-            (!source_only || ((!product_only || links[at].value_product_signature) &&
+            (!source_only || links[at].published_extent_function ||
+             ((!product_only || links[at].value_product_signature) &&
                 publishes_ordinary_call(exports, export_count, module_id, at,
                     facts[at].kind != never_result() && !scalar_loan_result(facts, at) &&
                     !links[at].value_product_signature)))) {
@@ -7328,7 +7379,8 @@ export func append_callable_interfaces(nodes:const ExprNodes in N, names:const N
                 operand_problem(report, at, invalid_operand_tree());
                 return no_node()
             };
-            if (source_only && failure == no_node() && facts[at].kind != never_result() && !loan_result && !links[at].value_product_signature) {
+            if (source_only && failure == no_node() && facts[at].kind != never_result() && !loan_result &&
+                !links[at].value_product_signature && !links[at].published_extent_function) {
                 operand_problem(report, at, unsupported_imported_call());
                 return no_node()
             };
@@ -7346,6 +7398,11 @@ export func append_callable_interfaces(nodes:const ExprNodes in N, names:const N
                 if (!callable_formals(nodes, revision, used, at, first)) return no_node();
                 arity <- callable_interface_arity(nodes, links, facts, at, first, used, revision, source_only)
             } else { arity <- no_node() };
+            if (links[at].published_extent_function && (arity != 1:UInt64 || facts[at].kind != scalar_u64() ||
+                facts[at].reception != independent_value() || facts[first].kind != erased_extent() || failure != no_node())) {
+                operand_problem(report, at, unsupported_imported_call());
+                return no_node()
+            };
             if (source_only && !staged_source_call && arity == no_node()) {
                 operand_problem(report, at, unsupported_imported_call());
                 return no_node()
@@ -7389,6 +7446,9 @@ export func append_callable_interfaces(nodes:const ExprNodes in N, names:const N
                 for (row in count + 1:UInt64 .. count + 1:UInt64 + arity) {
                     publish_callable_parameter(nodes, links, facts, first, formal, arity, module_id, used, revision,
                         contracts[row:InterfaceRow]);
+                    if (source_only && facts[formal].kind == erased_extent()) {
+                        (contracts[row:InterfaceRow].native_passes_owner <- 0:UInt8):void
+                    };
                     (formal <- links[formal].next):void;
                 };
                 past <- count + 1:UInt64 + arity;
@@ -7500,6 +7560,7 @@ func publish_callable_parameter(nodes:const ExprNodes in N, links:const NameWork
         return
     };
     val binder <- facts[formal].owner;
+    if (row.value_kind == erased_extent()) { (row.field_mode <- PointerFormal):void };
     if (row.value_kind == product_kind()) { (row.value_kind <- source_product_loan()):void };
     if (nominal_source_loan(row.value_kind) || row.value_kind == source_builder_loan()) {
         if (row.value_kind == source_array_loan() && facts[formal].array_member != no_node()) {
