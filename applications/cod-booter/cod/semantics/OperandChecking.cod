@@ -10885,7 +10885,7 @@ func check_placed_product_member(nodes:const ExprNodes in N, facts:OperandFacts 
         if (item >= at) return invalid_operand_tree();
         case cases[item] of {
             ProductMemberInitializer { val construction <-, val ordinal <-, val operand <-, val target <-,
-                val readonly <-, } -> {
+                val readonly <-, val raw_target <-, } -> {
                 if (construction != at || operand >= item || ordinal >= fields) return invalid_operand_tree();
                 kind <- target.kind;
                 if ((kind == array_type() || kind == record_type() || readonly) && initialized[ordinal])
@@ -10898,7 +10898,7 @@ func check_placed_product_member(nodes:const ExprNodes in N, facts:OperandFacts 
                     if (facts[operand].kind != source_array_loan() || facts[operand].reception != borrowed_ref() ||
                         facts[operand].array_member != target.identity) return wrong_operand_type();
                     if (facts[operand].target_presence != present_target()) return unproved_nonnull_borrow();
-                    if (array_payload_readiness(facts, operand) != (ReadyPayload:PayloadReadiness))
+                    if (!raw_target && array_payload_readiness(facts, operand) != (ReadyPayload:PayloadReadiness))
                         return raw_place_use_required();
                     if (facts[operand].owner != owner_site)
                         return owner_conflict(nodes, owner_site, facts[operand].owner);
@@ -12704,7 +12704,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 return 0:UInt8
             };
             ProductMemberField { val receiver <-, val member <-, val owner_site <-, val kind <-, val array_member <-,
-                val readonly <-, val formal_owner <-, } -> {
+                val readonly <-, val formal_owner <-, val raw_target <-, } -> {
                 if (receiver >= at) return unsupported_product_layout();
                 if (facts[receiver].kind == never_result()) { copy_fact(facts, at, receiver); return 0:UInt8 };
                 if (facts[receiver].kind != generic_member_loan() || facts[receiver].reception != borrowed_ref() ||
@@ -12718,6 +12718,9 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 facts[at].array_member <- array_member;
                 facts[at].array_scalar <- scalar_u8();
                 facts[at].array_index_backing <- builtin_u64();
+                if (raw_target) {
+                    (facts[at].array_place <- with_array_payload_readiness(facts[at].array_place, (RawArrayElements:PayloadReadiness))):void
+                };
                 facts[at].target_readonly <- if (readonly) { 1:UInt8 } else { (facts[receiver].target_readonly) };
                 if (formal_owner) { require_owner(facts, owner_site, OwnerPlacement:OwnerRequirement) };
                 return 0:UInt8
