@@ -6217,7 +6217,9 @@ func check_native_operation_operand(nodes:const ExprNodes in N, names:const Name
     return true
 }
 
-enum OrdinaryNativeInputs:UInt8 { UnsupportedNativeInputs, ScalarNativeInputs, HandleNativeInputs, }
+enum OrdinaryNativeInputs:UInt8 {
+    UnsupportedNativeInputs, ScalarNativeInputs, HandleNativeInputs, CStringNativeInputs,
+}
 
 func fixed_scalar_native_signature(function_form:bool, result:UInt8) -> bool {
     return if (function_form) { result == builtin_void() } else { source_call_scalar(result) }
@@ -6237,18 +6239,24 @@ func ordinary_native_inputs(nodes:const ExprNodes in N, names:const NameBindings
         owner_name <- no_node(); readonly <- false;
     };
     val parameter <- first;
-    val has_handle <- false;
+    val inputs <- (ScalarNativeInputs:OrdinaryNativeInputs);
     for (unused in 0:UInt64 .. used) {
-        if (parameter == no_node()) {
-            return if (has_handle) { (HandleNativeInputs:OrdinaryNativeInputs) }
-                else { (ScalarNativeInputs:OrdinaryNativeInputs) }
-        };
+        if (parameter == no_node()) return inputs;
         if (!typed_formal(nodes, revision, used, parameter, formal, binding)) return (UnsupportedNativeInputs:OrdinaryNativeInputs);
-        if (formal.mode == HandleFormal) {
-            if (has_handle || binding.owner_name >= used ||
-                names[binding.owner_name].kind != owner_binding() ||
-                !native_handle_marker(names, selected, binding.target_type)) return (UnsupportedNativeInputs:OrdinaryNativeInputs);
-            (has_handle <- true):void
+        if (formal.mode == HandleFormal || formal.mode == ReferenceFormal) {
+            if (inputs != (ScalarNativeInputs:OrdinaryNativeInputs) || binding.owner_name >= used ||
+                names[binding.owner_name].kind != owner_binding())
+                return (UnsupportedNativeInputs:OrdinaryNativeInputs);
+            if (formal.mode == HandleFormal) {
+                if (!native_handle_marker(names, selected, binding.target_type))
+                    return (UnsupportedNativeInputs:OrdinaryNativeInputs);
+                (inputs <- (HandleNativeInputs:OrdinaryNativeInputs)):void
+            } else {
+                if (names[binding.target_type].kind != builtin_c_string() || !binding.readonly ||
+                    owner_constraint_syntax(nodes, names[binding.owner_name].declaration) != ReadonlyOwnerConstraint)
+                    return (UnsupportedNativeInputs:OrdinaryNativeInputs);
+                (inputs <- (CStringNativeInputs:OrdinaryNativeInputs)):void
+            }
         } else {
             if ((formal.mode != ValueFormal && formal.mode != ExplicitValueFormal) ||
                 binding.owner_name != no_node() ||
@@ -6798,10 +6806,12 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
         val scalars_only <- inputs == (ScalarNativeInputs:OrdinaryNativeInputs) &&
             fixed_scalar_native_signature(callable.function_form, result);
         val scalar_procedure <- scalars_only && !callable.function_form;
-        val requires_body <- scalar_procedure;
+        val checked_c_string <- inputs == (CStringNativeInputs:OrdinaryNativeInputs) && result == builtin_void();
+        val requires_body <- scalar_procedure || checked_c_string;
         val checked_proc <- !callable.function_form && inputs == (HandleNativeInputs:OrdinaryNativeInputs);
-        val checked_local <- callable.function_form || checked_proc || scalars_only;
-        val ordered <- scalars_only || (scalar_function && inputs == (HandleNativeInputs:OrdinaryNativeInputs));
+        val checked_local <- callable.function_form || checked_proc || scalars_only || checked_c_string;
+        val ordered <- scalars_only || checked_c_string ||
+            (scalar_function && inputs == (HandleNativeInputs:OrdinaryNativeInputs));
         val expected <- 0:UInt8;
         val owner <- no_node();
         val actual_owner <- no_node();
@@ -6844,7 +6854,7 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
                     reject_declaration(report, argument, invalid_native_parameter());
                     return false
                 };
-                check_body <- scalar_procedure;
+                check_body <- scalar_procedure || checked_c_string;
                 if (scalars_only && callable.function_form && names[at].scope == used - 1:UInt64) {
                     value <- ungrouped(nodes, revision, used, entry.item);
                     if (value < used && names[value].kind == local_binding() &&
