@@ -3127,11 +3127,27 @@ func lower_try(nodes:const ExprNodes in N, names:const NameBindings in B, links:
     };
 }
 
+func fixed_regional_array_controller(facts:const OperandFacts in F, state:const LoweringState in R,
+    at:UInt64, binding:const LocalBindingSites in I) -> UInt64 where {const owner F, const owner R, const owner I} {
+    if (binding.mode != ReferenceLocal || !binding.declaration_const ||
+        facts[at].kind != source_array_loan() || facts[binding.initializer].kind != source_array_loan() ||
+        (at < state.here.size && state.here[at].captured_slot)) return no_node();
+    return region_controller(state, facts[binding.initializer].owner)
+}
+
 func lower_binding(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
                    facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                    plan:NativePlan in P, state:LoweringState in R, at:UInt64, binding:const LocalBindingSites in I) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R, const owner I} {
     val initializer <- binding.initializer;
+    val array_controller <- fixed_regional_array_controller(facts, state, at, binding);
+    if (array_controller != no_node()) {
+        lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, initializer);
+        if (state.live && plan.diagnostic == 0:UInt8) {
+            command(code, plan, region_locator(), slot(at), array_controller, slot(initializer), 0:UInt64)
+        };
+        return
+    };
     if (has_value_product(facts, at)) {
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, initializer);
         if (!state.live) return;
@@ -4770,6 +4786,20 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
         !prepared_scoped_capture(state, at)) {
         storage_operation(code, plan, use_local(), 0:UInt64, 0:UInt64, declaration, at);
     } else {};
+    if (kind == source_array_loan() && declaration < at) {
+        ref binding = make LocalBindingSites {
+            binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false
+        };
+        if (inspect_local_binding(nodes, state.syntax_revision, state.syntax_used, declaration, binding)) {
+            val controller <- fixed_regional_array_controller(facts, state, declaration, binding);
+            if (controller != no_node()) {
+                val header <- new_slot(plan);
+                emit(code, plan, word_constant(), header, 16:UInt64);
+                command(code, plan, region_address(), slot(at), controller, slot(declaration), header);
+                return
+            }
+        }
+    };
     if (has_writable_text_place(facts, at)) {
         lower_place_address(nodes, names, links, interfaces, facts, sites, code, plan, state, at);
         if (discarded_result_mode(facts, at) == 0:UInt64) {
@@ -7804,7 +7834,7 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         operation <- make OrdinaryObjectSite {}; next <- no_node();
         first_capture <- no_node(); capture_count <- 0:UInt64; capture_words <- 0:UInt64;
         first_owner <- no_node(); owners <- 0:UInt64; owner_seen_by <- no_node(); supplier_drain <- false;
-        reads_supplier_return <- false; lends_return_view <- false
+        reads_supplier_return <- false; lends_return_view <- false; captured_slot <- false
     });
     ref here_owners = make HereOwnerCaptures(here_capacity * 2:UInt64,
         make HereOwnerCapture { word <- 0:UInt64; next <- no_node() });
