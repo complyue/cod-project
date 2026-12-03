@@ -4519,14 +4519,22 @@ class LLVMEmission {
     llvm::Value *slot = nullptr;
     llvm::Value *regional_owner = nullptr;
     bool regional_nullable_field = false;
+    llvm::Value *regional_offset = nullptr;
+    std::uint64_t regional_extent = 0;
   };
   AssignmentDestination prepare_assignment_destination(const Expression &expr) {
+    const auto &fact = checked_.at(&expr);
+    const auto &written = ungrouped_expression(fact.argument(expr, 0));
+    const auto &destination = checked_.at(&written);
+    if (expr.kind == Expression::Kind::transfer && written.kind == Expression::Kind::index &&
+        destination.regional_storage) {
+      const auto selected = select_indexed_place(written);
+      return {nullptr, selected.region, false, selected.position, selected.bytes};
+    }
     auto *prepared = prepare_argument(expr, 0);
     if (!reachable()) return {};
-    const auto &fact = checked_.at(&expr);
     auto *owner = expr.kind == Expression::Kind::rebind && fact.regional_storage ? selected_owner(expr) : nullptr;
     if (!owner) return {view_address(prepared), nullptr};
-    const auto &destination = checked_.at(&ungrouped_expression(fact.argument(expr, 0)));
     const bool nullable_field = destination.product_field &&
         destination.operand_type.kind != Type::exception && fact.nullable_view;
     return {view_address(prepared), owner, nullable_field};
@@ -4539,7 +4547,9 @@ class LLVMEmission {
     return reachable() ? pack_address(source) : nullptr;
   }
   llvm::Value *assign_prepared(const Expression &expr, AssignmentDestination prepared, llvm::Value *source) {
-    auto *destination = prepared.slot;
+    auto *destination = prepared.regional_offset
+        ? region_address(prepared.regional_owner, prepared.regional_offset, integer(prepared.regional_extent))
+        : prepared.slot;
     if (expr.kind == Expression::Kind::transfer) {
       const auto &type = checked_.at(&expr).operand_type;
       if (inline_aggregate_type(type))
@@ -5018,9 +5028,12 @@ class LLVMEmission {
   struct IndexedSelection {
     llvm::Value *position;
     llvm::Value *span = nullptr;
+    llvm::Value *region = nullptr;
     std::uint64_t bytes = 0;
   };
   llvm::Value *resolve_indexed(const IndexedSelection &selection) {
+    if (selection.region)
+      return region_address(selection.region, selection.position, integer(selection.bytes));
     return selection.span ? span_address(selection.span, selection.position, integer(selection.bytes))
                           : selection.position;
   }
@@ -5031,6 +5044,8 @@ class LLVMEmission {
     auto *view = header ? load(header) : emit_expression(array, Projection::target);
     if (!reachable()) return {};
     if (!span) view = checked_address(view, array, expr.at);
+    auto *region = !span && checked_.at(&expr).regional_storage ? selected_owner(array) : nullptr;
+    if (region) view = regional_locator(region, view);
     const auto &index_expr = *expr.children[1];
     auto *index_value = emit_expression(index_expr);
     if (!reachable()) return {};
@@ -5041,13 +5056,13 @@ class LLVMEmission {
     auto *index = b_.CreateZExtOrTrunc(convert(index_value, index_type, shape.index), b_.getInt64Ty());
     auto *element = inline_layout(shape.element);
     if (bounds_checks_) {
-      auto *address = span ? span_address(span, view, integer(array_prefix(element))) : view;
+      auto *address = resolve_indexed({view, span, region, array_prefix(element)});
       check_index_bounds(index, array_length(address), brand_backing(shape.index) == Type::integer, expr.at);
     }
-    if (span) {
+    if (span || region) {
       const auto bytes = module_.getDataLayout().getTypeAllocSize(element).getFixedValue();
       auto *displacement = b_.CreateAdd(integer(array_prefix(element)), b_.CreateMul(index, integer(bytes)));
-      return {b_.CreateAdd(view, displacement), span, bytes};
+      return {b_.CreateAdd(view, displacement), span, region, bytes};
     }
     return {b_.CreateGEP(element, array_data(view, element), index)};
   }

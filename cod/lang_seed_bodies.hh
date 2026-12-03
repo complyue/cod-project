@@ -5804,6 +5804,8 @@ class BodyExtraction {
       op.view = op.indexed_target = true;
       op.discarded_view = !scalar_type(op.type) && op.type != Type::exception;
       op.owners = array.owners;
+      op.regional_storage = array.owners.size() == 1 &&
+          owner_placement(*array.owners.begin()) == OwnerPlacement::region;
       op.read_only = array.read_only;
       if (array.readiness == PayloadReadiness::raw_elements) {
         if (writing) op.initializes_raw_element = true;
