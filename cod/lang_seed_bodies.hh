@@ -1515,12 +1515,12 @@ class BodyExtraction {
     const auto known = std::ranges::find(outlined.captures, original.binding,
                                         [](const Capture &capture) { return capture.source.binding; });
     if (known != outlined.captures.end()) return known->received;
-    const auto &supplier_body = bodies_.at(outlined.supplier);
-    const auto &supplier = supplier_body.instance;
+    auto &supplier_body = bodies_.at(outlined.supplier);
+    auto &supplier = supplier_body.instance;
     expect(!outlined.deferred_binding_limit || original.binding >= *outlined.deferred_binding_limit ||
            !supplier_body.iteration_bindings.contains(original.binding),
            expr.at, "a deferred body cannot retain an iteration-local binding");
-    const auto &source = supplier.bindings.at(original.binding);
+    auto &source = supplier.bindings.at(original.binding);
     expect(source.readiness == PayloadReadiness::ready, expr.at,
            "seed cannot capture an array with raw elements");
     const bool delayed_ref = outlined.delayed_defer && (scalar_type(source.type) ||
@@ -1591,6 +1591,7 @@ class BodyExtraction {
     const bool live_handle_slot = native_lexical_loan && !source.fixed;
     if (live_handle_slot || ((live_view || delayed_ref || live_aggregate_slot) && !source.value_binding)) {
       parameter.caller_place = Parameter::CallerPlace::reference_slot;
+      if (source.regional_array_loan) source.outlined_reference_slot = true;
       if (live_handle_slot || outlined.delayed_defer || outlined.handler || feedback_loan || receiving_loan || direct ||
           (outlined.here && source.type.kind == Type::array))
         parameter.fixed_binding = source.fixed;
@@ -6305,8 +6306,18 @@ class BodyExtraction {
                                  value ? fixed : expr.read_only || initial->read_only, fixed, owner);
       auto &binding = body_.instance.bindings.at(local.binding);
       binding.nullable = nullable;
-      if (fixed && !receiving && initial && type.kind == Type::array)
+      if (fixed && !receiving && initial && type.kind == Type::array) {
         binding.regional_inline_array = selected_regional_inline_array(input, *initial);
+        if (!value && !nullable && initial->view && !initial->nullable_view && !initial->prepared_reference &&
+            body_.instance.frame.region_controllers.contains(owner)) {
+          const auto &selection = ungrouped_expression(input);
+          const auto &selected = body_.instance.operations.at(&selection);
+          binding.regional_array_loan =
+              (selection.kind == Kind::field && selected.product_field && selected.regional_storage) ||
+              (selection.kind == Kind::name && selected.binding &&
+               body_.instance.bindings.at(*selected.binding).regional_array_loan);
+        }
+      }
       if (initial && initial->readiness != PayloadReadiness::ready) {
         expect(local_reference_use(expr) == OperandUse::reference_binding, expr.at,
                "seed needs an ordinary local ref to retain a raw target");
