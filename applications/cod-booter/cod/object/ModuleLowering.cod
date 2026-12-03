@@ -2008,33 +2008,38 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
         require_target(nodes, facts, sites, code, plan, state, place);
         if (!state.live) return;
         val index_owner <- no_node();
-        val index_width <- 0:UInt64;
-        val position_offset <- no_node();
-        val controller <- no_node();
+        val target_owner <- no_node();
+        val target_width <- if (has_byte_place(facts, place)) { 1:UInt64 } else { 8:UInt64 };
         if (place < state.aggregates.size) {
             case state.aggregates[place] of {
                 IndexArray { val array <-, val stride <-, val byte_stride <-, } -> {
                     index_owner <- facts[array].owner;
-                    index_width <- if (byte_stride) { stride } else { stride * 8:UInt64 };
-                    controller <- region_controller(state, index_owner);
-                    if (controller != no_node()) {
-                        position_offset <- new_slot(plan);
-                        command(code, plan, region_locator(), position_offset, controller, slot(place), 0:UInt64)
-                    };
+                    target_owner <- index_owner;
+                    (target_width <- if (byte_stride) { stride } else { stride * 8:UInt64 }):void
+                };
+                ProjectBitsField -> { (target_owner <- facts[place].owner):void };
+                ProjectRegionRoot { val stored_extent <-, } | stored_extent == 0:UInt64 -> {
+                    (target_owner <- facts[place].owner):void
                 };
                 _ -> {}
             }
         };
+        val controller <- region_controller(state, target_owner);
+        val position_offset <- no_node();
+        if (controller != no_node()) {
+            position_offset <- new_slot(plan);
+            command(code, plan, region_locator(), position_offset, controller, slot(place), 0:UInt64)
+        };
         lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
-        if (!state.live) return;
+        if (!state.live || plan.diagnostic != 0:UInt8) return;
         val destination <- slot(place);
         if (controller != no_node()) {
             val extent <- new_slot(plan);
             destination <- new_slot(plan);
-            emit(code, plan, word_constant(), extent, index_width);
+            emit(code, plan, word_constant(), extent, target_width);
             command(code, plan, region_address(), destination, controller, position_offset, extent)
         } else { if (moving_array_owner(state, index_owner)) {
-            (destination <- resolve_span_place(code, plan, state, facts, index_owner, slot(place), index_width)):void
+            (destination <- resolve_span_place(code, plan, state, facts, index_owner, slot(place), target_width)):void
         } };
         if (has_byte_place(facts, place)) { emit(code, plan, store_byte(), destination, slot(input)) }
         else { storage_operation(code, plan, store_target(), destination, slot(input), facts[place].reservation, place) };

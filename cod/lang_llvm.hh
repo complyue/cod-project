@@ -4603,11 +4603,20 @@ class LLVMEmission {
     }
     auto *prepared = prepare_argument(expr, 0);
     if (!reachable()) return {};
+    auto *address = view_address(prepared);
+    // Inline bits fields can live in a region without using its stored-reference encoding.
+    if (expr.kind == Expression::Kind::transfer && written.kind == Expression::Kind::field &&
+        destination.product_field && program_->bits_payload(destination.type) && destination.owners.size() == 1 &&
+        region_controllers_ && region_controllers_->contains(*destination.owners.begin())) {
+      auto *owner = selected_owner(written);
+      const auto bytes = module_.getDataLayout().getTypeAllocSize(inline_layout(destination.type)).getFixedValue();
+      return {nullptr, owner, false, regional_locator(owner, address), bytes};
+    }
     auto *owner = expr.kind == Expression::Kind::rebind && fact.regional_storage ? selected_owner(expr) : nullptr;
-    if (!owner) return {view_address(prepared), nullptr};
+    if (!owner) return {address, nullptr};
     const bool nullable_field = destination.product_field &&
         destination.operand_type.kind != Type::exception && fact.nullable_view;
-    return {view_address(prepared), owner, nullable_field};
+    return {address, owner, nullable_field};
   }
   llvm::Value *prepare_assignment_source(const Expression &expr) {
     const auto &assignment = checked_.at(&expr);
