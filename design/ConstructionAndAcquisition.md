@@ -1,8 +1,10 @@
 # CoD construction, bits ADTs and region acquisition
 
-Design revision: 91 · Recorded: 2026-12-03 · Status: DBMR design confirmed (modes, publication and image completion); logical result destinations, named return/receiving forms and result-bound owners confirmed; bounded structural-result and receiving source rules selected; remaining conflicts/extensions and full proofs under review; whole-document approval pending; implementation incomplete.
+Design revision: 92 · Recorded: 2026-12-03 · Status: DBMR design confirmed (modes, publication and image completion); logical result destinations, named return/receiving forms and result-bound owners confirmed; bounded structural-result and receiving source rules selected; remaining conflicts/extensions and full proofs under review; whole-document approval pending; implementation incomplete.
 
 ## Design authority
+
+R92 adds [explicit heap placement in `crt`](#manual-heap-placement-in-crt) for ordinary users under [P-851](DesignAuthorityRegistry.md#p-851). R91/P-835/P-836 are **continued** for owner selection, construction order and failure. [P-850](DesignAuthorityRegistry.md#p-850) requires root-registered managers. [User decision](../CHANGELOG.md#h-native-crt-and-reuse-roots-20261203)
 
 R91 names the [filesystem space failure](#filesystem-space-exhaustion) at private DBMR construction, growth and publication under [P-846](DesignAuthorityRegistry.md#p-846). R90 is **continued** for advisory sizing, private backing, atomic installation and consuming-owner cleanup. Exercise an in-build refusal and a late publication refusal with an older catalog still open. [User decision](../CHANGELOG.md#h-region-tuning-and-dbmr-space-20261203)
 
@@ -906,13 +908,46 @@ Inside a writable collection method, given `array WorkCells[UInt64]:UInt64` and 
 ref next = make WorkCells(capacity, raw) in O by self.reuser
 ```
 
-`in O` selects the actual owner. The optional `by` clause selects the current manager for that actual owner during construction. If the new object is itself a managed collection, its placement still establishes its own root binding. In `make WorkCells(capacity, raw) by self.reuser`, the manager’s checked actual owner can supply the omitted placement when it agrees with the ordinary placement context and allocation access is available. An explicit or contextually required owner must agree with the manager’s actual owner. Selecting a manager grants no additional target or allocation access. For a standalone managed construction `by pool` uses the written manager. [Instance binding](RegionalOwnership.md#owner-root-binding-at-placement)
+`in O` selects the actual owner. The optional `by` clause selects the current manager for that actual owner during construction. If the new object is itself a managed collection, its placement still establishes its own root binding. In `make WorkCells(capacity, raw) by self.reuser`, the manager’s checked actual owner can supply the omitted placement when it agrees with the ordinary placement context and allocation access is available. An explicit or contextually required owner must agree with the manager’s actual owner. Selecting a manager grants no additional target or allocation access. For a standalone managed construction `by pool` selects the written, [root-registered manager](RegionalOwnership.md#constructing-a-registered-reuse-manager). [Instance binding](RegionalOwnership.md#owner-root-binding-at-placement)
 
 Evaluate the owner and manager once. Establish the binding before preparing any constructor arguments, including an array’s count and fill. A nested `make … in O` without `by` uses the current manager for that actual owner, including in synchronously called helpers and in the manager’s own bookkeeping code. A helper may name the same owner `R`. An explicit nested `by` temporarily selects its own manager. A different actual owner uses its own current binding, or ordinary owner allocation when it has none. The binding covers destination acquisition, initialization, result preparation and the associated cleanup. On normal delivery or abrupt exit, restore the previous binding before the surrounding computation resumes.
 
 Every `Reuse` manager must satisfy an acquisition request or propagate the actual owner’s allocation failure. Its private search can miss. On a fit, initialize in the selected span. On a miss, reserve fresh storage directly from the actual owner, bypassing manager dispatch for that fallback. Propagate the owner’s failure, including out-of-memory, unchanged. A failure preparing an argument or initializing a selected destination runs ordinary cleanup and preserves earlier effects. It never starts another acquisition attempt.
 
 Selection preserves the ordinary construction boundary. For a fixed-layout ctor, secure the destination before preparing the written ctor arguments. For an array, evaluate the count once and use that value for fit and construction. Evaluate the fill once where ordinary array construction requires it. `0` initializes the slots on either path. `raw` establishes the header and leaves the elements raw. Prior effects survive a later failure. For `make Accepted(arg()) in O by pool`, a failed acquisition skips `arg()`. If `arg()` throws after a hit, its effects occur once and no replacement is published. [Fit and owner checks](RegionalOwnership.md#fitting-and-reusing-storage)
+
+### Manual heap placement in crt
+
+CoD exposes two distinct intrinsic owners in the process’s native address space.
+
+| Owner | Authority available to ordinary CoD code |
+| --- | --- |
+| `native` | Forward an opaque C handle or access a native-backed target under its declared loan. The owner is read-only and has no `reuser` root. A writable loan can still update its already-lent target when the provider permits it. The lending resource and activation determine the lifetime. |
+| `crt` | Select manual C runtime heap storage with `make T in crt`, including through an ordinary allocation-capable owner role bound to `crt`. This process-lifetime owner has one fixed, runtime-registered manager, `crt.reuser`. |
+
+The checker rejects `make T in native`, selection of `native.reuser`, and supplying a `native` loan to `crt.reuser.spare`. This also holds through owner-role forwarding. A C provider may allocate or dispose of its own resources under its declared native protocol. An opaque handle is passed unchanged.
+
+Placement in `crt` and placement explicitly selecting `by crt.reuser` have the same allocation behavior. Each request obtains a fresh `malloc`-family allocation meeting the target’s size and alignment. An unsatisfied allocation propagates the existing `OutOfMemoryError`. Construction follows the usual argument, initialization and publication rules. Omitted placement keeps the existing contextual-owner and lexical defaults.
+
+**Caveat for users.** The author is responsible for release and every subsequent use of a CRT allocation. The owner never sweeps the heap at scope exit or on unwind. An outstanding allocation leaks if the program loses its last means of releasing it. For example, if a later construction throws, an earlier, separately allocated buffer still needs its own cleanup. `crt.reuser.spare` hands each whole, live allocation reached by the ordinary reuse traversal to its matching `free` immediately. A whole CRT allocation may be borrowed and its fields or slices used while it is live. Passing an interior field or fitted subrange of a CRT block to `spare`, freeing a block twice or fabricating disposal authority is undefined behavior. Access after release is also undefined behavior. These are author obligations, with no mandatory per-allocation tracking. Normal CoD access, owner and borrow checks still apply.
+
+For a `Page` with a separately allocated `PageBytes` and the [written bytes policy](RegionalOwnership.md#intrinsic-field-selection-for-reuse), let `shared_dictionary` refer to a live dictionary also placed in `crt`. Its owner is compatible with the page’s field and the bytes policy leaves it for its other users.
+
+```cod
+ref payload = make PageBytes(64:UInt64, 0:UInt8) in crt
+ref page = make Page in crt {
+    bytes = payload
+    dictionary = shared_dictionary
+    dictionary_is_private <- false
+    checksum <- 0:UInt64
+}
+# After the last use of the page and its bytes:
+crt.reuser.spare(page)
+```
+
+The policy visits the byte allocation first, then the whole page on normal completion. Its inline checksum belongs to the page allocation. A completed child release survives a later policy failure. Register explicit cleanup with ordinary CoD mechanisms when the program needs it.
+
+Both owners use the [absolute-pointer native addressing convention](../applications/cod-booter/docs/LLVMInterop.md#native-c-as-a-virtual-owner). A pointer lent by a provider still carries the particular resource, bounds, access and duration of its loan. A shared pointer representation grants no conversion from a native loan to a disposable CRT allocation. A CRT reference lent through a synchronous C call retains its original CRT owner and loan when forwarded back. Choosing `crt` grants no implicit heap promotion, persistence or permission to transport a raw address to another process.
 
 ### Initialization in reused storage
 
