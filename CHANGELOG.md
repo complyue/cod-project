@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-02 — Run hosted commands and drain fixed interleaved startup
+
+<a id="k-booter-hosted-source-run-20261202"></a>
+**K-BOOTER-HOSTED-SOURCE-RUN-20261202.** The development booter can run a selected source command. A single checked graph supplies its object and C providers, and the driver launches from a private stage after linking. Ordinary and hybrid commands print 73 once. A bridge-only entry runs its dependency startup and shutdown, and its positional artifact still links to a separate native launcher. Ordinary cleanup, uncaught failure and native exit keep their statuses and effects. Compile, provider and link failures leave the command unexecuted and the run directory empty. [Compiler modes](applications/cod-booter/docs/CompilerPipeline.md#running-with-cod-and-building-with-cfe) · [Source](https://github.com/complyue/cod-project/commit/a1a9ee0d7f42eaa06bee2a6ec7d6d554e61258a3)
+
+<a id="k-booter-fixed-interleaved-shutdown-20261202"></a>
+**K-BOOTER-FIXED-INTERLEAVED-SHUTDOWN-20261202.** The checked independent fragments run dependency prefix, first dependency block, entry block, second dependency block and entry body. Their reverse reached actions produce 4327 normally and 327 on the abrupt dependency path. Live and saved operands keep their distinct values. Preparation failure leaves the current action unarmed. A native fault distinguishes its own site from an escaping failure in another module, with one release of the original owner. The same fragment entries also preserve the applicable contiguous schedule. [Module shutdown](design/ModuleWorlds.md#cross-module-shutdown-order) · [Source](https://github.com/complyue/cod-project/commit/87715b3363f3d68499955920153766596b6dec6f)
+
 ## 2026-12-02 — Grow through the saved instance manager and retain repeated regional placements
 
 <a id="k-booter-instance-bound-vector-growth-20261202"></a>
