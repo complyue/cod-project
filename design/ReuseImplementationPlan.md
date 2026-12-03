@@ -1,8 +1,10 @@
 # Reuse implementation and practical validation plan
 
-Plan revision: 13 · Recorded: 2026-12-03 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
+Plan revision: 14 · Recorded: 2026-12-03 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
 
 ## Design authority
+
+R14 applies [P-853](DesignAuthorityRegistry.md#p-853) to stored offer and manager fields at both graph widths. R13 is **continued** for manager capture, checked bounds, allocation and release. [Decision](../CHANGELOG.md#h-backed-graph-ptr-bits-20261203)
 
 Revision 13 adds [root registration](RegionalOwnership.md#constructing-a-registered-reuse-manager) and [explicit heap placement in `crt`](ConstructionAndAcquisition.md#manual-heap-placement-in-crt) under [P-850](DesignAuthorityRegistry.md#p-850)/[P-851](DesignAuthorityRegistry.md#p-851). R12 is **continued** for multi-manager workloads and traversal order. [User decision](../CHANGELOG.md#h-native-crt-and-reuse-roots-20261203)
 
@@ -131,6 +133,8 @@ If native persistent locators are retained, build nontrivial free structures in 
 
 ### 3. Deliver the actual CoD workload
 
+Run the two-manager vector workload against the [backed graph layout](RegionalAndLexicalStorageRefactor.md#backed-graph-pointer-layout) at both widths. Its fixed manager field and stored offer use positive offsets from the actual owner’s base. The offer retains its exact byte extent and access. Check manager identity after rebinding, exact reuse and a preserving miss with the new field and array layouts. Derive the metadata and payload refusal sizes from those layouts.
+
 **Question:** does the intended program work through the ordinary compiler/runtime path, with the chosen manager and initialization rules?
 
 Use the [typed fitted place](RegionalOwnership.md#fitting-and-reusing-storage) for a reusable extent and direct owner reservation on a managed miss. Managers can choose which residuals merit bookkeeping. Use the generic growable vector as the first general Reuse consumer, following the [booter roadmap](../applications/cod-booter/README.md). Write the intended CoD source first and identify the smallest coherent seed/booter increment needed by its confirmed contracts. Keep an explicit unsupported diagnostic for missing paths; a native-only replacement does not count as source delivery. Start with the vector backing's applicable shallow field policy through the common offer path; stage 4 adds recursive field policies and their diagnostic combinations.
@@ -161,6 +165,8 @@ The current booter uses `SOURCE OUTPUT`; record any actual additional link input
 **Exit evidence:** source revision, actual checker/compiler/link/run commands, expected observations, exit status, and remaining unsupported paths. Preserve the existing SourceBytePool behavior as a relevant regression baseline; replacing that exact-length pool is not a prerequisite for this vector workload.
 
 ### 4. Integrate traversal and region operations
+
+For the mixed-manager graph, verify stored targets and offer lengths after a base change at each supported width. Reopening a DBMR uses the caller’s expected pointer format. Prior whole-graph experiments establish relocation behavior for their measured layout.
 
 Check that the existing mixed-root workload establishes its three managers through root initialization and still selects 13 and 29 across rebinding. For a native-heap page, build the page and its bytes as distinct allocations. Verify a fresh allocation per request, byte-buffer release before page release on normal traversal, a still-live shared dictionary, and ordinary allocation failure and explicit cleanup. The CRT owner supplies one fixed manager even through an owner role. Check that the distinct native owner admits a provider-authorized write to an existing writable loan and rejects allocation, manager selection and submission of that loan for CRT release. Forward a CRT loan through C and observe its original owner on return. The author-responsibility cases (standalone manager construction, interior or duplicate free and use after free) have no prescribed runtime result.
 

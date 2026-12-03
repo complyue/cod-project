@@ -9,6 +9,8 @@
 
 The user selected `ptr_bits` and `max_backing_size`, runtime width evaluation with immediate rejection of unsupported values, and caller responsibility for selecting a DBMR’s width before opening. Implementations document which UB checks they perform and which exceptions they may raise. D-22r94 replaces the [payload-only constructor budget](https://github.com/complyue/cod-project/blob/d9729e8834049dfe27d68211c7e98bbe563b2b6d/design/ConstructionAndAcquisition.md#arguments-to-built-in-region-construction) with a ceiling including the fixed header. Verify the exact representable end, the header’s contribution to the budget and any documented DBMR width check on the opened image. Compiler integration and persistent image delivery remain development work. [Construction](design/ConstructionAndAcquisition.md#arguments-to-built-in-region-construction) · [DBMR](design/ConstructionAndAcquisition.md#dbmr-modes). Registry r1487→1488.
 
+The rollout updates the [compiler workspace budget](applications/cod-booter/docs/ModuleGraph.md#graph-and-stringtable-capacity-options), [regional constructor acceptance](design/ImplementationArchitecture.md#checking-in-place-construction-of-a-regional-cycle) and [vector and manager workload](design/ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload). Recheck stored manager identities, offer extents and layout-dependent refusal thresholds in each width. The existing linked offer and manager results describe the encodings their compilers actually used.
+
 ## 2026-12-03 — Reuse a canonical-path miss during visit insertion
 
 <a id="k-canonical-path-miss-20261203"></a>
