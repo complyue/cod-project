@@ -212,7 +212,9 @@ func fresh_graph(capacity:UInt64, string_limit:UInt64) -> own region :GraphRoot 
                 name_first <- 0:UInt64; name_past <- 0:UInt64; source_size <- 0:UInt64; labels <- 0:UInt64; slots <- 0:UInt64;
             });
             literals = make NativeLiteralRanges(0:UInt64, make NativeLiteralRange { first <- 0:UInt64; past <- 0:UInt64; });
-            initializers = make NativeInitializers(0:UInt64, make NativeInitializer { ordinal <- no_node(); retained <- false });
+            initializers = make NativeInitializers(0:UInt64, make NativeInitializer {
+                ordinal <- no_node(); retained <- false; fragments <- no_node(); frame_words <- 0:UInt64
+            });
             methods = make GenericMethodEntries(0:UInt64, make GenericMethodEntry {
                 key <- make GenericMethodKey {
                     interface_row <- no_node();

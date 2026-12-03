@@ -53,7 +53,8 @@ using "./../syntax/ParserStorage.cod" {
     inspect_assignment, AssignmentSites, inspect_augmented_transfer, AugmentedTransferSites,
     inspect_construction, ConstructionSites,
     syntax_first, SequenceEntry, inspect_sequence_entry, first_sequence_entry, signature_formals, block_tail,
-    DirectCallSites, inspect_invocation, DeferSites, inspect_defer, first_module_item, first_module_postpon, module_startup_catches, SequenceSyntax,
+    DirectCallSites, inspect_invocation, DeferSites, inspect_defer,
+    first_module_item, first_module_postpon, module_tail, module_startup_catches, SequenceSyntax,
     inspect_callable, CallableSites,
     FormalSites, inspect_formal, inspect_case_arm, CaseArmSites, ArithmeticOperation, ComparisonRelation,
     BinarySites, inspect_binary, FieldSelectionSites, inspect_field_selection, name_syntax,
@@ -6552,6 +6553,305 @@ func lower_startup_segment(initializers:const NativeInitializers in I, first:UIn
     return next
 }
 
+array StartupFrameSlots[UInt64]:UInt64;
+
+# Only places, arm flags and prepared eager inputs persist between calls.
+# The index of each selected slot in this list is its offset in the bank.
+func collect_startup_frame(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    sites:const CompletionSites in S, state:const LoweringState in R, root:UInt64, slots:StartupFrameSlots in F)
+    -> UInt64 where {const owner N, const owner B, const owner L, const owner S, const owner R, owner F} {
+    ref binding = make LocalBindingSites {
+        binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false
+    };
+    for (at in 0:UInt64 .. root) {
+        if (names[at].scope == root && inspect_local_binding(nodes, state.syntax_revision, state.syntax_used, at, binding)) {
+            (slots[at] <- at):void
+        }
+    };
+    ref deferred = make DeferSites { operand <- no_node(); invocation <- no_node(); clauses <- no_node() };
+    val action <- sites[root].last_defer;
+    val argument <- no_node();
+    for (unused in 0:UInt64 .. root) {
+        if (action != no_node()) {
+            (slots[action] <- action):void;
+            if (inspect_defer(nodes, state.syntax_revision, state.syntax_used, action, deferred) == DeferCall) {
+                if (deferred.invocation >= state.adapters.size) return no_node();
+                case state.adapters[deferred.invocation] of {
+                    NativeAdapterCall { val first <-, val arity <-, } -> {
+                        argument <- first;
+                        for (position in 0:UInt64 .. arity) {
+                            if (argument >= state.adapters.size) return no_node();
+                            case state.adapters[argument] of {
+                                NativeAdapterOperand { val input <-, val width <-, } -> {
+                                    if (width == 0:UInt64 || input >= root) return no_node();
+                                    (slots[input] <- input):void
+                                };
+                                _ -> { return no_node() }
+                            };
+                            (argument <- links[argument].next):void
+                        }
+                    };
+                    _ -> { return no_node() }
+                }
+            };
+            (action <- sites[action].previous_defer):void
+        }
+    };
+    if (action != no_node()) return no_node();
+    val words <- 0:UInt64;
+    for (at in 0:UInt64 .. root) {
+        if (slots[at] != no_node()) {
+            slots[words] <- slot(at);
+            (words <- words + 1:UInt64):void
+        }
+    };
+    return words
+}
+
+data StartupFragment {
+    items:UInt64,
+    first:UInt64,
+    past:UInt64,
+    suffix:bool,
+}
+
+func in_startup_fragment(fragment:const StartupFragment in F, action:UInt64) -> bool where {const owner F} {
+    return action >= fragment.first && action < fragment.past
+}
+
+func lower_startup_fragment(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in I, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    slots:const StartupFrameSlots in W, words:UInt64, root:UInt64, ordinal:UInt64,
+    fragment:const StartupFragment in G) -> void
+    where {const owner N, const owner B, const owner L, const owner I, const owner F, const owner S,
+        owner C, owner P, owner R, const owner W, const owner G} {
+    command(code, plan, declare_function(), ordinal, 2:UInt64, 0:UInt64, 0:UInt64);
+    val entry <- new_block(plan);
+    val body <- new_block(plan);
+    val drain <- new_block(plan);
+    val done <- new_block(plan);
+    reset_activation(state, ordinal - plan.function_base, done, done, no_node(), no_node());
+    state.active_scope <- root;
+    start_activation(code, plan, state, entry);
+    val frame <- new_slot(plan);
+    val mode <- new_slot(plan);
+    val address <- new_slot(plan);
+    emit(code, plan, receive_parameter(), frame, 0:UInt64);
+    emit(code, plan, receive_parameter(), mode, 1:UInt64);
+    for (index in 0:UInt64 .. words) {
+        command(code, plan, offset_address(), address, frame, index, 0:UInt64);
+        emit(code, plan, borrow_word_slot(), slots[index], address)
+    };
+    command(code, plan, branch_equal(), mode, 0:UInt64, body, drain);
+    position(code, plan, state, body);
+    val action <- sites[root].last_defer;
+    for (unused in 0:UInt64 .. root) {
+        if (action != no_node()) {
+            if (in_startup_fragment(fragment, action)) { emit(code, plan, write_flow_flag(), slot(action), 0:UInt64) };
+            (action <- sites[action].previous_defer):void
+        }
+    };
+    if (fragment.suffix) {
+        ref item = make SequenceEntry { previous <- no_node(); item <- no_node() };
+        if (inspect_sequence_entry(nodes, state.syntax_revision, state.syntax_used, fragment.items, item) != ModuleSequence) {
+            plan.diagnostic <- invalid_native_module();
+            return
+        };
+        lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, item.item)
+    } else {
+        lower_list_items(nodes, names, links, interfaces, facts, sites, code, plan, state,
+            root, ModuleSequence, fragment.items, no_node(), no_node(), false)
+    };
+    if (plan.diagnostic != 0:UInt8) return;
+    if (state.live) { finish_block(code, plan, state, done) };
+
+    # Only entered fragments reach their drain. A failed preparation has
+    # already bypassed arming, so the ordinary arm test is still authoritative.
+    position(code, plan, state, drain);
+    const ref arrivals = make DeferredArrivals {
+        mixed <- false; base <- no_node(); fresh <- no_node(); first <- no_node(); last <- no_node();
+        count <- no_node(); zero <- no_node(); one <- no_node(); fatal <- no_node()
+    };
+    action <- sites[root].last_defer;
+    val invoke_block <- no_node();
+    val next <- no_node();
+    for (unused in 0:UInt64 .. root) {
+        if (action != no_node()) {
+            if (in_startup_fragment(fragment, action)) {
+                invoke_block <- new_block(plan);
+                next <- new_block(plan);
+                command(code, plan, branch_on_flow_flag(), slot(action), 0:UInt64, next, invoke_block);
+                position(code, plan, state, invoke_block);
+                emit(code, plan, write_flow_flag(), slot(action), 0:UInt64);
+                lower_deferred_action(nodes, names, links, interfaces, facts, sites, code, plan, state,
+                    arrivals, action, no_node(), next);
+                if (plan.diagnostic != 0:UInt8) return;
+                position(code, plan, state, next)
+            };
+            (action <- sites[action].previous_defer):void
+        }
+    };
+    finish_block(code, plan, state, done);
+    position(code, plan, state, done);
+    command(code, plan, return_outcome(), returned_word(), pending_category(), pending_site(), 0:UInt64)
+}
+
+data StartupStep {
+    function:UInt64,
+    module:UInt64,
+    drain:UInt64,
+}
+array StartupSteps[UInt64]:StartupStep;
+
+func call_startup_fragment(code:NativeCommands in C, plan:NativePlan in P, ordinal:UInt64,
+    frame:UInt64, mode:UInt64) -> void where {owner C, owner P} {
+    emit(code, plan, pass_argument(), frame, 0:UInt64);
+    emit(code, plan, pass_argument(), mode, 0:UInt64);
+    command(code, plan, invoke_function(), ordinal, returned_word(), call_category(), call_site())
+}
+
+# The static path into the reverse sequence is the last entered fragment.
+# Original failure custody is independent of the ordinary action's outcome.
+func lower_fixed_startup_driver(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    ordinal:UInt64, entry:bool, dependency:UInt64, dependency_words:UInt64,
+    command_entry:UInt64, entry_words:UInt64) -> void where {owner C, owner P, owner R} {
+    command(code, plan, declare_function(), ordinal,
+        if (entry) { 0:UInt64 } else { 1:UInt64 }, if (entry) { 1:UInt64 } else { 0:UInt64 }, 0:UInt64);
+    val start <- new_block(plan);
+    val done <- new_block(plan);
+    reset_activation(state, ordinal - plan.function_base, done, done, no_node(), no_node());
+    start_activation(code, plan, state, start);
+    val dependency_frame <- new_slot(plan);
+    val command_frame <- new_slot(plan);
+    val successor <- new_slot(plan);
+    emit(code, plan, allocate_words(), dependency_frame, dependency_words);
+    if (entry) {
+        emit(code, plan, allocate_words(), command_frame, entry_words)
+    } else {
+        emit(code, plan, receive_parameter(), successor, 0:UInt64)
+    };
+    val zero <- new_slot(plan);
+    val one <- new_slot(plan);
+    val original_module <- new_slot(plan);
+    val fatal <- new_slot(plan);
+    emit(code, plan, word_constant(), zero, 0:UInt64);
+    emit(code, plan, word_constant(), one, 1:UInt64);
+    emit(code, plan, word_constant(), original_module, 0:UInt64);
+    emit(code, plan, word_constant(), fatal, 0:UInt64);
+
+    ref steps = make StartupSteps(if (entry) { 5:UInt64 } else { 3:UInt64 },
+        make StartupStep { function <- no_node(); module <- 1:UInt64; drain <- no_node() });
+    steps[0:UInt64].function <- dependency;
+    steps[1:UInt64].function <- dependency + 1:UInt64;
+    if (entry) {
+        steps[2:UInt64].function <- command_entry;
+        steps[2:UInt64].module <- 2:UInt64;
+        steps[3:UInt64].function <- dependency + 2:UInt64;
+        steps[4:UInt64].function <- command_entry + 1:UInt64;
+        (steps[4:UInt64].module <- 2:UInt64):void
+    } else { (steps[2:UInt64].function <- dependency + 2:UInt64):void };
+    val failed <- no_node();
+    val ordinary <- no_node();
+    for (index in 0:UInt64 .. steps.size) {
+        steps[index].drain <- new_block(plan);
+        failed <- new_block(plan);
+        ordinary <- new_block(plan);
+        call_startup_fragment(code, plan, steps[index].function,
+            if (steps[index].module == 1:UInt64) { dependency_frame } else { command_frame }, zero);
+        command(code, plan, branch_equal(), call_category(), 0:UInt64, ordinary, failed);
+        position(code, plan, state, failed);
+        invocation_failure(code, plan);
+        emit(code, plan, word_constant(), original_module, steps[index].module);
+        finish_block(code, plan, state, steps[index].drain);
+        position(code, plan, state, ordinary)
+    };
+    if (!entry) {
+        command(code, plan, invoke_function_value(), successor, fatal, call_category(), call_site());
+        invocation_failure(code, plan)
+    };
+    finish_block(code, plan, state, steps[steps.size - 1:UInt64].drain);
+    val reverse <- 0:UInt64;
+    val next <- no_node();
+    val fault <- no_node();
+    val same <- no_node();
+    for (index in 0:UInt64 .. steps.size) {
+        reverse <- steps.size - 1:UInt64 - index;
+        next <- if (reverse == 0:UInt64) { done } else { steps[reverse - 1:UInt64].drain };
+        fault <- new_block(plan);
+        same <- new_block(plan);
+        position(code, plan, state, steps[reverse].drain);
+        call_startup_fragment(code, plan, steps[reverse].function,
+            if (steps[reverse].module == 1:UInt64) { dependency_frame } else { command_frame }, one);
+        command(code, plan, branch_equal(), call_category(), 0:UInt64, next, fault);
+        position(code, plan, state, fault);
+        emit(code, plan, copy_word(), fatal, call_site());
+        command(code, plan, branch_equal(), original_module, steps[reverse].module, same, next);
+        position(code, plan, state, same);
+        emit(code, plan, release_exception(), pending_exception_owner(), 0:UInt64);
+        emit(code, plan, word_constant(), pending_category(), 0:UInt64);
+        finish_block(code, plan, state, next)
+    };
+    position(code, plan, state, done);
+    if (entry) {
+        command(code, plan, finish_program(), fatal, pending_category(), pending_site(), 1:UInt64)
+    } else {
+        command(code, plan, return_outcome(), fatal, pending_category(), pending_site(), 0:UInt64)
+    }
+}
+
+proc lower_fixed_startup(nodes:const ExprNodes in N, tree:const ParseResult in T, names:const NameBindings in B,
+    links:const NameWork in L, interfaces:const ModuleInterfaces in I, facts:const OperandFacts in F,
+    sites:const CompletionSites in S, code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    initializers:const NativeInitializers in I, first_ordinal:UInt64) -> void
+    where {const owner N, const owner T, const owner B, const owner L, const owner I, const owner F,
+        const owner S, owner C, owner P, owner R} {
+    val root <- tree.root;
+    ref prefix = make UInt64 { no_node() };
+    ref last = make UInt64 { no_node() };
+    ref suffix = make UInt64 { no_node() };
+    if (!first_module_item(nodes, tree.revision, tree.used, root, prefix) ||
+        !module_tail(nodes, tree.revision, tree.used, root, last) ||
+        !first_module_postpon(nodes, tree.revision, tree.used, root, suffix) || suffix >= root) {
+        plan.diagnostic <- invalid_native_module();
+        return
+    };
+    ref slots = make StartupFrameSlots(root, no_node());
+    val words <- collect_startup_frame(nodes, names, links, sites, state, root, slots);
+    if (words == 0:UInt64 || words == no_node()) {
+        plan.diagnostic <- invalid_native_module();
+        return
+    };
+    val prefix_past <- if (last == no_node()) { 0:UInt64 } else { last + 1:UInt64 };
+    val entry <- state.module_entry;
+    val prefix_ordinal <- first_ordinal + (if (entry) { 1:UInt64 } else { 0:UInt64 });
+    val suffix_ordinal <- first_ordinal + (if (entry) { 0:UInt64 } else { 1:UInt64 });
+    const ref ordinary = make StartupFragment { items <- prefix; first <- 0:UInt64; past <- prefix_past; suffix <- false };
+    const ref first = make StartupFragment { items <- suffix; first <- prefix_past; past <- suffix + 1:UInt64; suffix <- true };
+    lower_startup_fragment(nodes, names, links, interfaces, facts, sites, code, plan, state, slots, words,
+        root, prefix_ordinal, ordinary);
+    if (plan.diagnostic != 0:UInt8) return;
+    lower_startup_fragment(nodes, names, links, interfaces, facts, sites, code, plan, state, slots, words,
+        root, suffix_ordinal, first);
+    if (plan.diagnostic != 0:UInt8) return;
+    if (entry) {
+        lower_fixed_startup_driver(code, plan, state, plan.function_base + root, true,
+            initializers[0:UInt64].fragments, initializers[0:UInt64].frame_words, first_ordinal, words)
+    } else {
+        val second <- links[suffix].next;
+        if (second >= root) { plan.diagnostic <- invalid_native_module(); return };
+        const ref last_block = make StartupFragment {
+            items <- second; first <- suffix + 1:UInt64; past <- second + 1:UInt64; suffix <- true
+        };
+        lower_startup_fragment(nodes, names, links, interfaces, facts, sites, code, plan, state, slots, words,
+            root, first_ordinal + 2:UInt64, last_block);
+        if (plan.diagnostic != 0:UInt8) return;
+        plan.startup_frame_words <- words;
+        lower_fixed_startup_driver(code, plan, state, plan.function_base + root, false,
+            first_ordinal, words, no_node(), 0:UInt64)
+    }
+}
+
 func lower_activation(nodes:const ExprNodes in N, tree:const ParseResult in T, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
                       facts:const OperandFacts in F, sites:const CompletionSites in S,
                       code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, scope:UInt64,
@@ -6981,12 +7281,15 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
     for (at in 0:UInt64 .. initializer_used) {
         if (initializers[at].retained) { (retained <- retained + 1:UInt64):void }
     };
-    plan.startup_functions <- if (retained != 0:UInt64) { retained + 1:UInt64 } else { 0:UInt64 };
+    plan.here_outcomes <- needs_here_outcomes(nodes, views, tree.used);
+    if (plan.here_outcomes) { (plan.split_startup <- false):void };
+    plan.startup_functions <- if (plan.split_startup) {
+        if (entry) { 2:UInt64 } else { 3:UInt64 }
+    } else { if (retained != 0:UInt64) { retained + 1:UInt64 } else { 0:UInt64 } };
     if (tree.used >= no_node() - base || generic_count >= no_node() - base - tree.used ||
         plan.startup_functions >= no_node() - base - tree.used - generic_count) return false;
     plan.diagnostic <- 0:UInt8;
     plan.slots <- slot(tree.used);
-    plan.here_outcomes <- needs_here_outcomes(nodes, views, tree.used);
     val here_capacity <- if (plan.here_outcomes) { (tree.used) } else { 0:UInt64 };
     if (here_capacity > 9223372036854775807:UInt64) {
         plan.diagnostic <- native_command_capacity();
@@ -7057,7 +7360,13 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         generic_first, operation_count, ordinary_capacity);
     # Reserve the ordinary calls and the extra entries for a retained chain.
     val startup_commands <- if (retained != 0:UInt64) { 64:UInt64 } else { 32:UInt64 };
-    val root_commands <- if (plan.retains_startup || retained != 0:UInt64) { 64:UInt64 } else { 0:UInt64 };
+    val root_commands <- if (plan.split_startup) { 256:UInt64 }
+        else { if (plan.retains_startup || retained != 0:UInt64) { 64:UInt64 } else { 0:UInt64 } };
+    if (plan.split_startup && tree.used >= (no_node() - root_commands) / 8:UInt64) {
+        plan.diagnostic <- native_command_capacity();
+        return false
+    };
+    if (plan.split_startup) { (root_commands <- root_commands + tree.used * 8:UInt64):void };
     if (root_commands > no_node() - command_capacity ||
         span.extra_commands > no_node() - command_capacity - root_commands ||
         initializer_used > (no_node() - command_capacity - root_commands - span.extra_commands) / startup_commands) {
@@ -7157,11 +7466,17 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         local_types, published, type_prefix, plan, state, base, startup, initializers, initializer_used)) return false;
     val next_initializer <- 0:UInt64;
     val startup_base <- base + tree.used + generic_count;
-    for (at in 0:UInt64 .. plan.startup_functions) {
+    if (plan.split_startup) {
         plan.node <- tree.root;
-        next_initializer <- lower_startup_segment(initializers, next_initializer, initializer_used,
-            startup_base + at, base + tree.root, at == 0:UInt64, code, plan, state);
+        lower_fixed_startup(nodes, tree, names, links, interfaces, facts, sites, code, plan, state, initializers, startup_base);
         if (plan.diagnostic != 0:UInt8) return false
+    } else {
+        for (at in 0:UInt64 .. plan.startup_functions) {
+            plan.node <- tree.root;
+            next_initializer <- lower_startup_segment(initializers, next_initializer, initializer_used,
+                startup_base + at, base + tree.root, at == 0:UInt64, code, plan, state);
+            if (plan.diagnostic != 0:UInt8) return false
+        }
     };
     plan.node <- no_node();
     return write_generic_activations(bodies, operations, generic_count, generic_first, units, code, plan, state)
@@ -7196,6 +7511,7 @@ func lower_generic_units(bodies:const GenericObjectBodies in G, operations:const
     code:NativeCommands in C, ordinary:NativePlan in P, state:LoweringState in R) -> bool
     where {owner G, owner C, owner P, owner R} {
     ref plan = make NativePlan {
+        split_startup <- false; startup_frame_words <- 0:UInt64;
         retains_startup <- false; startup_functions <- 0:UInt64;
         here_outcomes <- false; exception_names <- 0:UInt64; used <- ordinary.used; functions <- 1:UInt64; function_base <- 0:UInt64;
         labels <- 0:UInt64; slots <- slot(0:UInt64); diagnostic <- 0:UInt8; node <- no_node();
@@ -7330,7 +7646,7 @@ func write_checked_activations(nodes:const ExprNodes in N, tree:const ParseResul
             if (plan.diagnostic != 0:UInt8) return false;
         } else {};
     };
-    val module_activation <- state.module_entry || startup;
+    val module_activation <- (state.module_entry || startup) && !plan.split_startup;
     if (module_activation) {
         command(code, plan, declare_function(), base + tree.root,
             if (plan.retains_startup) { 1:UInt64 } else { 0:UInt64 },

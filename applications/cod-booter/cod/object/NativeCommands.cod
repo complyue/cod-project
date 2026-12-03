@@ -50,12 +50,15 @@ export data "C" NativeUnitRow {
 }
 export array NativeUnitRows[UInt64]:NativeUnitRow;
 
-# Private initializer ordinals in checked graph publication order.
-export data NativeInitializer { ordinal:UInt64, retained:bool, }
+# Private initializer ordinals in checked graph publication order. A checked
+# split dependency also publishes its prefix and two ordered suffix entries.
+export data NativeInitializer { ordinal:UInt64, retained:bool, fragments:UInt64, frame_words:UInt64, }
 export array NativeInitializers[UInt64]:NativeInitializer;
 
 export data NativePlan {
     retains_startup:bool,
+    split_startup:bool,
+    startup_frame_words:UInt64,
     startup_functions:UInt64,
     here_outcomes:bool,
     exception_names:UInt64,

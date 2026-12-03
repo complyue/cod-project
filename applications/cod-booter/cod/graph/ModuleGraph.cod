@@ -48,7 +48,7 @@ using "./../syntax/ParserStorage.cod" SequenceSyntax { ModuleSequence, BlockSequ
 using "./../syntax/ParserStorage.cod" GuardClauseSyntax { HandlerClause };
 using "./../syntax/ParserStorage.cod" DeferSyntax { DeferBody, DeferCall };
 using "./../syntax/ParserStorage.cod" LocalMode { ValueLocal };
-using "./../syntax/ParserStorage.cod" InvocationSyntax { OrdinaryInvocation };
+using "./../syntax/ParserStorage.cod" InvocationSyntax { OrdinaryInvocation, EffectfulInvocation };
 using "./../syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, ModuleCallablePromise, CProvider, CEntry };
 using "./../syntax/ParserStorage.cod" DeclarationSyntax {
     NominalRecord, NativeRecord, NominalSum, ArrayTypeDeclaration, EnumTypeDeclaration, TypeSynonymDeclaration,
@@ -418,7 +418,9 @@ proc reserve_initializers(objects:ObjectPublications in G, required:UInt64) -> v
     val capacity <- rows.size;
     if (required <= capacity) return;
     ref next = make NativeInitializers(growth_capacity(capacity, required),
-        make NativeInitializer { ordinal <- no_node(); retained <- false }) in G;
+        make NativeInitializer {
+            ordinal <- no_node(); retained <- false; fragments <- no_node(); frame_words <- 0:UInt64
+        }) in G;
     for (i in 0:UInt64 .. objects.initializer_used) { next[i] <- rows[i]; };
     objects.initializers = next
 }
@@ -767,6 +769,7 @@ data ModuleProgress {
     functions:UInt64,
     initializer:UInt64,
     initializer_retained:bool,
+    initializer_frame_words:UInt64,
     startup_functions:UInt64,
     command_count:UInt64,
     exception_names:UInt64,
@@ -1243,6 +1246,62 @@ func retained_initializer_site(nodes:const ExprNodes in N, names:const NameBindi
     return no_node()
 }
 
+# Moving the entry suffix across a dependency suffix is independent in this
+# profile. Each suffix enters only completed scalar native calls. Root slots
+# hold scalar bits and fixed deferred arguments, with no retained installation.
+func fixed_startup_profile(nodes:const ExprNodes in N, tree:const ParseResult in T, names:const NameBindings in B,
+    work:const NameWork in W, facts:const OperandFacts in F, sites:const CompletionSites in C,
+    views:const SuppliedViews in V, entry:bool) -> bool
+    where {const owner N, const owner T, const owner B, const owner W, const owner F, const owner C, const owner V} {
+    val root <- tree.root;
+    val revision <- tree.revision;
+    if (sites[root].last_defer == no_node() || names[root].mixed_defer ||
+        names[root].guarded_local_link != no_node()) return false;
+    val used <- tree.used;
+    ref suffix = make UInt64 { no_node() };
+    ref prefix = make UInt64 { no_node() };
+    ref catches = make UInt64 { no_node() };
+    if (!first_module_postpon(nodes, revision, used, root, suffix) || suffix >= root ||
+        !module_tail(nodes, revision, used, root, prefix) ||
+        !module_startup_catches(nodes, revision, used, root, catches) || catches != no_node()) return false;
+    val second <- work[suffix].next;
+    if (entry) {
+        if (second != no_node()) return false
+    } else {
+        if (second >= root || work[second].next != no_node()) return false
+    };
+    if (retained_initializer_site(nodes, names, facts, sites, views, root, revision) != no_node()) return false;
+    val suffix_first <- if (prefix == no_node()) { 0:UInt64 } else { prefix + 1:UInt64 };
+    ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    ref local = make LocalBindingSites {
+        binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false
+    };
+    val root_owned <- false;
+    val form <- OrdinaryInvocation;
+    for (at in 0:UInt64 .. root) {
+        root_owned <- names[at].scope == root;
+        if (root_owned && inspect_local_binding(nodes, revision, used, at, local) &&
+            !ready_startup_local(nodes, tree, facts, at, local))
+            return false;
+        if ((root_owned || at >= suffix_first) &&
+            (name_syntax(nodes, used, at) == SymbolicName || (case nodes[at:AstRow] of {
+                Occupied { val syntax <- node, } -> case syntax.payload of {
+                    InstallSymbolEffect -> true; _ -> false
+                };
+                _ -> false
+            }))) return false;
+        if (at >= suffix_first && sites[at].event != skipped_operand()) {
+            form <- inspect_invocation(nodes, revision, used, at, call);
+            if (form == EffectfulInvocation || (form == OrdinaryInvocation &&
+                (names[call.callee].kind != c_operation() || !prepared_native_scalars_only(views, at) ||
+                    !has_object_native_call(views, at)))) return false;
+            if (entry && name_syntax(nodes, used, at) == OrdinaryName && names[at].kind == local_binding() &&
+                names[at].declaration < suffix_first) return false
+        }
+    };
+    return true
+}
+
 proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines in S,
                         handle diagnostic:DiagnosticDestination in D, nodes:const ExprNodes in W,
                         selected:const SelectedExports in W, names:const NameBindings in W, work:NameWork in W,
@@ -1282,6 +1341,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
     };
     ref plan = make NativePlan {
         retains_startup <- false; startup_functions <- 0:UInt64;
+        split_startup <- false; startup_frame_words <- 0:UInt64;
         here_outcomes <- false; exception_names <- 0:UInt64;
         used <- 0:UInt64; functions <- 0:UInt64; function_base <- 0:UInt64; labels <- 0:UInt64; slots <- 0:UInt64; diagnostic <- 0:UInt8; node <- no_node();
         initialization_notes <- false; initialization_obligations <- false;
@@ -1340,6 +1400,11 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         };
         (plan.retains_startup <- sites[root].last_defer != no_node()):void
     };
+    if (checked && (startup || (program && initializer_used == 1:UInt64 &&
+        initializers[0:UInt64].fragments != no_node()))) {
+        (plan.split_startup <- fixed_startup_profile(nodes, result.frontend.tree, names, work, facts, sites, views,
+            program)):void
+    };
     val storage <- if (checked) {
         first_c_storage_operation(views, facts, result.frontend.tree.used)
     } else { no_node() };
@@ -1389,6 +1454,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
     progress[0:UInt64].startup_functions <- plan.startup_functions;
     if (startup) {
         progress[0:UInt64].initializer <- progress[0:UInt64].function_base + result.frontend.tree.root;
+        progress[0:UInt64].initializer_frame_words <- plan.startup_frame_words;
         (progress[0:UInt64].initializer_retained <- plan.retains_startup):void
     };
     progress[0:UInt64].labels <- plan.labels;
@@ -2708,7 +2774,9 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     objects.method_used <- next_method;
     if (initializer != no_node()) {
         objects.initializers[objects.initializer_used] <- make NativeInitializer {
-            ordinal <- initializer; retained <- progress[0:UInt64].initializer_retained
+            ordinal <- initializer; retained <- progress[0:UInt64].initializer_retained;
+            fragments <- if (progress[0:UInt64].initializer_frame_words != 0:UInt64) { next_function } else { no_node() };
+            frame_words <- progress[0:UInt64].initializer_frame_words
         };
         (objects.initializer_used <- next_initializer):void
     };
@@ -2820,7 +2888,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             count <- 0:UInt64; named_count <- 0:UInt64; default_count <- 0:UInt64; interface_count <- 0:UInt64;
             purpose <- purpose; entry <- if (depth == 0:UInt64) { 1:UInt8 } else { 0:UInt8 };
             function_base <- 0:UInt64; functions <- 0:UInt64; initializer <- no_node();
-            initializer_retained <- false; startup_functions <- 0:UInt64;
+            initializer_retained <- false; initializer_frame_words <- 0:UInt64; startup_functions <- 0:UInt64;
             command_count <- 0:UInt64; exception_names <- 0:UInt64; primitive_namespace <- false;
             labels <- 0:UInt64; slots <- 0:UInt64;
             variadic_stop <- make VariadicProfileStop {
