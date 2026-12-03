@@ -1,8 +1,10 @@
 # CoD exception control and regional cleanup
 
-Design revision: 158 · Recorded: 2026-12-03 · Status: confirmed bounded exception, lifecycle, scope, defer and return contracts; full-scope control and live lexical input contracts; current implementation availability is recorded in the source capability reference.
+Design revision: 159 · Recorded: 2026-12-03 · Status: confirmed bounded exception, lifecycle, scope, defer and return contracts; full-scope control and live lexical input contracts; current implementation availability is recorded in the source capability reference.
 
 ## Design authority
+
+R159 classifies the [DBMR space failure](ConstructionAndAcquisition.md#filesystem-space-exhaustion) as unchecked under [P-846](DesignAuthorityRegistry.md#p-846). R158 is **continued** for checked method-family ceilings and ordinary cleanup. The same placement helper can serve RAM and file-backed owners with its existing signature. [User decision](../CHANGELOG.md#h-region-tuning-and-dbmr-space-20261203)
 
 R158 records the [checked-exception ceiling of a method family](#checked-exception-ceiling-of-a-method-family) under [P-843](DesignAuthorityRegistry.md#p-843). R157 is **continued** for checked declarations, unchecked errors, caller obligations and cleanup. The defining family publishes one bound that applies across receiver worlds. [Human decision](../CHANGELOG.md#h-entry-and-family-contracts-20261203)
 
@@ -147,6 +149,7 @@ For currently implemented categories, the [compiler descriptors](../cod/lang_exc
 | InexactError | Unchecked failure of an explicit conversion to an integer outside its exact domain | Language contract, compiler delivery pending |
 | TypeAssertionFailedError | Unchecked type-assertion mismatch | Expression type assertion not implemented |
 | OutOfMemoryError | Unchecked | Callable, deferred-record and cause allocation failures |
+| DiskSpaceExhaustedError | Unchecked | Planned intrinsic DBMR filesystem space or quota refusal, including at publication |
 | RegionCapacityExceededError | Unchecked | Category/vocabulary; source regional construction remains outside the current compiler slice |
 | InvalidCapacityError | Unchecked | Category/vocabulary; source regional construction remains outside the current compiler slice |
 | IndexOutOfBoundsError | Unchecked | Bounds checks for indexed access. Cause-link absence uses ordinary pointer rules. |
@@ -1430,7 +1433,7 @@ H-267 accepts E1–E5 together. Their value is a complete construction/edit/tran
 
 ### E1 — Intrinsic exception categories and payload
 
-Apply the [allocation failure categories](#selected-direction) at the failing placement, including a direct owner reserve after a Reuse miss. A refused grow leaves the prior region state available to a handler under ordinary ownership and cleanup rules.
+Apply the [allocation failure categories](#selected-direction) at the failing placement, including a direct owner reserve after a Reuse miss. A private DBMR allocation that the filesystem refuses for lack of space or quota raises `DiskSpaceExhaustedError`. A caller may catch it without adding a checked I/O declaration to an ordinary owner-polymorphic allocation helper. The same error can reach the caller of a consuming `publish` when the refusal is first reported there. [DBMR failure and owner disposition](ConstructionAndAcquisition.md#filesystem-space-exhaustion) A refused grow leaves the prior region state available to a handler under ordinary ownership and cleanup rules.
 
 Expose their type identities through an ordinary standard vocabulary module, with normal explicit selection and local aliases. Their intrinsic payload is bounded bits: category, a source-site identifier and relevant scalar size information. The source-site identifier is resolved against immutable metadata for the executing program; it contains no native address and does not promise meaning under a different program image. Error formatting must not turn it into a stored cross-owner pointer. Catch selection uses a small runtime category discriminator. General type reflection, arbitrary user exception payloads and native C++ type matching remain outside this increment. H-267 accepts this bounded discrimination under H-251; it does not approve general RTTI. Matching needs a type identity at the throw/handler boundary, not a runtime type descriptor embedded in each payload. This bounded intrinsic payload describes current implementation support; the constructor-time trace contract above requires separately qualified trace storage and does not follow from a source-site identifier alone.
 
