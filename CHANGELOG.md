@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-03 — Bind explicit region owners on local scalar pointers
+
+<a id="k-booter-explicit-scalar-pointer-owner-20261203"></a>
+**K-BOOTER-EXPLICIT-SCALAR-POINTER-OWNER-20261203.** A local scalar pointer can name its live region in its type annotation. Binding preserves target access and requires the actual matching region. A linked write through the selected pointer changes its root from 17 to 42 and leaves the peer root at 73. Both compiler generations pass the same null, owner and access controls. The regional deque now reaches its first push call, which still needs regional method lowering. [Implementation](https://github.com/complyue/cod-project/commit/caac349d03d9069cb06446c96ceb9a8955413629) · [Regional ownership](design/RegionalOwnership.md)
+
 ## 2026-12-02 — Deliver local owning results and named-region deque construction
 
 <a id="k-booter-local-owning-region-result-20261202"></a>
