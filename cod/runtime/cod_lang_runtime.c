@@ -420,7 +420,7 @@ void *cod_lang_region_acquire(uint64_t capacity) {
         free(region);
         return NULL;
     }
-    region->storage = (cod_region_storage){bytes, (size_t)capacity, 0, activate_region_pages, close_host_region};
+    region->storage = (cod_region_storage){bytes, (size_t)capacity, 0, activate_region_pages, close_host_region, 0};
     region->page_size = (size_t)page_size;
     return &region->storage;
 #else
@@ -466,7 +466,7 @@ uint64_t cod_lang_region_acquire_growable(uint64_t capacity_hint, uint64_t max_c
     if (prefault) (void)madvise(base, prefault, MADV_POPULATE_WRITE);
 #endif
     region->backing.storage = (cod_region_storage){
-        base, length, 0, grow_region_pages, close_host_region
+        base, length, 0, grow_region_pages, close_host_region, 0
     };
     region->backing.page_size = page_size;
     region->limit = max_capacity == COD_RUNTIME_REGION_NO_LIMIT ? (size_t)PTRDIFF_MAX : (size_t)max_capacity;
@@ -486,6 +486,65 @@ uint64_t cod_lang_region_acquire_workspace(uint64_t max_capacity, uint64_t initi
     if (!owner) return COD_RUNTIME_REGION_NO_BACKING;
     *result = owner;
     return 0;
+}
+
+struct cod_graph_header {
+    unsigned char magic[7];
+    uint8_t ptr_bits;
+    uint64_t root_offset;
+};
+
+_Static_assert(sizeof(struct cod_graph_header) == 16, "graph prefix size");
+
+uint64_t cod_lang_graph_region_acquire(uint64_t capacity_hint, uint64_t max_backing_size,
+                                      uint64_t ptr_bits, uint64_t root_bytes, uint64_t root_alignment,
+                                      uint64_t workspace, void **result) {
+    if (!result || (ptr_bits != 32 && ptr_bits != 64) || root_bytes > PTRDIFF_MAX ||
+        root_alignment > SIZE_MAX || workspace > 1)
+        return COD_RUNTIME_REGION_INVALID;
+
+    uint64_t limit = PTRDIFF_MAX;
+    if (ptr_bits == 32 && limit > UINT64_C(0x100000000)) limit = UINT64_C(0x100000000);
+    if (max_backing_size < limit) limit = max_backing_size;
+
+    size_t initial_extent = sizeof(struct cod_graph_header);
+    cod_region_extent root;
+    const size_t bytes = root_bytes ? (size_t)root_bytes : 1;
+    const cod_region_storage_status layout = cod_region_layout_reserve(
+        &initial_extent, PTRDIFF_MAX, bytes, 1, (size_t)root_alignment, &root);
+    if (layout != COD_REGION_STORAGE_OK) return COD_RUNTIME_REGION_INVALID;
+    if (initial_extent > limit) return COD_RUNTIME_REGION_FULL;
+
+    void *owner;
+    const uint64_t status = workspace
+        ? cod_lang_region_acquire_workspace(limit, initial_extent, &owner)
+        : cod_lang_region_acquire_growable(capacity_hint, limit, initial_extent, &owner);
+    if (status) return status;
+
+    const uint64_t reserved = cod_lang_region_reserve(owner, initial_extent, 1);
+    if (reserved != 0) {
+        cod_lang_region_release(owner);
+        return reserved == COD_RUNTIME_REGION_NO_BACKING ? reserved : COD_RUNTIME_REGION_INVALID;
+    }
+    const struct cod_graph_header header = {
+        {'C', 'o', 'D', 'G', 'P', 'H', 1}, (uint8_t)ptr_bits, root.offset
+    };
+    memcpy(cod_lang_region_address(owner, 0, sizeof(header)), &header, sizeof(header));
+    ((cod_region_storage *)owner)->graph_ptr_bits = header.ptr_bits;
+    *result = owner;
+    return 0;
+}
+
+uint64_t cod_lang_graph_region_ptr_bits(const void *owner) {
+    const cod_region_storage *storage = owner;
+    return storage->graph_ptr_bits;
+}
+
+uint64_t cod_lang_graph_region_root_offset(const void *owner) {
+    const cod_region_storage *storage = owner;
+    uint64_t offset;
+    memcpy(&offset, storage->bytes + offsetof(struct cod_graph_header, root_offset), sizeof(offset));
+    return offset;
 }
 
 uint64_t cod_lang_region_reserve(void *owner, uint64_t bytes, uint64_t alignment) {

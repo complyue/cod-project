@@ -241,9 +241,9 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
     else if (diagnostic->stage == 1 && diagnostic->code == 115)
         fputs(": error: expected a named option of the form 'expression -> label' in region construction\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 233)
-        fputs(": error: 'capacity' is ambiguous for region construction. Use 'capacity_hint' for an estimate or 'max_capacity' for a hard limit\n", stderr);
+        fputs(": error: 'capacity' is ambiguous for region construction. Use 'capacity_hint' for an estimate or 'max_backing_size' for a hard limit\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 234)
-        fputs(": error: expected a region option named 'capacity_hint', 'max_capacity', or 'publish_hint'\n", stderr);
+        fputs(": error: expected a region option named 'capacity_hint', 'ptr_bits', 'max_backing_size', or 'publish_hint'\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 235)
         fputs(": error: duplicate region construction option\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 77)

@@ -2305,8 +2305,9 @@ func resolve_region_acquisition(source:const SourceBytes in S, nodes:const ExprN
     val previous <- no_node();
     val option <- no_node();
     val numeric <- no_node();
-    for (unused in 0:UInt64 .. 3:UInt64) {
+    for (unused in 0:UInt64 .. 4:UInt64) {
         numeric <- earlier_region_option(acquisition.capacity_hint, acquisition.max_capacity, previous, no_node());
+        numeric <- earlier_region_option(numeric, acquisition.ptr_bits, previous, no_node());
         option <- earlier_region_option(numeric, acquisition.publish_hint, previous, no_node());
         if (option != no_node()) {
             resolve_expression(source, nodes, bindings, work, state, option);
@@ -2379,7 +2380,7 @@ func resolve_region_local(source:const SourceBytes in S, nodes:const ExprNodes i
     resolve_region_schema(source, nodes, bindings, work, state, holder.schema, false);
     if (state.diagnostic != 0:UInt8) return;
     ref acquisition = make RegionConstructionSites {
-        schema <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node();
+        schema <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node(); ptr_bits <- no_node();
         publish_hint <- no_node(); initializers <- no_node();
     };
     if (inspect_region_construction(nodes, state.syntax_revision, state.syntax_used, holder.input, acquisition)) {
@@ -3377,7 +3378,7 @@ func resolve_return_operand(source:const SourceBytes in S, nodes:const ExprNodes
                 previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false;
             };
             ref acquisition = make RegionConstructionSites {
-                schema <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node();
+                schema <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node(); ptr_bits <- no_node();
                 publish_hint <- no_node(); initializers <- no_node();
             };
             if (inspect_signature(nodes, state.syntax_revision, state.syntax_used, callable.signature, result) == OwningRegionResultClause) {

@@ -1,3 +1,4 @@
+using "./../syntax/ParserStorage.cod" earlier_region_option;
 using "ASCII" ASCII { LOWER_A, LOWER_B, LOWER_G, LOWER_M, LOWER_E, LOWER_F, LOWER_I, LOWER_L, LOWER_N, LOWER_O, LOWER_P, LOWER_R, LOWER_S, LOWER_T, LOWER_V, LOWER_X, LOWER_Y };
 using "./NameResolution.cod" sum_constructor_binding;
 using "./../syntax/ParserStorage.cod" {
@@ -11890,13 +11891,15 @@ func check_bits_construction(facts:OperandFacts in F, links:const NameWork in L,
 
 func check_region_initialization(nodes:const ExprNodes in N, facts:OperandFacts in F,
     links:const NameWork in L, cases:const ConstructorCaseFacts in C, at:UInt64, used:UInt64,
-    schema:UInt64, hint:UInt64, maximum:UInt64, count:UInt64, begin:UInt64, last:UInt64) -> UInt8
+    schema:UInt64, hint:UInt64, maximum:UInt64, width:UInt64, count:UInt64, begin:UInt64, last:UInt64) -> UInt8
     where {const owner N, owner F, const owner L, const owner C} {
-    val first <- if (hint < maximum) { hint } else { maximum };
-    val second <- if (hint < maximum) { maximum } else { hint };
-    val option <- first;
+    val previous <- no_node();
+    val pair <- no_node();
+    val option <- no_node();
     val diagnostic <- 0:UInt8;
-    for (unused in 0:UInt64 .. 2:UInt64) {
+    for (unused in 0:UInt64 .. 3:UInt64) {
+        pair <- earlier_region_option(hint, maximum, previous, no_node());
+        option <- earlier_region_option(pair, width, previous, no_node());
         if (option != no_node()) {
             if (option >= at) return invalid_operand_tree();
             if (facts[option].kind == never_result()) {
@@ -11905,7 +11908,7 @@ func check_region_initialization(nodes:const ExprNodes in N, facts:OperandFacts 
             };
             diagnostic <- require_widening_u64(nodes, facts, option);
             if (diagnostic != 0:UInt8) return diagnostic;
-            option <- second
+            previous <- option
         };
     };
     ref type = make DeclaredType { kind <- named_region_schema(); defining_module <- 0:UInt64; identity <- schema };
@@ -13668,10 +13671,10 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 return check_bits_construction(facts, links, cases, at, type, count, begin, last, used)
             };
             DirectRegionAcquisition {
-                val schema <-, val hint <- capacity_hint, val maximum <- max_capacity, val count <- field_count,
+                val schema <-, val hint <- capacity_hint, val maximum <- max_capacity, val width <- ptr_bits, val count <- field_count,
                 val begin <- first_initializer, val last <- last_initializer,
             } -> {
-                return check_region_initialization(nodes, facts, links, cases, at, used, schema, hint, maximum, count, begin, last)
+                return check_region_initialization(nodes, facts, links, cases, at, used, schema, hint, maximum, width, count, begin, last)
             };
             ProtectedRegionInitializer { val call_site <-, val cleanup <-, } -> {
                 # The sole normal arm carries an owning call result. The

@@ -359,7 +359,8 @@ func prepare_construction(cases:const ConstructorCaseFacts in C, links:const Nam
     for (unused in 0:UInt64 .. at + 1:UInt64) {
         if (site == no_node()) {
             case cases[at] of {
-                DirectRegionAcquisition { val capacity_hint <-, val max_capacity <-, } -> {
+                DirectRegionAcquisition { val capacity_hint <-, val max_capacity <-, val ptr_bits <-, } -> {
+                    if (ptr_bits != no_node()) return ptr_bits;
                     (plans[at] <- make AcquireRegion { capacity_hint <- capacity_hint; max_capacity <- max_capacity;
                         words <- words; first <- first; workspace <- max_capacity < at &&
                             (case cases[max_capacity] of { WorkspaceRegionLimit -> true; _ -> false }) }):void

@@ -1,3 +1,4 @@
+using "std:exceptions" RegionCapacityExceededError;
 using "reuse/vector" {
     VectorCells, SavedExtent, Offers, PublicStore as VectorStore,
     Vector, bytes, selected_id, published_extent, grow,
@@ -35,8 +36,8 @@ proc use_node(slot:FixedSlot in O, fill:UInt64) -> UInt64 where {owner O} {
     }
 }
 
-export proc "C" probe(mode:UInt64) -> UInt64 {
-    own region store:WorkingSet <- make region WorkingSet(512:UInt64 -> max_capacity) {
+export proc "C" probe(mode:UInt64, bits:UInt64, maximum:UInt64) -> UInt64 {
+    own region store:WorkingSet <- make region WorkingSet(bits -> ptr_bits, maximum -> max_backing_size) {
         selected = make Offers { id <- 13:UInt64; donor = null; retired = null };
         other = make Offers { id <- 29:UInt64; donor = null; retired = null };
         nodes = make FixedSlot { id <- 7:UInt64; free = null }
@@ -70,8 +71,18 @@ export proc "C" probe(mode:UInt64) -> UInt64 {
         return 10:UInt64;
     if (nodes.id != 7:UInt64 || use_node(nodes, 33:UInt64) != 24:UInt64) return 11:UInt64;
     val expected <- if (mode == 0:UInt64) { 73:UInt64 } else { 42:UInt64 };
-    if (grow(newer, 3:UInt64) != expected || note_mixed(selected_id(newer)) != 29:UInt64)
-        return 12:UInt64;
+    val grown <- 0:UInt64;
+    try {
+        (grown <- grow(newer, 3:UInt64)):void
+    } catch (error:const RegionCapacityExceededError) {
+        val donor_bytes <- if (mode == 0:UInt64) { 0:UInt64 } else { 19:UInt64 };
+        if (bytes(store.selected.donor) != donor_bytes || selected_id(newer) != 29:UInt64 ||
+            selected_id(vector) != 13:UInt64 || published_extent(store.selected) != 0:UInt64 ||
+            published_extent(retained) != 18:UInt64 || vector.cells[1:UInt64] != 71:UInt8 ||
+            newer.cells.size != 1:UInt64 || newer.cells[0:UInt64] != 91:UInt8) return 17:UInt64;
+        return 1328:UInt64
+    };
+    if (grown != expected || note_mixed(selected_id(newer)) != 29:UInt64) return 12:UInt64;
     if (use_node(nodes, 57:UInt64) != 24:UInt64 || offered_node(nodes) != 24:UInt64 ||
         frame.before != 47:UInt64 || frame.after != 83:UInt64) return 14:UInt64;
     if (bytes(store.selected.donor) != 0:UInt64) return 15:UInt64;

@@ -89,9 +89,13 @@ export func capacity_hint_word(source:const SourceBytes in S, token:const Token 
 
 export func max_capacity_word(source:const SourceBytes in S, token:const Token in T) -> bool
     where {const owner S, const owner T} {
-    return word_is(source, token, "max_capacity")
+    return word_is(source, token, "max_backing_size")
 }
 
+export func ptr_bits_word(source:const SourceBytes in S, token:const Token in T) -> bool
+    where {const owner S, const owner T} {
+    return word_is(source, token, "ptr_bits")
+}
 export func publish_hint_word(source:const SourceBytes in S, token:const Token in T) -> bool
     where {const owner S, const owner T} {
     return word_is(source, token, "publish_hint")

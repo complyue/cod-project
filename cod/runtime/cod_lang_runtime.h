@@ -41,6 +41,17 @@ uint64_t cod_lang_region_acquire_growable(uint64_t capacity_hint, uint64_t max_c
                                           uint64_t initial_extent, void **result);
 /* Private compiler workspace with stable virtual reservation and sparse activation. */
 uint64_t cod_lang_region_acquire_workspace(uint64_t max_capacity, uint64_t initial_extent, void **result);
+/* Acquire a graph backing with its format and root extent prepared.
+   max_backing_size counts the header, alignment padding and root. The
+   workspace variant reserves its full address span and activates it sparsely.
+   Publish the controller only after preparing the header and root storage. */
+uint64_t cod_lang_graph_region_acquire(uint64_t capacity_hint, uint64_t max_backing_size,
+                                      uint64_t ptr_bits, uint64_t root_bytes, uint64_t root_alignment,
+                                      uint64_t workspace, void **result);
+/* Ordinary native work storage has width zero. */
+uint64_t cod_lang_graph_region_ptr_bits(const void *owner);
+/* The owner must be a live graph backing. The root offset is always positive. */
+uint64_t cod_lang_graph_region_root_offset(const void *owner);
 uint64_t cod_lang_region_reserve(void *owner, uint64_t bytes, uint64_t alignment);
 void *cod_lang_region_address(void *owner, uint64_t offset, uint64_t bytes);
 /* Available bytes in the current mapping, subject to the owner's hard budget. */
