@@ -125,7 +125,7 @@ using "./../syntax/ParserStorage.cod" LiteralRange { EmptyLiteralRange, Nonempty
 using "./../syntax/ParserInput.cod" ParseResult;
 using "./NameResolution.cod" { c_operation, c_handle_type, handle_binding };
 using "./NameResolution.cod" {
-    NameBindings, NameWork, enclosing_callable, builtin_u64, builtin_u32, builtin_i64, builtin_i32,
+    NameBindings, NameWork, enclosing_callable, selects_host_arguments, builtin_u64, builtin_u32, builtin_i64, builtin_i32,
     IntegerContext { PeerIntegerContext, DeclaredIntegerResult },
     builtin_void, builtin_bottom, builtin_bool, ordinary_selection, symbolic_selection, callable_binding, procedure_symbol_binding,
     selected_scoped_handler,
@@ -137,7 +137,6 @@ using "./NameResolution.cod" {
     return_pattern_binding, return_owner_pattern, function_value_annotation, function_value_reference,
     LocalRuntimeState { ReadsObservedValue, ObservesReturnValue },
 };
-using "./../graph/ModuleExports.cod" host_arguments_export;
 using "./../graph/ModuleExports.cod" {
     SelectedExports, symbol_export, print_export_identity,
     exception_root_identity, exception_type_export, text_size_export, text_byte_export, text_slice_export, builder_append_export, lexical_result_export,
@@ -11985,13 +11984,6 @@ func check_integer_operand(names:const NameBindings in B, links:const NameWork i
     facts[at].value_bits <- integer_literal_bits(magnitude, negative, backing);
     facts[at].constant_value <- 1:UInt8;
     return 0:UInt8
-}
-
-func selects_host_arguments(names:const NameBindings in B, links:const NameWork in L,
-    operand:UInt64, used:UInt64) -> bool where {const owner B, const owner L} {
-    val binding <- names[operand].declaration;
-    return names[operand].kind == ordinary_selection() && binding < used &&
-        links[binding].module_kind == host_arguments_export()
 }
 
 func check_host_argument_item(nodes:const ExprNodes in N, facts:OperandFacts in F,

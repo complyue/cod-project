@@ -123,7 +123,7 @@ using "./../graph/ModuleExports.cod" {
     find_selected_name, checked_lexical_selection_kind, project_checked_resource, symbol_export,
     array_export, enum_export, sum_export, abstract_type_export, nominal_exception_export,
     native_handle_export, scalar_type_export, brand_export, permits_module_family_extension,
-    generic_product_export, generic_array_export, region_schema_export,
+    generic_product_export, generic_array_export, region_schema_export, host_arguments_export,
 };
 using "./../graph/ModuleExportStorage.cod" {
     enum_type, sum_type, constructor_type, ModuleInterfaces, find_interface, array_length_family_interface, published_region_root,
@@ -1431,6 +1431,13 @@ export func enclosing_callable(nodes:const ExprNodes in N, names:const NameBindi
         site <- names[site].scope;
     };
     return no_node();
+}
+
+export func selects_host_arguments(names:const NameBindings in B, links:const NameWork in L,
+    operand:UInt64, used:UInt64) -> bool where {const owner B, const owner L} {
+    val binding <- names[operand].declaration;
+    return names[operand].kind == ordinary_selection() && binding < used &&
+        links[binding].module_kind == host_arguments_export()
 }
 
 func selected_inline_sum(source:const SourceBytes in S, nodes:const ExprNodes in N,
