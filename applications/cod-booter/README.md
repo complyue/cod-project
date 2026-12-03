@@ -1104,7 +1104,11 @@ The seed processes the booter sources and emits the provider header, C stubs and
 
 An extensionless source selection loads the namespace’s `__modu__.cod`. Use the `.cod` suffix to select an ordinary file. Each successful booter visit seals its public range and its namespace-private bindings together. A resolved parent `__modu__.cod` can use a named relative `using` or `import` to reach its canonical descendant. The written name first resolves in the descendant’s public range. A miss can use its private range from the same completed visit, even when an earlier caller used the public view. Bulk and default selections use the public range. Renames retain the selected object and the receiving verb’s permissions. Lookup supplies the bound name, while calls and types still require their ordinary checked compiler profiles. [Namespace contract](../../design/NamespaceModules.md#select-a-library-by-its-namespace)
 
-The current bootstrap CLIs use explicit operations. The current booter takes `cod-booter SOURCE OUTPUT` to emit an object, or an explicit declarations or provider request. An installed toolchain can provide `lib/libcod-runtime.a` under its prefix. Set the `COD_RUNTIME_ARCHIVE` environment variable to select a different compatible archive. Link seed-emitted objects or bitcode with the same archive when building an executable outside the seed.
+The booter takes `cod-booter SOURCE OUTPUT` to emit an object. Use `--check-declarations SOURCE` for declaration checking and `--emit-c-provider SOURCE DIRECTORY` for C provider output.
+
+On the development host, use `cod-booter --run SOURCE [NATIVE_INPUT]` to compile and run a selected CoD command. The optional native input is a C source or object that supplies the command's native providers. The host link uses `clang` from the path, or the compiler executable named by `CC`. Set `COD_RUNTIME_ARCHIVE` to select a compatible runtime archive, or place it at `lib/libcod-runtime.a` under the toolchain prefix. The booter stages the object, generated providers and runnable in a private temporary directory and removes them after the child returns. The command's exit status is returned to its caller. Hosted application arguments and the `os` launch views belong to their startup milestone.
+
+Link seed-emitted objects or bitcode with the same archive when building an executable outside the seed.
 
 ## Next-stage repositories and native runtime
 
