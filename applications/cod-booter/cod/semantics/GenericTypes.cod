@@ -45,6 +45,7 @@ export data Product {
     first_field:UInt64,
     field_count:UInt64,
     object_words:UInt64,
+    root_schema_module:UInt64,
     root_schema:UInt64,
     root_field:UInt64,
 }

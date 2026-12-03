@@ -77,6 +77,7 @@ export func text_writer_family_interface() -> UInt8 { return 47:UInt8 }
 export func addition_family_interface() -> UInt8 { return 48:UInt8 }
 export func closed_array_term_interface() -> UInt8 { return 49:UInt8 }
 export func generic_array_interface() -> UInt8 { return 50:UInt8 }
+export func named_region_interface() -> UInt8 { return 51:UInt8 }
 
 export data CallableUseProof =
     UnselectedCallable {} |
@@ -180,7 +181,10 @@ export data InterfacePayload =
     RecipeNullInitializer { field:UInt64, owner_role:UInt64, } |
     RecipeParameter {} |
     RecipeOwner { readonly:bool, } |
-    RecipeRequiredRoot { schema:UInt64, target_module:UInt64, target_declaration:UInt64, readonly:bool, } |
+    RecipeRequiredRoot {
+        schema_module:UInt64, schema:UInt64, target_module:UInt64, target_declaration:UInt64,
+        readonly:bool, fixed:bool,
+    } |
     RecipeField { mode:FormalMode, readonly:bool, fixed:bool, } |
     RecipeFormal { mode:FormalMode, owner_role:UInt64, readonly:bool, fixed:bool, } |
     RecipeResult { mode:RecipeResultMode, owner_role:UInt64, readonly:bool, } |
@@ -374,6 +378,20 @@ export func find_interface(interfaces:const ModuleInterfaces in I, published:UIn
         row <- row + width + 1:UInt64;
     };
     return absent;
+}
+
+export func published_region_root(interfaces:const ModuleInterfaces in I, published:UInt64,
+    module:UInt64, schema:UInt64) -> UInt64 where {const owner I} {
+    val head <- (find_interface(interfaces, published, module, schema)):UInt64;
+    if (head == no_node() || interfaces[head:InterfaceRow].interface_kind != named_region_interface() ||
+        interfaces[head:InterfaceRow].entry_count != 1:UInt64) return no_node();
+    val field <- head + 1:UInt64;
+    if (interfaces[field:InterfaceRow].defining_module != module) return no_node();
+    return case interfaces[field:InterfaceRow].payload of {
+        RecipeRequiredRoot { val origin <- schema_module, val declaration <- schema, }
+            | module == origin && schema == declaration -> field;
+        _ -> no_node()
+    }
 }
 
 export func generic_type_arity(interfaces:const ModuleInterfaces in I, published:UInt64,

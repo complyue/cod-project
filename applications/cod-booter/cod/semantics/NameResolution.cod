@@ -123,10 +123,10 @@ using "./../graph/ModuleExports.cod" {
     find_selected_name, checked_lexical_selection_kind, project_checked_resource, symbol_export,
     array_export, enum_export, sum_export, abstract_type_export, nominal_exception_export,
     native_handle_export, scalar_type_export, brand_export, permits_module_family_extension,
-    generic_product_export, generic_array_export,
+    generic_product_export, generic_array_export, region_schema_export,
 };
 using "./../graph/ModuleExportStorage.cod" {
-    enum_type, sum_type, constructor_type, ModuleInterfaces, find_interface, array_length_family_interface,
+    enum_type, sum_type, constructor_type, ModuleInterfaces, find_interface, array_length_family_interface, published_region_root,
     FamilyMembership { UnprovedMembership, PromiseOnly, FixedMethods, VariadicMethod },
 };
 using "./../graph/ModuleExportStorage.cod" InterfaceCallableKind { NoCallableKind, CheckedFunction };
@@ -140,6 +140,7 @@ export enum ModuleNameUse:UInt8 {
     SelectedSymbol,
     SelectedPublication,
     SelectedGenericType,
+    SelectedRegionSchema,
 }
 
 export enum LocalRuntimeState:UInt8 { NoLocalRuntimeState, GuardsInitialization, ObservesReturn, ObservesReturnValue, ReadsObservedValue, }
@@ -624,8 +625,12 @@ func project_bound_name_use(selections:const CheckedSelections in F, selected_us
     val role <- bindings[at].module_use;
     if (role == (SelectedType:ModuleNameUse) && !admits_selected_type(kind)) return expected_type_binding();
     if (role == (SelectedGenericType:ModuleNameUse) && !generic_type_export(kind)) return expected_generic_product();
+    if (role == (SelectedRegionSchema:ModuleNameUse) && kind != region_schema_export()) return expected_type_binding();
     if (role == (SelectedValue:ModuleNameUse) &&
-        (admits_selected_type(kind) || generic_type_export(kind))) return expected_value_binding();
+        (admits_selected_type(kind) || generic_type_export(kind) || kind == region_schema_export())) return expected_value_binding();
+    if (kind == region_schema_export() &&
+        published_region_root(interfaces, interface_used, selected.origin_module, selected.identity) == no_node())
+        return unproved_module_binding();
     if (kind == enum_export() || kind == sum_export()) {
         val header <- (find_interface(interfaces, interface_used, selected.origin_module, selected.identity)):UInt64;
         val expected <- if (kind == enum_export()) { enum_type() } else { sum_type() };
@@ -1248,6 +1253,10 @@ func resolve_type_reference(source:const SourceBytes in S, nodes:const ExprNodes
     if (generic_type_binding(kind) ||
         (kind == ordinary_selection() && generic_type_export(work[declaration].module_kind))) {
         reject_name(state, name, missing_type_arguments());
+        return
+    };
+    if (kind == ordinary_selection() && work[declaration].module_kind == region_schema_export()) {
+        reject_name(state, name, expected_type_binding());
         return
     };
     if (kind != ordinary_selection() && !nominal_type_kind(kind) && !builtin_type_kind(kind)) {
@@ -2077,15 +2086,25 @@ func resolve_record_initializer(source:const SourceBytes in S, nodes:const ExprN
 }
 
 func resolve_region_schema(source:const SourceBytes in S, nodes:const ExprNodes in N,
-    bindings:NameBindings in B, work:const NameWork in W, state:NameState in R, name:UInt64) -> void
+    bindings:NameBindings in B, work:const NameWork in W, state:NameState in R, name:UInt64, allows_selected:bool) -> void
     where {const owner S, const owner N, owner B, const owner W, owner R} {
     val found <- lookup(source, nodes, work, name, 0:UInt64, state.module_names);
-    if (found == no_node()) { reject_name(state, name, unresolved_name()); return };
+    if (found == no_node()) {
+        if (allows_selected && select_on_lexical_miss(bindings, work, state, name, SelectedRegionSchema:ModuleNameUse, false)) return;
+        reject_name(state, name, unresolved_name());
+        return
+    };
+    val declaration <- bindings[found].declaration;
+    if (allows_selected && bindings[found].kind == ordinary_selection() &&
+        work[declaration].module_kind == region_schema_export()) {
+        remember(bindings, name, declaration, ordinary_selection());
+        return
+    };
     if (bindings[found].kind != named_region_schema()) {
         reject_name(state, name, expected_type_binding());
         return
     };
-    remember(bindings, name, bindings[found].declaration, named_region_schema())
+    remember(bindings, name, declaration, named_region_schema())
 }
 
 func resolve_adapted_placement(source:const SourceBytes in S, nodes:const ExprNodes in N,
@@ -2104,7 +2123,7 @@ func resolve_adapted_placement(source:const SourceBytes in S, nodes:const ExprNo
         reject_name(state, view.owner_name, unsupported_structural_owner());
         return
     };
-    resolve_region_schema(source, nodes, bindings, work, state, view.schema);
+    resolve_region_schema(source, nodes, bindings, work, state, view.schema, true);
     if (state.diagnostic == 0:UInt8) {
         remember(bindings, placement, bindings[view.owner_name].declaration, owned_region_binding());
         bindings[placement].scope <- state.scope_node;
@@ -2116,7 +2135,7 @@ func resolve_region_acquisition(source:const SourceBytes in S, nodes:const ExprN
     bindings:NameBindings in B, work:NameWork in W, state:NameState in R, input:UInt64,
     schema:UInt64, acquisition:const RegionConstructionSites in A) -> void
     where {const owner S, const owner N, owner B, owner W, owner R, const owner A} {
-    resolve_region_schema(source, nodes, bindings, work, state, acquisition.schema);
+    resolve_region_schema(source, nodes, bindings, work, state, acquisition.schema, false);
     if (state.diagnostic != 0:UInt8) return;
     if (bindings[schema].declaration != bindings[acquisition.schema].declaration) {
         reject_name(state, acquisition.schema, unsupported_named_region());
@@ -2142,7 +2161,7 @@ func resolve_region_local(source:const SourceBytes in S, nodes:const ExprNodes i
         reject_name(state, at, unsupported_named_region());
         return
     };
-    resolve_region_schema(source, nodes, bindings, work, state, holder.schema);
+    resolve_region_schema(source, nodes, bindings, work, state, holder.schema, false);
     if (state.diagnostic != 0:UInt8) return;
     ref acquisition = make RegionConstructionSites {
         schema <- no_node(); capacity <- no_node(); initializers <- no_node();
@@ -3839,7 +3858,7 @@ func bind_synonym_target(source:const SourceBytes in S, nodes:const ExprNodes in
             reject_name(state, target, unresolved_name());
             return
         };
-        if (!admits_selected_type(work[target].module_kind)) {
+        if (!admits_selected_type(work[target].module_kind) && work[target].module_kind != region_schema_export()) {
             reject_name(state, target, expected_type_binding());
             return
         };
@@ -3853,7 +3872,7 @@ func bind_synonym_target(source:const SourceBytes in S, nodes:const ExprNodes in
     val kind <- bindings[found].kind;
     val declaration <- bindings[found].declaration;
     if (kind == ordinary_selection()) {
-        if (!admits_selected_type(work[declaration].module_kind)) {
+        if (!admits_selected_type(work[declaration].module_kind) && work[declaration].module_kind != region_schema_export()) {
             reject_name(state, target, expected_type_binding());
             return
         };
@@ -3861,7 +3880,7 @@ func bind_synonym_target(source:const SourceBytes in S, nodes:const ExprNodes in
             (work[declaration].module_scalar)
         } else { kind }):void
     } else {
-        if (kind != type_synonym_binding() && !nominal_type_kind(kind)) {
+        if (kind != type_synonym_binding() && !nominal_type_kind(kind) && kind != named_region_schema()) {
             reject_name(state, target, expected_type_binding());
             return
         };
@@ -3974,7 +3993,9 @@ func resolve_type_synonyms(source:const SourceBytes in S, nodes:const ExprNodes 
             remember(bindings, name, canonical, kind);
             remember(bindings, target, canonical, kind);
             if (edges[declaration].selects_import) {
-                bindings[target].module_use <- (SelectedType:ModuleNameUse);
+                bindings[target].module_use <- if (work[target].module_kind == region_schema_export()) {
+                    SelectedRegionSchema:ModuleNameUse
+                } else { SelectedType:ModuleNameUse };
                 (bindings[target].imported_kind <- work[target].module_kind):void
             }
         }
@@ -4503,7 +4524,7 @@ func bind_constraint_names(source:const SourceBytes in S, nodes:const ExprNodes 
                 reject_name(state, clause, invalid_module_tree());
                 return
             };
-            resolve_region_schema(source, nodes, bindings, work, state, required.schema);
+            resolve_region_schema(source, nodes, bindings, work, state, required.schema, true);
             if (state.diagnostic != 0:UInt8) return;
             declare_name(source, nodes, bindings, work, state, required.name, clause, owner_binding(), duplicate_binding());
             remember(bindings, clause, clause, owner_binding())
@@ -4556,7 +4577,7 @@ func bind_private_region_result(source:const SourceBytes in S, nodes:const ExprN
         reject_name(state, clause, unsupported_named_region());
         return
     };
-    resolve_region_schema(source, nodes, bindings, work, state, signature.annotation);
+    resolve_region_schema(source, nodes, bindings, work, state, signature.annotation, false);
     # Publish the association with this definition only after binding the schema.
     if (state.diagnostic == 0:UInt8) { (bindings[clause].declaration <- definition):void }
 }
@@ -5383,7 +5404,7 @@ func bind_generic_product_fields(source:const SourceBytes in S, nodes:const Expr
             reject_name(state, product.owner_constraint, unsupported_structural_owner());
             return
         };
-        resolve_region_schema(source, nodes, bindings, work, state, owner_requirement.schema);
+        resolve_region_schema(source, nodes, bindings, work, state, owner_requirement.schema, true);
         if (state.diagnostic != 0:UInt8) return
     };
     if (!bind_generic_parameters(source, nodes, bindings, work, state, form, product.parameters)) return;
