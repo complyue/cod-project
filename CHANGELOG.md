@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-02 — Inherit the current reuser for each actual owner
+
+<a id="h-reuse-owner-context-20261202"></a>
+**H-REUSE-OWNER-CONTEXT-20261202.** The project user specified “从准备参数之前，到返回结果期间，不指定 `by ...` 的 `make ... in O` 都隐含当作 `by reuser` 分配” and “兜底直接让owner分配并透穿OOM”. They also confirmed that a manager must accept an otherwise valid same-owner extent supplied by another manager. [Human decision](codex://threads/01a23a9a-9695-7903-8683-c4d861d74ced)
+
+[D-22 r87→88](design/ConstructionAndAcquisition.md#managed-backing-construction), [D-14 r156→157](design/RegionalOwnership.md#reuse-managers-and-owner-roots) and [Reuse plan r9→10](design/ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload) extend [P-835 at its published revision](https://github.com/complyue/cod-project/blob/b25c317a1092852732cef43ee020e51fccfe4078/design/ConstructionAndAcquisition.md#managed-backing-construction) under [P-836](design/DesignAuthorityRegistry.md#p-836). Verify same-owner alias inheritance including manager bookkeeping, nested shadowing and restoration, independent owners, direct fallback with unchanged OOM, and an A-supplied extent offered to B. Fixed instance capture, ordinary access, exclusive offers and initializer failure effects continue. The private claim interface and physical carrier remain implementation choices.
 ## 2026-12-02 — Prove unchecked preparation failure before a consuming call enters
 
 <a id="k-booter-unchecked-preparation-arrival-20261202"></a>
