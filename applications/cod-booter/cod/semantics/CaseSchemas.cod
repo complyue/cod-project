@@ -527,6 +527,34 @@ func read_published_array_field(interfaces:const ModuleInterfaces in I, publishe
     return true
 }
 
+func read_published_initializer_field(interfaces:const ModuleInterfaces in I, published:UInt64,
+    field:UInt64, target:StoredReferenceType in R) -> bool where {const owner I, owner R} {
+    if (read_published_array_field(interfaces, published, field, target)) return true;
+    if (field >= published || interfaces[field:InterfaceRow].field_mode != PointerFormal ||
+        interfaces[field:InterfaceRow].target_readonly > 1:UInt8) return false;
+    val kind <- interfaces[field:InterfaceRow].value_kind;
+    val module <- interfaces[field:InterfaceRow].type_module;
+    val identity <- interfaces[field:InterfaceRow].type_identity;
+    # The checked record interface publishes a void pointer only for an erased offer.
+    val erased <- kind == builtin_void();
+    if (erased) {
+        if (module != 0:UInt64 || identity != no_node()) return false
+    } else {
+        if (kind != record_type() || module == 0:UInt64) return false;
+        val header <- (find_interface(interfaces, published, module, identity)):UInt64;
+        if (header == no_node() || interfaces[header:InterfaceRow].interface_kind != record_type() ||
+            interfaces[header:InterfaceRow].declared_c || interfaces[header:InterfaceRow].aggregate_storage == UnprovedAggregate)
+            return false
+    };
+    target.target_kind <- kind;
+    target.target_module <- module;
+    target.target_identity <- identity;
+    target.readonly <- interfaces[field:InterfaceRow].target_readonly != 0:UInt8;
+    target.nullable <- true;
+    target.raw_target <- erased;
+    return true
+}
+
 func read_local_reference_field(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, views:const SuppliedViews in V, interfaces:const ModuleInterfaces in I, published:UInt64,
     aggregate:const AggregateFacts in A, field:UInt64, array:StoredReferenceType in R, used:UInt64, revision:UInt64)
@@ -3080,7 +3108,7 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
             return case_problem(report, assignment.destination, unsupported_bits_construction());
         if (transfer == FieldRebind) {
             if (imported) {
-                if (!read_published_array_field(interfaces, published, field, array))
+                if (!read_published_initializer_field(interfaces, published, field, array))
                     return case_problem(report, assignment.destination, unsupported_bits_construction())
             } else {
                 if (!read_local_reference_field(nodes, names, selected, views, interfaces, published, aggregate,

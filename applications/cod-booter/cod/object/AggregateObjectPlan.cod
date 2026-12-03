@@ -486,7 +486,13 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
         };
         if (operand >= item) return item;
         offset <- if (erased_edge) {
-            stored_extent_offset(layouts, field, record.defining_module)
+            if (record.defining_module == 0:UInt64) {
+                stored_extent_offset(layouts, field, record.defining_module)
+            } else {
+                if (field < published && interfaces[field:InterfaceRow].object_words == 2:UInt64) {
+                    (interfaces[field:InterfaceRow].object_offset)
+                } else { no_node() }
+            }
         } else { field_word_offset(record.defining_module, field, layouts, interfaces, published, nested == no_node()) };
         next <- if (item == last) { no_node() } else { (links[item].next) };
         if (offset >= words || (item != last && (next <= item || next > last))) return item;
