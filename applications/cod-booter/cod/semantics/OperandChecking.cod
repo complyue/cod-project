@@ -5137,10 +5137,15 @@ func valid_ordinary_nominal_rows(contracts:const ModuleInterfaces in I, publishe
     return true
 }
 
+# Declared and checked parameter kinds share the interface table. The
+# checked nullable pointer mode distinguishes an extent from a declared loan.
+func extent_parameter_mode(row:const ModuleInterfaceRow in R) -> bool where {const owner R} {
+    return row.value_kind == erased_extent() && row.field_mode == PointerFormal && row.native_reception == nullable_ptr()
+}
+
 func readonly_extent_parameter(row:const ModuleInterfaceRow in R) -> bool where {const owner R} {
-    return row.interface_kind == 0:UInt8 && row.entry_count == 0:UInt64 && row.value_kind == erased_extent() &&
-        row.field_mode == PointerFormal && row.native_reception == nullable_ptr() && row.owner_role == 0:UInt64 &&
-        row.target_readonly == 1:UInt8 && row.owner_readonly == 1:UInt8 && !row.source_allocates
+    return extent_parameter_mode(row) && row.interface_kind == 0:UInt8 && row.entry_count == 0:UInt64 &&
+        row.owner_role == 0:UInt64 && row.target_readonly == 1:UInt8 && row.owner_readonly == 1:UInt8 && !row.source_allocates
 }
 
 func checked_source_parameter(contracts:const ModuleInterfaces in I, published:UInt64, first:UInt64,
@@ -5152,7 +5157,7 @@ func checked_source_parameter(contracts:const ModuleInterfaces in I, published:U
     val kind <- contracts[row:InterfaceRow].value_kind;
     if (contracts[row:InterfaceRow].interface_kind != 0:UInt8 || contracts[row:InterfaceRow].target_readonly > 1:UInt8 ||
         constraint > 1:UInt8 || contracts[row:InterfaceRow].native_passes_owner != 0:UInt8 || contracts[row:InterfaceRow].source_allocates) return false;
-    if (kind == erased_extent()) return readonly_extent_parameter(contracts[row:InterfaceRow]);
+    if (extent_parameter_mode(contracts[row:InterfaceRow])) return readonly_extent_parameter(contracts[row:InterfaceRow]);
     if (kind == prepared_product_argument()) return checked_product_parameter(contracts, published, row, product_types_checked);
     if (nominal_source_loan(kind)) {
         if (reception != borrowed_ref() || contracts[row:InterfaceRow].entry_count != 0:UInt64 ||
@@ -6179,7 +6184,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         (source_only && matches_source_call(views, selected[site:AstRow].checked_resource, revision,
             selection, selected[site:AstRow].selection_row, publisher, origin_module, selected[site:AstRow].identity));
     if (header_index < interface_count && contracts[header].entry_count == 1:UInt64 &&
-        header_index + 1:UInt64 < interface_count && contracts[header + 1:UInt64].value_kind == erased_extent()) {
+        header_index + 1:UInt64 < interface_count && extent_parameter_mode(contracts[header + 1:UInt64])) {
         val extent_definition <- selected[site:AstRow].identity;
         val extent_entry <- contracts[header].native_function;
         val extent_use <- selected[site:AstRow].checked_resource;
