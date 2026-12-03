@@ -112,7 +112,7 @@ using "./../graph/ModuleExportStorage.cod" {
     CallableUseProofs, checked_callable_context,
     ModuleInterfaceRow, ModuleInterfaces, find_interface, write_interface_header, enum_type, sum_type, checked_aggregate_storage,
     array_length_family_interface, source_text_family_interface, text_writer_family_interface, ScopedRoutineContracts,
-    InterfacePayload { NoInterfacePayload, CheckedTextReceiver, CheckedLocalTextRoutine, CheckedSourceLoanSignature, CheckedNiladicProcedureSignature, CheckedTextWriter }, constructor_type,
+    InterfacePayload { NoInterfacePayload, CheckedTextReceiver, CheckedLocalTextRoutine, CheckedSourceLoanSignature, CheckedNiladicProcedureSignature, CheckedTextWriter, CheckedRegionalSignature }, constructor_type,
     AggregateStorage { UnprovedAggregate, CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate },
 };
 using "./DeclarationTypes.cod" { DeclaredType, describe_type, type_module, type_identity, interior_nul_in_c_string,
@@ -959,7 +959,7 @@ func describe_parameter(nodes:const ExprNodes in N, names:const NameBindings in 
         if (fixed_values && mode == ReferenceFormal && kind == closed_array_binding()) {
             row.type_module <- current_module;
             row.type_identity <- parameter;
-            (row.closed_array_parameter <- true):void
+            (row.closed_member_parameter <- true):void
         } else { if (!scalar_place) {
             row.type_module <- type_module(names, selected, marker, current_module);
             (row.type_identity <- type_identity(names, selected, marker)):void
@@ -1160,7 +1160,7 @@ func check_constructor_arguments(nodes:const ExprNodes in N, names:const NameBin
         aggregate_storage <- UnprovedAggregate; exception_schema <- OrdinarySchema; field_mode <- ValueFormal;
         scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- NoArrayRead; source_numeric_fault <- false; source_writer <- NoSourceWriter; object_view <- make NoCallableObjectView {};
         array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
-        closed_array_parameter <- false;
+        closed_member_parameter <- false; regional_owner_required <- false;
         array_slot_failures <- make ByteArrayFailures {
             bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
         }
@@ -1752,6 +1752,7 @@ export data SuppliedView =
     CheckedNiladicProcedure {} |
     ImportedNiladicProcedure {} |
     ImportedExtentFunction {} |
+    ImportedRegionalCall {} |
     CheckedScalarPredicateCall {} |
     CheckedReadonlyCall { aggregate_loan:bool, } |
     CheckedWriterCall {} |
@@ -4868,7 +4869,7 @@ func check_local_here(nodes:const ExprNodes in N, names:const NameBindings in B,
         aggregate_storage <- UnprovedAggregate; exception_schema <- OrdinarySchema; field_mode <- ValueFormal;
         scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- NoArrayRead; source_numeric_fault <- false; source_writer <- NoSourceWriter; object_view <- make NoCallableObjectView {};
         array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
-        closed_array_parameter <- false;
+        closed_member_parameter <- false; regional_owner_required <- false;
         array_slot_failures <- make ByteArrayFailures {
             bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
         }
@@ -6767,7 +6768,7 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
             exception_schema <- OrdinarySchema; field_mode <- ValueFormal;
             scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- NoArrayRead; source_numeric_fault <- false; source_writer <- NoSourceWriter; object_view <- make NoCallableObjectView {};
             array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
-            closed_array_parameter <- false;
+            closed_member_parameter <- false; regional_owner_required <- false;
             array_slot_failures <- make ByteArrayFailures {
                 bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
             }
@@ -8625,7 +8626,7 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
                                selected:const SelectedExports in E, work:const NameWork in W,
                                views:const SuppliedViews in V, routines:const ScopedRoutineContracts in H,
                                used:UInt64, revision:UInt64, defining_module:UInt64, start:UInt64,
-                               object_base:UInt64, contracts:ModuleInterfaces in C,
+                               has_regional_signatures:bool, object_base:UInt64, contracts:ModuleInterfaces in C,
                                report:NativeDeclarationResult in R) -> UInt64
     where {const owner N, const owner B, const owner E, const owner W, const owner V, const owner H, owner C,
         owner R} {
@@ -8669,6 +8670,7 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
     val array_read_completion <- NoArrayRead;
     val source_writer <- NoSourceWriter;
     val scalar_source_body <- false;
+    val regional_header <- (no_node()):InterfaceRow;
     for (at in 0:UInt64 .. used) {
         kind <- names[at].kind;
         shape <- inspect_declaration(nodes, revision, used, at, declaration);
@@ -8688,6 +8690,12 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
                 if (ordinary &&
                     !find_signature_clause(nodes, revision, used, callable.signature,
                         ThrowsSignatureClause, failure)) return no_node();
+                if (ordinary && has_regional_signatures) {
+                    regional_header <- find_interface(contracts, start, defining_module, at);
+                    if (regional_header != (no_node()):InterfaceRow && (case contracts[regional_header].payload of {
+                        CheckedRegionalSignature -> true; _ -> false
+                    })) { (ordinary <- false):void }
+                };
                 source_handle <- ordinary &&
                     source_handle_callable(nodes, names, selected, work, at, used, revision);
                 callback <- if (ordinary && failure != no_node()) {

@@ -739,7 +739,7 @@ export proc analyze_bound_operands(source:const SourceBytes in S, nodes:const Ex
         binding_diagnostic(nodes, result, module_binding_failed(), unsupported_module_declaration(), declaration);
         return false;
     } else {};
-    ref operands = make OperandCheckResult { diagnostic <- 0:UInt8; node <- no_node(); };
+    ref operands = make OperandCheckResult { regional_roles <- false; diagnostic <- 0:UInt8; node <- no_node(); };
     ref recovery = make ReturnRecovery {
         maximum <- 0:UInt64; rejected <- 0:UInt64; operand_past <- no_node(); outstanding <- false; budget_stopped <- false
     };

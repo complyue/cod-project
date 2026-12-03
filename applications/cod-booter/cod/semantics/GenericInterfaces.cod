@@ -23,7 +23,7 @@ using "./../syntax/ParserStorage.cod" {
 };
 using "./NameResolution.cod" {
     NameBindings, NameWork, builtin_type_kind, type_parameter_binding, type_application_binding, product_application_binding,
-    generic_product_binding, generic_array_binding, closed_array_binding,
+    generic_product_binding, generic_array_binding, closed_array_binding, closed_product_binding,
     generic_method_binding, generic_constructor_binding, owner_binding,
     unsupported_generic_export, formal_binding, lexical_owner, local_binding, find_named_field, record_type, ordinary_selection,
 };
@@ -33,10 +33,10 @@ using "./NativeDeclarations.cod" NativeDeclarationResult;
 using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow,
     ModuleInterfaces, write_payload_row, recipe_entry, generic_product_interface, generic_array_interface,
-    generic_callable_interface, closed_array_term_interface, named_region_interface, published_region_root,
+    generic_callable_interface, closed_member_term_interface, named_region_interface, published_region_root,
     RecipeResultMode { ValueRecipe, ReferenceRecipe, PointerRecipe },
     GenericMethodExit { UnprovedMethodBody, EmptyMethodBody, NullMethodResult, FieldOperationsBody },
-    InterfacePayload { NoInterfacePayload, GenericProduct, GenericArray, GenericCallable, ClosedArrayTerm, RecipeParameter, RecipeOwner,
+    InterfacePayload { NoInterfacePayload, GenericProduct, GenericArray, GenericCallable, ClosedMemberTerm, RecipeParameter, RecipeOwner,
         RecipeRequiredRoot,
         RecipeFormal, RecipeField, RecipeResult, RecipeBuiltin, RecipeNominal, RecipeTypeParameter, RecipeApplication,
         RecipeNullInitializer, RecipeReturnNull,
@@ -269,7 +269,7 @@ func stage_array_recipe(nodes:const ExprNodes in N, names:const NameBindings in 
     return true
 }
 
-func stage_closed_array_formal(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
+func stage_closed_member_formal(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
     work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, site:UInt64) -> bool
     where {const owner N, const owner B, const owner E, const owner L, owner I, owner W} {
     ref formal = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal };
@@ -279,13 +279,15 @@ func stage_closed_array_formal(nodes:const ExprNodes in N, names:const NameBindi
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
     };
     if (inspect_binding(nodes, writer.revision, writer.used, formal.binding, binding) != TypedBinding ||
-        binding.target_type >= site || names[binding.target_type].kind != closed_array_binding()) return true;
+        binding.target_type >= site) return true;
+    val target_kind <- names[binding.target_type].kind;
+    if (target_kind != closed_array_binding() && target_kind != closed_product_binding()) return true;
     val start <- writer.next;
     if (!append_recipe(interfaces, writer, site, 0:UInt64, 0:UInt64, make NoInterfacePayload {}) ||
         !append_type_recipe(nodes, names, selected, work, interfaces, writer, binding.target_type)) return false;
-    write_payload_row(interfaces, start, writer.module, site, closed_array_term_interface(), writer.next - start - 1:UInt64,
+    write_payload_row(interfaces, start, writer.module, site, closed_member_term_interface(), writer.next - start - 1:UInt64,
         syntax_first(nodes, site, binding.name), syntax_past(nodes, site, binding.name),
-        make ClosedArrayTerm { marker <- binding.target_type });
+        make ClosedMemberTerm { marker <- binding.target_type });
     return true
 }
 
@@ -716,7 +718,7 @@ export func stage_generic_interfaces(source:const SourceBytes in S, nodes:const 
                 stage_callable_recipe(source, nodes, names, selected, work, interfaces, writer, site)
             } else {
                 if (closed_applications) {
-                    stage_closed_array_formal(nodes, names, selected, work, interfaces, writer, site)
+                    stage_closed_member_formal(nodes, names, selected, work, interfaces, writer, site)
                 } else { true }
             }
         } };

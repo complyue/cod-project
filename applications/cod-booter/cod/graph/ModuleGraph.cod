@@ -138,7 +138,7 @@ using "./../semantics/GenericBodyChecking.cod" {
 };
 using "./../semantics/GenericTypes.cod" { GenericMethodEntries, GenericMethodEntry, GenericMethodKey };
 using "./ModuleExportStorage.cod" InterfacePayload { GenericCallable };
-using "./ModuleExportStorage.cod" InterfacePayload { ClosedArrayTerm };
+using "./ModuleExportStorage.cod" InterfacePayload { ClosedMemberTerm };
 using "./../semantics/OperandChecking.cod" GenericOperand { NoGenericOperand, PendingSourceGeneric };
 using "./../semantics/GenericTypes.cod" {
     ConcreteMembers, Products, Product, ArrayMembers, ArrayMember, TypeKeys, TypeKey, MemberFields, MemberField,
@@ -383,7 +383,7 @@ proc reserve_interfaces(ref var rows:ModuleInterfaces in G, used:UInt64, capacit
         exception_schema <- OrdinarySchema; field_mode <- ValueFormal;
         scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- NoArrayRead; source_numeric_fault <- false; source_writer <- NoSourceWriter; object_view <- make NoCallableObjectView {};
         array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
-        closed_array_parameter <- false;
+        closed_member_parameter <- false; regional_owner_required <- false;
         array_slot_failures <- make ByteArrayFailures {
             bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
         }
@@ -1320,7 +1320,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
                 interfaces, interface_count, exits, used, revision)
         };
         if (text.size != 0:UInt64 || ambient_handles) {
-            ref operands = make OperandCheckResult { diagnostic <- 0:UInt8; node <- no_node() };
+            ref operands = make OperandCheckResult { regional_roles <- false; diagnostic <- 0:UInt8; node <- no_node() };
             checked <- check_scoped_effect_requirements(nodes, names, work, views, interfaces, facts, demand,
                 sites, exits, routines, progress[0:UInt64].identity, result.frontend.tree.root, used, revision,
                 interface_count, operands);
@@ -1881,7 +1881,7 @@ data ModuleBindingWorkspace {
     const ref sites:CompletionSites,
 }
 
-func reuse_published_array_terms(staged:const ModuleInterfaces in I, prefix:UInt64,
+func reuse_published_member_terms(staged:const ModuleInterfaces in I, prefix:UInt64,
     requests:GenericConstructionRequests in Q) -> bool where {const owner I, owner Q} {
     val past <- no_node();
     val header <- 0:UInt64;
@@ -1890,7 +1890,7 @@ func reuse_published_array_terms(staged:const ModuleInterfaces in I, prefix:UInt
         if (header >= prefix || staged[header:InterfaceRow].entry_count >= prefix - header) return false;
         past <- header + 1:UInt64 + staged[header:InterfaceRow].entry_count;
         case staged[header:InterfaceRow].payload of {
-            ClosedArrayTerm { val marker <-, } -> {
+            ClosedMemberTerm { val marker <-, } -> {
                 if (marker >= requests.size || requests[marker].first != no_node() ||
                     staged[header:InterfaceRow].entry_count == 0:UInt64) return false;
                 requests[marker].first <- header + 1:UInt64;
@@ -1951,7 +1951,7 @@ func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameB
         }
     };
     val next <- prefix;
-    if (!reuse_published_array_terms(staged, prefix, requests)) return false;
+    if (!reuse_published_member_terms(staged, prefix, requests)) return false;
     for (at in 0:UInt64 .. used) {
         if ((names[at].kind == closed_product_binding() || names[at].kind == closed_array_binding()) &&
             requests[at].first == no_node()) {
@@ -2196,7 +2196,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     val byte_function <- if (native) { no_node() } else { first_byte_function(views, used) };
     val array_slot_work <- if (native) { no_node() } else { first_array_slot_work(views, used) };
     ref required = make UInt64 { no_node() };
-    ref operands = make OperandCheckResult { diagnostic <- 0:UInt8; node <- no_node(); };
+    ref operands = make OperandCheckResult { regional_roles <- false; diagnostic <- 0:UInt8; node <- no_node(); };
     if (!prepare_imported_calls(nodes, names, selected, work, published_interfaces, interface_count,
         catalog_exports, callable_uses, views, aggregate_facts, cases, visits, visit_count,
         members.products, members.arrays, members.arguments,
@@ -2411,8 +2411,17 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         }
     };
     val object_base <- if (native) { (progress[0:UInt64].function_base) } else { no_node() };
-    val interfaces <- publish_interfaces(nodes, names, selected, work, views, routines, used, revision,
-        publication.module_identity, native_prefix, object_base, staged_interfaces, interface_report);
+    # These callable rows carry closed caller requirements. Reserve the
+    # defining header before the declaration-only publisher stages fallbacks.
+    val regional_prefix <- native_prefix;
+    if (operands.regional_roles) {
+        (regional_prefix <- append_callable_interfaces(nodes, names, work, facts, views, routines, staged, count, used,
+            revision, publication.module_identity, false, true, object_base, native_prefix, staged_interfaces, operands)):void
+    };
+    val interfaces <- if (regional_prefix == no_node()) { no_node() } else {
+        publish_interfaces(nodes, names, selected, work, views, routines, used, revision, publication.module_identity,
+            regional_prefix, regional_prefix != native_prefix, object_base, staged_interfaces, interface_report)
+    };
     if (interface_report.diagnostic != 0:UInt8) {
         delivered <- report_graph_rejection(source, lines, diagnostic, module_binding_failed(),
             interface_report.diagnostic,
@@ -2450,7 +2459,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     if (interfaces != no_node() && (native || declared != no_node() || source_cases)) {
         (interfaces <- append_callable_interfaces(nodes, names, work, facts, views, routines, staged, count, used,
-            revision, publication.module_identity, declared == no_node(),
+            revision, publication.module_identity, declared == no_node(), false,
                                                   object_base, interfaces, staged_interfaces,
                                                       operands)):void;
     };
@@ -3013,7 +3022,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             next <- no_node(); next_method <- no_node();
             imported_interface <- (no_node()):InterfaceRow; imported_type_module <- 0:UInt64; imported_type_identity <-
                 0:UInt64;
-            imported_named_array <- false; imported_array_member <- no_node();
+            imported_named_array <- false; imported_regional_owner <- false; imported_member <- no_node();
             imported_function <- no_node(); imported_owner_argument <- no_node(); imported_failure <- 0:UInt64;
             imported_failure_module <- 0:UInt64;
             imported_kind <- 0:UInt8; imported_callable_kind <- NoCallableKind;
@@ -3086,7 +3095,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             exception_schema <- OrdinarySchema; field_mode <- ValueFormal;
             scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- NoArrayRead; source_numeric_fault <- false; source_writer <- NoSourceWriter; object_view <- make NoCallableObjectView {};
             array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
-            closed_array_parameter <- false;
+            closed_member_parameter <- false; regional_owner_required <- false;
             array_slot_failures <- make ByteArrayFailures {
                 bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
             }
