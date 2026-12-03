@@ -43,7 +43,7 @@ using "./../syntax/ParserStorage.cod" FormalMode {
     ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal, PlaceFormal, InitializingPlaceFormal,
 };
 using "./../syntax/ParserStorage.cod" SignatureSyntax {
-    SignatureHead, ScopedProcedureHead, ValueResultClause, BorrowedResultClause, PointerResultClause,
+    SignatureHead, ScopedProcedureHead, ValueResultClause, BorrowedResultClause, PointerResultClause, FittedResultClause,
     OwningRegionResultClause, ThrowsSignatureClause,
     InvalidSignature, OtherSignatureSyntax,
 };
@@ -1434,12 +1434,43 @@ func check_borrowed_result(nodes:const ExprNodes in N, names:const NameBindings 
     return 0:UInt8
 }
 
+func check_fitted_result(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, facts:OperandFacts in F,
+    views:const SuppliedViews in V, definition:UInt64, signature:const SignatureSites in S,
+    revision:UInt64, used:UInt64) -> UInt8
+    where {const owner N, const owner B, const owner L, owner F, const owner V, const owner S} {
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    ref binding = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    if (!private_region_callable(nodes, names, links, definition, used, revision) ||
+        inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable || callable.function_form ||
+        signature.readonly || !inspect_type_annotation(nodes, revision, used, signature.annotation, binding) ||
+        binding.owner_name == no_node() || binding.target_type >= views.size)
+        return unproved_result_contract();
+    val owner_site <- names[binding.owner_name].declaration;
+    if (!owner_parameter(nodes, owner_site)) return unproved_owner();
+    case views[binding.target_type] of {
+        CheckedArrayMember { val member <-, val schema <-, } -> {
+            if (schema.element != ByteArrayElement || schema.index.identity != no_node() ||
+                schema.index.backing != builtin_u64()) return unproved_result_contract();
+            set_fact(facts, definition, fitted_extent(), nullable_ptr(), owner_site, no_node(), 0:UInt8);
+            facts[definition].array_member <- member;
+            facts[definition].array_scalar <- scalar_u8();
+            facts[definition].array_index_backing <- builtin_u64();
+            require_owner(facts, owner_site, OwnerPlacement:OwnerRequirement);
+            require_regional_owner(facts, owner_site);
+            return 0:UInt8
+        };
+        _ -> { return unproved_result_contract() }
+    }
+}
+
 func check_signature_clauses(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
                              facts:OperandFacts in F, selected:const SelectedExports in E,
-                             cases:const ConstructorCaseFacts in C,
+                             cases:const ConstructorCaseFacts in C, views:const SuppliedViews in V,
                              report:OperandCheckResult in R, definition:UInt64,
                                  first:UInt64, source_only:bool, used:UInt64, revision:UInt64) -> void
-    where {const owner N, const owner B, const owner L, owner F, const owner E, const owner C, owner R} {
+    where {const owner N, const owner B, const owner L, owner F, const owner E, const owner C, const owner V, owner R} {
     val clause <- first;
     val annotation <- no_node();
     val kind <- 0:UInt8;
@@ -1518,6 +1549,9 @@ func check_signature_clauses(nodes:const ExprNodes in N, names:const NameBinding
         if (shape == BorrowedResultClause || shape == PointerResultClause) {
             (report.diagnostic <- check_borrowed_result(nodes, names, selected, facts, definition, clause,
                 signature, shape == PointerResultClause, source_only, revision, used)):void
+        };
+        if (shape == FittedResultClause) {
+            (report.diagnostic <- check_fitted_result(nodes, names, links, facts, views, definition, signature, revision, used)):void
         };
         if (shape == ThrowsSignatureClause) {
             if (failure_seen) {
@@ -1598,7 +1632,7 @@ func check_signature(nodes:const ExprNodes in N, names:const NameBindings in B, 
             _ -> {}
         }
     };
-    check_signature_clauses(nodes, names, links, facts, selected, cases, report, definition,
+    check_signature_clauses(nodes, names, links, facts, selected, cases, views, report, definition,
         links[head].next, source_only, used, revision);
     if (report.diagnostic == 0:UInt8 && facts[definition].kind == function_value_result() &&
         (!module_callable || callable.body == no_node() || names[definition].declaration != definition ||
@@ -9256,6 +9290,8 @@ func check_selected_return(nodes:const ExprNodes in N, facts:const OperandFacts 
             else { owner_conflict(nodes, owner_site, expected_owner) }
     };
     val mode <- facts[value].reception;
+    if (facts[result].kind == fitted_extent() && facts[result].array_member != facts[value].array_member)
+        return wrong_return_type();
     if (!same_operand_type(facts, value, result) || (mode != borrowed_ref() && !(pointer && mode == nullable_ptr())))
         return wrong_return_type();
     if (scalar_kind(facts[result].kind) &&
@@ -9354,6 +9390,7 @@ func validate_return(nodes:const ExprNodes in N, names:const NameBindings in B, 
         return check_bits_field_value(facts, value, product, binds_local_storage(nodes, value))
     };
     if (facts[result_site].kind == product_kind() || facts[result_site].kind == source_builder_loan() ||
+        facts[result_site].kind == fitted_extent() ||
         (scalar_kind(facts[result_site].kind) && borrowed_reception(facts[result_site].reception)))
         return check_selected_return(nodes, facts, result_site, value);
     if (immutable_text_kind(facts[result_site].kind)) {

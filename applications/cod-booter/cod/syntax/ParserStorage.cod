@@ -204,7 +204,8 @@ export data ExprPayload =
     | StructuralOwnerConstraint { previous:NodeLink, declared_owner:NodeId, schema:NodeId, readonly:bool, }
     | OwnerRootRename { previous:NodeLink, actual:NodeId, required:NodeId, }
     | OwnerRootView { actual_owner:NodeId, schema:NodeId, renames:NodeId, }
-    | ManagedConstruction { requested:NodeId, initializer:NodeId, reuser:NodeId, };
+    | ManagedConstruction { requested:NodeId, initializer:NodeId, reuser:NodeId, }
+    | FittedResult { previous:NodeId, owner_qualified_type:NodeId, readonly:bool, };
 
 export data ExprNode { span:SourceSpan, payload:ExprPayload, }
 export data AstSlot = Vacant {} | Occupied { node:ExprNode, };
@@ -1583,6 +1584,7 @@ export enum SignatureSyntax:UInt8 {
     ScopedProcedureHead,
     PointerResultClause,
     StructuralOwnerSignatureClause,
+    FittedResultClause,
 }
 
 export data SignatureSites {
@@ -1645,6 +1647,9 @@ export func inspect_signature(nodes:const ExprNodes in N, revision:UInt64, used:
                 };
                 (PointerResult { val previous <- previous, val target <- owner_qualified_type, val readonly <- readonly, }) -> {
                     signature_step(nodes, revision, at, previous, target, readonly, sites, PointerResultClause:SignatureSyntax)
+                };
+                FittedResult { val previous <-, val target <- owner_qualified_type, val readonly <-, } -> {
+                    signature_step(nodes, revision, at, previous, target, readonly, sites, FittedResultClause:SignatureSyntax)
                 };
                 (ExceptionResult { val previous <- previous, val target <- type_name, val readonly <- readonly, }) -> {
                     signature_step(nodes, revision, at, previous, target, readonly, sites, ExceptionResultClause:SignatureSyntax)

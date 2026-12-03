@@ -57,7 +57,7 @@ using "./../syntax/ParserStorage.cod" CallableSyntax {
 };
 using "./../syntax/ParserStorage.cod" SignatureSyntax {
     SignatureHead, ValueResultClause, BorrowedResultClause, ExceptionResultClause, ThrowsSignatureClause,
-    TypeSignatureClause, OwnerSignatureClause, InvalidSignature, OtherSignatureSyntax, PointerResultClause, OwningRegionResultClause,
+    TypeSignatureClause, OwnerSignatureClause, InvalidSignature, OtherSignatureSyntax, PointerResultClause, FittedResultClause, OwningRegionResultClause,
     StructuralOwnerSignatureClause,
 };
 using "./../syntax/ParserStorage.cod" { StructuralOwnerSites, inspect_structural_owner, adapted_owner_view,
@@ -4765,7 +4765,7 @@ func resolve_header_types(source:const SourceBytes in S, nodes:const ExprNodes i
             };
             remember(bindings, signature.annotation, signature.annotation, function_value_annotation())
         } else {
-            if (shape == ValueResultClause || shape == BorrowedResultClause || shape == PointerResultClause ||
+            if (shape == ValueResultClause || shape == BorrowedResultClause || shape == PointerResultClause || shape == FittedResultClause ||
                 shape == ThrowsSignatureClause || shape == ExceptionResultClause) {
                 resolve_type_annotation(source, nodes, bindings, work, state, signature.annotation, state.used, false, false);
                 if (state.diagnostic != 0:UInt8) return;
