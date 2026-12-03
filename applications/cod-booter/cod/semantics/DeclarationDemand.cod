@@ -478,7 +478,7 @@ export func discover_declaration_demand(
     fields:const CaughtFieldUses in F, views:const SuppliedViews in V,
     interfaces:const ModuleInterfaces in I, published:UInt64, aggregate:const AggregateFacts in A,
     cases:const ConstructorCaseFacts in C, demand:DeclarationDemands in D,
-    root:UInt64, first_imported_text:UInt64, used:UInt64, revision:UInt64, problem:UInt64 in P) -> bool
+    root:UInt64, first_imported_text:UInt64, host_callables:bool, used:UInt64, revision:UInt64, problem:UInt64 in P) -> bool
     where {const owner N, const owner B, const owner W, const owner E, const owner F, const owner V,
            const owner I, const owner A, const owner C, owner D, owner P} {
     if (used > nodes.size || used > names.size ||
@@ -495,7 +495,8 @@ export func discover_declaration_demand(
     ref count = make UInt64 { 0:UInt64 };
     if (!module_postpon_tail(nodes, revision, used, root, tail) ||
         !module_startup_catches(nodes, revision, used, root, clause) ||
-        ((tail != no_node() || clause != no_node()) && !require_body(demand, root, count, used, false))) {
+        ((tail != no_node() || clause != no_node() || host_callables) &&
+            !require_body(demand, root, count, used, false))) {
         problem <- root;
         return false
     };

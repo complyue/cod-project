@@ -310,6 +310,7 @@ export array OperandFacts[UInt64]:OperandFact;
 # place-layout and loan facts. Bit 11 requires a regional owner. Bits 12
 # through 17 hold independent product, context and statement facts.
 # Bits 18 and 19 record checked host argument count and item operands.
+# Bit 21 suppresses a private host-dependent callable with no entered caller.
 # Bytes 3 and 4 retain the addition call and its copy modes.
 # set_fact clears bits 6 through 10 and the value-product flag.
 # copy_fact keeps its selective copies.
@@ -511,6 +512,15 @@ export func observes_host_argument_count(facts:const OperandFacts in F, at:UInt6
 export func observes_host_argument_item(facts:const OperandFacts in F, at:UInt64)
     -> bool where {const owner F} {
     return (facts[at].operation_checks / 524288:UInt64) % 2:UInt64 != 0:UInt64
+}
+
+export func unentered_host_callable(facts:const OperandFacts in F, at:UInt64)
+    -> bool where {const owner F} {
+    return (facts[at].operation_checks / 2097152:UInt64) % 2:UInt64 != 0:UInt64
+}
+
+export func omit_unentered_host_callable(facts:OperandFacts in F, at:UInt64) -> void where {owner F} {
+    (facts[at].operation_checks <- with_operand_flag(facts[at].operation_checks, 2097152:UInt64, true)):void
 }
 
 export func observes_extent_alignment(facts:const OperandFacts in F, at:UInt64)
@@ -12148,6 +12158,16 @@ func check_integer_operand(names:const NameBindings in B, links:const NameWork i
     return 0:UInt8
 }
 
+func supports_host_argument_scope(nodes:const ExprNodes in N, names:const NameBindings in B,
+    scope:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B} {
+    val activation <- enclosing_callable(nodes, names, scope);
+    if (activation == used - 1:UInt64) return true;
+    if (activation >= used || names[activation].template_body || names[activation].object_body_deferred) return false;
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    val form <- inspect_callable(nodes, revision, used, activation, callable);
+    return form == ModuleCallable || form == CEntry
+}
+
 func check_host_argument_item(nodes:const ExprNodes in N, facts:OperandFacts in F,
     at:UInt64, index:UInt64) -> UInt8 where {const owner N, owner F} {
     if (facts[index].kind == never_result()) { set_result(facts, at, never_result()); return 0:UInt8 };
@@ -12634,7 +12654,8 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     if (!published_syntax_id(nodes, revision, at, target) ||
                         !published_syntax_id(nodes, revision, at, index)) return invalid_operand_tree();
                     if (host_argument_projection(links, at)) {
-                        if (names[at].scope != used - 1:UInt64) return unproved_operand();
+                        if (!supports_host_argument_scope(nodes, names, names[at].scope, used, revision))
+                            return unproved_operand();
                         return check_host_argument_item(nodes, facts, at, index.index)
                     }
                 };
@@ -13021,9 +13042,8 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
         val binding <- names[receiver].declaration;
         if (host_argument_projection(links, at)) {
             if (names[field.field].kind != size_member_spelling()) return unknown_product_field();
-            # This view belongs to the running command. The admitted use is
-            # a direct module initializer or command-body operand.
-            if (names[at].scope != used - 1:UInt64) return unproved_operand();
+            if (!supports_host_argument_scope(nodes, names, names[at].scope, used, revision))
+                return unproved_operand();
             scalar_fact(facts, at, independent_value(), no_node());
             (facts[at].operation_checks <- with_operand_flag(facts[at].operation_checks, 262144:UInt64, true)):void;
             return 0:UInt8

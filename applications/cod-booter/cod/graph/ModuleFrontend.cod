@@ -105,6 +105,7 @@ export data ModuleBindingResult {
     first_scoped:UInt64,
     entry:bool,
     requires_operand_checks:bool,
+    has_host_callables:bool,
     has_scalar_symbols:bool,
     has_deferred_catch:bool,
     has_source_bodies:bool,
@@ -390,6 +391,7 @@ export func check_parsed_module_profile(nodes:const ExprNodes in N, emit_object:
     result.diagnostic <- 0:UInt8;
     result.related_first <- no_node();
     result.requires_operand_checks <- false;
+    result.has_host_callables <- false;
     result.has_scalar_symbols <- false;
     result.has_deferred_catch <- false;
     result.has_source_bodies <- false;
@@ -651,6 +653,13 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
             scope <- enclosing_callable(nodes, bindings, bindings[at].scope);
             if (scope >= used || !uninstantiated_method(bindings[scope].kind)) {
                 (result.requires_operand_checks <- true):void
+            }
+        };
+        if (!result.has_host_callables && host_argument_projection(work, at)) {
+            scope <- enclosing_callable(nodes, bindings, bindings[at].scope);
+            if (scope < result.frontend.tree.root && !bindings[scope].template_body &&
+                !uninstantiated_method(bindings[scope].kind)) {
+                (result.has_host_callables <- true):void
             }
         };
         if (!type_application_binding(bindings[at].kind) && (case nodes[at:AstRow] of {

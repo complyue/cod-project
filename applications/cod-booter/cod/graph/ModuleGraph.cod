@@ -190,6 +190,7 @@ using "./ModuleIndex.cod" {
     VisitObject { NoVisitObject, CompletedVisitObject },
 };
 using "./../semantics" { check_module_operands, check_module_completion };
+using "./../semantics/HostInvocation.cod" check_host_invocations;
 using "./../object" { first_c_storage_operation, native_unsupported, command_workspace_unavailable };
 using "./ScalarObjectProof.cod" {
     primitive_definition_namespace, primitive_receiver_namespace, mark_scalar_bodies,
@@ -1596,7 +1597,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
     if (!executable && !discover_declaration_demand(
         nodes, names, work, selected, fields, views, interfaces, interface_count, aggregate_facts,
         cases, demand, result.frontend.tree.root,
-        first_imported_text, used, revision, operands.node)) {
+        first_imported_text, result.has_host_callables, used, revision, operands.node)) {
         binding_diagnostic(nodes, result, module_operands_failed(), 1:UInt8, operands.node);
         return false
     };
@@ -1714,6 +1715,13 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
     if (!check_startup_places(nodes, names, work, facts, sites, result) ||
         !check_scalar_symbols(nodes, names, work, views, sites, result) ||
         !finish_graph_omitted_void(nodes, omitted_void, sites, demand, facts, result, used)) return false;
+    if (result.has_host_callables) {
+        val problem <- check_host_invocations(nodes, result.frontend.tree, names, facts, sites);
+        if (problem != no_node()) {
+            binding_diagnostic(nodes, result, module_operands_failed(), 1:UInt8, problem);
+            return false
+        }
+    };
     if (!executable) {
         if (result.first_scoped != no_node()) {
             val problem <- first_unresolved_source_handler(nodes, names, sites, demand, used, revision);
@@ -2075,7 +2083,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         };
         stage <- 0:UInt8; diagnostic <- 0:UInt8; related_first <- no_node(); symbol_binder <- no_node(); first_scoped <- no_node();
         entry <- progress[0:UInt64].entry != 0:UInt8;
-        requires_operand_checks <- false; has_scalar_symbols <- false; has_deferred_catch <- false; has_source_bodies <- false;
+        requires_operand_checks <- false; has_host_callables <- false; has_scalar_symbols <- false;
+        has_deferred_catch <- false; has_source_bodies <- false;
         has_closed_application <- false; has_regional_roles <- false; source_interface_rows <- no_node();
     };
     val used <- result.frontend.tree.used;

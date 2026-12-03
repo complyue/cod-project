@@ -1,0 +1,136 @@
+using "./../Deque" { deque, push_back, pop_back };
+using "./../syntax/ParserStorage.cod" {
+    ExprNodes, no_node, CallableSites, inspect_callable, CallableSyntax { ModuleCallable },
+    DefaultMarkSites, inspect_default_mark, module_item_defaulted
+};
+using "./../syntax/ParserStorage.cod" ResourceNature { OrdinaryResource };
+using "./../syntax/ParserInput.cod" ParseResult;
+using "./NameResolution.cod" { NameBindings, enclosing_callable, function_value_reference };
+using "./DeclarationDemand.cod" published_local_family;
+using "./CompletionChecking.cod" { CompletionSites, invocation_reached, skipped_operand };
+using "./OperandChecking.cod" {
+    OperandFacts, observes_host_argument_count, observes_host_argument_item, omit_unentered_host_callable
+};
+
+data HostCallSite {
+    first_call:UInt64,
+    first_caller:UInt64,
+    next_call:UInt64,
+    next_caller:UInt64,
+    caller:UInt64,
+    requirement:UInt64,
+    entered:bool,
+}
+array HostCallSites[UInt64]:HostCallSite;
+
+func close_requirements(calls:HostCallSites in C, used:UInt64) -> void where {owner C} {
+    ref pending = make deque[UInt64]();
+    for (at in 0:UInt64 .. used) {
+        if (calls[at].requirement != no_node()) { push_back(pending, at) }
+    };
+    val edge <- no_node();
+    val caller <- no_node();
+    for (step in 0:UInt64 .. used + used) {
+        if (edge == no_node()) {
+            case pop_back(pending) of {
+                (null) -> { return };
+                (ref activation:UInt64 in here) -> { (edge <- calls[activation].first_caller):void }
+            }
+        } else {
+            caller <- calls[edge].caller;
+            if (calls[caller].requirement == no_node()) {
+                calls[caller].requirement <- edge;
+                push_back(pending, caller)
+            };
+            (edge <- calls[edge].next_caller):void
+        }
+    }
+}
+
+func enter_required_calls(calls:HostCallSites in C, facts:const OperandFacts in F, root:UInt64,
+    used:UInt64) -> void where {owner C, const owner F} {
+    if (calls[root].requirement == no_node()) return;
+    ref pending = make deque[UInt64]();
+    calls[root].entered <- true;
+    push_back(pending, root);
+    val edge <- no_node();
+    val callee <- no_node();
+    for (step in 0:UInt64 .. used + used) {
+        if (edge == no_node()) {
+            case pop_back(pending) of {
+                (null) -> { return };
+                (ref activation:UInt64 in here) -> { (edge <- calls[activation].first_call):void }
+            }
+        } else {
+            callee <- facts[edge].call_definition;
+            if (!calls[callee].entered && calls[callee].requirement != no_node()) {
+                calls[callee].entered <- true;
+                push_back(pending, callee)
+            };
+            (edge <- calls[edge].next_call):void
+        }
+    }
+}
+
+# Read only prepared operand and call facts. Private ordinary methods may
+# inherit the invocation from their checked command or startup caller.
+export proc check_host_invocations(nodes:const ExprNodes in N, tree:const ParseResult in T,
+    names:const NameBindings in B, facts:OperandFacts in F, sites:const CompletionSites in S) -> UInt64
+    where {const owner N, const owner T, const owner B, owner F, const owner S} {
+    val used <- tree.used;
+    val revision <- tree.revision;
+    val root <- tree.root;
+    ref calls = make HostCallSites(used, make HostCallSite {
+        first_call <- no_node(); first_caller <- no_node(); next_call <- no_node(); next_caller <- no_node();
+        caller <- no_node(); requirement <- no_node(); entered <- false
+    });
+    val projection <- false;
+    val callee <- no_node();
+    val caller <- no_node();
+    for (at in 0:UInt64 .. used) {
+        projection <- observes_host_argument_count(facts, at) || observes_host_argument_item(facts, at);
+        callee <- facts[at].call_definition;
+        if ((projection && sites[at].event != skipped_operand()) ||
+            (callee < used && invocation_reached(nodes, sites, at, used, revision))) {
+            caller <- enclosing_callable(nodes, names, names[at].scope);
+            if (caller >= used) return at;
+            if (projection) {
+                if (sites[at].supplied_body < used) return at;
+                if (calls[caller].requirement == no_node()) { (calls[caller].requirement <- at):void }
+            } else {
+                calls[at].caller <- caller;
+                calls[at].next_call <- calls[caller].first_call;
+                calls[caller].first_call <- at;
+                calls[at].next_caller <- calls[callee].first_caller;
+                (calls[callee].first_caller <- at):void
+            }
+        }
+    };
+    close_requirements(calls, used);
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    ref mark = make DefaultMarkSites { previous <- no_node(); name <- no_node(); nature <- OrdinaryResource; members <- no_node() };
+    val exposed <- no_node();
+    for (at in 0:UInt64 .. root) {
+        if (calls[at].requirement != no_node() &&
+            inspect_callable(nodes, revision, used, at, callable) != ModuleCallable)
+            return calls[at].requirement;
+        exposed <- published_local_family(nodes, names, at, used, revision);
+        if (names[at].kind == function_value_reference()) {
+            (exposed <- names[at].declaration):void
+        };
+        if (inspect_default_mark(nodes, revision, used, at, mark)) {
+            (exposed <- names[mark.name].declaration):void
+        };
+        if (module_item_defaulted(nodes, used, at)) {
+            (exposed <- names[at].declaration):void
+        };
+        if (exposed < used && calls[exposed].requirement != no_node()) return at
+    };
+    enter_required_calls(calls, facts, root, used);
+    for (at in 0:UInt64 .. root) {
+        if (calls[at].requirement != no_node() && !calls[at].entered) {
+            omit_unentered_host_callable(facts, at)
+        }
+    };
+    return no_node()
+}
