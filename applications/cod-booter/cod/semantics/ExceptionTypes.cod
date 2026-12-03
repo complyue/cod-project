@@ -1,0 +1,92 @@
+using "./NameResolution.cod" { NameBindings, ordinary_selection, record_type, builtin_bool, builtin_u8, builtin_u32, builtin_u64 };
+using "./../graph/ModuleExports.cod" {
+    SelectedExports, exception_type_export, nominal_exception_export, exception_root_identity,
+        error_root_identity,
+};
+using "./../graph/ModuleExportStorage.cod" ExceptionSchema {
+    OrdinarySchema, CheckedExceptionSchema, UncheckedExceptionSchema
+};
+using "./../syntax/ParserStorage.cod" {
+    AstRow, ExprNodes, DeclarationSites, inspect_declaration, no_node, DeclarationSyntax { NominalRecord },
+};
+
+# Module zero identifies the builtin exception catalog. User definitions keep
+# the identity assigned by their defining module through every publication.
+export data ExceptionType { defining_module:UInt64, declaration:UInt64, checked:bool, }
+
+export func exception_payload_width(kind:UInt8) -> UInt64 {
+    if (kind == builtin_u64()) return 8:UInt64;
+    if (kind == builtin_u32()) return 4:UInt64;
+    if (kind == builtin_u8() || kind == builtin_bool()) return 1:UInt64;
+    return 0:UInt64
+}
+
+export func exception_schema(type:const ExceptionType in T) -> ExceptionSchema where {const owner T}
+    {
+    return if (type.checked) { CheckedExceptionSchema } else { UncheckedExceptionSchema };
+}
+
+# The declaration supplies its parent site. Classify the completed binding
+# by canonical builtin identity, including a renamed selection.
+export func selected_exception_parent(names:const NameBindings in B, selected:const SelectedExports in E,
+    parent_site:UInt64) -> ExceptionSchema where {const owner B, const owner E} {
+    if (parent_site >= names.size || names[parent_site].kind != ordinary_selection())
+        return OrdinarySchema;
+    val parent <- names[parent_site].declaration;
+    if (parent >= selected.size || selected[parent:AstRow].kind != exception_type_export() ||
+        selected[parent:AstRow].origin_module != 0:UInt64) return OrdinarySchema;
+    val root <- selected[parent:AstRow].identity;
+    if (root == exception_root_identity()) return CheckedExceptionSchema;
+    if (root == error_root_identity()) return UncheckedExceptionSchema;
+    return OrdinarySchema
+}
+
+func inspect_local_exception(nodes:const ExprNodes in N, names:const NameBindings in B,
+                             selected:const SelectedExports in E, record:UInt64, defining_module:UInt64,
+                             used:UInt64, revision:UInt64, result:ExceptionType in R) -> bool
+    where {const owner N, const owner B, const owner E, owner R} {
+    if (defining_module == 0:UInt64 || defining_module == no_node() || record >= used) return false;
+    ref schema = make DeclarationSites {
+        name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
+        index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false;
+    };
+    if (inspect_declaration(nodes, revision, used, record, schema) != NominalRecord) return false;
+    val classification <- selected_exception_parent(names, selected, schema.parent_type);
+    if (classification == OrdinarySchema) return false;
+    result.defining_module <- defining_module;
+    result.declaration <- record;
+    result.checked <- classification == CheckedExceptionSchema;
+    return true;
+}
+
+export func resolve_exception_type(nodes:const ExprNodes in N, names:const NameBindings in B,
+                                   selected:const SelectedExports in E, marker:UInt64,
+                                       defining_module:UInt64,
+                                   used:UInt64, revision:UInt64, result:ExceptionType in R) -> bool
+    where {const owner N, const owner B, const owner E, owner R} {
+    if (marker >= used || used > names.size) return false;
+    val identity <- names[marker].declaration;
+    if (names[marker].kind == record_type())
+        return inspect_local_exception(nodes, names, selected, identity, defining_module, used,
+            revision, result);
+    if (names[marker].kind != ordinary_selection() || identity >= selected.size)
+        return false;
+    val row <- selected[identity:AstRow].kind;
+    val origin <- selected[identity:AstRow].origin_module;
+    if (origin == no_node() || selected[identity:AstRow].identity == no_node() ||
+        (row != exception_type_export() && row != nominal_exception_export()) ||
+        ((row == exception_type_export()) != (origin == 0:UInt64))) return false;
+    result.defining_module <- origin;
+    result.declaration <- selected[identity:AstRow].identity;
+    result.checked <- selected[identity:AstRow].checked != 0:UInt8;
+    return true;
+}
+
+export func exception_type_covers(expected_module:UInt64, expected:UInt64, module:UInt64, category:UInt64,
+    checked:bool) -> bool {
+    if (expected_module == 0:UInt64) {
+        if (expected == no_node() || expected == exception_root_identity()) return true;
+        if (expected == error_root_identity() && module != 0:UInt64) return !checked;
+    };
+    return expected_module == module && expected == category;
+}

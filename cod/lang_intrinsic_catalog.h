@@ -38,7 +38,8 @@
   ENTRY(assertion_failed, AssertionFailedError, 13, 0) \
   ENTRY(rethrown_exception, RethrownException, 14, 1) \
   ENTRY(rethrown_error, RethrownError, 15, 0) \
-  ENTRY(inexact, InexactError, 16, 0)
+  ENTRY(inexact, InexactError, 16, 0) \
+  ENTRY(io_exception, IOException, 17, 1)
 
 /* An identity is read with its kind. These records describe publications
    during checking, independently of a compiler's runtime symbol table. */

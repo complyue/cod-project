@@ -1,0 +1,266 @@
+using "./../syntax/ParserStorage.cod" {
+    ExprNodes, no_node, syntax_first, syntax_past, first_module_item, first_module_postpon,
+    module_tail, module_startup_catches, block_tail, ungrouped, first_sequence_entry,
+    SequenceSyntax { ModuleSequence, BlockSequence, ClauseSequence },
+    SequenceEntry, inspect_sequence_entry, GuardClauseSites, inspect_guard_clause,
+    GuardClauseSyntax { HandlerClause }, HandlerSites, inspect_handler, DeferSites, inspect_defer,
+    DeferSyntax { DeferBody }, DirectCallSites, inspect_invocation,
+    InvocationSyntax { OrdinaryInvocation, EffectfulInvocation },
+};
+using "./../graph/ModuleExports.cod" error_root_identity;
+using "./NameResolution.cod" { NameBindings, NameWork, enclosing_callable };
+using "./NativeDeclarations.cod" {
+    SuppliedViews, SuppliedView { ScalarSymbolRead, ScalarSymbolInstallation }, prepared_native_scalars_only,
+};
+using "./CompletionChecking.cod" {
+    CompletionSites, can_continue, checked_route, CheckedRoute { OpenCheckedRoute },
+    skipped_operand, possible_failure, definite_failure, invocation_reached,
+};
+
+data ScalarNeed {
+    root:UInt64, revision:UInt64, identity:UInt64, point:UInt64,
+}
+
+enum ScalarSupply:UInt8 { Unreached, Unsupplied, Supplied }
+
+func merge_supply(left:ScalarSupply, right:ScalarSupply) -> ScalarSupply {
+    if (left == (Unreached:ScalarSupply)) return right;
+    if (right == (Unreached:ScalarSupply) || left == right) return left;
+    return (Unsupplied:ScalarSupply)
+}
+
+func installation_of(views:const SuppliedViews in V, site:UInt64, identity:UInt64) -> bool
+    where {const owner V} {
+    return case views[site] of {
+        ScalarSymbolInstallation { val canonical <- identity, } -> canonical == identity;
+        _ -> false
+    }
+}
+
+func prefix_supplies(names:const NameBindings in B, work:const NameWork in W,
+    views:const SuppliedViews in V, sites:const CompletionSites in C, need:const ScalarNeed in N,
+    scope:UInt64) -> bool where {const owner B, const owner W, const owner V, const owner C, const owner N} {
+    val cursor <- work[need.point].effect_prefix;
+    val previous <- no_node();
+    for (step in 0:UInt64 .. need.root) {
+        if (cursor >= need.root) return false;
+        if (sites[cursor].event != skipped_operand() && can_continue(sites, cursor) &&
+            (scope == no_node() || names[cursor].scope == scope) && installation_of(views, cursor, need.identity))
+            return true;
+        previous <- work[cursor].effect_prefix;
+        if (previous >= cursor) return false;
+        (cursor <- previous):void
+    };
+    return false
+}
+
+func inside(nodes:const ExprNodes in N, used:UInt64, point:UInt64, first:UInt64, past:UInt64)
+    -> bool where {const owner N} {
+    return point < used && syntax_first(nodes, used, point) >= first && syntax_past(nodes, used, point) <= past
+}
+
+data ScalarSequence {
+    supply:ScalarSupply, at_point:ScalarSupply, found:bool,
+}
+
+# Read only the ordinary sequence links and completed outcomes. A successful
+# direct install in this sequence is sufficient at its following sibling.
+func sequence_supply(nodes:const ExprNodes in N, names:const NameBindings in B, work:const NameWork in W,
+    views:const SuppliedViews in V, sites:const CompletionSites in C, need:const ScalarNeed in K,
+    kind:SequenceSyntax, first:UInt64, incoming:ScalarSupply, result:ScalarSequence in R)
+    -> void where {const owner N, const owner B, const owner W, const owner V, const owner C, const owner K, owner R} {
+    val used <- need.root + 1:UInt64;
+    val item <- first;
+    val operation <- no_node();
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    result.supply <- incoming;
+    result.at_point <- (Unreached:ScalarSupply);
+    result.found <- false;
+    for (step in 0:UInt64 .. used) {
+        if (item == no_node()) return;
+        if (inspect_sequence_entry(nodes, need.revision, used, item, entry) != kind) {
+            (result.supply <- (Unsupplied:ScalarSupply)):void;
+            return
+        };
+        if (inside(nodes, used, need.point, syntax_first(nodes, used, entry.item), syntax_past(nodes, used, entry.item))) {
+            result.at_point <- result.supply;
+            (result.found <- true):void
+        };
+        if (result.supply != (Unreached:ScalarSupply) && names[entry.item].scope == need.root) {
+            if (!can_continue(sites, entry.item)) {
+                (result.supply <- (Unreached:ScalarSupply)):void
+            } else {
+                operation <- ungrouped(nodes, need.revision, used, entry.item);
+                if (operation < used && installation_of(views, operation, need.identity)) {
+                    (result.supply <- (Supplied:ScalarSupply)):void
+                }
+            }
+        };
+        (item <- work[item].next):void
+    }
+}
+
+func block_sequence(nodes:const ExprNodes in N, need:const ScalarNeed in K, body:UInt64,
+    first:UInt64 in R) -> bool where {const owner N, const owner K, owner R} {
+    val used <- need.root + 1:UInt64;
+    ref tail = make UInt64 { no_node() };
+    return block_tail(nodes, need.revision, used, body, tail) &&
+        first_sequence_entry(nodes, need.revision, used, tail, BlockSequence:SequenceSyntax, first)
+}
+
+func startup_guarded(sites:const CompletionSites in C, at:UInt64, root:UInt64) -> bool
+    where {const owner C} {
+    val guard <- sites[at].guarded_by;
+    for (step in 0:UInt64 .. root + 1:UInt64) {
+        if (guard == root) return true;
+        if (guard >= root) return false;
+        (guard <- sites[guard].guarded_by):void
+    };
+    return false
+}
+
+# A completed exact origin is positive evidence. A still-open entered CoD
+# call can contribute an unchecked failure even with an empty throws clause.
+func handler_arrival(nodes:const ExprNodes in N, names:const NameBindings in B, work:const NameWork in W,
+    views:const SuppliedViews in V, sites:const CompletionSites in C, need:const ScalarNeed in K,
+    first:UInt64, past:UInt64, handler:UInt64, incoming:ScalarSupply) -> ScalarSupply
+    where {const owner N, const owner B, const owner W, const owner V, const owner C, const owner K} {
+    if (incoming == (Unreached:ScalarSupply)) return Unreached:ScalarSupply;
+    val used <- need.root + 1:UInt64;
+    val result <- (Unreached:ScalarSupply);
+    ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    ref at_need = make ScalarNeed { root <- need.root; revision <- need.revision; identity <- need.identity; point <- no_node() };
+    val failed <- false;
+    val matched <- false;
+    val invocation <- OrdinaryInvocation;
+    val open <- false;
+    val supplied <- false;
+    for (at in 0:UInt64 .. need.root) {
+        if (sites[at].event != skipped_operand() && inside(nodes, used, at, first, past) &&
+            enclosing_callable(nodes, names, names[at].scope) == need.root) {
+            failed <- sites[at].event == possible_failure() || sites[at].event == definite_failure();
+            matched <- failed && sites[at].destination == handler;
+            invocation <- inspect_invocation(nodes, need.revision, used, at, call);
+            open <- startup_guarded(sites, at, need.root) && (checked_route(sites, at) == OpenCheckedRoute ||
+                (failed && sites[at].category_module == 0:UInt64 && sites[at].category == error_root_identity()) ||
+                ((invocation == OrdinaryInvocation || invocation == EffectfulInvocation) &&
+                 sites[at].registration == no_node() && !prepared_native_scalars_only(views, at) &&
+                 invocation_reached(nodes, sites, at, used, need.revision)));
+            if (matched || open) {
+                at_need.point <- at;
+                supplied <- incoming == (Supplied:ScalarSupply) || prefix_supplies(names, work, views, sites, at_need, need.root);
+                result <- merge_supply(result, if (supplied) { (Supplied:ScalarSupply) } else { (Unsupplied:ScalarSupply) });
+                if (result == (Unsupplied:ScalarSupply)) return result
+            }
+        }
+    };
+    return result
+}
+
+func recover_supply(nodes:const ExprNodes in N, names:const NameBindings in B, work:const NameWork in W,
+    views:const SuppliedViews in V, sites:const CompletionSites in C, need:const ScalarNeed in K,
+    clauses:UInt64, first:UInt64, past:UInt64, incoming:ScalarSupply, normal:ScalarSupply,
+    query:ScalarSequence in Q) -> ScalarSupply
+    where {const owner N, const owner B, const owner W, const owner V, const owner C, const owner K, owner Q} {
+    val used <- need.root + 1:UInt64;
+    val clause <- clauses;
+    val continuing <- normal;
+    val arrival <- (Unreached:ScalarSupply);
+    ref selected = make GuardClauseSites { target <- no_node(); previous <- no_node() };
+    ref handler = make HandlerSites { binding <- no_node(); body <- no_node() };
+    ref start = make UInt64 { no_node() };
+    ref exit = make ScalarSequence { supply <- (Unreached:ScalarSupply); at_point <- (Unreached:ScalarSupply); found <- false };
+    for (step in 0:UInt64 .. used) {
+        if (clause == no_node()) return continuing;
+        if (inspect_guard_clause(nodes, need.revision, used, clause, selected) != HandlerClause ||
+            !inspect_handler(nodes, need.revision, used, selected.target, handler) ||
+            !block_sequence(nodes, need, handler.body, start)) return Unsupplied:ScalarSupply;
+        arrival <- handler_arrival(nodes, names, work, views, sites, need, first, past, selected.target, incoming);
+        sequence_supply(nodes, names, work, views, sites, need, BlockSequence:SequenceSyntax, start, arrival, exit);
+        if (exit.found) {
+            query.at_point <- merge_supply(query.at_point, exit.at_point);
+            (query.found <- true):void
+        };
+        if (can_continue(sites, handler.body)) { (continuing <- merge_supply(continuing, exit.supply)):void };
+        (clause <- work[clause].next):void
+    };
+    return Unsupplied:ScalarSupply
+}
+
+func scheduled_supply(nodes:const ExprNodes in N, names:const NameBindings in B, work:const NameWork in W,
+    views:const SuppliedViews in V, sites:const CompletionSites in C, need:const ScalarNeed in K, entry:bool)
+    -> bool where {const owner N, const owner B, const owner W, const owner V, const owner C, const owner K} {
+    val used <- need.root + 1:UInt64;
+    ref prefix = make UInt64 { no_node() };
+    ref prefix_tail = make UInt64 { no_node() };
+    ref suffix = make UInt64 { no_node() };
+    ref tail = make UInt64 { no_node() };
+    ref clauses = make UInt64 { no_node() };
+    if (!first_module_item(nodes, need.revision, used, need.root, prefix) ||
+        !module_tail(nodes, need.revision, used, need.root, prefix_tail) ||
+        !first_module_postpon(nodes, need.revision, used, need.root, suffix) ||
+        !module_startup_catches(nodes, need.revision, used, need.root, tail) ||
+        !first_sequence_entry(nodes, need.revision, used, tail, ClauseSequence:SequenceSyntax, clauses)) return false;
+    ref normal = make ScalarSequence { supply <- (Unreached:ScalarSupply); at_point <- (Unreached:ScalarSupply); found <- false };
+    ref query = make ScalarSequence { supply <- (Unreached:ScalarSupply); at_point <- (Unreached:ScalarSupply); found <- false };
+    val supply <- (Unsupplied:ScalarSupply);
+    if (!entry && prefix != no_node()) {
+        sequence_supply(nodes, names, work, views, sites, need, ModuleSequence:SequenceSyntax, prefix, supply, normal);
+        if (normal.found) return normal.at_point != (Unsupplied:ScalarSupply);
+        supply <- recover_supply(nodes, names, work, views, sites, need, clauses, 0:UInt64,
+            syntax_past(nodes, used, prefix_tail), supply, normal.supply, query)
+    };
+    val block <- suffix;
+    ref item = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    ref first = make UInt64 { no_node() };
+    val normal_exit <- (Unreached:ScalarSupply);
+    for (step in 0:UInt64 .. used) {
+        if (block != no_node()) {
+            if (inspect_sequence_entry(nodes, need.revision, used, block, item) != ModuleSequence ||
+                !block_sequence(nodes, need, item.item, first)) return false;
+            sequence_supply(nodes, names, work, views, sites, need, BlockSequence:SequenceSyntax, first, supply, normal);
+            if (normal.found) return normal.at_point != (Unsupplied:ScalarSupply);
+            normal_exit <- if (can_continue(sites, item.item)) { normal.supply } else { (Unreached:ScalarSupply) };
+            supply <- recover_supply(nodes, names, work, views, sites, need, clauses, syntax_first(nodes, used, item.item),
+                syntax_past(nodes, used, item.item), supply, normal_exit, query);
+            (block <- work[block].next):void
+        }
+    };
+    if (query.found) return query.at_point != (Unsupplied:ScalarSupply);
+    if (!entry) return false;
+    sequence_supply(nodes, names, work, views, sites, need, ModuleSequence:SequenceSyntax, prefix, supply, normal);
+    return normal.found && normal.at_point != (Unsupplied:ScalarSupply)
+}
+
+export func unproved_scalar_symbol(nodes:const ExprNodes in N, names:const NameBindings in B, work:const NameWork in W,
+    views:const SuppliedViews in V, sites:const CompletionSites in C, root:UInt64, revision:UInt64, entry:bool)
+    -> UInt64 where {const owner N, const owner B, const owner W, const owner V, const owner C} {
+    val used <- root + 1:UInt64;
+    ref need = make ScalarNeed { root <- root; revision <- revision; identity <- no_node(); point <- no_node() };
+    ref deferred = make DeferSites { operand <- no_node(); invocation <- no_node(); clauses <- no_node() };
+    val action <- no_node();
+    val scope <- no_node();
+    for (at in 0:UInt64 .. root) {
+        case views[at] of {
+            ScalarSymbolRead { val identity <-, } -> {
+                if (sites[at].event != skipped_operand()) {
+                    if (sites[at].supplied_body != no_node()) return at;
+                    need.identity <- identity;
+                    need.point <- at;
+                    action <- sites[at].delayed_action;
+                    if (action != no_node()) {
+                        if (action >= root || names[action].repeated_defer ||
+                            inspect_defer(nodes, revision, used, action, deferred) != DeferBody) return at;
+                        (need.point <- action):void
+                    };
+                    scope <- if (action == no_node()) { no_node() } else { names[action].scope };
+                    if (!prefix_supplies(names, work, views, sites, need, scope) &&
+                        (enclosing_callable(nodes, names, names[need.point].scope) != root ||
+                         !scheduled_supply(nodes, names, work, views, sites, need, entry))) return at
+                }
+            };
+            _ -> {}
+        }
+    };
+    return no_node()
+}

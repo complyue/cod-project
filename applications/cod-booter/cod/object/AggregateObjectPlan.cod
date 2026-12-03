@@ -1,0 +1,1074 @@
+using "./../semantics/OperandChecking.cod" { addition_call_kind, addition_copy_modes };
+using "./../providers" ABIStorageRows;
+using "./ObjectRecordLayouts.cod" c_record_layout;
+using "./../syntax/ParserStorage.cod" {
+    ExprNodes, FieldSelectionSites, inspect_field_selection, AssertionSites, inspect_bounded_erasure, BinarySites, inspect_binary, BinarySyntax { ArithmeticBinary },
+    ArithmeticOperation { Addition }, ComparisonRelation { Equal }, no_node,
+};
+using "./../semantics/AggregateSchemas.cod" AggregateFacts;
+using "./../graph/ModuleExportStorage.cod" {
+    InterfaceRow,
+    ModuleInterfaces, find_interface, sum_type, enum_type, checked_sum_constructor,
+    InterfacePayload { ConstructorField }, AggregateStorage { NonBitsAggregate }
+};
+using "./../semantics/DeclarationTypes.cod" DeclaredType;
+using "./../semantics/GenericTypes.cod" TypeCategory { BitsNominal };
+using "./../semantics/GenericBodyChecking.cod" { GenericBodyOperations, GenericBodyOperation { TransferGenericValue } };
+using "./../semantics/NameResolution.cod" { NameWork, record_type, named_region_schema, array_type, builtin_void };
+using "./../semantics/NativeDeclarations.cod" {
+    SuppliedViews, SuppliedView { PreparedArrayConstruction, PreparedManagedArrayConstruction, PreparedGenericConstruction, ObjectScalarIndex,
+        PreparedSumConstructor, PreparedSumConstruction, PreparedSumArgument, PreparedSumField },
+    ArraySlotElement { ProductArrayElement, SumArrayElement, ByteArrayElement }, declared_c_layout,
+};
+using "./../semantics/OperandChecking.cod" { array_bounds_checked, uses_c_record_storage };
+using "./../semantics/OperandChecking.cod" {
+    OperandFacts, has_value_product, scalar_kind, scalar_u8, never_result, independent_product_bits, independent_sum_bits,
+    prepared_product_argument, selected_addition_call, erased_extent, absent_target, source_array_loan,
+};
+using "./../semantics/CaseSchemas.cod" {
+    ConstructorCaseFacts, ConstructorCaseFact {
+        NoConstructorCase, CaseSumFormal, ConstructedSumLoan, GuardedSumField, ValueProductFormal, InlineProductFormal, WritableLocalProductFormal, DirectCaseSubject, FieldLoanCaseSubject, CaseConstructor,
+        CaseFieldReceipt, LexicalSumReference, ConstructedProductReference, BoundBitsArray, StoredArrayElementReference, AssertedArrayElement,
+        FreshSumArgument, FreshSumInvocation, ImportedFreshSumInvocation, BitsConstruction, BitsFieldInitializer, BitsPlaceTransfer, InlineProductField,
+        IndexedAggregateLoan, IndexedAggregateDestination, AggregateLoanInvocation,
+        CaseProductField, CaseSumProjection, CaseSumReceipt, ReceiptCaseSubject, IndexedCaseSubject, LexicalSumRebind,
+        BitsValueResult, BitsReturnSnapshot, ValueCaseSubject,
+        DirectRegionAcquisition, RegionLocalAcquisition, RegionLocalTransfer, RegionParameter, RegionRootField, RegionalRootBorrow,
+        RegionFactory, RegionFactoryCallee, RegionReturn, ProtectedRegionInitializer,
+        RegionReferenceInitializer, RegionalArrayInitializer,
+        ArrayFieldRecordFormal, ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer,
+        StoredArrayField, StoredProductReference, StoredProductAlias, StoredRecordCaseReceiver, StoredExtentField,
+        PlacedProductMember, ProductMemberInitializer, ProductMemberField, ProductMemberRecordField, ProductMemberFormal, ProductMemberLocal,
+        ProductRootInput, ProductRootReceiver
+    }
+};
+
+export data ObjectAggregateOperation =
+    NoObjectAggregateOperation {} |
+    ConstructNullFields { count:UInt64, } |
+    SumConstructorEntry { words:UInt64, first_field:UInt64, owner_role:UInt64, } |
+    SumConstructorField { offset:UInt64, } |
+    SumConstructorArgument { operand:UInt64, next_formal:UInt64, } |
+    CallSumConstructor { definition:UInt64, first:UInt64, ordered:UInt64, owner_site:UInt64, tag:UInt64, } |
+    ConstructBits { words:UInt64, tag:UInt64, first:UInt64, } |
+    DeliverBitsResult { layout:UInt64, } |
+    SnapshotBitsReturn { words:UInt64, layout:UInt64, } |
+    ReceiveBitsCall { words:UInt64, } |
+    AdditionCopies {
+        left_words:UInt64, left_layout:UInt64, right_words:UInt64, right_layout:UInt64, result_words:UInt64,
+    } |
+    SnapshotProductArgument { words:UInt64, layout:UInt64, } |
+    SnapshotProductLocal { words:UInt64, layout:UInt64, } |
+    AcquireRegion { capacity:UInt64, words:UInt64, first:UInt64, } |
+    BindRegion { input:UInt64, } |
+    TransferRegion { source:UInt64, input:UInt64, } |
+    ReceiveRegionParameter { place:UInt64, } |
+    ReturnRegionHolder { holder:UInt64, actual:UInt64, } |
+    ReceiveProtectedRegion { call_site:UInt64, } |
+    ConstructReferenceRecord { owner_site:UInt64, words:UInt64, first:UInt64, root:UInt64, root_offset:UInt64, formal_region:bool, } |
+    ReadProductRootReceiver { formal:UInt64, } |
+    ProjectProductRoot { receiver:UInt64, offset:UInt64, } |
+    ProjectStoredReference { receiver:UInt64, owner_site:UInt64, offset:UInt64, extent:UInt64, nullable:bool, } |
+    InitializeStoredReference { operand:UInt64, offset:UInt64, next:UInt64, nullable:bool, } |
+    ProjectRegionRoot { owner_site:UInt64, offset:UInt64, words:UInt64, stored_extent:UInt64, } |
+    InitializeBitsField { operand:UInt64, offset:UInt64, layout:UInt64, next:UInt64, } |
+    ReceiveBitsFields { first:UInt64, } |
+    ReceiveBitsField { offset:UInt64, words:UInt64, layout:UInt64, next:UInt64, } |
+    ProjectBitsField { receiver:UInt64, offset:UInt64, byte_offset:bool, } |
+    ErasePlacedField { operand:UInt64, bytes:UInt64, } |
+    ConstructArray { length:UInt64, fill:UInt64, words:UInt64, layout:UInt64, packed_byte:bool, c_layout:UInt64, } |
+    ConstructManagedArray { length:UInt64, fill:UInt64, reuser:UInt64, claim:UInt64, } |
+    IndexArray { array:UInt64, index:UInt64, stride:UInt64, byte_stride:bool, } |
+    ReplaceBits { destination:UInt64, input:UInt64, words:UInt64, layout:UInt64, c_layout:UInt64, } |
+    GenericOperationCopy { layout:UInt64, } |
+    CopyProduct { first:UInt64, past:UInt64, commands:UInt64, } |
+    CopySum { first:UInt64, past:UInt64, commands:UInt64, } |
+    CopyAlternative { first:UInt64, past:UInt64, } |
+    CopyField { offset:UInt64, nested:UInt64, } |
+    CopyCRecord { first:UInt64, past:UInt64, size:UInt64, alignment:UInt64, data_offset:UInt64, } |
+    CopyCField { offset:UInt64, width:UInt64, } |
+    InitializeStoredExtent { operand:UInt64, offset:UInt64, next:UInt64, } |
+    ProjectStoredExtent { receiver:UInt64, owner_site:UInt64, offset:UInt64, } |
+    EraseRegionalByteArray { operand:UInt64, };
+export array ObjectAggregateSites[UInt64]:ObjectAggregateOperation;
+
+# The syntax-indexed operations precede the recipes. Recipe offsets use the
+# original checked row positions, with a disjoint range for each interface.
+data LayoutPrefixes { operations:UInt64, imported:UInt64, local:UInt64, module:UInt64, }
+
+func object_extent(type:const DeclaredType in T, layouts:const AggregateFacts in L,
+    interfaces:const ModuleInterfaces in I, published:UInt64) -> UInt64
+    where {const owner T, const owner L, const owner I} {
+    if (type.defining_module == 0:UInt64) {
+        if (type.identity >= layouts.size) return 0:UInt64;
+        return layouts[type.identity].words
+    };
+    val header <- (find_interface(interfaces, published, type.defining_module, type.identity)):UInt64;
+    if (header == no_node() || interfaces[header:InterfaceRow].interface_kind != type.kind) return 0:UInt64;
+    return interfaces[header:InterfaceRow].object_words
+}
+
+func field_word_offset(module:UInt64, field:UInt64, layouts:const AggregateFacts in L,
+    interfaces:const ModuleInterfaces in I, published:UInt64, single_word:bool) -> UInt64
+    where {const owner L, const owner I} {
+    if (module == 0:UInt64) {
+        if (field >= layouts.size || layouts[field].words == 0:UInt64 ||
+            (single_word && layouts[field].words != 1:UInt64)) return no_node();
+        return layouts[field].offset
+    };
+    if (field >= published || interfaces[field:InterfaceRow].object_words == 0:UInt64 ||
+        (single_word && interfaces[field:InterfaceRow].object_words != 1:UInt64)) return no_node();
+    return interfaces[field:InterfaceRow].object_offset
+}
+
+func product_field_offset(table:const ModuleInterfaces in I, prefix:UInt64, module:UInt64,
+    declaration:UInt64, ordinal:UInt64) -> UInt64 where {const owner I} {
+    val header <- (find_interface(table, prefix, module, declaration)):UInt64;
+    if (header == no_node() || table[header:InterfaceRow].interface_kind != record_type() ||
+        table[header:InterfaceRow].object_words == 0:UInt64 || ordinal >= table[header:InterfaceRow].entry_count) return no_node();
+    val field <- header + 1:UInt64 + ordinal;
+    if (table[field:InterfaceRow].object_words == 0:UInt64) return no_node();
+    return table[field:InterfaceRow].object_offset
+}
+
+func record_projection_offset(interfaces:const ModuleInterfaces in I, local_types:const ModuleInterfaces in K,
+    prefixes:const LayoutPrefixes in B, record:const DeclaredType in T, ordinal:UInt64) -> UInt64
+    where {const owner I, const owner K, const owner B, const owner T} {
+    if (record.defining_module == 0:UInt64)
+        return product_field_offset(local_types, prefixes.local, prefixes.module, record.identity, ordinal);
+    return product_field_offset(interfaces, prefixes.imported, record.defining_module, record.identity, ordinal);
+}
+
+func copy_layout(type:const DeclaredType in T, interfaces:const ModuleInterfaces in I,
+    local_types:const ModuleInterfaces in L, prefixes:const LayoutPrefixes in B, plans:ObjectAggregateSites in P)
+    -> UInt64 where {const owner T, const owner I, const owner L, const owner B, owner P} {
+    if (type.defining_module == 0:UInt64 || type.defining_module == prefixes.module)
+        return complete_copy_layout(type.kind, prefixes.module, type.identity, local_types, prefixes.local,
+            prefixes.operations + prefixes.imported, interfaces, local_types, prefixes, plans);
+    return complete_copy_layout(type.kind, type.defining_module, type.identity, interfaces, prefixes.imported,
+        prefixes.operations, interfaces, local_types, prefixes, plans)
+}
+
+func collect_copy_fields(table:const ModuleInterfaces in K, first:UInt64, past:UInt64,
+    base:UInt64, interfaces:const ModuleInterfaces in I, local_types:const ModuleInterfaces in L,
+    prefixes:const LayoutPrefixes in B, plans:ObjectAggregateSites in P) -> bool
+    where {const owner K, const owner I, const owner L, const owner B, owner P} {
+    ref type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
+    val nested <- no_node();
+    for (field in first .. past) {
+        type.kind <- table[field:InterfaceRow].value_kind;
+        type.defining_module <- table[field:InterfaceRow].type_module;
+        type.identity <- table[field:InterfaceRow].type_identity;
+        case table[field:InterfaceRow].payload of {
+            ConstructorField { val kind <- field_kind, val module <- field_module, val declaration <- field_identity, } -> {
+                type.kind <- kind;
+                type.defining_module <- module;
+                (type.identity <- declaration):void
+            };
+            _ -> {}
+        };
+        nested <- no_node();
+        if (table[field:InterfaceRow].object_words == 0:UInt64) return false;
+        if (type.kind == record_type() || type.kind == sum_type()) {
+            nested <- copy_layout(type, interfaces, local_types, prefixes, plans);
+            if (nested == no_node()) return false
+        } else {
+            if (table[field:InterfaceRow].object_words != 1:UInt64) return false
+        };
+        plans[base + field] <- make CopyField { offset <- table[field:InterfaceRow].object_offset; nested <- nested }
+    };
+    return true
+}
+
+func add_commands(left:UInt64, right:UInt64) -> UInt64 {
+    if (right >= no_node() - left) return no_node();
+    return left + right
+}
+
+func copy_command_count(plans:const ObjectAggregateSites in P, layout:UInt64) -> UInt64 where {const owner P} {
+    if (layout == no_node()) return 0:UInt64;
+    return case plans[layout] of {
+        CopyProduct { val commands <-, } -> commands;
+        CopySum { val commands <-, } -> commands;
+        _ -> no_node()
+    }
+}
+
+func copy_field_commands(plans:const ObjectAggregateSites in P, first:UInt64, past:UInt64) -> UInt64
+    where {const owner P} {
+    val commands <- 0:UInt64;
+    val transfer <- 0:UInt64;
+    for (at in first .. past) {
+        case plans[at] of {
+            CopyField { val nested <-, } -> {
+                # Two address projections, then scalar load/store or a nested copy.
+                transfer <- if (nested == no_node()) { 2:UInt64 } else { copy_command_count(plans, nested) };
+                (commands <- add_commands(commands, add_commands(2:UInt64, transfer))):void
+            };
+            _ -> { return no_node() }
+        }
+    };
+    return commands
+}
+
+export func aggregate_copy_needs_snapshot(kind:UInt8) -> bool {
+    return kind != independent_product_bits() && kind != independent_sum_bits()
+}
+
+# A recipe may be reused, but each bound operation that emits it needs space.
+# A lowered loop contributes its body once, irrespective of its runtime extent.
+export func object_command_capacity(plans:const ObjectAggregateSites in P, facts:const OperandFacts in F,
+    sites:UInt64, generic_first:UInt64, generic_count:UInt64, ordinary:UInt64) -> UInt64
+    where {const owner P, const owner F} {
+    val commands <- ordinary;
+    val copy <- 0:UInt64;
+    for (at in 0:UInt64 .. sites) {
+        case plans[at] of {
+            CallSumConstructor -> { (commands <- add_commands(commands, 48:UInt64)):void };
+            SumConstructorEntry -> { (commands <- add_commands(commands, 2:UInt64)):void };
+            SumConstructorArgument -> { (commands <- add_commands(commands, 1:UInt64)):void };
+            SumConstructorField -> { (commands <- add_commands(commands, 1:UInt64)):void };
+            ConstructNullFields { val count <-, } -> {
+                (commands <- add_commands(commands, count * 2:UInt64 +
+                    if (facts[at].allocation_owner == no_node()) { 2:UInt64 } else { 32:UInt64 })):void
+            };
+            InitializeBitsField { val layout <-, } -> {
+                (commands <- add_commands(commands, copy_command_count(plans, layout))):void
+            };
+            DeliverBitsResult { val layout <-, } -> {
+                (commands <- add_commands(commands, add_commands(12:UInt64, copy_command_count(plans, layout)))):void
+            };
+            SnapshotBitsReturn { val layout <-, } -> {
+                (commands <- add_commands(commands, add_commands(3:UInt64, copy_command_count(plans, layout)))):void
+            };
+            SnapshotProductArgument { val layout <-, } -> {
+                # Cover the written snapshot and the additional inline copy
+                # when this argument belongs to a repeated registration.
+                copy <- copy_command_count(plans, layout);
+                commands <- add_commands(commands, add_commands(1:UInt64, copy));
+                (commands <- add_commands(commands, add_commands(1:UInt64, copy))):void
+            };
+            SnapshotProductLocal { val layout <-, } -> {
+                (commands <- add_commands(commands, add_commands(1:UInt64, copy_command_count(plans, layout)))):void
+            };
+            AdditionCopies { val left_layout <-, val right_layout <-, } -> {
+                commands <- add_commands(commands, 16:UInt64);
+                if (left_layout != no_node()) { (commands <- add_commands(commands, copy_command_count(plans, left_layout))):void };
+                if (right_layout != no_node()) { (commands <- add_commands(commands, copy_command_count(plans, right_layout))):void }
+            };
+            InitializeStoredExtent -> { (commands <- add_commands(commands, 24:UInt64)):void };
+            ProjectStoredExtent -> { (commands <- add_commands(commands, 32:UInt64)):void };
+            EraseRegionalByteArray -> { (commands <- add_commands(commands, 12:UInt64)):void };
+            ReceiveBitsCall -> { (commands <- add_commands(commands, 3:UInt64)):void };
+            ReceiveBitsField { val layout <-, } -> {
+                if (layout != no_node()) {
+                    (commands <- add_commands(commands, add_commands(1:UInt64, copy_command_count(plans, layout)))):void
+                }
+            };
+            ConstructArray { val fill <-, val layout <-, } -> {
+                if (fill != no_node() && layout != no_node()) {
+                    copy <- copy_command_count(plans, layout);
+                    commands <- add_commands(commands, copy);
+                    if (aggregate_copy_needs_snapshot(facts[fill].kind)) {
+                        (commands <- add_commands(commands, add_commands(1:UInt64, copy))):void
+                    }
+                }
+            };
+            ConstructManagedArray -> { (commands <- add_commands(commands, 64:UInt64)):void };
+            ReplaceBits { val input <-, val layout <-, } -> {
+                copy <- copy_command_count(plans, layout);
+                commands <- add_commands(commands, copy);
+                if (aggregate_copy_needs_snapshot(facts[input].kind)) {
+                    (commands <- add_commands(commands, add_commands(1:UInt64, copy))):void
+                }
+            };
+            _ -> {}
+        }
+    };
+    for (at in generic_first .. generic_first + generic_count) {
+        commands <- add_commands(commands, 12:UInt64);
+        case plans[at] of {
+            GenericOperationCopy { val layout <-, } -> {
+                (commands <- add_commands(commands, copy_command_count(plans, layout))):void
+            };
+            _ -> {}
+        }
+    };
+    return commands
+}
+
+# Inline cycles were already rejected by aggregate schema completion. A
+# completed recipe is shared by all uses of its defining nominal layout.
+func complete_copy_layout(kind:UInt8, module:UInt64, declaration:UInt64, table:const ModuleInterfaces in K,
+    prefix:UInt64, base:UInt64, interfaces:const ModuleInterfaces in I, local_types:const ModuleInterfaces in L,
+    prefixes:const LayoutPrefixes in B, plans:ObjectAggregateSites in P) -> UInt64
+    where {const owner K, const owner I, const owner L, const owner B, owner P} {
+    val header <- (find_interface(table, prefix, module, declaration)):UInt64;
+    if (header == no_node() || table[header:InterfaceRow].interface_kind != kind || table[header:InterfaceRow].object_words == 0:UInt64 ||
+        table[header:InterfaceRow].aggregate_storage == NonBitsAggregate)
+        return no_node();
+    val layout <- base + header;
+    if (!(case plans[layout] of { NoObjectAggregateOperation -> true; _ -> false })) return layout;
+    val first <- header + 1:UInt64;
+    val past <- first + table[header:InterfaceRow].entry_count;
+    if (kind == record_type()) {
+        if (!collect_copy_fields(table, first, past, base, interfaces, local_types, prefixes, plans)) return no_node();
+        val product_commands <- copy_field_commands(plans, base + first, base + past);
+        plans[layout] <- make CopyProduct { first <- base + first; past <- base + past; commands <- product_commands };
+        return layout
+    };
+    if (kind != sum_type()) return no_node();
+    val constructor <- no_node();
+    val field <- no_node();
+    val field_past <- no_node();
+    # Load/store the tag and position the join. Every alternative jumps to
+    # the join, with a branch and two block markers for each nonfinal test.
+    val commands <- 3:UInt64;
+    for (alternative in first .. past) {
+        constructor <- checked_sum_constructor(table, prefix, header, alternative);
+        if (constructor == no_node()) return no_node();
+        field <- constructor + 1:UInt64;
+        field_past <- field + table[constructor:InterfaceRow].entry_count;
+        if (!collect_copy_fields(table, field, field_past, base, interfaces, local_types, prefixes, plans))
+            return no_node();
+        plans[base + alternative] <- make CopyAlternative { first <- base + field; past <- base + field_past };
+        commands <- add_commands(commands, if (alternative + 1:UInt64 < past) { 4:UInt64 } else { 1:UInt64 });
+        commands <- add_commands(commands, copy_field_commands(plans, base + field, base + field_past))
+    };
+    plans[layout] <- make CopySum { first <- base + first; past <- base + past; commands <- commands };
+    return layout
+}
+
+func prepare_construction(cases:const ConstructorCaseFacts in C, links:const NameWork in N,
+    facts:const OperandFacts in F, layouts:const AggregateFacts in L, interfaces:const ModuleInterfaces in I,
+    local_types:const ModuleInterfaces in T, prefixes:const LayoutPrefixes in B, plans:ObjectAggregateSites in P,
+    at:UInt64, type:const DeclaredType in D, tag:UInt64, first:UInt64, last:UInt64, capacity:UInt64) -> UInt64
+    where {const owner C, const owner N, const owner F, const owner L, const owner I,
+        const owner T, const owner B, owner P, const owner D} {
+    val words <- object_extent(type, layouts, interfaces, prefixes.imported);
+    if ((words == 0:UInt64 && type.kind != named_region_schema()) ||
+        words > 1152921504606846975:UInt64 ||
+        (type.kind == sum_type() && tag == no_node())) return at;
+    val site <- first;
+    val offset <- no_node();
+    val nested <- no_node();
+    val next <- no_node();
+    val single_word <- false;
+    for (unused in 0:UInt64 .. at + 1:UInt64) {
+        if (site == no_node()) {
+            if (capacity == no_node()) {
+                (plans[at] <- make ConstructBits { words <- words; tag <- tag; first <- first }):void
+            } else {
+                (plans[at] <- make AcquireRegion { capacity <- capacity; words <- words; first <- first }):void
+            };
+            return no_node()
+        };
+        if (site >= at) return at;
+        case cases[site] of {
+            BitsFieldInitializer { val parent <- construction, val field <-, val operand <-, val field_type <- value_type, } -> {
+                if (parent != at || operand >= site) return site;
+                single_word <- field_type.kind != record_type() && field_type.kind != sum_type();
+                offset <- field_word_offset(type.defining_module, field, layouts, interfaces, prefixes.imported, single_word);
+                if (offset == no_node() || offset >= words) return site;
+                nested <- no_node();
+                if (single_word) {
+                    if (!scalar_kind(facts[operand].kind) && facts[operand].kind != never_result()) return site
+                } else {
+                    if (uses_c_record_storage(facts, operand)) return operand;
+                    nested <- copy_layout(field_type, interfaces, local_types, prefixes, plans);
+                    if (nested == no_node()) return site
+                };
+                next <- if (site == last) { no_node() } else { (links[site].next) };
+                if (site != last && (next <= site || next > last)) return site;
+                plans[site] <- make InitializeBitsField { operand <- operand; offset <- offset; layout <- nested; next <- next };
+                (site <- next):void
+            };
+            RegionReferenceInitializer { val acquisition <-, val field <-, val operand <-, } -> {
+                if (capacity == no_node() || acquisition != at || operand >= site) return site;
+                offset <- field_word_offset(0:UInt64, field, layouts, interfaces, prefixes.imported, true);
+                next <- if (site == last) { no_node() } else { (links[site].next) };
+                if (offset >= words || (site != last && (next <= site || next > last))) return site;
+                plans[site] <- make InitializeStoredReference { operand <- operand; offset <- offset; next <- next; nullable <- false };
+                (site <- next):void
+            };
+            _ -> { return site }
+        }
+    };
+    return at
+}
+
+func stored_extent_offset(layouts:const AggregateFacts in L, interfaces:const ModuleInterfaces in I,
+    published:UInt64, field:UInt64, module:UInt64) -> UInt64 where {const owner L, const owner I} {
+    if (module == 0:UInt64) {
+        if (field >= layouts.size || layouts[field].words != 2:UInt64) return no_node();
+        return layouts[field].offset
+    };
+    if (field >= published || interfaces[field:InterfaceRow].object_words != 2:UInt64) return no_node();
+    return interfaces[field:InterfaceRow].object_offset
+}
+
+func prepare_placed_product_fields(cases:const ConstructorCaseFacts in C, links:const NameWork in N,
+    plans:ObjectAggregateSites in P, at:UInt64, owner_site:UInt64, words:UInt64, first:UInt64, last:UInt64,
+    root:UInt64, root_offset:UInt64)
+    -> UInt64 where {const owner C, const owner N, owner P} {
+    if (words == 0:UInt64 || words == no_node() || (root != no_node() && root_offset >= words)) return at;
+    val item <- first;
+    val next <- no_node();
+    for (unused in 0:UInt64 .. at + 1:UInt64) {
+        if (item == no_node()) {
+            plans[at] <- make ConstructReferenceRecord {
+                owner_site <- owner_site; words <- words; first <- first; root <- root;
+                root_offset <- root_offset; formal_region <- false
+            };
+            return no_node()
+        };
+        if (item >= at) return at;
+        next <- if (item == last) { no_node() } else { (links[item].next) };
+        if (item != last && (next <= item || next > last)) return item;
+        case cases[item] of {
+            ProductMemberInitializer { val construction <-, val operand <-, val offset <-, val target <-, } -> {
+                if (construction != at || operand >= item || offset >= words) return item;
+                if (target.kind == array_type() || target.kind == record_type()) {
+                    (plans[item] <- make InitializeStoredReference {
+                        operand <- operand; offset <- offset; next <- next; nullable <- false
+                    }):void
+                } else {
+                    (plans[item] <- make InitializeBitsField {
+                        operand <- operand; offset <- offset; layout <- no_node(); next <- next
+                    }):void
+                }
+            };
+            _ -> { return item }
+        };
+        (item <- next):void
+    };
+    return at
+}
+
+func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const NameWork in N,
+    layouts:const AggregateFacts in L, interfaces:const ModuleInterfaces in I,
+    local_types:const ModuleInterfaces in K, prefixes:const LayoutPrefixes in B,
+    plans:ObjectAggregateSites in P, at:UInt64, record:const DeclaredType in D, owner_site:UInt64,
+    first:UInt64, last:UInt64, formal_region:bool) -> UInt64
+    where {const owner C, const owner N, const owner L, const owner I, const owner K, const owner B, owner P, const owner D} {
+    val published <- prefixes.imported;
+    val words <- object_extent(record, layouts, interfaces, published);
+    if (words == 0:UInt64 || words > 1152921504606846975:UInt64) return at;
+    val item <- first;
+    val operand <- no_node();
+    val field <- no_node();
+    val next <- no_node();
+    val offset <- no_node();
+    val edge <- false;
+    val nullable_edge <- false;
+    val erased_edge <- false;
+    val nested <- no_node();
+    for (unused in 0:UInt64 .. at + 1:UInt64) {
+        if (item == no_node()) {
+            plans[at] <- make ConstructReferenceRecord {
+                owner_site <- owner_site; words <- words; first <- first; root <- no_node();
+                root_offset <- no_node(); formal_region <- formal_region
+            };
+            return no_node()
+        };
+        if (item >= at) return at;
+        nested <- no_node();
+        erased_edge <- false;
+        case cases[item] of {
+            ReferenceFieldInitializer { val parent <- construction, val target <-, val input <- operand, val member <- field,
+                val nullable <-, val raw_target <-, } -> {
+                erased_edge <- target.kind == builtin_void() && raw_target && nullable;
+                if (parent != at || (!erased_edge && target.kind != array_type() && target.kind != record_type()) ||
+                    (target.kind == record_type() &&
+                        declared_c_layout(layouts, interfaces, published, target.defining_module, target.identity))) return item;
+                operand <- input;
+                field <- member;
+                edge <- true;
+                (nullable_edge <- nullable):void
+            };
+            ValueFieldInitializer { val parent <- construction, val input <- operand, val member <- field, val type <- value_type, } -> {
+                if (parent != at) return item;
+                operand <- input;
+                field <- member;
+                edge <- false;
+                if (type.kind == record_type()) {
+                    nested <- copy_layout(type, interfaces, local_types, prefixes, plans);
+                    if (nested == no_node()) return item
+                }
+            };
+            _ -> { return item }
+        };
+        if (operand >= item) return item;
+        offset <- if (erased_edge) {
+            stored_extent_offset(layouts, interfaces, published, field, record.defining_module)
+        } else { field_word_offset(record.defining_module, field, layouts, interfaces, published, nested == no_node()) };
+        next <- if (item == last) { no_node() } else { (links[item].next) };
+        if (offset >= words || (item != last && (next <= item || next > last))) return item;
+        if (erased_edge && words - offset < 2:UInt64) return item;
+        if (erased_edge) {
+            (plans[item] <- make InitializeStoredExtent { operand <- operand; offset <- offset; next <- next }):void
+        } else { if (edge) {
+            (plans[item] <- make InitializeStoredReference {
+                operand <- operand; offset <- offset; next <- next; nullable <- nullable_edge
+            }):void
+        } else {
+            (plans[item] <- make InitializeBitsField { operand <- operand; offset <- offset; layout <- nested; next <- next }):void
+        } };
+        (item <- next):void
+    };
+    return at
+}
+
+func c_layout_for_record(interfaces:const ModuleInterfaces in I, local_types:const ModuleInterfaces in K,
+    prefixes:const LayoutPrefixes in B, record:const DeclaredType in T, c_layouts:const ABIStorageRows in C) -> UInt64
+    where {const owner I, const owner K, const owner B, const owner T, const owner C} {
+    val row <- c_record_layout(interfaces, prefixes.imported, local_types, prefixes.local,
+        prefixes.module, record.defining_module, record.identity);
+    return if (row < c_layouts.size && c_layouts[row].size != 0:UInt64) { row } else { no_node() }
+}
+
+# Storage layout completion has already selected each field and its width.
+# The copy recipe only assigns a range in the private command plan.
+func plan_c_record_copy(c_layouts:const ABIStorageRows in C, prefixes:const LayoutPrefixes in B,
+    plans:ObjectAggregateSites in P, record:UInt64, fields:UInt64) -> UInt64
+    where {const owner C, const owner B, owner P} {
+    if (record == no_node() || fields == 0:UInt64 || fields >= c_layouts.size - record)
+        return no_node();
+    val base <- prefixes.operations + prefixes.imported + prefixes.local;
+    val recipe <- base + record;
+    if (case plans[recipe] of { CopyCRecord -> true; _ -> false }) return recipe;
+    val first <- recipe + 1:UInt64;
+    for (i in 0:UInt64 .. fields) {
+        plans[first + i] <- make CopyCField {
+            offset <- c_layouts[record + 1:UInt64 + i].offset;
+            width <- c_layouts[record + 1:UInt64 + i].size
+        }
+    };
+    plans[recipe] <- make CopyCRecord {
+        first <- first; past <- first + fields; size <- c_layouts[record].size;
+        alignment <- c_layouts[record].alignment; data_offset <- c_layouts[record].offset
+    };
+    return recipe
+}
+
+func record_array_index(interfaces:const ModuleInterfaces in I, local_types:const ModuleInterfaces in K,
+    prefixes:const LayoutPrefixes in B, c_layouts:const ABIStorageRows in C, layouts:const AggregateFacts in L,
+    type:const DeclaredType in T, plans:ObjectAggregateSites in P, at:UInt64, array:UInt64, index:UInt64, use_c_layout:bool)
+    -> bool where {const owner I, const owner K, const owner B, const owner C, const owner L, const owner T, owner P} {
+    val stride <- object_extent(type, layouts, interfaces, prefixes.imported);
+    if (use_c_layout) {
+        val record <- c_layout_for_record(interfaces, local_types, prefixes, type, c_layouts);
+        if (record == no_node()) return false;
+        (stride <- c_layouts[record].size):void
+    };
+    if (stride == 0:UInt64) return false;
+    plans[at] <- make IndexArray { array <- array; index <- index; stride <- stride; byte_stride <- use_c_layout };
+    return true
+}
+
+func prepare_allocation(views:const SuppliedViews in V, layouts:const AggregateFacts in L,
+    interfaces:const ModuleInterfaces in I, local_types:const ModuleInterfaces in K, prefixes:const LayoutPrefixes in B,
+    c_layouts:const ABIStorageRows in C, plans:ObjectAggregateSites in P, at:UInt64, use_c_layout:bool) -> bool
+    where {const owner V, const owner L, const owner I, const owner K, const owner B, const owner C, owner P} {
+    return case views[at] of {
+        PreparedSumConstructor { val words <-, val first_field <-, val owner_role <-, } -> {
+            if (words == 0:UInt64) return false;
+            (plans[at] <- make SumConstructorEntry {
+                words <- words; first_field <- first_field; owner_role <- owner_role
+            }):void;
+            true
+        };
+        PreparedSumField { val offset <-, } -> {
+            if (offset == 0:UInt64) return false;
+            (plans[at] <- make SumConstructorField { offset <- offset }):void;
+            true
+        };
+        PreparedSumArgument { val operand <-, val next_formal <-, } -> {
+            (plans[at] <- make SumConstructorArgument { operand <- operand; next_formal <- next_formal }):void;
+            true
+        };
+        PreparedSumConstruction { val definition <-, val first_argument <-,
+            val first_formal_argument <-, val owner_site <-, val tag <-, } -> {
+            (plans[at] <- make CallSumConstructor {
+                definition <- definition; first <- first_argument; ordered <- first_formal_argument;
+                owner_site <- owner_site; tag <- tag
+            }):void;
+            true
+        };
+        PreparedGenericConstruction { val fields <- null_fields, } -> {
+            if (fields > 1152921504606846975:UInt64) return false;
+            (plans[at] <- make ConstructNullFields { count <- fields }):void;
+            true
+        };
+        PreparedArrayConstruction {
+            val length <-, val fill <-, val element <-,
+            val module <- element_module, val identity <- element_identity,
+        } -> {{
+            if (element != ProductArrayElement && element != SumArrayElement) {
+                plans[at] <- make ConstructArray { length <- length; fill <- fill; words <- 1:UInt64; layout <- no_node(); packed_byte <- element == ByteArrayElement; c_layout <- no_node() };
+                return true
+            };
+            ref type = make DeclaredType {
+                kind <- if (element == ProductArrayElement) { record_type() } else { sum_type() };
+                defining_module <- module; identity <- identity
+            };
+            val words <- object_extent(type, layouts, interfaces, prefixes.imported);
+            val layout <- copy_layout(type, interfaces, local_types, prefixes, plans);
+            if (words == 0:UInt64 || layout == no_node()) return false;
+            val physical <- no_node();
+            if (use_c_layout) {
+                val record <- c_layout_for_record(interfaces, local_types, prefixes, type, c_layouts);
+                physical <- plan_c_record_copy(c_layouts, prefixes, plans, record, words);
+                if (physical == no_node()) return false
+            };
+            plans[at] <- make ConstructArray {
+                length <- length; fill <- fill; words <- words; layout <- layout; packed_byte <- false; c_layout <- physical
+            };
+            return true
+        }};
+        PreparedManagedArrayConstruction { val length <-, val fill <-, val reuser <-, val claim <-, } -> {
+            (plans[at] <- make ConstructManagedArray {
+                length <- length; fill <- fill; reuser <- reuser; claim <- claim
+            }):void;
+            true
+        };
+        _ -> true
+    }
+}
+
+# Generic operations use the same nominal copies as ordinary CoD operands.
+# The copied value is initialized in fresh storage owned by this call's allocator.
+func prepare_generic_copies(operations:const GenericBodyOperations in O, used:UInt64,
+    interfaces:const ModuleInterfaces in I, local_types:const ModuleInterfaces in L,
+    prefixes:const LayoutPrefixes in B, first:UInt64, plans:ObjectAggregateSites in P) -> bool
+    where {const owner O, const owner I, const owner L, const owner B, owner P} {
+    if (used > operations.size || first > plans.size ||
+        used > plans.size - first) return false;
+    ref nominal = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
+    val recipe <- no_node();
+    for (at in 0:UInt64 .. used) {
+        case operations[at] of {
+            TransferGenericValue { val type <-, } -> {
+                if (type.category == BitsNominal && type.type_kind != enum_type()) {
+                    nominal.kind <- type.type_kind;
+                    nominal.defining_module <- type.module;
+                    nominal.identity <- type.identity;
+                    recipe <- copy_layout(nominal, interfaces, local_types, prefixes, plans);
+                    if (recipe == no_node()) return false;
+                    (plans[first + at] <- make GenericOperationCopy { layout <- recipe }):void
+                }
+            };
+            _ -> {}
+        }
+    };
+    return true
+}
+
+func field_erasure_bytes(cases:const ConstructorCaseFacts in C,
+    projection:UInt64, local_types:const ModuleInterfaces in T, local:UInt64, module:UInt64) -> UInt64
+    where {const owner C, const owner T} {
+    if (projection >= cases.size) return 0:UInt64;
+    val header <- 0:UInt64;
+    val field <- 0:UInt64;
+    val words <- 0:UInt64;
+    case cases[projection] of {
+        InlineProductField { val record <-, val ordinal <-, val type <- value_type, } -> {
+            if (record.defining_module != 0:UInt64 || type.defining_module != 0:UInt64 ||
+                type.kind != record_type()) return 0:UInt64;
+            header <- (find_interface(local_types, local, module, record.identity)):UInt64;
+            if (header >= local || local_types[header:InterfaceRow].interface_kind != record_type() ||
+                ordinal >= local_types[header:InterfaceRow].entry_count || ordinal >= local - header - 1:UInt64)
+                return 0:UInt64;
+            field <- header + 1:UInt64 + ordinal;
+            words <- local_types[field:InterfaceRow].object_words;
+            if (words == 0:UInt64 || words > 1152921504606846975:UInt64) return 0:UInt64;
+            return words * 8:UInt64
+        };
+        _ -> { return 0:UInt64 }
+    }
+}
+
+# Consume checked sites and defining geometry, with no body visitor.
+export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt64,
+    cases:const ConstructorCaseFacts in C, links:const NameWork in N,
+    facts:const OperandFacts in F, layouts:const AggregateFacts in L, views:const SuppliedViews in L,
+    interfaces:const ModuleInterfaces in I, published:UInt64, local_types:const ModuleInterfaces in K,
+    local:UInt64, module:UInt64, c_layouts:const ABIStorageRows in A,
+    operations:const GenericBodyOperations in O, operation_count:UInt64, generic_first:UInt64,
+    plans:ObjectAggregateSites in P) -> UInt64
+    where {const owner S, const owner C, const owner N, const owner F, const owner L, const owner I, const owner K,
+           const owner A, const owner O, owner P} {
+    val used <- cases.size;
+    ref prefixes = make LayoutPrefixes { operations <- used; imported <- published; local <- local; module <- module };
+    val at <- no_node();
+    val offset <- no_node();
+    val extent <- 0:UInt64;
+    val words <- 0:UInt64;
+    val problem <- no_node();
+    val next <- no_node();
+    val recipe <- no_node();
+    val native <- no_node();
+    val physical <- no_node();
+    ref root_type = make DeclaredType { kind <- named_region_schema(); defining_module <- 0:UInt64; identity <- no_node() };
+    ref result_type = make DeclaredType { kind <- sum_type(); defining_module <- 0:UInt64; identity <- no_node() };
+    ref argument_type = make DeclaredType { kind <- record_type(); defining_module <- 0:UInt64; identity <- no_node() };
+    ref projection = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
+    ref binary = make BinarySites {
+        left_operand <- no_node(); right_operand <- no_node(); operator_at <- 0:UInt64; arithmetic <- Addition; relation <- Equal
+    };
+    val left_words <- 0:UInt64;
+    val right_words <- 0:UInt64;
+    val left_layout <- no_node();
+    val right_layout <- no_node();
+    val result_words <- 0:UInt64;
+    ref erasure = make AssertionSites { operand <- no_node(); annotation <- no_node() };
+    for (back in 0:UInt64 .. used) {
+        at <- used - back - 1:UInt64;
+        if (!prepare_allocation(views, layouts, interfaces, local_types, prefixes, c_layouts, plans,
+            at, uses_c_record_storage(facts, at))) return at;
+        if (facts[at].kind == erased_extent() && inspect_bounded_erasure(nodes, revision, used, at, erasure)) {
+            if (facts[erasure.operand].kind == source_array_loan()) {
+                (plans[at] <- make EraseRegionalByteArray { operand <- erasure.operand }):void
+            } else {
+                extent <- 0:UInt64;
+                if (facts[at].target_presence != absent_target()) {
+                    extent <- field_erasure_bytes(cases, facts[erasure.operand].selection, local_types, local, module);
+                    if (extent == 0:UInt64) return at
+                };
+                (plans[at] <- make ErasePlacedField { operand <- erasure.operand; bytes <- extent }):void
+            }
+        };
+        case cases[at] of {
+            NoConstructorCase -> {
+                if (facts[at].product_field != no_node()) {
+                    if (!inspect_field_selection(nodes, revision, used, at, projection)) return at;
+                    argument_type.defining_module <- facts[projection.receiver].identity_module;
+                    argument_type.identity <- facts[projection.receiver].identity;
+                    offset <- record_projection_offset(interfaces, local_types, prefixes, argument_type, facts[at].product_field);
+                    if (offset == no_node()) return at;
+                    (plans[at] <- make ProjectBitsField {
+                        receiver <- projection.receiver; offset <- offset; byte_offset <- false
+                    }):void
+                };
+                if (facts[at].kind == prepared_product_argument()) {
+                    argument_type.defining_module <- facts[at].identity_module;
+                    argument_type.identity <- facts[at].identity;
+                    words <- object_extent(argument_type, layouts, interfaces, published);
+                    recipe <- copy_layout(argument_type, interfaces, local_types, prefixes, plans);
+                    if (words == 0:UInt64 || words > 1152921504606846975:UInt64 || recipe == no_node()) return at;
+                    (plans[at] <- make SnapshotProductArgument { words <- words; layout <- recipe }):void
+                };
+                if (has_value_product(facts, at)) {
+                    argument_type.defining_module <- facts[at].identity_module;
+                    argument_type.identity <- facts[at].identity;
+                    words <- object_extent(argument_type, layouts, interfaces, published);
+                    recipe <- copy_layout(argument_type, interfaces, local_types, prefixes, plans);
+                    if (words == 0:UInt64 || words > 1152921504606846975:UInt64 || recipe == no_node()) return at;
+                    (plans[at] <- make SnapshotProductLocal { words <- words; layout <- recipe }):void
+                };
+                if ((facts[at].kind == independent_sum_bits() || facts[at].kind == independent_product_bits()) &&
+                    (facts[at].call_definition != no_node() || links[at].imported_function != no_node() ||
+                     facts[at].object_callee != no_node())) {
+                    result_type.kind <- if (facts[at].kind == independent_product_bits()) { record_type() } else { sum_type() };
+                    result_type.defining_module <- facts[at].identity_module;
+                    result_type.identity <- facts[at].identity;
+                    words <- object_extent(result_type, layouts, interfaces, published);
+                    if (words == 0:UInt64) return at;
+                    (plans[at] <- make ReceiveBitsCall { words <- words }):void
+                };
+                if (addition_call_kind(facts, at) == selected_addition_call() && addition_copy_modes(facts, at) != 0:UInt8 &&
+                    inspect_binary(nodes, revision, used, at, binary) == ArithmeticBinary) {
+                    result_words <- case plans[at] of { ReceiveBitsCall { val words <-, } -> words; _ -> 0:UInt64 };
+                    left_words <- 0:UInt64;
+                    right_words <- 0:UInt64;
+                    left_layout <- no_node();
+                    right_layout <- no_node();
+                    if (addition_copy_modes(facts, at) % 2:UInt8 != 0:UInt8) {
+                        argument_type.defining_module <- facts[binary.left_operand].identity_module;
+                        argument_type.identity <- facts[binary.left_operand].identity;
+                        left_words <- object_extent(argument_type, layouts, interfaces, published);
+                        left_layout <- copy_layout(argument_type, interfaces, local_types, prefixes, plans);
+                        if (left_words == 0:UInt64 || left_layout == no_node()) return at
+                    };
+                    if (addition_copy_modes(facts, at) >= 2:UInt8) {
+                        argument_type.defining_module <- facts[binary.right_operand].identity_module;
+                        argument_type.identity <- facts[binary.right_operand].identity;
+                        right_words <- object_extent(argument_type, layouts, interfaces, published);
+                        right_layout <- copy_layout(argument_type, interfaces, local_types, prefixes, plans);
+                        if (right_words == 0:UInt64 || right_layout == no_node()) return at
+                    };
+                    (plans[at] <- make AdditionCopies {
+                        left_words <- left_words; left_layout <- left_layout;
+                        right_words <- right_words; right_layout <- right_layout; result_words <- result_words
+                    }):void
+                };
+                case views[at] of {
+                    ObjectScalarIndex { val target <-, val index <-, } -> {
+                        if (array_bounds_checked(facts, at)) {
+                            (plans[at] <- make IndexArray { array <- target; index <- index; stride <- 1:UInt64; byte_stride <- facts[target].array_scalar == scalar_u8() }):void
+                        }
+                    };
+                    _ -> {}
+                }
+            };
+            BitsValueResult { val type <- value_type, } -> {
+                recipe <- copy_layout(type, interfaces, local_types, prefixes, plans);
+                if (recipe == no_node()) return at;
+                (plans[at] <- make DeliverBitsResult { layout <- recipe }):void
+            };
+            BitsReturnSnapshot { val type <- value_type, } -> {
+                words <- object_extent(type, layouts, interfaces, published);
+                recipe <- copy_layout(type, interfaces, local_types, prefixes, plans);
+                if (words == 0:UInt64 || recipe == no_node()) return at;
+                (plans[at] <- make SnapshotBitsReturn { words <- words; layout <- recipe }):void
+            };
+            ValueCaseSubject -> {};
+            ValueProductFormal { val type <- value_type, } -> {
+                if (object_extent(type, layouts, interfaces, published) == 0:UInt64) return at
+            };
+            InlineProductFormal { val type <- value_type, } -> {
+                if (object_extent(type, layouts, interfaces, published) == 0:UInt64) return at
+            };
+            WritableLocalProductFormal { val type <- value_type, } -> {
+                if (object_extent(type, layouts, interfaces, published) == 0:UInt64) return at
+            };
+            ArrayFieldRecordFormal { val type <- value_type, } -> {
+                if (object_extent(type, layouts, interfaces, published) == 0:UInt64) return at
+            };
+            DirectCaseSubject -> {};
+            ConstructedSumLoan -> {};
+            FieldLoanCaseSubject -> {};
+            CaseConstructor -> {};
+            LexicalSumReference -> {};
+            LexicalSumRebind -> {};
+            ConstructedProductReference -> {};
+            StoredArrayElementReference -> {};
+            AssertedArrayElement -> {};
+            BoundBitsArray -> {};
+            FreshSumArgument -> {};
+            FreshSumInvocation -> {};
+            ImportedFreshSumInvocation -> {};
+            AggregateLoanInvocation { val definition <-, } -> {
+                if (facts[at].kind != never_result() && facts[at].call_definition != definition) return at
+            };
+            BitsFieldInitializer -> {};
+            CaseSumFormal { val type <- value_type, } -> {
+                if (object_extent(type, layouts, interfaces, published) == 0:UInt64) return at
+            };
+            GuardedSumField { val receiver <-, val field <-, val module <-, } -> {
+                offset <- field_word_offset(module, field, layouts, interfaces, published, true);
+                if (offset == no_node()) return at;
+                (plans[at] <- make ProjectBitsField { receiver <- receiver; offset <- offset; byte_offset <- false }):void
+            };
+            BitsConstruction { val type <- value_type, val tag <-, val first <- first_initializer, val last <- last_initializer, } -> {
+                problem <- prepare_construction(cases, links, facts, layouts, interfaces, local_types,
+                    prefixes, plans, at, type, tag, first, last, no_node());
+                if (problem != no_node()) return problem
+            };
+            DirectRegionAcquisition {
+                val schema <-, val capacity <-, val first <- first_initializer, val last <- last_initializer,
+            } -> {
+                root_type.identity <- schema;
+                problem <- prepare_construction(cases, links, facts, layouts, interfaces, local_types,
+                    prefixes, plans, at, root_type, no_node(), first, last, capacity);
+                if (problem != no_node()) return problem
+            };
+            RegionLocalAcquisition { val input <-, } -> {
+                (plans[at] <- make BindRegion { input <- input }):void
+            };
+            RegionParameter { val place <-, } -> {
+                (plans[at] <- make ReceiveRegionParameter { place <- place }):void
+            };
+            RegionReturn { val holder <-, val actual <-, } -> {
+                (plans[at] <- make ReturnRegionHolder { holder <- holder; actual <- actual }):void
+            };
+            ProtectedRegionInitializer { val call_site <-, } -> {
+                (plans[at] <- make ReceiveProtectedRegion { call_site <- call_site }):void
+            };
+            RegionLocalTransfer { val source <-, val acquisition <-, } -> {
+                case cases[acquisition] of {
+                    RegionLocalAcquisition { val input <-, } -> {
+                        (plans[at] <- make TransferRegion { source <- source; input <- input }):void
+                    };
+                    _ -> { return at }
+                }
+            };
+            RegionRootField { val owner_site <-, val field <-, val stored <-, val type <- value_type, } -> {
+                offset <- field_word_offset(0:UInt64, field, layouts, interfaces, published, stored);
+                if (offset == no_node()) return at;
+                extent <- if (stored) { object_extent(type, layouts, interfaces, published) } else { 0:UInt64 };
+                if (stored && (extent == 0:UInt64 || extent > 1152921504606846975:UInt64)) return at;
+                (plans[at] <- make ProjectRegionRoot {
+                    owner_site <- owner_site; offset <- offset; words <- layouts[field].words;
+                    stored_extent <- extent * 8:UInt64
+                }):void
+            };
+            RegionReferenceInitializer -> {};
+            RegionalArrayInitializer -> {};
+            ReferenceRecordConstruction {
+                val record <-, val owner_site <-, val first <- first_initializer, val last <- last_initializer, val formal_region <-,
+            } -> {
+                problem <- prepare_reference_record(cases, links, layouts, interfaces, local_types, prefixes,
+                    plans, at, record, owner_site, first, last, formal_region);
+                if (problem != no_node()) return problem
+            };
+            ReferenceFieldInitializer -> {};
+            ValueFieldInitializer -> {};
+            ProductMemberFormal -> {};
+            ProductMemberLocal -> {};
+            ProductMemberInitializer -> {};
+            ProductRootInput -> {};
+            ProductRootReceiver { val formal <-, } -> {
+                (plans[at] <- make ReadProductRootReceiver { formal <- formal }):void
+            };
+            PlacedProductMember { val owner_site <-, val words <-, val first <- first_initializer,
+                val last <- last_initializer, val root <-, val root_offset <-, } -> {
+                problem <- prepare_placed_product_fields(cases, links, plans, at, owner_site, words, first, last, root, root_offset);
+                if (problem != no_node()) return problem
+            };
+            ProductMemberField { val receiver <-, val owner_site <-, val offset <-, val kind <-, } -> {
+                if (offset == no_node()) return at;
+                if (kind == array_type()) {
+                    (plans[at] <- make ProjectStoredReference {
+                        receiver <- receiver; owner_site <- owner_site; offset <- offset; extent <- 16:UInt64; nullable <- false
+                    }):void
+                } else {
+                    (plans[at] <- make ProjectBitsField { receiver <- receiver; offset <- offset; byte_offset <- false }):void
+                }
+            };
+            ProductMemberRecordField { val receiver <-, val owner_site <-, val offset <-, val target <-, val relative_root <-, } -> {
+                if (offset == no_node() ||
+                    declared_c_layout(layouts, interfaces, published, target.defining_module, target.identity)) return at;
+                if (relative_root) {
+                    (plans[at] <- make ProjectProductRoot { receiver <- receiver; offset <- offset }):void
+                } else {
+                    words <- object_extent(target, layouts, interfaces, published);
+                    if (words == 0:UInt64 || words > 1152921504606846975:UInt64) return at;
+                    (plans[at] <- make ProjectStoredReference {
+                        receiver <- receiver; owner_site <- owner_site; offset <- offset;
+                        extent <- words * 8:UInt64; nullable <- false
+                    }):void
+                }
+            };
+            StoredArrayField { val receiver <-, val owner_site <-, val record <-, val field <-, } -> {
+                offset <- field_word_offset(record.defining_module, field, layouts, interfaces, published, true);
+                if (offset == no_node()) return at;
+                (plans[at] <- make ProjectStoredReference {
+                    receiver <- receiver; owner_site <- owner_site; offset <- offset; extent <- 16:UInt64; nullable <- false
+                }):void
+            };
+            StoredExtentField { val receiver <-, val owner_site <-, val record <-, val field <-, } -> {
+                offset <- stored_extent_offset(layouts, interfaces, published, field, record.defining_module);
+                if (offset == no_node()) return at;
+                (plans[at] <- make ProjectStoredExtent {
+                    receiver <- receiver; owner_site <- owner_site; offset <- offset
+                }):void
+            };
+            StoredProductReference { val receiver <-, val owner_site <-, val record <-, val field <-, val target <-, val nullable <-, } -> {
+                if (declared_c_layout(layouts, interfaces, published, target.defining_module, target.identity)) return at;
+                offset <- field_word_offset(record.defining_module, field, layouts, interfaces, published, true);
+                words <- object_extent(target, layouts, interfaces, published);
+                if (offset == no_node() || words == 0:UInt64 || words > 1152921504606846975:UInt64) return at;
+                (plans[at] <- make ProjectStoredReference {
+                    receiver <- receiver; owner_site <- owner_site; offset <- offset;
+                    extent <- words * 8:UInt64; nullable <- nullable
+                }):void
+            };
+            StoredProductAlias -> {};
+            RegionalRootBorrow -> {};
+            StoredRecordCaseReceiver -> {};
+            RegionFactory -> {};
+            RegionFactoryCallee -> {};
+            CaseSumReceipt -> {};
+            ReceiptCaseSubject -> {};
+            CaseFieldReceipt { val pattern <-, val field <-, val type <- value_type, } -> {
+                if (pattern >= used) return at;
+                words <- 1:UInt64;
+                recipe <- no_node();
+                if (type.kind == record_type() || type.kind == sum_type()) {
+                    words <- object_extent(type, layouts, interfaces, published);
+                    recipe <- copy_layout(type, interfaces, local_types, prefixes, plans);
+                    if (words == 0:UInt64 || recipe == no_node()) return at
+                } else {
+                    if (!scalar_kind(facts[at].kind)) return at
+                };
+                case cases[pattern] of {
+                    CaseConstructor { val module <- defining_module, } -> {
+                        offset <- field_word_offset(module, field, layouts, interfaces, published, recipe == no_node());
+                        if (offset == no_node()) return at
+                    };
+                    _ -> { return at }
+                };
+                next <- case plans[pattern] of {
+                    ReceiveBitsFields { val first <-, } -> first;
+                    _ -> no_node()
+                };
+                plans[at] <- make ReceiveBitsField { offset <- offset; words <- words; layout <- recipe; next <- next };
+                (plans[pattern] <- make ReceiveBitsFields { first <- at }):void
+            };
+            InlineProductField { val receiver <-, val record <-, val ordinal <-, } -> {
+                if (uses_c_record_storage(facts, receiver)) {
+                    native <- c_layout_for_record(interfaces, local_types, prefixes, record, c_layouts);
+                    if (native == no_node()) return at;
+                    offset <- c_layouts[native + 1:UInt64 + ordinal].offset;
+                    (plans[at] <- make ProjectBitsField { receiver <- receiver; offset <- offset; byte_offset <- true }):void
+                } else {
+                    offset <- record_projection_offset(interfaces, local_types, prefixes, record, ordinal);
+                    if (offset == no_node()) return at;
+                    (plans[at] <- make ProjectBitsField { receiver <- receiver; offset <- offset; byte_offset <- false }):void
+                }
+            };
+            CaseProductField { val receiver <-, val record <-, val ordinal <-, } -> {
+                offset <- record_projection_offset(interfaces, local_types, prefixes, record, ordinal);
+                if (offset == no_node()) return at;
+                (plans[at] <- make ProjectBitsField { receiver <- receiver; offset <- offset; byte_offset <- false }):void
+            };
+            CaseSumProjection { val receiver <-, val record <-, val ordinal <-, } -> {
+                offset <- record_projection_offset(interfaces, local_types, prefixes, record, ordinal);
+                if (offset == no_node()) return at;
+                (plans[at] <- make ProjectBitsField { receiver <- receiver; offset <- offset; byte_offset <- false }):void
+            };
+            IndexedCaseSubject { val expression <-, val array <- array_site, val index <-, val element <- value_type, } -> {
+                if (at == expression) {
+                    words <- object_extent(element, layouts, interfaces, published);
+                    if (words == 0:UInt64) return at;
+                    (plans[at] <- make IndexArray { array <- array; index <- index; stride <- words; byte_stride <- false }):void
+                }
+            };
+            IndexedAggregateLoan { val array <-, val index <-, val element <-, } -> {
+                if (!record_array_index(interfaces, local_types, prefixes, c_layouts, layouts,
+                    element, plans, at, array, index, uses_c_record_storage(facts, at))) return at
+            };
+            BitsPlaceTransfer { val destination <-, val input <-, val type <- value_type, } -> {
+                if (destination >= at || input >= at || uses_c_record_storage(facts, destination) ||
+                    uses_c_record_storage(facts, input)) return at;
+                words <- object_extent(type, layouts, interfaces, published);
+                recipe <- copy_layout(type, interfaces, local_types, prefixes, plans);
+                if (words == 0:UInt64 || recipe == no_node()) return at;
+                (plans[at] <- make ReplaceBits {
+                    destination <- destination; input <- input; words <- words; layout <- recipe; c_layout <- no_node()
+                }):void
+            };
+            IndexedAggregateDestination { val transfer <-, val input <-, val array <-, val index <-, val element <-, } -> {
+                words <- object_extent(element, layouts, interfaces, published);
+                recipe <- copy_layout(element, interfaces, local_types, prefixes, plans);
+                if (words == 0:UInt64 || recipe == no_node() || transfer >= used || input >= transfer) return at;
+                physical <- no_node();
+                if (uses_c_record_storage(facts, at) || uses_c_record_storage(facts, input)) {
+                    native <- c_layout_for_record(interfaces, local_types, prefixes, element, c_layouts);
+                    physical <- plan_c_record_copy(c_layouts, prefixes, plans, native, words);
+                    if (physical == no_node()) return at
+                };
+                if (!record_array_index(interfaces, local_types, prefixes, c_layouts, layouts,
+                    element, plans, at, array, index, uses_c_record_storage(facts, at))) return at;
+                (plans[transfer] <- make ReplaceBits {
+                    destination <- at; input <- input; words <- words; layout <- recipe; c_layout <- physical
+                }):void
+            };
+            _ -> { return at }
+        }
+    };
+    if (!prepare_generic_copies(operations, operation_count, interfaces, local_types, prefixes, generic_first, plans))
+        return used;
+    return no_node()
+}

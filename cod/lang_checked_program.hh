@@ -29,7 +29,9 @@ inline constexpr size_t null_target = std::numeric_limits<size_t>::max();
   fail(at, "seed translation limit: " + detail);
 }
 
-inline bool scalar_type(const Type &type) { return numeric(type) || type == Type::boolean || type.kind == Type::enumeration; }
+inline bool scalar_type(const Type &type) {
+  return numeric_literal_type(type) || type == Type::boolean || type.kind == Type::enumeration || type.kind == Type::opaque_brand;
+}
 inline bool nominal_exception(const Type &type) {
   return type.kind == Type::exception && nominal_failure(type.identity);
 }
@@ -41,7 +43,8 @@ inline bool bits_type(const Type &type) { return scalar_type(type) || (type.kind
 inline bool inline_aggregate_type(const Type &type) { return type.kind == Type::product || type.kind == Type::sum; }
 enum class BuiltinOperation {
   none, unary, binary, identity, null_test, array_length, array_transfer, reference_swap, bits_swap, print,
-  builder_append, text_size, text_byte, text_slice
+  builder_append, text_size, text_byte, text_slice, raw_ref_assertion,
+  erase_extent, fit_array, init_fitted_array, extent_bytes, extent_alignment, extent_prefix, extent_leftover, extent_size
 };
 inline std::optional<BuiltinOperation> text_access(std::optional<cod_lang_export_kind> primitive) {
   if (primitive == COD_LANG_TEXT_SIZE_EXPORT) return BuiltinOperation::text_size;
@@ -69,6 +72,7 @@ struct CheckedArgument {
   bool binding_slot = false;
   bool prepares_reference_owner = false;
   ReferencePreparation reference = ReferencePreparation::operation_default;
+  std::optional<std::uint64_t> literal_bits = {};
   bool aggregate_value() const { return mode == ArgumentMode::value && inline_aggregate_type(type); }
   bool operator==(const CheckedArgument &) const = default;
 };
@@ -123,6 +127,8 @@ struct CasePattern {
   std::optional<SumConstructor> constructor = {};
 };
 
+enum class PayloadReadiness { ready, raw_elements, raw_slot };
+
 struct CheckedOperation {
   Type type;
   Type operand_type;
@@ -141,9 +147,14 @@ struct CheckedOperation {
   std::optional<HandlerInvocation> invokes_handler;
   bool publishes_effect = true;
   std::optional<size_t> callee;
+  // A named construction selects a body. An invocation reads its entry from
+  // the prepared function value, with its ordinary arguments recorded below.
+  std::optional<size_t> function_value_entry;
+  const Expression *function_value_operand = nullptr;
   std::optional<size_t> place;
   std::optional<size_t> product_field;
   bool initialize_nested_product = false;
+  bool initialize_nested_array = false;
   std::optional<size_t> exception_owner;
   std::optional<size_t> exception_tip_context;
   struct ExceptionRead {
@@ -157,6 +168,9 @@ struct CheckedOperation {
   std::optional<ExceptionRead> exception_read;
   bool owns_exception_result = false;
   std::optional<size_t> region_holder;
+  struct PlacementRoot { size_t schema, field; };
+  struct InstanceRoot { size_t receiver; };
+  std::variant<std::monostate, PlacementRoot, InstanceRoot> selected_root;
   struct ProjectReference {};
   // Retain this prepared operand's actual owner when the call returns normally.
   struct BorrowedCallOwner { size_t operand; };
@@ -164,7 +178,6 @@ struct CheckedOperation {
   // Interpret the selected owner's word as a region controller for this operation.
   bool regional_storage = false;
   bool allocates_scalar_field = false;
-  std::vector<size_t> region_initializers;
   struct NativeAcquisition {
     size_t constructor;
     const Expression *initializer;
@@ -176,6 +189,7 @@ struct CheckedOperation {
   bool repeated_defer = false;
   struct ReturnTest {
     bool possible = true;
+    bool needs_prepared_value = false;
     std::optional<std::pair<size_t, size_t>> compared_owners = {};
   };
   std::optional<ReturnTest> return_test = {};
@@ -186,6 +200,8 @@ struct CheckedOperation {
   bool fixed_binding = false;
   bool view = false;
   bool discarded_view = false;
+  PayloadReadiness readiness = PayloadReadiness::ready;
+  bool initializes_raw_element = false;
   // A checked element address or one of its inline fields. No fixed storage ID proves its identity.
   bool indexed_target = false;
   // The result may retain a ptr carrier even if the current target is present.
@@ -220,6 +236,7 @@ struct CheckedOperation {
   std::vector<size_t> case_payload_fields;
   bool case_subject_may_be_null = false;
   bool case_reaches_end = false;
+  bool case_place_requires_read = false;
   bool case_scope_resumes = false;
   bool case_arm_completes = false;
   bool mixed_view = false;
@@ -303,6 +320,8 @@ struct CheckedSchema {
   bool has_sum_storage = false;
   // For realized generic products this records the defining template and canonical arguments.
   std::optional<Type> application = {};
+  std::optional<size_t> owner_root_schema = {};
+  std::optional<size_t> placement_root_field = {};
 };
 
 // A bound recipe names parameter ordinals and templates. It has no storage layout.
@@ -311,6 +330,7 @@ struct ProductTemplate {
   size_t module;
   std::vector<CheckedSchema::Field> fields;
   std::optional<size_t> initializer = {};
+  std::optional<size_t> owner_root_schema = {};
 };
 
 struct CheckedSum {
@@ -339,6 +359,13 @@ struct CheckedAbstractType {
 };
 
 struct CheckedArray {
+  const Form *source;
+  Type index;
+  Type element;
+  std::optional<Type> application = {};
+};
+
+struct ArrayTemplate {
   const Form *source;
   Type index;
   Type element;
@@ -372,6 +399,9 @@ struct CheckedBinding {
   bool requires_initialized = false;
   bool nullable = false;
   bool direct_text_place = false;
+  PayloadReadiness readiness = PayloadReadiness::ready;
+  // A fixed binding retains the inline backing of a checked regional array allocation.
+  bool regional_inline_array = false;
 };
 
 enum class ResultMode { value, borrowed_ref, borrowed_ptr, borrowed_handle, owned_region, owned_exception };
@@ -383,6 +413,7 @@ struct ResultContract {
   bool aggregate_value() const { return mode == ResultMode::value && type && inline_aggregate_type(*type); }
   bool borrowed() const { return mode == ResultMode::borrowed_ref || mode == ResultMode::borrowed_ptr || native_borrow(); }
   bool nullable() const { return mode == ResultMode::borrowed_ptr; }
+  bool fitted_extent() const { return nullable() && type && type->kind == Type::raw_extent; }
   bool native_borrow() const { return mode == ResultMode::borrowed_handle; }
   bool owns_region() const { return mode == ResultMode::owned_region; }
   bool owns_exception() const { return mode == ResultMode::owned_exception; }
@@ -470,6 +501,7 @@ struct CheckedMethod {
   std::optional<size_t> exception_initializer;
   bool product_initializer = false;
   std::optional<size_t> family;
+  std::optional<size_t> preceding_operator_family;
   std::optional<size_t> instance;
   std::vector<Type> parameters;
   ResultContract result;
@@ -477,6 +509,11 @@ struct CheckedMethod {
   std::vector<Type> throws_types;
   std::vector<std::string> type_parameters;
   std::vector<CheckedHereContract> here;
+  struct StructuralOwner {
+    size_t role, schema;
+    std::optional<size_t> receiver;
+  };
+  std::optional<StructuralOwner> structural_owner;
   bool here_group = false;
   const Expression *delayed_defer = nullptr;
   struct ScopeInputs {
@@ -512,6 +549,10 @@ struct CheckedMethod {
   std::span<const Parameter> input_parameters() const {
     if (scope_inputs) return scope_inputs->parameters;
     return std::span<const Parameter>(source->parameters).subspan(here.size());
+  }
+  bool string_place_transfer() const {
+    return operation == "<-" && parameters.size() == 2 && parameters.front() == Type::string &&
+        input_parameters().front().selects_caller_place();
   }
   const std::vector<OwnerParameter> &input_owners() const {
     return scope_inputs ? scope_inputs->owners : source->owner_parameters;
@@ -559,6 +600,7 @@ struct CheckedFamily {
   std::vector<size_t> methods;
   std::vector<CheckedMethod> declarations;
   std::string operation;
+  std::vector<size_t> union_members = {};
 };
 
 struct CheckedNativeOperation {
@@ -615,11 +657,13 @@ struct CheckedProgram {
     return exception_type(category);
   }
   std::deque<CheckedSchema> schemas;
+  std::vector<const Form *> brand_definitions;
   std::vector<ProductTemplate> product_templates;
   std::vector<SumTemplate> sum_templates;
   std::deque<CheckedSum> sums;
   std::vector<CheckedAbstractType> abstract_types;
-  std::vector<CheckedArray> arrays;
+  std::deque<CheckedArray> arrays;
+  std::vector<ArrayTemplate> array_templates;
   std::vector<CheckedEnum> enums;
   std::vector<CheckedNativeConstructor> native_constructors;
   std::vector<CheckedNativeEntry> native_entries;
@@ -647,8 +691,21 @@ struct CheckedProgram {
     return type.kind == Type::sum && sums.at(type.identity).placement_sensitive();
   }
   const Form &type_family(const Type &type) const {
-    return *(type.kind == Type::sum_template ? sum_templates.at(type.identity).source
-                                            : product_templates.at(type.identity).source);
+    if (type.kind == Type::array_template || type.kind == Type::array_application)
+      return *array_templates.at(type.identity).source;
+    if (type.kind == Type::sum_template || type.kind == Type::sum_application)
+      return *sum_templates.at(type.identity).source;
+    return *product_templates.at(type.identity).source;
+  }
+  const Type *member_application(const Type &member) const {
+    const std::optional<Type> *application;
+    switch (member.kind) {
+    case Type::product: application = &schemas.at(member.identity).application; break;
+    case Type::sum: application = &sums.at(member.identity).application; break;
+    case Type::array: application = &arrays.at(member.identity).application; break;
+    default: return nullptr;
+    }
+    return *application ? &**application : nullptr;
   }
   std::optional<SumConstructor> sum_constructor(VisibleSumConstructor visible, const Type &member) const {
     if (member.kind != Type::sum) return {};
@@ -691,7 +748,7 @@ struct StorageFormat {
   size_t enum_identity = 0;
   StorageFormat() = default;
   explicit StorageFormat(const Type &type)
-      : kind(scalar_type(type) ? type.kind : Type::void_type),
+      : kind(scalar_type(type) ? brand_backing(type).kind : Type::void_type),
         enum_identity(type.kind == Type::enumeration ? type.identity : 0) {}
   auto operator<=>(const StorageFormat &) const = default;
   Type type() const { return {kind, {}, enum_identity}; }

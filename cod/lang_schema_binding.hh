@@ -107,6 +107,32 @@ inline EnumValue enum_literal_from_code(const CheckedProgram &program, const Typ
   fail(at, "integer code is not a member of enum " + enum_display_name(program, type, written));
 }
 
+inline std::string match_type_name(const CheckedProgram &program, const Type &type, const Type &written) {
+  const auto spelling = type_name(written);
+  const auto *application = program.member_application(type);
+  const auto name = type_name(application ? *application : type);
+  if (spelling == name) return "'" + spelling + "'";
+  const auto canonical = [&]() -> const Form * {
+    switch (type.kind) {
+    case Type::product: return program.schemas.at(type.identity).source;
+    case Type::sum: return program.sums.at(type.identity).source;
+    case Type::array: return program.arrays.at(type.identity).source;
+    case Type::enumeration: return program.enums.at(type.identity).source;
+    case Type::numeric_brand: case Type::opaque_brand: return program.brand_definitions.at(type.identity);
+    default: return nullptr;
+    }
+  }();
+  return "'" + spelling + "' (canonical " + (canonical ? canonical->at.filename() + "::" : "") + name + ")";
+}
+
+inline std::string sum_constructor_name(const CheckedProgram &program, VisibleSumConstructor constructor,
+                                        const std::string &spelling) {
+  const auto &source = *(constructor.generic ? program.sum_templates.at(constructor.nominal).source
+                                             : program.sums.at(constructor.nominal).source);
+  return "'" + spelling + "' (canonical " + source.at.filename() + "::" + source.name + "::" +
+      source.sum_alternatives.at(constructor.alternative).name.text + ")";
+}
+
 inline CasePattern bind_case_pattern(const CheckedProgram &program, const Type &subject, const Expression &arm,
                                      const std::map<std::string, VisibleSumConstructor> &constructors) {
   using K = CasePattern::Kind;
@@ -119,13 +145,9 @@ inline CasePattern bind_case_pattern(const CheckedProgram &program, const Type &
     if (visible == constructors.end())
       fail(arm.at, "'" + arm.text + "' is not a selected data constructor of '" + subject.name + "'");
     const auto selected = program.sum_constructor(visible->second, subject);
-    if (!selected) {
-      const auto &source = *(visible->second.generic ? program.sum_templates.at(visible->second.nominal).source
-                                                    : program.sums.at(visible->second.nominal).source);
-      fail(arm.at, "'" + arm.text + "' (canonical " + source.at.filename() + "::" + source.name + "::" +
-                   source.sum_alternatives.at(visible->second.alternative).name.text +
-                   ") is not a constructor of '" + subject.name + "'");
-    }
+    if (!selected)
+      fail(arm.at, sum_constructor_name(program, visible->second, arm.text) +
+                   " is not a constructor of '" + subject.name + "'");
     return {K::code, selected->alternative, *selected};
   }
   if (subject == Type::boolean) {
@@ -139,6 +161,22 @@ inline CasePattern bind_case_pattern(const CheckedProgram &program, const Type &
   fail(arm.at, "unknown member '" + arm.text + "' of enum '" + subject.name + "'");
 }
 
+inline CasePattern bind_integer_case_pattern(const CheckedProgram &program, const Type &subject,
+                                             const Type &literal, const Expression &arm) {
+  if (!fixed_integer(subject) || !fixed_integer(literal))
+    fail(arm.at, "an integer case pattern requires a fixed-width integer subject and literal type");
+  const auto literal_name = [&] {
+    return match_type_name(program, literal, arm.annotation ? *arm.annotation : literal);
+  };
+  if (literal != subject)
+    fail(arm.at, "integer case pattern type " + literal_name() +
+                 " cannot match the subject type '" + type_name(subject) + "'");
+  const auto numeral = integer_numeral(arm.text);
+  const auto bits = numeral ? integer_literal_bits(*numeral, literal) : std::nullopt;
+  if (!bits) fail(arm.at, "integer case literal is outside the range of " + literal_name());
+  return {CasePattern::Kind::code, *bits};
+}
+
 inline std::vector<size_t> product_initializers(const CheckedSchema &schema, const Expression &expr) {
   std::set<size_t> single_initialization;
   std::vector<size_t> order;
@@ -146,6 +184,8 @@ inline std::vector<size_t> product_initializers(const CheckedSchema &schema, con
     const auto *label = item->initializer_field_label();
     if (!label) fail(item->at, "product make requires named field initializers");
     const auto index = product_field(schema, *label);
+    if (schema.placement_root_field == index)
+      fail(label->at, "placement already initializes fixed field '" + label->text + "'");
     const auto &field = schema.fields[index];
     const bool direct = field.storage == PlaceKind::value;
     const bool rebind = item->kind == Expression::Kind::rebind || item->binding == "=";
@@ -241,12 +281,17 @@ std::vector<CaseField> bind_case_fields(const CheckedProgram &program, const Exp
   return result;
 }
 
-inline const CheckedSchema &direct_region_roots(const CheckedProgram &program, const Type &schema, const Location &at) {
+inline const CheckedSchema &checked_region_roots(const CheckedProgram &program, const Type &schema, const Location &at) {
   if (schema.kind != Type::region_schema) fail(at, "make region requires a named region root schema");
   const auto &roots = program.schemas.at(schema.identity);
-  for (const auto &root : roots.fields)
-    if (root.stores_target() || !program.bits_payload(root.type))
-      implementation_gap(root.source->at, "region roots outside direct bits storage");
+  for (const auto &root : roots.fields) {
+    if (!root.stores_target() && program.bits_payload(root.type)) continue;
+    if (root.storage == PlaceKind::reference &&
+        ((root.type.kind == Type::product && !program.builder_type(root.type)) ||
+         (root.type.kind == Type::array && program.bits_payload(program.arrays.at(root.type.identity).element))))
+      continue;
+    implementation_gap(root.source->at, "region root outside the admitted bits and reference profile");
+  }
   return roots;
 }
 

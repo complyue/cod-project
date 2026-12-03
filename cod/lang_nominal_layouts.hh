@@ -22,6 +22,44 @@ bool check_schema_part(CompilationDiagnostics *diagnostics, const Check &check) 
 
 using UnavailableLayouts = std::set<std::pair<Type::Kind, size_t>>;
 
+inline void reject_c_type_payload(const Type &type, const Location &at) {
+  if (type.kind == Type::c_type_marker)
+    fail(at, "handle type '" + type.name + "' has no by-value representation");
+}
+
+inline void check_array_index(const Type &index, const Location &at) {
+  reject_c_type_payload(index, at);
+  if (index.kind == Type::opaque_brand || !integral(brand_backing(index)))
+    implementation_gap(at, "array index domain '" + type_name(index) + "'");
+}
+
+inline void check_array_element_type(const Type &element, const Location &at) {
+  reject_c_type_payload(element, at);
+  if (element.kind == Type::procedure)
+    fail(at, "callable views require lexical storage and cannot be array elements");
+  if (!scalar_type(element) && element.kind != Type::product && element.kind != Type::sum)
+    implementation_gap(at, "array element type '" + type_name(element) + "'");
+}
+
+inline void check_array_element_layout(const CheckedProgram &program, const CheckedArray &array) {
+  if (array.element.kind == Type::sum && !program.bits_payload(array.element))
+    implementation_gap(array.source->at, "regional reference-bearing sum array elements");
+  if (program.builder_type(array.element))
+    implementation_gap(array.source->at, "storing a lexical text builder in an array");
+}
+
+inline bool complete_array_member_layouts(const CheckedProgram &program, size_t first,
+                                          const UnavailableLayouts &unavailable, CompilationDiagnostics *diagnostics) {
+  bool valid = true;
+  for (size_t id = first; id < program.arrays.size(); ++id) {
+    const auto &array = program.arrays[id];
+    if (unavailable.contains({array.element.kind, array.element.identity})) valid = false;
+    else valid &= check_schema_part(diagnostics, [&] { check_array_element_layout(program, array); });
+    if (diagnostics && !diagnostics->complete()) return false;
+  }
+  return valid;
+}
+
 // Complete concrete storage over bound field rows. Only inline containment
 // requires a child's completed layout. No source binder is available here.
 inline bool complete_nominal_layouts(CheckedProgram &program, size_t first_product, size_t first_sum,
@@ -140,6 +178,19 @@ inline bool complete_nominal_layouts(CheckedProgram &program, size_t first_produ
         if (valid) {
           schema.has_sum_storage = has_sum;
           schema.has_enum_storage = has_enum;
+          if (schema.owner_root_schema) {
+            const auto &roots = program.schemas.at(*schema.owner_root_schema).fields;
+            if (roots.size() == 1 && roots.front().storage == PlaceKind::reference) {
+              const auto &root = roots.front();
+              const auto field = std::ranges::find_if(schema.fields, [&](const auto &member) {
+                return member.source->name == root.source->name && member.source->fixed_binding &&
+                    member.storage == PlaceKind::reference && !member.source->raw_target &&
+                    member.type == root.type && (member.readonly_target() || !root.readonly_target());
+              });
+              if (field != schema.fields.end())
+                schema.placement_root_field = static_cast<size_t>(field - schema.fields.begin());
+            }
+          }
         }
       }
     }
@@ -247,6 +298,7 @@ private:
     Members identities;
     std::deque<CheckedSchema> schemas;
     std::deque<CheckedSum> sums;
+    std::deque<CheckedArray> arrays;
     std::set<Family> active_templates;
   };
 
@@ -254,9 +306,7 @@ private:
     if (type.kind == Type::parameter) return arguments[type.identity];
     if (!nominal_application(type)) return type;
     if (depth == expansion_limit) implementation_gap(at, "growing generic data layout");
-    const bool sum = type.kind == Type::sum_application;
-    const auto &source = *(sum ? program_.sum_templates.at(type.identity).source
-                               : program_.product_templates.at(type.identity).source);
+    const auto &source = program_.type_family(type);
     if (type.parameters.size() != source.type_parameters.size()) {
       auto name = "'" + type.name + "'";
       if (type.name != source.name)
@@ -276,7 +326,8 @@ private:
       key.second.emplace_back(argument.kind, argument.identity);
     }
     const auto name = type_name(type);
-    const auto kind = sum ? Type::sum : Type::product;
+    const auto kind = type.kind == Type::array_application ? Type::array :
+        type.kind == Type::sum_application ? Type::sum : Type::product;
     if (const auto found = completed_.find(key); found != completed_.end())
       return {kind, name, found->second};
     if (const auto found = draft.pending.find(key); found != draft.pending.end())
@@ -286,12 +337,24 @@ private:
 
     if (!draft.active_templates.insert(family).second)
       implementation_gap(at, "recursive generic data changes its type arguments");
-    const auto id = sum ? program_.sums.size() + draft.sums.size() : program_.schemas.size() + draft.schemas.size();
+    const auto id = kind == Type::array ? program_.arrays.size() + draft.arrays.size() :
+        kind == Type::sum ? program_.sums.size() + draft.sums.size() : program_.schemas.size() + draft.schemas.size();
     draft.identities.emplace(std::move(key), id);
-    if (sum) expand_sum(type, draft, depth);
+    if (kind == Type::array) expand_array(type, draft, depth);
+    else if (kind == Type::sum) expand_sum(type, draft, depth);
     else expand_product(type, draft, depth);
     draft.active_templates.erase(family);
     return {kind, name, id};
+  }
+
+  void expand_array(const Type &type, Expansion &draft, size_t depth) {
+    const auto &declaration = program_.array_templates.at(type.identity);
+    const auto &at = declaration.source->at;
+    auto &array = draft.arrays.emplace_back(CheckedArray{declaration.source, {}, {}, type});
+    array.index = expand_type(declaration.index, type.parameters, draft, at, depth + 1);
+    check_array_index(array.index, at);
+    array.element = expand_type(declaration.element, type.parameters, draft, at, depth + 1);
+    check_array_element_type(array.element, at);
   }
 
   void expand_fields(const Type &type, Expansion &draft, size_t depth,
@@ -324,8 +387,9 @@ private:
     const auto &declaration = program_.product_templates.at(type.identity);
     auto &layout = draft.schemas.emplace_back(CheckedSchema{declaration.source, {}, true});
     layout.application = type;
+    layout.owner_root_schema = declaration.owner_root_schema;
     expand_fields(type, draft, depth, declaration.fields, layout.fields);
-    layout.bits = std::ranges::none_of(layout.fields, &CheckedSchema::Field::stores_target);
+    layout.bits = !layout.owner_root_schema && std::ranges::none_of(layout.fields, &CheckedSchema::Field::stores_target);
   }
 
 public:
@@ -335,10 +399,11 @@ public:
   // in the current module. Only its layout pass can publish those identities.
   Type expand(const Type &type, const Location &at, Members &pending) {
     if (!nominal_application(type)) return type;
-    Expansion draft{pending, {}, {}, {}, {}};
+    Expansion draft{pending, {}, {}, {}, {}, {}};
     auto result = expand_type(type, {}, draft, at, 0);
     for (auto &schema : draft.schemas) program_.schemas.push_back(std::move(schema));
     for (auto &sum : draft.sums) program_.sums.push_back(std::move(sum));
+    for (auto &array : draft.arrays) program_.arrays.push_back(std::move(array));
     pending.merge(draft.identities);
     return result;
   }
@@ -349,18 +414,21 @@ public:
   // Both the completed prefix and its recorded identities stay unchanged.
   Type resolve(const Type &type, const Location &at) {
     const auto first_product = program_.schemas.size(), first_sum = program_.sums.size();
+    const auto first_array = program_.arrays.size();
     Members pending;
     try {
       auto result = expand(type, at, pending);
       if (!pending.empty()) {
         UnavailableLayouts unavailable;
         complete_nominal_layouts(program_, first_product, first_sum, unavailable, nullptr);
+        complete_array_member_layouts(program_, first_array, unavailable, nullptr);
         publish(pending);
       }
       return result;
     } catch (...) {
       program_.schemas.resize(first_product);
       program_.sums.resize(first_sum);
+      program_.arrays.resize(first_array);
       throw;
     }
   }

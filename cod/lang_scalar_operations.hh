@@ -50,9 +50,11 @@ inline EagerTypes eager_types(std::string_view name, const std::vector<Type> &ar
     }
     if (name == "!") {
       if (argument != Type::boolean) return error("logical negation requires bool");
-    } else if (argument != Type::integer && !(name == "-" && floating(argument)))
+    } else if (!numeric(argument) ||
+               (brand_backing(argument) != Type::integer && !(name == "-" && floating(brand_backing(argument)))))
       return error("numeric unary operation requires Int64, or floating point for negation");
-    types.result = types.operand = argument;
+    types.result = argument;
+    types.operand = brand_backing(argument);
   } else {
     const bool equality = name == "==" || name == "!=";
     const bool comparison = equality || name == "<" || name == ">" || name == "<=" || name == ">=";
@@ -63,17 +65,26 @@ inline EagerTypes eager_types(std::string_view name, const std::vector<Type> &ar
       types.result = comparison ? Type::boolean : Type::never;
       return types;
     }
-    if (equality && (values.front() == Type::boolean || values.front().kind == Type::enumeration) &&
+    std::optional<Type> brand;
+    for (auto &value : values) if (value.kind == Type::numeric_brand) {
+      if (brand && value != *brand) return error("numeric operation requires one brand or an explicit operator");
+      brand = value;
+      value = brand_backing(value);
+    }
+    if (equality && (values.front() == Type::boolean || values.front() == Type::int32 ||
+                     values.front().kind == Type::enumeration) &&
         std::ranges::all_of(values, [&](const auto &type) { return type == values.front(); })) types.operand = values.front();
-    else if (comparison && values.size() == 2 && supplies_enum_code(values[0], values[1])) types.operand = values[1];
-    else if (comparison && values.size() == 2 && supplies_enum_code(values[1], values[0])) types.operand = values[0];
+    else if (!brand && comparison && values.size() == 2 && supplies_enum_code(values[0], values[1])) types.operand = values[1];
+    else if (!brand && comparison && values.size() == 2 && supplies_enum_code(values[1], values[0])) types.operand = values[0];
     else {
       if (!std::all_of(values.begin(), values.end(), numeric)) return error("no applicable numeric operation '" + std::string(name) + "'");
       if (const auto common = common_value_type(values)) types.operand = *common;
       else return error("numeric operands have no lossless common type");
       if (name == "%" && floating(types.operand)) return error("remainder requires integer operands");
     }
-    types.result = comparison ? Type{Type::boolean} : types.operand;
+    if (!comparison && brand && types.operand != brand_backing(*brand))
+      return error("numeric result would exceed the brand's backing width");
+    types.result = comparison ? Type{Type::boolean} : brand.value_or(types.operand);
   }
   return types;
 }
@@ -96,9 +107,22 @@ inline std::optional<std::uint64_t> integer_literal_bits(IntegerNumeral numeral,
   const auto limit = type == Type::uint8 ? std::uint64_t{255} :
       type == Type::uint32 ? std::uint64_t{0xffffffff} :
       type == Type::integer ? std::uint64_t{INT64_MAX} + numeral.negative :
+      type == Type::int32 ? std::uint64_t{INT32_MAX} + numeral.negative :
       std::numeric_limits<std::uint64_t>::max();
-  if (numeral.magnitude > limit || (numeral.negative && type != Type::integer)) return {};
-  return numeral.negative ? std::uint64_t{0} - numeral.magnitude : numeral.magnitude;
+  if (numeral.magnitude > limit || (numeral.negative && type != Type::integer && type != Type::int32)) return {};
+  const auto bits = numeral.negative ? std::uint64_t{0} - numeral.magnitude : numeral.magnitude;
+  return type == Type::int32 ? static_cast<std::uint32_t>(bits) : bits;
+}
+
+inline std::optional<std::uint64_t> numeric_integer_match(IntegerNumeral numeral, const Type &formal) {
+  if (!numeric_literal_type(formal)) return {};
+  const auto backing = brand_backing(formal);
+  if (fixed_integer(backing)) return integer_literal_bits(numeral, backing);
+  llvm::APFloat value(backing == Type::float32 ? llvm::APFloat::IEEEsingle() : llvm::APFloat::IEEEdouble());
+  if (value.convertFromAPInt(llvm::APInt(64, numeral.magnitude), false, llvm::APFloat::rmNearestTiesToEven) !=
+      llvm::APFloat::opOK) return {};
+  if (numeral.negative) value.changeSign();
+  return value.bitcastToAPInt().getZExtValue();
 }
 
 inline CheckedOperation numeric_literal(const Expression &expr, std::optional<Type> destination = {}) {
@@ -106,8 +130,9 @@ inline CheckedOperation numeric_literal(const Expression &expr, std::optional<Ty
   CheckedOperation operation;
   operation.type = destination.value_or(expr.kind == K::integer ? Type::integer : Type::float64);
   operation.scalar_literal = true;
-  if (floating(operation.type)) {
-    llvm::APFloat value(operation.type == Type::float32 ? llvm::APFloat::IEEEsingle() : llvm::APFloat::IEEEdouble());
+  const auto backing = brand_backing(operation.type);
+  if (floating(backing)) {
+    llvm::APFloat value(backing == Type::float32 ? llvm::APFloat::IEEEsingle() : llvm::APFloat::IEEEdouble());
     auto status = value.convertFromString(expr.text, llvm::APFloat::rmNearestTiesToEven);
     if (!status) {
       llvm::consumeError(status.takeError());
@@ -117,7 +142,7 @@ inline CheckedOperation numeric_literal(const Expression &expr, std::optional<Ty
     operation.integer = value.bitcastToAPInt().getZExtValue();
   } else {
     const auto numeral = expr.kind == K::integer ? integer_numeral(expr.text) : std::nullopt;
-    const auto bits = numeral ? integer_literal_bits(*numeral, operation.type) : std::nullopt;
+    const auto bits = numeral ? integer_literal_bits(*numeral, backing) : std::nullopt;
     if (!bits) fail(expr.at, "integer literal is outside " + type_name(operation.type));
     operation.integer = *bits;
   }
