@@ -1,8 +1,10 @@
 # CoD regional ownership: syntax, semantics and use
 
-Design revision: 156 · Recorded: 2026-12-02 · Status: design draft with scoped confirmed requirements.
+Design revision: 157 · Recorded: 2026-12-02 · Status: design draft with scoped confirmed requirements.
 
 ## Design authority
+
+R157 specifies [same-owner offers across managers](#reuse-managers-and-owner-roots) and links the current manager during [managed construction](ConstructionAndAcquisition.md#managed-backing-construction) under [P-836](DesignAuthorityRegistry.md#p-836). R156/P-835 is **continued** for placement capture and collection-author responsibility. P-806/P-807 continue for metadata custody and independently selected instances. [User decision](../CHANGELOG.md#h-reuse-owner-context-20261202)
 
 R156 expresses [the manager bound at placement](#owner-root-binding-at-placement) as a fixed reference on the managed collection. [P-835](DesignAuthorityRegistry.md#p-835) supersedes P-815’s requirement to statically reject a collection implementation’s otherwise admissible use of the wrong manager. Same-owner placement, target access, binding stability and R155 field traversal are **continued**. [User decision](../CHANGELOG.md#h-make-by-reuser-20261202)
 
@@ -830,7 +832,7 @@ The intrinsic observations describe geometry without loading an object. `.nbytes
 
 The [33-byte model](../experiments/reuse/representation/README.md#external-offers-and-bounded-construction) fits a 16-aligned, 24-byte array into an 8-aligned selected field. Relative to that field, `prefix` is [0, 8), the target is [8, 32), and `leftover` is [32, 33). The suffix can supply at most one byte. A larger count misses without touching the field or its neighbors. Mere selection or subdivision neither writes payload nor grants readiness. A manager publishing a residual must withdraw the original whole offer from circulation. That earlier publication survives a later initializer failure.
 
-On a miss the library can use ordinary `make`. On a hit the caller is responsible for [initialization in the fitted storage](ConstructionAndAcquisition.md#initialization-in-reused-storage). Recording a spare in separate metadata, or checking its fit, leaves the current object in place. Once destructive reuse begins, reading or writing the displaced object through an old typed reference is **author-responsibility undefined behavior**. If a free list overwrites the object header with its own link, that write already repurposes the storage, even if the next allocation comes later. Keeping the reference does not itself perform such an access. CoD requires no per-item owner, generation check or scan for older references.
+A library performing an explicit fit can use ordinary `make` on a miss. That expression follows the current binding of its actual owner. The fallback within a [managed acquisition](ConstructionAndAcquisition.md#managed-backing-construction) reserves directly from the owner. On a hit the caller is responsible for [initialization in the fitted storage](ConstructionAndAcquisition.md#initialization-in-reused-storage). Recording a spare in separate metadata, or checking its fit, leaves the current object in place. Once destructive reuse begins, reading or writing the displaced object through an old typed reference is **author-responsibility undefined behavior**. If a free list overwrites the object header with its own link, that write already repurposes the storage, even if the next allocation comes later. Keeping the reference does not itself perform such an access. CoD requires no per-item owner, generation check or scan for older references.
 
 For example, an old `SourceBytes` loan can observe a later byte write while the same array remains in place. If the library constructs a `Visits` array over that storage, it may expose the initialized `Visits` on success. Access through the displaced `SourceBytes` loan then has undefined behavior. Acceptance checks the failed fit with the old array still usable and the successful placement through the new type. Assign no expected value to a stale read. A container must also honor its public guarantees, including the detached slot returned by deque pop. [Container pointer results](CollectionsAndBuiltinContainers.md#container-pointer-results)
 
@@ -847,6 +849,8 @@ region WorkingSet {
     ref other_buffers:Reuse,
 }
 ```
+
+If manager A supplies storage in `r`, manager B in `r` must accept an otherwise valid `spare` of that extent. The same rule applies to storage obtained directly from `r`. An allocator-origin stamp, a test for the supplying manager or membership in a private allocator pool cannot be a reason to refuse the handoff. The offer must still meet the ordinary bounds, alignment, access, availability and lifetime requirements. Only one manager may make the extent available for allocation at a time. Its choice of how to record an eligible span or use its residuals remains private. The collection author still owes the destination instance its specified manager when acquiring or handing off backing. [Collection instance policy](#owner-root-binding-at-placement)
 
 The concrete managers can implement fixed-slot and variable-size reuse, with separate state for the two variable-size instances. Their metadata and backing follow ordinary same-owner references and access. These requirements do not prescribe fixed contiguous per-root partitions, a central manager, a manager-to-manager transfer protocol or a physical metadata encoding. A provider's managed extent set must respect the supplied storage bounds. The [field policy](#intrinsic-field-selection-for-reuse) remains independent of the selected root and storage strategy.
 
