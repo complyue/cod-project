@@ -1,8 +1,10 @@
 # CoD symbols, dynamic scope and callable kinds
 
-Design revision: 302 · Recorded: 2026-12-02 · Phase: language/application co-design.
+Design revision: 303 · Recorded: 2026-12-02 · Phase: language/application co-design.
 
 ## Design authority
+
+At r303 [delegation in a named method](#delegating-to-the-preceding-method-family) uses the preceding view of its family under [P-833](DesignAuthorityRegistry.md#p-833). R302/P-818 is **continued** for operator delegation, argument evaluation, ordinary applicability and ambiguity. [Human decision](../CHANGELOG.md#h-named-method-overrides-20261202)
 
 At r302 [D-10-OPERATOR-DEFAULT](DesignAuthorityRegistry.md#d-10-operator-default) binds an operator delegation to its preceding family view. P-262/P-263 continue for checked delegation and operand safeguards. P-818 supersedes the unconditional builtin bypass. [User decision](../CHANGELOG.md#h-array-size-operator-default-20261202)
 
@@ -1768,7 +1770,7 @@ A generic variable needed only by defaulted parameters may remain unresolved dur
 
 #### Fixed-method conflicts from trailing defaults
 
-A fixed method with trailing defaulted parameters offers its shorter positional signatures in the same method family. Compare each declared positional signature and each shorter signature offered by omitting trailing defaults. After applying any [explicit cross-module operator takeover](ModuleWorlds.md#taking-over-an-imported-operator-signature), if two distinct fixed methods still offer an identical signature, reject the family when the definitions first appear together. This applies in either declaration order and when composing contributions to the same family. Report the common signature and both definition sites, even in a module with no calls.
+A fixed method with trailing defaulted parameters offers its shorter positional signatures in the same method family. Compare each declared positional signature and each shorter signature offered by omitting trailing defaults. After applying any [explicit imported method override](ModuleWorlds.md#imported-method-overrides), if two distinct fixed methods still offer an identical signature, reject the family when the definitions first appear together. This applies in either declaration order and when composing contributions to the same family. Report the common signature and both definition sites, even in a module with no calls.
 
 ```cod
 func pick(x:Int64) -> Int64 { 1 }
@@ -2358,6 +2360,23 @@ Augmented transfer has ordinary transfer precedence and consumes the complete ex
 
 `const ptr` fixes each declaration-group binding while preserving the referent's independent access permissions. The `<=>` reference-swap and `<->` bits-swap operations yield void, evaluate both destinations left-to-right once, and admit function/procedure overloads with explicit external owners. Reference-swap methods receive both actual caller bindings. [D-14](RegionalOwnership.md#reference-and-bits-swap-operators) defines their checks and interaction with fixed bindings and loop invariants.
 
+<a id="delegating-to-the-preceding-method-family"></a>
+
+**Delegating to the preceding method family.** Inside an extending named method, `default same_name(args)` resolves the written arguments against the view of that same family immediately before the extension. A free method writes all its arguments. An OO body supplies its current `self` implicitly. Apply ordinary access, owner, call-kind and unique-best selection rules. Diagnose a missing or ambiguous match at the delegation. A selected upstream body binds its own delegations in its own predecessor view. [Imported method overrides](ModuleWorlds.md#imported-method-overrides) · [Receiver and storage-parent example](DomainLanguageDesign.md#how-receiver-dispatch-works)
+
+For example, a tariff module exports `func postage(weight:UInt64) -> UInt64 { return weight + 2:UInt64 }`. An application grants free postage on a zero-weight sample and delegates every other weight.
+
+```cod
+import "./tariff.cod" postage;
+
+func postage(weight:UInt64) -> UInt64 {
+    if (weight == 0:UInt64) { return 0:UInt64 }
+    return default postage(weight)
+}
+```
+
+The application returns 0 for the sample and 7 for weight 5. A source-preserving selection of the original tariff returns 2 and 7.
+
 <a id="delegating-to-the-preceding-operator-family"></a>
 **Delegating to the preceding operator family.** Inside an operator overload, `default (+)(a, b)` selects from the view of that operator immediately before the current definition extends it. Match the actual arguments written in the delegation by ordinary overload resolution. The first extension can reach a checked builtin when it applies. Each subsequent extension can reach an upstream user method. No applicable method or an ambiguous best match is a compile-time error at the delegation. The operator and its arguments retain their ordinary type, access, owner, evaluation and callable-kind rules.
 
@@ -2372,7 +2391,7 @@ export func (+)(a:Points, b:Points) -> val Points {
 }
 ```
 
-An application module can take over the same signature and handle a zero adjustment locally. The explicit operator import identifies the preceding view:
+An application module can override the same signature and handle a zero adjustment locally. The explicit operator import identifies the preceding view:
 
 ```cod
 using "points.cod" Points
@@ -2384,9 +2403,9 @@ func (+)(a:Points, b:Points) -> val Points {
 }
 ```
 
-Here the delegated arguments are `Points`. Adding 80 and 40 delivers 100 through the upstream cap. Adding zero returns the original balance directly. A further explicit extension can delegate to the application version. A source-preserving selection of the base operator continues to use the base version. [Extension identity and diagnostics](ModuleWorlds.md#taking-over-an-imported-operator-signature)
+Here the delegated arguments are `Points`. Adding 80 and 40 delivers 100 through the upstream cap. Adding zero returns the original balance directly. A further explicit extension can delegate to the application version. A source-preserving selection of the base operator continues to use the base version. [Extension identity and diagnostics](ModuleWorlds.md#imported-method-overrides)
 
-`default` has this meaning in the operator-delegation expression. The old `intrinsic (op)(args)` syntax is retired. The spelling `intrinsic` is available as an ordinary identifier. Builtin operations keep their checked semantics when selected. Read a builtin array’s element count as [`xs.size`](CollectionsAndBuiltinContainers.md#builtin-array-size). [Delegation for storage operators](RegionalOwnership.md#delegating-from-a-storage-operator)
+`default` has this meaning in a method-delegation expression. The old `intrinsic (op)(args)` syntax is retired. The spelling `intrinsic` is available as an ordinary identifier. Builtin operations keep their checked semantics when selected. Read a builtin array’s element count as [`xs.size`](CollectionsAndBuiltinContainers.md#builtin-array-size). [Delegation for storage operators](RegionalOwnership.md#delegating-from-a-storage-operator)
 
 Range `for ... else` executes its else block only when the body runs zero times. Bounds are evaluated once; exceptional exits do not enter else. Both blocks have separate local/dynamic scopes, and the index belongs only to the body. The expression yields void. [D-14](RegionalOwnership.md#loop-initialization-and-optional-empty-range-branch) defines the normal-path initialization join.
 
