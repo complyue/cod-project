@@ -39,7 +39,8 @@ typedef enum cod_llvm_command_kind {
   COD_LLVM_DEFER_RECORD, COD_LLVM_DEFER_FREE,
   COD_LLVM_FUNCTION_VALUE_ENTRY, COD_LLVM_INVOKE_FUNCTION_VALUE,
   COD_LLVM_LEXICAL_SPAN_RESERVE, COD_LLVM_LEXICAL_SPAN_ADDRESS, COD_LLVM_LEXICAL_SPAN_RELEASE,
-  COD_LLVM_REGION_EXTENT_ALIGNMENT, COD_LLVM_HOST_ARGUMENTS
+  COD_LLVM_REGION_EXTENT_ALIGNMENT, COD_LLVM_HOST_ARGUMENTS,
+  COD_LLVM_HOST_ARGUMENT_COUNT, COD_LLVM_HOST_ARGUMENT_AT
 } cod_llvm_command_kind;
 
 /* TEXT_ALLOCATE.d selects the input layout (0 for String, 1 for builder).
@@ -78,7 +79,11 @@ typedef enum cod_llvm_command_kind {
    slot b. The command belongs to the entry block, before any use of slot a. */
 
 /* HOST_ARGUMENTS writes the current command's snapshot owner to slot a.
-   The producer proves command ownership at the use. Operands b/c/d are zero. */
+   The producer proves command ownership at the use. Operands b/c/d are zero.
+   HOST_ARGUMENT_COUNT writes the count of owner b to slot a; c/d are zero.
+   HOST_ARGUMENT_AT borrows the immutable CString payload from owner b at
+   checked UInt64 index c into slot a; d is zero. CoD checks bounds before
+   selection, and the payload is valid for the lifetime of that owner. */
 
 /* NATIVE_ENTRY names an adapter body in literal a, selects private function b,
    and describes c written inputs followed by d / 16 owner activation pointers

@@ -1134,6 +1134,23 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
       cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, owner, state->word, ""));
       return true;
     }
+    case COD_LLVM_HOST_ARGUMENT_COUNT: {
+      if (!state->host_arguments || a >= slots || b >= slots || c || d) return false;
+      LLVMValueRef owner = cod_llvm_read_address(state, b);
+      LLVMValueRef count = cod_llvm_runtime_call(state, "cod_lang_host_arguments_count",
+          state->word, &state->pointer, &owner, 1);
+      cod_llvm_write_word(state, a, count);
+      return true;
+    }
+    case COD_LLVM_HOST_ARGUMENT_AT: {
+      if (!state->host_arguments || a >= slots || b >= slots || c >= slots || d) return false;
+      LLVMTypeRef types[] = {state->pointer, state->word};
+      LLVMValueRef args[] = {cod_llvm_read_address(state, b), cod_llvm_read_word(state, c)};
+      LLVMValueRef text = cod_llvm_runtime_call(state, "cod_lang_host_arguments_at",
+          state->pointer, types, args, 2);
+      cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, text, state->word, ""));
+      return true;
+    }
     case COD_LLVM_ALLOCATE_WORDS:
       if (a >= slots || b == 0 || b > PTRDIFF_MAX / sizeof(uint64_t)) return false;
       cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, cod_llvm_allocate_words(state, b), state->word, ""));
