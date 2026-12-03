@@ -36,7 +36,7 @@ proc use_node(slot:FixedSlot in O, fill:UInt64) -> UInt64 where {owner O} {
 }
 
 export proc "C" probe(mode:UInt64) -> UInt64 {
-    own region store:WorkingSet <- make region WorkingSet(512:UInt64 -> capacity) {
+    own region store:WorkingSet <- make region WorkingSet(512:UInt64 -> max_capacity) {
         selected = make Offers { id <- 13:UInt64; donor = null; retired = null };
         other = make Offers { id <- 29:UInt64; donor = null; retired = null };
         nodes = make FixedSlot { id <- 7:UInt64; free = null }

@@ -670,7 +670,7 @@ class BodyExtraction {
     std::vector<std::pair<size_t, size_t>> positional_operands;
     std::optional<InitializerOperands> initializer;
     std::optional<size_t> exception_placement = {};
-    std::optional<size_t> region_capacity = {};
+    std::vector<std::pair<const Expression *, size_t>> region_options;
     const char *missing_field_error = nullptr;
   };
   using ConstructionOperands = std::variant<PendingFieldWrites, PendingArrayOperands, PendingTextOperands>;
@@ -748,6 +748,7 @@ class BodyExtraction {
     CheckedOperation operation;
     std::optional<size_t> method = {};
     std::unique_ptr<CompletedCallOwners> owners = {};
+    std::optional<size_t> native_slot = {};
   };
   struct ValueReturn {
     const Expression *site;
@@ -1515,12 +1516,12 @@ class BodyExtraction {
     const auto known = std::ranges::find(outlined.captures, original.binding,
                                         [](const Capture &capture) { return capture.source.binding; });
     if (known != outlined.captures.end()) return known->received;
-    const auto &supplier_body = bodies_.at(outlined.supplier);
-    const auto &supplier = supplier_body.instance;
+    auto &supplier_body = bodies_.at(outlined.supplier);
+    auto &supplier = supplier_body.instance;
     expect(!outlined.deferred_binding_limit || original.binding >= *outlined.deferred_binding_limit ||
            !supplier_body.iteration_bindings.contains(original.binding),
            expr.at, "a deferred body cannot retain an iteration-local binding");
-    const auto &source = supplier.bindings.at(original.binding);
+    auto &source = supplier.bindings.at(original.binding);
     expect(source.readiness == PayloadReadiness::ready, expr.at,
            "seed cannot capture an array with raw elements");
     const bool delayed_ref = outlined.delayed_defer && (scalar_type(source.type) ||
@@ -1591,6 +1592,7 @@ class BodyExtraction {
     const bool live_handle_slot = native_lexical_loan && !source.fixed;
     if (live_handle_slot || ((live_view || delayed_ref || live_aggregate_slot) && !source.value_binding)) {
       parameter.caller_place = Parameter::CallerPlace::reference_slot;
+      source.native_reference_slot = true;
       if (live_handle_slot || outlined.delayed_defer || outlined.handler || feedback_loan || receiving_loan || direct ||
           (outlined.here && source.type.kind == Type::array))
         parameter.fixed_binding = source.fixed;
@@ -2341,6 +2343,7 @@ class BodyExtraction {
 
     void check_slot(const CheckedOperation &operation, const Location &at) const {
       check_slot(body_.instance.bindings, operation, at);
+      body_.instance.bindings.at(*operation.binding).native_reference_slot = true;
     }
 
     void bind_input(const Parameter &parameter, const Type &type) {
@@ -2371,6 +2374,14 @@ class BodyExtraction {
       expect(std::ranges::find(owners(), parameter.name, &OwnerParameter::name) == owners().end(),
              parameter.at, "seed has no lexical shadow of an owner name");
       const auto local = add_input(body_, parameter, type, mode, owner, method_ && method_->product_initializer);
+      if (method_ && aggregate_loan && extraction_.reference_product(type) &&
+          (mode == ArgumentMode::borrowed_read || mode == ArgumentMode::borrowed_ref) &&
+          owner_placement(owner) == OwnerPlacement::region &&
+          !method_->source->c_linkage && !method_->source->symbolic && !method_->scope_inputs &&
+          !method_->product_initializer && !method_->sum_initializer && !method_->exception_initializer &&
+          method_->operation.empty() && method_->here.empty() && method_->result.mode == ResultMode::value &&
+          method_->result.type && (scalar_type(*method_->result.type) || *method_->result.type == Type::void_type))
+        body_.instance.frame.inputs.back().regional_record_owner = owner;
       if (mode == ArgumentMode::owning_exception) exception_holders_.emplace(*local.place, *local.place);
       if (mode == ArgumentMode::owning_region) body_.instance.frame.region_controllers.emplace(owner, *local.place);
       publish_local(parameter.at, parameter.name, local);
@@ -4465,9 +4476,21 @@ class BodyExtraction {
       op.type = owned_region_type(schema);
       op.operand_type = schema;
 
-      std::optional<size_t> capacity;
-      if (!bind_capacity(*expr.children.front(), binding, capacity)) return abrupt_place(std::move(op));
-      if (binding) std::get<PendingFieldWrites>(binding->operands).region_capacity = capacity;
+      for (const auto &option : expr.region_options()) {
+        if (option->text == "publish_hint") implementation_gap(option->at, "private DBMR builder acquisition");
+        const auto *input = option->children.front().get();
+        if (input->kind == Kind::call && names().workspace_limit_selections.contains(input->text) &&
+            !visible_local(input->text) && !visible_here_formal(input->text)) {
+          expect(option->text == "max_capacity" && expr.region_options().size() == 1 && input->children.size() == 1 &&
+                 input->children.front()->kind != Kind::named_argument && !input->receiving,
+                 input->at, "the private workspace limit belongs directly on the sole region maximum");
+          op.stable_workspace = true;
+          input = input->children.front().get();
+        }
+        std::optional<size_t> pending;
+        if (!bind_capacity(*input, binding, pending)) return abrupt_place(std::move(op));
+        if (pending) std::get<PendingFieldWrites>(binding->operands).region_options.emplace_back(input, *pending);
+      }
       const auto items = expr.initializer_items();
       for (size_t i = 0; i < order.size(); ++i) {
         const auto ordinal = order[i];
@@ -4897,7 +4920,7 @@ class BodyExtraction {
       if (covered) return;
       if (!binding) implementation_gap(expr.at, error);
       auto &fields = std::get<PendingFieldWrites>(binding->operands);
-      if (fields.writes.empty() && !fields.exception_placement && !fields.region_capacity)
+      if (fields.writes.empty() && !fields.exception_placement && fields.region_options.empty())
         implementation_gap(expr.at, error);
       fields.missing_field_error = error;
     }
@@ -5804,6 +5827,8 @@ class BodyExtraction {
       op.view = op.indexed_target = true;
       op.discarded_view = !scalar_type(op.type) && op.type != Type::exception;
       op.owners = array.owners;
+      op.regional_storage = array.owners.size() == 1 &&
+          owner_placement(*array.owners.begin()) == OwnerPlacement::region;
       op.read_only = array.read_only;
       if (array.readiness == PayloadReadiness::raw_elements) {
         if (writing) op.initializes_raw_element = true;
@@ -5944,7 +5969,7 @@ class BodyExtraction {
 
     static CheckedOperation reference_slot(const CheckedProgram &program, const std::vector<CheckedBinding> &bindings,
                                            const Expression &expr, const CheckedOperation &target,
-                                           const CheckedOperation &destination) {
+                                           const CheckedOperation &destination, std::optional<size_t> &native_slot) {
       if (target.type.kind == Type::raw_extent)
         expect(destination.regional_storage && destination.product_field && destination.operand_type.kind == Type::product,
                expr.at, "bounded extent rebinding requires a stored regional field");
@@ -5970,6 +5995,7 @@ class BodyExtraction {
         op.regional_storage = container.kind == Type::exception || destination.regional_storage;
       } else {
         check_slot(bindings, target, expr.at);
+        native_slot = target.binding;
         op.regional_storage = destination.regional_storage;
       }
       return op;
@@ -5977,7 +6003,10 @@ class BodyExtraction {
 
     CheckedOperation reference_slot(const Expression &expr, const CheckedOperation &target) const {
       const auto &destination = body_.instance.operations.at(&ungrouped_expression(*expr.children.front()));
-      return reference_slot(declarations(), body_.instance.bindings, expr, target, destination);
+      std::optional<size_t> native_slot;
+      auto operation = reference_slot(declarations(), body_.instance.bindings, expr, target, destination, native_slot);
+      if (native_slot) body_.instance.bindings.at(*native_slot).native_reference_slot = true;
+      return operation;
     }
 
     static CheckedOperation bind_reference_source(const Expression &expr, CheckedOperation slot,
@@ -6301,6 +6330,20 @@ class BodyExtraction {
       binding.nullable = nullable;
       if (fixed && !receiving && initial && type.kind == Type::array)
         binding.regional_inline_array = selected_regional_inline_array(input, *initial);
+      if (!receiving && !value && !nullable && initial->view && !initial->nullable_view &&
+          !initial->prepared_reference && body_.instance.frame.region_controllers.contains(owner) &&
+          (type.kind == Type::product || (fixed && type.kind == Type::array))) {
+        const auto &selection = ungrouped_expression(input);
+        const auto &selected = body_.instance.operations.at(&selection);
+        if (selection.kind == Kind::make_object && type.kind == Type::product &&
+            selection.initializer_block && !selected.callee && selected.regional_storage)
+          binding.retained_regional_target = true;
+        else if (fixed && (type.kind == Type::array || extraction_.reference_product(type)))
+          binding.retained_regional_target =
+            (selection.kind == Kind::field && selected.product_field && selected.regional_storage) ||
+            (selection.kind == Kind::name && selected.binding &&
+             body_.instance.bindings.at(*selected.binding).retained_regional_target);
+      }
       if (initial && initial->readiness != PayloadReadiness::ready) {
         expect(local_reference_use(expr) == OperandUse::reference_binding, expr.at,
                "seed needs an ordinary local ref to retain a raw target");
@@ -11123,10 +11166,11 @@ class BodyExtraction {
             }
             expect(write->builtin, site.at, "seed needs a builtin operation without an unresolved override");
           }
+          std::optional<size_t> native_slot;
           auto destination = site.kind == Kind::rebind
-              ? reference_slot(program, body.instance.bindings, site, target, target) : transfer_target(site, target);
+              ? reference_slot(program, body.instance.bindings, site, target, target, native_slot) : transfer_target(site, target);
           require_readiness(destination, write->use, site.at);
-          values.push_back({bind_write_source(program, site, std::move(destination), source)});
+          values.push_back({bind_write_source(program, site, std::move(destination), source), {}, {}, native_slot});
         } else if (const auto *field = std::get_if<PreparedFieldInitializer>(&recipe.inputs)) {
           values.push_back({finish_field_initializer(program, site, field->write, values.at(field->input).operation,
                                                field->reference)});
@@ -11153,9 +11197,11 @@ class BodyExtraction {
               operation = std::move(completed.operation);
               initializer = completed.method;
             }
-            if (fields->region_capacity &&
-                !capacity_completes(values.at(*fields->region_capacity).operation, site.children.front()->at))
+            for (const auto &[input, pending] : fields->region_options) {
+              if (capacity_completes(values.at(pending).operation, input->at)) continue;
               operation = abrupt_place(std::move(operation));
+              break;
+            }
             if (operation.type != Type::never && fields->exception_placement) {
               const auto &placement = values.at(*fields->exception_placement).operation;
               const auto &written = *site.children.back();
@@ -11215,6 +11261,8 @@ class BodyExtraction {
         const auto &recipe = pending.expression[i];
         // The ABI adapter and lexical fragments own these operation rows.
         if (std::holds_alternative<ScopeResultUse>(recipe.inputs) || recipe.lexical_fragment()) continue;
+        if (const auto slot = values[i].native_slot)
+          body.instance.bindings.at(*slot).native_reference_slot = true;
         const TextPolicyCall *policy = nullptr;
         if (const auto *write = std::get_if<WriteOperands>(&recipe.inputs)) policy = &write->policy;
         else if (const auto *field = std::get_if<PreparedTextInitializer>(&recipe.inputs)) policy = &field->policy;
@@ -13414,6 +13462,9 @@ class BodyExtraction {
         operation.allocator_arguments = std::move(arguments);
       }
       body.instance.allocator_roles = completed[i].allocations;
+      for (auto &input : body.instance.frame.inputs)
+        if (body.instance.bindings.at(body.instance.storage.at(input.place).binding).native_reference_slot)
+          input.regional_record_owner.reset();
       body.instance.complete = true;
       program.methods[body.instance.method].instance = i;
       program.instances.push_back(std::move(body.instance));

@@ -45,6 +45,7 @@ class ModuleBinder {
     std::map<std::string, size_t> callables;
     std::map<std::string, size_t> native_operations;
     std::map<std::string, cod_lang_export_kind> text_primitives;
+    std::set<std::string> workspace_limit_selections;
     std::map<size_t, size_t> imports;
     std::set<std::string> imported_aliases;
     std::map<size_t, std::map<std::string, Location>> extensions;
@@ -65,7 +66,7 @@ class ModuleBinder {
     std::map<size_t, std::set<size_t>> generic_sum_initializers;
     bool binds_other_than_enum_member(const std::string &name) const {
       return callables.contains(name) || native_operations.contains(name) || symbols.contains(name) ||
-          values.contains(name) || types.contains(name) || text_primitives.contains(name);
+          values.contains(name) || types.contains(name) || text_primitives.contains(name) || workspace_limit_selections.contains(name);
     }
     struct Resource {
       enum class Kind { symbol, callable, type, native_operation } kind;
@@ -1695,6 +1696,13 @@ class ModuleBinder {
         implementation_gap(form->at, "complete selection of an intrinsic catalog module");
       }
       if ((form->kind == Form::Kind::using_resource || form->kind == Form::Kind::import_resource) &&
+          form->path == COD_LANG_COMPILER_WORKSPACE_MODULE) {
+        if (form->using_symbol || form->selected_members || form->exporting || form->name != COD_LANG_WORKSPACE_LIMIT_NAME ||
+            !module_names().workspace_limit_selections.insert(form->alias).second)
+          fail(form->at, "invalid private workspace limit selection");
+        continue;
+      }
+      if ((form->kind == Form::Kind::using_resource || form->kind == Form::Kind::import_resource) &&
           form->path == COD_LANG_TEXT_STORAGE_MODULE && !form->using_symbol) {
         if (form->selected_members) implementation_gap(form->at, "member selection outside an enum");
         const auto kind = text_storage_kind(form->name);
@@ -1750,7 +1758,8 @@ class ModuleBinder {
           form->kind == Form::Kind::enumeration)
         continue;
       if ((form->kind == Form::Kind::using_resource || form->kind == Form::Kind::import_resource) &&
-          (form->path == COD_LANG_EXCEPTION_MODULE || form->path == COD_LANG_TEXT_STORAGE_MODULE) && !form->using_symbol) continue;
+          (form->path == COD_LANG_EXCEPTION_MODULE || form->path == COD_LANG_TEXT_STORAGE_MODULE ||
+           form->path == COD_LANG_COMPILER_WORKSPACE_MODULE) && !form->using_symbol) continue;
       if (form->kind == Form::Kind::using_resource && form->symbolic &&
           form->path == COD_LANG_IO_MODULE && form->name == COD_LANG_PRINT_NAME) {
         if (form->resource_nature == Form::ResourceNature::variable)
@@ -2277,6 +2286,11 @@ class ModuleBinder {
       if (module_names().callables.contains(name) || module_names().types.contains(name) ||
           module_names().symbols.contains(name) || module_names().native_operations.contains(name))
         fail({source.path.string()}, "text storage primitive conflicts with the binding '" + name + "'");
+    for (const auto &name : module_names().workspace_limit_selections)
+      if (module_names().callables.contains(name) || module_names().types.contains(name) ||
+          module_names().symbols.contains(name) || module_names().native_operations.contains(name) ||
+          module_names().text_primitives.contains(name))
+        fail({source.path.string()}, "private workspace limit conflicts with the binding '" + name + "'");
     for (const auto &[name, member] : module_names().enum_members)
       if (module_names().binds_other_than_enum_member(name))
         fail({source.path.string()}, "selected enum member conflicts with the binding '" + name + "'");

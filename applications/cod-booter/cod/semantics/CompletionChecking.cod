@@ -84,7 +84,7 @@ using "./../syntax/ParserStorage.cod" native_installation_input;
 using "./../syntax/ParserStorage.cod" { HereSites, HereSyntax { HereReady }, inspect_here_invocation, inspect_here_actual };
 using "./../syntax/ParserStorage.cod" SignatureSyntax { ThrowsSignatureClause, ValueResultClause, OwnerSignatureClause };
 using "./../syntax/ParserStorage.cod" {
-    RegionBindingSites, RegionConstructionSites, inspect_region_binding, inspect_region_construction
+    RegionBindingSites, RegionConstructionSites, inspect_region_binding, inspect_region_construction, earlier_region_option
 };
 using "./../syntax/ParserStorage.cod" LogicalSyntax { LogicalNot, LogicalAnd, LogicalOr, InvalidLogical };
 using "./../syntax/ParserStorage.cod" BooleanSyntax { LiteralTrue, LiteralFalse };
@@ -913,12 +913,26 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
         return
     };
     ref acquisition_site = make RegionConstructionSites {
-        schema <- no_node(); capacity <- no_node(); initializers <- no_node();
+        schema <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node();
+        publish_hint <- no_node(); initializers <- no_node();
     };
     if (inspect_region_construction(nodes, revision, used, at, acquisition_site)) {
-        inherit_context(sites, at, acquisition_site.capacity, guard, incoming, replacing);
+        val previous <- no_node();
+        val option <- no_node();
+        val numeric <- no_node();
+        val abrupt <- false;
+        for (unused in 0:UInt64 .. 3:UInt64) {
+            numeric <- earlier_region_option(acquisition_site.capacity_hint, acquisition_site.max_capacity, previous, no_node());
+            option <- earlier_region_option(numeric, acquisition_site.publish_hint, previous, no_node());
+            if (option != no_node()) {
+                inherit_context(sites, at, option, guard, incoming, replacing);
+                if (abrupt) { (sites[option].event <- skipped_operand()):void };
+                abrupt <- abrupt || facts[option].kind == never_result();
+                (previous <- option):void
+            }
+        };
         inherit_context(sites, at, acquisition_site.initializers, guard, incoming, replacing);
-        if (facts[acquisition_site.capacity].kind == never_result()) { (sites[acquisition_site.initializers].event <- skipped_operand()):void };
+        if (abrupt) { (sites[acquisition_site.initializers].event <- skipped_operand()):void };
         return
     };
     ref binding = make LocalBindingSites { binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false; };
@@ -1460,10 +1474,12 @@ func operands_can_complete(nodes:const ExprNodes in N, sites:const CompletionSit
             can_continue(sites, fill.previous)
     };
     ref acquisition_site = make RegionConstructionSites {
-        schema <- no_node(); capacity <- no_node(); initializers <- no_node();
+        schema <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node();
+        publish_hint <- no_node(); initializers <- no_node();
     };
     if (inspect_region_construction(nodes, revision, used, at, acquisition_site))
-        return can_continue(sites, acquisition_site.capacity) && can_continue(sites, acquisition_site.initializers);
+        return can_continue(sites, acquisition_site.capacity_hint) && can_continue(sites, acquisition_site.max_capacity) &&
+            can_continue(sites, acquisition_site.publish_hint) && can_continue(sites, acquisition_site.initializers);
     ref holder = make RegionBindingSites {
         name <- no_node(); schema <- no_node(); input <- no_node(); readonly <- false;
     };
@@ -2152,7 +2168,8 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         if ((allocated_source_array(facts, at) || generic) && delayed) return unproved_deferred_error();
         val owner_site <- facts[at].allocation_owner;
         ref acquisition = make RegionConstructionSites {
-            schema <- no_node(); capacity <- no_node(); initializers <- no_node()
+            schema <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node();
+            publish_hint <- no_node(); initializers <- no_node()
         };
         val regional <- managed || region_holder_access(nodes, owner_site) != NotRegionHolder ||
             inspect_region_construction(nodes, revision, used, owner_site, acquisition);
@@ -3084,7 +3101,8 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
     val allocation <- false;
     val backing_failure <- false;
     ref region_site = make RegionConstructionSites {
-        schema <- no_node(); capacity <- no_node(); initializers <- no_node();
+        schema <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node();
+        publish_hint <- no_node(); initializers <- no_node();
     };
     val broad_rethrow <- false;
     val replacement <- false;
@@ -3136,7 +3154,8 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
             allocation <- backing_failure || (array_summary && category != index_out_of_bounds_identity() &&
                 ((allocated_source_array(facts, at) && can_continue(sites, at)) ||
                  (event != skipped_operand() && inspect_region_construction(nodes, revision, used, at, region_site) &&
-                    can_continue(sites, region_site.capacity))));
+                    can_continue(sites, region_site.capacity_hint) && can_continue(sites, region_site.max_capacity) &&
+                    can_continue(sites, region_site.publish_hint))));
             broad_rethrow <- routed && is_failure_statement(nodes, at) &&
                 sites[at].category_module == 0:UInt64 && sites[at].category == exception_root_identity();
             replacement <- routed && sites[at].category_module == 0:UInt64 && sites[at].category == category &&

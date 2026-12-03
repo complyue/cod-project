@@ -51,7 +51,8 @@ using "./NameResolution.cod" {
     owner_binding, local_binding, callable_binding, native_scalar, record_initializer_label, enclosing_callable,
     readonly_sum_loan_parameter, sum_constructor_binding, unsupported_structural_owner, same_name
 };
-using "./../graph/ModuleExports.cod" { SelectedExports, array_export, record_export, sum_export, callable_export, ordinary_callable_shape };
+using "./../graph/ModuleExports.cod" { SelectedExports, array_export, record_export, sum_export, callable_export,
+    ordinary_callable_shape, workspace_limit_export };
 using "./DeclarationTypes.cod" { DeclaredType, DeclaredExpressionResult, describe_type, describe_record_member, local_sum_constructor, SumConstructorPosition, remember_type, type_module, type_identity };
 using "./AggregateSchemas.cod" AggregateFacts;
 using "./../graph/ModuleExportStorage.cod" {
@@ -123,9 +124,10 @@ export data ConstructorCaseFact =
         first_initializer:UInt64, last_initializer:UInt64,
     } |
     DirectRegionAcquisition {
-        schema:UInt64, capacity:UInt64, fields:UInt64,
+        schema:UInt64, capacity_hint:UInt64, max_capacity:UInt64, fields:UInt64,
         field_count:UInt64, first_initializer:UInt64, last_initializer:UInt64,
     } |
+    WorkspaceRegionLimit { input:UInt64, } |
     RegionLocalAcquisition { input:UInt64, schema:UInt64, } |
     RegionParameter { schema:UInt64, place:UInt64, } |
     RegionLocalTransfer { source:UInt64, acquisition:UInt64, } |
@@ -165,7 +167,7 @@ export data ConstructorCaseFact =
         receiver:UInt64, owner_site:UInt64, field:UInt64, record:DeclaredType,
         formal_owner:bool, readonly:bool, fixed:bool,
     } |
-    ProductMemberFormal { definition:UInt64, member:UInt64, owner_site:UInt64, readonly:bool, } |
+    ProductMemberFormal { definition:UInt64, member:UInt64, owner_site:UInt64, readonly:bool, words:UInt64, } |
     ProductRootInput { receiver:UInt64, compatible:bool, } |
     ProductRootReceiver { formal:UInt64, } |
     ProductMemberLocal { construction:UInt64, owner_site:UInt64, } |
@@ -834,7 +836,8 @@ func prepare_case_loan_formals(nodes:const ExprNodes in N, names:const NameBindi
                 CompletedProductMember { val member <-, } -> {
                     owner_site <- names[binding.owner_name].declaration;
                     facts[formal] <- make ProductMemberFormal {
-                        definition <- definition; member <- member; owner_site <- owner_site; readonly <- binding.readonly
+                        definition <- definition; member <- member; owner_site <- owner_site;
+                        readonly <- binding.readonly; words <- products[member].object_words
                     };
                     remember_product_root_input(nodes, names, selected, products, facts, formal, owner_site, member, module, used, revision);
                     if (first == no_node()) { (first <- formal):void }
@@ -2768,13 +2771,14 @@ func local_bits_field_count(nodes:const ExprNodes in N, work:const NameWork in W
     return no_node()
 }
 
-func prepare_region_roots(nodes:const ExprNodes in N, names:const NameBindings in B,
+func prepare_region_roots(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
     work:const NameWork in W, aggregate:const AggregateFacts in A, facts:ConstructorCaseFacts in F,
     input:UInt64, schema:UInt64, used:UInt64, revision:UInt64,
     report:DeclaredExpressionResult in R)
-    -> bool where {const owner N, const owner B, const owner W, const owner A, owner F, owner R} {
+    -> bool where {const owner N, const owner B, const owner E, const owner W, const owner A, owner F, owner R} {
     ref acquisition = make RegionConstructionSites {
-        schema <- no_node(); capacity <- no_node(); initializers <- no_node();
+        schema <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node();
+        publish_hint <- no_node(); initializers <- no_node();
     };
     ref declaration = make DeclarationSites {
         name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
@@ -2787,6 +2791,20 @@ func prepare_region_roots(nodes:const ExprNodes in N, names:const NameBindings i
         inspect_declaration(nodes, revision, used, schema, declaration) != NamedRegion ||
         aggregate[schema].storage == UnprovedAggregate)
         return case_problem(report, input, unsupported_bits_construction());
+    if (acquisition.publish_hint != no_node())
+        return case_problem(report, acquisition.publish_hint, 236:UInt8);
+    val maximum <- acquisition.max_capacity;
+    ref selector = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    ref argument = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    if (maximum != no_node() && direct_invocation(nodes, revision, used, maximum, selector) == DirectInvocationReady &&
+        names[selector.callee].kind == ordinary_selection() &&
+        selected[names[selector.callee].declaration:AstRow].kind == workspace_limit_export()) {
+        if (acquisition.capacity_hint != no_node() || selector.arguments == no_node() ||
+            inspect_sequence_entry(nodes, revision, used, selector.arguments, argument) != ArgumentSequence ||
+            argument.previous != no_node() || checked_ref_argument(nodes, selector.arguments))
+            return case_problem(report, maximum, 237:UInt8);
+        (facts[maximum] <- make WorkspaceRegionLimit { input <- argument.item }):void
+    };
     val fields <- declaration.entries;
     val count <- local_bits_field_count(nodes, work, fields, used, revision);
     ref first = make UInt64 { no_node() };
@@ -2795,7 +2813,7 @@ func prepare_region_roots(nodes:const ExprNodes in N, names:const NameBindings i
         !first_sequence_entry(nodes, revision, input, last, BlockSequence, first))
         return case_problem(report, input, unsupported_bits_construction());
     facts[input] <- make DirectRegionAcquisition {
-        schema <- schema; capacity <- acquisition.capacity; fields <- fields;
+        schema <- schema; capacity_hint <- acquisition.capacity_hint; max_capacity <- acquisition.max_capacity; fields <- fields;
         field_count <- count; first_initializer <- first; last_initializer <- last
     };
     return true
@@ -2875,31 +2893,31 @@ func prepare_region_factory(nodes:const ExprNodes in N, names:const NameBindings
     return case_problem(report, clause, unsupported_owning_region_result())
 }
 
-func prepare_owned_region_return(nodes:const ExprNodes in N, names:const NameBindings in B,
+func prepare_owned_region_return(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
     work:const NameWork in W, aggregate:const AggregateFacts in A, facts:ConstructorCaseFacts in F,
     at:UInt64, input:UInt64, schema:UInt64, used:UInt64, revision:UInt64, report:DeclaredExpressionResult in R)
-    -> bool where {const owner N, const owner B, const owner W, const owner A, owner F, owner R} {
+    -> bool where {const owner N, const owner B, const owner E, const owner W, const owner A, owner F, owner R} {
     if (names[input].kind != owned_region_actual_binding()) {
-        return prepare_region_roots(nodes, names, work, aggregate, facts, input, schema, used, revision, report)
+        return prepare_region_roots(nodes, names, selected, work, aggregate, facts, input, schema, used, revision, report)
     };
     val holder <- names[input].declaration;
     if (holder >= input) return case_problem(report, input, unsupported_owning_region_result());
     val actual <- region_identity(names, holder);
     if (actual >= input) return case_problem(report, input, unsupported_owning_region_result());
-    val selected <- case facts[actual] of {
+    val actual_schema <- case facts[actual] of {
         RegionParameter { val schema <-, } -> schema;
         RegionLocalAcquisition { val schema <-, } -> schema;
         _ -> no_node()
     };
-    if (selected != schema) return case_problem(report, input, unsupported_owning_region_result());
+    if (actual_schema != schema) return case_problem(report, input, unsupported_owning_region_result());
     facts[at] <- make RegionReturn { holder <- holder; actual <- actual };
     return true
 }
 
-func prepare_region_local(nodes:const ExprNodes in N, names:const NameBindings in B,
+func prepare_region_local(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
     work:const NameWork in W, aggregate:const AggregateFacts in A, facts:ConstructorCaseFacts in F,
     at:UInt64, binding:const RegionBindingSites in L, used:UInt64, revision:UInt64, report:DeclaredExpressionResult in R)
-    -> bool where {const owner N, const owner B, const owner W, const owner A, owner F, const owner L, owner R} {
+    -> bool where {const owner N, const owner B, const owner E, const owner W, const owner A, owner F, const owner L, owner R} {
     if (names[binding.schema].kind != named_region_schema())
         return case_problem(report, binding.schema, unsupported_owning_region_result());
     val schema <- names[binding.schema].declaration;
@@ -2939,7 +2957,7 @@ func prepare_region_local(nodes:const ExprNodes in N, names:const NameBindings i
             (facts[input] <- make ProtectedRegionInitializer { call_site <- invocation; cleanup <- cleanup.target }):void
         }
     } else {
-        if (!prepare_region_roots(nodes, names, work, aggregate, facts, input, schema, used, revision, report))
+        if (!prepare_region_roots(nodes, names, selected, work, aggregate, facts, input, schema, used, revision, report))
             return false
     };
     facts[at] <- make RegionLocalAcquisition { input <- input; schema <- schema };
@@ -4301,7 +4319,7 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
             if (first == no_node()) { (first <- at):void };
         };
         if (inspect_region_binding(nodes, revision, used, at, acquisition_site)) {
-            if (!prepare_region_local(nodes, names, work, aggregate, facts, at, acquisition_site, used, revision, report))
+            if (!prepare_region_local(nodes, names, selected, work, aggregate, facts, at, acquisition_site, used, revision, report))
                 return false;
             if (first == no_node()) { (first <- at):void }
         };
@@ -4332,7 +4350,7 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
                     RegionFactory { val schema <-, val return_site <-, } -> {
                         if (return_site != at)
                             return case_problem(report, at, unsupported_owning_region_result());
-                        if (!prepare_owned_region_return(nodes, names, work, aggregate, facts, at, returned,
+                        if (!prepare_owned_region_return(nodes, names, selected, work, aggregate, facts, at, returned,
                             schema, used, revision, report)) return false
                     };
                     BitsValueResult { val type <- value_type, } -> {
