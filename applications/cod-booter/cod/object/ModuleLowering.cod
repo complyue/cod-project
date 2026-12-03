@@ -39,6 +39,7 @@ using "./../semantics/OperandChecking.cod" { generic_member_loan, source_sum_tar
 using "./../semantics/OperandChecking.cod" borrowed_member_result;
 using "./../semantics/OperandChecking.cod" record_locator_operand;
 using "./../semantics/OperandChecking.cod" OwnerRequirement { ManagedAllocator, LexicalAllocator };
+using "./../semantics/OperandChecking.cod" requires_regional_owner;
 using "./../semantics/OperandChecking.cod" GenericOperand { GenericInvocation, GenericTemporary, GenericStorageInvocation };
 using "./NativeCommands.cod" { NativeUnitRow, NativeUnitRows };
 using "./LexicalSpanPlan.cod" { LexicalSpanPlan, prepare_lexical_span };
@@ -128,7 +129,7 @@ using "./../semantics/NameResolution.cod" {
 };
 using "./../semantics/NativeDeclarations.cod" { SuppliedViews, object_native_width, has_object_native_call,
     SuppliedView { PreparedObjectNativeHere, BoundReferenceSymbol, ObjectTextInstallation,
-        BoundHandleSymbolRead, AmbientHandleSymbolRead, BoundHandleSymbolInstallation,
+        BoundHandleLoan, BoundHandleSymbolRead, AmbientHandleSymbolRead, BoundHandleSymbolInstallation,
         ScalarSymbolRead, ScalarSymbolInstallation } };
 using "./../semantics/NativeDeclarations.cod" SuppliedView { PreparedNativeLoanCall, PreparedNativeOperand, PreparedObjectAcquisition };
 using "./HereObjectPlan.cod" {
@@ -189,14 +190,14 @@ proc "C" lexical_span_host() -> bool;
 data ObjectNativeSite =
     NoNativeSite {} |
     NativeAdapterCall { header:UInt64, first:UInt64, arity:UInt64, width:UInt64, } |
-    NativeHereAdapterCall { header:UInt64, supplier:UInt64, formal:UInt64, shape:UInt64, } |
+    NativeHereAdapterCall { header:UInt64, supplier:UInt64, formal:UInt64, shape:UInt64, first:UInt64, arity:UInt64, } |
     NativeAdapterAcquisition { header:UInt64, first:UInt64, arity:UInt64, parent:UInt64,
         tag:UInt64, size:UInt64, alignment:UInt64, } |
     NativeHandleRelease { header:UInt64, acquisition:UInt64, } |
     NativeAdapterOperand { input:UInt64, width:UInt64, } |
     NativeTextAdapterOperand { input:UInt64, } |
     NativeRecordAdapterOperand { input:UInt64, selection:UInt64, } |
-    NativeArrayAdapterOperand { input:UInt64, owner_site:UInt64, owner_view:UInt64, intrinsic_handle:bool, };
+    NativeArrayAdapterOperand { input:UInt64, owner_site:UInt64, owner_view:UInt64, native_origin:bool, locator_required:bool, };
 array ObjectNativeSites[UInt64]:ObjectNativeSite;
 
 func first_native_adapter(views:const SuppliedViews in V, used:UInt64) -> UInt64 where {const owner V} {
@@ -208,16 +209,21 @@ func first_native_adapter(views:const SuppliedViews in V, used:UInt64) -> UInt64
 }
 
 func stage_native_operands(views:const SuppliedViews in V, links:const NameWork in L, facts:const OperandFacts in F,
-    native:ObjectNativeSites in A, first:UInt64, arity:UInt64) -> void
+    native:ObjectNativeSites in A, first:UInt64, arity:UInt64, locator_required:bool) -> void
     where {const owner V, const owner L, const owner F, owner A} {
     val argument <- first;
+    val owner_site <- no_node();
     for (position in 0:UInt64 .. arity) {
         case views[argument] of {
             PreparedNativeOperand { val input <-, val kind <-, val width <- object_width, val intrinsic_handle <-, } -> {
                 if (kind == array_type()) {
+                    owner_site <- facts[argument].owner;
                     (native[argument] <- make NativeArrayAdapterOperand {
-                        input <- input; owner_site <- facts[argument].owner;
-                        owner_view <- incoming_storage_view(facts, facts[argument].owner); intrinsic_handle <- intrinsic_handle
+                        input <- input; owner_site <- owner_site;
+                        owner_view <- incoming_storage_view(facts, owner_site);
+                        native_origin <- intrinsic_handle || (locator_required && owner_site < views.size &&
+                            (case views[owner_site] of { BoundHandleLoan -> true; _ -> false }));
+                        locator_required <- locator_required
                     }):void
                 } else { if (kind == record_type()) {
                     (native[argument] <- make NativeRecordAdapterOperand {
@@ -250,13 +256,16 @@ func stage_native_adapters(views:const SuppliedViews in V, links:const NameWork 
                     native[at] <- make NativeAdapterCall {
                         header <- header; first <- start; arity <- arity; width <- object_native_width(result)
                     };
-                    stage_native_operands(views, links, facts, native, start, arity)
+                    stage_native_operands(views, links, facts, native, start, arity, false)
                 }
             };
-            PreparedObjectNativeHere { val header <-, val supplier <-, val formal <-, val offers <-, val width <-, } -> {
-                (native[at] <- make NativeHereAdapterCall {
-                    header <- header; supplier <- supplier; formal <- formal; shape <- 16:UInt64 * offers + width
-                }):void
+            PreparedObjectNativeHere { val header <-, val supplier <-, val formal <-, val offers <-, val width <-,
+                val start <- first, val arity <-, } -> {
+                native[at] <- make NativeHereAdapterCall {
+                    header <- header; supplier <- supplier; formal <- formal; shape <- 16:UInt64 * offers + width;
+                    first <- start; arity <- arity
+                };
+                stage_native_operands(views, links, facts, native, start, arity, true)
             };
             PreparedObjectAcquisition { val header <-, val start <- first, val arity <-, val parent <-,
                 val owner_site <-, val nominal <-, } -> {
@@ -273,7 +282,7 @@ func stage_native_adapters(views:const SuppliedViews in V, links:const NameWork 
                     if (owner_site <= at || owner_site >= used) return at;
                     (native[owner_site] <- make NativeHandleRelease { header <- header; acquisition <- at }):void
                 };
-                stage_native_operands(views, links, facts, native, start, arity)
+                stage_native_operands(views, links, facts, native, start, arity, false)
             };
             _ -> {}
         }
@@ -1666,16 +1675,25 @@ func lower_native_arguments(nodes:const ExprNodes in N, names:const NameBindings
     where {const owner N, const owner B, const owner L, const owner I, const owner F, const owner S,
         owner C, owner P, owner R} {
     val argument <- first;
+    val controller <- no_node();
+    val handle_selection <- no_node();
     for (position in 0:UInt64 .. arity) {
         case state.adapters[argument] of {
-            NativeArrayAdapterOperand { val input <-, val owner_site <-, val owner_view <-, val intrinsic_handle <-, } -> {
+            NativeArrayAdapterOperand { val input <-, val owner_site <-, val owner_view <-,
+                val native_origin <-, val locator_required <-, } -> {
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
                 if (!state.live || plan.diagnostic != 0:UInt8) return;
                 if (moving_array_owner(state, owner_site)) {
                     prepare_native_span_view(code, plan, state, facts, slot(argument), slot(input), owner_site)
                 } else {
+                    controller <- region_controller(state, owner_site);
+                    if (locator_required && !native_origin && controller == no_node() &&
+                        (owner_view == no_node() || !requires_regional_owner(facts, owner_site))) {
+                        plan.diagnostic <- native_unsupported();
+                        return
+                    };
                     prepare_native_array_view(code, plan, state, slot(argument), slot(input),
-                        region_controller(state, owner_site), owner_view, intrinsic_handle)
+                        controller, owner_view, native_origin)
                 }
             };
             NativeTextAdapterOperand { val input <-, } -> {
@@ -1690,7 +1708,15 @@ func lower_native_arguments(nodes:const ExprNodes in N, names:const NameBindings
             };
             NativeAdapterOperand { val input <-, val width <-, } -> {
                 if (width == 0:UInt64) {
-                    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input)
+                    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
+                    if (!state.live || plan.diagnostic != 0:UInt8) return;
+                    if (position + 1:UInt64 < arity) {
+                        handle_selection <- slot(argument);
+                        emit(code, plan, allocate_words(), handle_selection, 2:UInt64);
+                        emit(code, plan, store_target(), handle_selection, descriptor_load(code, plan, slot(input), 0:UInt64));
+                        emit(code, plan, store_target(), descriptor_word(code, plan, handle_selection, 1:UInt64),
+                            descriptor_load(code, plan, slot(input), 1:UInt64))
+                    }
                 } else { lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, input) }
             };
             _ -> { plan.diagnostic <- invalid_native_module(); return; }
@@ -1707,7 +1733,8 @@ func pass_native_arguments(links:const NameWork in L, code:NativeCommands in C, 
     for (position in 0:UInt64 .. arity) {
         case state.adapters[argument] of {
             NativeAdapterOperand { val input <-, val bytes <- width, } ->
-                emit(code, plan, native_argument(), slot(input), bytes);
+                emit(code, plan, native_argument(),
+                    slot(if (bytes == 0:UInt64 && position + 1:UInt64 < arity) { argument } else { input }), bytes);
             NativeArrayAdapterOperand -> emit(code, plan, native_argument(), slot(argument), 0:UInt64);
             NativeRecordAdapterOperand -> emit(code, plan, native_argument(), slot(argument), 0:UInt64);
             NativeTextAdapterOperand -> emit(code, plan, native_argument(), slot(argument), 0:UInt64);
@@ -5744,14 +5771,23 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
             HereWrappedLaunch { val call <- call, } -> {
                 if (call < state.adapters.size) {
                     case state.adapters[call] of {
-                        NativeHereAdapterCall { val header <-, val supplier <-, val shape <-, } -> {
-                            lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, supplier);
+                        NativeHereAdapterCall { val header <-, val supplier <-, val shape <-,
+                            val start <- first, val arity <-, } -> {
+                            if (arity == 0:UInt64) {
+                                lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, supplier)
+                            } else {
+                                lower_native_arguments(nodes, names, links, interfaces, facts, sites, code, plan, state, start, arity)
+                            };
                             if (!state.live || plan.diagnostic != 0:UInt8) return;
                             destination <- new_destination(code, plan);
                             outline <- state.here[at].next;
                             supplied_descriptor(code, plan, state, outline, destination);
                             emit(code, plan, source_site(), call_site(), syntax_first(nodes, state.syntax_used, call));
-                            emit(code, plan, native_argument(), slot(supplier), 0:UInt64);
+                            if (arity == 0:UInt64) {
+                                emit(code, plan, native_argument(), slot(supplier), 0:UInt64)
+                            } else {
+                                pass_native_arguments(links, code, plan, state, start, arity)
+                            };
                             command(code, plan, native_here_call(), header, slot(at), slot(outline), shape);
                             propagate_invocation_failure(code, plan, state, slot(at), destination);
                             return

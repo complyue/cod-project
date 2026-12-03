@@ -225,7 +225,7 @@ using "./NativeDeclarations.cod" SuppliedView {
     PreparedArrayLengthMethod, ImportedArrayLengthCall, ImportedSourceTextCall, ImportedTextWriterCall, BoundReferenceSymbol, PreparedTextInstallation,
     ObjectTextRelay, BoundTextInvocation, ObjectTextInstallation,
     SuppliedArrayView, PreparedNativeLoanCall, PreparedNativeOperand, PreparedObjectAcquisition, BoundHandleLoan, NativeHereForward,
-    OrdinaryHereBody, OrdinaryHereReceiver, OrdinaryHereCall, OrdinaryHereArgument, PreparedObjectNativeHere,
+    OrdinaryHereBody, OrdinaryHereReceiver, OrdinaryHereCall, OrdinaryHereArgument, PreparedObjectNativeHere, BoundNativeHere,
     OrdinaryHereArrayReceiver, ImportedHereCall, ImportedHereArrayReceiver,
     PreparedArgumentLabel, OrdinaryHereWrapper, OrdinaryHereInvocation,
     PreparedSumConstructor, PreparedSumField, PreparedSumFieldDestination, PreparedSumConstruction, PreparedSumArgument,
@@ -590,7 +590,7 @@ func set_loans_scoped_aggregate(facts:OperandFacts in F, at:UInt64, enabled:bool
     (facts[at].operation_checks <- with_operand_flag(facts[at].operation_checks, 1024:UInt64, enabled)):void
 }
 
-func requires_regional_owner(facts:const OperandFacts in F, role:UInt64) -> bool where {const owner F} {
+export func requires_regional_owner(facts:const OperandFacts in F, role:UInt64) -> bool where {const owner F} {
     return (facts[role].operation_checks / 2048:UInt64) % 2:UInt64 != 0:UInt64
 }
 
@@ -4262,7 +4262,8 @@ func check_prepared_native_operand(nodes:const ExprNodes in N, names:const NameB
                         input, module, identity, readonly, used, revision);
                     if (diagnostic != 0:UInt8) return diagnostic;
                     view <- ungrouped(nodes, revision, used, input);
-                    if (has_object_native_call(views, at) && facts[view].array_scalar != scalar_u8() &&
+                    if ((has_object_native_call(views, at) ||
+                        (case views[at] of { PreparedObjectNativeHere -> true; _ -> false })) && facts[view].array_scalar != scalar_u8() &&
                         facts[view].array_scalar != scalar_u64() &&
                         !uses_c_record_storage(facts, view))
                         return unsupported_imported_call();
@@ -4785,15 +4786,31 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
         return 0:UInt8
     };
     val call_problem <- 0:UInt8;
+    if (source_only && at < views.size) {
+        case views[at] of {
+            BoundNativeHere { val first <-, val arity <-, } | arity != 0:UInt64 -> {
+                call_problem <- check_prepared_native_arguments(nodes, names, links, facts, views, at, first,
+                    arity, used, revision);
+                if (call_problem != 0:UInt8 || facts[at].kind == never_result()) return call_problem;
+                return check_prepared_here_call(nodes, links, facts, at, used, revision)
+            };
+            _ -> {}
+        }
+    };
     if (!source_only && at < views.size) {
         case views[at] of {
-            PreparedObjectNativeHere { val supplier <-, val actual_owner <-, val formal <-, } -> {
+            PreparedObjectNativeHere { val supplier <-, val actual_owner <-, val formal <-, val first <-, val arity <-, } -> {
                 if (facts[supplier].kind == never_result()) {
                     set_result(facts, at, never_result());
                     return 0:UInt8
                 };
                 if (facts[supplier].kind != source_handle_loan() || facts[supplier].owner != actual_owner)
                     return unproved_owner();
+                if (arity != 0:UInt64) {
+                    call_problem <- check_prepared_native_arguments(nodes, names, links, facts, views, at, first,
+                        arity, used, revision);
+                    if (call_problem != 0:UInt8 || facts[at].kind == never_result()) return call_problem
+                };
                 if (formal != no_node()) {
                     return remember_native_result(facts, at, links[at].value_kind,
                         links[at].value_module, links[at].value_identity)

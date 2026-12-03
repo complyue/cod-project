@@ -887,6 +887,8 @@ static LLVMValueRef cod_llvm_native_here_bridge(cod_llvm_construction *state,
   snprintf(name, sizeof(name), "cod.native.here.%u.%u", offers, width);
   LLVMValueRef shim = LLVMGetNamedFunction(module, name);
   if (shim) return shim;
+  LLVMValueRef *arguments = calloc((size_t)offers + 1, sizeof(*arguments));
+  if (!arguments) return NULL;
   LLVMTypeRef parameters[] = {pointer, pointer, pointer};
   shim = LLVMAddFunction(module, name, LLVMFunctionType(status_type, parameters, 3, false));
   LLVMSetLinkage(shim, LLVMInternalLinkage);
@@ -905,7 +907,7 @@ static LLVMValueRef cod_llvm_native_here_bridge(cod_llvm_construction *state,
   LLVMTypeRef loan_fields[] = {state->word, state->word, pointer, state->word};
   LLVMTypeRef native_view = LLVMStructTypeInContext(context, native_fields, 2, false);
   LLVMTypeRef loan_view = LLVMStructTypeInContext(context, loan_fields, 4, false);
-  state->arguments[0] = descriptor;
+  arguments[0] = descriptor;
   for (unsigned i = 0; i < offers; ++i) {
     LLVMValueRef index = cod_llvm_word(state, i);
     LLVMValueRef input = LLVMBuildGEP2(builder, native_view, views, &index, 1, "");
@@ -918,11 +920,12 @@ static LLVMValueRef cod_llvm_native_here_bridge(cod_llvm_construction *state,
     LLVMBuildStore(builder, cod_llvm_word(state, 0), LLVMBuildStructGEP2(builder, loan_view, loan, 1, ""));
     LLVMBuildStore(builder, base, LLVMBuildStructGEP2(builder, loan_view, loan, 2, ""));
     LLVMBuildStore(builder, owner, LLVMBuildStructGEP2(builder, loan_view, loan, 3, ""));
-    state->arguments[i + 1] = LLVMBuildPtrToInt(builder, loan, state->word, "");
+    arguments[i + 1] = LLVMBuildPtrToInt(builder, loan, state->word, "");
   }
   LLVMTypeRef signature = LLVMFunctionType(state->result, state->word_parameters, offers + 1, false);
   LLVMValueRef result = LLVMBuildCall2(builder, signature, LLVMBuildIntToPtr(builder, entry, pointer, ""),
-      state->arguments, offers + 1, "");
+      arguments, offers + 1, "");
+  free(arguments);
   LLVMValueRef category = LLVMBuildExtractValue(builder, result, 1, "");
   LLVMValueRef target = LLVMBuildExtractValue(builder, result, 3, "");
   LLVMValueRef abrupt = LLVMBuildOr(builder, LLVMBuildIsNotNull(builder, category, ""),
@@ -941,24 +944,31 @@ static LLVMValueRef cod_llvm_native_here_bridge(cod_llvm_construction *state,
   return shim;
 }
 
+enum { native_here_tail = 4 };
+
 static bool cod_llvm_invoke_native_here(cod_llvm_construction *state, cod_llvm_command command) {
   enum { call_category = 3, call_site = 4, step_protected = 1, step_invalid = 2 };
   const size_t slots = state->units[state->unit_index].slots;
   const uint64_t offers = command.d / 16, width = command.d % 16;
   LLVMTypeRef feedback = cod_llvm_native_scalar(state, width);
+  const unsigned inputs = state->argument_count;
   if (!feedback || !offers || offers >= state->argument_capacity || command.b >= slots ||
-      command.c >= slots || state->argument_count != 1 || !state->native_arguments ||
-      state->native_parameters[0] != state->pointer) return false;
+      command.c >= slots || !inputs || !state->native_arguments ||
+      state->argument_capacity - inputs < native_here_tail) return false;
+  const unsigned count = inputs + native_here_tail;
+  for (unsigned i = 0; i < inputs; ++i)
+    if (state->native_parameters[i] != state->pointer) return false;
+  for (unsigned i = inputs; i < count; ++i) state->native_parameters[i] = state->pointer;
   LLVMContextRef context = state->session->context;
   LLVMBuilderRef builder = state->session->builder;
   LLVMTypeRef status_type = LLVMInt32TypeInContext(context);
-  LLVMTypeRef parameters[] = {state->pointer, state->pointer, state->pointer, state->pointer, state->pointer};
-  LLVMValueRef adapter = cod_llvm_native_adapter(state, command.a, "_call", status_type, parameters, 5);
+  LLVMValueRef adapter = cod_llvm_native_adapter(state, command.a, "_call", status_type, state->native_parameters, count);
   if (!adapter) return false;
   LLVMTypeRef fields[] = {state->word, state->result, state->word};
   LLVMTypeRef frame = LLVMStructTypeInContext(context, fields, 3, false);
   LLVMValueRef handle = state->arguments[0];
   LLVMValueRef shim = cod_llvm_native_here_bridge(state, frame, (unsigned)offers, feedback, (unsigned)width);
+  if (!shim) return false;
   LLVMValueRef saved = cod_llvm_allocate_words(state, 2 + cod_llvm_actor_field(state) + state->actor_outcomes);
   LLVMBuildStore(builder, cod_llvm_read_word(state, command.c),
       LLVMBuildStructGEP2(builder, frame, saved, 0, ""));
@@ -969,8 +979,11 @@ static bool cod_llvm_invoke_native_here(cod_llvm_construction *state, cod_llvm_c
   LLVMValueRef step = cod_llvm_allocate_words(state, 1);
   LLVMBuildStore(builder, LLVMConstInt(status_type, step_invalid, false), step);
   LLVMValueRef output = cod_llvm_allocate_words(state, 1);
-  LLVMValueRef arguments[] = {handle, shim, saved, step, output};
-  LLVMValueRef status = LLVMBuildCall2(builder, LLVMGlobalGetValueType(adapter), adapter, arguments, 5, "");
+  state->arguments[inputs] = shim;
+  state->arguments[inputs + 1] = saved;
+  state->arguments[inputs + 2] = step;
+  state->arguments[inputs + 3] = output;
+  LLVMValueRef status = LLVMBuildCall2(builder, LLVMGlobalGetValueType(adapter), adapter, state->arguments, count, "");
   LLVMValueRef completion = LLVMBuildLoad2(builder, status_type, step, "");
   state->argument_count = 0;
   state->native_arguments = false;
@@ -1685,8 +1698,10 @@ static bool cod_llvm_measure_units(const cod_llvm_command_unit *units, size_t co
           if (arguments > limits->arity) limits->arity = arguments;
         } else if (command.opcode == COD_LLVM_NATIVE_HERE_CALL) {
           const uint64_t offers = command.d / 16;
-          if (arguments != 1 || !offers || offers >= UINT_MAX || offers > unit->count) return false;
+          if (!arguments || arguments > UINT_MAX - native_here_tail ||
+              !offers || offers >= UINT_MAX || offers > unit->count) return false;
           limits->native_calls = true;
+          if (arguments + native_here_tail > limits->arity) limits->arity = arguments + native_here_tail;
           if (offers + 1 > limits->arity) limits->arity = (unsigned)offers + 1;
         }
         arguments = 0;
