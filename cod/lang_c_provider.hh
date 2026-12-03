@@ -132,9 +132,12 @@ inline void emit_c_here(const CheckedProgram &program, const CheckedNativeOperat
     const auto &input = operation.arrays()[i];
     views.push_back(emit_c_view(program, input.type, input.read_only, name, i, layouts, header, stubs, false));
   }
+  for (size_t i = 1; i < operation.inputs.size(); ++i)
+    emit_c_view(program, operation.inputs[i].type, true, name, views.size() + i - 1, layouts, header, stubs, true);
   const auto &handle = operation.here_handle();
   const auto &result = *operation.contract.result.type;
   cod_provider_write_here(&header, &stubs, name.c_str(), handle.name.c_str(), views.data(), views.size(),
+                          operation.inputs.size() - 1,
                           result.kind == Type::enumeration ? provider_value_type(result, enums) : nullptr);
 }
 
@@ -201,7 +204,7 @@ inline NativeProviderFiles emit_native_providers(const CheckedProgram &program, 
     });
   };
   if (std::ranges::any_of(program.native_operations, [](const auto &operation) {
-        return !operation.has_here() && std::ranges::any_of(operation.inputs,
+        return std::ranges::any_of(operation.inputs,
             [](const auto &input) { return input.type.kind == Type::array || input.type.kind == Type::product; });
       })) cod_provider_array_preamble(&header_text, &stubs_text);
   cod_provider_text_preamble(&header_text, &stubs_text, std::ranges::any_of(program.native_entries, has_text),

@@ -1506,11 +1506,12 @@ class ModuleBinder {
   }
   std::vector<CheckedNativeInput> checked_native_inputs(const Form &form, const std::string &boundary,
                                                         bool readonly_views = false,
-                                                        std::optional<size_t> retained_parent = {}) const {
+                                                        std::optional<size_t> retained_parent = {},
+                                                        size_t first_operand = 0) const {
     std::vector<CheckedNativeInput> inputs;
     std::set<std::string> names;
     std::map<std::string, size_t> native_owners;
-    for (const auto &parameter : form.parameters) {
+    for (const auto &parameter : std::span(form.parameters).subspan(first_operand)) {
       if (!names.insert(parameter.name).second) fail(parameter.at, "duplicate " + boundary + " parameter name");
       if (parameter.selects_caller_place())
         implementation_gap(parameter.at, "a caller's direct place at a C boundary");
@@ -1631,20 +1632,19 @@ class ModuleBinder {
     if (form.symbolic || form.operation || form.explicit_captures || !form.type_parameters.empty() ||
         !form.result_owner.empty() || !form.throws_types.empty() ||
         (result != Type::uint8 && result.kind != Type::enumeration) ||
-        form.parameters.size() != 2 || form.owner_parameters.size() != 1)
+        form.parameters.size() < 2)
       implementation_gap(form.at, "C here providers outside the array loan and scalar feedback profile");
-    const auto &role = form.owner_parameters.front();
-    const auto &handle = form.parameters.back();
-    const auto type = resolve_type(handle.type);
-    if (role.root || role.explicit_parameter || handle.declaration_kind != "handle" ||
-        handle.here || handle.variadic || handle.automatic_conversion || handle.owner != role.name || type.kind != Type::c_type_marker)
-      implementation_gap(form.at, "C here provider requires one borrowed handle with an established owner");
-    if (handle.read_only && !role.read_only)
-      fail(handle.at, "a readonly native handle cannot establish a writable provider owner");
-    if (program_.schemas.at(type.identity).native_owner)
-      implementation_gap(handle.at, "native here operations supplied by an attached child handle");
     CheckedNativeOperation native;
-    native.inputs.push_back({type, 0});
+    native.inputs = checked_native_inputs(form, "C here operation", true, {}, 1);
+    const auto &handle = native.inputs.front();
+    if (handle.type.kind != Type::c_type_marker || !handle.owner)
+      implementation_gap(form.at, "C here provider requires one borrowed handle with an established owner");
+    if (program_.schemas.at(handle.type.identity).native_owner)
+      implementation_gap(form.parameters[1].at, "native here operations supplied by an attached child handle");
+    for (size_t i = 1; i < native.inputs.size(); ++i)
+      if (native.inputs[i].type.kind != Type::array)
+        implementation_gap(form.parameters[i + 1].at, "C here operation operands other than the supplier handle and readonly arrays");
+    const auto &role = form.owner_parameters.at(*handle.owner);
     auto &contract = native.contract;
     contract.source = &form;
     contract.module = module_;
@@ -1656,7 +1656,7 @@ class ModuleBinder {
     if (here.result.type != result)
       fail(form.at, "C here feedback and provider result require the same scalar type");
     for (const auto &input : here.inputs) {
-      if (input.type.kind != Type::array || input.mode != ArgumentMode::borrowed_ref || input.owner != 1)
+      if (input.type.kind != Type::array || input.mode != ArgumentMode::borrowed_ref || input.owner != *handle.owner + 1)
         implementation_gap(form.at, "C here array inputs must share the handle's owner");
       if (role.read_only && !input.read_only)
         fail(form.at, "a readonly native owner cannot supply a writable array loan");

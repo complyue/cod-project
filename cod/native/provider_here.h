@@ -110,15 +110,31 @@ static inline void cod_provider_write_view(cod_provider_text *header, cod_provid
         name, index, name, index);
 }
 
-static inline void cod_provider_here_signature(cod_provider_text *output, const char *name, const char *handle, const char *type) {
-    cod_provider_print(output, "cod_native_status cod_native_%s_call(const cod_native_%s_borrow *handle, "
-        "cod_native_%s_callback body, void *context, cod_native_here_step *completion, %s *value)",
-        name, handle, name, type);
+static inline void cod_provider_check_outbound_view(cod_provider_text *stubs, const char *name,
+                                                    size_t view, size_t argument) {
+    cod_provider_print(stubs, "    if (!arg%zu || ((arg%zu->count || arg%zu->storage != COD_NATIVE_STORAGE_DIRECT)"
+        " && !cod_native_%s_view%zu_data(*arg%zu))) return COD_NATIVE_BOUNDARY_ERROR;\n",
+        argument, argument, argument, name, view, argument);
+}
+
+static inline void cod_provider_here_outbound_parameters(cod_provider_text *output, const char *name,
+                                                         size_t first, size_t count, bool indirect) {
+    for (size_t i = 0; i < count; ++i)
+        cod_provider_print(output, ", %scod_native_%s_view%zu %sarg%zu", indirect ? "const " : "",
+                           name, first + i, indirect ? "*" : "", i);
+}
+
+static inline void cod_provider_here_signature(cod_provider_text *output, const char *name, const char *handle,
+                                               const char *type, size_t first, size_t count) {
+    cod_provider_print(output, "cod_native_status cod_native_%s_call(const cod_native_%s_borrow *handle", name, handle);
+    cod_provider_here_outbound_parameters(output, name, first, count, true);
+    cod_provider_print(output, ", cod_native_%s_callback body, void *context, cod_native_here_step *completion, %s *value)",
+                       name, type);
 }
 
 static inline void cod_provider_write_here(cod_provider_text *header, cod_provider_text *stubs, const char *name,
                                            const char *handle, const cod_provider_view *views, size_t count,
-                                           const char *enum_type) {
+                                           size_t outbound_count, const char *enum_type) {
     const char *type = enum_type ? enum_type : "uint8_t";
     cod_provider_print(header, "typedef struct cod_native_%s_arrays {\n", name);
     for (size_t i = 0; i < count; ++i)
@@ -130,11 +146,12 @@ static inline void cod_provider_write_here(cod_provider_text *header, cod_provid
         cod_provider_print(stubs, "_Static_assert(offsetof(cod_native_%s_arrays, array%zu) == "
             "%zu * 2 * sizeof(uint64_t), \"unexpected native array offset\");\n", name, i, i);
 
-    cod_provider_here_signature(header, name, handle, type);
-    cod_provider_print(header, ";\n"
-        "cod_native_status cod_native_%s_impl(cod_native_%s_borrow handle, cod_native_%s_callback run, void *loan, %s *value);\n"
+    cod_provider_here_signature(header, name, handle, type, count, outbound_count);
+    cod_provider_print(header, ";\ncod_native_status cod_native_%s_impl(cod_native_%s_borrow handle", name, handle);
+    cod_provider_here_outbound_parameters(header, name, count, outbound_count, false);
+    cod_provider_print(header, ", cod_native_%s_callback run, void *loan, %s *value);\n"
         "int cod_native_%s_validate_impl(cod_native_%s_borrow handle, const cod_native_%s_arrays *views);\n\n",
-        name, handle, name, type, name, handle, name);
+        name, type, name, handle, name);
 
     cod_provider_print(stubs, "typedef struct cod_native_%s_state {\n    cod_native_%s_borrow handle;\n"
         "    cod_native_%s_callback body;\n    void *context;\n    cod_native_here_step completion;\n} cod_native_%s_state;\n\n"
@@ -161,14 +178,18 @@ static inline void cod_provider_write_here(cod_provider_text *header, cod_provid
     } else {
         cod_provider_print(stubs, "    return state->completion = state->body(state->context, views, feedback);\n}\n\n");
     }
-    cod_provider_here_signature(stubs, name, handle, type);
+    cod_provider_here_signature(stubs, name, handle, type, count, outbound_count);
     cod_provider_print(stubs, " {\n"
         "    if (!handle || !body || !context || !completion || !value)\n"
-        "        return COD_NATIVE_BOUNDARY_ERROR;\n"
+        "        return COD_NATIVE_BOUNDARY_ERROR;\n");
+    for (size_t i = 0; i < outbound_count; ++i)
+        cod_provider_check_outbound_view(stubs, name, count + i, i);
+    cod_provider_print(stubs,
         "    cod_native_%s_state state = {*handle, body, context, COD_NATIVE_HERE_VALUE};\n"
         "    %s result = 0;\n"
-        "    const cod_native_status status = cod_native_%s_impl(*handle, cod_native_%s_run, &state, &result);\n",
-        name, type, name, name);
+        "    const cod_native_status status = cod_native_%s_impl(*handle", name, type, name);
+    for (size_t i = 0; i < outbound_count; ++i) cod_provider_print(stubs, ", *arg%zu", i);
+    cod_provider_print(stubs, ", cod_native_%s_run, &state, &result);\n", name);
     if (enum_type)
         cod_provider_print(stubs, "    if (state.completion == COD_NATIVE_HERE_VALUE && status == COD_NATIVE_OK && !%s_valid(result))\n"
             "        state.completion = COD_NATIVE_HERE_INVALID;\n", type);

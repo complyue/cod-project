@@ -91,9 +91,7 @@ static inline void cod_provider_write_call(cod_provider_text *header, cod_provid
     for (size_t i = 0; i < shape->count; ++i) {
         const cod_provider_argument *input = shape->inputs + i;
         if (input->kind == cod_provider_argument_view) {
-            cod_provider_print(stubs, "    if (!arg%zu || ((arg%zu->count || arg%zu->storage != COD_NATIVE_STORAGE_DIRECT)"
-                " && !cod_native_%s_view%zu_data(*arg%zu))) return COD_NATIVE_BOUNDARY_ERROR;\n",
-                i, i, i, shape->name, i, i);
+            cod_provider_check_outbound_view(stubs, shape->name, i, i);
         } else if (input->kind == cod_provider_argument_record) {
             cod_provider_print(stubs, "    if (!arg%zu || arg%zu->count != 1 || !cod_native_%s_view%zu_data(*arg%zu))"
                 " return COD_NATIVE_BOUNDARY_ERROR;\n", i, i, shape->name, i, i);

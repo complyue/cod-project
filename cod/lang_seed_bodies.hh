@@ -3029,28 +3029,40 @@ class BodyExtraction {
       const auto &native = declarations().native_operations.at(id);
       const auto &form = *native.contract.source;
       const Expression *site = nullptr;
-      bool before_operand = false;
+      size_t operands_before = 0;
       std::optional<NativeHereReception> prepared;
       std::optional<HereFormal> forwarded;
       if (native.has_here()) {
         const auto actuals = bind_named_actuals(expr, native.contract, op);
         site = &ungrouped_expression(*actuals.front());
-        before_operand = &ungrouped_expression(written_argument(*expr.children.front())) == site;
-        if (before_operand) {
+        const auto written = std::ranges::find_if(expr.children, [&](const auto &child) {
+          return &ungrouped_expression(written_argument(*child)) == site;
+        });
+        operands_before = std::distance(expr.children.begin(), written);
+      }
+      std::map<size_t, size_t> owners;
+      op.arguments.resize(native.inputs.size());
+      for (size_t written = 0; written < native.inputs.size(); ++written) {
+        if (site && written == operands_before) {
           if (site->kind == Kind::here_body)
             prepared = prepare_native_here_reception(*site, native.contract.here.front(), native.contract.result);
           else
             forwarded = forwarded_here(*site);
         }
-      }
-      std::map<size_t, size_t> owners;
-      for (size_t i = 0; i < native.inputs.size(); ++i) {
+        const auto i = op.argument_order.empty() ? written : op.argument_order[written];
         const auto &input = native.inputs[i];
         const auto &source = op.argument(expr, i);
         const auto &actual = provider_operand(source, input);
         if (actual.type == Type::never) return abrupt_provider_call(std::move(op));
-        op.arguments.push_back(bind_provider_argument(extraction_.owner_facts(body_), input,
-                                                      actual, form, source, owners));
+        const auto facts = extraction_.owner_facts(body_);
+        auto argument = bind_provider_argument(facts, input, actual, form, source, owners);
+        if (native.has_here() && input.type.kind == Type::array) {
+          const auto owner = single_owner(actual, source.at);
+          argument.native_regional_view = facts.owner_placement(owner) == OwnerPlacement::region;
+          if (!argument.native_regional_view && !facts.native_owner(owner))
+            implementation_gap(source.at, "C here operation array loan without a native or regional target");
+        }
+        op.arguments[i] = std::move(argument);
       }
       if (form.kind != Form::Kind::function)
         for (auto &input : replay_inputs(expr.at, deferred))
@@ -3080,7 +3092,7 @@ class BodyExtraction {
         auto supplied = finish_here_supply(std::move(prepared->lexical),
             {&expr, 0, explicit_reception, native.contract.result, {}, std::move(prepared->reception),
              {}, {}, {}, HereHandoff::native}, *site, contract, std::span(&actual_owner, 1));
-        supplied.before_native_operand = before_operand;
+        supplied.native_operands_before = operands_before;
         op.here_arguments.emplace_back(std::move(supplied));
       }
       return op;

@@ -267,7 +267,7 @@ struct CheckedOperation {
     std::vector<const Expression *> places;
     std::vector<size_t> owners;
     std::vector<size_t> lexical_here;
-    bool before_native_operand = false;
+    size_t native_operands_before = 0;
     std::vector<OwnerAllocator> allocators = {};
     auto operator<=>(const SuppliedHere &) const = default;
   };

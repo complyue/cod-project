@@ -1980,33 +1980,42 @@ class LLVMEmission {
     auto *converted = convert(value, checked_.at(&operand).type, type);
     return type == Type::boolean ? b_.CreateZExt(converted, c_scalar_type(type)) : converted;
   }
+  llvm::Value *prepare_native_provider_operand(const Expression &expr, size_t i, bool snapshot) {
+    const auto &call = checked_.at(&expr);
+    const auto &native = program_->native_operations.at(*call.native_call);
+    const auto &input = native.inputs[i];
+    const auto &operand = call.argument(expr, i);
+    const auto &selected = ungrouped_expression(operand);
+    if (auto *header = span_header(selected)) return prepare_native_span_loan(header, input.type, selected);
+    auto *argument = input.borrows() ? emit_expression(operand, Projection::target) : native_scalar_argument(operand, input.type);
+    if (!reachable()) return nullptr;
+    if (input.type.kind == Type::array) {
+      auto *array = checked_address(argument, operand, operand.at);
+      if (native.has_here() && call.arguments.at(i).native_regional_view) {
+        auto *element = inline_layout(program_->arrays.at(input.type.identity).element);
+        auto *data = array_data(array, element);
+        auto *owner = selected_owner(operand);
+        return native_array_selection(null_pointer(), array_length(array), owner, regional_locator(owner, data), integer(1));
+      }
+      return prepare_native_array_loan(array, input.type, operand, input.intrinsic_handle_owner || native.has_here());
+    }
+    if (input.type.kind == Type::product) {
+      auto *target = checked_address(argument, operand, operand.at);
+      auto *owner = selected_owner(operand);
+      if (call.arguments.at(i).native_regional_view)
+        return native_array_selection(null_pointer(), integer(1), owner, regional_locator(owner, target), integer(1));
+      return native_array_selection(target, integer(1), owner, integer(0), integer(0));
+    }
+    return input.type.kind == Type::c_type_marker && snapshot ? snapshot_native_handle(argument) : argument;
+  }
   std::vector<llvm::Value *> prepare_native_provider(const Expression &expr, bool delayed = false) {
     const auto &call = checked_.at(&expr);
     const auto &native = program_->native_operations.at(*call.native_call);
-    std::vector<llvm::Value *> arguments;
-    for (size_t i = 0; i < native.inputs.size(); ++i) {
-      const auto &input = native.inputs[i];
-      const auto &operand = *expr.children[i];
-      const auto &selected = ungrouped_expression(operand);
-      if (auto *header = span_header(selected)) {
-        arguments.push_back(prepare_native_span_loan(header, input.type, selected));
-        continue;
-      }
-      auto *argument = input.borrows() ? emit_expression(operand, Projection::target) : native_scalar_argument(operand, input.type);
+    std::vector<llvm::Value *> arguments(native.inputs.size());
+    for (size_t written = 0; written < arguments.size(); ++written) {
+      const auto i = call.argument_order.empty() ? written : call.argument_order[written];
+      arguments[i] = prepare_native_provider_operand(expr, i, delayed || written + 1 < arguments.size());
       if (!reachable()) return {};
-      if (input.type.kind == Type::array)
-        argument = prepare_native_array_loan(checked_address(argument, operand, operand.at), input.type, operand,
-                                             input.intrinsic_handle_owner);
-      else if (input.type.kind == Type::product) {
-        auto *target = checked_address(argument, operand, operand.at);
-        auto *owner = selected_owner(operand);
-        if (call.arguments.at(i).native_regional_view)
-          argument = native_array_selection(null_pointer(), integer(1), owner, regional_locator(owner, target), integer(1));
-        else
-          argument = native_array_selection(target, integer(1), owner, integer(0), integer(0));
-      } else if (input.type.kind == Type::c_type_marker && (delayed || i + 1 < native.inputs.size()))
-        argument = snapshot_native_handle(argument);
-      arguments.push_back(argument);
     }
     return arguments;
   }
@@ -2116,28 +2125,33 @@ class LLVMEmission {
   llvm::Value *emit_native_here(const Expression &expr) {
     const auto &fact = checked_.at(&expr);
     {
+      const auto &native = program_->native_operations.at(*fact.native_call);
       const auto *input = fact.here_arguments.empty() ? nullptr : &fact.here_arguments.front();
       const auto *body = input ? std::get_if<CheckedOperation::SuppliedHere>(input) : nullptr;
-      auto *callback = body && body->before_native_operand ? prepare_here(*body, expr.at) : nullptr;
-      const auto &operand = fact.argument(expr, 0);
-      auto *borrow = emit_expression(operand, Projection::target);
-      if (!reachable()) return nullptr;
+      llvm::Value *callback = nullptr;
+      std::vector<llvm::Value *> arguments(native.inputs.size());
+      for (size_t written = 0; written < arguments.size(); ++written) {
+        if (body && body->native_operands_before == written) callback = prepare_here(*body, expr.at);
+        const auto i = fact.argument_order.empty() ? written : fact.argument_order[written];
+        arguments[i] = prepare_native_provider_operand(expr, i, written + 1 < arguments.size());
+        if (!reachable()) return nullptr;
+      }
       if (!input) throw std::logic_error("native here loan lacks a bound callback");
-      const auto &native = program_->native_operations.at(*fact.native_call);
       if (!callback)
         callback = body ? prepare_here(*body, expr.at)
                         : here_arguments_.at(std::get<CheckedOperation::ForwardedHere>(*input).input);
       auto *frame = llvm::StructType::get(context_, {here_, b_.getPtrTy(), outcome_});
       auto *state = slot(frame, "native.here.context");
       b_.CreateStore(callback, b_.CreateStructGEP(frame, state, 0));
-      auto *witness = b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(native_handle_pair(), borrow, 1));
+      auto *witness = b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(native_handle_pair(), arguments.front(), 1));
       b_.CreateStore(b_.CreateIntToPtr(witness, b_.getPtrTy()), b_.CreateStructGEP(frame, state, 1));
       auto *completion = slot(b_.getInt32Ty(), "native.here.completion");
       b_.CreateStore(b_.getInt32(static_cast<unsigned>(NativeHereStep::invalid)), completion);
       const auto &result_type = *native.contract.result.type;
       auto *value = slot(c_scalar_type(result_type), "native.here.value");
-      auto *status = b_.CreateCall(runtime(native_operation_name(native) + "_call", b_.getInt32Ty(),
-          std::vector<llvm::Type *>(5, b_.getPtrTy())), {borrow, native_here_bridge(native, frame), state, completion, value});
+      arguments.insert(arguments.end(), {native_here_bridge(native, frame), state, completion, value});
+      auto *status = b_.CreateCall(runtime(native_operation_name(native) + "_call", b_.getInt32Ty(), argument_types(arguments)),
+                                   arguments);
       auto *step = load(completion);
       auto *abrupt = block("native.here.protected"), *ordinary = block("native.here.ordinary"), *done = block("native.here.outcome");
       b_.CreateCondBr(b_.CreateICmpEQ(step, b_.getInt32(static_cast<unsigned>(NativeHereStep::protected_completion))), abrupt, ordinary);
@@ -6905,7 +6919,7 @@ public:
     };
     for (const auto &native : program_->native_operations) {
       if (native.has_here()) for (const auto &input : native.arrays()) measure(input.type);
-      else for (const auto &input : native.inputs) measure(input.type);
+      for (const auto &input : native.inputs) measure(input.type);
     }
     return result;
   }
