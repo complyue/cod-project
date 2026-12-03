@@ -1468,14 +1468,14 @@ func selected_inline_sum(source:const SourceBytes in S, nodes:const ExprNodes in
 }
 
 # Preserve an untyped numeral only where a later selection can supply its type.
-func mark_integer_context(nodes:const ExprNodes in N, work:NameWork in W,
+export func mark_integer_context(nodes:const ExprNodes in N, work:NameWork in W,
     at:UInt64, used:UInt64, revision:UInt64, context:IntegerContext) -> void where {const owner N, owner W} {
     val literal <- ungrouped(nodes, revision, used, at);
     if (literal >= used) return;
     if (case nodes[literal:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
             IntegerLiteral -> true;
-            EnumInteger -> context == (DeclaredIntegerResult:IntegerContext);
+            EnumInteger -> context == (DeclaredIntegerResult:IntegerContext) || context == (Int32FormalContext:IntegerContext);
             _ -> false
         };
         _ -> false

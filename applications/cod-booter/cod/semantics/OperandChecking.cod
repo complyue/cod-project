@@ -126,7 +126,7 @@ using "./../syntax/ParserInput.cod" ParseResult;
 using "./NameResolution.cod" { c_operation, c_handle_type, handle_binding };
 using "./NameResolution.cod" {
     NameBindings, NameWork, enclosing_callable, host_argument_projection, builtin_u64, builtin_u32, builtin_i64, builtin_i32,
-    IntegerContext { PeerIntegerContext, DeclaredIntegerResult, Int32FormalContext },
+    IntegerContext { PeerIntegerContext, DeclaredIntegerResult, Int32FormalContext }, mark_integer_context,
     builtin_void, builtin_bottom, builtin_bool, ordinary_selection, symbolic_selection, callable_binding, procedure_symbol_binding,
     selected_scoped_handler,
     formal_binding, local_binding, loop_index, exception_binding, find_enum_member,
@@ -6326,11 +6326,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
             return operand_problem(report, at, wrong_argument_count());
         if (checked_ref_argument(nodes, first)) return operand_problem(report, first, wrong_operand_type());
         val input <- ordinary_argument_value(nodes, used, revision, first);
-        val literal <- ungrouped(nodes, revision, used, input);
-        if (literal < used && (case nodes[literal:AstRow] of {
-            Occupied { val syntax <- node, } -> case syntax.payload of { IntegerLiteral -> true; _ -> false };
-            _ -> false
-        })) { (links[literal].integer_context <- Int32FormalContext):void };
+        mark_integer_context(nodes, links, input, used, revision, (Int32FormalContext:IntegerContext));
         remember_imported_call(links, contracts, at, header, true);
         supplied[at] <- make BoundHostProcessExit {};
         if (source_only && required == no_node()) { (required <- at):void };
