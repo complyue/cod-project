@@ -4,7 +4,7 @@ Design revision: 306 · Recorded: 2026-12-03 · Phase: language/application co-d
 
 ## Design authority
 
-R306 supersedes the system-only native heap restriction for [explicit native heap placement](ConstructionAndAcquisition.md#explicit-native-heap-placement) under [P-851](DesignAuthorityRegistry.md#p-851). R305 is **continued** for actual owner, capture lifetime and callable permissions. [User decision](../CHANGELOG.md#h-native-owner-and-reuse-roots-20261203)
+R306 supersedes the system-only native heap restriction for [explicit heap placement in `crt`](ConstructionAndAcquisition.md#manual-heap-placement-in-crt) under [P-851](DesignAuthorityRegistry.md#p-851). R305 is **continued** for actual owner, capture lifetime and callable permissions. [User decision](../CHANGELOG.md#h-native-crt-and-reuse-roots-20261203)
 
 R305 applies the [family-wide checked ceiling](ExceptionControl.md#checked-exception-ceiling-of-a-method-family) to an explicit procedure symbol and to ordinary method families under [P-843](DesignAuthorityRegistry.md#p-843). R304 is **continued** for empty-family identity, handler compatibility, overload selection and predecessor delegation. [Human decision](../CHANGELOG.md#h-entry-and-family-contracts-20261203)
 
@@ -2472,7 +2472,7 @@ The value rationale is readable operation syntax with inspectable type, effect a
 
 A `func` value has no lexical captures. A synchronous `here` body can access the defining activation’s live slots directly. An ordinary reference binding selects a target, while declared place aliasing retains the selected slot and observes permitted rebinding. Each use requires a live actual owner. The table describes the symbolic bindings saved at handler definition activation. [Callable storage and direct access](CallableStorageAndHereAccess.md#callable-value-kinds)
 
-Ordinary user-program storage has lexical and regional carriers; symbolic bits payloads use the dedicated TLS storage specified above. H-177 permits ordinary variables to own region handles; H-179 permits consuming installation into a dynamic resource owner. Neither copies a regional object onto the stack. Ordinary code may explicitly select the process-lifetime native heap via `make T in native`. The author accepts [manual allocation and release](ConstructionAndAcquisition.md#explicit-native-heap-placement). Existing captures and implicit placements keep their actual owners and lifetimes. A native borrow captured by an otherwise permitted callable must stay live for every use.
+Ordinary user-program storage has lexical and regional carriers; symbolic bits payloads use the dedicated TLS storage specified above. H-177 permits ordinary variables to own region handles; H-179 permits consuming installation into a dynamic resource owner. Neither copies a regional object onto the stack. Ordinary code may explicitly select the process-lifetime native heap via `make T in crt`. The author accepts [manual allocation and release](ConstructionAndAcquisition.md#manual-heap-placement-in-crt). Existing captures and implicit placements keep their actual owners and lifetimes. A native borrow captured by an otherwise permitted callable must stay live for every use.
 
 | Captured value | Meaning and current boundary |
 | --- | --- |

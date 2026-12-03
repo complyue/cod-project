@@ -4,7 +4,7 @@ Plan revision: 13 · Recorded: 2026-12-03 · Status: commissioned execution plan
 
 ## Design authority
 
-Revision 13 adds [root registration](RegionalOwnership.md#constructing-a-registered-reuse-manager) and [explicit native heap placement](ConstructionAndAcquisition.md#explicit-native-heap-placement) under [P-850](DesignAuthorityRegistry.md#p-850)/[P-851](DesignAuthorityRegistry.md#p-851). R12 is **continued** for multi-manager workloads and traversal order. [User decision](../CHANGELOG.md#h-native-owner-and-reuse-roots-20261203)
+Revision 13 adds [root registration](RegionalOwnership.md#constructing-a-registered-reuse-manager) and [explicit heap placement in `crt`](ConstructionAndAcquisition.md#manual-heap-placement-in-crt) under [P-850](DesignAuthorityRegistry.md#p-850)/[P-851](DesignAuthorityRegistry.md#p-851). R12 is **continued** for multi-manager workloads and traversal order. [User decision](../CHANGELOG.md#h-native-crt-and-reuse-roots-20261203)
 
 Revision 12 adds the [public policy header and exception cases](RegionalOwnership.md#intrinsic-field-selection-for-reuse) to stage four under [P-844](DesignAuthorityRegistry.md#p-844). Revision 11 is **continued** for manager selection, traversal, live growth and publication. [Human decision](../CHANGELOG.md#h-entry-and-family-contracts-20261203)
 
@@ -162,7 +162,7 @@ The current booter uses `SOURCE OUTPUT`; record any actual additional link input
 
 ### 4. Integrate traversal and region operations
 
-Check that the existing mixed-root workload establishes its three managers through root initialization and still selects 13 and 29 across rebinding. For a native-heap page, build the page and its bytes as distinct allocations. Verify a fresh allocation per request, byte-buffer release before page release on normal traversal, a still-live shared dictionary, and ordinary allocation failure and explicit cleanup. The native owner supplies one fixed manager even when reached through an owner role. The author-responsibility cases (standalone manager construction, interior or duplicate free and use after free) have no prescribed runtime result.
+Check that the existing mixed-root workload establishes its three managers through root initialization and still selects 13 and 29 across rebinding. For a native-heap page, build the page and its bytes as distinct allocations. Verify a fresh allocation per request, byte-buffer release before page release on normal traversal, a still-live shared dictionary, and ordinary allocation failure and explicit cleanup. The CRT owner supplies one fixed manager even through an owner role. Check that the distinct native owner admits a provider-authorized write to an existing writable loan and rejects allocation, manager selection and submission of that loan for CRT release. Forward a CRT loan through C and observe its original owner on return. The author-responsibility cases (standalone manager construction, interior or duplicate free and use after free) have no prescribed runtime result.
 
 **Question:** does the complete manager preserve the established Reuse and region contracts when used by the first consumer?
 
