@@ -2935,8 +2935,10 @@ func copy_generic_units(bodies:const GenericObjectBodies in F, staged:const Nati
         methods[published].fields_first <- field_next;
         for (field in bodies[at].method.fields_first .. bodies[at].method.fields_past) {
             case operations[field] of {
-                RequireGenericField { val formal <-, } -> {
-                    field_operations[field_next] <- make RequireGenericField { formal <- formal };
+                RequireGenericField { val formal <-, val storage_role <-, } -> {
+                    field_operations[field_next] <- make RequireGenericField {
+                        formal <- formal; storage_role <- storage_role
+                    };
                     (field_next <- field_next + 1:UInt64):void
                 };
                 _ -> { return false }
@@ -3557,7 +3559,8 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
                     ordinal <- no_node(); allocation <- no_node(); fields_first <- 0:UInt64; fields_past <- 0:UInt64
                 };
                 body <- make GenericBodyPlan {
-                    allocation <- no_node(); first_operation <- 0:UInt64; past_operation <- 0:UInt64; formals <- 0:UInt64; slots <- 0:UInt64; fields_past <- 0:UInt64; emit_operations <- true
+                    allocation <- no_node(); first_operation <- 0:UInt64; past_operation <- 0:UInt64;
+                    formals <- 0:UInt64; slots <- 0:UInt64; fields_past <- 0:UInt64; storage_role <- no_node(); emit_operations <- true
                 };
                 valid <- false
             });
