@@ -1887,7 +1887,7 @@ func retain_nominal_origin(sites:CompletionSites in X, definition:UInt64, module
         (sites[definition].category <- category):void
     } else {
         if (sites[definition].category_module != module || sites[definition].category != category) {
-            set_nominal_origins(sites, definition, OpenNominalOrigins)
+            set_nominal_origins(sites, definition, (OpenNominalOrigins:NominalOrigins))
         }
     }
 }
@@ -1901,7 +1901,7 @@ func record_nominal_origins(nodes:const ExprNodes in N, names:const NameBindings
     where {const owner N, const owner B, const owner L, const owner F, const owner V, owner X} {
     if (sites[at].event == skipped_operand()) return;
     if (nominal_origins(sites, at) == (CollectingNominalOrigins:NominalOrigins)) {
-        set_nominal_origins(sites, at, ClosedNominalOrigins);
+        set_nominal_origins(sites, at, (ClosedNominalOrigins:NominalOrigins));
         return
     };
     val definition <- enclosing_callable(nodes, names, names[at].scope);
@@ -1910,7 +1910,7 @@ func record_nominal_origins(nodes:const ExprNodes in N, names:const NameBindings
     # Entered operations start after the exact ordinary callable's header.
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     if (inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable) {
-        set_nominal_origins(sites, definition, OpenNominalOrigins);
+        set_nominal_origins(sites, definition, (OpenNominalOrigins:NominalOrigins));
         return
     };
     if (at <= callable.signature) return;
@@ -1938,7 +1938,7 @@ func record_nominal_origins(nodes:const ExprNodes in N, names:const NameBindings
     } else {
         if (closed_primitive_nominal_origin(nodes, facts, links, views, at)) return
     };
-    set_nominal_origins(sites, definition, OpenNominalOrigins)
+    set_nominal_origins(sites, definition, (OpenNominalOrigins:NominalOrigins))
 }
 
 func direct_preparation_arrival(nodes:const ExprNodes in N, links:const NameWork in L,
@@ -3611,7 +3611,7 @@ func prepare_completion_context(nodes:const ExprNodes in N, tree:const ParseResu
             if (form == ModuleCallable && callable.signature < callable.body && callable.body < at &&
                 names[at].kind == callable_binding() && names[at].declaration == at && !names[at].template_body &&
                 sites[at].event != skipped_operand() && needs_body_check(demand, at)) {
-                set_nominal_origins(sites, at, CollectingNominalOrigins)
+                set_nominal_origins(sites, at, (CollectingNominalOrigins:NominalOrigins))
             }
         };
     };
