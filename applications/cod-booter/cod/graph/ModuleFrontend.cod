@@ -85,7 +85,7 @@ using "./../semantics/ExceptionConstructionFacts.cod" ExceptionConstructionFacts
 using "./../semantics/OperandChecking.cod" {
     OperandFacts, ScopedTextOutcomes, CallOwners, OperandCheckResult, ReturnRecovery, OmittedVoidNeeds,
     unsupported_case_subject, unsupported_case_pattern, unsupported_product_layout, unsupported_text_operation,
-    unsupported_transfer_signature, unproved_transfer_owner, unsupported_imported_call,
+    unsupported_transfer_signature, unproved_transfer_owner, unsupported_imported_call, unproved_call_target,
 };
 using "./../semantics/CompletionChecking.cod" {
     CompletionSites, CompletionCheckResult, DrainPrefixes, DrainPrefix, unsupported_case_transfer,
@@ -471,29 +471,41 @@ func check_procedure_symbol_signature(nodes:const ExprNodes in N, bindings:const
     return false
 }
 
-func procedure_publication_supported(nodes:const ExprNodes in N, bindings:const NameBindings in B,
-    selected:const SelectedExports in E, at:UInt64, used:UInt64, revision:UInt64) -> bool
+func selects_empty_procedure_symbol(bindings:const NameBindings in B, selected:const SelectedExports in E,
+    name:UInt64, used:UInt64) -> bool where {const owner B, const owner E} {
+    val target <- bindings[name].declaration;
+    return bindings[name].kind == symbolic_selection() && target < used &&
+        selected[target:AstRow].kind == symbol_export() && selected[target:AstRow].origin_module != 0:UInt64 &&
+        selected[target:AstRow].shape == niladic_void_procedure_symbol_shape()
+}
+
+func procedure_symbol_profile(nodes:const ExprNodes in N, bindings:const NameBindings in B,
+    selected:const SelectedExports in E, at:UInt64, used:UInt64, revision:UInt64) -> UInt8
     where {const owner N, const owner B, const owner E} {
-    val kind <- 0:UInt8;
-    val target <- no_node();
     return case nodes[at:AstRow] of {
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
                 (Publication { val name <- name, val nature <- nature, }) -> {
-                    kind <- bindings[name.index].kind;
-                    target <- bindings[name.index].declaration;
-                    if (kind == procedure_symbol_binding())
-                        return nature == ProcedureResource &&
-                            niladic_void_procedure_symbol(nodes, bindings, target, used, revision);
-                    if (nature != ProcedureResource) return true;
-                    return kind == symbolic_selection() && target < used &&
-                        selected[target:AstRow].kind == symbol_export() &&
-                        selected[target:AstRow].shape == niladic_void_procedure_symbol_shape()
+                    if (bindings[name.index].kind == procedure_symbol_binding()) {
+                        if (nature != ProcedureResource || !niladic_void_procedure_symbol(
+                            nodes, bindings, bindings[name.index].declaration, used, revision))
+                            return unsupported_procedure_symbol()
+                    } else {
+                        if (nature == ProcedureResource && !selects_empty_procedure_symbol(bindings, selected, name.index, used))
+                            return unsupported_procedure_symbol()
+                    };
+                    0:UInt8
                 };
-                (_) -> { true }
+                (SymbolicInvocation { val callee <-, }) -> {
+                    if (published_syntax_id(nodes, revision, at, callee) &&
+                        selects_empty_procedure_symbol(bindings, selected, callee.index, used))
+                        return unproved_call_target();
+                    0:UInt8
+                };
+                (_) -> { 0:UInt8 }
             }
         };
-        (Vacant) -> { true }
+        (Vacant) -> { 0:UInt8 }
     }
 }
 
@@ -643,6 +655,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
     val shape <- OtherSignatureSyntax;
     val pointer <- false;
     val generic_diagnostic <- 0:UInt8;
+    val procedure_diagnostic <- 0:UInt8;
     val scope <- no_node();
     for (at in 0:UInt64 .. used) {
         if (!emit_object && !result.has_source_bodies &&
@@ -652,8 +665,11 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
         if (inspect_procedure_symbol(nodes, revision, used, at, procedure_contract) &&
             !check_procedure_symbol_signature(nodes, bindings, work, procedure_contract, revision, used, result))
             return false;
-        if (!procedure_publication_supported(nodes, bindings, selected, at, used, revision)) {
-            binding_diagnostic(nodes, result, module_binding_failed(), unsupported_procedure_symbol(), at);
+        procedure_diagnostic <- procedure_symbol_profile(nodes, bindings, selected, at, used, revision);
+        if (procedure_diagnostic != 0:UInt8) {
+            binding_diagnostic(nodes, result,
+                if (procedure_diagnostic == unproved_call_target()) { module_operands_failed() } else { module_binding_failed() },
+                procedure_diagnostic, at);
             return false
         };
         scoped_site <- scoped_use_site(nodes, bindings, revision, at);
