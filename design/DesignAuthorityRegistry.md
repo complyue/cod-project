@@ -1,8 +1,10 @@
 # Design authority and value lineage
 
-Registry revision: 1476 · Audit date: 2026-12-02 (America/Los_Angeles)
+Registry revision: 1477 · Audit date: 2026-12-02 (America/Los_Angeles)
 
 ## Design authority
+
+At r1477 the [current discussion queue](#current-discussion-queue) has a stable filename and shows outstanding requests for user input first. The r1476 division of responsibilities is **continued**. [User request](../CHANGELOG.md#h-design-backlog-status-20261202)
 
 At r1476 [P-835](#p-835) records the fixed manager field, managed `make` and collection-author UB for using the wrong manager. P-815 is **continued** for placement and rebinding and superseded only for mandatory implementation-side manager-identity checking. [User decision](../CHANGELOG.md#h-make-by-reuser-20261202)
 
@@ -203,7 +205,7 @@ The scope table gives the confirmed boundary, exclusions and open questions for 
 
 ### Current discussion queue
 
-The design discussion owns the external working queue in `cod-project-worklogs/design-discussion-backlog-20261117.md`, under the workspace parent directory. A real program that exposes an unresolved observable choice takes priority. Record the question, governing contract and next decision trigger there. Mainline owns missing implementation evidence and cutover. The registry records each scope’s qualification and exclusions. [Review responsibilities](ImplementationArchitecture.md#design-review-and-delivery-responsibilities) · [Long-term design topics](../docs/DesignTopics.md)
+The design discussion owns the external working queue in `cod-project-worklogs/design-discussion-backlog.md`, under the workspace parent directory. Immediately below the title, show how many items currently need the user’s input, including zero. List any such items before topics awaiting a future trigger. A real program that exposes an unresolved observable choice takes priority. Record the question, governing contract and next decision trigger there. Mainline owns missing implementation evidence and cutover. The registry records each scope’s qualification and exclusions. [Review responsibilities](ImplementationArchitecture.md#design-review-and-delivery-responsibilities) · [Long-term design topics](../docs/DesignTopics.md)
 
 ## 2. Current document scopes
 

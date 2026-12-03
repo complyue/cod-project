@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-02 — Show requests for user input first in the design backlog
+
+<a id="h-design-backlog-status-20261202"></a>
+**H-DESIGN-BACKLOG-STATUS-20261202.** The project user requested an undated filename and a notice near the top when no item needs their participation. [Registry r1477](design/DesignAuthorityRegistry.md#current-discussion-queue) updates the [r1476 queue location](https://github.com/complyue/cod-project/blob/b25c317a1092852732cef43ee020e51fccfe4078/design/DesignAuthorityRegistry.md#current-discussion-queue). The design discussion maintains the queue and its input count. [User request](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50)
+
 ## 2026-12-02 — Use the destination collection’s manager for backing construction
 
 <a id="h-make-by-reuser-20261202"></a>
