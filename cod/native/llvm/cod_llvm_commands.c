@@ -1176,6 +1176,22 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
       cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, text, state->word, ""));
       return true;
     }
+    case COD_LLVM_HOST_WORKING_DIRECTORY: {
+      if (a >= slots || b >= slots || a == b || c || d) return false;
+      cod_llvm_supply_exception_site(state);
+      LLVMTypeRef integer = LLVMInt32TypeInContext(state->session->context);
+      LLVMTypeRef types[] = {state->pointer, state->pointer};
+      LLVMValueRef result = cod_llvm_allocate_words(state, 1);
+      LLVMBuildStore(builder, LLVMConstNull(state->pointer), result);
+      LLVMValueRef args[] = {cod_llvm_read_address(state, a), result};
+      LLVMValueRef status = cod_llvm_runtime_call(state, "cod_lang_lexical_working_directory", integer, types, args, 2);
+      LLVMValueRef unavailable = LLVMBuildICmp(builder, LLVMIntEQ, status,
+          LLVMConstInt(integer, COD_WORKING_DIRECTORY_UNAVAILABLE, false), "");
+      LLVMValueRef text = LLVMBuildLoad2(builder, state->pointer, result, "");
+      cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, text, state->word, ""));
+      cod_llvm_write_word(state, b, LLVMBuildZExt(builder, unavailable, state->word, ""));
+      return true;
+    }
     case COD_LLVM_ALLOCATE_WORDS:
       if (a >= slots || b == 0 || b > PTRDIFF_MAX / sizeof(uint64_t)) return false;
       cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, cod_llvm_allocate_words(state, b), state->word, ""));

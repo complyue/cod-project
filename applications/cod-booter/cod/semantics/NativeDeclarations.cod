@@ -1754,6 +1754,7 @@ export data SuppliedView =
     ImportedExtentFunction {} |
     ImportedRegionalCall {} |
     BoundHostProcessExit {} |
+    BoundHostWorkingDirectory {} |
     CheckedScalarPredicateCall {} |
     CheckedReadonlyCall { aggregate_loan:bool, } |
     CheckedWriterCall {} |

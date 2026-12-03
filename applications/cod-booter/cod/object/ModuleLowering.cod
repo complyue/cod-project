@@ -1,5 +1,5 @@
 using "./../semantics/OperandChecking.cod" { arm_result_mode, case_item_status, case_match_kind, case_guard_behavior, case_resume_mode, case_end_reachability, addition_call_kind, addition_copy_modes };
-using "./NativeCommands.cod" { host_arguments, host_argument_count, host_argument_at, host_process_exit, host_path };
+using "./NativeCommands.cod" { host_arguments, host_argument_count, host_argument_at, host_process_exit, host_path, host_working_directory };
 using "./../syntax/ParserStorage.cod" ExprPayload { IndexSelection };
 using "./../semantics/OperandChecking.cod" { observes_host_argument_count, observes_host_argument_item, observed_host_path };
 using "./../semantics/OperandChecking.cod" { has_byte_place, uses_c_record_storage };
@@ -100,7 +100,8 @@ using "./../syntax/ParserStorage.cod" AssignmentSyntax {
 };
 using "./../syntax/ParserStorage.cod" LiteralRange { EmptyLiteralRange, NonemptyLiteralRange, InvalidRange };
 using "./../syntax/ParserInput.cod" ParseResult;
-using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, find_interface, enum_type, host_process_exit_interface };
+using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, find_interface, enum_type,
+    host_process_exit_interface, host_working_directory_interface };
 using "./../semantics/ExceptionConstructionFacts.cod" ExceptionConstructionFacts;
 using "./../semantics/ExceptionPayload.cod" CaughtFieldUses;
 using "./ExceptionObjectLayout.cod" {
@@ -147,7 +148,7 @@ using "./ScopedObjectPlan.cod" {
 using "./../graph/ModuleExports.cod" {
     exception_root_identity, null_pointer_identity, missing_return_identity, unexpected_case_identity, unhandled_defer_identity,
     out_of_memory_identity, region_capacity_identity, invalid_capacity_identity,
-    index_out_of_bounds_identity, type_assertion_failed_identity, inexact_identity, assertion_failed_identity,
+    index_out_of_bounds_identity, type_assertion_failed_identity, inexact_identity, assertion_failed_identity, io_exception_identity,
     text_byte_export, text_slice_export, builder_append_export,
 };
 using "./NativeCommands.cod" {
@@ -1706,6 +1707,14 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
         if (plan.diagnostic != 0:UInt8) return;
         emit(code, plan, host_process_exit(), slot(first_argument), 0:UInt64);
         (state.live <- false):void;
+        return
+    };
+    if (!symbolic && host_working_directory_interface(interfaces, links[at].imported_interface)) {
+        val failed_lookup <- new_slot(plan);
+        prepare_owner_address(nodes, facts, code, plan, state, facts[at].owner, slot(at));
+        emit(code, plan, host_working_directory(), slot(at), failed_lookup);
+        guard_word(code, plan, state, failed_lookup, false, io_exception_identity(), first);
+        guard_word(code, plan, state, slot(at), true, out_of_memory_identity(), first);
         return
     };
     val intrinsic_kind <- facts[at].text_intrinsic;

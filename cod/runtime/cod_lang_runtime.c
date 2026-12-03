@@ -603,7 +603,7 @@ static char *host_executable_path(void) {
 #endif
 }
 
-static char *host_launch_directory(void) {
+static char *host_working_directory(void) {
 #if defined(__unix__) || defined(__APPLE__)
     return getcwd(NULL, 0);
 #else
@@ -613,7 +613,7 @@ static char *host_launch_directory(void) {
 }
 
 static int host_path_payload(unsigned path, struct cod_text **result) {
-    char *bytes = path == COD_HOST_EXECUTABLE ? host_executable_path() : host_launch_directory();
+    char *bytes = path == COD_HOST_EXECUTABLE ? host_executable_path() : host_working_directory();
     if (!bytes) {
         if (errno == ENOMEM) return COD_HOST_PATHS_OUT_OF_MEMORY;
         return path == COD_HOST_EXECUTABLE ? COD_HOST_EXECUTABLE_UNAVAILABLE : COD_HOST_LAUNCH_DIR_UNAVAILABLE;
@@ -649,6 +649,16 @@ int cod_lang_host_paths_prepare(unsigned requested, cod_lang_host_arguments **ow
 
 const void *cod_lang_host_path(const cod_lang_host_arguments *owner, unsigned path) {
     return path == COD_HOST_EXECUTABLE ? owner->executable : owner->launch_dir;
+}
+
+int cod_lang_lexical_working_directory(void **allocations, void **result) {
+    char *bytes = host_working_directory();
+    if (!bytes) return errno == ENOMEM ? COD_WORKING_DIRECTORY_OUT_OF_MEMORY : COD_WORKING_DIRECTORY_UNAVAILABLE;
+    struct cod_text *text = lexical_text(allocations, (const uint8_t *)bytes, strlen(bytes));
+    free(bytes);
+    if (!text) return COD_WORKING_DIRECTORY_OUT_OF_MEMORY;
+    *result = text;
+    return COD_WORKING_DIRECTORY_READY;
 }
 
 static int utf8_boundary(const struct cod_text *text, uint64_t at) {
