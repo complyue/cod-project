@@ -388,11 +388,14 @@ func prepare_construction(cases:const ConstructorCaseFacts in C, links:const Nam
     return at
 }
 
-func stored_extent_offset(layouts:const AggregateFacts in L, field:UInt64, module:UInt64)
-    -> UInt64 where {const owner L} {
-    if (module != 0:UInt64 || field >= layouts.size || layouts[field].words != 2:UInt64)
-        return no_node();
-    return layouts[field].offset
+func stored_extent_offset(layouts:const AggregateFacts in L, interfaces:const ModuleInterfaces in I,
+    published:UInt64, field:UInt64, module:UInt64) -> UInt64 where {const owner L, const owner I} {
+    if (module == 0:UInt64) {
+        if (field >= layouts.size || layouts[field].words != 2:UInt64) return no_node();
+        return layouts[field].offset
+    };
+    if (field >= published || interfaces[field:InterfaceRow].object_words != 2:UInt64) return no_node();
+    return interfaces[field:InterfaceRow].object_offset
 }
 
 func prepare_placed_product_fields(cases:const ConstructorCaseFacts in C, links:const NameWork in N,
@@ -485,13 +488,7 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
         };
         if (operand >= item) return item;
         offset <- if (erased_edge) {
-            if (record.defining_module == 0:UInt64) {
-                stored_extent_offset(layouts, field, record.defining_module)
-            } else {
-                if (field < published && interfaces[field:InterfaceRow].object_words == 2:UInt64) {
-                    (interfaces[field:InterfaceRow].object_offset)
-                } else { no_node() }
-            }
+            stored_extent_offset(layouts, interfaces, published, field, record.defining_module)
         } else { field_word_offset(record.defining_module, field, layouts, interfaces, published, nested == no_node()) };
         next <- if (item == last) { no_node() } else { (links[item].next) };
         if (offset >= words || (item != last && (next <= item || next > last))) return item;
@@ -925,7 +922,7 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                 }):void
             };
             StoredExtentField { val receiver <-, val owner_site <-, val record <-, val field <-, } -> {
-                offset <- stored_extent_offset(layouts, field, record.defining_module);
+                offset <- stored_extent_offset(layouts, interfaces, published, field, record.defining_module);
                 if (offset == no_node()) return at;
                 (plans[at] <- make ProjectStoredExtent {
                     receiver <- receiver; owner_site <- owner_site; offset <- offset
