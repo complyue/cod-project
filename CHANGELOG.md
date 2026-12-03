@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-02 — Use the host argument count in the command example
+
+<a id="k-host-argv-example-20261202"></a>
+**K-HOST-ARGV-EXAMPLE-20261202.** [D-15 r113→114](design/ModuleWorlds.md#command-body-and-host-modules) applies the [array size decision](#h-array-size-operator-default-20261202) to the [previous command example](https://github.com/complyue/cod-project/blob/87376f00382074efdb78f40d7916b0316d8c8019/design/ModuleWorlds.md#command-body-and-host-modules). The command calls the helper and both read `argv.size`. Written separators delimit the module items. The [ordinary host-module decision](#h-ordinary-host-modules-20261201) and its launch, availability and exit behavior continue.
+
 ## 2026-12-02 — Let the defining type choose reuse fields per instance
 
 <a id="h-canonical-reuse-family-20261202"></a>
