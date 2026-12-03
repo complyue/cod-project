@@ -248,6 +248,7 @@ export data NameWorkSlot {
     imported_ref_slot:bool,
     imported_target_readonly:UInt8,
     imported_owner_readonly:UInt8,
+    # The high bit carries the formal's lexical field representation requirement.
     imported_passes_owner:UInt8,
     imported_failure_checked:UInt8,
     enum_code:UInt64,
