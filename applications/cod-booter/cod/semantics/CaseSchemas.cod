@@ -227,8 +227,8 @@ func value_product_initializer(nodes:const ExprNodes in N, names:const NameBindi
 }
 
 export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const NameBindings in B,
-    selected:const SelectedExports in E, work:const NameWork in W, used:UInt64, revision:UInt64)
-    -> bool where {const owner N, const owner B, const owner E, const owner W} {
+    selected:const SelectedExports in E, work:const NameWork in W, aggregate:const AggregateFacts in A, used:UInt64, revision:UInt64)
+    -> bool where {const owner N, const owner B, const owner E, const owner W, const owner A} {
     ref index = make IndexSites { target <- no_node(); index <- no_node() };
     ref field = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
     ref formal = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal };
@@ -238,13 +238,25 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const 
     ref local = make LocalBindingSites {
         binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false;
     };
+    ref placed_record = make ConstructionSites {
+        requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
+        initializer <- no_node(); contents <- no_node()
+    };
     val requested <- no_node();
     for (at in 0:UInt64 .. used) {
         if (inspect_local_binding(nodes, revision, used, at, local) &&
             (local.mode == ValueLocal || local.mode == ReferenceLocal)) {
             requested <- value_product_initializer(nodes, names, selected, local.initializer, used, revision);
             if (requested != no_node() && (local.mode == ValueLocal || names[requested].kind == ordinary_selection()))
-                return true
+                return true;
+            if (local.mode == ReferenceLocal &&
+                inspect_construction(nodes, revision, used, local.initializer, placed_record) == BracedConstruction &&
+                placed_record.requested < at && placed_record.placement < at &&
+                names[placed_record.placement].kind == owner_binding() &&
+                names[placed_record.requested].kind == record_type()) {
+                requested <- names[placed_record.requested].declaration;
+                if (requested < aggregate.size && aggregate[requested].storage == NonBitsAggregate) return true
+            }
         };
         if (names[at].kind == sum_constructor_binding() ||
             work[at].inline_sum_initializer || is_array_construction(work, at) ||
@@ -684,8 +696,7 @@ func remember_product_root_input(nodes:const ExprNodes in N, names:const NameBin
         parameters <- no_node(); name <- no_node(); schema <- no_node(); readonly <- false
     };
     if (!inspect_structural_owner(nodes, revision, used, role, required)) return;
-    val matches <- member < products.size && products[member].module == module &&
-        products[member].root_schema_module == type_module(names, selected, required.schema, module) &&
+    val matches <- member < products.size && products[member].root_schema_module == type_module(names, selected, required.schema, module) &&
         products[member].root_schema == type_identity(names, selected, required.schema);
     val compatible <- case facts[role] of {
         ProductRootInput { val compatible <-, } -> compatible && matches;

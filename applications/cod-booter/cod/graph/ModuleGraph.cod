@@ -2145,7 +2145,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     if (result.has_closed_application) { (result.requires_operand_checks <- true):void };
     val source_call_profile <- if (native) { no_node() } else { first_source_call_profile(views, used) };
     val object_cases <- native &&
-        (result.has_closed_application || needs_object_aggregate_plan(nodes, names, selected, work, used, revision));
+        (result.has_closed_application || needs_object_aggregate_plan(nodes, names, selected, work, aggregate_facts, used, revision));
     val source_cases <- !native && (source_call_profile != no_node() ||
         needs_constructor_case_plan(nodes, names, selected, views, used, revision));
     if (object_cases && !prepare_object_array_operands(nodes, names, selected, published_interfaces,
