@@ -144,7 +144,7 @@ using "./ModuleExportStorage.cod" published_region_root;
 using "./ModuleExports.cod" region_schema_export;
 using "./../semantics/GenericBodyChecking.cod" {
     GenericObjectCounts, GenericObjectBodies, GenericObjectBody, GenericBodyPlan,
-    GenericBodyOperations, GenericBodyOperation { NoGenericOperation },
+    GenericBodyOperations, GenericBodyOperation { NoGenericOperation, RequireGenericField },
 };
 using "./../semantics/GenericTypes.cod" { GenericMethodEntries, GenericMethodEntry, GenericMethodKey };
 using "./ModuleExportStorage.cod" InterfacePayload { GenericCallable };
@@ -2896,7 +2896,7 @@ func copy_generic_units(bodies:const GenericObjectBodies in F, staged:const Nati
     count:UInt64, command_first:UInt64, literal_past:UInt64,
     units:NativeUnitRows in G, unit_first:UInt64, methods:GenericMethodEntries in G, method_first:UInt64,
     operations:const GenericBodyOperations in F, field_operations:GenericBodyOperations in G,
-    fields_first:UInt64) -> void where {const owner F, owner G} {
+    fields_first:UInt64) -> bool where {const owner F, owner G} {
     val published <- 0:UInt64;
     val field_next <- fields_first;
     for (at in 0:UInt64 .. count) {
@@ -2914,11 +2914,17 @@ func copy_generic_units(bodies:const GenericObjectBodies in F, staged:const Nati
         methods[published].allocation <- bodies[at].method.allocation;
         methods[published].fields_first <- field_next;
         for (field in bodies[at].method.fields_first .. bodies[at].method.fields_past) {
-            field_operations[field_next] <- operations[field];
-            (field_next <- field_next + 1:UInt64):void
+            case operations[field] of {
+                RequireGenericField { val formal <-, } -> {
+                    field_operations[field_next] <- make RequireGenericField { formal <- formal };
+                    (field_next <- field_next + 1:UInt64):void
+                };
+                _ -> { return false }
+            }
         };
         (methods[published].fields_past <- field_next):void
     };
+    return true
 }
 
 proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgressRows in F,
@@ -3029,8 +3035,9 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
         write_unit_row(units, objects.unit_used, command_first, ordinary_past, literal_first, literal_past, key_first, key_past,
                        sizes[0:UInt64].source_bytes, progress[0:UInt64].labels, progress[0:UInt64].slots);
     };
-    copy_generic_units(generic_bodies, generic_units, generic.count, command_first,
-        literal_past, units, private_first, objects.methods, objects.method_used, generic_operations, objects.method_fields, fields_first);
+    if (!copy_generic_units(generic_bodies, generic_units, generic.count, command_first, literal_past,
+        units, private_first, objects.methods, objects.method_used, generic_operations, objects.method_fields, fields_first))
+        return ScratchFailed;
     ref selections = make ModuleSelectionRanges {
         exports_first <- export_first; exports_past <- export_past; private_past <- named_past;
         defaults_first <- default_first; defaults_past <- default_past
