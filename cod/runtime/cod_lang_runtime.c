@@ -325,9 +325,17 @@ static void release_lexical_extent(void *allocation) {
     free(extent);
 }
 
+struct cod_region_controller {
+    cod_region_storage storage;
+    cod_lang_region_reuser reuser;
+};
+
+/* Successful region offsets fit in PTRDIFF_MAX. */
+static const cod_lang_region_reuser no_reuser = {0, UINT64_MAX};
+
 #if defined(MAP_ANONYMOUS)
 struct cod_host_region {
-    cod_region_storage storage;
+    struct cod_region_controller controller;
     size_t page_size;
 };
 
@@ -409,6 +417,7 @@ static uint64_t reserve_growable_region(cod_region_storage *storage, uint64_t by
 
 void *cod_lang_region_acquire(uint64_t capacity) {
     if (capacity > PTRDIFF_MAX) return NULL;
+    struct cod_region_controller *controller;
 #if defined(MAP_ANONYMOUS)
     const long page_size = sysconf(_SC_PAGESIZE);
     if (page_size <= 0) return NULL;
@@ -420,16 +429,19 @@ void *cod_lang_region_acquire(uint64_t capacity) {
         free(region);
         return NULL;
     }
-    region->storage = (cod_region_storage){bytes, (size_t)capacity, 0, activate_region_pages, close_host_region};
     region->page_size = (size_t)page_size;
-    return &region->storage;
+    controller = &region->controller;
+    controller->storage = (cod_region_storage){bytes, (size_t)capacity, 0, activate_region_pages, close_host_region};
 #else
-    cod_region_storage *region = calloc(1, sizeof(*region));
-    if (!region) return NULL;
-    if (cod_region_storage_open(region, (size_t)capacity) == COD_REGION_STORAGE_OK) return region;
-    free(region);
-    return NULL;
+    controller = calloc(1, sizeof(*controller));
+    if (!controller) return NULL;
+    if (cod_region_storage_open(&controller->storage, (size_t)capacity) != COD_REGION_STORAGE_OK) {
+        free(controller);
+        return NULL;
+    }
 #endif
+    controller->reuser = no_reuser;
+    return &controller->storage;
 }
 
 uint64_t cod_lang_region_acquire_growable(uint64_t capacity_hint, uint64_t max_capacity,
@@ -465,12 +477,12 @@ uint64_t cod_lang_region_acquire_growable(uint64_t capacity_hint, uint64_t max_c
     const size_t prefault = capacity_hint < length ? (size_t)capacity_hint : length;
     if (prefault) (void)madvise(base, prefault, MADV_POPULATE_WRITE);
 #endif
-    region->backing.storage = (cod_region_storage){
-        base, length, 0, grow_region_pages, close_host_region
+    region->backing.controller = (struct cod_region_controller){
+        {base, length, 0, grow_region_pages, close_host_region}, no_reuser
     };
     region->backing.page_size = page_size;
     region->limit = max_capacity == COD_RUNTIME_REGION_NO_LIMIT ? (size_t)PTRDIFF_MAX : (size_t)max_capacity;
-    *result = &region->backing.storage;
+    *result = &region->backing.controller.storage;
     return 0;
 #else
     (void)capacity_hint;
@@ -514,6 +526,24 @@ void cod_lang_region_release(void *owner) {
     if (!owner) return;
     cod_region_storage_release(owner);
     free(owner);
+}
+
+uint64_t cod_lang_region_reuser_current(const void *owner, cod_lang_region_reuser *binding) {
+    const struct cod_region_controller *controller = owner;
+    *binding = controller->reuser;
+    return binding->manager_offset != no_reuser.manager_offset;
+}
+
+void cod_lang_region_reuser_enter(void *owner, uint64_t claim_token, uint64_t manager_offset,
+                                  cod_lang_region_reuser *previous) {
+    struct cod_region_controller *controller = owner;
+    *previous = controller->reuser;
+    controller->reuser = (cod_lang_region_reuser){claim_token, manager_offset};
+}
+
+void cod_lang_region_reuser_leave(void *owner, const cod_lang_region_reuser *previous) {
+    struct cod_region_controller *controller = owner;
+    controller->reuser = *previous;
 }
 
 void *cod_lang_lexical_extent_allocate(void **allocations, uint64_t bytes, uint64_t alignment) {

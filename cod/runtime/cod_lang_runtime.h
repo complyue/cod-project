@@ -44,6 +44,20 @@ void *cod_lang_region_address(void *owner, uint64_t offset, uint64_t bytes);
 /* Available bytes in the current mapping, subject to the owner's hard budget. */
 uint64_t cod_lang_region_remaining(const void *owner);
 void cod_lang_region_release(void *owner);
+
+typedef struct cod_lang_region_reuser {
+    uint64_t claim_token, manager_offset;
+} cod_lang_region_reuser;
+
+/* Private synchronous bindings on a live language region controller.
+   Enter receives a checked owner-relative manager offset and saves the old
+   pair in caller-owned storage for its matching leave.
+   Current copies the pair and returns one when a manager is bound. */
+uint64_t cod_lang_region_reuser_current(const void *owner, cod_lang_region_reuser *binding);
+void cod_lang_region_reuser_enter(void *owner, uint64_t claim_token, uint64_t manager_offset,
+                                  cod_lang_region_reuser *previous);
+void cod_lang_region_reuser_leave(void *owner, const cod_lang_region_reuser *previous);
+
 void *cod_lang_acquire_deferred_aggregate(uint64_t members, uint64_t *failure_category);
 void cod_lang_retain_deferred_failure(void *aggregate, uint64_t position, uint64_t category, uint64_t site,
                                       uint64_t requested, uint64_t available, uint64_t cause, void *owner,
