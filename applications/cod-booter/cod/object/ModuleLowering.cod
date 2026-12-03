@@ -340,6 +340,7 @@ data LoweringState {
 
 data ExceptionDestinations {
     failure:UInt64,
+    actor:UInt64,
     returned:UInt64,
     case_join:UInt64,
     case_next:UInt64,
@@ -694,6 +695,7 @@ func dispose_on_exit(code:NativeCommands in C, plan:NativePlan in P, state:Lower
 func protect_exception_owner(plan:NativePlan in P, state:LoweringState in R,
     outer:ExceptionDestinations in O) -> void where {owner P, owner R, owner O} {
     outer.failure <- state.exception_target;
+    outer.actor <- state.actor_target;
     outer.returned <- state.return_target;
     outer.case_join <- state.case_join;
     outer.case_next <- state.case_next;
@@ -704,6 +706,7 @@ func protect_exception_owner(plan:NativePlan in P, state:LoweringState in R,
     outer.pending_break <- state.pending_break;
     outer.pending_scan <- state.pending_scan;
     state.exception_target <- exception_exit(plan, outer.failure);
+    if (plan.actor_outcomes) { (state.actor_target <- exception_exit(plan, outer.actor)):void };
     state.return_target <- exception_exit(plan, outer.returned);
     state.case_join <- exception_exit(plan, outer.case_join);
     state.case_next <- exception_exit(plan, outer.case_next);
@@ -719,12 +722,16 @@ func protect_exception_owner(plan:NativePlan in P, state:LoweringState in R,
 func leave_exception_owner(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
     held:UInt64, outer:const ExceptionDestinations in O) -> void where {owner C, owner P, owner R, const owner O} {
     dispose_on_exit(code, plan, state, state.exception_target, held, outer.failure, outer.local_view, outer.protected_view);
+    if (plan.actor_outcomes) {
+        dispose_on_exit(code, plan, state, state.actor_target, held, outer.actor, outer.local_view, outer.protected_view)
+    };
     dispose_on_exit(code, plan, state, state.return_target, held, outer.returned, outer.local_view, outer.protected_view);
     if (state.case_completed) { dispose_on_exit(code, plan, state, state.case_join, held, outer.case_join, outer.local_view, outer.protected_view) };
     if (state.case_resumed) { dispose_on_exit(code, plan, state, state.case_next, held, outer.case_next, outer.local_view, outer.protected_view) };
     if (state.pending_break) { dispose_on_exit(code, plan, state, state.break_landing, held, outer.breaking, outer.local_view, outer.protected_view) };
     if (state.pending_scan) { dispose_on_exit(code, plan, state, state.scan_landing, held, outer.scanning, outer.local_view, outer.protected_view) };
     state.exception_target <- outer.failure;
+    state.actor_target <- outer.actor;
     state.return_target <- outer.returned;
     state.case_join <- outer.case_join;
     state.case_next <- outer.case_next;
@@ -2720,7 +2727,7 @@ func lower_owned_handler(nodes:const ExprNodes in N, names:const NameBindings in
         emit(code, plan, copy_word(), slot(caught.binding), held)
     };
     ref departures = make ExceptionDestinations {
-        failure <- no_node(); returned <- no_node(); case_join <- no_node(); case_next <- no_node();
+        failure <- no_node(); actor <- no_node(); returned <- no_node(); case_join <- no_node(); case_next <- no_node();
         breaking <- no_node(); scanning <- no_node();
         completed_case <- false; resumed_case <- false; pending_break <- false; pending_scan <- false;
         local_view <- no_node(); protected_view <- no_node()
@@ -2930,7 +2937,7 @@ func lower_try(nodes:const ExprNodes in N, names:const NameBindings in B, links:
         val saved <- suspend_cleanup(code, plan);
         val held <- saved_exception_owner(plan, saved);
         ref departures = make ExceptionDestinations {
-            failure <- no_node(); returned <- no_node(); case_join <- no_node(); case_next <- no_node();
+            failure <- no_node(); actor <- no_node(); returned <- no_node(); case_join <- no_node(); case_next <- no_node();
             breaking <- no_node(); scanning <- no_node();
             completed_case <- false; resumed_case <- false; pending_break <- false; pending_scan <- false;
             local_view <- no_node(); protected_view <- no_node()
@@ -3953,8 +3960,10 @@ func lower_region_acquisition(nodes:const ExprNodes in N, names:const NameBindin
     if (words == 0:UInt64) return;
 
     val outer_failure <- state.exception_target;
+    val outer_actor <- state.actor_target;
     val abandoned <- new_block(plan);
     state.exception_target <- abandoned;
+    state.actor_target <- abandoned;
     val offset <- new_slot(plan);
     val root <- new_slot(plan);
     command(code, plan, region_reserve(), offset, slot(at), extent, 8:UInt64);
@@ -3967,8 +3976,12 @@ func lower_region_acquisition(nodes:const ExprNodes in N, names:const NameBindin
     if (state.live) { finish_block(code, plan, state, complete) };
     position(code, plan, state, abandoned);
     emit(code, plan, region_release(), slot(at), 0:UInt64);
-    finish_block(code, plan, state, outer_failure);
+    if (plan.actor_outcomes && outer_actor != no_node()) {
+        command(code, plan, branch_equal(), pending_category(), 0:UInt64, outer_actor, outer_failure);
+        (state.live <- false):void
+    } else { finish_block(code, plan, state, outer_failure) };
     state.exception_target <- outer_failure;
+    state.actor_target <- outer_actor;
     if (complete != no_node()) { position(code, plan, state, complete) }
 }
 
@@ -4739,7 +4752,7 @@ func lower_constructing_throw(nodes:const ExprNodes in N, names:const NameBindin
     emit(code, plan, word_constant(), header, 0:UInt64);
     command(code, plan, store_exception_field(), header, root, 16:UInt64, 8:UInt64);
     ref departures = make ExceptionDestinations {
-        failure <- no_node(); returned <- no_node(); case_join <- no_node(); case_next <- no_node();
+        failure <- no_node(); actor <- no_node(); returned <- no_node(); case_join <- no_node(); case_next <- no_node();
         breaking <- no_node(); scanning <- no_node();
         completed_case <- false; resumed_case <- false; pending_break <- false; pending_scan <- false;
         local_view <- no_node(); protected_view <- no_node()
