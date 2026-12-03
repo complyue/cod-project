@@ -5862,11 +5862,14 @@ class LLVMEmission {
         auto *owner = fact.regional_storage ? selected_owner(expr) : nullptr;
         auto *layout = owner ? regional_product_layout(schema) : product_layout(schema);
         auto *address = allocate_aggregate(expr, layout, owner);
+        // A field initializer can grow the backing before the product is published.
+        auto *offset = owner && !fact.callee && !discard ? regional_locator(owner, address) : nullptr;
         if (const auto *root = std::get_if<CheckedOperation::PlacementRoot>(&fact.selected_root))
           capture_placement_root(*root, schema, address, owner);
         if (fact.callee) emit_product_initializer(expr, address, layout, owner);
         else emit_product_initializers(expr, address, owner);
         if (!reachable()) return nullptr;
+        if (offset) address = region_address(owner, offset, llvm::ConstantExpr::getSizeOf(layout));
         return discard ? empty_scalar() : address;
       }
       llvm::Value *address;

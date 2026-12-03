@@ -6330,12 +6330,16 @@ class BodyExtraction {
       binding.nullable = nullable;
       if (fixed && !receiving && initial && type.kind == Type::array)
         binding.regional_inline_array = selected_regional_inline_array(input, *initial);
-      if (fixed && !receiving && !value && !nullable && initial->view && !initial->nullable_view &&
+      if (!receiving && !value && !nullable && initial->view && !initial->nullable_view &&
           !initial->prepared_reference && body_.instance.frame.region_controllers.contains(owner) &&
-          (type.kind == Type::array || extraction_.reference_product(type))) {
+          (type.kind == Type::product || (fixed && type.kind == Type::array))) {
         const auto &selection = ungrouped_expression(input);
         const auto &selected = body_.instance.operations.at(&selection);
-        binding.retained_regional_target =
+        if (selection.kind == Kind::make_object && type.kind == Type::product &&
+            selection.initializer_block && !selected.callee && selected.regional_storage)
+          binding.retained_regional_target = true;
+        else if (fixed && (type.kind == Type::array || extraction_.reference_product(type)))
+          binding.retained_regional_target =
             (selection.kind == Kind::field && selected.product_field && selected.regional_storage) ||
             (selection.kind == Kind::name && selected.binding &&
              body_.instance.bindings.at(*selected.binding).retained_regional_target);
