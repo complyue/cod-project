@@ -212,6 +212,11 @@ export func host_working_directory() -> UInt8 { return 99:UInt8 }
 export func actor_completion() -> UInt8 { return 100:UInt8 }
 export func growable_region_acquire() -> UInt8 { return 101:UInt8 }
 export func workspace_region_acquire() -> UInt8 { return 102:UInt8 }
+export func graph_acquire() -> UInt8 { return 103:UInt8 }
+export func graph_width() -> UInt8 { return 104:UInt8 }
+export func graph_root() -> UInt8 { return 105:UInt8 }
+export func load_u32() -> UInt8 { return 106:UInt8 }
+export func store_u32() -> UInt8 { return 107:UInt8 }
 export func request_actor_completion() -> UInt64 { return 0:UInt64 }
 export func pending_actor_completion() -> UInt64 { return 1:UInt64 }
 export func called_actor_completion() -> UInt64 { return 2:UInt64 }

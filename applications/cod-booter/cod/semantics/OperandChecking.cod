@@ -567,6 +567,18 @@ func set_byte_place(facts:OperandFacts in F, at:UInt64, enabled:bool) -> void wh
     (facts[at].operation_checks <- with_operand_flag(facts[at].operation_checks, 128:UInt64, enabled)):void
 }
 
+export func region_scalar_bytes(facts:const OperandFacts in F, at:UInt64) -> UInt64 where {const owner F} {
+    val code <- facts[at].operation_checks / 288230376151711744:UInt64 % 4:UInt64;
+    if (code == 3:UInt64) return 8:UInt64;
+    if (code == 2:UInt64) return 4:UInt64;
+    return code
+}
+
+func set_region_scalar_bytes(facts:OperandFacts in F, at:UInt64, bytes:UInt64) -> void where {owner F} {
+    val flags <- with_operand_flag(facts[at].operation_checks, 288230376151711744:UInt64, bytes == 1:UInt64 || bytes == 8:UInt64);
+    (facts[at].operation_checks <- with_operand_flag(flags, 576460752303423488:UInt64, bytes == 4:UInt64 || bytes == 8:UInt64)):void
+}
+
 export func uses_c_record_storage(facts:const OperandFacts in F, at:UInt64) -> bool where {const owner F} {
     return (facts[at].operation_checks / 256:UInt64) % 2:UInt64 != 0:UInt64
 }
@@ -1027,6 +1039,7 @@ func copy_fact(facts:OperandFacts in F, destination:UInt64, source:UInt64) -> vo
     facts[destination].array_scalar <- facts[source].array_scalar;
     facts[destination].array_member <- facts[source].array_member;
     set_byte_place(facts, destination, has_byte_place(facts, source));
+    set_region_scalar_bytes(facts, destination, region_scalar_bytes(facts, source));
     facts[destination].array_place <- with_array_payload_readiness(facts[destination].array_place, array_payload_readiness(facts, source));
     set_c_record_storage(facts, destination, uses_c_record_storage(facts, source));
     facts[destination].array_element_module <- facts[source].array_element_module;
@@ -2186,6 +2199,7 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
     facts[at].target_readonly <- if (type_name == no_node()) { (facts[initializer].target_readonly) } else { readonly };
     facts[at].reservation <- facts[initializer].reservation;
     set_byte_place(facts, at, has_byte_place(facts, initializer));
+    set_region_scalar_bytes(facts, at, region_scalar_bytes(facts, initializer));
     set_operand_text_nul(facts, at, operand_text_nul(facts, initializer));
     if (pointer) {
         facts[at].target_presence <- facts[initializer].target_presence;
@@ -3229,6 +3243,7 @@ func check_local_rebind(nodes:const ExprNodes in N, names:const NameBindings in 
             (supplied != borrowed_ref() && supplied != local_place() && !(pointer && supplied == nullable_ptr())) ||
             !same_operand_type(facts, destination, input)) return wrong_operand_type();
         if (has_byte_place(facts, destination) != has_byte_place(facts, input)) return unproved_operand();
+        if (region_scalar_bytes(facts, destination) != region_scalar_bytes(facts, input)) return unproved_operand();
         if (uses_c_record_storage(facts, destination) != uses_c_record_storage(facts, input)) return unsupported_product_layout();
     };
     val owner_site <- facts[destination].owner;
@@ -3239,6 +3254,7 @@ func check_local_rebind(nodes:const ExprNodes in N, names:const NameBindings in 
     set_fact(facts, at, facts[destination].kind, mode, owner_site, facts[destination].identity, 0:UInt8);
     facts[at].identity_module <- facts[destination].identity_module;
     set_byte_place(facts, at, has_byte_place(facts, destination));
+    set_region_scalar_bytes(facts, at, region_scalar_bytes(facts, destination));
     if (pointer) { (facts[at].target_presence <- facts[input].target_presence):void };
     (facts[at].target_readonly <- facts[destination].target_readonly):void;
     return 0:UInt8
@@ -8990,7 +9006,8 @@ func merge_arm_result(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UI
         return 0:UInt8;
     } else {};
     val byte_place <- has_byte_place(facts, arm);
-    if (has_byte_place(facts, at) != byte_place) return unproved_result_contract();
+    val graph_width <- region_scalar_bytes(facts, arm);
+    if (has_byte_place(facts, at) != byte_place || region_scalar_bytes(facts, at) != graph_width) return unproved_result_contract();
     val identity <- facts[at].identity;
     val owner_site <- facts[at].owner;
     if (owner_site == no_node() || facts[arm].owner == no_node()) return unproved_owner();
@@ -9008,6 +9025,7 @@ func merge_arm_result(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UI
     facts[at].target_readonly <- readonly;
     facts[at].reservation <- reservation;
     set_byte_place(facts, at, byte_place);
+    set_region_scalar_bytes(facts, at, graph_width);
     if (present == facts[arm].target_presence) { (facts[at].target_presence <- present):void; } else {};
     if (selected == facts[arm].selection) { (facts[at].selection <- selected):void; } else {};
     return 0:UInt8;
@@ -9441,6 +9459,7 @@ func prepare_reference_case(nodes:const ExprNodes in N, names:const NameBindings
     set_fact(facts, pattern, kind, borrowed_ref(), owner_site, identity, 0:UInt8);
     facts[pattern].identity_module <- module;
     set_byte_place(facts, pattern, has_byte_place(facts, subject));
+    set_region_scalar_bytes(facts, pattern, region_scalar_bytes(facts, subject));
     facts[pattern].target_readonly <- if (subject_readonly || receiver.readonly) { 1:UInt8 } else { 0:UInt8 };
     if (kind == c_string_kind()) { set_operand_text_nul(facts, pattern, (nul_absent():UInt64)) };
     return 0:UInt8
@@ -11382,7 +11401,7 @@ func check_case_projection(nodes:const ExprNodes in N, names:const NameBindings 
 }
 
 func check_region_root_field(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
-    owner_site:UInt64, type:const DeclaredType in T, readonly:bool) -> UInt8
+    owner_site:UInt64, type:const DeclaredType in T, readonly:bool, scalar_bytes:UInt64) -> UInt8
     where {const owner N, owner F, const owner T} {
     if (owner_site >= at) return unproved_owner();
     val access <- region_holder_access(nodes, owner_site);
@@ -11397,6 +11416,8 @@ func check_region_root_field(nodes:const ExprNodes in N, facts:OperandFacts in F
     facts[at].identity_module <- type.defining_module;
     facts[at].selection <- at;
     facts[at].target_readonly <- if (readonly || access == ReadonlyRegionHolder) { 1:UInt8 } else { 0:UInt8 };
+    set_byte_place(facts, at, scalar_bytes == 1:UInt64 || kind == scalar_u8() || kind == scalar_bool());
+    set_region_scalar_bytes(facts, at, scalar_bytes);
     return 0:UInt8
 }
 
@@ -13712,8 +13733,8 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 };
                 return 0:UInt8
             };
-            RegionRootField { val owner_site <-, val type <- value_type, val readonly <-, } -> {
-                return check_region_root_field(nodes, facts, at, owner_site, type, readonly)
+            RegionRootField { val owner_site <-, val type <- value_type, val readonly <-, val scalar_bytes <-, } -> {
+                return check_region_root_field(nodes, facts, at, owner_site, type, readonly, scalar_bytes)
             };
             RegionFactoryCallee -> { return 0:UInt8 };
             IndexedCaseSubject {

@@ -132,7 +132,7 @@ export data ConstructorCaseFact =
     RegionLocalAcquisition { input:UInt64, schema:UInt64, } |
     RegionParameter { schema:UInt64, place:UInt64, } |
     RegionLocalTransfer { source:UInt64, acquisition:UInt64, } |
-    RegionRootField { owner_site:UInt64, field:UInt64, value_type:DeclaredType, readonly:bool, stored:bool, } |
+    RegionRootField { owner_site:UInt64, field:UInt64, value_type:DeclaredType, readonly:bool, stored:bool, scalar_bytes:UInt64, } |
     RegionReferenceInitializer {
         acquisition:UInt64, field:UInt64, operand:UInt64, value_type:DeclaredType,
     } |
@@ -3059,7 +3059,13 @@ func prepare_region_root_field(source:const SourceBytes in S, nodes:const ExprNo
         !(native_scalar(type.kind) || type.kind == enum_type() ||
           (type.kind == record_type() && case_bits_type(type, aggregate, interfaces, published)))))
         return case_problem(report, selection.field, unsupported_bits_construction());
-    facts[at] <- make RegionRootField { owner_site <- holder; field <- field; value_type <- type; readonly <- readonly; stored <- stored };
+    val scalar_bytes <- if (stored || type.kind == record_type() || field >= aggregate.size) {
+        0:UInt64
+    } else { (aggregate[field].backed.size32) };
+    facts[at] <- make RegionRootField {
+        owner_site <- holder; field <- field; value_type <- type; readonly <- readonly; stored <- stored;
+        scalar_bytes <- scalar_bytes
+    };
     return true
 }
 
@@ -3457,7 +3463,7 @@ func prepare_product_root(source:const SourceBytes in S, nodes:const ExprNodes i
         (!readonly && actual_readonly)) return case_problem(report, view.actual_root, unsupported_bits_construction());
     facts[placement] <- make RegionRootField {
         owner_site <- owner_site; field <- actual; value_type <- actual_type;
-        readonly <- readonly; stored <- true
+        readonly <- readonly; stored <- true; scalar_bytes <- 0:UInt64
     };
     return true
 }

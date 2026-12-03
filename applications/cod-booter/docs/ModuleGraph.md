@@ -223,7 +223,7 @@ Count each distinct spelling the compiler must retain after a visit closes, incl
 
 ### Graph and StringTable capacity options
 
-The booter accepts both limits for declaration checking, provider generation and the `cod-booter SOURCE OUTPUT` object command. Each invocation applies them to its compilation graph. The factory passes the byte ceiling as `max_backing_size`. The seed-built booter charges the complete logical backing, including its header. The initial sizing hint is independent. The compiler's private workspace acquisition selects stable virtual reservation with sparse page activation. The StringTable option limits the number of entries.
+The booter accepts both limits for declaration checking, provider generation and the `cod-booter SOURCE OUTPUT` object command. Each invocation applies them to its compilation graph. The factory passes the byte ceiling as `max_backing_size` and charges the complete logical backing, including its header. The initial sizing hint is independent. The compiler's private workspace acquisition selects stable virtual reservation with sparse page activation. The StringTable option limits the number of entries.
 
 | Option | Unit of a bare integer | Suffix multipliers (case-insensitive) | Initial default |
 | --- | --- | --- | --- |

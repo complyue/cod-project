@@ -59,7 +59,10 @@ export data ObjectAggregateOperation =
     } |
     SnapshotProductArgument { words:UInt64, layout:UInt64, } |
     SnapshotProductLocal { words:UInt64, layout:UInt64, } |
-    AcquireRegion { capacity_hint:UInt64, max_capacity:UInt64, words:UInt64, first:UInt64, workspace:bool, } |
+    AcquireRegion {
+        capacity_hint:UInt64, max_capacity:UInt64, ptr_bits:UInt64,
+        size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64, first:UInt64, workspace:bool,
+    } |
     WorkspaceRegionLimitValue { input:UInt64, } |
     BindRegion { input:UInt64, } |
     TransferRegion { source:UInt64, input:UInt64, } |
@@ -72,7 +75,8 @@ export data ObjectAggregateOperation =
     ProjectProductRoot { receiver:UInt64, offset:UInt64, } |
     ProjectStoredReference { receiver:UInt64, owner_site:UInt64, offset:UInt64, extent:UInt64, nullable:bool, } |
     InitializeStoredReference { operand:UInt64, offset:UInt64, next:UInt64, nullable:bool, } |
-    ProjectRegionRoot { owner_site:UInt64, offset:UInt64, words:UInt64, stored_extent:UInt64, } |
+    InitializeRegionRoot { operand:UInt64, offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64, next:UInt64, } |
+    ProjectRegionRoot { owner_site:UInt64, offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64, stored_extent:UInt64, } |
     InitializeBitsField { operand:UInt64, offset:UInt64, layout:UInt64, next:UInt64, } |
     ReceiveBitsFields { first:UInt64, } |
     ReceiveBitsField { offset:UInt64, words:UInt64, layout:UInt64, next:UInt64, } |
@@ -237,6 +241,9 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
             InitializeBitsField { val layout <-, } -> {
                 (commands <- add_commands(commands, copy_command_count(plans, layout))):void
             };
+            AcquireRegion -> { (commands <- add_commands(commands, 48:UInt64)):void };
+            InitializeRegionRoot -> { (commands <- add_commands(commands, 32:UInt64)):void };
+            ProjectRegionRoot -> { (commands <- add_commands(commands, 32:UInt64)):void };
             DeliverBitsResult { val layout <-, } -> {
                 (commands <- add_commands(commands, add_commands(12:UInt64, copy_command_count(plans, layout)))):void
             };
@@ -348,9 +355,12 @@ func prepare_construction(cases:const ConstructorCaseFacts in C, links:const Nam
     where {const owner C, const owner N, const owner F, const owner L, const owner I,
         const owner T, const owner B, owner P, const owner D} {
     val words <- object_extent(type, layouts, interfaces, prefixes.imported);
-    if ((words == 0:UInt64 && type.kind != named_region_schema()) ||
+    val region_root <- type.kind == named_region_schema();
+    if ((words == 0:UInt64 && !region_root) ||
         words > 1152921504606846975:UInt64 ||
         (type.kind == sum_type() && tag == no_node())) return at;
+    if (region_root && (type.identity >= layouts.size || layouts[type.identity].backed.size32 == 0:UInt64 ||
+        layouts[type.identity].backed.size64 == 0:UInt64)) return at;
     val site <- first;
     val offset <- no_node();
     val nested <- no_node();
@@ -360,9 +370,11 @@ func prepare_construction(cases:const ConstructorCaseFacts in C, links:const Nam
         if (site == no_node()) {
             case cases[at] of {
                 DirectRegionAcquisition { val capacity_hint <-, val max_capacity <-, val ptr_bits <-, } -> {
-                    if (ptr_bits != no_node()) return ptr_bits;
                     (plans[at] <- make AcquireRegion { capacity_hint <- capacity_hint; max_capacity <- max_capacity;
-                        words <- words; first <- first; workspace <- max_capacity < at &&
+                        ptr_bits <- ptr_bits;
+                        size32 <- layouts[type.identity].backed.size32; align32 <- layouts[type.identity].backed.align32;
+                        size64 <- layouts[type.identity].backed.size64; align64 <- layouts[type.identity].backed.align64;
+                        first <- first; workspace <- max_capacity < at &&
                             (case cases[max_capacity] of { WorkspaceRegionLimit -> true; _ -> false }) }):void
                 };
                 _ -> { (plans[at] <- make ConstructBits { words <- words; tag <- tag; first <- first }):void }
@@ -374,27 +386,42 @@ func prepare_construction(cases:const ConstructorCaseFacts in C, links:const Nam
             BitsFieldInitializer { val parent <- construction, val field <-, val operand <-, val field_type <- value_type, } -> {
                 if (parent != at || operand >= site) return site;
                 single_word <- field_type.kind != record_type() && field_type.kind != sum_type();
-                offset <- field_word_offset(type.defining_module, field, layouts, interfaces, prefixes.imported, single_word);
-                if (offset == no_node() || offset >= words) return site;
-                nested <- no_node();
-                if (single_word) {
-                    if (!scalar_kind(facts[operand].kind) && facts[operand].kind != never_result()) return site
-                } else {
-                    if (uses_c_record_storage(facts, operand)) return operand;
-                    nested <- copy_layout(field_type, interfaces, local_types, prefixes, plans);
-                    if (nested == no_node()) return site
-                };
                 next <- if (site == last) { no_node() } else { (links[site].next) };
                 if (site != last && (next <= site || next > last)) return site;
-                plans[site] <- make InitializeBitsField { operand <- operand; offset <- offset; layout <- nested; next <- next };
-                (site <- next):void
+                if (region_root) {
+                    if (!single_word || field >= layouts.size ||
+                        (!scalar_kind(facts[operand].kind) && facts[operand].kind != never_result())) return site;
+                    offset <- layouts[field].backed.size32;
+                    if (offset != 1:UInt64 && offset != 4:UInt64 && offset != 8:UInt64) return site;
+                    plans[site] <- make InitializeRegionRoot {
+                        operand <- operand; offset32 <- layouts[field].backed.offset32;
+                        offset64 <- layouts[field].backed.offset64; scalar_bytes <- offset; next <- next
+                    };
+                    (site <- next):void
+                } else {
+                    offset <- field_word_offset(type.defining_module, field, layouts, interfaces, prefixes.imported, single_word);
+                    if (offset == no_node() || offset >= words) return site;
+                    nested <- no_node();
+                    if (single_word) {
+                        if (!scalar_kind(facts[operand].kind) && facts[operand].kind != never_result()) return site
+                    } else {
+                        if (uses_c_record_storage(facts, operand)) return operand;
+                        nested <- copy_layout(field_type, interfaces, local_types, prefixes, plans);
+                        if (nested == no_node()) return site
+                    };
+                    plans[site] <- make InitializeBitsField { operand <- operand; offset <- offset; layout <- nested; next <- next };
+                    (site <- next):void
+                }
             };
             RegionReferenceInitializer { val acquisition <-, val field <-, val operand <-, } -> {
-                if (type.kind != named_region_schema() || acquisition != at || operand >= site) return site;
-                offset <- field_word_offset(0:UInt64, field, layouts, interfaces, prefixes.imported, true);
+                if (!region_root || acquisition != at || operand >= site || field >= layouts.size ||
+                    layouts[field].backed.size32 != 4:UInt64 || layouts[field].backed.size64 != 8:UInt64) return site;
                 next <- if (site == last) { no_node() } else { (links[site].next) };
-                if (offset >= words || (site != last && (next <= site || next > last))) return site;
-                plans[site] <- make InitializeStoredReference { operand <- operand; offset <- offset; next <- next; nullable <- false };
+                if (site != last && (next <= site || next > last)) return site;
+                plans[site] <- make InitializeRegionRoot {
+                    operand <- operand; offset32 <- layouts[field].backed.offset32;
+                    offset64 <- layouts[field].backed.offset64; scalar_bytes <- 0:UInt64; next <- next
+                };
                 (site <- next):void
             };
             _ -> { return site }
@@ -904,13 +931,15 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                     _ -> { return at }
                 }
             };
-            RegionRootField { val owner_site <-, val field <-, val stored <-, val type <- value_type, } -> {
-                offset <- field_word_offset(0:UInt64, field, layouts, interfaces, published, stored);
-                if (offset == no_node()) return at;
+            RegionRootField { val owner_site <-, val field <-, val stored <-, val scalar_bytes <-, val type <- value_type, } -> {
+                if (field >= layouts.size || layouts[field].backed.size32 == 0:UInt64) return at;
+                if (!stored && scalar_bytes != 1:UInt64 && scalar_bytes != 4:UInt64 && scalar_bytes != 8:UInt64) return at;
                 extent <- if (stored) { object_extent(type, layouts, interfaces, published) } else { 0:UInt64 };
                 if (stored && (extent == 0:UInt64 || extent > 1152921504606846975:UInt64)) return at;
                 (plans[at] <- make ProjectRegionRoot {
-                    owner_site <- owner_site; offset <- offset; words <- layouts[field].words;
+                    owner_site <- owner_site; offset32 <- layouts[field].backed.offset32;
+                    offset64 <- layouts[field].backed.offset64;
+                    scalar_bytes <- scalar_bytes;
                     stored_extent <- extent * 8:UInt64
                 }):void
             };
