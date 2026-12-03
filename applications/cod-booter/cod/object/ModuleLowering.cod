@@ -31,6 +31,7 @@ using "./AggregateObjectPlan.cod" {
 };
 using "./../semantics/OperandChecking.cod" { unsigned_conversion_extent, scalar_representation, unresolved_integer };
 using "./../semantics/OperandChecking.cod" { integer_conversion, enum_assertion_check, predicate_assertion_check, allocation_before_initializers, IntegerConversion { NoIntegerCheck } };
+using "./../semantics/OperandChecking.cod" { membership_plan, discarded_result_mode };
 using "./../semantics/OperandChecking.cod" MembershipPlan { KnownNonmember, KnownMember, PresentMember, ConstructorMember };
 using "./../semantics/OperandChecking.cod" { generic_member_loan, source_sum_target, independent_sum_bits, source_array_loan, source_product_loan, independent_product_bits, received_product, received_sum };
 using "./../semantics/OperandChecking.cod" borrowed_member_result;
@@ -2230,7 +2231,7 @@ func lower_list_items(nodes:const ExprNodes in N, names:const NameBindings in B,
         };
         expression <- entry.item;
         discarded_reservation <- reserves_storage(nodes, state.syntax_revision, state.syntax_used, expression) && (item != tail || destination == no_node());
-        if (!discarded_reservation && scalar_kind(facts[item].kind) && facts[item].discarded_result == 0:UInt8) {
+        if (!discarded_reservation && scalar_kind(facts[item].kind) && discarded_result_mode(facts, item) == 0:UInt64) {
             if ((arm_result_mode(facts, item) != 0:UInt8 || (item == tail && has_byte_place(facts, container))) &&
                 !(read_result && item == tail)) {
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, expression);
@@ -2295,7 +2296,7 @@ func prepare_result_arm(nodes:const ExprNodes in N, names:const NameBindings in 
                         arm:UInt64, at:UInt64, destination:UInt64, read_result:bool) -> bool
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
     val used <- (scalar_kind(facts[at].kind) || immutable_text_kind(facts[at].kind) || borrowed_member_result(facts, at)) &&
-        facts[at].discarded_result == 0:UInt8;
+        discarded_result_mode(facts, at) == 0:UInt64;
     val has_result <- used && scalar_kind(facts[arm].kind);
     ref branch = make ConditionalSites { test <- no_node(); consequent <- no_node(); alternative <- no_node(); };
     ref cases = make CaseSites { subject <- no_node(); items <- no_node(); };
@@ -2540,7 +2541,7 @@ func lower_case(nodes:const ExprNodes in N, names:const NameBindings in B, links
                  facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                  plan:NativePlan in P, state:LoweringState in R, at:UInt64, read_result:bool) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
-    if (case_place_requires_read(facts, at) && !read_result && facts[at].discarded_result == 0:UInt8) {
+    if (case_place_requires_read(facts, at) && !read_result && discarded_result_mode(facts, at) == 0:UInt64) {
         plan.diagnostic <- native_unsupported();
         return
     };
@@ -2648,7 +2649,7 @@ func lower_case_break(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (value != no_node() &&
         !prepare_result_arm(nodes, names, links, interfaces, facts, sites, code, plan, state, value, target, result, state.case_read))
         return;
-    val used <- value != no_node() && scalar_kind(facts[target].kind) && facts[target].discarded_result == 0:UInt8;
+    val used <- value != no_node() && scalar_kind(facts[target].kind) && discarded_result_mode(facts, target) == 0:UInt64;
     deliver_case_break(names, code, plan, state, if (used) { result } else { no_node() });
 }
 
@@ -2932,7 +2933,7 @@ func lower_try(nodes:const ExprNodes in N, names:const NameBindings in B, links:
         if (has_case_break(sites, at)) {
             on_break <- new_block(plan);
             val target <- state.case_index;
-            if (scalar_kind(facts[target].kind) && facts[target].discarded_result == 0:UInt8) {
+            if (scalar_kind(facts[target].kind) && discarded_result_mode(facts, target) == 0:UInt64) {
                 (prepared_break <- new_slot(plan)):void;
             } else {};
         } else {};
@@ -4620,7 +4621,7 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
     } else {};
     if (has_writable_text_place(facts, at)) {
         lower_place_address(nodes, names, links, interfaces, facts, sites, code, plan, state, at);
-        if (facts[at].discarded_result == 0:UInt8) {
+        if (discarded_result_mode(facts, at) == 0:UInt64) {
             storage_operation(code, plan, load_target(), slot(at), slot(at), text_place_reservation(nodes, names, at, state.syntax_revision, state.syntax_used), at);
         };
         return;
@@ -4648,7 +4649,7 @@ func lower_group(nodes:const ExprNodes in N, names:const NameBindings in B, link
         return
     };
     val used <- (scalar_kind(facts[at].kind) || immutable_text_kind(facts[at].kind)) &&
-        facts[at].discarded_result == 0:UInt8;
+        discarded_result_mode(facts, at) == 0:UInt64;
     val projects_reservation <- facts[inside].reservation != no_node();
     if ((used || projects_reservation) && facts[at].reception != nullable_ptr() &&
         !immutable_text_kind(facts[at].kind)) {
@@ -4665,7 +4666,7 @@ func lower_block_expression(nodes:const ExprNodes in N, names:const NameBindings
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
     val carries_result <- (scalar_kind(facts[at].kind) || immutable_text_kind(facts[at].kind) ||
         facts[at].kind == null_literal() || borrowed_member_result(facts, at)) &&
-        facts[at].discarded_result == 0:UInt8;
+        discarded_result_mode(facts, at) == 0:UInt64;
     val destination <- if (carries_result) { slot(at) } else { no_node() };
     lower_list(nodes, names, links, interfaces, facts, sites, code, plan, state, at, BlockSequence, destination, read_result);
 }
@@ -4734,7 +4735,7 @@ func lower_membership(nodes:const ExprNodes in N, names:const NameBindings in B,
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
     lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, operand);
     if (!state.live || plan.diagnostic != 0:UInt8) return;
-    val operation <- facts[at].membership;
+    val operation <- membership_plan(facts, at);
     if (operation == KnownNonmember || operation == KnownMember) {
         emit(code, plan, word_constant(), slot(at), if (operation == KnownMember) { 1:UInt64 } else { 0:UInt64 });
         return
@@ -5708,7 +5709,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
             return
         };
         lower_place_address(nodes, names, links, interfaces, facts, sites, code, plan, state, at);
-        if (state.live && immutable_text_kind(facts[at].kind) && facts[at].discarded_result == 0:UInt8) {
+        if (state.live && immutable_text_kind(facts[at].kind) && discarded_result_mode(facts, at) == 0:UInt64) {
             emit(code, plan, load_target(), slot(at), slot(at));
         };
         return;
@@ -6583,7 +6584,7 @@ func lower_full_scope(nodes:const ExprNodes in N, names:const NameBindings in B,
         if (observes_value) {
             ref tail = make UInt64 { no_node() };
             if (block_tail(nodes, state.syntax_revision, state.syntax_used, scope, tail) &&
-                tail != no_node() && scalar_kind(facts[tail].kind) && facts[tail].discarded_result == 0:UInt8) {
+                tail != no_node() && scalar_kind(facts[tail].kind) && discarded_result_mode(facts, tail) == 0:UInt64) {
                 emit(code, plan, word_constant(), return_ready, 1:UInt64)
             }
         };

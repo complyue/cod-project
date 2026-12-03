@@ -260,7 +260,6 @@ export data OperandFact {
     target_presence:UInt8,
     # Only admitted stable pointer holders and their copied selections get an identity.
     selection:UInt64,
-    discarded_result:UInt8,
     case_flags:UInt64,
     case_selection:UInt64,
     case_context:UInt64,
@@ -293,7 +292,6 @@ export data OperandFact {
     owner_chain:UInt64,
     owner_use_next:UInt64,
     passes_owner:UInt8,
-    membership:MembershipPlan,
     operation_checks:UInt64,
     text_checks:UInt64,
     text_method:UInt64,
@@ -310,6 +308,7 @@ export array OperandFacts[UInt64]:OperandFact;
 # Bit 21 suppresses a private host-dependent callable with no entered caller.
 # Bits 22 and 23 hold omitted-result and fixed-signature facts.
 # Bytes 3 and 4 retain the addition call and its copy modes.
+# Bytes 5 and 6 retain the result-use mode and the membership plan.
 # set_fact clears bits 6 through 10 and the value-product flag.
 # copy_fact keeps its selective copies.
 export func integer_conversion(facts:const OperandFacts in F, at:UInt64)
@@ -388,6 +387,31 @@ func with_operand_flag(flags:UInt64, bit:UInt64, enabled:bool) -> UInt64 {
 func with_operand_code(flags:UInt64, place:UInt64, code:UInt64) -> UInt64 {
     val previous <- flags / place % 256:UInt64;
     return flags - previous * place + (code % 256:UInt64) * place
+}
+
+export func discarded_result_mode(facts:const OperandFacts in F, at:UInt64)
+    -> UInt64 where {const owner F} {
+    return facts[at].operation_checks / 1099511627776:UInt64 % 256:UInt64
+}
+
+export func membership_plan(facts:const OperandFacts in F, at:UInt64)
+    -> MembershipPlan where {const owner F} {
+    val code <- facts[at].operation_checks / 281474976710656:UInt64 % 256:UInt64;
+    if (code == 1:UInt64) return KnownMember:MembershipPlan;
+    if (code == 2:UInt64) return PresentMember:MembershipPlan;
+    if (code == 3:UInt64) return ConstructorMember:MembershipPlan;
+    return KnownNonmember:MembershipPlan
+}
+
+func set_membership_plan(facts:OperandFacts in F, at:UInt64, plan:MembershipPlan)
+    -> void where {owner F} {
+    val code <- case plan of {
+        KnownNonmember -> { 0:UInt64 }
+        KnownMember -> { 1:UInt64 }
+        PresentMember -> { 2:UInt64 }
+        ConstructorMember -> { 3:UInt64 }
+    };
+    (facts[at].operation_checks <- with_operand_code(facts[at].operation_checks, 281474976710656:UInt64, code)):void
 }
 
 # The first two bytes hold the NUL evidence and the intrinsic kind.
@@ -3256,7 +3280,7 @@ func check_transfer(nodes:const ExprNodes in N, facts:OperandFacts in F,
     diagnostic <- require_matching_value_bits(nodes, facts, supplied, destination);
     if (diagnostic != 0:UInt8) return diagnostic;
     if (array_payload_readiness(facts, destination) == (RawElementPlace:PayloadReadiness)) {
-        if (!is_statement_operand(facts, at) && facts[at].discarded_result == 0:UInt8)
+        if (!is_statement_operand(facts, at) && discarded_result_mode(facts, at) == 0:UInt64)
             return unsupported_transfer_signature();
         only_void(facts, at);
         return 0:UInt8
@@ -3270,7 +3294,7 @@ func check_caught_transfer(nodes:const ExprNodes in N, facts:OperandFacts in F,
     where {const owner N, owner F} {
     if (facts[destination].target_readonly != 0:UInt8) return expected_writable_place();
     if (facts[destination].kind == scalar_u32()) return unsupported_narrow_execution();
-    if (!is_statement_operand(facts, at) && facts[at].discarded_result == 0:UInt8)
+    if (!is_statement_operand(facts, at) && discarded_result_mode(facts, at) == 0:UInt64)
         return unsupported_transfer_signature();
     # Only this transfer receives the place. Other projections take scalar bits.
     facts[destination].reception <- borrowed_ref();
@@ -8363,9 +8387,9 @@ func set_bits_result(facts:OperandFacts in F, at:UInt64, value:UInt64) -> void w
     return
 }
 
-func explicit_discard() -> UInt8 { return 1:UInt8; }
-func loop_discard() -> UInt8 { return 2:UInt8; }
-func statement_guard_discard() -> UInt8 { return 3:UInt8; }
+func explicit_discard() -> UInt64 { return 1:UInt64; }
+func loop_discard() -> UInt64 { return 2:UInt64; }
+func statement_guard_discard() -> UInt64 { return 3:UInt64; }
 
 func static_string(facts:const OperandFacts in F, at:UInt64) -> bool where {const owner F} {
     return facts[at].kind == string_kind() && facts[at].owner == static_text_owner() &&
@@ -8424,7 +8448,7 @@ func check_sequence_item(nodes:const ExprNodes in N, facts:OperandFacts in F, at
             copy_fact(facts, at, expression);
             return;
         } else {};
-        (kind <- result_kind(nodes, facts, expression, facts[at].discarded_result == 0:UInt8)):void;
+        (kind <- result_kind(nodes, facts, expression, discarded_result_mode(facts, at) == 0:UInt64)):void;
     } else {};
     if (scalar_kind(kind)) { set_bits_result(facts, at, expression); }
     else { set_result(facts, at, kind); };
@@ -8474,8 +8498,8 @@ func merge_arm_result(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UI
     val kind <- facts[arm].kind;
     if (kind == 0:UInt8) return unproved_result_contract();
     if (kind == never_result()) return 0:UInt8;
-    if (discard && (facts[at].discarded_result == loop_discard() ||
-        facts[at].discarded_result == statement_guard_discard()))
+    if (discard && (discarded_result_mode(facts, at) == loop_discard() ||
+        discarded_result_mode(facts, at) == statement_guard_discard()))
         return merge_result(facts, at, void_result(), 0:UInt64, 0:UInt64);
     if (immutable_text_kind(kind)) return unsupported_text_operation();
     if (kind == product_kind()) return unsupported_product_layout();
@@ -8556,7 +8580,7 @@ func check_conditional(nodes:const ExprNodes in N, facts:OperandFacts in F, at:U
     val other_text <- static_string(facts, other);
     if ((yes_text && (other_text || facts[other].kind == never_result())) ||
         (other_text && facts[yes].kind == never_result())) {
-        if (facts[at].discarded_result == loop_discard() || facts[at].discarded_result == statement_guard_discard()) {
+        if (discarded_result_mode(facts, at) == loop_discard() || discarded_result_mode(facts, at) == statement_guard_discard()) {
             only_void(facts, at)
         } else {
             set_fact(facts, at, string_kind(), borrowed_ref(), static_text_owner(), 0:UInt64, 0:UInt8);
@@ -9432,7 +9456,7 @@ func merge_guard_result(nodes:const ExprNodes in N, facts:OperandFacts in F, at:
     if (discard && (scalar_kind(kind) || immutable_text_kind(kind)))
         return merge_result(facts, at, void_result(), 0:UInt64, 0:UInt64);
     if (arm_result_mode(facts, at) == 0:UInt8 || !scalar_kind(kind)) return merge_result(facts, at, kind, facts[arm].identity, facts[arm].identity_module);
-    if (facts[arm].reception == nullable_ptr() && facts[at].discarded_result == 0:UInt8)
+    if (facts[arm].reception == nullable_ptr() && discarded_result_mode(facts, at) == 0:UInt64)
         return unproved_nonnull_borrow();
     # A native result slot can hold either bits or a target. A guard with
     # both would need to retain that distinction until its finalizer exits.
@@ -9445,7 +9469,7 @@ func merge_guard_result(nodes:const ExprNodes in N, facts:OperandFacts in F, at:
 func check_try_result(nodes:const ExprNodes in N, links:const NameWork in L, facts:OperandFacts in F, at:UInt64,
                       used:UInt64, revision:UInt64, protected:const ProtectedSites in P) -> UInt8
     where {const owner N, const owner L, owner F, const owner P} {
-    val discard <- protected.discarded || facts[at].discarded_result == loop_discard();
+    val discard <- protected.discarded || discarded_result_mode(facts, at) == loop_discard();
     val diagnostic <- merge_guard_result(nodes, facts, at, protected.body, discard);
     if (diagnostic != 0:UInt8) return diagnostic;
     ref clause = make UInt64 { no_node() };
@@ -9678,7 +9702,7 @@ func check_group(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
     };
     if (kind == product_kind()) return unsupported_product_layout();
     if (kind == source_product_loan() && facts[inner].reception == borrowed_ref() &&
-        facts[at].discarded_result == explicit_discard()) {
+        discarded_result_mode(facts, at) == explicit_discard()) {
         only_void(facts, at);
         return 0:UInt8
     };
@@ -9689,7 +9713,7 @@ func check_group(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
         copy_fact(facts, at, inner);
         return 0:UInt8;
     };
-    if (scalar_kind(kind) && facts[at].discarded_result != 0:UInt8) {
+    if (scalar_kind(kind) && discarded_result_mode(facts, at) != 0:UInt64) {
         set_bits_result(facts, at, inner);
         return 0:UInt8;
     };
@@ -10678,7 +10702,7 @@ func check_slot_sum_transfer(cases:const ConstructorCaseFacts in C, facts:Operan
             BitsConstruction { val transfer <-, } -> transfer != at;
             _ -> true
         }))) return unsupported_transfer_signature();
-    if (facts[at].discarded_result == 0:UInt8) return unsupported_transfer_signature();
+    if (discarded_result_mode(facts, at) == 0:UInt64) return unsupported_transfer_signature();
     only_void(facts, at);
     return 0:UInt8
 }
@@ -11292,7 +11316,7 @@ func check_region_initialization(nodes:const ExprNodes in N, facts:OperandFacts 
 func check_indexed_bits_transfer(names:const NameBindings in B, facts:OperandFacts in F,
     cases:const ConstructorCaseFacts in C, at:UInt64, destination:UInt64, input:UInt64, type:const DeclaredType in T)
     -> UInt8 where {const owner B, owner F, const owner C, const owner T} {
-    if (facts[at].discarded_result == 0:UInt8) return unsupported_transfer_signature();
+    if (discarded_result_mode(facts, at) == 0:UInt64) return unsupported_transfer_signature();
     if (facts[destination].kind == never_result() || facts[input].kind == never_result()) {
         set_result(facts, at, never_result());
         return 0:UInt8
@@ -11329,7 +11353,7 @@ func check_indexed_bits_transfer(names:const NameBindings in B, facts:OperandFac
 
 func check_bits_place_transfer(facts:OperandFacts in F, at:UInt64, destination:UInt64,
     input:UInt64, type:const DeclaredType in T) -> UInt8 where {owner F, const owner T} {
-    if (facts[at].discarded_result == 0:UInt8 || input >= at || destination >= at)
+    if (discarded_result_mode(facts, at) == 0:UInt64 || input >= at || destination >= at)
         return unsupported_transfer_signature();
     if (facts[destination].kind == never_result() || facts[input].kind == never_result()) {
         set_result(facts, at, never_result());
@@ -12430,14 +12454,14 @@ func check_membership_constructor(nodes:const ExprNodes in N, names:const NameBi
             return unsupported_type_membership();
         (position.ordinal <- ordinal):void
     };
-    facts[at].membership <- (ConstructorMember:MembershipPlan);
+    set_membership_plan(facts, at, (ConstructorMember:MembershipPlan));
     (facts[at].value_bits <- position.ordinal):void;
     return 0:UInt8
 }
 
 func check_guarded_sum_field(facts:OperandFacts in F, at:UInt64, receiver:UInt64, guard:UInt64, tag:UInt64,
     type:UInt8) -> UInt8 where {owner F} {
-    if (receiver >= at || guard >= receiver || facts[guard].membership != (ConstructorMember:MembershipPlan) ||
+    if (receiver >= at || guard >= receiver || membership_plan(facts, guard) != (ConstructorMember:MembershipPlan) ||
         facts[guard].value_bits != tag || facts[receiver].kind != source_sum_target() ||
         (facts[receiver].reception != nullable_ptr() && facts[receiver].reception != borrowed_ref()))
         return unsupported_product_layout();
@@ -12457,7 +12481,7 @@ func check_type_membership(nodes:const ExprNodes in N, names:const NameBindings 
     };
     set_result(facts, at, scalar_bool());
     if (facts[operand].kind == null_literal()) {
-        (facts[at].membership <- (KnownNonmember:MembershipPlan)):void;
+        set_membership_plan(facts, at, (KnownNonmember:MembershipPlan));
         return 0:UInt8
     };
     val actual <- membership_subject_type(facts, operand);
@@ -12474,8 +12498,9 @@ func check_type_membership(nodes:const ExprNodes in N, names:const NameBindings 
     if ((actual == sum_type() || actual == record_type() || actual == enum_type() || brand_type(actual)) &&
         (facts[operand].identity != required.identity || facts[operand].identity_module != required.defining_module))
         return impossible_membership_type();
-    facts[at].membership <- if (facts[operand].reception == nullable_ptr()) { (PresentMember:MembershipPlan) }
+    val plan <- if (facts[operand].reception == nullable_ptr()) { (PresentMember:MembershipPlan) }
         else { (KnownMember:MembershipPlan) };
+    set_membership_plan(facts, at, plan);
     return 0:UInt8
 }
 
@@ -14105,16 +14130,16 @@ proc check_operand_range(source:const SourceBytes in S, nodes:const ExprNodes in
     return at == past;
 }
 
-func discard_result(facts:OperandFacts in F, at:UInt64, mode:UInt8) -> void where {owner F} {
+func discard_result(facts:OperandFacts in F, at:UInt64, mode:UInt64) -> void where {owner F} {
     if (at == no_node()) return;
-    facts[at].discarded_result <- mode;
+    (facts[at].operation_checks <- with_operand_code(facts[at].operation_checks, 1099511627776:UInt64, mode)):void;
     return;
 }
 
 func inherit_result_use(facts:OperandFacts in F, parent:UInt64, child:UInt64) -> void where {owner F} {
     if (child == no_node()) return;
     set_arm_result(facts, child, arm_result_mode(facts, parent));
-    facts[child].discarded_result <- facts[parent].discarded_result;
+    discard_result(facts, child, discarded_result_mode(facts, parent));
     return;
 }
 
@@ -14183,8 +14208,8 @@ func prepare_result_use(nodes:const ExprNodes in N, facts:OperandFacts in F, at:
             discard_result(facts, branch.consequent, explicit_discard());
             return
         };
-        facts[branch.consequent].discarded_result <- facts[at].discarded_result;
-        facts[branch.alternative].discarded_result <- facts[at].discarded_result;
+        discard_result(facts, branch.consequent, discarded_result_mode(facts, at));
+        discard_result(facts, branch.alternative, discarded_result_mode(facts, at));
         return;
     };
     # An explicit discard still requires its operand to establish its type.
@@ -14201,7 +14226,7 @@ func prepare_result_use(nodes:const ExprNodes in N, facts:OperandFacts in F, at:
             };
         };
     };
-    if (facts[at].discarded_result == 0:UInt8 && arm_result_mode(facts, at) == 0:UInt8) return;
+    if (discarded_result_mode(facts, at) == 0:UInt64 && arm_result_mode(facts, at) == 0:UInt8) return;
     ref child = make UInt64 { no_node() };
     if (inspect_group(nodes, revision, used, at, child) == ParenthesizedExpression ||
         (!is_scope_block(nodes, at) && block_tail(nodes, revision, used, at, child))) {
@@ -14728,7 +14753,6 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         (fixed_signature <- has_fixed_value_signature(facts, at)):void;
         if (!fixed_signature) { set_fact(facts, at, 0:UInt8, 0:UInt8, no_node(), 0:UInt64, 0:UInt8) };
         facts[at].needs_target <- 0:UInt8;
-        facts[at].discarded_result <- 0:UInt8;
         reset_case_scan_flags(facts, at);
         facts[at].case_selection <- no_node();
         facts[at].case_context <- no_node();
@@ -14753,7 +14777,6 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         facts[at].owner_use_next <- no_node();
         facts[at].passes_owner <- 0:UInt8;
         set_text_assertion_check(facts, at, false);
-        facts[at].membership <- (KnownNonmember:MembershipPlan);
         facts[at].operation_checks <- if (fixed_signature) { 8388608:UInt64 } else { 0:UInt64 };
         set_addition_fixed_context(facts, at, links[at].addition_method);
         set_operand_text_intrinsic(facts, at, 0:UInt8);

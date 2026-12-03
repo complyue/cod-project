@@ -1,6 +1,7 @@
 using "./AggregateObjectPlan.cod" { ObjectAggregateSites, ObjectAggregateOperation { ConstructArray, IndexArray } };
 using "./../semantics/NameResolution.cod" { NameBindings, NameWork, array_receiver_use };
 using "./../semantics/OperandChecking.cod" {
+    discarded_result_mode,
     OperandFacts, is_statement_operand, scalar_kind, source_array_loan, borrowed_ref, independent_value,
     present_target, local_place, array_slot_alias, array_slot_loan,
     OwnerRequirement { ManagedAllocator, LexicalAllocator },
@@ -153,7 +154,7 @@ func represented_span_uses(nodes:const ExprNodes in N, tree:const ParseResult in
                     _ -> false
                 })) {
                 if (facts[at].call_definition != no_node() || facts[transfer.destination].needs_target != 0:UInt8 ||
-                    (!is_statement_operand(facts, at) && facts[at].discarded_result == 0:UInt8)) return false
+                    (!is_statement_operand(facts, at) && discarded_result_mode(facts, at) == 0:UInt64)) return false
             }
         };
     };
