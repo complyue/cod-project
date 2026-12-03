@@ -1,8 +1,10 @@
 # CoD construction, bits ADTs and region acquisition
 
-Design revision: 86 · Recorded: 2026-12-02 · Status: DBMR design confirmed (modes, publication and image completion); logical result destinations, named return/receiving forms and result-bound owners confirmed; bounded structural-result and receiving source rules selected; remaining conflicts/extensions and full proofs under review; whole-document approval pending; implementation incomplete.
+Design revision: 87 · Recorded: 2026-12-02 · Status: DBMR design confirmed (modes, publication and image completion); logical result destinations, named return/receiving forms and result-bound owners confirmed; bounded structural-result and receiving source rules selected; remaining conflicts/extensions and full proofs under review; whole-document approval pending; implementation incomplete.
 
 ## Design authority
+
+R87 adds [construction with a reuser](#managed-backing-construction) under [P-835](DesignAuthorityRegistry.md#p-835). R86, P-799 and P-824 are **continued** for preparation order, captured shape, writable placement, initialization and failure. [User decision](../CHANGELOG.md#h-make-by-reuser-20261202)
 
 R86 specifies how [raw places project through arrays and fields](#raw-places-and-explicit-readiness-assertions), [P-831](DesignAuthorityRegistry.md#p-831). R85/P-816/P-824 are **continued** for explicit readiness, owner/access, raw fill and initialization in a selected layout. Acceptance uses an array view with known shape and an uninitialized reference slot. [User decision](../CHANGELOG.md#h-raw-projection-and-erasure-20261202)
 
@@ -869,6 +871,18 @@ As an argument, a reserved, unready ref may go only to a formal explicitly decla
 After the first call, `a.next` selects the reserved identity of `b`. Ordinary consumption of `a` still needs the reachable required fields to be ready. After the second call and its cleanup succeed, both nodes are readable and `a.next is b` and `b.next is a` hold. Readiness follows the actual targets and initialized fields. A closing brace alone supplies no proof. In the compact spelling `a = make Link(1u64, b)` followed by `b = make Link(2u64, a)`, the first argument list would read an unbound `b` and rejects.
 
 **Failure and acceptance.** If the second reservation fails, neither `init` runs and none of its argument expressions is evaluated. A marker written between the reservations remains observable. If the second constructor throws, effects already executed in the first remain, and the group supplies no completed pair. Required cleanup runs under the [ordinary group failure rules](#initialization-order-and-allowed-allocation-effects). An existing live region retains prior allocations. Verify the successful cycle, rejection of an ordinary ref call before readiness, direct and indirect peer dereference, a wrong actual owner, a second initialization and use of an unbound peer. Inject failure at each reservation and in the second constructor, observing execution order and cleanup.
+
+### Managed backing construction
+
+Inside a writable collection method, given `array WorkCells[UInt64]:UInt64` and a `UInt64` capacity, the collection can acquire its backing as follows.
+
+```cod
+ref next = make WorkCells(capacity, raw) in O by self.reuser
+```
+
+`in O` selects the actual owner. The optional `by` clause selects a manager for this construction. If the new object is itself a managed collection, its placement still establishes its own root binding. In `make WorkCells(capacity, raw) by self.reuser`, the manager’s checked actual owner can supply the omitted placement when it agrees with the ordinary placement context and allocation access is available. An explicit or contextually required owner must agree with the manager’s actual owner. Selecting a manager grants no additional target or allocation access. For a standalone managed construction `by pool` uses the written manager. [Instance binding](RegionalOwnership.md#owner-root-binding-at-placement)
+
+Select the manager once. Its ordinary CoD implementation chooses an eligible extent for the requested type and shape. A fit supplies the in-place destination. A miss uses fresh storage in the same owner. A failure choosing or initializing the destination propagates through ordinary cleanup. Only a miss takes the fresh path. Selection preserves the ordinary construction boundary. For a fixed-layout ctor, secure the destination before preparing the written ctor arguments. For an array, evaluate the count once and use that value for fit and construction. Evaluate the fill once where ordinary array construction requires it. `0` initializes the slots on either path. `raw` establishes the header and leaves the elements raw. Prior effects survive a later failure. For `make Accepted(arg()) in O by pool`, a failed acquisition skips `arg()`. If `arg()` throws after a hit, its effects occur once and no replacement is published. [Fit and owner checks](RegionalOwnership.md#fitting-and-reusing-storage)
 
 ### Initialization in reused storage
 
