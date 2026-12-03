@@ -64,7 +64,7 @@ using "./../graph/ModuleExportStorage.cod" {
     ModuleInterfaceRow, ModuleInterfaces, find_interface, write_interface_header, write_payload_row, enum_type, sum_type, constructor_type, checked_sum_constructor,
     ExceptionSchema { OrdinarySchema }, FamilyMembership { FixedMethods },
     InterfacePayload { SumInterface, BrandedArrayIndex, ConstructorReference, ConstructorInterface,
-        ConstructorField, CheckedExceptionFields, RebindableArrayField, RawArrayField },
+        ConstructorField, CheckedExceptionFields, RebindableArrayField, RawArrayField, RawExtentField },
     AggregateStorage { UnprovedAggregate, CoDBitsAggregate, NonBitsAggregate, CLayoutBitsRecord },
 };
 using "./AggregateSchemas.cod" AggregateFacts;
@@ -1127,6 +1127,12 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
                 if (!formal_binding_is_fixed(nodes, revision, used, field)) {
                     (interfaces[next:InterfaceRow].payload <- make RebindableArrayField {}):void
                 }
+            }
+        } else {
+            if (formal.mode == PointerFormal && type.kind == builtin_void()) {
+                (interfaces[next:InterfaceRow].payload <- make RawExtentField {
+                    fixed <- formal_binding_is_fixed(nodes, revision, used, field)
+                }):void
             }
         };
         if (object_exception_fields) {

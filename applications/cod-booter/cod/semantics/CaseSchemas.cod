@@ -57,7 +57,7 @@ using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow,
     ModuleInterfaces, find_interface, published_region_root, sum_type, enum_type, constructor_type, generic_product_interface, checked_aggregate_storage,
     AggregateStorage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate, UnprovedAggregate },
-    InterfacePayload { ConstructorField, RebindableArrayField, RawArrayField, CheckedRegionalSignature, RecipeField }, ArrayReadCompletion { NoArrayRead }
+    InterfacePayload { ConstructorField, RebindableArrayField, RawArrayField, RawExtentField, CheckedRegionalSignature, RecipeField }, ArrayReadCompletion { NoArrayRead }
 };
 
 export data ConstructorCaseFact =
@@ -1953,7 +1953,16 @@ func read_stored_reference_member(source:const SourceBytes in S, nodes:const Exp
     val head <- (find_interface(interfaces, published, record.defining_module, record.identity)):UInt64;
     field <- published_named_field(source, nodes, spellings, spelling_used,
         interfaces, published, head, name, used);
-    return field != no_node() && read_published_array_field(interfaces, published, field, array)
+    if (field == no_node()) return false;
+    return case interfaces[field:InterfaceRow].payload of {
+        RawExtentField { val fixed <-, } -> {
+            if (!published_erased_offer_field(interfaces, field) ||
+                !read_published_initializer_field(interfaces, published, field, array)) return false;
+            array.fixed <- fixed;
+            true
+        };
+        _ -> read_published_array_field(interfaces, published, field, array)
+    }
 }
 
 func remember_stored_reference_field(facts:ConstructorCaseFacts in F, site:UInt64, receiver:UInt64,
