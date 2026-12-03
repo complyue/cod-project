@@ -2729,7 +2729,7 @@ func fixed_regional_callable(nodes:const ExprNodes in N, names:const NameBinding
     return inspect_callable(nodes, revision, used, definition, callable) == ModuleCallable
 }
 
-# Formal erasure still requires its existing fixed local witness.
+# Private entries can require a regional owner through checked local calls.
 func private_region_callable(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     definition:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B, const owner L} {
     if (!fixed_regional_callable(nodes, names, links, definition, used, revision)) return false;
@@ -2774,8 +2774,8 @@ func formal_regional_offer_owner(nodes:const ExprNodes in N, names:const NameBin
 
 func check_extent_erasure(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     facts:OperandFacts in F, cases:const ConstructorCaseFacts in C, views:const SuppliedViews in V,
-    at:UInt64, used:UInt64, revision:UInt64, erased:const AssertionSites in A) -> UInt8
-    where {const owner N, const owner B, const owner L, owner F, const owner C, const owner V, const owner A} {
+    report:OperandCheckResult in R, at:UInt64, used:UInt64, revision:UInt64, erased:const AssertionSites in A) -> UInt8
+    where {const owner N, const owner B, const owner L, owner F, const owner C, const owner V, owner R, const owner A} {
     ref annotation = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false;
     };
@@ -2790,9 +2790,17 @@ func check_extent_erasure(nodes:const ExprNodes in N, names:const NameBindings i
     val owner_site <- names[annotation.owner_name].declaration;
     val actual_owner <- facts[operand].owner;
     if (owner_site != actual_owner) return owner_conflict(nodes, actual_owner, owner_site);
-    if (region_holder_access(nodes, owner_site) == NotRegionHolder &&
-        (facts[operand].kind != source_array_loan() ||
-         !formal_regional_offer_owner(nodes, names, links, cases, at, owner_site, used, revision))) return unproved_owner();
+    val region_access <- region_holder_access(nodes, owner_site);
+    val needs_region <- false;
+    if (region_access == NotRegionHolder) {
+        if (facts[operand].kind != source_array_loan()) return unproved_owner();
+        if (!formal_regional_offer_owner(nodes, names, links, cases, at, owner_site, used, revision)) {
+            if (owner_site >= at || !owner_parameter(nodes, owner_site) || facts[owner_site].passes_owner == 0:UInt8 ||
+                facts[operand].target_presence != present_target() || !private_region_callable(nodes, names, links,
+                    enclosing_callable(nodes, names, names[at].scope), used, revision)) return unproved_owner();
+            (needs_region <- true):void
+        }
+    };
     val base <- ungrouped(nodes, revision, used, operand);
     if (base < at && names[base].kind == local_binding() && names[base].declaration < at &&
         rebinds_local_selection(links, names[base].declaration)) return unsupported_product_layout();
@@ -2814,9 +2822,16 @@ func check_extent_erasure(nodes:const ExprNodes in N, names:const NameBindings i
                 })) return unsupported_product_layout()
         }
     };
+    if (needs_region) {
+        # This operation needs the actual regional controller. Close the
+        # requirement over checked calls after all operands are prepared.
+        require_owner(facts, owner_site, (OwnerPlacement:OwnerRequirement));
+        require_regional_owner(facts, owner_site);
+        (report.regional_roles <- true):void
+    };
     set_fact(facts, at, erased_extent(), nullable_ptr(), owner_site, 0:UInt64, 0:UInt8);
     facts[at].target_presence <- if (absent) { absent_target() } else { present_target() };
-    facts[at].target_readonly <- if (annotation.readonly || region_holder_access(nodes, owner_site) == ReadonlyRegionHolder) {
+    facts[at].target_readonly <- if (annotation.readonly || region_access == ReadonlyRegionHolder) {
         1:UInt8
     } else { (facts[operand].target_readonly) };
     return 0:UInt8
@@ -12475,10 +12490,11 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                    selected:const SelectedExports in E, facts:OperandFacts in F, owners:CallOwners in O,
                    fields:const CaughtFieldUses in X, views:const SuppliedViews in H, products:const Products in M, arguments:const TypeKeys in M,
                    cases:const ConstructorCaseFacts in C, interfaces:const ModuleInterfaces in I, published:UInt64, spellings:const SourceBytes in I, spelling_used:UInt64, generic:GenericCallWork in Q,
+                       report:OperandCheckResult in R,
                        source_only:bool, mixed_aggregate_loan:bool, symbolic_handler:UInt64,
                    at:UInt64, used:UInt64, revision:UInt64, sealed_scope:UInt64) -> UInt8
     where {const owner S, const owner N, const owner B, const owner L, const owner E, owner F,
-        owner O, const owner X, const owner H, const owner M, const owner C, const owner I, owner Q} {
+        owner O, const owner X, const owner H, const owner M, const owner C, const owner I, owner Q, owner R} {
     if (at >= used) return invalid_operand_tree();
     if (links[at].type_selection == FoldedAssertionOperand) return 0:UInt8;
     if (links[at].type_selection == FittedArrayHead) return 0:UInt8;
@@ -13337,7 +13353,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     if (names[at].scope == no_node()) return 0:UInt8;
     ref erased = make AssertionSites { operand <- no_node(); annotation <- no_node() };
     if (inspect_bounded_erasure(nodes, revision, used, at, erased))
-        return check_extent_erasure(nodes, names, links, facts, cases, views, at, used, revision, erased);
+        return check_extent_erasure(nodes, names, links, facts, cases, views, report, at, used, revision, erased);
     ref init = make ReservationInitializerSites { destination <- no_node(); arguments <- no_node() };
     if (inspect_reservation_initializer(nodes, revision, used, at, init))
         return check_fitted_initializer(nodes, names, facts, at, used, revision, init);
@@ -13876,7 +13892,8 @@ proc check_operand_range(source:const SourceBytes in S, nodes:const ExprNodes in
                         products, arguments, cases, demand, generic, report, recovery, at, used, revision, context)) return false
                 } else {
                     diagnostic <- check_operand(source, nodes, names, links, selected, facts, owners,
-                        fields, views, products, arguments, cases, interfaces, published, spellings, spelling_used, generic, demand.size != 0:UInt64,
+                        fields, views, products, arguments, cases, interfaces, published, spellings, spelling_used, generic,
+                        report, demand.size != 0:UInt64,
                         at < demand.size && demand[at].mixed_aggregate_loan,
                         if (at < demand.size) { demand[at].callee } else { no_node() }, at, used, revision, sealed_scope);
                     if (diagnostic == 0:UInt8 && !raw_operand_use_is_valid(nodes, links, facts, at, used, revision)) {
@@ -14608,6 +14625,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         owners[at].uses <- no_node();
     };
     report.diagnostic <- 0:UInt8;
+    report.regional_roles <- false;
     ref signature = make SignatureSites {
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <-
             no_node(); readonly <- false;
@@ -14642,15 +14660,14 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false;
     };
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
-    val formal_regions <- false;
     for (at in 0:UInt64 .. tree.used) {
         if (links[at].imported_regional_owner || (at < cases.size && (case cases[at] of {
             ReferenceRecordConstruction { val formal_region <-, } -> formal_region;
             StoredExtentField { val formal_owner <-, } -> formal_owner;
             _ -> false
-        }))) { (formal_regions <- true):void };
+        }))) { (report.regional_roles <- true):void };
         if (at < views.size && (case views[at] of { PreparedManagedArrayConstruction -> true; _ -> false })) {
-            (formal_regions <- true):void
+            (report.regional_roles <- true):void
         };
         if (inspect_declaration(nodes, tree.revision, tree.used, at, declaration) == NominalRecord) {
             prepare_product_layout(nodes, names, links, facts, at, tree.revision, tree.used, declaration.entries);
@@ -14773,9 +14790,8 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
     close_owner_requirement(facts, owners, tree.used, (LexicalAllocator:OwnerRequirement));
     close_owner_requirement(facts, owners, tree.used, (ManagedAllocator:OwnerRequirement));
     close_owner_requirement(facts, owners, tree.used, (OwnerPlacement:OwnerRequirement));
-    if (formal_regions &&
+    if (report.regional_roles &&
         !close_regional_owner_requirements(nodes, names, links, facts, owners, tree.used, tree.revision, report)) return false;
-    (report.regional_roles <- formal_regions):void;
     # Number reserved owner words after the syntax-indexed words.
     val next <- tree.used;
     for (site in 0:UInt64 .. tree.used) {
