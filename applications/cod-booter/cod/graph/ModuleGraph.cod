@@ -1716,9 +1716,9 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
         !check_scalar_symbols(nodes, names, work, views, sites, result) ||
         !finish_graph_omitted_void(nodes, omitted_void, sites, demand, facts, result, used)) return false;
     if (result.has_host_callables) {
-        val problem <- check_host_invocations(nodes, result.frontend.tree, names, facts, sites);
-        if (problem != no_node()) {
-            binding_diagnostic(nodes, result, module_operands_failed(), 1:UInt8, problem);
+        val host_problem <- check_host_invocations(nodes, result.frontend.tree, names, facts, sites);
+        if (host_problem != no_node()) {
+            binding_diagnostic(nodes, result, module_operands_failed(), 1:UInt8, host_problem);
             return false
         }
     };
