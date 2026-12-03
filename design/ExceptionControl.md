@@ -1,8 +1,10 @@
 # CoD exception control and regional cleanup
 
-Design revision: 159 · Recorded: 2026-12-03 · Status: confirmed bounded exception, lifecycle, scope, defer and return contracts; full-scope control and live lexical input contracts; current implementation availability is recorded in the source capability reference.
+Design revision: 160 · Recorded: 2026-12-03 · Status: confirmed bounded exception, lifecycle, scope, defer and return contracts; full-scope control and live lexical input contracts; current implementation availability is recorded in the source capability reference.
 
 ## Design authority
+
+R160 applies the [total backing limit](ConstructionAndAcquisition.md#arguments-to-built-in-region-construction) and immediate invalid-width failure under [P-853](DesignAuthorityRegistry.md#p-853). R159 is **continued** for refusal, cleanup and disk-space failure. [User decision](../CHANGELOG.md#h-backed-graph-ptr-bits-20261203)
 
 R159 classifies the [DBMR space failure](ConstructionAndAcquisition.md#filesystem-space-exhaustion) as unchecked under [P-846](DesignAuthorityRegistry.md#p-846). R158 is **continued** for checked method-family ceilings and ordinary cleanup. The same placement helper can serve RAM and file-backed owners with its existing signature. [User decision](../CHANGELOG.md#h-region-tuning-and-dbmr-space-20261203)
 
@@ -495,7 +497,7 @@ Windows separates address reservation from commit charge, and page access determ
 
 #### Capacity at a fresh construction site
 
-The placement clause is `in region (bytes -> capacity)`. It requests a fresh exception region with the given byte budget. Omission uses the image default. The clause follows constructor arguments or precedes a braced field initializer, matching the placement position in `make T in r { ... }`. This exception-specific placement clause selects a hard budget. Built-in [region construction](ConstructionAndAcquisition.md#arguments-to-built-in-region-construction) spells its optional hard budget `max_capacity`. Each site can choose a smaller or larger capacity.
+The placement clause is `in region (bytes -> capacity)`. It requests a fresh exception region with the given byte budget. Omission uses the image default. The clause follows constructor arguments or precedes a braced field initializer, matching the placement position in `make T in r { ... }`. This exception-specific placement clause selects a hard budget. Built-in [region construction](ConstructionAndAcquisition.md#arguments-to-built-in-region-construction) spells its optional total backing limit `max_backing_size`. Each site can choose a smaller or larger capacity.
 
 ```cod
 # QuotaError's constructor itself has a parameter named capacity.
@@ -1490,7 +1492,7 @@ The first increment does not select overloads whose only distinction is owning v
 
 ### E5 — Bounded construction and acceptance scope
 
-The bounded lifecycle contract covers typed region construction and named-root access, fresh owning declarations, factory results, borrowed/owning calls, effect installation, branch/exception ownership joins, and try/catch/finally together; current implementation coverage is separately recorded. For a private built-in region `capacity_hint` guides virtual reservation and host commitment. The optional `max_capacity` selects a hard budget. Check the actual placement against any explicit byte budget, counting payload and its alignment padding and excluding the fixed region header. Exceeding an explicitly selected hard budget and failing to obtain backing have separate acceptance cases. H-596–H-599 extends construction to separate root initializers or a free initialization block with a construction-local region name and init helpers. Successful completion requires every root contract established, with source-ordered effects and ordinary whole-region failure cleanup. Missing initialization rejects; repeated ordinary writes are permitted. D-22 owns this source extension and its separately pending full proof/native integration; root defaults remain unselected.
+The bounded lifecycle contract covers typed region construction and named-root access, fresh owning declarations, factory results, borrowed/owning calls, effect installation, branch/exception ownership joins, and try/catch/finally together; current implementation coverage is separately recorded. For a private built-in region `capacity_hint` guides virtual reservation and host commitment. The optional `max_backing_size` includes the header, root, payload and alignment in the logical byte limit. An invalid `ptr_bits` option throws at evaluation. Backing refusal or overflow must preserve earlier live contents and selections. Exceeding an explicitly selected hard budget and failing to obtain backing have separate acceptance cases. H-596–H-599 extends construction to separate root initializers or a free initialization block with a construction-local region name and init helpers. Successful completion requires every root contract established, with source-ordered effects and ordinary whole-region failure cleanup. Missing initialization rejects; repeated ordinary writes are permitted. D-22 owns this source extension and its separately pending full proof/native integration; root defaults remain unselected.
 
 Ordinary owner reassignment/reinitialization, occupied owner destinations, general reference-assignment/const-view overloads, mailbox transport, user exception graphs and general RTTI are outside this increment. Existing typed memory operations can demonstrate root edits without pretending that the complete assignment surface is implemented. Exceptions must not roll back prior graph edits or ownership transfers.
 
