@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-02 — Query the live working directory and resolve imported vector fields
+
+<a id="k-booter-live-working-directory-20261202"></a>
+**K-BOOTER-LIVE-WORKING-DIRECTORY-20261202.** `os.pwd()` delivers a caller-owned immutable `CString` under the ordinary checked `IOException` contract. Linked Linux commands see their changed current directory and keep earlier values stable. A deleted directory reaches the matching checked catch after ordinary cleanup. Native lookup and result allocation failures keep their separate paths, and a `pwd()`-only command requires no launch snapshot. [Working directory contract](https://github.com/complyue/cod-project/blob/4b6be4510a6192a5a1b1139427aa8795bcde729a/design/ModuleWorlds.md#live-working-directory) · [Source](https://github.com/complyue/cod-project/commit/84cab8f56f2b9deae60ec2b32da19ec43fd5540b)
+
+<a id="k-booter-imported-vector-receivers-20261202"></a>
+**K-BOOTER-IMPORTED-VECTOR-RECEIVERS-20261202.** Closed-member array projections consume their defining family field and checked receiver. Direct, readonly borrowed, indexed write and rebind controls link with preserved owner and storage selection. Imported `Offers` regional roots initialize their bounded donor extent and ordinary nullable reference in the written order, including root storage deliberately filled with nonzero bytes before initialization. The actual split advances to explicit imported `SavedExtent` placement in the source routes and the selected readonly helper in object emission. [Projection](https://github.com/complyue/cod-project/commit/973bb2e07a37b566c37620d7404f986e3cf5ceba) · [Root initialization](https://github.com/complyue/cod-project/commit/847a73ee64eaf3bd4b5b45bbbed653c671a65384)
+
 ## 2026-12-02 — Use hosted invocation data from private helpers and place imported products
 
 <a id="k-booter-host-argument-helpers-20261202"></a>
