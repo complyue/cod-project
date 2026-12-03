@@ -203,10 +203,12 @@ export data InterfacePayload =
     RawArrayField { fixed:bool, } |
     BrandedArrayIndex { defining_module:UInt64, declaration:UInt64, backing:UInt8, } |
     RawExtentField { fixed:bool, } |
-    CheckedReadonlyProductSignature {};
+    CheckedReadonlyProductSignature {} |
+    NativeHereOffers { count:UInt64, };
 
 # An interface header has value_kind zero and precedes its entries. A here
-# operation lists its supplier, then receivers. A record lists its fields.
+# operation lists its supplier, the callback offers, then other C inputs.
+# A record lists its fields.
 # Both declarations and nominal types retain their defining-module identity.
 export data ModuleInterfaceRow {
     defining_module:UInt64,
@@ -269,6 +271,15 @@ export data ModuleInterfaceRow {
 }
 export type InterfaceRow =: UInt64
 export array ModuleInterfaces[InterfaceRow]:ModuleInterfaceRow;
+
+export func native_here_offer_count(row:const ModuleInterfaceRow in R) -> UInt64 where {const owner R} {
+    return case row.payload of {
+        NativeHereOffers { val count <-, } -> count;
+        _ -> if (row.has_here != 0:UInt8 && row.entry_count > 0:UInt64) {
+            row.entry_count - 1:UInt64
+        } else { 0:UInt64 }
+    }
+}
 
 export func write_interface_header(row:ModuleInterfaceRow in R, defining_module:UInt64, declaration:UInt64,
                                    kind:UInt8, result:UInt8, entries:UInt64) -> void where {owner R} {

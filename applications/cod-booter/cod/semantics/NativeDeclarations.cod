@@ -115,8 +115,8 @@ using "./../graph/ModuleExportStorage.cod" {
     CallableObjectView { NoCallableObjectView },
     CallableUseProofs, checked_callable_context,
     ModuleInterfaceRow, ModuleInterfaces, find_interface, write_interface_header, enum_type, sum_type, checked_aggregate_storage,
-    array_length_family_interface, source_text_family_interface, text_writer_family_interface, ScopedRoutineContracts,
-    InterfacePayload { NoInterfacePayload, CheckedTextReceiver, CheckedLocalTextRoutine, CheckedSourceLoanSignature, CheckedNiladicProcedureSignature, CheckedTextWriter, CheckedRegionalSignature, CheckedReadonlyProductSignature }, constructor_type,
+    array_length_family_interface, source_text_family_interface, text_writer_family_interface, ScopedRoutineContracts, native_here_offer_count,
+    InterfacePayload { NoInterfacePayload, CheckedTextReceiver, CheckedLocalTextRoutine, CheckedSourceLoanSignature, CheckedNiladicProcedureSignature, CheckedTextWriter, CheckedRegionalSignature, CheckedReadonlyProductSignature, NativeHereOffers }, constructor_type,
     AggregateStorage { UnprovedAggregate, CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate },
 };
 using "./DeclarationTypes.cod" { DeclaredType, describe_type, type_module, type_identity, interior_nul_in_c_string,
@@ -685,7 +685,8 @@ func check_c_callback(nodes:const ExprNodes in N, names:const NameBindings in B,
 }
 
 func check_c_arguments(nodes:const ExprNodes in N, names:const NameBindings in B, work:NameWork in W,
-                       selected:const SelectedExports in E, first:UInt64, direction:UInt8, owning_constructor:bool,
+                       selected:const SelectedExports in E, first:UInt64, direction:UInt8,
+                       owning_constructor:bool, here:bool,
                        used:UInt64, revision:UInt64, report:NativeDeclarationResult in R) -> void
     where {const owner N, const owner B, owner W, const owner E, owner R} {
     val parameter <- first;
@@ -698,6 +699,11 @@ func check_c_arguments(nodes:const ExprNodes in N, names:const NameBindings in B
         if (!typed_formal(nodes, revision, used, parameter, formal, binding)) {
             reject_declaration(report, parameter, invalid_native_parameter());
             return;
+        };
+        if (here && parameter != first && (formal.mode != ReferenceFormal ||
+            !native_array_view(nodes, names, selected, binding.target_type, true, used, revision))) {
+            reject_declaration(report, parameter, invalid_native_callback());
+            return
         };
         if (direction == c_constructor() && formal.mode == RetainedHandleFormal) {
             if (!owning_constructor || !native_handle_marker(names, selected, binding.target_type)) {
@@ -811,7 +817,7 @@ func check_c_procedure(nodes:const ExprNodes in N, names:const NameBindings in B
         parameter <- work[first].next;
         if (direction != c_operation() || (result_kind != builtin_u8() && result_kind != enum_type()) || parameter == no_node() ||
             inspect_formal(nodes, revision, used, parameter, formal) != OrdinaryFormal ||
-            formal.mode != HandleFormal || work[parameter].next != no_node()) {
+            formal.mode != HandleFormal) {
             reject_declaration(report, first, invalid_native_callback());
             return;
         } else {};
@@ -824,7 +830,8 @@ func check_c_procedure(nodes:const ExprNodes in N, names:const NameBindings in B
     val owning_constructor <- direction == c_constructor() &&
         inspect_declaration(nodes, revision, used, names[form].declaration, declaration) == HandleTypeDeclaration &&
         declaration.parent_type == no_node();
-    check_c_arguments(nodes, names, work, selected, parameter, direction, owning_constructor, used, revision, report);
+    check_c_arguments(nodes, names, work, selected, parameter, direction, owning_constructor,
+        callback != no_node(), used, revision, report);
     if (report.diagnostic != 0:UInt8) return;
     if (callback != no_node()) {
         check_c_callback(nodes, names, work, selected, callback, work[callback].next, result_marker, used, revision, report);
@@ -4970,6 +4977,10 @@ func check_local_here(nodes:const ExprNodes in N, names:const NameBindings in B,
         reject_declaration(report, at, invalid_native_callback());
         return;
     };
+    if (work[work[callback].next].next != no_node()) {
+        reject_declaration(report, sites.call, invalid_native_callback());
+        return
+    };
     val operand <- check_here_supplier(nodes, sites.call, revision, used, report);
     if (operand == no_node()) return;
     ref loan = make HandleLoan { marker <- no_node(); owner <- no_node(); readonly <- false; };
@@ -5086,6 +5097,11 @@ func check_selected_here(nodes:const ExprNodes in N, names:const NameBindings in
         return
     };
     val native <- contracts[head:InterfaceRow].interface_kind == c_operation();
+    if (native && native_here_offer_count(contracts[head:InterfaceRow]) + 1:UInt64 !=
+        contracts[head:InterfaceRow].entry_count) {
+        reject_declaration(report, supplied, unproved_imported_here_signature());
+        return
+    };
     if (emit_object && (if (native) {
         contracts[head:InterfaceRow].native_function != no_node() ||
             contracts[head:InterfaceRow].failure_identity != no_node() ||
@@ -7926,6 +7942,7 @@ func stage_interface(nodes:const ExprNodes in N, names:const NameBindings in B,
         source_handle_callable(nodes, names, selected, work, form, used, revision);
     val source_array_reader <- array_read_completion != NoArrayRead;
     val role <- no_node();
+    val outbound <- no_node();
     if (form != no_node()) {
         shape <- inspect_callable(nodes, revision, used, form, callable);
         if (shape != ModuleCallable && shape != ModuleCallablePromise && shape != CProvider &&
@@ -7967,6 +7984,8 @@ func stage_interface(nodes:const ExprNodes in N, names:const NameBindings in B,
             role <- source_here_supplier(nodes, names, selected, supplier, used, revision);
             if (role == no_node() || work[supplier].next != no_node() || callable.function_form ||
                 (!native_scalar(result_kind) && result_kind != enum_type())) return no_node()
+        } else {
+            (outbound <- work[supplier].next):void
         };
         if (next >= limit ||
             !describe_parameter(nodes, names, selected, supplier, defining_module, true, false,
@@ -7978,10 +7997,22 @@ func stage_interface(nodes:const ExprNodes in N, names:const NameBindings in B,
             !signature_formals(nodes, revision, used, formal.signature, parameter)) return no_node();
     } else {};
     val ordinal <- no_node();
+    val offers <- no_node();
     for (unused in 0:UInt64 .. used) {
+        if (parameter == no_node() && outbound != no_node()) {
+            offers <- next - count - 2:UInt64;
+            parameter <- outbound;
+            (outbound <- no_node()):void
+        };
         if (parameter == no_node()) {
             write_interface_header(contracts[count:InterfaceRow], defining_module, declaration, kind, result_kind, next - count - 1:UInt64);
-            contracts[count:InterfaceRow].payload <- make NoInterfacePayload {};
+            if (kind == c_operation() && callback != no_node()) {
+                (contracts[count:InterfaceRow].payload <- make NativeHereOffers {
+                    count <- if (offers == no_node()) { next - count - 2:UInt64 } else { offers }
+                }):void
+            } else {
+                (contracts[count:InterfaceRow].payload <- make NoInterfacePayload {}):void
+            };
             if (kind == callable_binding()) {
                 if (shape == ModuleCallablePromise) {
                     (contracts[count:InterfaceRow].membership <- (PromiseOnly:FamilyMembership)):void;

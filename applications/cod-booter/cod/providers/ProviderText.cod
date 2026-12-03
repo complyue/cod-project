@@ -1,5 +1,5 @@
 using "string" { StringBuilder, append };
-using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces };
+using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, native_here_offer_count };
 using "./../semantics/NameResolution.cod" { array_type, record_type, builtin_bool, builtin_c_string, builtin_string, c_operation, c_entry,
     text_type };
 
@@ -53,6 +53,10 @@ export func prepare_provider_preamble(interfaces:const ModuleInterfaces in G, us
         };
         if (kind == c_operation() && interfaces[head:InterfaceRow].has_here != 0:UInt8) {
             (features.here_steps <- true):void;
+            if (count > 1:UInt64 &&
+                native_here_offer_count(interfaces[head:InterfaceRow]) < count - 1:UInt64) {
+                (features.outgoing_array_loans <- true):void
+            };
         };
         if (kind == c_entry() && interfaces[head:InterfaceRow].owner_count != 0:UInt64) {
             (features.incoming_loans <- true):void;
