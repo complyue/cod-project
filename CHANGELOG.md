@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-02 — Let the defining type choose reuse fields per instance
+
+<a id="h-canonical-reuse-family-20261202"></a>
+**H-CANONICAL-REUSE-FAMILY-20261202.** The project user chose `"cod/lang"` as the home of the nominal abstract type `Reuse` and the `@reuse` family. In the user's words, “`reuse Page { bytes }` 隐含扩展 `@reuse` method family；对于根据动态条件决定 `pool.spare()` 哪些字段的类型，作者应该显式 `import "cod/lang"` 然后扩展。” [Human decision](codex://threads/01a23966-3b89-74a0-8b15-b553eff74e36)
+
+[D-14 r154→155](design/RegionalOwnership.md#intrinsic-field-selection-for-reuse), D-07 r257→258 and D-21 r41→42 extend the [previous field-list policy](https://github.com/complyue/cod-project/blob/345e4e92be49de3ab7f6fc705aff7fe0815cdb41/design/RegionalOwnership.md#intrinsic-field-selection-for-reuse) under [P-832](design/DesignAuthorityRegistry.md#p-832). Both forms contribute to the same entry family. P-793–P-796 continue for defining-module authority, shallow default, same-traversal diagnostics and cleanup. D-30 r41→42 carries forward the detached deque slot guarantee. [Reuse plan r7→8](design/ReuseImplementationPlan.md#4-integrate-traversal-and-region-operations) checks the buffer, conditional dictionary and page offer order, including failure after the buffer is offered.
+
 ## 2026-12-02 — Preserve field bounds on erasure and raw qualification through projection
 
 <a id="h-raw-projection-and-erasure-20261202"></a>

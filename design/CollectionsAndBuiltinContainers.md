@@ -2,9 +2,11 @@
 
 <a id="collections-and-builtin-containers"></a>
 
-Design revision 41 · 2026-12-02 · Source design draft
+Design revision 42 · 2026-12-02 · Source design draft
 
 ## Design authority
+
+R42 applies either defining-module [field policy](RegionalOwnership.md#intrinsic-field-selection-for-reuse) to the deque. R41 and P-590 are **continued** for detached item lifetime and stability. [User decision](../CHANGELOG.md#h-canonical-reuse-family-20261202)
 
 R41 applies [D-22 raw projection](ConstructionAndAcquisition.md#raw-places-and-explicit-readiness-assertions) to the [stored StringTable directory](#slot-initialization-in-the-stringtable) under P-831. R40 is **continued** for the published-prefix invariant and P-819 for the independent array count. Check stored and imported views through growth and guarded lookup. [User decision](../CHANGELOG.md#h-raw-projection-and-erasure-20261202)
 
@@ -249,7 +251,7 @@ Deque pop and map lookup return a nullable pointer to **item storage**. Empty or
 
 If an admitted record contains a pointer field, lookup selects the record. A caller that separately binds that field while it selects A keeps A even if the field subsequently selects B. The field follows ordinary [reference binding](CallableViewsAndCaptures.md#declared-place-aliases). Every returned reference remains subject to its [actual owner’s lifetime](RegionalOwnership.md#intrinsic-region-ownership-versus-intra-region-library-policy). The first implementation can leave the removed node in its region. The later intra-region memory manager and library work will establish reuse criteria.
 
-The [intrinsic reuse field list](RegionalOwnership.md#intrinsic-field-selection-for-reuse) must preserve those guarantees. For a linked deque a walk from the live front can follow forward links. A popped node has already been unlinked. Its detached item slot remains available to the caller when the live deque is offered for reuse. A map lookup still supplies its documented live slot, and a caller needing a snapshot copies the value.
+The [defining type’s reuse policy](RegionalOwnership.md#intrinsic-field-selection-for-reuse) must preserve those guarantees. For a linked deque a walk from the live front can follow forward links. A popped node has already been unlinked. Its detached item slot remains available to the caller when the live deque is offered for reuse. A map lookup still supplies its documented live slot, and a caller needing a snapshot copies the value.
 
 ## Public hash result
 

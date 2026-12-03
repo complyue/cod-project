@@ -1,12 +1,14 @@
 # Domain language design: discussion and decision tracker
 
-Discussion revision: 257
+Discussion revision: 258
 
 Recorded: 2026-12-02
 
 Phase: coordinated language/SNN design, implementation planning and validation.
 
 ## Design authority
+
+R258 records the two ways the defining module contributes a reuse method under [P-832](DesignAuthorityRegistry.md#p-832). R257 is **continued** for ordinary nominal identity, module selection and conformance. [User decision](../CHANGELOG.md#h-canonical-reuse-family-20261202)
 
 R257 makes every executable direct item of a `case … of` body an [arm](#case-body-items). The parser identifies a misplaced expression or statement and retains its span. Checking rejects it wherever it occurs. P-828 supersedes the r206 permission for ordinary statements between arms and the r256 restriction to the first-arm boundary. Matching, explicit fallthrough, recovery and case-local formatting are **continued**. [User decision and acceptance](../CHANGELOG.md#h-case-body-items-20261202)
 
@@ -273,7 +275,7 @@ Both bootstrap readers and their internal CoD inputs switch together. Migrate bu
 
 H-209 separates declarations by purpose: `type` declares an abstract type; `data` declares a concrete product/sum representation. H-210 uses `<:` to declare subtype relationships. Both are type definitions with nominal module-defined identities; data is not a value declaration, and an abstract type is not a symbolic dynamic variable.
 
-The intrinsic abstract type `Reuse` admits concrete storage managers through ordinary nominal conformance. Only the defining module may write `reuse Page { bytes }` to specify the fields a manager follows. Omitting the declaration selects shallow reuse everywhere. [Field policy and example](RegionalOwnership.md#intrinsic-field-selection-for-reuse)
+The bundled module `"cod/lang"` declares the abstract type `Reuse` and the `@reuse` procedure family. Concrete storage managers declare ordinary nominal conformance. In the module defining `Page`, `reuse Page { bytes }` implicitly extends that family. For a per-instance choice the author writes `import "cod/lang" proc @reuse` and defines the method with ordinary CoD control flow. Omitting both forms selects shallow reuse everywhere. [Field policy and example](RegionalOwnership.md#intrinsic-field-selection-for-reuse)
 
 Illustrative product and abstract declaration headers follow. Abstract declarations have no Interface body:
 

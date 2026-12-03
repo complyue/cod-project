@@ -1,8 +1,10 @@
 # CoD regional ownership: syntax, semantics and use
 
-Design revision: 154 · Recorded: 2026-12-02 · Status: design draft with scoped confirmed requirements.
+Design revision: 155 · Recorded: 2026-12-02 · Status: design draft with scoped confirmed requirements.
 
 ## Design authority
+
+R155 assigns the abstract type and policy family to `cod/lang` and admits per-instance field selection by the defining module under [P-832](DesignAuthorityRegistry.md#p-832). R154 and P-793–P-796 are **continued** for bounded storage, defining-module authority, entry availability, diagnostics and cleanup. [User decision](../CHANGELOG.md#h-canonical-reuse-family-20261202)
 
 R154 confirms the postfix spelling for [bounded erasure](#fitting-and-reusing-storage), [P-830](DesignAuthorityRegistry.md#p-830). R153/P-824 is **continued** for shape, alignment, owner, access and the point of destructive reuse. Check an inline field with a live sibling on either side. [User decision](../CHANGELOG.md#h-raw-projection-and-erasure-20261202)
 
@@ -846,7 +848,7 @@ Acceptance interleaves reuse through two different strategies and a second insta
 
 ### Intrinsic field selection for reuse
 
-CoD provides the nominal abstract type `Reuse` and the field declaration `reuse Page { bytes }`. Library types such as `LinkedReuse` or `SizeClassReuse` declare conformance to `Reuse` and own their concrete representation. The caller constructs a concrete manager in the appropriate lexical scope or region.
+The bundled module `"cod/lang"` declares the nominal abstract type `Reuse` and the symbolic procedure family `@reuse`. Its source belongs at `cod/library/cod/lang/__modu__.cod`. Concrete managers such as `LinkedReuse` and `SizeClassReuse` live in libraries and declare ordinary nominal conformance. The caller selects the manager instance that receives offers.
 
 ```cod
 array PageBytes[UInt64]:UInt8
@@ -854,16 +856,28 @@ data Dictionary { version:UInt64, }
 data Page {
     ref bytes:PageBytes,
     ref dictionary:Dictionary,
+    dictionary_is_private:bool,
     checksum:UInt64,
 }
 reuse Page { bytes }
 ```
 
-Given `pool.spare(page)`, follow `page.bytes`, leave the dictionary target alone, then register the page's own extent when the traversal of its selected fields completes normally. The inline checksum is already part of the page. Only the module defining a nominal type may declare its field policy. With no declaration, the type receives shallow reuse in every application. An import, rename or re-export preserves this choice. Reject an adapter's attempt to add or replace a foreign type's policy, even if its defining module omitted the declaration. A null selected pointer has no child target. The container author lists fields. The common operation registers the object's storage.
+The last declaration implicitly contributes a method for `Page` to the canonical `@reuse` family. Its field list calls `pool.spare` on each selected child in written order. Here the method visits only `page.bytes`. On normal completion the common `spare` operation offers the page itself once. Its inline fields are already part of that extent. A null selected pointer has no child target.
 
-The application entry selects one intrinsic `@reuse` policy family. The item's concrete nominal identity determines its field policy. An erased storage extent retains the owner and access established at the typed selection. The call carries the actual manager and item with their same-owner relationship. The manager class or instance can change bookkeeping, allocation and fit strategy. Neither changes the field list. A named policy has no runtime installation step for the application author. See [entry preparation](AheadOfTimeExecutionPreparation.md#entry-installation-and-unused-dependency-code).
+A page implementation that sometimes owns its dictionary can use an explicit method in place of the field list. The module defining `Page` writes `import "cod/lang" proc @reuse` to extend the same family. Its method body can read the current page before choosing children.
 
-Visit selected fields in their written order. Track a reached target before descending and mark it complete when its extent has been offered. A second visit in the same traversal triggers a [reuse traversal diagnostic](#reuse-traversal-diagnostics). On abrupt completion, clear the active marks as unfinished visits unwind. Previously completed children stay offered and the unfinished parent stays unavailable. [Reference identity](RegionalAndLexicalStorageRefactor.md#reference-identity-and-the-is-operator) · [Container guarantees](CollectionsAndBuiltinContainers.md#container-pointer-results)
+```cod
+pool.spare(page.bytes)
+if (page.dictionary_is_private) {
+    pool.spare(page.dictionary)
+}
+```
+
+For a shared dictionary the offer order is the byte buffer, then the page. For a private dictionary it is the byte buffer, dictionary, then page. If the dictionary visit throws, the completed buffer offer stands and the page stays unavailable. Calling only `pool.spare(page.bytes)` in the explicit method gives the same order as the shorthand. Each child call on the supplied manager continues the current traversal.
+
+Only the defining module can supply a policy for its nominal type. A type with neither form receives shallow reuse in every application. An import, rename or re-export preserves the policy. Reject a foreign module's attempt to add or replace it, including for a type that defaults to shallow reuse. The entry composes the canonical family before the first use. Each call supplies the actual manager and item under their same-owner relationship. Erased extents retain the owner and access established at selection. [Entry preparation](AheadOfTimeExecutionPreparation.md#entry-installation-and-unused-dependency-code)
+
+Track a reached target before descending and mark it complete when its extent has been offered. A second visit in the same traversal triggers a [reuse traversal diagnostic](#reuse-traversal-diagnostics). On abrupt completion, clear the active marks as unfinished visits unwind. Previously completed children stay offered and the unfinished parent stays unavailable. [Reference identity](RegionalAndLexicalStorageRefactor.md#reference-identity-and-the-is-operator) · [Container guarantees](CollectionsAndBuiltinContainers.md#container-pointer-results)
 
 **Distinct extents must be disjoint.** An array and its first element are distinct targets under `is` even though their bytes overlap. If a field policy offers both extents, its execution has undefined behavior attributable solely to the type author. The same rule applies when one extent is reached through several levels of field selection. Merely storing two such references is valid. A concrete `Reuse` implementation has no duty to detect or prevent an overlapping offer. The traversal diagnoses exact repeats and cycles by target identity. Neither diagnostic requires searching for overlapping byte ranges.
 

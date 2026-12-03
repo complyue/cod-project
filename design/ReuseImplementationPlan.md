@@ -1,8 +1,10 @@
 # Reuse implementation and practical validation plan
 
-Plan revision: 7 · Recorded: 2026-12-02 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
+Plan revision: 8 · Recorded: 2026-12-02 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
 
 ## Design authority
+
+Revision 8 adds the conditional dictionary example to [stage four](#4-integrate-traversal-and-region-operations) under [P-832](DesignAuthorityRegistry.md#p-832). P-808 and revision 7 are **continued** for the staged manager and vector workload. [User decision](../CHANGELOG.md#h-canonical-reuse-family-20261202)
 
 Revision 7 continues P-808's workload, manager tuning and validation order. Stage three consumes the user-selected [bounded raw fit and construction](RegionalOwnership.md#fitting-and-reusing-storage), P-824. The [stage-one extraction](../experiments/reuse/README.md) and [stage-two external offer](../experiments/reuse/representation/README.md) supply experimental evidence. Neither chooses production metadata. [User decision](../CHANGELOG.md#h-fitted-place-catalog-20261202)
 
@@ -148,7 +150,7 @@ The current booter uses `SOURCE OUTPUT`; record any actual additional link input
 
 **Question:** does the complete manager preserve the established Reuse and region contracts when used by the first consumer?
 
-Run the same type-defined field policy through two concrete managers. Verify the selected instance receives each completed extent once, while field order, shallow defaults and defining-module authority remain unchanged. Apply the existing cycle/duplicate errors, independent warning settings and logging-failure cleanup: completed children stay offered; an unfinished parent stays unavailable. Store traversal bookkeeping so it remains valid if an offered object's bytes are overwritten. Do not require a new overlap detector or stale-reference scan.
+Use the [Page policy](RegionalOwnership.md#intrinsic-field-selection-for-reuse) with two concrete managers. Compare `reuse Page { bytes }` with an explicitly imported method that offers only the buffer. Then use the conditional method on two pages. A shared dictionary stays live. A private dictionary is offered after the buffer and before its page. A failing dictionary visit leaves the buffer offered and the page unavailable. Verify that the selected instance receives each completed extent once, a type without a policy stays shallow, and a foreign policy declaration rejects. Apply the existing cycle and duplicate diagnostics, including independent warning settings and cleanup when logging fails. Store traversal bookkeeping so it remains valid if an offered object's bytes are overwritten. Do not require a new overlap detector or stale-reference scan.
 
 Verify the admitted whole-region transport/relocation path with live payload and nonempty metadata structures, reacquiring views under the correct resulting owner/access context. Distinguish static image relocation, lexical backing growth, ordinary owner transfer and consuming region replacement in the report. A result for one does not establish the others; copying cost and active-execution support must not be inferred from relocatable graph edges. Preserve old-view invalidation where the existing operation consumes and replaces an owner.
 
