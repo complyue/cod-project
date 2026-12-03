@@ -7454,24 +7454,6 @@ func callable_has_regional_role(nodes:const ExprNodes in N, links:const NameWork
     return false
 }
 
-func regional_callable_formals(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
-    first:UInt64, arity:UInt64) -> bool where {const owner N, const owner L, const owner F} {
-    val formal <- first;
-    val kind <- 0:UInt8;
-    for (position in 0:UInt64 .. arity) {
-        kind <- facts[formal].kind;
-        if (facts[formal].reception == borrowed_ref()) {
-            if (!owner_parameter(nodes, facts[formal].owner) ||
-                (kind != generic_member_loan() && kind != source_product_loan() && kind != product_kind()) ||
-                facts[formal].value_product) return false
-        } else {
-            if (!native_scalar(kind) || facts[formal].reception != local_place()) return false
-        };
-        (formal <- links[formal].next):void
-    };
-    return true
-}
-
 export func append_callable_interfaces(nodes:const ExprNodes in N, names:const NameBindings in B,
                                    links:const NameWork in L, facts:const OperandFacts in F, views:const SuppliedViews in V,
                                        routines:const ScopedRoutineContracts in H, exports:const ModuleExports in E, export_count:UInt64,
@@ -7547,8 +7529,7 @@ export func append_callable_interfaces(nodes:const ExprNodes in N, names:const N
                 return no_node()
             };
             if (regional && (arity == no_node() || failure != no_node() ||
-                (facts[at].kind != scalar_u64() && facts[at].kind != void_result()) ||
-                !regional_callable_formals(nodes, links, facts, first, arity))) {
+                (facts[at].kind != scalar_u64() && facts[at].kind != void_result()))) {
                 operand_problem(report, at, unsupported_imported_call());
                 return no_node()
             };
@@ -7602,6 +7583,10 @@ export func append_callable_interfaces(nodes:const ExprNodes in N, names:const N
                 };
                 past <- count + 1:UInt64 + arity;
                 if (regional) {
+                    if (!checked_regional_parameters(contracts, count, source_only)) {
+                        operand_problem(report, at, unsupported_imported_call());
+                        return no_node()
+                    };
                     (contracts[count:InterfaceRow].payload <- make CheckedRegionalSignature {}):void
                 };
                 if (source_only && !regional && !checked_source_call(contracts, past, count, links[at].value_product_signature)) {
