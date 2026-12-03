@@ -1943,7 +1943,7 @@ func remember_stored_reference_field(facts:ConstructorCaseFacts in F, site:UInt6
     }):void
 }
 
-func locate_product_member_field(source:const SourceBytes in S, nodes:const ExprNodes in N,
+func locate_local_product_member_field(source:const SourceBytes in S, nodes:const ExprNodes in N,
     work:const NameWork in W, products:const Products in M, member_fields:const MemberFields in M,
     module:UInt64, member:UInt64,
     name:UInt64, used:UInt64, revision:UInt64) -> UInt64
@@ -1984,8 +1984,9 @@ func member_field_kind(arrays:const ArrayMembers in M, member_fields:const Membe
 func prepare_product_member_field(source:const SourceBytes in S, nodes:const ExprNodes in N,
     names:const NameBindings in B, work:const NameWork in W, products:const Products in M,
     arrays:const ArrayMembers in M, member_fields:const MemberFields in M, module:UInt64,
+    spellings:const SourceBytes in G, spelling_used:UInt64, interfaces:const ModuleInterfaces in G, published:UInt64,
     facts:ConstructorCaseFacts in F, site:UInt64, used:UInt64, revision:UInt64, report:DeclaredExpressionResult in R)
-    -> bool where {const owner S, const owner N, const owner B, const owner W, const owner M, owner F, owner R} {
+    -> bool where {const owner S, const owner N, const owner B, const owner W, const owner M, const owner G, owner F, owner R} {
     ref selection = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
     if (!inspect_field_selection(nodes, revision, used, site, selection)) return true;
     val receiver <- selection.receiver;
@@ -2013,7 +2014,19 @@ func prepare_product_member_field(source:const SourceBytes in S, nodes:const Exp
         _ -> {}
     };
     if (member == no_node()) return true;
-    val field <- locate_product_member_field(source, nodes, work, products, member_fields, module, member, selection.field, used, revision);
+    if (member >= products.size || !products[member].complete)
+        return case_problem(report, selection.field, unsupported_bits_construction());
+    val imported <- products[member].module != module;
+    val header <- if (imported) {
+        (find_interface(interfaces, published, products[member].module, products[member].declaration)):UInt64
+    } else { no_node() };
+    val field <- if (imported) {
+        published_product_member_field(source, nodes, spellings, spelling_used, interfaces, published,
+            header, products, member_fields, member, selection.field, used)
+    } else {
+        locate_local_product_member_field(source, nodes, work, products, member_fields, module, member,
+            selection.field, used, revision)
+    };
     if (field == no_node()) return case_problem(report, selection.field, unknown_inline_field());
     val kind <- member_field_kind(arrays, member_fields, field);
     if (kind == 0:UInt8) return case_problem(report, selection.field, unsupported_bits_construction());
@@ -3135,7 +3148,7 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
     return case_problem(report, at, unsupported_bits_construction())
 }
 
-func published_member_initializer(source:const SourceBytes in S, nodes:const ExprNodes in N,
+func published_product_member_field(source:const SourceBytes in S, nodes:const ExprNodes in N,
     spellings:const SourceBytes in G, spelling_used:UInt64, interfaces:const ModuleInterfaces in G,
     published:UInt64, header:UInt64, products:const Products in M, fields:const MemberFields in M,
     member:UInt64, selector:UInt64, used:UInt64) -> UInt64
@@ -3280,10 +3293,10 @@ func prepare_placed_product_member(source:const SourceBytes in S, nodes:const Ex
             names[assignment.destination].kind != record_initializer_label())
             return case_problem(report, entry.item, unsupported_bits_construction());
         field <- if (imported) {
-            published_member_initializer(source, nodes, spellings, spelling_used, interfaces, published, header,
+            published_product_member_field(source, nodes, spellings, spelling_used, interfaces, published, header,
                 products, member_fields, member, assignment.destination, used)
         } else {
-            locate_product_member_field(source, nodes, work, products, member_fields, module, member,
+            locate_local_product_member_field(source, nodes, work, products, member_fields, module, member,
                 assignment.destination, used, revision)
         };
         if (field == no_node()) return case_problem(report, assignment.destination, unknown_inline_field());
@@ -4116,7 +4129,7 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
             }
         };
         if (!prepare_product_member_field(source, nodes, names, work, products, arrays, member_fields, module,
-            facts, at, used, revision, report)) return false;
+            spellings, spelling_used, interfaces, published, facts, at, used, revision, report)) return false;
         prepare_stored_record_case_receiver(nodes, work, facts, at, used, revision);
         prepare_stored_reference_field(source, nodes, names, selected, work, spellings, spelling_used,
             interfaces, published, aggregate, views, facts, at, used, revision);
