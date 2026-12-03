@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-02 — Transfer local region ownership without changing the selected region
+
+<a id="k-booter-local-region-transfer-20261202"></a>
+**K-BOOTER-LOCAL-REGION-TRANSFER-20261202.** A fresh local holder can receive a live named region within the same checked cleanup scope, schema and access. The source name becomes consumed. Existing borrows retain the original controller, and the receiving holder acquires the sole release. Both compilers link the mixed-root control at 1329 with one release. Early return, failure before and after transfer, two distinct region instances and deferred loans exercise the cleanup order. Consuming formals and relocation to a new base retain separate scope. [Implementation](https://github.com/complyue/cod-project/commit/b2be0cb5108d07c957e1504204215a1fbfc97eb5) · [Local view validity](design/RegionalOwnership.md#local-view-validity-after-ownership-transfer)
+
 ## 2026-12-02 — Check the Reuse placement and procedure-selection prerequisites
 
 <a id="k-booter-regional-required-record-fields-20261202"></a>
