@@ -349,6 +349,54 @@ static cod_region_storage_status activate_region_pages(cod_region_storage *stora
 static void close_host_region(cod_region_storage *storage) {
     munmap(storage->bytes, storage->capacity ? storage->capacity : 1);
 }
+
+#if defined(__linux__)
+struct cod_growable_region {
+    struct cod_host_region backing;
+    size_t limit;
+};
+
+static size_t region_mapping_size(size_t required, size_t page_size) {
+    const size_t pages = pages_for(required, page_size);
+    return pages <= (size_t)PTRDIFF_MAX / page_size ? pages * page_size : 0;
+}
+
+static cod_region_storage_status grow_region_pages(cod_region_storage *storage, size_t past) {
+    if (past <= storage->capacity) return COD_REGION_STORAGE_OK;
+    const struct cod_host_region *region = (const struct cod_host_region *)storage;
+    const size_t page_size = region->page_size;
+    const size_t required = region_mapping_size(past, page_size);
+    if (!required) return COD_REGION_STORAGE_TOO_LARGE;
+
+    void *base = mremap(storage->bytes, storage->capacity, required, MREMAP_MAYMOVE);
+    if (base == MAP_FAILED) return COD_REGION_STORAGE_NO_MEMORY;
+    storage->bytes = base;
+    storage->capacity = required;
+    return COD_REGION_STORAGE_OK;
+}
+
+static uint64_t reserve_growable_region(cod_region_storage *storage, uint64_t bytes, uint64_t alignment) {
+    if (bytes > PTRDIFF_MAX || alignment > _Alignof(max_align_t)) return COD_RUNTIME_REGION_INVALID;
+    size_t used = storage->used;
+    cod_region_extent extent;
+    if (cod_region_layout_reserve(&used, (size_t)PTRDIFF_MAX, (size_t)bytes, 1,
+                                  (size_t)alignment, &extent) != COD_REGION_STORAGE_OK)
+        return COD_RUNTIME_REGION_INVALID;
+
+    const struct cod_growable_region *region = (const struct cod_growable_region *)storage;
+    if (used > region->limit) return COD_RUNTIME_REGION_FULL;
+
+    switch (grow_region_pages(storage, used)) {
+    case COD_REGION_STORAGE_OK:
+        storage->used = used;
+        return extent.offset;
+    case COD_REGION_STORAGE_NO_MEMORY:
+        return COD_RUNTIME_REGION_NO_BACKING;
+    default:
+        return COD_RUNTIME_REGION_INVALID;
+    }
+}
+#endif
 #endif
 
 void *cod_lang_region_acquire(uint64_t capacity) {
@@ -376,8 +424,49 @@ void *cod_lang_region_acquire(uint64_t capacity) {
 #endif
 }
 
+uint64_t cod_lang_region_acquire_growable(uint64_t capacity_hint, uint64_t max_capacity, void **result) {
+    if (!result || (max_capacity != COD_RUNTIME_REGION_NO_LIMIT && max_capacity > PTRDIFF_MAX))
+        return COD_RUNTIME_REGION_INVALID;
+#if defined(__linux__) && defined(MAP_ANONYMOUS)
+    const long page_size = sysconf(_SC_PAGESIZE);
+    if (page_size <= 0 || (size_t)page_size % _Alignof(max_align_t) != 0)
+        return COD_RUNTIME_REGION_NO_BACKING;
+
+    struct cod_growable_region *region = malloc(sizeof(*region));
+    if (!region) return COD_RUNTIME_REGION_NO_BACKING;
+    int flags = MAP_PRIVATE | MAP_ANONYMOUS;
+#if defined(MAP_POPULATE)
+    if (capacity_hint) flags |= MAP_POPULATE;
+#else
+    (void)capacity_hint;
+#endif
+    // The empty region needs one page for a live mapping. Later reserves
+    // size that mapping from the actual aligned extent.
+    void *base = mmap(NULL, (size_t)page_size, PROT_READ | PROT_WRITE, flags, -1, 0);
+    if (base == MAP_FAILED) {
+        free(region);
+        return COD_RUNTIME_REGION_NO_BACKING;
+    }
+    region->backing.storage = (cod_region_storage){
+        base, (size_t)page_size, 0, grow_region_pages, close_host_region
+    };
+    region->backing.page_size = (size_t)page_size;
+    region->limit = max_capacity == COD_RUNTIME_REGION_NO_LIMIT ? (size_t)PTRDIFF_MAX : (size_t)max_capacity;
+    *result = &region->backing.storage;
+    return 0;
+#else
+    (void)capacity_hint;
+    return COD_RUNTIME_REGION_NO_BACKING;
+#endif
+}
+
 uint64_t cod_lang_region_reserve(void *owner, uint64_t bytes, uint64_t alignment) {
-    if (!owner || bytes > PTRDIFF_MAX || alignment > _Alignof(max_align_t)) return COD_RUNTIME_REGION_FULL;
+    if (!owner) return COD_RUNTIME_REGION_FULL;
+#if defined(__linux__) && defined(MAP_ANONYMOUS)
+    cod_region_storage *storage = owner;
+    if (storage->activate == grow_region_pages) return reserve_growable_region(storage, bytes, alignment);
+#endif
+    if (bytes > PTRDIFF_MAX || alignment > _Alignof(max_align_t)) return COD_RUNTIME_REGION_FULL;
     cod_region_extent extent;
     switch (cod_region_storage_reserve(owner, (size_t)bytes, 1, (size_t)alignment, &extent)) {
     case COD_REGION_STORAGE_OK: return extent.offset;
@@ -392,8 +481,15 @@ void *cod_lang_region_address(void *owner, uint64_t offset, uint64_t bytes) {
 }
 
 uint64_t cod_lang_region_remaining(const void *owner) {
-    const cod_region_storage *region = owner;
-    return region->capacity - region->used;
+    const cod_region_storage *storage = owner;
+    size_t capacity = storage->capacity;
+#if defined(__linux__) && defined(MAP_ANONYMOUS)
+    if (storage->activate == grow_region_pages) {
+        const struct cod_growable_region *region = (const struct cod_growable_region *)storage;
+        if (region->limit < capacity) capacity = region->limit;
+    }
+#endif
+    return capacity - storage->used;
 }
 
 void cod_lang_region_release(void *owner) {
@@ -446,9 +542,8 @@ uint64_t cod_lang_lexical_span_reserve(cod_lang_lexical_span *span, uint64_t byt
         if (page_query <= 0) return COD_RUNTIME_REGION_NO_BACKING;
         page = (size_t)page_query;
         if (page % alignment) return COD_RUNTIME_REGION_FULL;
-        const size_t pages = (required - 1) / page + 1;
-        if (pages > PTRDIFF_MAX / page) return COD_RUNTIME_REGION_FULL;
-        capacity = pages * page;
+        capacity = region_mapping_size(required, page);
+        if (!capacity) return COD_RUNTIME_REGION_FULL;
         base = mmap(NULL, capacity, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     }
     if (base == MAP_FAILED) return COD_RUNTIME_REGION_NO_BACKING;
