@@ -4,7 +4,7 @@ using "./graph/ModuleExportStorage.cod" ByteArrayFailures;
 using "./graph/ModuleExportStorage.cod" ArrayReadCompletion { NoArrayRead };
 using "std:exceptions" { OutOfMemoryError, RegionCapacityExceededError };
 using "string" StringBuilder;
-using "./NativeSource.cod" Path;
+using "./NativeSource.cod" { Path, HostLaunchCapture, stage_host_launch };
 using "./NativeDiagnostics.cod" {
     DiagnosticRun, DiagnosticRuns, diagnostic_limit,
     DiagnosticDestination, report_backend_error, report_scratch_error, report_provider_error
@@ -22,7 +22,7 @@ using "./graph/ModuleExportStorage.cod" {
     InterfacePayload { NoInterfacePayload }, AggregateStorage { UnprovedAggregate }
 };
 using "./graph/ModuleExportStorage.cod" InterfaceCallableKind { NoCallableKind };
-using "./graph/ModuleIndex.cod" { Visits, ModuleIndex, PathVisits, no_visit };
+using "./graph/ModuleIndex.cod" { Visits, ModuleIndex, PathVisits, no_visit, CanonicalKeyRange, checked_module_key };
 using "./StringTable.cod" { StringTable, StringEntries, StringBuckets, no_string };
 using "./graph/ModuleIndex.cod" VisitSlot { Vacant };
 using "./object/NativeCommands.cod" {
@@ -167,7 +167,8 @@ func fresh_graph(capacity:UInt64, string_limit:UInt64) -> own region :GraphRoot 
             });
             host_module = make SourceBytes(0:UInt64, 0:UInt8);
             used <- 0:UInt64;
-            ready <- false;
+            project_first <- 0:UInt64; project_past <- 0:UInt64;
+            root_checked <- false; ready <- false
         };
         published = make ModulePublications {
             exports = make ModuleExports(0:UInt64, make ModuleExport {
@@ -231,6 +232,9 @@ func fresh_graph(capacity:UInt64, string_limit:UInt64) -> own region :GraphRoot 
             function_used <- 0:UInt64;
             initializer_used <- 0:UInt64;
             method_used <- 0:UInt64;
+            host_launch_paths <- 0:UInt64;
+            hosted_project_first <- 0:UInt64;
+            hosted_project_past <- 0:UInt64;
         }
     };
 }
@@ -239,7 +243,8 @@ proc traverse_graph(here finish(commands:const NativeCommands in G, units:const 
                                 literals:const NativeLiteralRanges in G, spellings:const SourceBytes in G,
                                 names:const SourceBytes in G, visits:const Visits in G, interfaces:const ModuleInterfaces in G,
                                 command_count:UInt64, unit_count:UInt64, literal_count:UInt64, spelling_size:UInt64, name_size:UInt64,
-                                functions:UInt64, visit_count:UInt64, interface_count:UInt64) -> CompilerStatus,
+                                functions:UInt64, visit_count:UInt64, interface_count:UInt64,
+                                host_launch_paths:UInt64, project_first:UInt64, project_past:UInt64) -> CompilerStatus,
                     handle input:Path in A, handle diagnostic:DiagnosticDestination in D, purpose:GraphPurpose,
                     builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B,
                     strings:StringTable in G, index:ModuleIndex in G, packages:PackageInputs in G,
@@ -262,7 +267,8 @@ proc traverse_graph(here finish(commands:const NativeCommands in G, units:const 
     if (profile != Complete) return profile;
     return finish(objects.commands, objects.units, objects.literals, bytes, bytes, index.visits, published.interfaces,
                   objects.command_used, objects.unit_used, objects.literal_used, byte_count, byte_count,
-                  objects.function_used, index.used, published.interface_used)
+                  objects.function_used, index.used, published.interface_used, objects.host_launch_paths,
+                  objects.hosted_project_first, objects.hosted_project_past)
 }
 
 proc check_graph(handle input:Path in A, handle diagnostic:DiagnosticDestination in D,
@@ -272,7 +278,8 @@ proc check_graph(handle input:Path in A, handle diagnostic:DiagnosticDestination
     own region graph:GraphRoot <- fresh_graph(graph_capacity, string_limit);
     return traverse_graph(input, diagnostic, Declarations, builtin_spellings, builtins, graph.strings, graph.index, graph.packages, graph.published, graph.objects)
         (commands, units, literals, spellings, names, visits, interfaces, command_count, unit_count, literal_count,
-         spelling_size, name_size, functions, visit_count, interface_count) => { continue Complete; };
+         spelling_size, name_size, functions, visit_count, interface_count, host_launch_paths,
+         project_first, project_past) => { continue Complete; };
 }
 
 export proc check_declarations(handle input:Path in A, handle diagnostic:DiagnosticDestination in D,
@@ -299,7 +306,8 @@ export proc compile_object(handle input:Path in A, output:const String in A,
         own region graph:GraphRoot <- fresh_graph(graph_capacity, string_limit);
         return traverse_graph(input, diagnostic, NativeObject, builtin_spellings, builtins, graph.strings, graph.index, graph.packages, graph.published, graph.objects)
             (commands, units, literals, spellings, names, visits, interfaces, command_count, unit_count, literal_count,
-             spelling_size, name_size, functions, visit_count, interface_count) => {
+             spelling_size, name_size, functions, visit_count, interface_count, host_launch_paths,
+             project_first, project_past) => {
                 continue write_object(commands, units, literals, spellings, names, command_count, unit_count, literal_count,
                                       spelling_size, name_size, functions, output, diagnostic);
             };
@@ -320,7 +328,8 @@ export proc compile_providers(handle input:Path in A, handle directory:Path in P
         own region graph:GraphRoot <- fresh_graph(graph_capacity, string_limit);
         return traverse_graph(input, diagnostic, Declarations, builtin_spellings, builtins, graph.strings, graph.index, graph.packages, graph.published, graph.objects)
             (commands, units, literals, spellings, names, visits, interfaces, command_count, unit_count, literal_count,
-             spelling_size, name_size, functions, visit_count, interface_count) => {
+             spelling_size, name_size, functions, visit_count, interface_count, host_launch_paths,
+             project_first, project_past) => {
                 continue write_providers(visits, names, spellings, interfaces, visit_count, name_size, spelling_size,
                                          interface_count, directory, diagnostic);
             };
@@ -338,29 +347,43 @@ proc write_hosted(commands:const NativeCommands in G, units:const NativeUnitRows
                   names:const SourceBytes in G, visits:const Visits in G, interfaces:const ModuleInterfaces in G,
                   command_count:UInt64, unit_count:UInt64, literal_count:UInt64, spelling_size:UInt64, name_size:UInt64,
                   functions:UInt64, visit_count:UInt64, interface_count:UInt64, output:const String in A,
-                  handle directory:Path in P, handle diagnostic:DiagnosticDestination in D) -> CompilerStatus
-    where {const owner G, const owner A, const owner P, owner D} {
+                  handle directory:Path in P, handle capture:HostLaunchCapture in L,
+                  handle diagnostic:DiagnosticDestination in D, paths:UInt64,
+                  project_first:UInt64, project_past:UInt64) -> CompilerStatus
+    where {const owner G, const owner A, const owner P, owner L, owner D} {
     val status <- write_object(commands, units, literals, spellings, names, command_count,
         unit_count, literal_count, spelling_size, name_size, functions, output, diagnostic);
     if (status != Complete) return status;
-    return write_providers(visits, names, spellings, interfaces, visit_count, name_size, spelling_size,
+    val providers <- write_providers(visits, names, spellings, interfaces, visit_count, name_size, spelling_size,
         interface_count, directory, diagnostic);
+    if (providers != Complete || paths == 0:UInt64) return providers;
+    ref key = make CanonicalKeyRange { first <- 0:UInt64; past <- 0:UInt64 };
+    if ((paths / 4:UInt64 % 2:UInt64 != 0:UInt64 || paths / 16:UInt64 % 2:UInt64 != 0:UInt64) &&
+        !checked_module_key(visits, visit_count, name_size, 1:UInt64, key)) return ScratchFailed;
+    if (stage_host_launch(capture, names, key.first, key.past, project_first, project_past, paths) != 0:UInt64) {
+        report_scratch_error(diagnostic, 3:UInt32);
+        return ScratchFailed
+    };
+    return Complete
 }
 
 export proc compile_hosted(handle input:Path in A, output:const String in A,
-                           handle directory:Path in P, handle diagnostic:DiagnosticDestination in D,
+                           handle directory:Path in P, handle capture:HostLaunchCapture in L,
+                           handle diagnostic:DiagnosticDestination in D,
                            graph_capacity:UInt64, string_limit:UInt64,
                            builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B) -> CompilerStatus
-    where {const owner A, const owner P, const owner B, owner D} {
+    where {const owner A, const owner P, const owner B, owner L, owner D} {
     try {
         own region graph:GraphRoot <- fresh_graph(graph_capacity, string_limit);
         return traverse_graph(input, diagnostic, HostedRun, builtin_spellings, builtins,
             graph.strings, graph.index, graph.packages, graph.published, graph.objects)
             (commands, units, literals, spellings, names, visits, interfaces, command_count, unit_count, literal_count,
-             spelling_size, name_size, functions, visit_count, interface_count) => {
+             spelling_size, name_size, functions, visit_count, interface_count, host_launch_paths,
+             project_first, project_past) => {
                 continue write_hosted(commands, units, literals, spellings, names, visits, interfaces,
                     command_count, unit_count, literal_count, spelling_size, name_size, functions,
-                    visit_count, interface_count, output, directory, diagnostic);
+                    visit_count, interface_count, output, directory, capture, diagnostic, host_launch_paths,
+                    project_first, project_past);
             };
     } catch (error:const RegionCapacityExceededError) {
         report_scratch_error(diagnostic, 3:UInt32);

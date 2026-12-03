@@ -190,6 +190,23 @@ export func host_argument_count() -> UInt8 { return 95:UInt8 }
 export func host_argument_at() -> UInt8 { return 96:UInt8 }
 export func host_process_exit() -> UInt8 { return 97:UInt8 }
 export func host_path() -> UInt8 { return 98:UInt8 }
+export func host_entry_module_path_selector() -> UInt64 { return 4:UInt64 }
+export func host_launcher_executable_selector() -> UInt64 { return 8:UInt64 }
+export func host_entry_module_dir_selector() -> UInt64 { return 16:UInt64 }
+export func host_project_root_selector() -> UInt64 { return 32:UInt64 }
+
+export func include_host_launch_path(paths:UInt64, command:UInt8, selector:UInt64) -> UInt64 {
+    if (command != host_path()) return paths;
+    if (selector == host_entry_module_path_selector() && paths / 4:UInt64 % 2:UInt64 == 0:UInt64)
+        return paths + selector;
+    if (selector == host_launcher_executable_selector() && paths / 8:UInt64 % 2:UInt64 == 0:UInt64)
+        return paths + selector;
+    if (selector == host_entry_module_dir_selector() && paths / 16:UInt64 % 2:UInt64 == 0:UInt64)
+        return paths + selector;
+    if (selector == host_project_root_selector() && paths / 32:UInt64 % 2:UInt64 == 0:UInt64)
+        return paths + selector;
+    return paths
+}
 export func host_working_directory() -> UInt8 { return 99:UInt8 }
 
 export func has_native_adapter_name(opcode:UInt8) -> bool {

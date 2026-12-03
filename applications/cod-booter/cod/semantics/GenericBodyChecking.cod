@@ -144,15 +144,18 @@ func body_binding(values:const BodyValues in V, count:UInt64, binding:UInt64) ->
     return no_node()
 }
 
-func project_body_field(field:const MemberField in F, value:BodyValue in V) -> void
+func project_body_field(field:const MemberField in F, value:BodyValue in V) -> bool
     where {const owner F, owner V} {
+    # These generic body recipes carry an ordinary reference without readiness.
+    if (field.raw_target) return false;
     value.category <- field.target.category;
     value.type_kind <- field.target.type_kind;
     value.module <- field.target.module;
     value.identity <- field.target.identity;
     value.mode <- field.mode;
     value.readonly <- value.readonly || field.readonly;
-    (value.can_rebind <- value.can_rebind && !field.fixed):void
+    value.can_rebind <- value.can_rebind && !field.fixed;
+    return true
 }
 
 func read_body_place(products:const Products in M, fields:const MemberFields in M,
@@ -171,8 +174,7 @@ func read_body_place(products:const Products in M, fields:const MemberFields in 
     val member <- result.identity;
     if (member >= products.size || !products[member].complete) return false;
     val selected <- find_member_field(fields, products[member].first_field, field);
-    if (selected == no_node()) return false;
-    project_body_field(fields[selected], result);
+    if (selected == no_node() || !project_body_field(fields[selected], result)) return false;
     result.field <- selected;
     return true
 }
@@ -341,8 +343,7 @@ func finish_body_make(rows:const ModuleInterfaces in I, products:const Products 
                 destination.readonly <- false;
                 destination.can_rebind <- true;
                 field_row <- find_member_field(fields, products[member].first_field, field);
-                if (field_row == no_node()) return false;
-                project_body_field(fields[field_row], destination);
+                if (field_row == no_node() || !project_body_field(fields[field_row], destination)) return false;
                 destination.slot <- output;
                 destination.field <- field_row;
                 ordinal <- fields[field_row].ordinal;

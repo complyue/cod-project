@@ -57,6 +57,7 @@ export data MemberField {
     mode:FormalMode,
     readonly:bool,
     fixed:bool,
+    raw_target:bool,
     next:UInt64,
     ordinal:UInt64,
     object_offset:UInt64,

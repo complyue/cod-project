@@ -1,5 +1,44 @@
 # Changelog
 
+## 2026-12-02 — Link the vector split and supply hosted entry directories and project roots
+
+<a id="k-booter-cross-module-vector-publication-20261202"></a>
+**K-BOOTER-CROSS-MODULE-VECTOR-PUBLICATION-20261202.** Source and provider checking select the ordinary readonly `published_extent` helper on a ready retained `Offers` reference. The executable receives the actual owner for stored regional addressing. The unchanged direct and forwarded vector splits link with their own generated providers and match the five seed results and reservation traces. [Implementation](https://github.com/complyue/cod-project/commit/486f41716c820d583043490185a2e0b6bb14b082)
+
+<a id="k-booter-hosted-project-root-20261202"></a>
+**K-BOOTER-HOSTED-PROJECT-ROOT-20261202.** Linux source runs supply the canonical entry's directory and the nearest selected project root when the graph uses them. An empty project marker still supplies a root. A root-only use needs one marker lookup and skips package enumeration. An unmarked source run observes an absent project root, and a separately deployed identical image sees both values absent. [Implementation](https://github.com/complyue/cod-project/commit/85c84573cb5875212187a3c3a7c7bd5dbb93802e)
+
+## 2026-12-02 — Initialize the declared reuser field and call an imported readonly helper
+
+<a id="k-booter-declared-reuser-field-20261202"></a>
+**K-BOOTER-DECLARED-REUSER-FIELD-20261202.** Regional placement initializes the collection's declared fixed `reuser` field from the checked owner root. The seed and booter store one relative edge in the field's actual slot. Two collections in one owner keep managers 13 and 29 after root rebinding, including a rebind during initialization. Neighboring fields, target access and abrupt publication follow ordinary field rules. Written managed acquisition has its own delivery scope. [Contract](https://github.com/complyue/cod-project/blob/b25c317a1092852732cef43ee020e51fccfe4078/design/ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload)
+
+<a id="k-booter-imported-readonly-member-call-20261202"></a>
+**K-BOOTER-IMPORTED-READONLY-MEMBER-CALL-20261202.** A fixed ordinary checked callable can receive the canonical imported readonly closed product. Source and provider consume the checked signature and owner role. Object emission passes the existing owner operand when the body requires it. Renamed and forwarded calls distinguish the actual 13 and 29 managers. The complete split reaches the independent `published_extent` source interface. [Implementation](https://github.com/complyue/cod-project/commit/5e9b4ebd7854047e0b0518ad33f3df1ef868456f)
+
+## 2026-12-02 — Carry Linux hosted launch provenance
+
+<a id="k-booter-hosted-launch-provenance-20261202"></a>
+**K-BOOTER-HOSTED-LAUNCH-PROVENANCE-20261202.** Checked use of `os.entry_module_path` and `os.launcher_executable` prepares the demanded canonical paths for the actual Linux source run. The identical deployed image with identical arguments observes absence. Nested executions, removed source, independent demand, retained normal and abrupt reads, and recognized malformed handoff are exercised with actual launchers and generated providers. [Implementation](https://github.com/complyue/cod-project/commit/76d17a770f75200ee000a7a5ac64511d0e40ce59)
+
+Both compiler generations reproduce the complete self-object and C provider pair. Dense512 peaks at 72,660 KiB for declarations, 73,312 KiB for providers and 96,620 KiB for object emission.
+
+## 2026-12-02 — Delegate a fixed named override and publish imported offer fields
+
+<a id="k-booter-fixed-named-predecessor-20261202"></a>
+**K-BOOTER-FIXED-NAMED-PREDECESSOR-20261202.** An explicitly imported fixed free `UInt64` function supplies the preceding view of the checked override. The published `postage` example links at 0/7. A source-preserving `using` in the same module observes 2/7, and a complete replacement still selects the local body. Renamed and transparent type-alias controls link, and unsupported signatures and selections preserve prior outputs. The existing operator predecessor remains available. [Named override contract](https://github.com/complyue/cod-project/blob/dc2d47d0638c77922db461b8cae9ddd0a3301a8e/CHANGELOG.md#h-named-method-overrides-20261202)
+
+<a id="k-booter-imported-saved-extent-20261202"></a>
+**K-BOOTER-IMPORTED-SAVED-EXTENT-20261202.** Explicit imported regional construction initializes a checked `SavedExtent` through its defining ordinary field recipe. Direct and forwarded prefixes link with the exact same-owner 18-byte offer, preserve neighbors and release once. Raw initialized geometry is usable before element initialization, and wrong owner, readonly and lexical cases retain earlier artifacts. [Source](https://github.com/complyue/cod-project/commit/0a54ab3f42fe409b72d2c49396574fb9a3c7b590)
+
+<a id="k-booter-imported-donor-bindings-20261202"></a>
+**K-BOOTER-IMPORTED-DONOR-BINDINGS-20261202.** An imported stored raw-offer field uses its published bound and checks fixedness separately from target access. After a region root rebind, writes through the retained reference reach manager 13 and preserve manager 29. A failed right-hand allocation leaves the previous 24-byte offer intact. Fixed and readonly controls retain prior artifacts. The full vector split reaches the selected readonly helper in all three commands. [Source](https://github.com/complyue/cod-project/commit/f716de06c380d4f402320ee31441b062f6d45799)
+
+<a id="k-booter-imported-closed-array-reception-20261202"></a>
+**K-BOOTER-IMPORTED-CLOSED-ARRAY-RECEPTION-20261202.** Imported closed array calls use the normalized operand kind to resolve the member. The mixed predecessor-operator and named-array workload links again through all three commands, along with renamed, re-exported and branded array controls. A different nominal array remains invalid. [Source](https://github.com/complyue/cod-project/commit/37d2a00f5634cac32a96ced5bffbda0693a8d8c9)
+
+Both compiler generations reproduce the complete self-object and C provider pair. The native launcher supplies the single `main`. Dense512 peaks at 72,536 KiB for declarations, 73,364 KiB for providers and 96,456 KiB for object emission.
+
 ## 2026-12-02 — Query the live working directory and resolve imported vector fields
 
 <a id="k-booter-live-working-directory-20261202"></a>

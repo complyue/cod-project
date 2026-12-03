@@ -90,8 +90,9 @@ typedef enum cod_llvm_command_kind {
    and terminates the block. Operands b/c/d are zero. */
 
 /* HOST_PATH borrows the immutable launch path b from the invocation owner
-   into slot a. Path 1 is executable and 2 is launch directory. Operands
-   c/d are zero. This operation demands just its selected path. */
+   into slot a. Paths 1/2 are executable/launch directory. Paths 4/8/16/32
+   are nullable entry module/launcher executable/entry directory/project
+   root. Operands c/d are zero. Demand is limited to the selected path. */
 
 /* HOST_WORKING_DIRECTORY uses the caller's lexical head in a and replaces
    it with an immutable CString payload or null on failure. Slot b is set

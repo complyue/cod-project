@@ -88,7 +88,7 @@ func equal_arguments(operands:const TypeKeys in M, first:UInt64, second:UInt64, 
 }
 
 func append_field(members:ConcreteMembers in M, layouts:Layouts in W, product:UInt64, last:UInt64 in R,
-    declaration:UInt64, target:const TypeKey in T, mode:FormalMode, readonly:bool, fixed:bool, words:UInt64)
+    declaration:UInt64, target:const TypeKey in T, mode:FormalMode, readonly:bool, fixed:bool, raw_target:bool, words:UInt64)
     -> bool where {owner M, owner W, owner R, const owner T} {
     val row <- layouts.field_count;
     if (row >= members.fields.size) {
@@ -99,7 +99,7 @@ func append_field(members:ConcreteMembers in M, layouts:Layouts in W, product:UI
     val ordinal <- members.products[product].field_count;
     (members.fields[row] <- make MemberField {
         declaration <- declaration; target <- target; mode <- mode; readonly <- readonly; fixed <- fixed;
-        next <- no_node(); ordinal <- ordinal; object_offset <- offset; object_words <- words
+        raw_target <- raw_target; next <- no_node(); ordinal <- ordinal; object_offset <- offset; object_words <- words
     }):void;
     members.products[product].field_count <- ordinal + 1:UInt64;
     if (offset == no_node() || words == no_node() || words > 1152921504606846975:UInt64 - offset) {
@@ -153,7 +153,7 @@ func complete_required_root(members:ConcreteMembers in M, layouts:Layouts in W, 
     };
     (members.fields[row] <- make MemberField {
         declaration <- field; target <- type; mode <- ReferenceFormal; readonly <- readonly; fixed <- true;
-        next <- no_node(); ordinal <- no_node(); object_offset <- no_node(); object_words <- 1:UInt64
+        raw_target <- false; next <- no_node(); ordinal <- no_node(); object_offset <- no_node(); object_words <- 1:UInt64
     }):void;
     (layouts.field_count <- row + 1:UInt64):void;
     (members.products[product].root_schema_module <- schema_module):void;
@@ -213,8 +213,9 @@ func fill_product(names:const NameBindings in B, schemas:const AggregateFacts in
         recipe <- cursor.next;
         cursor.next <- recipe + 1:UInt64;
         case rows[recipe:InterfaceRow].payload of {
-            RecipeField { val mode <-, val readonly <-, val fixed <-, } -> {
+            RecipeField { val mode <-, val readonly <-, val fixed <-, val raw_target <-, } -> {
                 if (!read_type(names, schemas, rows, local, imported, ranges, members, layouts, cursor, field_type, depth + 1:UInt64)) return false;
+                if (raw_target && (mode != ReferenceFormal || field_type.category != ConcreteArrayType)) return false;
                 if (mode == ValueFormal || mode == ExplicitValueFormal) {
                     if (field_type.category == NonBitsNominal ||
                         (field_type.category == ConcreteProductType &&
@@ -227,7 +228,7 @@ func fill_product(names:const NameBindings in B, schemas:const AggregateFacts in
                     field_words(schemas, imported, ranges, members, field_type, mode)
                 } else { no_node() };
                 if (!append_field(members, layouts, product, last_field, rows[recipe:InterfaceRow].declaration,
-                    field_type, mode, readonly, fixed, words)) return false;
+                    field_type, mode, readonly, fixed, raw_target, words)) return false;
                 if (root != no_node() && rows[recipe:InterfaceRow].declaration == root_member &&
                     field_type.type_kind == record_type() && field_type.module == members.fields[root].target.module &&
                     field_type.identity == members.fields[root].target.identity &&

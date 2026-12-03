@@ -22,7 +22,9 @@ using "./../packages/ModulePaths.cod" {
     classify_module_path, module_target_length, write_module_target, entry_target, namespace_descendant,
     ModulePathKind { InvalidPath, SourceRelative },
 };
-using "./../NativeDiagnostics.cod" PackageDiagnosticKind { InvalidModulePath };
+using "./../NativeDiagnostics.cod" PackageDiagnosticKind { InvalidModulePath, PackageInputFailure };
+using "./../NativeModuleInputs.cod" DirectoryStorageException;
+using "./../packages/LoadPackageInputs.cod" load_package_inputs;
 using "./../packages" {
     PackageInputs, PackageEdge, prepare_logical_dependency, report_package_issue, prepare_host_module, matches_host_module,
     package_issue, package_delivery_failure, dependency_diagnostics_incomplete,
@@ -90,6 +92,8 @@ using "./ModuleExports.cod" {
     CheckedSelections, CheckedSelection { UnpublishedSelection, SelectedResource },
     checked_lexical_selection_kind, defining_symbol_row, symbol_export, callable_export, addition_family_shape,
     host_arguments_export, host_executable_export, host_launch_dir_export, ordinary_callable_shape, io_exception_identity,
+    host_entry_module_path_export, host_launcher_executable_export,
+    host_entry_module_dir_export, host_project_root_export,
     StagedExportNames, StagedExportUses, SelectionSpelling { SourceSpelling, GraphSpelling },
     measure_module_selections, stage_module_selections, project_written_selections,
 };
@@ -183,7 +187,7 @@ using "./../semantics/ExceptionConstruction.cod" { ExceptionConstructionResult, 
 using "./ModuleCompiler.cod" write_bound_commands;
 using "./../object/NativeCommands.cod" {
     NativeCommand, NativeCommands, NativePlan, NativeUnitRow, NativeUnitRows, NativeInitializers, NativeInitializer,
-    NativeLiteralRange, NativeLiteralRanges, text_literal, exception_name, has_native_adapter_name,
+    NativeLiteralRange, NativeLiteralRanges, text_literal, exception_name, has_native_adapter_name, include_host_launch_path,
 };
 using "./../StringTable.cod" { StringTable, StringSpan, intern_string, string_span, no_string };
 using "./ModuleIndex.cod" {
@@ -226,6 +230,9 @@ export data ObjectPublications {
     function_used:UInt64,
     initializer_used:UInt64,
     method_used:UInt64,
+    host_launch_paths:UInt64,
+    hosted_project_first:UInt64,
+    hosted_project_past:UInt64,
 }
 
 
@@ -340,6 +347,7 @@ export func decode_dependency_path(source:const SourceBytes in S, first:UInt64, 
 data PublicationSize {
     source_bytes:UInt64,
     literals:UInt64,
+    host_launch_paths:UInt64,
 }
 array PublicationSizes[UInt64]:PublicationSize;
 
@@ -617,18 +625,20 @@ func render_exception_name(source:const SourceBytes in S, graph:const SourceByte
     return copy_span(source, plans[name_index].name_first, plans[name_index].name_past, spelling, destination)
 }
 
-func measure_unit_material(commands:const NativeCommands in F, command_count:UInt64,
+func measure_unit_material(commands:const NativeCommands in F, command_count:UInt64, staged_count:UInt64,
     keys:const SourceBytes in G, visits:const Visits in G, visit_count:UInt64, key_used:UInt64,
     interfaces:const ModuleInterfaces in G, prefix:UInt64, spelling_used:UInt64,
     staged:const ModuleInterfaces in F, local_count:UInt64, key_first:UInt64, key_past:UInt64,
     plans:ExceptionNamePlans in M, size:PublicationSize in M) -> bool
     where {const owner F, const owner G, owner M} {
-    if (command_count > commands.size) return false;
+    if (command_count > staged_count || staged_count > commands.size) return false;
     val limit <- size.source_bytes;
     val literals <- 0:UInt64;
     val name_index <- 0:UInt64;
     val header <- no_node();
+    val launch_paths <- size.host_launch_paths;
     for (i in 0:UInt64 .. command_count) {
+        launch_paths <- include_host_launch_path(launch_paths, commands[i].opcode, commands[i].b);
         if (commands[i].opcode == text_literal()) {
             if (commands[i].b >= commands[i].c || commands[i].c > limit ||
                 commands[i].c - commands[i].b < 2:UInt64) return false;
@@ -658,7 +668,11 @@ func measure_unit_material(commands:const NativeCommands in F, command_count:UIn
         }
     };
     if (name_index != plans.size) return false;
+    for (i in command_count .. staged_count) {
+        (launch_paths <- include_host_launch_path(launch_paths, commands[i].opcode, commands[i].b)):void
+    };
     size.literals <- literals;
+    size.host_launch_paths <- launch_paths;
     return true
 }
 
@@ -2349,7 +2363,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     ref member_fields = make MemberFields(member_capacity, make MemberField {
         declaration <- no_node();
         target <- make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
-        mode <- ValueFormal; readonly <- false; fixed <- false; next <- no_node(); ordinal <- no_node();
+        mode <- ValueFormal; readonly <- false; fixed <- false; raw_target <- false; next <- no_node(); ordinal <- no_node();
         object_offset <- no_node(); object_words <- no_node()
     });
     ref members = make ConcreteMembers {
@@ -2646,16 +2660,15 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         }
     };
     val object_base <- if (native) { (progress[0:UInt64].function_base) } else { no_node() };
-    # These callable rows carry closed caller requirements. Reserve the
-    # defining header before the declaration-only publisher stages fallbacks.
-    val regional_prefix <- native_prefix;
-    if (operands.regional_roles) {
-        (regional_prefix <- append_callable_interfaces(nodes, names, work, facts, views, routines, staged, count, used,
+    # Publish completed loan signatures before declaration-only fallbacks.
+    val loan_prefix <- native_prefix;
+    if (operands.regional_roles || result.has_closed_application || source_cases || object_cases) {
+        (loan_prefix <- append_callable_interfaces(nodes, names, work, facts, views, routines, staged, count, cases, used,
             revision, publication.module_identity, false, true, object_base, native_prefix, staged_interfaces, operands)):void
     };
-    val interfaces <- if (regional_prefix == no_node()) { no_node() } else {
+    val interfaces <- if (loan_prefix == no_node()) { no_node() } else {
         publish_interfaces(nodes, names, selected, work, views, routines, used, revision, publication.module_identity,
-            regional_prefix, regional_prefix != native_prefix, object_base, staged_interfaces, interface_report)
+            loan_prefix, loan_prefix != native_prefix, object_base, staged_interfaces, interface_report)
     };
     if (interface_report.diagnostic != 0:UInt8) {
         delivered <- report_graph_rejection(source, lines, diagnostic, module_binding_failed(),
@@ -2693,7 +2706,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             staged_interfaces, publication.module_identity, interfaces, used, revision, operands)):void
     };
     if (interfaces != no_node() && (native || declared != no_node() || source_cases)) {
-        (interfaces <- append_callable_interfaces(nodes, names, work, facts, views, routines, staged, count, used,
+        (interfaces <- append_callable_interfaces(nodes, names, work, facts, views, routines, staged, count, cases, used,
             revision, publication.module_identity, declared == no_node(), false,
                                                   object_base, interfaces, staged_interfaces,
                                                       operands)):void;
@@ -2856,6 +2869,8 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     val default_count <- progress[0:UInt64].default_count;
     const val interface_count <- progress[0:UInt64].interface_count;
     const val command_count <- progress[0:UInt64].command_count;
+    val staged_count <- command_count;
+    if (generic_count != 0:UInt64) { (staged_count <- generic_units[generic_count - 1:UInt64].command_past):void };
     const val interface_first <- published.interface_used;
     const ref visit_rows = index.visits;
     const val visit_count <- index.used;
@@ -2867,12 +2882,12 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
         key_first <- 0:UInt64; key_past <- 0:UInt64; name_first <- 0:UInt64; name_past <- 0:UInt64; imported <- false; bytes <- 0:UInt64
     });
     ref sizes = make PublicationSizes(1:UInt64, make PublicationSize {
-        source_bytes <- 0:UInt64; literals <- 0:UInt64;
+        source_bytes <- 0:UInt64; literals <- 0:UInt64; host_launch_paths <- objects.host_launch_paths;
     });
     val measured <- with_source(opened) (source, lines) => {
         if (!check_publication(source, staged, staged_names, graph_used, staged_interfaces,
                                  module, named_count, interface_count, sizes[0:UInt64]) ||
-            !measure_unit_material(staged_commands, command_count, graph_bytes, visit_rows, visit_count, graph_used,
+            !measure_unit_material(staged_commands, command_count, staged_count, graph_bytes, visit_rows, visit_count, graph_used,
                 previous_interfaces, interface_first, graph_used, staged_interfaces, interface_count,
                 key_first, key_past, exception_plans, sizes[0:UInt64]))
             { continue ScratchFailed; };
@@ -2888,8 +2903,6 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     val named_past <- add_span(export_first, 0:UInt64, named_count, no_node());
     val default_past <- add_span(default_first, 0:UInt64, default_count, no_node());
     val interface_past <- add_span(interface_first, 0:UInt64, interface_count, no_node());
-    val staged_count <- command_count;
-    if (generic_count != 0:UInt64) { (staged_count <- generic_units[generic_count - 1:UInt64].command_past):void };
     val ordinary_past <- add_span(command_first, 0:UInt64, command_count, no_node());
     val command_past <- add_span(command_first, 0:UInt64, staged_count, no_node());
     val literal_past <- add_span(literal_first, 0:UInt64, sizes[0:UInt64].literals, no_node());
@@ -2975,6 +2988,7 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     objects.literal_used <- literal_past;
     objects.function_used <- function_end;
     objects.method_used <- next_method;
+    objects.host_launch_paths <- sizes[0:UInt64].host_launch_paths;
     if (initializer != no_node()) {
         objects.initializers[objects.initializer_used] <- make NativeInitializer {
             ordinal <- initializer; retained <- progress[0:UInt64].initializer_retained;
@@ -3065,14 +3079,18 @@ proc stage_host_exports(strings:StringTable in G, progress:ModuleProgressRows in
     staged:ModuleExports in F, export_names:StagedExportNames in F, ref var interfaces:ModuleInterfaces in F)
     -> bool where {owner G, owner F} {
     if (progress[0:UInt64].count != 0:UInt64 || progress[0:UInt64].named_count != 0:UInt64 ||
-        progress[0:UInt64].interface_count != 0:UInt64 || staged.size < 5:UInt64 || export_names.size < 5:UInt64)
+        progress[0:UInt64].interface_count != 0:UInt64 || staged.size < 9:UInt64 || export_names.size < 9:UInt64)
         return false;
     val module <- progress[0:UInt64].identity;
     if (!stage_host_name(strings, staged, export_names, 0:UInt64, "argv", module, host_arguments_export(), 0:UInt8) ||
         !stage_host_name(strings, staged, export_names, 1:UInt64, "exit", module, callable_export(), ordinary_callable_shape()) ||
         !stage_host_name(strings, staged, export_names, 2:UInt64, "executable", module, host_executable_export(), 0:UInt8) ||
         !stage_host_name(strings, staged, export_names, 3:UInt64, "launch_dir", module, host_launch_dir_export(), 0:UInt8) ||
-        !stage_host_name(strings, staged, export_names, 4:UInt64, "pwd", module, callable_export(), ordinary_callable_shape()))
+        !stage_host_name(strings, staged, export_names, 4:UInt64, "pwd", module, callable_export(), ordinary_callable_shape()) ||
+        !stage_host_name(strings, staged, export_names, 5:UInt64, "entry_module_path", module, host_entry_module_path_export(), 0:UInt8) ||
+        !stage_host_name(strings, staged, export_names, 6:UInt64, "launcher_executable", module, host_launcher_executable_export(), 0:UInt8) ||
+        !stage_host_name(strings, staged, export_names, 7:UInt64, "entry_module_dir", module, host_entry_module_dir_export(), 0:UInt8) ||
+        !stage_host_name(strings, staged, export_names, 8:UInt64, "project_root", module, host_project_root_export(), 0:UInt8))
         return false;
     val exit_identity <- staged[1:ExportRow].identity;
     reserve_interfaces(interfaces, 0:UInt64, 3:UInt64);
@@ -3091,8 +3109,8 @@ proc stage_host_exports(strings:StringTable in G, progress:ModuleProgressRows in
     interfaces[2:InterfaceRow].failure_identity <- io_exception_identity();
     interfaces[2:InterfaceRow].failure_checked <- 1:UInt8;
     interfaces[2:InterfaceRow].payload <- make HostWorkingDirectory {};
-    progress[0:UInt64].count <- 5:UInt64;
-    progress[0:UInt64].named_count <- 5:UInt64;
+    progress[0:UInt64].count <- 9:UInt64;
+    progress[0:UInt64].named_count <- 9:UInt64;
     progress[0:UInt64].interface_count <- 3:UInt64;
     return true
 }
@@ -3274,7 +3292,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         };
         const val host_module <- matches_host_module(packages, graph_bytes, key_first, key_past);
         val named_capacity <- add_span(publication_capacity, 0:UInt64, private_capacity, no_node());
-        if (host_module) { (named_capacity <- add_span(named_capacity, 0:UInt64, 5:UInt64, no_node())):void };
+        if (host_module) { (named_capacity <- add_span(named_capacity, 0:UInt64, 9:UInt64, no_node())):void };
         if (named_capacity == no_node()) return ScratchFailed;
         val extra_defaults <- measure_default_members(nodes, parsed_tree.used, parsed_tree.revision);
         val default_capacity <- add_span(publication_capacity, 0:UInt64, extra_defaults, no_node());
@@ -3489,6 +3507,41 @@ export proc complete_graph_profile(handle diagnostic:DiagnosticDestination in D,
     }
 }
 
+proc complete_hosted_project(handle opened:SourceRevision in S, handle canonical:PathOwner in A,
+    handle diagnostic:DiagnosticDestination in D, key:const KeyLookup in K,
+    strings:StringTable in G, packages:PackageInputs in G, objects:ObjectPublications in G,
+    run:DiagnosticRuns in G) -> CompilerStatus where {const owner S, const owner A, owner D, const owner K, owner G} {
+    ref os_error = make UInt64 { 0:UInt64 };
+    val selected <- try {
+        load_package_inputs(canonical, strings, packages, os_error, false)
+    } catch (error:const DirectoryStorageException) {
+        os_error <- error.os_error;
+        Rejected
+    };
+    if (selected == ScratchFailed) {
+        report_scratch_error(diagnostic, 3:UInt32);
+        return ScratchFailed
+    };
+    if (selected != Complete) {
+        # A relative-only graph has no logical import to attach this setup
+        # diagnostic to. Its selected command is the lookup context.
+        ref target = make PackageEdge {
+            first <- 0:UInt64; past <- 1:UInt64;
+            spelling_first <- key.first; spelling_past <- key.past;
+            importer_first <- key.first; importer_past <- key.past
+        };
+        const ref keys = strings.bytes;
+        val finding <- report_package_issue(opened, diagnostic, PackageInputFailure, os_error,
+            keys, keys, target, run);
+        if (finding == package_issue()) return Rejected;
+        if (finding == dependency_diagnostics_incomplete()) return DiagnosticsIncomplete;
+        return ScratchFailed
+    };
+    objects.hosted_project_first <- packages.project_first;
+    objects.hosted_project_past <- packages.project_past;
+    return Complete
+}
+
 export proc compile_graph(handle input:Path in A, handle diagnostic:DiagnosticDestination in D, purpose:GraphPurpose,
                           builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B,
                           strings:StringTable in G, index:ModuleIndex in G, packages:PackageInputs in G,
@@ -3517,9 +3570,12 @@ export proc compile_graph(handle input:Path in A, handle diagnostic:DiagnosticDe
         ref failure = make VisitFailure { rejection <- 0:UInt8; finding <- no_node() };
         ref target = make ABITypeLayouts(if (purpose != (Declarations:GraphPurpose)) { host_layout_entries() } else { 0:UInt64 },
             make ABITypeLayout { size <- 0:UInt64; alignment <- 0:UInt64 }) in G;
-        return visit_open_revision(opened, path, canonical, diagnostic, purpose, builtin_spellings, builtins,
+        val checked <- visit_open_revision(opened, path, canonical, diagnostic, purpose, builtin_spellings, builtins,
             strings, index, packages, published, objects,
-            revision, key.id, key.first, key.past, 0:UInt64, failure, target, run)
+            revision, key.id, key.first, key.past, 0:UInt64, failure, target, run);
+        if (checked != Complete || purpose != (HostedRun:GraphPurpose) ||
+            objects.host_launch_paths / 32:UInt64 % 2:UInt64 == 0:UInt64) return checked;
+        return complete_hosted_project(opened, canonical, diagnostic, key, strings, packages, objects, run)
     } catch (error:const SourceOpenException) {
         report_source_open_error(diagnostic, error.os_error);
         return SourceOpenFailed;
