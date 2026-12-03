@@ -33,7 +33,7 @@ using "./../syntax/ParserStorage.cod" SequenceSyntax { ModuleSequence, Procedure
 using "./../syntax/ParserStorage.cod" ModuleSelectionMode {
     UseResource, ReexportResource
 };
-using "./../syntax/ParserStorage.cod" ResourceNature { OrdinaryResource };
+using "./../syntax/ParserStorage.cod" ResourceNature { OrdinaryResource, ProcedureResource };
 using "./../syntax/ParserStorage.cod" SelectionSyntax { SelectionReady };
 using "./../syntax/ParserStorage.cod" LocalMode { ExceptionLocal, ReferenceLocal, ValueLocal };
 using "./../syntax/ParserStorage.cod" FormalMode {
@@ -56,7 +56,8 @@ using "./../SourceStorage.cod" SourceBytes;
 using "./../semantics/DeclarationDemand.cod" { DeclarationDemand, DeclarationDemands, bound_source_body };
 using "./../syntax" { FrontendResult, ParseResult };
 using "./ModuleExports.cod" {
-    SelectedExports, exception_type_export, error_root_identity, CheckedSelections,
+    SelectedExports, exception_type_export, error_root_identity, CheckedSelections, symbol_export,
+    niladic_void_procedure_symbol_shape,
 };
 using "./../semantics/NameResolution.cod" {
     protected_symbol_name, unsupported_procedure_symbol, unsupported_scoped_procedure,
@@ -68,11 +69,11 @@ using "./../semantics/NameResolution.cod" {
     product_application_binding, type_application_binding,
     generic_method_binding, wrong_type_argument_count, invalid_module_tree, enclosing_callable, uninstantiated_method,
     host_argument_projection, bound_host_path,
-    ProductTypeRecovery, text_type, source_place_scalar, is_lexical_builder, owner_binding, ordinary_selection, record_type,
+    ProductTypeRecovery, text_type, source_place_scalar, is_lexical_builder, owner_binding, ordinary_selection, symbolic_selection, record_type,
 };
 using "./../semantics/NativeDeclarations.cod" {
     NativeDeclarationResult, declared_exception_type, native_declaration_first, unsupported_owning_region_result,
-    SuppliedViews,
+    SuppliedViews, niladic_void_procedure_symbol,
 };
 using "./../semantics/AggregateSchemas.cod" AggregateFacts;
 using "./ModuleExportStorage.cod" {
@@ -306,7 +307,7 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
                 (Publication { val nature <- nature, }) -> {
-                    if (nature != OrdinaryResource) { unsupported_module_declaration() }
+                    if (nature != OrdinaryResource && nature != ProcedureResource) { unsupported_module_declaration() }
                         else { 0:UInt8 }
                 };
                 (LocalBinding { val mode <- mode, val declaration_const <- declaration_const, }) -> {
@@ -470,6 +471,32 @@ func check_procedure_symbol_signature(nodes:const ExprNodes in N, bindings:const
     return false
 }
 
+func procedure_publication_supported(nodes:const ExprNodes in N, bindings:const NameBindings in B,
+    selected:const SelectedExports in E, at:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner B, const owner E} {
+    val kind <- 0:UInt8;
+    val target <- no_node();
+    return case nodes[at:AstRow] of {
+        (Occupied { val syntax <- node, }) -> {
+            case syntax.payload of {
+                (Publication { val name <- name, val nature <- nature, }) -> {
+                    kind <- bindings[name.index].kind;
+                    target <- bindings[name.index].declaration;
+                    if (kind == procedure_symbol_binding())
+                        return nature == ProcedureResource &&
+                            niladic_void_procedure_symbol(nodes, bindings, target, used, revision);
+                    if (nature != ProcedureResource) return true;
+                    return kind == symbolic_selection() && target < used &&
+                        selected[target:AstRow].kind == symbol_export() &&
+                        selected[target:AstRow].shape == niladic_void_procedure_symbol_shape()
+                };
+                (_) -> { true }
+            }
+        };
+        (Vacant) -> { true }
+    }
+}
+
 func scoped_signature_mismatch() -> UInt8 { return 169:UInt8 }
 
 func check_scoped_result(nodes:const ExprNodes in N, bindings:const NameBindings in B,
@@ -625,6 +652,10 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
         if (inspect_procedure_symbol(nodes, revision, used, at, procedure_contract) &&
             !check_procedure_symbol_signature(nodes, bindings, work, procedure_contract, revision, used, result))
             return false;
+        if (!procedure_publication_supported(nodes, bindings, selected, at, used, revision)) {
+            binding_diagnostic(nodes, result, module_binding_failed(), unsupported_procedure_symbol(), at);
+            return false
+        };
         scoped_site <- scoped_use_site(nodes, bindings, revision, at);
         if (scoped_site == at) {
             if (!inspect_scoped_procedure(nodes, revision, used, at, handler)) {
