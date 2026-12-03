@@ -18,7 +18,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
     IntegerLiteral, TypedIntegerLiteral, NameReference, Call, EmptyCall, PrecedingAddition, PrecedingNamedMethod,
     ReturnValue, ReturnVoid, BlockSyntax, ScopeSyntax,
     SymbolReference, SymbolicInvocation, HereInvocation, HereSupply, NamedArgument, ContinueValue, ContinueVoid, BreakValue, BreakVoid, RangeLoop,
-    Parenthesized, Transfer, Rebind, InitializerTransfer, InitializerRebind, NamedConstruction,
+    Parenthesized, Transfer, Rebind, InitializerTransfer, InitializerRebind, NamedConstruction, ManagedConstruction,
     BooleanLiteral, EnumInteger, Negation, Conjunction, Disjunction, ArithmeticExpression, ComparisonExpression, ReferenceIdentity, Concatenation,
     IndexSelection, FieldSelection, DiscardedExpression, Conditional, ReturningCondition, TextLiteral, InitializeReservation,
     RaisePending, RaiseValue, NamedThrow, NullLiteral, CaseFallthrough, CaseFailure, CaseExpression,
@@ -597,6 +597,7 @@ func cyclic_type_synonym() -> UInt8 { return 146:UInt8 }
 export func unsupported_generic_type() -> UInt8 { return 152:UInt8; }
 export func unsupported_pointer_result() -> UInt8 { return 153:UInt8; }
 export func unsupported_named_region() -> UInt8 { return 116:UInt8; }
+func unsupported_managed_construction() -> UInt8 { return 235:UInt8 }
 func expected_generic_product() -> UInt8 { return 154:UInt8; }
 export func wrong_type_argument_count() -> UInt8 { return 155:UInt8; }
 func missing_type_arguments() -> UInt8 { return 156:UInt8; }
@@ -3266,6 +3267,14 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
             case syntax.payload of {
                 OwningRegionBinding -> { resolve_region_local(source, nodes, bindings, work, state, at); return };
                 RegionConstruction -> { reject_name(state, at, unsupported_named_region()); return };
+                ManagedConstruction { val reuser <-, } -> {
+                    if (!published_syntax_id(nodes, state.syntax_revision, at, reuser)) {
+                        reject_name(state, at, invalid_module_tree());
+                        return
+                    };
+                    reject_name(state, reuser.index, unsupported_managed_construction());
+                    return
+                };
                 (Parenthesized { val expression <- expression, }) -> {
                     if (!published_syntax_id(nodes, state.syntax_revision, at, expression)) {
                         reject_name(state, at, invalid_module_tree());

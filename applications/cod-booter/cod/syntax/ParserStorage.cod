@@ -203,7 +203,8 @@ export data ExprPayload =
     | RawExtentCasePattern { binding:NodeId, }
     | StructuralOwnerConstraint { previous:NodeLink, declared_owner:NodeId, schema:NodeId, readonly:bool, }
     | OwnerRootRename { previous:NodeLink, actual:NodeId, required:NodeId, }
-    | OwnerRootView { actual_owner:NodeId, schema:NodeId, renames:NodeId, };
+    | OwnerRootView { actual_owner:NodeId, schema:NodeId, renames:NodeId, }
+    | ManagedConstruction { requested:NodeId, initializer:NodeId, reuser:NodeId, };
 
 export data ExprNode { span:SourceSpan, payload:ExprPayload, }
 export data AstSlot = Vacant {} | Occupied { node:ExprNode, };

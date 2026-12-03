@@ -5447,6 +5447,8 @@ class BodyExtraction {
     };
 
     Type construction_type(const Expression &expr) const {
+      if (expr.construction_reuser)
+        implementation_gap(expr.construction_reuser->at, "managed construction through 'by'");
       if (!expr.construction_type_query) {
         expect(expr.annotation.has_value(), expr.at, "seed needs a declared construction type");
         const auto type = resolve_annotation(*expr.annotation, expr.at);
