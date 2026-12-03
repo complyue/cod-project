@@ -214,19 +214,9 @@ export data NameWorkSlot {
     inline_sum_initializer:bool,
     selected_constructor:bool,
     product_type_diagnostic:UInt8,
-    imported_named_array:bool,
-    imported_regional_owner:bool,
     imported_kind:UInt8,
     imported_callable_kind:InterfaceCallableKind,
     imported_array_read_completion:ArrayReadCompletion,
-    imported_numeric_fault:bool,
-    imported_reception:UInt8,
-    imported_ref_slot:bool,
-    imported_target_readonly:UInt8,
-    imported_owner_readonly:UInt8,
-    imported_passes_owner:UInt8,
-    imported_failure_checked:UInt8,
-    imported_no_user_nominal_exit:bool,
     type_selection:TypeAssertionSelection,
     scalar_backing:UInt8,
     value_kind:UInt8,
@@ -248,6 +238,7 @@ export data NameWorkSlot {
     next:UInt64,
     next_method:UInt64,
     imported_interface:InterfaceRow,
+    imported_checks:UInt64,
     imported_type_module:UInt64,
     imported_type_identity:UInt64,
     imported_member:UInt64,
@@ -262,6 +253,50 @@ export data NameWorkSlot {
     value_identity:UInt64,
 }
 export array NameWork[UInt64]:NameWorkSlot;
+
+# Low bits retain the imported call and operand flags independently.
+# The next five bytes retain reception, target access, owner access,
+# the passed owner requirement and the checked failure mode.
+
+export func imported_no_user_nominal_exit(work:const NameWork in W, at:UInt64) -> bool where {const owner W} {
+    return (work[at].imported_checks / 1:UInt64) % 2:UInt64 != 0:UInt64
+}
+
+export func imported_numeric_fault(work:const NameWork in W, at:UInt64) -> bool where {const owner W} {
+    return (work[at].imported_checks / 2:UInt64) % 2:UInt64 != 0:UInt64
+}
+
+export func imported_ref_slot(work:const NameWork in W, at:UInt64) -> bool where {const owner W} {
+    return (work[at].imported_checks / 4:UInt64) % 2:UInt64 != 0:UInt64
+}
+
+export func imported_named_array(work:const NameWork in W, at:UInt64) -> bool where {const owner W} {
+    return (work[at].imported_checks / 8:UInt64) % 2:UInt64 != 0:UInt64
+}
+
+export func imported_regional_owner(work:const NameWork in W, at:UInt64) -> bool where {const owner W} {
+    return (work[at].imported_checks / 16:UInt64) % 2:UInt64 != 0:UInt64
+}
+
+export func imported_reception(work:const NameWork in W, at:UInt64) -> UInt8 where {const owner W} {
+    return (work[at].imported_checks / 256:UInt64 % 256:UInt64):UInt8
+}
+
+export func imported_target_readonly(work:const NameWork in W, at:UInt64) -> UInt8 where {const owner W} {
+    return (work[at].imported_checks / 65536:UInt64 % 256:UInt64):UInt8
+}
+
+export func imported_owner_readonly(work:const NameWork in W, at:UInt64) -> UInt8 where {const owner W} {
+    return (work[at].imported_checks / 16777216:UInt64 % 256:UInt64):UInt8
+}
+
+export func imported_passes_owner(work:const NameWork in W, at:UInt64) -> UInt8 where {const owner W} {
+    return (work[at].imported_checks / 4294967296:UInt64 % 256:UInt64):UInt8
+}
+
+export func imported_failure_checked(work:const NameWork in W, at:UInt64) -> UInt8 where {const owner W} {
+    return (work[at].imported_checks / 1099511627776:UInt64 % 256:UInt64):UInt8
+}
 
 # A local definition may retain the explicit selection of its preceding view.
 export func named_override(work:const NameWork in W, definition:UInt64) -> bool where {const owner W} {
@@ -1423,8 +1458,6 @@ func link_entries(nodes:const ExprNodes in N, work:NameWork in W, revision:UInt6
         work[at].imported_interface <- (no_node()):InterfaceRow;
         work[at].imported_type_module <- 0:UInt64;
         work[at].imported_type_identity <- 0:UInt64;
-        work[at].imported_named_array <- false;
-        work[at].imported_regional_owner <- false;
         work[at].imported_member <- no_node();
         work[at].imported_function <- no_node();
         work[at].imported_owner_argument <- no_node();
@@ -1432,13 +1465,6 @@ func link_entries(nodes:const ExprNodes in N, work:NameWork in W, revision:UInt6
         work[at].imported_failure_module <- 0:UInt64;
         work[at].imported_kind <- 0:UInt8;
         work[at].imported_callable_kind <- NoCallableKind;
-        work[at].imported_reception <- 0:UInt8;
-        work[at].imported_ref_slot <- false;
-        work[at].imported_target_readonly <- 0:UInt8;
-        work[at].imported_owner_readonly <- 0:UInt8;
-        work[at].imported_passes_owner <- 0:UInt8;
-        work[at].imported_failure_checked <- 0:UInt8;
-        work[at].imported_no_user_nominal_exit <- false;
         current_kind <- inspect_sequence_entry(nodes, revision, used, at, entry);
         if (current_kind == InvalidSequence) return false;
         if (current_kind != OtherSequenceSyntax && entry.previous != no_node()) {
@@ -6256,7 +6282,6 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         work[at].enum_members <- no_node();
         work[at].scalar_backing <- 0:UInt8;
         work[at].imported_array_read_completion <- NoArrayRead;
-        work[at].imported_numeric_fault <- false;
     };
     if (!link_entries(nodes, work, tree.revision, tree.used)) return false;
     ref state = make NameState {

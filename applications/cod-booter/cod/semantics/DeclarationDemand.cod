@@ -47,6 +47,7 @@ using "./CaseSchemas.cod" ConstructorCaseFact { DirectRegionAcquisition, RegionL
 using "./NativeDeclarations.cod" SuppliedView { PreparedManagedArrayConstruction };
 using "./NativeDeclarations.cod" SuppliedView { BoundNamedValueCall };
 using "./NameResolution.cod" named_value_method;
+using "./NameResolution.cod" { imported_failure_checked };
 using "./DeclarationTypes.cod" { uses_scalar_brand, selected_brand_kind, DeclaredType, describe_type };
 
 export data DeclarationDemand {
@@ -617,7 +618,7 @@ export func discover_declaration_demand(
                 return false
             };
             checked_call <- links[site].addition_use || links[site].imported_interface != (no_node()):InterfaceRow &&
-                (links[site].imported_failure_checked != 0:UInt8 || links[site].expects_here != 0:UInt8 ||
+                (imported_failure_checked(links, site) != 0:UInt8 || links[site].expects_here != 0:UInt8 ||
                  (links[site].imported_array_read_completion != NoArrayRead && links[site].imported_kind == enum_type()) ||
                  (site < views.size && (case views[site] of {
                      CheckedScalarFunctionCall -> true;

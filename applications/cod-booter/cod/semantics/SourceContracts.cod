@@ -41,6 +41,7 @@ using "./../syntax/ParserStorage.cod" {
     RhsEvaluation { ConditionalRhs }
 };
 using "./NameResolution.cod" { NameBindings, NameWork, enclosing_callable, callable_binding, formal_binding, builtin_u8, builtin_u64, c_operation, record_initializer_label };
+using "./NameResolution.cod" { imported_numeric_fault };
 using "./NativeDeclarations.cod" {
     SuppliedViews, forwarded_predicate_call,
     SuppliedView { ReadonlyTextPredicate, ReadonlyTextPredicateBody, CheckedReadonlyReader, CheckedProductWriter,
@@ -964,7 +965,7 @@ func collect_function_operations(nodes:const ExprNodes in N, names:const NameBin
                     (local[definition].allocates <- true):void
                 };
                 if (can_continue(sites, at)) {
-                    if ((imported_effects && work[at].imported_numeric_fault) ||
+                    if ((imported_effects && imported_numeric_fault(work, at)) ||
                         (checked_unsigned_arithmetic_kind(scalar_representation(facts, at)) &&
                          (case nodes[at:AstRow] of {
                             Occupied { val syntax <- node, } -> case syntax.payload of {

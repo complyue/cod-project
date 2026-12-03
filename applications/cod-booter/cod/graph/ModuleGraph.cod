@@ -176,7 +176,6 @@ using "./../semantics/OperandChecking.cod" {
     observes_host_argument_count, observes_host_argument_item, omit_unentered_host_callable, never_result, bound_runtime_actor_done,
 };
 using "./../semantics/CompletionChecking.cod" cleanup_invocation;
-using "./../semantics/CompletionChecking.cod" { NominalOrigins { OpenNominalOrigins } };
 using "./../semantics/CompletionChecking.cod" {
     CompletionSite, CompletionSites, CompletionCheckResult, CompletionRecovery, CompletionRecoverySite,
     no_user_nominal_exit,
@@ -3420,15 +3419,11 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             next <- no_node(); next_method <- no_node();
             imported_interface <- (no_node()):InterfaceRow; imported_type_module <- 0:UInt64; imported_type_identity <-
                 0:UInt64;
-            imported_named_array <- false; imported_regional_owner <- false; imported_member <- no_node();
+            imported_member <- no_node();
             imported_function <- no_node(); imported_owner_argument <- no_node(); imported_failure <- 0:UInt64;
             imported_failure_module <- 0:UInt64;
             imported_kind <- 0:UInt8; imported_callable_kind <- NoCallableKind;
-            imported_array_read_completion <- NoArrayRead; imported_numeric_fault <- false;
-            imported_reception <- 0:UInt8;
-            imported_target_readonly <- 0:UInt8; imported_owner_readonly <- 0:UInt8;
-            imported_passes_owner <- 0:UInt8; imported_failure_checked <- 0:UInt8; imported_ref_slot <- false;
-            imported_no_user_nominal_exit <- false;
+            imported_array_read_completion <- NoArrayRead;
             enum_code <- 0:UInt64; enum_members <- no_node(); type_selection <- NoTypeSelection; scalar_backing <- 0:UInt8;
             value_module <- 0:UInt64; value_identity <- 0:UInt64; value_kind <- 0:UInt8; expects_here <- 0:UInt8;
         });
@@ -3461,7 +3456,6 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         });
         ref sites = make CompletionSites(parsed_tree.used, make CompletionSite {
             event <- 0:UInt8; presence <- 0:UInt8; can_continue <- 0:UInt8; flags <- 0:UInt64;
-            nominal_origins <- (OpenNominalOrigins:NominalOrigins);
             array_read_completion <- NoArrayRead; array_failures <- make ByteArrayFailures {
                 bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
             };

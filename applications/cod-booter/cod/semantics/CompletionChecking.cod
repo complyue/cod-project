@@ -1,4 +1,5 @@
 using "./NameResolution.cod" { owned_region_binding, region_identity, callable_binding };
+using "./NameResolution.cod" { imported_no_user_nominal_exit, imported_failure_checked, imported_numeric_fault };
 using "./OperandChecking.cod" { region_consumption_link };
 using "./OperandChecking.cod" { checks_text_assertion, operand_text_intrinsic };
 using "./OperandChecking.cod" { case_item_status, case_match_kind, case_body_use, case_end_reachability, addition_call_kind };
@@ -132,7 +133,7 @@ func delayed_failure_flag() -> UInt64 { 128:UInt64 }
 func case_break_flag() -> UInt64 { 256:UInt64 }
 func finally_context_flag() -> UInt64 { 512:UInt64 }
 
-export enum NominalOrigins:UInt8 { OpenNominalOrigins, CollectingNominalOrigins, ClosedNominalOrigins, }
+enum NominalOrigins:UInt8 { OpenNominalOrigins, CollectingNominalOrigins, ClosedNominalOrigins, }
 
 func direct_nominal_escape_flag() -> UInt64 { 1024:UInt64 }
 func entered_cleanup_flag() -> UInt64 { 2048:UInt64 }
@@ -141,9 +142,8 @@ export data CompletionSite {
     event:UInt8,
     presence:UInt8,
     can_continue:UInt8,
-    nominal_origins:NominalOrigins,
     # Bits 4 and 5 hold the checked route, including open arrivals hidden
-    # by the current exit. The other bits hold independent completion facts.
+    # by the current exit. Bits 12 and 13 retain the nominal origin state.
     flags:UInt64,
     # The registration owning this delayed body, if any.
     delayed_action:UInt64,
@@ -179,6 +179,24 @@ func mark_completion_flag(sites:CompletionSites in X, at:UInt64, flag:UInt64)
     -> void where {owner X} {
     val flags <- sites[at].flags;
     if (!completion_flag_set(flags, flag)) { (sites[at].flags <- flags + flag):void }
+}
+
+func nominal_origins(sites:const CompletionSites in X, at:UInt64) -> NominalOrigins where {const owner X} {
+    val state <- sites[at].flags / 4096:UInt64 % 4:UInt64;
+    if (state == 1:UInt64) return CollectingNominalOrigins:NominalOrigins;
+    if (state == 2:UInt64) return ClosedNominalOrigins:NominalOrigins;
+    return OpenNominalOrigins:NominalOrigins
+}
+
+func set_nominal_origins(sites:CompletionSites in X, at:UInt64, state:NominalOrigins) -> void where {owner X} {
+    val encoded <- case state of {
+        OpenNominalOrigins -> 0:UInt64;
+        CollectingNominalOrigins -> 4096:UInt64;
+        ClosedNominalOrigins -> 8192:UInt64;
+    };
+    val flags <- sites[at].flags;
+    val previous <- flags % 16384:UInt64 - flags % 4096:UInt64;
+    (sites[at].flags <- flags - previous + encoded):void
 }
 
 export func cleanup_invocation(sites:const CompletionSites in X, at:UInt64)
@@ -558,7 +576,6 @@ func initialize_site(sites:CompletionSites in X, at:UInt64) -> void where {owner
     sites[at].event <- 0:UInt8;
     sites[at].presence <- 0:UInt8;
     sites[at].can_continue <- 1:UInt8;
-    sites[at].nominal_origins <- (OpenNominalOrigins:NominalOrigins);
     sites[at].flags <- 0:UInt64;
     sites[at].delayed_action <- no_node();
     sites[at].supplied_body <- no_node();
@@ -1795,7 +1812,7 @@ func entered_region_path_excludes(sites:const CompletionSites in X, call:UInt64,
 
 export func no_user_nominal_exit(sites:const CompletionSites in X, definition:UInt64)
     -> bool where {const owner X} {
-    return sites[definition].nominal_origins == (ClosedNominalOrigins:NominalOrigins) && sites[definition].category == no_node()
+    return nominal_origins(sites, definition) == (ClosedNominalOrigins:NominalOrigins) && sites[definition].category == no_node()
 }
 
 # An admitted operation either contributes a sealed local entry, or its own
@@ -1813,7 +1830,7 @@ func closed_primitive_nominal_origin(nodes:const ExprNodes in N, facts:const Ope
     where {const owner N, const owner F, const owner L, const owner V} {
     if (prepared_native_scalars_only(views, at)) return true;
     if (links[at].imported_interface != (no_node()):InterfaceRow)
-        return links[at].imported_no_user_nominal_exit;
+        return imported_no_user_nominal_exit(links, at);
     if (facts[at].generic_operand != NoGenericOperand || addition_call_kind(facts, at) != 0:UInt8 ||
         operand_text_intrinsic(facts, at) != 0:UInt64) return false;
     return case nodes[at:AstRow] of {
@@ -1870,7 +1887,7 @@ func retain_nominal_origin(sites:CompletionSites in X, definition:UInt64, module
         (sites[definition].category <- category):void
     } else {
         if (sites[definition].category_module != module || sites[definition].category != category) {
-            (sites[definition].nominal_origins <- (OpenNominalOrigins:NominalOrigins)):void
+            set_nominal_origins(sites, definition, OpenNominalOrigins)
         }
     }
 }
@@ -1883,17 +1900,17 @@ func record_nominal_origins(nodes:const ExprNodes in N, names:const NameBindings
     sites:CompletionSites in X, at:UInt64, used:UInt64, revision:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner F, const owner V, owner X} {
     if (sites[at].event == skipped_operand()) return;
-    if (sites[at].nominal_origins == (CollectingNominalOrigins:NominalOrigins)) {
-        (sites[at].nominal_origins <- (ClosedNominalOrigins:NominalOrigins)):void;
+    if (nominal_origins(sites, at) == (CollectingNominalOrigins:NominalOrigins)) {
+        set_nominal_origins(sites, at, ClosedNominalOrigins);
         return
     };
     val definition <- enclosing_callable(nodes, names, names[at].scope);
-    if (definition >= used || sites[definition].nominal_origins != (CollectingNominalOrigins:NominalOrigins)) return;
+    if (definition >= used || nominal_origins(sites, definition) != (CollectingNominalOrigins:NominalOrigins)) return;
     # Formal roles and result annotations are checked signature syntax.
     # Entered operations start after the exact ordinary callable's header.
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     if (inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable) {
-        (sites[definition].nominal_origins <- (OpenNominalOrigins:NominalOrigins)):void;
+        set_nominal_origins(sites, definition, OpenNominalOrigins);
         return
     };
     if (at <= callable.signature) return;
@@ -1913,7 +1930,7 @@ func record_nominal_origins(nodes:const ExprNodes in N, names:const NameBindings
     val callee <- nominal_entry(facts, links, views, at);
     if (callee != no_node()) {
         if (!invocation_reached(nodes, sites, at, used, revision)) return;
-        if (callee < at && sites[callee].nominal_origins == (ClosedNominalOrigins:NominalOrigins) &&
+        if (callee < at && nominal_origins(sites, callee) == (ClosedNominalOrigins:NominalOrigins) &&
             sites[at].supplied_body == no_node()) {
             retain_nominal_origin(sites, definition, sites[callee].category_module, sites[callee].category);
             return
@@ -1921,7 +1938,7 @@ func record_nominal_origins(nodes:const ExprNodes in N, names:const NameBindings
     } else {
         if (closed_primitive_nominal_origin(nodes, facts, links, views, at)) return
     };
-    (sites[definition].nominal_origins <- (OpenNominalOrigins:NominalOrigins)):void
+    set_nominal_origins(sites, definition, OpenNominalOrigins)
 }
 
 func direct_preparation_arrival(nodes:const ExprNodes in N, links:const NameWork in L,
@@ -1931,7 +1948,7 @@ func direct_preparation_arrival(nodes:const ExprNodes in N, links:const NameWork
     val input <- ungrouped(nodes, revision, used, at);
     if (input >= used || links[input].imported_interface != (no_node()):InterfaceRow) return false;
     val definition <- facts[input].call_definition;
-    if (definition >= input || sites[definition].nominal_origins != (ClosedNominalOrigins:NominalOrigins) ||
+    if (definition >= input || nominal_origins(sites, definition) != (ClosedNominalOrigins:NominalOrigins) ||
         !completion_flag_set(sites[definition].flags, direct_nominal_escape_flag()) ||
         completion_flag_set(sites[definition].flags, entered_cleanup_flag()) ||
         !invocation_reached(nodes, sites, input, used, revision)) return false;
@@ -1956,7 +1973,7 @@ func unchecked_entered_path_excludes(nodes:const ExprNodes in N, facts:const Ope
             callee <- nominal_entry(facts, links, views, site);
             if (callee != no_node()) {
                 if (invocation_reached(nodes, sites, site, used, revision) &&
-                    (callee >= site || sites[callee].nominal_origins != (ClosedNominalOrigins:NominalOrigins) ||
+                    (callee >= site || nominal_origins(sites, callee) != (ClosedNominalOrigins:NominalOrigins) ||
                         sites[site].supplied_body != no_node() ||
                         (sites[callee].category != no_node() && covers(facts, binding,
                             sites[callee].category_module, sites[callee].category, 0:UInt8))))
@@ -2232,7 +2249,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
             };
             val diagnostic <- check_call_completion(nodes, names, links, facts, sites, at,
                 links[at].imported_failure_module, links[at].imported_failure,
-                                                    links[at].imported_failure_checked, used, revision);
+                                                    imported_failure_checked(links, at), used, revision);
             if (diagnostic != 0:UInt8) return diagnostic;
             # The declaration alone cannot prove coverage of residual
             # failures raised while draining an imported deferred call.
@@ -2254,7 +2271,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
             # Keep the declared exit in the ordinary completion row. For a
             # slot call the distinct unchecked escapes use the published
             # category set and this site's existing handler/cleanup context.
-            if (links[at].imported_numeric_fault &&
+            if (imported_numeric_fault(links, at) &&
                 !supports_immediate_numeric_exit(nodes, names, views, sites, at, used, root_postpon_first))
                 return unproved_numeric_fault_route();
             if (links[at].imported_array_read_completion == ArrayReadMayFailBounds)
@@ -3594,7 +3611,7 @@ func prepare_completion_context(nodes:const ExprNodes in N, tree:const ParseResu
             if (form == ModuleCallable && callable.signature < callable.body && callable.body < at &&
                 names[at].kind == callable_binding() && names[at].declaration == at && !names[at].template_body &&
                 sites[at].event != skipped_operand() && needs_body_check(demand, at)) {
-                (sites[at].nominal_origins <- (CollectingNominalOrigins:NominalOrigins)):void
+                set_nominal_origins(sites, at, CollectingNominalOrigins)
             }
         };
     };
