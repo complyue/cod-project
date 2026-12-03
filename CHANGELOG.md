@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-02 — Carry Linux hosted launch provenance
+
+<a id="k-booter-hosted-launch-provenance-20261202"></a>
+**K-BOOTER-HOSTED-LAUNCH-PROVENANCE-20261202.** Checked use of `os.entry_module_path` and `os.launcher_executable` prepares the demanded canonical paths for the actual Linux source run. The identical deployed image with identical arguments observes absence. Nested executions, removed source, independent demand, retained normal and abrupt reads, and recognized malformed handoff are exercised with actual launchers and generated providers. [Implementation](https://github.com/complyue/cod-project/commit/76d17a770f75200ee000a7a5ac64511d0e40ce59)
+
+Both compiler generations reproduce the complete self-object and C provider pair. Dense512 peaks at 72,660 KiB for declarations, 73,312 KiB for providers and 96,620 KiB for object emission.
+
 ## 2026-12-02 — Delegate a fixed named override and publish imported offer fields
 
 <a id="k-booter-fixed-named-predecessor-20261202"></a>
