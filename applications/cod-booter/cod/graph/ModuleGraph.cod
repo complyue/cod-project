@@ -2009,7 +2009,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         stage <- 0:UInt8; diagnostic <- 0:UInt8; related_first <- no_node(); symbol_binder <- no_node(); first_scoped <- no_node();
         entry <- progress[0:UInt64].entry != 0:UInt8;
         requires_operand_checks <- false; has_scalar_symbols <- false; has_deferred_catch <- false; has_source_bodies <- false;
-        has_closed_application <- false; source_interface_rows <- no_node();
+        has_closed_application <- false; has_regional_roles <- false; source_interface_rows <- no_node();
     };
     val used <- result.frontend.tree.used;
     val revision <- result.frontend.tree.revision;
@@ -2145,7 +2145,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     if (result.has_closed_application) { (result.requires_operand_checks <- true):void };
     val source_call_profile <- if (native) { no_node() } else { first_source_call_profile(views, used) };
     val object_cases <- native &&
-        (result.has_closed_application || needs_object_aggregate_plan(nodes, names, selected, work, aggregate_facts, used, revision));
+        (result.has_closed_application || needs_object_aggregate_plan(nodes, names, selected, work, aggregate_facts, published_interfaces, interface_count, used, revision));
     val source_cases <- !native && (source_call_profile != no_node() ||
         needs_constructor_case_plan(nodes, names, selected, views, used, revision));
     if (object_cases && !prepare_object_array_operands(nodes, names, selected, published_interfaces,
@@ -2350,6 +2350,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             constructions, fields, staged_interfaces, native_prefix, members, entries, method_count,
             generic_bodies, generic_operations, generic_counts, generic_units, target, result, keys, key_first, key_past, run);
         if (checked_unit != Complete) return checked_unit;
+        operands.regional_roles <- operands.regional_roles || result.has_regional_roles;
         if (!locate_generic_units(published_interfaces, visits, visit_count, key_used, generic_bodies, generic_counts.count, generic_units)) return ScratchFailed;
         finish_text_writer_contracts(nodes, names, work, views, facts, sites, used, revision);
         if (formatter != no_node()) {
