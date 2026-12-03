@@ -145,7 +145,7 @@ using "./../graph/ModuleExports.cod" {
 };
 using "./../graph/ModuleExportStorage.cod" {
     enum_type, sum_type, constructor_type, ModuleExports, ModuleInterfaceRow, ModuleInterfaces, find_interface, write_interface_header,
-    CallableUseProofs, matches_source_call, matches_object_call, checked_aggregate_storage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord, UnprovedAggregate, NonBitsAggregate },
+    CallableUseProofs, matches_source_call, matches_object_call, checked_aggregate_storage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord, UnprovedAggregate },
     FamilyMembership { FixedMethods }, ScopedRoutineContracts, InterfacePayload { CheckedTextReceiver, CheckedLocalTextRoutine, CheckedSourceLoanSignature, CheckedNiladicProcedureSignature, CheckedObjectCallExit, CheckedTextWriter, CheckedRegionalSignature, CheckedReadonlyProductSignature },
     InterfaceCallableKind { NoCallableKind, CheckedFunction, CheckedProcedure },
     ExceptionSchema { CheckedExceptionSchema, UncheckedExceptionSchema },
@@ -7482,8 +7482,8 @@ func callable_has_regional_role(nodes:const ExprNodes in N, links:const NameWork
 }
 
 func readonly_product_formal(nodes:const ExprNodes in N, facts:const OperandFacts in F,
-    cases:const ConstructorCaseFacts in C, aggregate:const AggregateFacts in A, formal:UInt64, used:UInt64,
-    revision:UInt64) -> bool where {const owner N, const owner F, const owner C, const owner A} {
+    cases:const ConstructorCaseFacts in C, formal:UInt64, used:UInt64,
+    revision:UInt64) -> bool where {const owner N, const owner F, const owner C} {
     val role <- facts[formal].owner;
     if (role >= used || owner_constraint_syntax(nodes, role) != ReadonlyOwnerConstraint ||
         owner_requirement_code(facts[role].owner_requirement) > owner_requirement_code((OwnerPlacement:OwnerRequirement)))
@@ -7495,25 +7495,26 @@ func readonly_product_formal(nodes:const ExprNodes in N, facts:const OperandFact
             _ -> false
         })
     };
-    val record <- facts[formal].identity;
     ref owner_clause = make SignatureSites {
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
     };
-    return facts[formal].kind == product_kind() && facts[formal].identity_module == 0:UInt64 &&
-        record < aggregate.size && aggregate[record].storage == NonBitsAggregate &&
-        inspect_signature(nodes, revision, used, role, owner_clause) == OwnerSignatureClause
+    return facts[formal].kind == source_product_loan() && facts[formal].identity_module == 0:UInt64 &&
+        formal < cases.size && inspect_signature(nodes, revision, used, role, owner_clause) == OwnerSignatureClause &&
+        (case cases[formal] of {
+            ArrayFieldRecordFormal { val stores_extent <-, } -> stores_extent;
+            _ -> false
+        })
 }
 
 export func append_callable_interfaces(nodes:const ExprNodes in N, names:const NameBindings in B,
                                    links:const NameWork in L, facts:const OperandFacts in F, views:const SuppliedViews in V,
                                        routines:const ScopedRoutineContracts in H, exports:const ModuleExports in E, export_count:UInt64,
-                                       cases:const ConstructorCaseFacts in C, aggregate:const AggregateFacts in A,
-                                       used:UInt64, revision:UInt64,
+                                       cases:const ConstructorCaseFacts in C, used:UInt64, revision:UInt64,
                                    module_id:UInt64, product_only:bool, checked_loans_only:bool, base:UInt64, start:UInt64,
                                        contracts:ModuleInterfaces in I,
                                    report:OperandCheckResult in R) -> UInt64
     where {const owner N, const owner B, const owner L, const owner F, const owner V, const owner E,
-           const owner H, const owner C, const owner A, owner I, owner R} {
+           const owner H, const owner C, owner I, owner R} {
     if (start > contracts.size || export_count > exports.size) return no_node();
     val source_only <- base == no_node();
     if (!source_only && !checked_loans_only) {
@@ -7546,7 +7547,7 @@ export func append_callable_interfaces(nodes:const ExprNodes in N, names:const N
             !names[at].template_body && links[at].next_method == no_node() && facts[at].kind == scalar_u64() &&
             facts[at].reception == independent_value() &&
             callable_formals(nodes, revision, used, at, first) && first < used && links[first].next == no_node() &&
-            facts[first].target_readonly == 1:UInt8 && readonly_product_formal(nodes, facts, cases, aggregate, first, used, revision) &&
+            facts[first].target_readonly == 1:UInt8 && readonly_product_formal(nodes, facts, cases, first, used, revision) &&
             find_signature_clause(nodes, revision, used, callable.signature, ThrowsSignatureClause, failure) &&
             failure == no_node() && publishes_ordinary_call(exports, export_count, module_id, at, false);
         regional <- ordinary && !readonly_product && report.regional_roles && links[at].next_method == no_node() &&
