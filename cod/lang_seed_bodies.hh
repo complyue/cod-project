@@ -6397,8 +6397,9 @@ class BodyExtraction {
           (type.kind == Type::product || (fixed && type.kind == Type::array))) {
         const auto &selection = ungrouped_expression(input);
         const auto &selected = body_.instance.operations.at(&selection);
-        if (selection.kind == Kind::make_object && type.kind == Type::product &&
-            selection.initializer_block && !selected.callee && selected.regional_storage)
+        if (binding.regional_inline_array ||
+            (selection.kind == Kind::make_object && type.kind == Type::product &&
+             selection.initializer_block && !selected.callee && selected.regional_storage))
           binding.retained_regional_target = true;
         else if (fixed && (type.kind == Type::array || extraction_.reference_product(type)))
           binding.retained_regional_target =
