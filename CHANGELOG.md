@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-02 — Run managed byte-vector acquisition and finish the application Actor
+
+<a id="k-bundled-vector-managed-acquisition-20261202"></a>
+**K-BUNDLED-VECTOR-MANAGED-ACQUISITION-20261202.** The seed and booter compile the bundled `make … in O by destination.reuser` for the fixed packed byte vector. Filled and raw growth reuse a fitted whole donor or reserve fresh, retain the destination's original manager across root rebind, and publish after initialization. The private result stays within the caller's lifetime. Checked formal erasure and closed scalar field assignment carry the actual owner and access. Completion still checks the earlier claim when the fill definitely exits. This increment uses the whole-donor provider. [Managed implementation](https://github.com/complyue/cod-project/commit/aedab52de160b554fb4fc04989a399c315eeae96) · [Managed construction contract](design/ConstructionAndAcquisition.md#managed-backing-construction)
+
+<a id="k-booter-root-actor-completion-20261202"></a>
+**K-BOOTER-ROOT-ACTOR-COMPLETION-20261202.** The canonical bundled `runtime.actor_done()` requests completion during entry or supported dependency startup, including ordinary helpers and fixed interleaving. Reached cleanup runs before the root returns. A normal cleanup cannot cancel the request, and a residual failure keeps its original report and release. Independently callable C bridges still require an appropriate checked entitlement. [Implementation](https://github.com/complyue/cod-project/commit/8d46f9c4cb6b9eed9df3ce68887e93453c86053b) · [Actor contract](design/ActorChannels.md#finishing-the-current-actor)
+
 ## 2026-12-02 — Preserve raw packed backing in closed generic products
 
 <a id="k-closed-generic-raw-backing-20261202"></a>
