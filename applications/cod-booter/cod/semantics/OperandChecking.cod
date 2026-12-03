@@ -9903,7 +9903,8 @@ func validate_return(nodes:const ExprNodes in N, names:const NameBindings in B, 
     } else {};
     if (value == no_node()) return wrong_return_type();
     if (facts[result_site].kind == owned_region_value()) {
-        return if (facts[value].kind == owned_region_value() && facts[value].identity == facts[result_site].identity) {
+        return if (facts[value].kind == owned_region_value() && facts[value].identity == facts[result_site].identity &&
+            facts[value].target_readonly == 0:UInt8) {
             0:UInt8
         } else { wrong_return_type() }
     };
