@@ -64,7 +64,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
 using "./../syntax/ParserStorage.cod" { name_syntax, NameSyntax { OrdinaryName, SymbolicName } };
 using "./../syntax/ParserStorage.cod" { NamedThrowSites, inspect_named_throw, first_named_throw };
 using "./../syntax" { ScanResult, ParseResult, FrontendResult, node_storage_exhausted, read_module };
-using "./ModuleExportStorage.cod" FamilyMembership { UnprovedMembership };
+using "./ModuleExportStorage.cod" FamilyMembership { UnprovedMembership, FixedMethods };
 using "./ModuleExportStorage.cod" ExceptionSchema { OrdinarySchema };
 using "./ModuleExportStorage.cod" {
     CallableObjectView { NoCallableObjectView },
@@ -76,9 +76,9 @@ using "./../syntax/ParserStorage.cod" { integer_type_first, integer_type_past };
 using "./../syntax/ParserStorage.cod" LiteralRange { InvalidRange };
 using "./../syntax/ParserStorage.cod" FormalMode { ValueFormal };
 using "./ModuleExportStorage.cod" {
-    InterfacePayload { NoInterfacePayload }, AggregateStorage { UnprovedAggregate }
+    InterfacePayload { NoInterfacePayload, HostProcessExit }, AggregateStorage { UnprovedAggregate }, write_interface_header,
 };
-using "./ModuleExportStorage.cod" InterfaceCallableKind { NoCallableKind };
+using "./ModuleExportStorage.cod" InterfaceCallableKind { NoCallableKind, CheckedProcedure };
 using "./../semantics/AggregateSchemas.cod" { AggregateFacts, AggregateFact };
 using "./ModuleExports.cod" {
     SelectedExport, SelectedExports, file_dependency_path,
@@ -87,7 +87,7 @@ using "./ModuleExports.cod" {
     invalid_export_tree, missing_module_export, wrong_export_kind, missing_enum_member, unproved_import_interpretation,
     CheckedSelections, CheckedSelection { UnpublishedSelection, SelectedResource },
     checked_lexical_selection_kind, defining_symbol_row, symbol_export, callable_export, addition_family_shape,
-    host_arguments_export, StagedExportNames, StagedExportUses, SelectionSpelling { SourceSpelling, GraphSpelling },
+    host_arguments_export, ordinary_callable_shape, StagedExportNames, StagedExportUses, SelectionSpelling { SourceSpelling, GraphSpelling },
     measure_module_selections, stage_module_selections, project_written_selections,
 };
 using "./ModuleDefaults.cod" {
@@ -112,7 +112,7 @@ using "./../semantics/NameResolution.cod" LocalRuntimeState { NoLocalRuntimeStat
 using "./../semantics/NameResolution.cod" {
     protected_symbol_name, unsupported_scoped_procedure, unsupported_named_region,
     NameBinding, NameBindings, NameWorkSlot, NameWork, ProductTypeRecovery, record_type, c_entry, c_operation, local_binding,
-    handle_binding, owned_region_binding,
+    handle_binding, owned_region_binding, callable_binding, builtin_i32, builtin_bottom,
     project_module_selection_candidates,
     ModuleNameUse { LexicalName }, first_module_variadic_formal
 };
@@ -2876,9 +2876,12 @@ proc reject_dependency(handle opened:SourceRevision in S, handle diagnostic:Diag
     }
 }
 
-proc stage_host_export(strings:StringTable in G, progress:ModuleProgressRows in F,
-    staged:ModuleExports in F, export_names:StagedExportNames in F) -> bool where {owner G, owner F} {
-    if (progress[0:UInt64].count != 0:UInt64 || progress[0:UInt64].named_count != 0:UInt64) return false;
+proc stage_host_exports(strings:StringTable in G, progress:ModuleProgressRows in F,
+    staged:ModuleExports in F, export_names:StagedExportNames in F, ref var interfaces:ModuleInterfaces in F)
+    -> bool where {owner G, owner F} {
+    if (progress[0:UInt64].count != 0:UInt64 || progress[0:UInt64].named_count != 0:UInt64 ||
+        progress[0:UInt64].interface_count != 0:UInt64 || staged.size < 2:UInt64 || export_names.size < 2:UInt64)
+        return false;
     ref spelling = make SourceBytes(4:UInt64, 0:UInt8);
     spelling[0:UInt64] <- 97:UInt8;
     spelling[1:UInt64] <- 114:UInt8;
@@ -2895,8 +2898,31 @@ proc stage_host_export(strings:StringTable in G, progress:ModuleProgressRows in 
         owner_module <- 0:UInt64; owner_identity <- no_node(); shape <- 0:UInt8
     };
     export_names[0:UInt64] <- make GraphSpelling { span <- make SourceSpan { first <- name.first; past <- name.past } };
-    progress[0:UInt64].count <- 1:UInt64;
-    progress[0:UInt64].named_count <- 1:UInt64;
+    spelling[0:UInt64] <- 101:UInt8;
+    spelling[1:UInt64] <- 120:UInt8;
+    spelling[2:UInt64] <- 105:UInt8;
+    spelling[3:UInt64] <- 116:UInt8;
+    if (!retain_spelling(strings, spelling, 0:UInt64, spelling.size, name)) return false;
+    val exit_identity <- no_node() - 2:UInt64;
+    staged[1:ExportRow] <- make ModuleExport {
+        module_first <- 0:UInt64; module_past <- 0:UInt64;
+        name_first <- name.first; name_past <- name.past;
+        identity <- exit_identity; kind <- callable_export(); checked <- 0:UInt8;
+        publishing_module <- module; origin_module <- module;
+        owner_module <- 0:UInt64; owner_identity <- no_node(); shape <- ordinary_callable_shape()
+    };
+    export_names[1:UInt64] <- make GraphSpelling { span <- make SourceSpan { first <- name.first; past <- name.past } };
+    reserve_interfaces(interfaces, 0:UInt64, 2:UInt64);
+    write_interface_header(interfaces[0:InterfaceRow], module, exit_identity, callable_binding(), builtin_bottom(), 1:UInt64);
+    interfaces[0:InterfaceRow].callable_kind <- CheckedProcedure;
+    interfaces[0:InterfaceRow].membership <- FixedMethods;
+    interfaces[0:InterfaceRow].failure_identity <- no_node();
+    interfaces[0:InterfaceRow].payload <- make HostProcessExit {};
+    write_interface_header(interfaces[1:InterfaceRow], module, exit_identity, 0:UInt8, 0:UInt8, 0:UInt64);
+    interfaces[1:InterfaceRow].value_kind <- builtin_i32();
+    progress[0:UInt64].count <- 2:UInt64;
+    progress[0:UInt64].named_count <- 2:UInt64;
+    progress[0:UInt64].interface_count <- 2:UInt64;
     return true
 }
 
@@ -3077,7 +3103,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         };
         const val host_module <- matches_host_module(packages, graph_bytes, key_first, key_past);
         val named_capacity <- add_span(publication_capacity, 0:UInt64, private_capacity, no_node());
-        if (host_module) { (named_capacity <- add_span(named_capacity, 0:UInt64, 1:UInt64, no_node())):void };
+        if (host_module) { (named_capacity <- add_span(named_capacity, 0:UInt64, 2:UInt64, no_node())):void };
         if (named_capacity == no_node()) return ScratchFailed;
         val extra_defaults <- measure_default_members(nodes, parsed_tree.used, parsed_tree.revision);
         val default_capacity <- add_span(publication_capacity, 0:UInt64, extra_defaults, no_node());
@@ -3257,7 +3283,8 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             };
             return bound
         };
-        if (host_module && !stage_host_export(strings, progress, staged, export_names)) return ScratchFailed;
+        if (host_module && !stage_host_exports(strings, progress, staged, export_names, staged_interfaces))
+            return ScratchFailed;
         return publish_visit(opened, progress, staged, export_names, staged_defaults, staged_interfaces,
             staged_commands, generic_bodies, generic_units, generic_counts.count,
             strings, index, published, objects, id, key_first, key_past)

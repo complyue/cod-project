@@ -22,7 +22,8 @@ using "./ExceptionPayload.cod" { CaughtFieldUses, CaughtFieldUse { CaughtField }
 using "./ExceptionTypes.cod" ExceptionType;
 using "./NativeDeclarations.cod" {
     SuppliedViews, SuppliedView { OrdinaryHereCall, OrdinaryHereInvocation, NativeHereForward, ImportedSourceTextCall, ImportedTextWriterCall, PreparedGenericConstruction, BoundGenericCall, ImportedProductWriter, CheckedImportedArraySlotCall, CheckedArrayCall, CheckedReadonlyCall, CheckedSumWriterCall, CheckedWorkspaceWriterCall, CheckedScalarFunctionCall }, read_acquisition_failure,
-    SuppliedView { ScalarSymbolRead, ScalarSymbolInstallation, ImportedNiladicProcedure, ImportedExtentFunction, ImportedRegionalCall },
+    SuppliedView { ScalarSymbolRead, ScalarSymbolInstallation, ImportedNiladicProcedure, ImportedExtentFunction,
+        ImportedRegionalCall, BoundHostProcessExit },
     source_text_routine_signature, native_loan_requires_body, prepared_array_procedure,
     SourceArrayFormals { NoSourceArrayFormal, ArrayReferenceSlotFormal },
     prepared_byte_function, prepared_array_construction, prepared_array_signature, prepared_product_writer, prepared_scalar_predicate, prepared_scalar_function, prepared_aggregate_writer, prepared_readonly_query, prepared_parser_writer, prepared_workspace_writer, prepared_array_inspector,
@@ -602,6 +603,7 @@ export func discover_declaration_demand(
                      ImportedNiladicProcedure -> true;
                      ImportedExtentFunction -> true;
                      ImportedRegionalCall -> true;
+                     BoundHostProcessExit -> true;
                      SourceLoanProcedureCall -> true;
                      ImportedProductWriter -> true; CheckedArrayCall -> true; CheckedImportedArraySlotCall -> true;
                      CheckedSumWriterCall -> true;
