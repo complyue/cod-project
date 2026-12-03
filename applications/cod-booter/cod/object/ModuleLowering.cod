@@ -196,7 +196,7 @@ data ObjectNativeSite =
     NativeAdapterOperand { input:UInt64, width:UInt64, } |
     NativeTextAdapterOperand { input:UInt64, } |
     NativeRecordAdapterOperand { input:UInt64, selection:UInt64, } |
-    NativeArrayAdapterOperand { input:UInt64, owner_site:UInt64, owner_view:UInt64, };
+    NativeArrayAdapterOperand { input:UInt64, owner_site:UInt64, owner_view:UInt64, intrinsic_handle:bool, };
 array ObjectNativeSites[UInt64]:ObjectNativeSite;
 
 func first_native_adapter(views:const SuppliedViews in V, used:UInt64) -> UInt64 where {const owner V} {
@@ -213,11 +213,11 @@ func stage_native_operands(views:const SuppliedViews in V, links:const NameWork 
     val argument <- first;
     for (position in 0:UInt64 .. arity) {
         case views[argument] of {
-            PreparedNativeOperand { val input <-, val kind <-, val width <- object_width, } -> {
+            PreparedNativeOperand { val input <-, val kind <-, val width <- object_width, val intrinsic_handle <-, } -> {
                 if (kind == array_type()) {
                     (native[argument] <- make NativeArrayAdapterOperand {
                         input <- input; owner_site <- facts[argument].owner;
-                        owner_view <- incoming_storage_view(facts, facts[argument].owner)
+                        owner_view <- incoming_storage_view(facts, facts[argument].owner); intrinsic_handle <- intrinsic_handle
                     }):void
                 } else { if (kind == record_type()) {
                     (native[argument] <- make NativeRecordAdapterOperand {
@@ -1570,7 +1570,7 @@ func write_native_array_view(code:NativeCommands in C, plan:NativePlan in P, vie
 }
 
 func prepare_native_array_view(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
-    view:UInt64, array:UInt64, direct:UInt64, owner_view:UInt64) -> void where {owner C, owner P, owner R} {
+    view:UInt64, array:UInt64, direct:UInt64, owner_view:UInt64, intrinsic_handle:bool) -> void where {owner C, owner P, owner R} {
     val count <- descriptor_load(code, plan, array, 0:UInt64);
     val data <- new_slot(plan);
     val zero <- new_slot(plan);
@@ -1578,6 +1578,10 @@ func prepare_native_array_view(code:NativeCommands in C, plan:NativePlan in P, s
     val storage <- new_slot(plan);
     emit(code, plan, array_data(), data, array);
     emit(code, plan, word_constant(), zero, 0:UInt64);
+    if (intrinsic_handle) {
+        write_native_array_view(code, plan, view, data, count, descriptor_load(code, plan, array, 3:UInt64), zero, zero);
+        return
+    };
     emit(code, plan, copy_word(), offset, zero);
     emit(code, plan, copy_word(), storage, zero);
     val controller <- if (direct != no_node()) { direct } else {
@@ -1664,14 +1668,14 @@ func lower_native_arguments(nodes:const ExprNodes in N, names:const NameBindings
     val argument <- first;
     for (position in 0:UInt64 .. arity) {
         case state.adapters[argument] of {
-            NativeArrayAdapterOperand { val input <-, val owner_site <-, val owner_view <-, } -> {
+            NativeArrayAdapterOperand { val input <-, val owner_site <-, val owner_view <-, val intrinsic_handle <-, } -> {
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
                 if (!state.live || plan.diagnostic != 0:UInt8) return;
                 if (moving_array_owner(state, owner_site)) {
                     prepare_native_span_view(code, plan, state, facts, slot(argument), slot(input), owner_site)
                 } else {
                     prepare_native_array_view(code, plan, state, slot(argument), slot(input),
-                        region_controller(state, owner_site), owner_view)
+                        region_controller(state, owner_site), owner_view, intrinsic_handle)
                 }
             };
             NativeTextAdapterOperand { val input <-, } -> {

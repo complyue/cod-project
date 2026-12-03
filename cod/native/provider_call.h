@@ -101,7 +101,8 @@ static inline void cod_provider_write_call(cod_provider_text *header, cod_provid
             cod_provider_print(stubs, "    if (!arg%zu", i);
             for (size_t j = 0; j < i; ++j) {
                 const cod_provider_argument *prior = shape->inputs + j;
-                if (prior->kind == cod_provider_argument_handle && prior->owner_role == input->owner_role) {
+                if (prior->kind == cod_provider_argument_handle && input->owner_role != SIZE_MAX &&
+                    prior->owner_role == input->owner_role) {
                     cod_provider_print(stubs, " || arg%zu->owner != arg%zu->owner", i, j);
                     break;
                 }

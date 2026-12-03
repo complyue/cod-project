@@ -575,9 +575,11 @@ class LLVMEmission {
     b_.CreateStore(storage, b_.CreateStructGEP(native_array_loan_, loan, native_array_storage));
     return loan;
   }
-  llvm::Value *prepare_native_array_loan(llvm::Value *array, const Type &type, const Expression &operand) {
+  llvm::Value *prepare_native_array_loan(llvm::Value *array, const Type &type, const Expression &operand, bool intrinsic_handle_owner) {
     auto *element = inline_layout(program_->arrays.at(type.identity).element);
     auto *data = array_data(array, element);
+    if (intrinsic_handle_owner)
+      return native_array_selection(data, array_length(array), selected_owner(operand), integer(0), integer(0));
     auto *owner = native_array_region_owner(operand);
     llvm::Value *offset = integer(0);
     llvm::Value *storage = integer(0);
@@ -1990,10 +1992,11 @@ class LLVMEmission {
         arguments.push_back(prepare_native_span_loan(header, input.type, selected));
         continue;
       }
-      auto *argument = input.owner ? emit_expression(operand, Projection::target) : native_scalar_argument(operand, input.type);
+      auto *argument = input.borrows() ? emit_expression(operand, Projection::target) : native_scalar_argument(operand, input.type);
       if (!reachable()) return {};
       if (input.type.kind == Type::array)
-        argument = prepare_native_array_loan(checked_address(argument, operand, operand.at), input.type, operand);
+        argument = prepare_native_array_loan(checked_address(argument, operand, operand.at), input.type, operand,
+                                             input.intrinsic_handle_owner);
       else if (input.type.kind == Type::product) {
         auto *target = checked_address(argument, operand, operand.at);
         auto *owner = selected_owner(operand);

@@ -87,7 +87,7 @@ using "./NameResolution.cod" { source_call_scalar, source_place_scalar, declares
     source_aggregate_formal, direct_source_using, unsupported_named_region,
     NameBindings, NameWork, here_receiver_binding, raw_array_fill,
     c_handle_type, handle_binding, formal_binding, local_binding, loop_index, enclosing_callable, host_argument_projection,
-    record_type, array_type, c_constructor, c_operation, c_entry, callable_binding, owner_binding,
+    record_type, array_type, c_constructor, c_operation, c_entry, callable_binding, owner_binding, native_handle_owner,
     ordinary_selection, symbolic_selection, native_symbol_binding, reference_symbol_binding, value_symbol_binding, abstract_type_binding,
     procedure_symbol_binding,
     has_exception_parent, lexical_builder_record, is_lexical_builder, lexical_builder_type, definition_name, native_scalar, builtin_type_kind, builtin_bool,
@@ -544,18 +544,27 @@ func check_native_argument(nodes:const ExprNodes in N, names:const NameBindings 
         } else {};
         return;
     } else {};
-    if (binding.owner_name == no_node() || names[binding.owner_name].kind != owner_binding()) {
+    if (binding.owner_name == no_node()) {
         reject_declaration(report, annotation, native_owner_required());
         return;
     } else {};
+    val intrinsic <- names[binding.owner_name].kind == native_handle_owner();
+    if (intrinsic && direction != c_operation()) {
+        reject_declaration(report, binding.owner_name, invalid_native_access());
+        return
+    };
+    if (!intrinsic && names[binding.owner_name].kind != owner_binding()) {
+        reject_declaration(report, annotation, native_owner_required());
+        return
+    };
     val declared_type <- binding.target_type;
     val role <- names[binding.owner_name].declaration;
     val readonly <- binding.readonly;
-    val const_role <- owner_constraint_syntax(nodes, role) == ReadonlyOwnerConstraint;
+    val const_role <- intrinsic || owner_constraint_syntax(nodes, role) == ReadonlyOwnerConstraint;
     if (mode == ReferenceFormal) {
         val marker <- names[declared_type].kind;
         if (text_type(marker)) {
-            if (!readonly || !const_role || (direction != c_entry() && direction != c_operation())) {
+            if (intrinsic || !readonly || !const_role || (direction != c_entry() && direction != c_operation())) {
                 reject_declaration(report, parameter, invalid_native_parameter());
             } else {
                 if (work[role].active == no_node()) { (work[role].active <- role):void };
@@ -567,7 +576,7 @@ func check_native_argument(nodes:const ExprNodes in N, names:const NameBindings 
              !native_record_view(nodes, names, selected, declared_type, used, revision))) {
             reject_declaration(report, parameter, invalid_native_parameter());
         } else {
-            if (work[role].active == no_node()) { (work[role].active <- role):void; } else {};
+            if (!intrinsic && work[role].active == no_node()) { (work[role].active <- role):void; } else {};
         };
         return;
     } else {};
@@ -575,6 +584,7 @@ func check_native_argument(nodes:const ExprNodes in N, names:const NameBindings 
         reject_declaration(report, declared_type, invalid_native_parameter());
         return;
     } else {};
+    if (intrinsic) return;
     if (direction == c_operation() && readonly && !const_role) {
         reject_declaration(report, parameter, invalid_native_access());
         return;
@@ -951,8 +961,10 @@ func describe_parameter(nodes:const ExprNodes in N, names:const NameBindings in 
     };
     if (mode == HandleFormal || mode == ReferenceFormal) {
         if (binding.owner_name == no_node()) return false;
+        val intrinsic <- names[binding.owner_name].kind == native_handle_owner();
+        if (intrinsic && !provider) return false;
         val role <- names[binding.owner_name].declaration;
-        val const_role <- owner_constraint_syntax(nodes, role) == ReadonlyOwnerConstraint;
+        val const_role <- intrinsic || owner_constraint_syntax(nodes, role) == ReadonlyOwnerConstraint;
         val kind <- names[marker].kind;
         val scalar_place <- fixed_values && mode == ReferenceFormal && source_place_scalar(kind);
         val builder <- fixed_values && mode == ReferenceFormal && is_lexical_builder(nodes, names, marker, revision, used);
@@ -1300,7 +1312,8 @@ func check_handle_local(nodes:const ExprNodes in N, names:const NameBindings in 
         reject_declaration(report, initializer, mismatched_handle_type());
         return;
     };
-    if (binding.owner_name != no_node() && names[binding.owner_name].declaration != loan.owner) {
+    if (binding.owner_name != no_node() && names[binding.owner_name].kind != native_handle_owner() &&
+        names[binding.owner_name].declaration != loan.owner) {
         reject_declaration(report, initializer, mismatched_actual_handle_owner());
         return
     };
@@ -1720,7 +1733,7 @@ export data SuppliedView =
         requires_body:bool, function_form:bool, scalars_only:bool, } |
     PreparedNativeOperand { call_site:UInt64, revision:UInt64, position:UInt64, input:UInt64,
         kind:UInt8, owner_role:UInt64, owner_site:UInt64, type_module:UInt64, type_identity:UInt64,
-        target_readonly:bool, owner_readonly:bool, object_width:UInt64, } |
+        target_readonly:bool, owner_readonly:bool, intrinsic_handle:bool, object_width:UInt64, } |
     ObjectScalarIndex { target:UInt64, index:UInt64, writable:bool, } |
     ReadonlyByteRead { array_site:UInt64, index:UInt64, formal:UInt64, owner_site:UInt64,
         type_module:UInt64, type_identity:UInt64, } |
@@ -6391,9 +6404,15 @@ func imported_native_loan_profile(contracts:const ModuleInterfaces in C, publish
     return false
 }
 
+func intrinsic_handle_loan(row:const ModuleInterfaceRow in R) -> bool where {const owner R} {
+    return row.owner_role == no_node() && row.owner_readonly == 1:UInt8 && (
+        (row.field_mode == HandleFormal && row.value_kind == c_handle_type()) ||
+        (row.field_mode == ReferenceFormal && (row.value_kind == array_type() || row.value_kind == record_type())))
+}
+
 func checked_native_loan_row(row:const ModuleInterfaceRow in R, roles:UInt64) -> bool
     where {const owner R} {
-    if (row.interface_kind != 0:UInt8 || row.owner_role >= roles || row.target_readonly > 1:UInt8 ||
+    if (row.interface_kind != 0:UInt8 || (row.owner_role >= roles && !intrinsic_handle_loan(row)) || row.target_readonly > 1:UInt8 ||
         row.owner_readonly > 1:UInt8 || row.native_reception != 0:UInt8 || row.native_passes_owner != 0:UInt8)
         return false;
     if (row.value_kind == c_handle_type())
@@ -6489,6 +6508,7 @@ func remember_native_operand(views:SuppliedViews in V, argument:UInt64, call:UIn
             row.type_module == module) { 0:UInt64 } else { (row.type_module) };
         type_identity <- row.type_identity;
         target_readonly <- row.target_readonly != 0:UInt8; owner_readonly <- row.owner_readonly != 0:UInt8;
+        intrinsic_handle <- intrinsic_handle_loan(row);
         object_width <- object_width
     };
     return
@@ -6552,7 +6572,7 @@ func prepare_imported_native_loans(nodes:const ExprNodes in N, names:const NameB
     val arity <- contracts[head:InterfaceRow].entry_count;
     val function_form <- contracts[head:InterfaceRow].callable_kind == CheckedFunction;
     if ((marker == no_node() && (contracts[head:InterfaceRow].failure_module != 0:UInt64 || contracts[head:InterfaceRow].failure_identity != 0:UInt64)) ||
-        contracts[head:InterfaceRow].failure_checked != 0:UInt8 || (roles == 0:UInt64 && object_header == no_node()) || roles > arity ||
+        contracts[head:InterfaceRow].failure_checked != 0:UInt8 || roles > arity ||
         contracts[head:InterfaceRow].owner_role != no_node() ||
         (object_header == no_node() && !checked_native_loan_result(contracts, published, head))) {
         reject_declaration(report, at, invalid_native_parameter());
@@ -6568,6 +6588,7 @@ func prepare_imported_native_loans(nodes:const ExprNodes in N, names:const NameB
     val object_width <- no_node();
     val value <- no_node();
     val retained <- false;
+    val has_intrinsic <- false;
     val requires_body <- !function_form && object_header == no_node();
     for (position in 0:UInt64 .. arity) {
         row <- head + 1:UInt64 + position;
@@ -6578,6 +6599,7 @@ func prepare_imported_native_loans(nodes:const ExprNodes in N, names:const NameB
             return false
         };
         kind <- contracts[row:InterfaceRow].value_kind;
+        if (intrinsic_handle_loan(contracts[row:InterfaceRow])) { (has_intrinsic <- true):void };
         retained <- marker != no_node() && parent == no_node() && checked_retained_handle_row(contracts[row:InterfaceRow]);
         if (!retained && !checked_native_value_row(contracts[row:InterfaceRow]) &&
             !checked_native_loan_row(contracts[row:InterfaceRow], roles)) {
@@ -6632,6 +6654,10 @@ func prepare_imported_native_loans(nodes:const ExprNodes in N, names:const NameB
             scope_module, contracts[row:InterfaceRow], object_width);
         (argument <- work[argument].next):void
     };
+    if (roles == 0:UInt64 && object_header == no_node() && !has_intrinsic) {
+        reject_declaration(report, at, invalid_native_parameter());
+        return false
+    };
     if (argument != no_node()) {
         reject_declaration(report, argument, invalid_native_parameter());
         return false;
@@ -6670,6 +6696,8 @@ func has_readonly_native_view_formal(nodes:const ExprNodes in N, names:const Nam
     val parameter <- first;
     for (unused in 0:UInt64 .. used) {
         if (parameter == no_node() || !typed_formal(nodes, revision, used, parameter, formal, binding)) return false;
+        if (formal.mode == HandleFormal && binding.owner_name != no_node() &&
+            names[binding.owner_name].kind == native_handle_owner()) return true;
         if (formal.mode == ReferenceFormal && binding.readonly &&
             (names[binding.target_type].kind == array_type() ||
              imported_kind(names, selected, binding.target_type) == array_export() ||
@@ -6734,7 +6762,8 @@ func prepare_local_native_loans(nodes:const ExprNodes in N, names:const NameBind
                 (row.field_mode == ValueFormal || row.field_mode == ExplicitValueFormal) &&
                 (source_call_scalar(row.value_kind) || row.value_kind == enum_type());
             readonly_view <- (row.value_kind == array_type() || row.value_kind == record_type()) && row.field_mode == ReferenceFormal &&
-                row.owner_role < used && row.target_readonly == 1:UInt8 && row.owner_readonly == 1:UInt8;
+                (row.owner_role < used || intrinsic_handle_loan(row)) &&
+                row.target_readonly == 1:UInt8 && row.owner_readonly == 1:UInt8;
             if (!scalar_value && !readonly_view) {
                 reject_declaration(report, entry.item, invalid_native_parameter());
                 return false
@@ -8005,6 +8034,7 @@ func stage_interface(nodes:const ExprNodes in N, names:const NameBindings in B,
             (contracts[next:InterfaceRow].value_kind <- record_type()):void
         };
         if (indexed_owners && contracts[next:InterfaceRow].field_mode != RetainedHandleFormal &&
+            !intrinsic_handle_loan(contracts[next:InterfaceRow]) &&
             (contracts[next:InterfaceRow].value_kind == c_handle_type() ||
                 text_type(contracts[next:InterfaceRow].value_kind) || contracts[next:InterfaceRow].value_kind == lexical_builder_type() ||
                  contracts[next:InterfaceRow].value_kind == array_type() ||

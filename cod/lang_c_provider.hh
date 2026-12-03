@@ -140,7 +140,7 @@ inline void emit_c_here(const CheckedProgram &program, const CheckedNativeOperat
 
 inline cod_provider_argument describe_c_argument(const CheckedNativeInput &input, const NativeEnumNames &enums) {
   if (input.type.kind == Type::array) return {nullptr, cod_provider_argument_view, false, input.owner.value_or(0), false};
-  if (input.type.kind == Type::product) return {nullptr, cod_provider_argument_record, false, *input.owner, false};
+  if (input.type.kind == Type::product) return {nullptr, cod_provider_argument_record, false, input.owner.value_or(0), false};
   if (text_type(input.type)) return {nullptr, input.type == Type::c_string ? cod_provider_argument_c_string : cod_provider_argument_text,
                                     false, *input.owner, false};
   if (input.type.kind == Type::c_type_marker)

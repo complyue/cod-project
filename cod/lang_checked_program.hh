@@ -376,6 +376,8 @@ struct ArrayTemplate {
 struct CheckedNativeInput {
   Type type;
   std::optional<size_t> owner;
+  bool intrinsic_handle_owner = false;
+  bool borrows() const { return owner.has_value() || intrinsic_handle_owner; }
 };
 
 struct CheckedNativeConstructor {

@@ -1217,7 +1217,10 @@ class ModuleBinder {
   bool check_schema_fields(CheckedSchema &schema, seed::NominalLayouts::Members &members,
                            CompilationDiagnostics *diagnostics) {
     if (schema.source->native_owner_type) {
-      const auto owner = resolve_type(*schema.source->native_owner_type);
+      const auto &written = *schema.source->native_owner_type;
+      if (written.kind == Type::named && written.name == "handle")
+        fail(schema.source->native_owner_at.value_or(schema.source->at), "a dependent handle type needs a nominal parent CType");
+      const auto owner = resolve_type(written);
       if (owner.kind != Type::c_type_marker || program_.schemas.at(owner.identity).source->native_owner_type)
         fail(schema.source->at, "a borrowed native handle requires a fieldless owning CType");
       schema.native_owner = owner.identity;
@@ -1522,6 +1525,16 @@ class ModuleBinder {
       if (retained_parent == inputs.size()) {
         if (type.kind != Type::c_type_marker) fail(parameter.at, "C constructor parent requires a 'handle type' name");
         inputs.push_back({type, {}});
+        continue;
+      }
+      if (parameter.owner == "handle") {
+        if (!readonly_views || (!handle && (!view || !parameter.read_only)))
+          implementation_gap(parameter.at, "this use of the native 'handle' owner");
+        if (handle && type.kind != Type::c_type_marker) fail(parameter.at, "handle parameter requires a 'handle type' name");
+        if (type.kind == Type::array) check_native_array(type, true, parameter.at);
+        if (type.kind == Type::product && !native_record_layout(type, parameter.at))
+          implementation_gap(parameter.at, "C record loans outside the numeric record profile");
+        inputs.push_back({type, {}, true});
         continue;
       }
       if (handle || view || text) {

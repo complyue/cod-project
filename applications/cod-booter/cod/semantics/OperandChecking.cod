@@ -132,7 +132,7 @@ using "./NameResolution.cod" {
     builtin_void, builtin_bottom, builtin_bool, ordinary_selection, symbolic_selection, callable_binding, procedure_symbol_binding,
     selected_scoped_handler,
     formal_binding, local_binding, loop_index, exception_binding, find_enum_member,
-    record_type, find_record_field, has_exception_parent, builtin_string, builtin_c_string, builtin_u8, owner_binding,
+    record_type, find_record_field, has_exception_parent, builtin_string, builtin_c_string, builtin_u8, owner_binding, native_handle_owner,
     definition_name, transfer_name, record_initializer_label, array_type, here_receiver_binding, enum_value,
     generic_method_binding, uninstantiated_method, unsupported_generic_type,
     is_lexical_builder, lexical_builder_type,
@@ -909,6 +909,7 @@ export func unproved_result_contract() -> UInt8 { return 4:UInt8; }
 export func unproved_owner() -> UInt8 { return 5:UInt8; }
 func unproved_case_place_lifetime() -> UInt8 { return 201:UInt8 }
 export func incompatible_owner() -> UInt8 { return 6:UInt8; }
+func native_loan_required() -> UInt8 { return 241:UInt8; }
 export func expected_writable_place() -> UInt8 { return 7:UInt8; }
 export func unproved_nonnull_borrow() -> UInt8 { return 8:UInt8; }
 export func wrong_argument_count() -> UInt8 { return 9:UInt8; }
@@ -1917,7 +1918,14 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
     };
     val pointer <- local.mode == PointerLocal;
     if (value_binding && binding.owner_name != no_node()) return unproved_operand();
-    val required_owner <- if (binding.owner_name == no_node()) { no_node() } else { (names[binding.owner_name].declaration) };
+    val intrinsic <- binding.owner_name != no_node() && names[binding.owner_name].kind == native_handle_owner();
+    val native_owner <- if (intrinsic) { (facts[initializer].owner) } else { no_node() };
+    if (intrinsic && facts[initializer].kind != never_result() &&
+        (native_owner >= used || facts[initializer].target_presence != present_target() ||
+         !(case views[native_owner] of { BoundHandleLoan -> true; _ -> false }))) return native_loan_required();
+    val required_owner <- if (intrinsic) { native_owner } else {
+        if (binding.owner_name == no_node()) { no_node() } else { (names[binding.owner_name].declaration) }
+    };
     ref assertion = make ReadinessAssertionSites { operand <- no_node(); annotation <- no_node(); readonly <- false };
     if (local.mode == ReferenceLocal && inspect_ref_readiness_assertion(nodes, revision, used, initializer, assertion)) {
         if (facts[initializer].kind == never_result()) { copy_fact(facts, at, initializer); return 0:UInt8 };
@@ -4169,6 +4177,9 @@ func check_prepared_native_view(nodes:const ExprNodes in N, names:const NameBind
                     enclosing_callable(nodes, names, names[call].scope)) { 0:UInt8 }
             else { unproved_owner() }
         };
+        ImportedHereArrayReceiver { val call <-, } -> {
+            if (call < value && facts[call].here_owner == facts[value].owner) { 0:UInt8 } else { unproved_owner() }
+        };
         _ -> unproved_owner()
     }
 }
@@ -4215,7 +4226,7 @@ func check_prepared_native_operand(nodes:const ExprNodes in N, names:const NameB
             val expected_call <- call_site, val origin <- revision, val ordinal <- position,
             val expected_input <- input, val kind <- kind, val role <- owner_role,
             val owner <- owner_site, val module <- type_module, val identity <- type_identity,
-            val readonly <- target_readonly, val const_owner <- owner_readonly,
+            val readonly <- target_readonly, val const_owner <- owner_readonly, val intrinsic <- intrinsic_handle,
         } -> {
             if (expected_call != at || origin != revision || ordinal != position ||
                 expected_input != input) return unproved_call_target();
@@ -4223,10 +4234,10 @@ func check_prepared_native_operand(nodes:const ExprNodes in N, names:const NameB
                 set_result(facts, argument, never_result());
                 return 0:UInt8
             };
-            if (role == no_node() && kind != c_handle_type())
+            if (role == no_node() && !intrinsic && kind != c_handle_type())
                 return prepare_native_scalar_operand(nodes, facts, argument, input, kind, module, identity);
             if (kind == c_handle_type()) {
-                if (role == no_node() &&
+                if (role == no_node() && !intrinsic &&
                     (!(case views[at] of { PreparedObjectAcquisition -> true; _ -> false }) ||
                      facts[input].kind != source_handle_loan() || facts[input].owner != owner ||
                      facts[input].identity != identity || facts[input].identity_module != module))
@@ -4275,6 +4286,8 @@ func check_prepared_native_operand(nodes:const ExprNodes in N, names:const NameB
                 } }
             };
             owner_site <- facts[argument].owner;
+            if (intrinsic && kind != c_handle_type() && (owner_site >= used ||
+                !(case views[owner_site] of { BoundHandleLoan -> true; _ -> false }))) return native_loan_required();
             diagnostic <- check_owner_access(nodes, owner_site, !const_owner);
             if (diagnostic != 0:UInt8) return diagnostic;
             if (role == no_node()) return 0:UInt8;

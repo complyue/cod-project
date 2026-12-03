@@ -560,6 +560,7 @@ class BodyExtraction {
       }
       if (frame.exception_backings.contains(owner) || frame.saved_reference_owners.contains(owner) ||
           is_symbol_owner(owner, symbols)) return {};
+      if (owner_placement(owner) == OwnerPlacement::native) return {};
       if (owner > first_symbol_owner && !const_input_owner(owner))
         return Allocator{Allocator::input, null_target - 1 - owner};
       return {};
@@ -1334,9 +1335,13 @@ class BodyExtraction {
 
     const auto &target = method(method_id);
     // Specialize only an established representation for the same prepared roles.
-    const auto same_role = [](const auto &left, const auto &right) { return left.first == right.first; };
+    const auto contains_storage_roles = [](const OwnerPlacements &left, const OwnerPlacements &right) {
+      return std::ranges::all_of(right, [&](const auto &role) {
+        return role.second == OwnerPlacement::native || left.contains(role.first);
+      });
+    };
     if (target.source->c_linkage || target.scope_inputs || !target.here.empty() ||
-        !std::ranges::equal(original, placements, same_role))
+        !contains_storage_roles(original, placements) || !contains_storage_roles(placements, original))
       return demand_body(method_id, at, std::move(placements));
 
     const auto next = declarations_.declarations_.methods.size() + generated_methods_;
@@ -2105,6 +2110,8 @@ class BodyExtraction {
 
     size_t named_owner(const std::string &name, const Location &at, bool from_supplier = false,
                        bool allocate = false) {
+      if (name == "handle") fail(at, allocate ? "the native 'handle' owner cannot allocate" :
+                                              "the native 'handle' owner requires a live loan");
       const bool supplier_context = from_supplier || delayed_supplier_body();
       if (name.empty() || name == "here")
         return supplier_context ? capture_outer_owner(body_.outline->supplier, 0, at) : 0;
@@ -2881,7 +2888,7 @@ class BodyExtraction {
     }
 
     const CheckedOperation &provider_operand(const Expression &source, const CheckedNativeInput &input) {
-      const auto use = input.owner ? OperandUse::native_target : OperandUse::expression;
+      const auto use = input.borrows() ? OperandUse::native_target : OperandUse::expression;
       const auto &actual = native_operand(source, input.type, use);
       // The loan checks presence before preparation of the next operand.
       if (actual.type != Type::never && (input.type.kind == Type::array || input.type.kind == Type::product) &&
@@ -2961,7 +2968,7 @@ class BodyExtraction {
                                                   const CheckedOperation &actual, const Form &form,
                                                   const Expression &source, std::map<size_t, size_t> &owners) {
       const auto &at = source.at;
-      if (!input.owner) {
+      if (!input.borrows()) {
         takes_value(actual, input.type, at);
         return {ArgumentMode::value, input.type};
       }
@@ -2975,6 +2982,11 @@ class BodyExtraction {
       }
       const auto owner = handle ? native_loan(actual, input.type, at) : single_owner(actual, at);
       CheckedArgument argument{handle ? ArgumentMode::borrowed_handle : ArgumentMode::borrowed_ref, actual.type};
+      if (input.intrinsic_handle_owner) {
+        if (!handle && !facts.native_owner(owner))
+          fail(at, "a parameter in 'handle' requires a live native loan");
+        return argument;
+      }
       if (input.type.kind == Type::product) {
         argument.native_regional_view = facts.owner_placement(owner) == OwnerPlacement::region;
         if (!argument.native_regional_view && !facts.native_owner(owner))
@@ -3688,6 +3700,10 @@ class BodyExtraction {
       const auto &role = target.input_owners()[loan.role];
       const bool exception_loan = materialized_exception(argument.type);
       const auto owner = *loan.owner;
+      if ((argument.type.kind == Type::array || argument.type.kind == Type::product) && facts.native_owner(owner)) {
+        expect(role.read_only, at, "the native 'handle' owner cannot supply an allocating owner role");
+        loans.placements.emplace(input_owner(loan.role), OwnerPlacement::native);
+      }
       if (role.structural_root)
         expect(!deferred && facts.owner_placement(owner) == OwnerPlacement::region, at,
                "seed needs a synchronous structural receiver in its actual region");
@@ -4818,7 +4834,8 @@ class BodyExtraction {
         const auto &initial = operand(expr, 0);
         if (initial.type == Type::never) return operand_result(initial);
         const auto owner = native_loan(initial, marker, expr.children.front()->at);
-        if (!expr.owner_name.empty() && established_native_owner(expr.owner_name, expr.at) != owner)
+        if (!expr.owner_name.empty() && expr.owner_name != "handle" &&
+            established_native_owner(expr.owner_name, expr.at) != owner)
           fail(expr.at, "borrowed handle initializer has a different actual owner");
         op.place = declare(expr.at, expr.text, initial.type, true, initial.read_only, expr.fixed_binding, owner).place;
       }
@@ -6348,7 +6365,10 @@ class BodyExtraction {
         if (body_.instance.frame.exception_backings.contains(owner))
           expect(!receiving && !deferred_binding_limit_, expr.at,
                  "seed needs a local exception loan outside deferred execution");
-        if (!expr.owner_name.empty() && owner != named_owner(expr.owner_name, expr.at, receiving))
+        if (expr.owner_name == "handle") {
+          if (null || !extraction_.owner_facts(body_).native_owner(owner))
+            fail(expr.at, "a reference in 'handle' requires a live native loan");
+        } else if (!expr.owner_name.empty() && owner != named_owner(expr.owner_name, expr.at, receiving))
           fail(expr.at, "reference initializer has a different owner from its declaration");
       }
       const auto local = declare(expr.at, expr.text, type, value,
@@ -8931,16 +8951,16 @@ class BodyExtraction {
       if (selected == names().native_operations.end() || names().text_primitives.contains(expr.text)) return {};
       const auto &native = declarations().native_operations.at(selected->second);
       if (native.has_here() || std::ranges::none_of(native.inputs, [&](const auto &input) {
-            return input.owner ? !deferred && text_type(input.type) : scalar_type(input.type);
+            return input.borrows() ? !deferred && text_type(input.type) : scalar_type(input.type);
           }) || std::ranges::any_of(native.inputs, [](const auto &input) {
-            return !input.owner && !scalar_type(input.type);
+            return !input.borrows() && !scalar_type(input.type);
           }) || std::ranges::any_of(expr.children, [](const auto &input) {
             return input->kind == Kind::named_argument;
           })) return {};
       auto operation = provider_invocation(expr, selected->second);
       if (!deferred) return OperandCall{FixedOperandCall{std::move(operation), nullptr, true}, {}, {}};
       for (const auto &input : native.inputs) {
-        const auto mode = !input.owner ? ArgumentMode::value
+        const auto mode = !input.borrows() ? ArgumentMode::value
             : input.type.kind == Type::c_type_marker ? ArgumentMode::borrowed_handle : ArgumentMode::borrowed_ref;
         operation.arguments.push_back({mode, input.type});
       }
@@ -9153,7 +9173,7 @@ class BodyExtraction {
         const auto &argument = methods ? methods->argument(expr, i) : operation->argument(expr, i);
         if (native && fixed->complete_provider_inputs) {
           const auto &input = native->inputs[i];
-          const auto actual = !input.owner || (text_type(input.type) && scalar_recipe_site(argument))
+          const auto actual = !input.borrows() || (text_type(input.type) && scalar_recipe_site(argument))
               ? bind_scalar_value(argument, recipes) : BoundOperand{&provider_operand(argument, input)};
           call.arguments[written] = actual;
           if (const auto *ready = std::get_if<const CheckedOperation *>(&actual); ready && (*ready)->type == Type::never) {
