@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-02 — Keep live working-directory results in the caller’s scope
+
+<a id="h-pwd-result-and-failure-20261202"></a>
+**H-PWD-RESULT-AND-FAILURE-20261202.** The project user chose “Caller-owned result and checked IOException” for `os.pwd()`, confirming an immutable `CString` in the full lexical scope of the call and ordinary allocation failure rules. [Human decision](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50)
+
+[D-15 r115→116](design/ModuleWorlds.md#live-working-directory), [P-834](design/DesignAuthorityRegistry.md#p-834), specifies ownership and checked failure for the [existing call-time query](https://github.com/complyue/cod-project/blob/dc2d47d0638c77922db461b8cae9ddd0a3301a8e/design/ModuleWorlds.md#host-environment-and-paths). Retain the first successful result across a directory change and a later lookup failure. Check catch or propagation through ordinary cleanup. Launch-time directory identity and immutable UTF-8 text continue.
+
 ## 2026-12-02 — Distinguish receiver overrides and imported method overrides
 
 <a id="h-named-method-overrides-20261202"></a>

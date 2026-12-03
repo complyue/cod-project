@@ -1,8 +1,10 @@
 # Module worlds and flat TLS bindings
 
-Design revision: 115 · Recorded: 2026-12-02 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
+Design revision: 116 · Recorded: 2026-12-02 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
 
 ## Design authority
+
+R116 fixes the result owner and checked OS failure of [the live working-directory query](#live-working-directory) under [P-834](DesignAuthorityRegistry.md#p-834). R115/D-15-ENTRY and P-674/P-675 are **continued** for call-time host state, UTF-8 text and owner-valid immutable reads. [User decision](../CHANGELOG.md#h-pwd-result-and-failure-20261202)
 
 R115 generalizes the same-signature [imported method override](#imported-method-overrides) to named free and OO methods under [P-833](DesignAuthorityRegistry.md#p-833). R114 and P-818 are **continued** for identity, extension authority, source-preserving selections, independent conflicts and the delegation diagnostic. [Human decision](../CHANGELOG.md#h-named-method-overrides-20261202)
 
@@ -866,13 +868,18 @@ The same module provides ordinary queries for process and filesystem state.
 | Operation | Result |
 | --- | --- |
 | `getenv(name)` | Reads the named process environment variable. An unset name returns absence. A present empty value returns an empty string. A successful text result stays valid in its owner if native code subsequently replaces the environment value. |
-| `pwd()` | Returns the current absolute working directory at the time of the call. Reading the OS directory also works when the environment variable `PWD` is missing or stale. |
+| `pwd()` | The ordinary niladic procedure queries the OS for the current absolute working directory each time. It works with a missing or stale `PWD`. [Result and failure](#live-working-directory) |
 | `realpath(path)` | Resolves an existing path to its canonical absolute spelling, including relative components and symbolic links under the host’s rules. A missing or inaccessible target reports lookup failure. |
 | `path_kind(path)` | Queries the target of a path and distinguishes a regular file, directory, other kind and missing target. A failed inspection such as denied access reports an error. |
 | `home_dir()`, `temp_dir()` | Report the current user’s home directory and the host’s selected temporary directory, respectively, when available. The result is a directory location. Creating a temporary file or checking write access is a separate operation. |
 | `getpid()` | Returns the hosting OS process ID. CoD workers in the same OS process observe the same ID. |
 
 Apply the existing [OS path contract](Utf8Strings.md#operating-system-paths) and [text borrowing rules](Utf8Strings.md#source-text). A successful text read yields immutable, owner-valid text. Use stable host backing or take a snapshot while it is valid. An environment value requested as text must satisfy the ordinary UTF-8 text boundary. Report an actual query failure separately from a successful empty value or an absent variable. These exports are available before any ordinary module initializer. Each query reads the host state when called.
+
+<a id="live-working-directory"></a>
+**Live working directory.** A successful `os.pwd()` returns a non-null, immutable `CString` owned by the full lexical scope containing the call. A caller may keep the first result, change directories, and call again. The first result still names the original directory and the second names the new one. Ordinary borrowing and escape checks apply to both. `launch_dir` continues to name the directory at launch. [Use-site ownership for text](StringBuilding.md#library-and-intrinsic-boundary)
+
+The procedure declares `throws IOException`. If the host cannot resolve the current directory, the caller must catch that checked exception or declare it. Earlier successful results remain readable while their owner lives. Allocation follows the existing unchecked allocation and capacity failure rules. For acceptance, exercise an OS query failure after a successful read, as when a Unix process's current directory has been removed. Check the earlier result inside the catch and a caller that propagates the exception through ordinary cleanup. [Storage failures](ExceptionControl.md)
 
 For acceptance, launch a command through a symlink from an unrelated working directory and compare `argv[0]`, both executable paths, the nested entry source and the project root. Repeat by starting an installed command directly. Read a missing, an empty and a nonempty environment variable, retain the last result across a subsequent native update, and change the working directory between two calls to `pwd()` while `launch_dir` retains its initial value. The booter already has distinct native consumers for [locating its toolchain](../applications/cod-booter/native/toolchain_path.h) and [canonicalizing an input path](../applications/cod-booter/native/path_provider.c).
 
