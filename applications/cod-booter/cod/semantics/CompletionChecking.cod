@@ -1,5 +1,4 @@
 using "./NameResolution.cod" { owned_region_binding, region_identity, callable_binding };
-using "./NameResolution.cod" { imported_no_user_nominal_exit, imported_failure_checked, imported_numeric_fault };
 using "./OperandChecking.cod" { region_consumption_link };
 using "./OperandChecking.cod" { checks_text_assertion, operand_text_intrinsic };
 using "./OperandChecking.cod" { case_item_status, case_match_kind, case_body_use, case_end_reachability, addition_call_kind };
@@ -1830,7 +1829,7 @@ func closed_primitive_nominal_origin(nodes:const ExprNodes in N, facts:const Ope
     where {const owner N, const owner F, const owner L, const owner V} {
     if (prepared_native_scalars_only(views, at)) return true;
     if (links[at].imported_interface != (no_node()):InterfaceRow)
-        return imported_no_user_nominal_exit(links, at);
+        return links[at].array_use / 1024:UInt64 % 2:UInt64 != 0:UInt64;
     if (facts[at].generic_operand != NoGenericOperand || addition_call_kind(facts, at) != 0:UInt8 ||
         operand_text_intrinsic(facts, at) != 0:UInt64) return false;
     return case nodes[at:AstRow] of {
@@ -2249,7 +2248,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
             };
             val diagnostic <- check_call_completion(nodes, names, links, facts, sites, at,
                 links[at].imported_failure_module, links[at].imported_failure,
-                                                    if (imported_failure_checked(links, at)) { 1:UInt8 } else { 0:UInt8 }, used, revision);
+                                                    links[at].imported_failure_checked, used, revision);
             if (diagnostic != 0:UInt8) return diagnostic;
             # The declaration alone cannot prove coverage of residual
             # failures raised while draining an imported deferred call.
@@ -2271,7 +2270,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
             # Keep the declared exit in the ordinary completion row. For a
             # slot call the distinct unchecked escapes use the published
             # category set and this site's existing handler/cleanup context.
-            if (imported_numeric_fault(links, at) &&
+            if (links[at].imported_numeric_fault &&
                 !supports_immediate_numeric_exit(nodes, names, views, sites, at, used, root_postpon_first))
                 return unproved_numeric_fault_route();
             if (links[at].imported_array_read_completion == ArrayReadMayFailBounds)
