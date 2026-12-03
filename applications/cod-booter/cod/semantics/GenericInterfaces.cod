@@ -5,7 +5,7 @@ using "./../syntax/ParserStorage.cod" {
     GenericProductSites, inspect_generic_product, TypeApplicationSites, inspect_type_application, type_list_count,
     DeclarationSites, inspect_declaration, DeclarationSyntax { GenericArrayDeclaration, NamedRegion },
     StructuralOwnerSites, inspect_structural_owner,
-    BindingSites, inspect_binding, inspect_type_annotation, FormalSites, inspect_formal, formal_binding_is_fixed,
+    BindingSites, inspect_binding, inspect_type_annotation, FormalSites, inspect_formal, formal_binding_is_fixed, formal_raw_target,
     AssignmentSites, inspect_assignment,
     LocalBindingSites, inspect_local_binding, LocalMode { ReferenceLocal },
     FieldSelectionSites, inspect_field_selection, name_syntax, NameSyntax { OrdinaryName },
@@ -124,6 +124,7 @@ func append_member_recipe(nodes:const ExprNodes in N, names:const NameBindings i
         if (binding.owner_name != no_node() ||
             !append_recipe(interfaces, writer, site, first, past, make RecipeField {
                 mode <- syntax.mode; readonly <- binding.readonly; fixed <- fixed;
+                raw_target <- formal_raw_target(nodes, writer.revision, writer.used, site)
             })) return false
     } else {
         if (binding.owner_name != no_node() && names[binding.owner_name].kind != owner_binding()) return false;

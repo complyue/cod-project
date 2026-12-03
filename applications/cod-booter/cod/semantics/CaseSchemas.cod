@@ -55,9 +55,9 @@ using "./DeclarationTypes.cod" { DeclaredType, DeclaredExpressionResult, describ
 using "./AggregateSchemas.cod" AggregateFacts;
 using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow,
-    ModuleInterfaces, find_interface, published_region_root, sum_type, enum_type, constructor_type, checked_aggregate_storage,
+    ModuleInterfaces, find_interface, published_region_root, sum_type, enum_type, constructor_type, generic_product_interface, checked_aggregate_storage,
     AggregateStorage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate, UnprovedAggregate },
-    InterfacePayload { ConstructorField, RebindableArrayField, RawArrayField, CheckedRegionalSignature }, ArrayReadCompletion { NoArrayRead }
+    InterfacePayload { ConstructorField, RebindableArrayField, RawArrayField, CheckedRegionalSignature, RecipeField }, ArrayReadCompletion { NoArrayRead }
 };
 
 export data ConstructorCaseFact =
@@ -169,7 +169,7 @@ export data ConstructorCaseFact =
         first_initializer:UInt64, last_initializer:UInt64, root:UInt64,
     } |
     ProductMemberInitializer {
-        construction:UInt64, declaration:UInt64, operand:UInt64, offset:UInt64,
+        construction:UInt64, ordinal:UInt64, operand:UInt64, offset:UInt64,
         target:DeclaredType, readonly:bool,
     } |
     ProductMemberField {
@@ -3135,12 +3135,43 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
     return case_problem(report, at, unsupported_bits_construction())
 }
 
+func published_member_initializer(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    spellings:const SourceBytes in G, spelling_used:UInt64, interfaces:const ModuleInterfaces in G,
+    published:UInt64, header:UInt64, products:const Products in M, fields:const MemberFields in M,
+    member:UInt64, selector:UInt64, used:UInt64) -> UInt64
+    where {const owner S, const owner N, const owner G, const owner M} {
+    if (header >= published || interfaces[header:InterfaceRow].interface_kind != generic_product_interface() ||
+        interfaces[header:InterfaceRow].entry_count >= published - header || spelling_used > spellings.size)
+        return no_node();
+    val first <- syntax_first(nodes, used, selector);
+    val past <- syntax_past(nodes, used, selector);
+    if (first >= past || past > source.size) return no_node();
+    val start <- 0:UInt64;
+    val end <- 0:UInt64;
+    for (row in header + 1:UInt64 .. header + 1:UInt64 + interfaces[header:InterfaceRow].entry_count) {
+        case interfaces[row:InterfaceRow].payload of {
+            RecipeField { val raw_target <-, } -> {
+                start <- interfaces[row:InterfaceRow].name_first;
+                end <- interfaces[row:InterfaceRow].name_past;
+                if (start >= end || end > spelling_used) return no_node();
+                if (same_bytes(source, first, past, spellings, start, end)) {
+                    if (raw_target || interfaces[row:InterfaceRow].defining_module != products[member].module)
+                        return no_node();
+                    return find_member_field(fields, products[member].first_field, interfaces[row:InterfaceRow].declaration)
+                }
+            };
+            _ -> {}
+        }
+    };
+    return no_node()
+}
+
 func remember_product_member_initializer(facts:ConstructorCaseFacts in F, fields:const MemberFields in M,
     site:UInt64, construction:UInt64, operand:UInt64, field:UInt64, kind:UInt8, module:UInt64) -> void
     where {owner F, const owner M} {
     val origin <- fields[field].target.module;
     (facts[site] <- make ProductMemberInitializer {
-        construction <- construction; declaration <- fields[field].declaration; operand <- operand;
+        construction <- construction; ordinal <- fields[field].ordinal; operand <- operand;
         offset <- fields[field].object_offset;
         target <- make DeclaredType {
             kind <- kind; defining_module <- if (origin == module) { 0:UInt64 } else { origin };
@@ -3216,9 +3247,13 @@ func prepare_placed_product_member(source:const SourceBytes in S, nodes:const Ex
         !block_tail(nodes, revision, at, syntax.contents, last) ||
         !first_sequence_entry(nodes, revision, at, last, BlockSequence, first))
         return case_problem(report, at, unsupported_bits_construction());
+    val imported <- products[member].module != module;
+    val header <- if (imported) {
+        (find_interface(interfaces, published, products[member].module, products[member].declaration)):UInt64
+    } else { no_node() };
+    if (imported && header == no_node()) return case_problem(report, at, unsupported_bits_construction());
     val root <- no_node();
     if (products[member].root_schema != no_node()) {
-        if (products[member].module != module) return case_problem(report, at, unsupported_bits_construction());
         (root <- syntax.placement):void;
         if (!prepare_product_root(source, nodes, names, selected, work, facts, spellings, spelling_used, interfaces, published,
             member_fields, root, owner_site, products[member].root_schema_module, products[member].root_schema,
@@ -3244,8 +3279,13 @@ func prepare_placed_product_member(source:const SourceBytes in S, nodes:const Ex
         if ((mode != FieldRebind && mode != FieldTransfer) ||
             names[assignment.destination].kind != record_initializer_label())
             return case_problem(report, entry.item, unsupported_bits_construction());
-        field <- locate_product_member_field(source, nodes, work, products, member_fields, module, member,
-            assignment.destination, used, revision);
+        field <- if (imported) {
+            published_member_initializer(source, nodes, spellings, spelling_used, interfaces, published, header,
+                products, member_fields, member, assignment.destination, used)
+        } else {
+            locate_product_member_field(source, nodes, work, products, member_fields, module, member,
+                assignment.destination, used, revision)
+        };
         if (field == no_node()) return case_problem(report, assignment.destination, unknown_inline_field());
         kind <- member_field_kind(arrays, member_fields, field);
         if (kind == 0:UInt8 || (mode == FieldRebind) != (kind == array_type() || kind == record_type()))

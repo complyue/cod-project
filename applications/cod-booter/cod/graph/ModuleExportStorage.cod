@@ -186,7 +186,7 @@ export data InterfacePayload =
         schema_module:UInt64, schema:UInt64, target_module:UInt64, target_declaration:UInt64,
         readonly:bool, fixed:bool,
     } |
-    RecipeField { mode:FormalMode, readonly:bool, fixed:bool, } |
+    RecipeField { mode:FormalMode, readonly:bool, fixed:bool, raw_target:bool, } |
     RecipeFormal { mode:FormalMode, owner_role:UInt64, readonly:bool, fixed:bool, } |
     RecipeResult { mode:RecipeResultMode, owner_role:UInt64, readonly:bool, } |
     RecipeBuiltin { kind:UInt8, } |
