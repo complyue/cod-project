@@ -178,6 +178,19 @@ inline bool complete_nominal_layouts(CheckedProgram &program, size_t first_produ
         if (valid) {
           schema.has_sum_storage = has_sum;
           schema.has_enum_storage = has_enum;
+          if (schema.owner_root_schema) {
+            const auto &roots = program.schemas.at(*schema.owner_root_schema).fields;
+            if (roots.size() == 1 && roots.front().storage == PlaceKind::reference) {
+              const auto &root = roots.front();
+              const auto field = std::ranges::find_if(schema.fields, [&](const auto &member) {
+                return member.source->name == root.source->name && member.source->fixed_binding &&
+                    member.storage == PlaceKind::reference && !member.source->raw_target &&
+                    member.type == root.type && (member.readonly_target() || !root.readonly_target());
+              });
+              if (field != schema.fields.end())
+                schema.placement_root_field = static_cast<size_t>(field - schema.fields.begin());
+            }
+          }
         }
       }
     }

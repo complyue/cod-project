@@ -184,6 +184,8 @@ inline std::vector<size_t> product_initializers(const CheckedSchema &schema, con
     const auto *label = item->initializer_field_label();
     if (!label) fail(item->at, "product make requires named field initializers");
     const auto index = product_field(schema, *label);
+    if (schema.placement_root_field == index)
+      fail(label->at, "placement already initializes fixed field '" + label->text + "'");
     const auto &field = schema.fields[index];
     const bool direct = field.storage == PlaceKind::value;
     const bool rebind = item->kind == Expression::Kind::rebind || item->binding == "=";

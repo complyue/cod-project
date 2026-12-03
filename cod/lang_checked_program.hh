@@ -321,6 +321,7 @@ struct CheckedSchema {
   // For realized generic products this records the defining template and canonical arguments.
   std::optional<Type> application = {};
   std::optional<size_t> owner_root_schema = {};
+  std::optional<size_t> placement_root_field = {};
 };
 
 // A bound recipe names parameter ordinals and templates. It has no storage layout.

@@ -60,7 +60,7 @@ export data ObjectAggregateOperation =
     SnapshotProductLocal { words:UInt64, layout:UInt64, } |
     AcquireRegion { capacity:UInt64, words:UInt64, first:UInt64, } |
     BindRegion { input:UInt64, } |
-    ConstructReferenceRecord { owner_site:UInt64, words:UInt64, first:UInt64, root:UInt64, formal_region:bool, } |
+    ConstructReferenceRecord { owner_site:UInt64, words:UInt64, first:UInt64, root:UInt64, root_offset:UInt64, formal_region:bool, } |
     ReadProductRootReceiver { formal:UInt64, } |
     ProjectProductRoot { receiver:UInt64, offset:UInt64, } |
     ProjectStoredReference { receiver:UInt64, owner_site:UInt64, offset:UInt64, extent:UInt64, nullable:bool, } |
@@ -400,15 +400,17 @@ func stored_extent_offset(layouts:const AggregateFacts in L, interfaces:const Mo
 }
 
 func prepare_placed_product_fields(cases:const ConstructorCaseFacts in C, links:const NameWork in N,
-    plans:ObjectAggregateSites in P, at:UInt64, owner_site:UInt64, words:UInt64, first:UInt64, last:UInt64, root:UInt64)
+    plans:ObjectAggregateSites in P, at:UInt64, owner_site:UInt64, words:UInt64, first:UInt64, last:UInt64,
+    root:UInt64, root_offset:UInt64)
     -> UInt64 where {const owner C, const owner N, owner P} {
-    if (words == 0:UInt64 || words == no_node()) return at;
+    if (words == 0:UInt64 || words == no_node() || (root != no_node() && root_offset >= words)) return at;
     val item <- first;
     val next <- no_node();
     for (unused in 0:UInt64 .. at + 1:UInt64) {
         if (item == no_node()) {
             plans[at] <- make ConstructReferenceRecord {
-                owner_site <- owner_site; words <- words; first <- first; root <- root; formal_region <- false
+                owner_site <- owner_site; words <- words; first <- first; root <- root;
+                root_offset <- root_offset; formal_region <- false
             };
             return no_node()
         };
@@ -456,7 +458,8 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
     for (unused in 0:UInt64 .. at + 1:UInt64) {
         if (item == no_node()) {
             plans[at] <- make ConstructReferenceRecord {
-                owner_site <- owner_site; words <- words; first <- first; root <- no_node(); formal_region <- formal_region
+                owner_site <- owner_site; words <- words; first <- first; root <- no_node();
+                root_offset <- no_node(); formal_region <- formal_region
             };
             return no_node()
         };
@@ -887,8 +890,9 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             ProductRootReceiver { val formal <-, } -> {
                 (plans[at] <- make ReadProductRootReceiver { formal <- formal }):void
             };
-            PlacedProductMember { val owner_site <-, val words <-, val first <- first_initializer, val last <- last_initializer, val root <-, } -> {
-                problem <- prepare_placed_product_fields(cases, links, plans, at, owner_site, words, first, last, root);
+            PlacedProductMember { val owner_site <-, val words <-, val first <- first_initializer,
+                val last <- last_initializer, val root <-, val root_offset <-, } -> {
+                problem <- prepare_placed_product_fields(cases, links, plans, at, owner_site, words, first, last, root, root_offset);
                 if (problem != no_node()) return problem
             };
             ProductMemberField { val receiver <-, val owner_site <-, val offset <-, val kind <-, } -> {
@@ -901,10 +905,10 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                     (plans[at] <- make ProjectBitsField { receiver <- receiver; offset <- offset; byte_offset <- false }):void
                 }
             };
-            ProductMemberRecordField { val receiver <-, val owner_site <-, val offset <-, val target <-, } -> {
+            ProductMemberRecordField { val receiver <-, val owner_site <-, val offset <-, val target <-, val relative_root <-, } -> {
                 if (offset == no_node() ||
                     declared_c_layout(layouts, interfaces, published, target.defining_module, target.identity)) return at;
-                if (case cases[receiver] of { ProductRootReceiver -> true; _ -> false }) {
+                if (relative_root) {
                     (plans[at] <- make ProjectProductRoot { receiver <- receiver; offset <- offset }):void
                 } else {
                     words <- object_extent(target, layouts, interfaces, published);

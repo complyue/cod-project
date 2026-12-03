@@ -418,7 +418,7 @@ class LLVMEmission {
         if (field.type.kind == Type::raw_extent) fields.push_back(stored_extent_);
         else fields.push_back(field.stores_target() ? b_.getInt64Ty() : inline_layout(field.type));
       }
-      if (schema.owner_root_schema) fields.push_back(b_.getInt64Ty());
+      if (schema.owner_root_schema && !schema.placement_root_field) fields.push_back(b_.getInt64Ty());
       if (fields.empty()) fields.push_back(b_.getInt8Ty());
       position->second = llvm::StructType::get(context_, fields);
     }
@@ -4168,7 +4168,9 @@ class LLVMEmission {
     llvm::Value *address, *owner;
   };
   llvm::Value *instance_root_slot(size_t schema, llvm::Value *address) {
-    return b_.CreateStructGEP(regional_product_layout(schema), address, program_->schemas.at(schema).fields.size());
+    const auto &product = program_->schemas.at(schema);
+    return b_.CreateStructGEP(regional_product_layout(schema), address,
+                             product.placement_root_field.value_or(product.fields.size()));
   }
   void capture_placement_root(const CheckedOperation::PlacementRoot &root, size_t schema,
                               llvm::Value *address, llvm::Value *owner) {
@@ -4179,15 +4181,17 @@ class LLVMEmission {
     auto *slot = instance_root_slot(schema, address);
     b_.CreateStore(b_.CreateSub(target, regional_locator(owner, slot)), slot);
   }
+  llvm::Value *load_instance_root(llvm::Value *slot, llvm::Value *owner, const Type &type) {
+    auto *relative = b_.CreateLoad(b_.getInt64Ty(), slot);
+    auto *offset = b_.CreateAdd(regional_locator(owner, slot), relative);
+    const auto bytes = module_.getDataLayout().getTypeAllocSize(regional_field_target_layout(type)).getFixedValue();
+    return region_address(owner, offset, integer(bytes));
+  }
   llvm::Value *emit_instance_root(const Expression &expr, const CheckedOperation::InstanceRoot &root) {
     const auto &fact = checked_.at(&expr);
     auto *receiver = view_address(arguments_.at(root.receiver));
     auto *slot = instance_root_slot(fact.operand_type.identity, receiver);
-    auto *owner = selected_owner(expr);
-    auto *relative = b_.CreateLoad(b_.getInt64Ty(), slot);
-    auto *offset = b_.CreateAdd(regional_locator(owner, slot), relative);
-    const auto bytes = module_.getDataLayout().getTypeAllocSize(regional_field_target_layout(fact.type)).getFixedValue();
-    return region_address(owner, offset, integer(bytes));
+    return load_instance_root(slot, selected_owner(expr), fact.type);
   }
   SelectedPlace select_region_root(const Expression &written, Projection projection = Projection::target) {
     const auto &expr = ungrouped_expression(written);
@@ -5557,6 +5561,8 @@ class LLVMEmission {
           if (fact.regional_storage) {
             auto *owner = selected_owner(expr);
             if (description.type.kind == Type::raw_extent) field = load_stored_extent(slot, owner);
+            else if (program_->schemas[schema].placement_root_field == number)
+              field = load_instance_root(slot, owner, description.type);
             else field = load_regional_field(owner, slot, description);
           } else field = b_.CreateLoad(b_.getPtrTy(), slot);
         }

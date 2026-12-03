@@ -165,7 +165,7 @@ export data InterfacePayload =
     ConstructorReference { defining_module:UInt64, declaration:UInt64, } |
     ConstructorInterface { sum_module:UInt64, sum_declaration:UInt64, } |
     ConstructorField { field_kind:UInt8, field_module:UInt64, field_identity:UInt64, mode:FormalMode, readonly:bool, } |
-    GenericProduct { parameters:UInt64, constructor:UInt64, } |
+    GenericProduct { parameters:UInt64, constructor:UInt64, placement_member:UInt64, } |
     GenericArray { parameters:UInt64, } |
     ClosedMemberTerm { marker:UInt64, } |
     GenericCallable {

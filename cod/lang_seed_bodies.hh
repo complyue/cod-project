@@ -5001,6 +5001,7 @@ class BodyExtraction {
       const auto order = product_initializers(schema, expr);
       const auto placement = inline_placement.value_or(FieldPlacement{owner, op.regional_storage});
       std::set<size_t> supplied;
+      if (schema.placement_root_field) supplied.insert(*schema.placement_root_field);
       for (size_t i = 0; i < order.size(); ++i) {
         const auto ordinal = order[i];
         const bool first = supplied.insert(ordinal).second;
@@ -7756,7 +7757,9 @@ class BodyExtraction {
       op.owners.insert(input_owner(owner.role));
       op.selected_root = CheckedOperation::InstanceRoot{*owner.receiver};
       op.view = op.indexed_target = op.fixed_binding = true;
-      op.read_only = root.readonly_target() || method_->input_parameters()[*owner.receiver].read_only;
+      const auto &schema = declarations().schemas.at(op.operand_type.identity);
+      op.read_only = root.readonly_target() || method_->input_parameters()[*owner.receiver].read_only ||
+          (schema.placement_root_field && schema.fields[*schema.placement_root_field].readonly_target());
       return op;
     }
 

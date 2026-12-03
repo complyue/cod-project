@@ -1,4 +1,5 @@
 using "./../SourceStorage.cod" SourceBytes;
+using "./../SourceAccess.cod" same_bytes;
 using "./../syntax/ParserStorage.cod" {
     AstRow, ExprNodes, no_node, block_tail, ungrouped, published_syntax_id, completion_operand, completion_syntax,
     CompletionSyntax { ReturnCompletion }, syntax_first, syntax_past, SequenceEntry, inspect_sequence_entry, first_sequence_entry,
@@ -210,10 +211,32 @@ export func stage_named_region_schema(nodes:const ExprNodes in N, names:const Na
     return writer.next
 }
 
-func stage_product_recipe(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
+func find_placement_member(source:const SourceBytes in S, interfaces:const ModuleInterfaces in I,
+    first_field:UInt64, past_field:UInt64, root_names:const SourceBytes in A, root_first:UInt64, root_past:UInt64)
+    -> UInt64 where {const owner S, const owner I, const owner A} {
+    if (root_first >= root_past || root_past > root_names.size) return no_node();
+    val first <- 0:UInt64;
+    val past <- 0:UInt64;
+    for (row in first_field .. past_field) {
+        if (case interfaces[row:InterfaceRow].payload of {
+            RecipeField { val mode <-, val fixed <-, val raw_target <-, } -> mode == ReferenceFormal && fixed && !raw_target;
+            _ -> false
+        }) {
+            first <- interfaces[row:InterfaceRow].name_first;
+            past <- interfaces[row:InterfaceRow].name_past;
+            if (first < past && past <= source.size && same_bytes(source, first, past, root_names, root_first, root_past))
+                return interfaces[row:InterfaceRow].declaration
+        }
+    };
+    return no_node()
+}
+
+func stage_product_recipe(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E,
     work:const NameWork in L, interfaces:ModuleInterfaces in I, imported:const ModuleInterfaces in G,
+    spellings:const SourceBytes in G,
     published:UInt64, writer:RecipeWriter in W, site:UInt64) -> bool
-    where {const owner N, const owner B, const owner E, const owner L, owner I, const owner G, owner W} {
+    where {const owner S, const owner N, const owner B, const owner E, const owner L, owner I, const owner G, owner W} {
     ref product = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node() };
     if (!inspect_generic_product(nodes, writer.revision, writer.used, site, product)) return false;
     val start <- writer.next;
@@ -223,15 +246,19 @@ func stage_product_recipe(nodes:const ExprNodes in N, names:const NameBindings i
     };
     val count <- type_list_count(nodes, product.parameters);
     if (!append_type_parameters(nodes, work, interfaces, writer, site, product.parameters, count)) return false;
+    val local_root <- no_node();
+    val imported_root <- no_node();
     if (product.owner_constraint != no_node()) {
         if (!inspect_structural_owner(nodes, writer.revision, writer.used, product.owner_constraint, requirement)) return false;
         val origin <- type_module(names, selected, requirement.schema, writer.module);
         val schema <- type_identity(names, selected, requirement.schema);
         if (origin == writer.module) {
+            local_root <- writer.next;
             if (!append_required_root(nodes, names, selected, work, interfaces, writer, schema)) return false
         } else {
             val field <- published_region_root(imported, published, origin, schema);
             if (field == no_node()) return false;
+            imported_root <- field;
             case imported[field:InterfaceRow].payload of {
                 RecipeRequiredRoot { val target_module <-, val target_declaration <-, val readonly <-, val fixed <-, } -> {
                     if (!append_recipe(interfaces, writer, imported[field:InterfaceRow].declaration, 0:UInt64, 0:UInt64,
@@ -244,10 +271,20 @@ func stage_product_recipe(nodes:const ExprNodes in N, names:const NameBindings i
             }
         }
     };
+    val first_field <- writer.next;
     if (!append_members(nodes, names, selected, work, interfaces, writer, product.fields, true)) return false;
+    val placement_member <- if (local_root != no_node()) {
+        find_placement_member(source, interfaces, first_field, writer.next, source,
+            interfaces[local_root:InterfaceRow].name_first, interfaces[local_root:InterfaceRow].name_past)
+    } else {
+        if (imported_root != no_node()) {
+            find_placement_member(source, interfaces, first_field, writer.next, spellings,
+                imported[imported_root:InterfaceRow].name_first, imported[imported_root:InterfaceRow].name_past)
+        } else { no_node() }
+    };
     write_payload_row(interfaces, start, writer.module, site, generic_product_interface(), writer.next - start - 1:UInt64,
         syntax_first(nodes, site, product.name), syntax_past(nodes, site, product.name),
-        make GenericProduct { parameters <- count; constructor <- work[site].next_method });
+        make GenericProduct { parameters <- count; constructor <- work[site].next_method; placement_member <- placement_member });
     return true
 }
 
@@ -699,7 +736,8 @@ func stage_callable_recipe(source:const SourceBytes in S, nodes:const ExprNodes 
 # Collect complete signature and field recipes from the already bound
 # revision. The graph publishes the staged prefix only after success.
 export func stage_generic_interfaces(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
-    work:const NameWork in L, interfaces:ModuleInterfaces in I, imported:const ModuleInterfaces in G, published:UInt64, report:NativeDeclarationResult in R,
+    work:const NameWork in L, interfaces:ModuleInterfaces in I, imported:const ModuleInterfaces in G,
+    spellings:const SourceBytes in G, published:UInt64, report:NativeDeclarationResult in R,
     used:UInt64, revision:UInt64, module:UInt64, start:UInt64, closed_applications:bool) -> UInt64
     where {const owner S, const owner N, const owner B, const owner E, const owner L, owner I, const owner G, owner R} {
     ref writer = make RecipeWriter { revision <- revision; used <- used; module <- module; next <- start; exhausted <- false };
@@ -710,7 +748,7 @@ export func stage_generic_interfaces(source:const SourceBytes in S, nodes:const 
         kind <- names[site].kind;
         first <- writer.next;
         ready <- if (kind == generic_product_binding() && names[site].declaration == site) {
-            stage_product_recipe(nodes, names, selected, work, interfaces, imported, published, writer, site)
+            stage_product_recipe(source, nodes, names, selected, work, interfaces, imported, spellings, published, writer, site)
         } else { if (kind == generic_array_binding() && names[site].declaration == site) {
             stage_array_recipe(nodes, names, selected, work, interfaces, writer, site)
         } else {
