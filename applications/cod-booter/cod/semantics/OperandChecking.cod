@@ -6449,8 +6449,10 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
             !contains_checked_interface(visits, visit_count, origin_module, header_index, interface_count) ||
             !contains_checked_interface(visits, visit_count, origin_module, header_index + 1:UInt64, interface_count))
             return operand_problem(report, at, unproved_call_target());
-        if (!source_only && !contains_checked_object_function(visits, visit_count, origin_module,
-                selected[site:AstRow].identity, contracts[header].native_function))
+        if (!source_only && (!matches_object_call(views, selected[site:AstRow].checked_resource, revision,
+                selection, selected[site:AstRow].selection_row, publisher, origin_module, selected[site:AstRow].identity,
+                contracts[header].native_function) || !contains_checked_object_function(visits, visit_count, origin_module,
+                selected[site:AstRow].identity, contracts[header].native_function)))
             return operand_problem(report, at, unproved_call_target());
         if (!bind_imported_call(nodes, links, contracts, interface_count, products, arrays, type_keys,
                 at, header_index, call.arguments, used, revision, false, source_only))

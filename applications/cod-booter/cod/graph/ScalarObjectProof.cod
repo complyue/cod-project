@@ -20,7 +20,7 @@ using "./ModuleExportStorage.cod" {
     InterfaceRow,
     ModuleExports, ModuleInterfaces, find_interface, callable_view_interface,
     CallableUseProofs, CallableUseProof { CheckedCallableUse }, checked_callable_context,
-    ReceiverImportCheck { ReceiverCallablesReady, OtherReceiverResource },
+    ReceiverImportCheck { ReceiverCallablesReady, OtherReceiverResource, NamedPredecessorReady },
     CallableObjectView { PublishedObjectView }, InterfaceCallableKind { CheckedFunction }, write_object_view
 }
 using "./ModuleIndex.cod" { Visits, VisitId, VisitSlot { Checked }, VisitObject { CompletedVisitObject } }
@@ -428,6 +428,8 @@ export func prepare_callable_uses(source:const SourceBytes in S, catalog:const S
         row <- (no_node()):ExportRow; shape <- 0:UInt8; publisher <- 0:UInt64;
         defining_module <- 0:UInt64; declaration <- no_node()
     };
+    val named_predecessor <- false;
+    val interpretation <- UseResource;
     for (row in 0:UInt64 .. selected_used) {
         case selections[row] of {
             SelectedResource {
@@ -437,12 +439,17 @@ export func prepare_callable_uses(source:const SourceBytes in S, catalog:const S
             } -> {
                 if (selected_revision != revision || site >= used) return false;
                 if (kind == callable_export() && callable_view_shape(shape, executable)) {
+                    named_predecessor <- mode == ImportResource && work[site:UInt64].receiver_import == NamedPredecessorReady &&
+                        work[site:UInt64].module_selection == row;
+                    # A predecessor call enters the defining view of this exact
+                    # import. Ordinary calls in the receiving module bind locally.
+                    interpretation <- if (named_predecessor) { UseResource } else { mode };
                     view.row <- selection_row;
                     view.shape <- shape;
                     view.publisher <- publisher;
                     view.defining_module <- defining_module;
                     view.declaration <- declaration;
-                    if (!prepare_callable_use(view, mode, executable, module, primitive_receiver, visits, exports,
+                    if (!prepare_callable_use(view, interpretation, executable, module, primitive_receiver, visits, exports,
                         interfaces, units, limits, proof, row, site, revision)) {
                         problem <- site:UInt64;
                         return false
@@ -459,7 +466,8 @@ export func prepare_callable_uses(source:const SourceBytes in S, catalog:const S
                             }
                         }
                     };
-                    if (executable && mode == ImportResource && work[site:UInt64].receiver_import != OtherReceiverResource) {
+                    if (executable && mode == ImportResource && !named_predecessor &&
+                        work[site:UInt64].receiver_import != OtherReceiverResource) {
                         (work[site:UInt64].receiver_import <- ReceiverCallablesReady):void
                     };
                 } else {
