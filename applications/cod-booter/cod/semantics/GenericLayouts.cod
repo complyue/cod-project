@@ -131,7 +131,7 @@ func field_words(schemas:const AggregateFacts in A, imported:const ModuleInterfa
 }
 
 func finish_product(members:ConcreteMembers in M, product:UInt64) -> bool where {owner M} {
-    if (members.products[product].root_schema != no_node()) {
+    if (members.products[product].root_schema != no_node() && members.products[product].root_member == no_node()) {
         val words <- members.products[product].object_words;
         if (words != no_node()) {
             (members.products[product].object_words <- if (words < 1152921504606846975:UInt64) {
@@ -174,9 +174,11 @@ func fill_product(names:const NameBindings in B, schemas:const AggregateFacts in
     if (header == no_node() || rows[header:InterfaceRow].interface_kind != generic_product_interface()) return false;
     val arity <- members.products[product].arity;
     val past <- header + 1:UInt64 + rows[header:InterfaceRow].entry_count;
+    val root_member <- no_node();
     case rows[header:InterfaceRow].payload of {
-        GenericProduct { val parameters <-, val constructor <-, } -> {
+        GenericProduct { val parameters <-, val constructor <-, val placement_member <-, } -> {
             if (parameters != arity || parameters > rows[header:InterfaceRow].entry_count) return false;
+            root_member <- placement_member;
             (members.products[product].constructor <- constructor):void
         };
         _ -> { return false }
@@ -204,6 +206,7 @@ func fill_product(names:const NameBindings in B, schemas:const AggregateFacts in
     };
     val recipe <- no_node();
     val words <- no_node();
+    val root <- members.products[product].root_field;
     ref last_field = make UInt64 { no_node() };
     for (remaining in cursor.next .. past) {
         if (cursor.next == past) return finish_product(members, product);
@@ -224,7 +227,13 @@ func fill_product(names:const NameBindings in B, schemas:const AggregateFacts in
                     field_words(schemas, imported, ranges, members, field_type, mode)
                 } else { no_node() };
                 if (!append_field(members, layouts, product, last_field, rows[recipe:InterfaceRow].declaration,
-                    field_type, mode, readonly, fixed, words)) return false
+                    field_type, mode, readonly, fixed, words)) return false;
+                if (root != no_node() && rows[recipe:InterfaceRow].declaration == root_member &&
+                    field_type.type_kind == record_type() && field_type.module == members.fields[root].target.module &&
+                    field_type.identity == members.fields[root].target.identity &&
+                    (readonly || !members.fields[root].readonly)) {
+                    (members.products[product].root_member <- last_field):void
+                }
             };
             _ -> { return false }
         }

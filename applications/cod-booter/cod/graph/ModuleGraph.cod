@@ -2335,7 +2335,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     ref member_products = make Products(member_capacity, make Product {
         module <- 0:UInt64; declaration <- no_node(); arguments <- no_node(); arity <- 0:UInt64;
         complete <- false; bits <- true; constructor <- no_node(); first_field <- no_node(); field_count <- 0:UInt64;
-        object_words <- 0:UInt64; root_schema_module <- 0:UInt64; root_schema <- no_node(); root_field <- no_node()
+        object_words <- 0:UInt64; root_schema_module <- 0:UInt64; root_schema <- no_node();
+        root_field <- no_node(); root_member <- no_node()
     });
     ref array_members = make ArrayMembers(member_capacity, make ArrayMember {
         module <- 0:UInt64; declaration <- no_node(); arguments <- no_node(); arity <- 0:UInt64; complete <- false;
@@ -2355,7 +2356,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         products = member_products; arrays = array_members; arguments = member_arguments; fields = member_fields
     };
     val generic_prefix <- stage_generic_interfaces(source, nodes, names, selected, work, staged_interfaces,
-        published_interfaces, interface_count, interface_report,
+        published_interfaces, spellings, interface_count, interface_report,
         used, revision, progress[0:UInt64].identity, 0:UInt64, result.has_closed_application);
     if (generic_prefix == no_node() ||
         (result.has_closed_application &&

@@ -167,6 +167,7 @@ export data ConstructorCaseFact =
     PlacedProductMember {
         member:UInt64, owner_site:UInt64, words:UInt64, fields:UInt64,
         first_initializer:UInt64, last_initializer:UInt64, root:UInt64,
+        root_ordinal:UInt64, root_offset:UInt64,
     } |
     ProductMemberInitializer {
         construction:UInt64, ordinal:UInt64, operand:UInt64, offset:UInt64,
@@ -178,7 +179,7 @@ export data ConstructorCaseFact =
     } |
     ProductMemberRecordField {
         receiver:UInt64, member:UInt64, owner_site:UInt64, offset:UInt64, target:DeclaredType,
-        readonly:bool, fixed:bool, formal_owner:bool,
+        readonly:bool, fixed:bool, formal_owner:bool, relative_root:bool,
     };
 export array ConstructorCaseFacts[UInt64]:ConstructorCaseFact;
 
@@ -2097,7 +2098,8 @@ func prepare_product_member_field(source:const SourceBytes in S, nodes:const Exp
                 kind <- kind; defining_module <- if (origin_module == module) { 0:UInt64 } else { origin_module };
                 identity <- member_fields[field].target.identity
             };
-            readonly <- member_fields[field].readonly; fixed <- member_fields[field].fixed; formal_owner <- formal_owner
+            readonly <- member_fields[field].readonly; fixed <- member_fields[field].fixed; formal_owner <- formal_owner;
+            relative_root <- products[member].root_member == field
         }):void;
         return true
     };
@@ -2150,15 +2152,19 @@ func prepare_product_root_field(source:const SourceBytes in S, nodes:const ExprN
         return case_problem(report, selection.field, unknown_region_root());
     val origin_module <- member_fields[root].target.module;
     val words <- products[member].object_words;
+    val declared <- products[member].root_member;
     (facts[selection.receiver] <- make ProductRootReceiver { formal <- formal }):void;
     (facts[at] <- make ProductMemberRecordField {
         receiver <- selection.receiver; member <- member; owner_site <- role;
-        offset <- if (words == no_node()) { no_node() } else { words - 1:UInt64 };
+        offset <- if (declared != no_node()) { (member_fields[declared].object_offset) } else {
+            if (words == no_node()) { no_node() } else { words - 1:UInt64 }
+        };
         target <- make DeclaredType {
             kind <- record_type(); defining_module <- if (origin_module == module) { 0:UInt64 } else { origin_module };
             identity <- member_fields[root].target.identity
         };
-        readonly <- member_fields[root].readonly; fixed <- true; formal_owner <- true
+        readonly <- member_fields[root].readonly || (declared != no_node() && member_fields[declared].readonly);
+        fixed <- true; formal_owner <- true; relative_root <- true
     }):void;
     return true
 }
@@ -3324,11 +3330,21 @@ func prepare_placed_product_member(source:const SourceBytes in S, nodes:const Ex
     } else { no_node() };
     if (imported && header == no_node()) return case_problem(report, at, unsupported_bits_construction());
     val root <- no_node();
+    val root_member <- products[member].root_member;
+    val root_ordinal <- no_node();
+    val root_offset <- no_node();
+    val words <- products[member].object_words;
     if (products[member].root_schema != no_node()) {
         (root <- syntax.placement):void;
         if (!prepare_product_root(source, nodes, names, selected, work, facts, spellings, spelling_used, interfaces, published,
             member_fields, root, owner_site, products[member].root_schema_module, products[member].root_schema,
-            products[member].root_field, module, used, revision, report)) return false
+            products[member].root_field, module, used, revision, report)) return false;
+        if (root_member != no_node()) {
+            root_ordinal <- member_fields[root_member].ordinal;
+            (root_offset <- member_fields[root_member].object_offset):void
+        } else {
+            if (words != no_node()) { (root_offset <- words - 1:UInt64):void }
+        }
     };
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
     ref assignment = make AssignmentSites { destination <- no_node(); input <- no_node(); operator_at <- 0:UInt64 };
@@ -3339,8 +3355,9 @@ func prepare_placed_product_member(source:const SourceBytes in S, nodes:const Ex
     for (unused in 0:UInt64 .. used) {
         if (item == no_node()) {
             facts[at] <- make PlacedProductMember {
-                member <- member; owner_site <- owner_site; words <- products[member].object_words;
-                fields <- products[member].field_count; first_initializer <- first; last_initializer <- last; root <- root
+                member <- member; owner_site <- owner_site; words <- words;
+                fields <- products[member].field_count; first_initializer <- first; last_initializer <- last;
+                root <- root; root_ordinal <- root_ordinal; root_offset <- root_offset
             };
             return true
         };
@@ -3358,6 +3375,8 @@ func prepare_placed_product_member(source:const SourceBytes in S, nodes:const Ex
                 assignment.destination, used, revision)
         };
         if (field == no_node()) return case_problem(report, assignment.destination, unknown_inline_field());
+        if (field == root_member)
+            return case_problem(report, assignment.destination, unsupported_bits_construction());
         kind <- member_field_kind(arrays, member_fields, field);
         if (kind == 0:UInt8 || (mode == FieldRebind) != (kind == array_type() || kind == record_type()))
             return case_problem(report, assignment.destination, unsupported_bits_construction());

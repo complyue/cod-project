@@ -48,6 +48,7 @@ export data Product {
     root_schema_module:UInt64,
     root_schema:UInt64,
     root_field:UInt64,
+    root_member:UInt64,
 }
 export array Products[UInt64]:Product;
 export data MemberField {

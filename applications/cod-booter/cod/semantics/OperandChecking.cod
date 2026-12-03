@@ -10772,10 +10772,15 @@ array InitializedProductFields[UInt64]:bool;
 
 func check_placed_product_member(nodes:const ExprNodes in N, facts:OperandFacts in F, links:const NameWork in W,
     cases:const ConstructorCaseFacts in C, at:UInt64, member:UInt64, owner_site:UInt64, fields:UInt64,
-    first:UInt64, last:UInt64, used:UInt64) -> UInt8 where {const owner N, owner F, const owner W, const owner C} {
+    first:UInt64, last:UInt64, root_ordinal:UInt64, used:UInt64) -> UInt8 where {const owner N, owner F, const owner W, const owner C} {
     ref initialized = make InitializedProductFields(fields, false);
     val item <- first;
     val ready <- 0:UInt64;
+    if (root_ordinal != no_node()) {
+        if (root_ordinal >= fields) return invalid_operand_tree();
+        initialized[root_ordinal] <- true;
+        (ready <- 1:UInt64):void
+    };
     val issue <- 0:UInt8;
     val kind <- 0:UInt8;
     for (unused in 0:UInt64 .. used) {
@@ -12592,11 +12597,11 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 return 0:UInt8
             };
             PlacedProductMember { val member <-, val owner_site <-, val fields <-, val first <- first_initializer,
-                val last <- last_initializer, } -> {
+                val last <- last_initializer, val root_ordinal <-, } -> {
                 facts[at].allocation_owner <- owner_site;
                 mark_allocation_before_initializers(facts, at);
                 return check_placed_product_member(nodes, facts, links, cases, at, member, owner_site, fields,
-                    first, last, used)
+                    first, last, root_ordinal, used)
             };
             ProductRootReceiver { val formal <-, } -> {
                 if (formal >= at || facts[formal].kind != generic_member_loan() ||
