@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-02 — Resolve renamed region requirements and call a stored extent helper across modules
+
+<a id="k-booter-exported-region-requirement-20261202"></a>
+**K-BOOTER-EXPORTED-REGION-REQUIREMENT-20261202.** An ordinary exported region-schema alias carries its defining region and required root across a renamed selection and relay. A client-owned structural region supplies its own selected managers. Linked controls choose 13 then 29, and incompatible schemas, root names, types and access preserve earlier outputs. [Root binding](design/RegionalOwnership.md#owner-root-binding-at-placement) · [Source](https://github.com/complyue/cod-project/commit/2bf4ab90886d605cbadb3ed18be4f50211f1a6c3)
+
+<a id="k-booter-exported-readonly-extent-20261202"></a>
+**K-BOOTER-EXPORTED-READONLY-EXTENT-20261202.** The fixed ordinary exported extent helper uses the same defining callable in source checks, C provider generation and object emission. A renamed import observes 24 bytes for the selected live offer and zero for null. A readonly field control reads 32. Incompatible owner, access and actuals preserve prior outputs. The original split now reaches the exported region-formal record construction. [Fitted storage](design/RegionalOwnership.md#fitting-and-reusing-storage) · [Source](https://github.com/complyue/cod-project/commit/29b066455aef2e4f8193190641d3fbd80b5dadd1)
+
+<a id="k-runtime-host-argument-snapshot-20261202"></a>
+**K-RUNTIME-HOST-ARGUMENT-SNAPSHOT-20261202.** The private native runtime can snapshot the counted host argument vector as immutable CString payloads. Exact order, empty arguments and UTF-8 bytes survive native mutation of the original input. Malformed input reports its index, and allocation failure uses a distinct outcome. Failed preparation leaves the prior view intact and releases partially acquired storage. The checked CoD host module and launch-time hookup remain in their own implementation scope. [Host arguments](design/ModuleWorlds.md#command-body-and-host-modules) · [Source](https://github.com/complyue/cod-project/commit/f3d115d0b9c813c2dffe0155ed4f1e4344cf2b20)
+
 ## 2026-12-02 — Run hosted commands and drain fixed interleaved startup
 
 <a id="k-booter-hosted-source-run-20261202"></a>

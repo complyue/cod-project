@@ -1751,6 +1751,7 @@ export data SuppliedView =
     CheckedScalarFunctionCall {} |
     CheckedNiladicProcedure {} |
     ImportedNiladicProcedure {} |
+    ImportedExtentFunction {} |
     CheckedScalarPredicateCall {} |
     CheckedReadonlyCall { aggregate_loan:bool, } |
     CheckedWriterCall {} |
@@ -8682,7 +8683,8 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
             } else {
                 # Private owning results have no ordinary module interface.
                 ordinary <- form == ModuleCallable && kind == callable_binding() && names[at].declaration == at &&
-                    names[callable.signature].declaration != at && !work[at].addition_method;
+                    names[callable.signature].declaration != at && !work[at].addition_method &&
+                    !work[at].published_extent_function;
                 if (ordinary &&
                     !find_signature_clause(nodes, revision, used, callable.signature,
                         ThrowsSignatureClause, failure)) return no_node();

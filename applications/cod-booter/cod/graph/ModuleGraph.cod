@@ -2256,7 +2256,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     ref constructions = make ExceptionConstructionFacts(
         if (constructed == no_node()) { 0:UInt64 } else { used }, make NoExceptionConstruction {});
     ref fields = make CaughtFieldUses(if (caught_field == no_node()) { 0:UInt64 } else { used }, make NoCaughtField {});
-    val declared <- first_explicit_completion_contract(nodes, names, used, revision);
+    val declared <- first_explicit_completion_contract(nodes, names, work, used, revision);
     val source_helper <- if (native) { no_node() } else {
         first_source_handle_callable(nodes, names, selected, work, used, revision)
     };
@@ -3097,7 +3097,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             effect_prefix <- no_node();
             case_schema_prepared <- false; declaring_sum <- no_node();
             enclosing_case_arm <- no_node(); membership_guard <- no_node(); arm_case <- no_node();
-            sum_loan_formals <- false; value_product_signature <- false;
+            sum_loan_formals <- false; value_product_signature <- false; published_extent_function <- false;
             addition_method <- false; addition_use <- false; preceding_addition <- (no_node()):InterfaceRow;
             array_use <- 0:UInt64; integer_context <- NoIntegerContext; branded_formals <- false;
             inline_sum_initializer <- false;
