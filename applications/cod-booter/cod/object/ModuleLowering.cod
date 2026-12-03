@@ -441,6 +441,25 @@ func divert_actor_completion(code:NativeCommands in C, plan:NativePlan in P, sta
     position(code, plan, state, ready)
 }
 
+func actor_checkpoint(code:NativeCommands in C, plan:NativePlan in P) -> UInt64
+    where {owner C, owner P} {
+    if (!plan.actor_outcomes) return no_node();
+    val checkpoint <- new_slot(plan);
+    emit(code, plan, actor_completion(), checkpoint, pending_actor_completion());
+    return checkpoint
+}
+
+func divert_new_actor_completion(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    checkpoint:UInt64, target:UInt64) -> void where {owner C, owner P, owner R} {
+    if (checkpoint == no_node() || target == no_node()) return;
+    val current <- actor_checkpoint(code, plan);
+    val unchanged <- new_slot(plan);
+    val ready <- new_block(plan);
+    command(code, plan, compare_words(), unchanged, current, checkpoint, equal_words());
+    command(code, plan, branch_equal(), unchanged, 1:UInt64, ready, target);
+    position(code, plan, state, ready)
+}
+
 func forward_return(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
                     returned:UInt64, continuation:UInt64, prepared:UInt64, ready:UInt64) -> void where {owner C, owner P, owner R} {
     if (returned == continuation) return;
@@ -2849,6 +2868,7 @@ func lower_try(nodes:const ExprNodes in N, names:const NameBindings in B, links:
     val has_catches <- inspect_guard_clause(nodes, state.syntax_revision, state.syntax_used, first, opening) == HandlerClause;
     val outer_exception <- state.exception_target;
     val outer_actor <- state.actor_target;
+    val actor_before <- actor_checkpoint(code, plan);
     val in_cleanup <- state.in_actor_cleanup;
     val outer_return <- state.return_target;
     val outer_slot <- state.return_slot;
@@ -3003,7 +3023,7 @@ func lower_try(nodes:const ExprNodes in N, names:const NameBindings in B, links:
         val resume_break <- if (pending_break) { new_block(plan) } else { no_node() };
         val resume_scan <- if (pending_scan) { new_block(plan) } else { no_node() };
         match_finalizer_exit(code, plan, state, reason, 1:UInt64, outer_exception);
-        if (!in_cleanup) { divert_actor_completion(code, plan, state, pending_actor_completion(), outer_actor) };
+        if (!in_cleanup) { divert_new_actor_completion(code, plan, state, actor_before, outer_actor) };
         match_finalizer_exit(code, plan, state, reason, 2:UInt64, forward_to);
         if (pending_break) { match_finalizer_exit(code, plan, state, reason, 3:UInt64, resume_break); } else {};
         if (pending_scan) { match_finalizer_exit(code, plan, state, reason, 4:UInt64, resume_scan); } else {};
@@ -3022,7 +3042,7 @@ func lower_try(nodes:const ExprNodes in N, names:const NameBindings in B, links:
     if (continues) {
         position(code, plan, state, join);
         if (!has_finally && !in_cleanup) {
-            divert_actor_completion(code, plan, state, pending_actor_completion(), outer_actor)
+            divert_new_actor_completion(code, plan, state, actor_before, outer_actor)
         }
     };
 }
@@ -6342,6 +6362,7 @@ func lower_full_scope(nodes:const ExprNodes in N, names:const NameBindings in B,
     val outer_defer_head <- state.defer_head;
     val outer_exception <- state.exception_target;
     val outer_actor <- state.actor_target;
+    val actor_before <- actor_checkpoint(code, plan);
     val outer_return_target <- state.return_target;
     val outer_return_slot <- state.return_slot;
     val outer_return_ready <- state.return_ready;
@@ -6440,7 +6461,7 @@ func lower_full_scope(nodes:const ExprNodes in N, names:const NameBindings in B,
     command(code, plan, branch_equal(), pending_category(), 0:UInt64, ready, outer_exception);
     position(code, plan, state, ready);
     if (!state.in_actor_cleanup) {
-        divert_actor_completion(code, plan, state, pending_actor_completion(), outer_actor)
+        divert_new_actor_completion(code, plan, state, actor_before, outer_actor)
     };
     if (!resumes && !scan_pending) {
         finish_block(code, plan, state, outer_exception);

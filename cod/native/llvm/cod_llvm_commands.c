@@ -611,11 +611,11 @@ static void cod_llvm_write_call_result(cod_llvm_construction *state, LLVMValueRe
         LLVMBuildPtrToInt(builder, owner, state->word, ""));
   }
   if (state->actor_outcomes) {
-    LLVMTypeRef flag = LLVMInt1TypeInContext(state->session->context);
     LLVMValueRef called = LLVMBuildExtractValue(builder, result, cod_llvm_actor_field(state), "");
-    LLVMValueRef pending = LLVMBuildLoad2(builder, flag, state->actor_pending, "");
+    LLVMValueRef pending = LLVMBuildLoad2(builder, state->word, state->actor_pending, "");
     LLVMBuildStore(builder, called, state->actor_called);
-    LLVMBuildStore(builder, LLVMBuildOr(builder, pending, called, ""), state->actor_pending);
+    LLVMValueRef entered = LLVMBuildZExt(builder, called, state->word, "");
+    LLVMBuildStore(builder, LLVMBuildAdd(builder, pending, entered, ""), state->actor_pending);
   }
 }
 
@@ -1127,9 +1127,9 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
       cod_llvm_write_word(state, COD_LLVM_PENDING_EXCEPTION_OWNER, cod_llvm_word(state, 0));
     if (state->actor_outcomes && state->blocks[a] == state->entry) {
       LLVMTypeRef flag = LLVMInt1TypeInContext(state->session->context);
-      state->actor_pending = LLVMBuildAlloca(builder, flag, "actor.completion.pending");
+      state->actor_pending = LLVMBuildAlloca(builder, state->word, "actor.completion.pending");
       state->actor_called = LLVMBuildAlloca(builder, flag, "actor.completion.called");
-      LLVMBuildStore(builder, LLVMConstNull(flag), state->actor_pending);
+      LLVMBuildStore(builder, cod_llvm_word(state, 0), state->actor_pending);
       LLVMBuildStore(builder, LLVMConstNull(flag), state->actor_called);
     }
     if (state->entry_active && state->current == state->program && state->blocks[a] == state->entry)
@@ -1233,11 +1233,14 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
       LLVMTypeRef flag = LLVMInt1TypeInContext(state->session->context);
       if (b == COD_LLVM_ACTOR_REQUEST) {
         if (a) return false;
-        LLVMBuildStore(builder, LLVMConstInt(flag, 1, false), state->actor_pending);
+        LLVMValueRef pending = LLVMBuildLoad2(builder, state->word, state->actor_pending, "");
+        LLVMBuildStore(builder, LLVMBuildAdd(builder, pending, cod_llvm_word(state, 1), ""),
+            state->actor_pending);
+      } else if (b == COD_LLVM_ACTOR_PENDING) {
+        cod_llvm_write_word(state, a, LLVMBuildLoad2(builder, state->word, state->actor_pending, ""));
       } else {
-        LLVMValueRef field = b == COD_LLVM_ACTOR_PENDING ? state->actor_pending : state->actor_called;
-        LLVMValueRef value = LLVMBuildLoad2(builder, flag, field, "");
-        cod_llvm_write_word(state, a, LLVMBuildZExt(builder, value, state->word, ""));
+        LLVMValueRef called = LLVMBuildLoad2(builder, flag, state->actor_called, "");
+        cod_llvm_write_word(state, a, LLVMBuildZExt(builder, called, state->word, ""));
       }
       return true;
     }
@@ -1572,8 +1575,8 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
         value = LLVMBuildInsertValue(builder, value,
             cod_llvm_read_address(state, COD_LLVM_PENDING_EXCEPTION_OWNER), 4, "");
       if (state->actor_outcomes) {
-        LLVMTypeRef flag = LLVMInt1TypeInContext(state->session->context);
-        LLVMValueRef reason = LLVMBuildLoad2(builder, flag, state->actor_pending, "");
+        LLVMValueRef pending = LLVMBuildLoad2(builder, state->word, state->actor_pending, "");
+        LLVMValueRef reason = LLVMBuildIsNotNull(builder, pending, "");
         value = LLVMBuildInsertValue(builder, value, reason, cod_llvm_actor_field(state), "");
       }
       LLVMBuildRet(builder, value);

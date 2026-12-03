@@ -100,8 +100,10 @@ typedef enum cod_llvm_command_kind {
 
 /* ACTOR_COMPLETION selects a private command control operation in b.
    REQUEST latches completion for this activation; a is zero. PENDING
-   and CALLED write the activation latch or the last entered CoD call's
-   reason as 0/1 into a. c/d are zero. */
+   writes the activation's request count into a, allowing a local guard
+   or scope to distinguish an earlier request from one reached in its
+   own body. CALLED writes the last entered CoD call's reason as 0/1
+   into a. c/d are zero. */
 typedef enum cod_llvm_actor_completion_operation {
   COD_LLVM_ACTOR_REQUEST, COD_LLVM_ACTOR_PENDING, COD_LLVM_ACTOR_CALLED
 } cod_llvm_actor_completion_operation;
