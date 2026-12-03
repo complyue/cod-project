@@ -2,6 +2,8 @@
 
 ## Design authority
 
+At r105 [P-837](../../../design/DesignAuthorityRegistry.md#p-837) separates the graph’s [hard byte budget](#graph-and-stringtable-capacity-options) from its initial backing capacity. The r104 configured limits, failure categories and publication rules are **continued**. [User decision](../../../CHANGELOG.md#h-private-region-growth-20261202)
+
 The [array size decision](../../../CHANGELOG.md#h-array-size-operator-default-20261202) updates the growth example. D-20-MODULE-GRAPH r104 continues for placement, failure, and publication.
 
 At r104 the [pre-merge review](../../../CHANGELOG.md#k-graph-backing-and-visit-publication-20261201) continues r103 under P-680/P-681. It applies the existing allocation failure categories to graph backing and makes the publication point for a new canonical path and its visit explicit.
@@ -211,7 +213,7 @@ Count each distinct spelling the compiler must retain after a visit closes, incl
 
 ### Graph and StringTable capacity options
 
-The planned booter accepts both limits for declaration checking, provider generation and the `cod-booter SOURCE OUTPUT` object command. Each invocation applies them to its compilation graph.
+The planned booter accepts both limits for declaration checking, provider generation and the `cod-booter SOURCE OUTPUT` object command. Each invocation applies them to its compilation graph. The graph factory must supply the configured byte ceiling as an explicit hard budget when acquiring its growable built-in region. Its initial capacity can be chosen separately. The StringTable option still limits the number of entries.
 
 | Option | Unit of a bare integer | Suffix multipliers (case-insensitive) | Initial default |
 | --- | --- | --- | --- |
