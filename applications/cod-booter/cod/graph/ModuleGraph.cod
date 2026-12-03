@@ -46,7 +46,7 @@ using "./../syntax/ParserStorage.cod" {
 };
 using "./../syntax/ParserStorage.cod" ModuleSelectionMode { UseResource, ReexportResource };
 using "./../syntax/ParserStorage.cod" SelectionSyntax { SelectionReady };
-using "./../syntax/ParserStorage.cod" SequenceSyntax { ModuleSequence, BlockSequence, ArgumentSequence, ClauseSequence };
+using "./../syntax/ParserStorage.cod" SequenceSyntax { ModuleSequence, BlockSequence, ArgumentSequence, ClauseSequence, InvalidSequence };
 using "./../syntax/ParserStorage.cod" GuardClauseSyntax { HandlerClause };
 using "./../syntax/ParserStorage.cod" DeferSyntax { DeferBody, DeferCall };
 using "./../syntax/ParserStorage.cod" LocalMode { ValueLocal };
@@ -166,7 +166,7 @@ using "./../semantics/OperandChecking.cod" {
     OmittedVoidNeeds, OmittedVoidNeed, apply_omitted_void_uses, unproved_result_contract, void_result,
         prepare_imported_calls, ScopedTextOutcomes, ScopedTextOutcome, collect_text_outcomes, first_explicit_completion_contract, append_callable_interfaces, addition_interface_capacity, append_addition_interfaces, mark_literal_source_bodies, append_array_slot_interfaces,
     check_source_value_families, unproved_text_receiver, scalar_kind, local_place,
-    observes_host_argument_count, observes_host_argument_item, omit_unentered_host_callable,
+    observes_host_argument_count, observes_host_argument_item, omit_unentered_host_callable, never_result,
 };
 using "./../semantics/CompletionChecking.cod" {
     CompletionSite, CompletionSites, CompletionCheckResult, CompletionRecovery, CompletionRecoverySite,
@@ -1570,6 +1570,7 @@ data HostCallSite {
     next_caller:UInt64,
     caller:UInt64,
     requirement:UInt64,
+    unentered_after:UInt64,
     entered:bool,
 }
 array HostCallSites[UInt64]:HostCallSite;
@@ -1633,27 +1634,50 @@ proc check_host_invocations(nodes:const ExprNodes in N, tree:const ParseResult i
     val root <- tree.root;
     ref calls = make HostCallSites(used, make HostCallSite {
         first_call <- no_node(); first_caller <- no_node(); next_call <- no_node(); next_caller <- no_node();
-        caller <- no_node(); requirement <- no_node(); entered <- false
+        caller <- no_node(); requirement <- no_node(); unentered_after <- no_node(); entered <- false
     });
+    ref handlers = make UInt64 { no_node() };
+    if (!module_startup_catches(nodes, revision, used, root, handlers)) return root;
+    ref sequence = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    val shape <- InvalidSequence;
+    val at <- root;
+    val boundary <- no_node();
     val projection <- false;
     val callee <- no_node();
     val caller <- no_node();
-    for (at in 0:UInt64 .. used) {
+    # A completed bottom prefix makes only the following item in that
+    # activation unreachable. Its written nested callable bodies are checked
+    # independently, and startup catches can resume at a later module item.
+    for (offset in 0:UInt64 .. used) {
+        at <- root - offset;
+        shape <- inspect_sequence_entry(nodes, revision, used, at, sequence);
+        if ((shape == BlockSequence || (shape == ModuleSequence && handlers == no_node())) &&
+            sequence.previous < at && facts[sequence.previous].kind == never_result()) {
+            caller <- enclosing_callable(nodes, names, names[sequence.item].scope);
+            if (caller < used) {
+                boundary <- calls[caller].unentered_after;
+                if (boundary >= at || sequence.previous < boundary) {
+                    (calls[caller].unentered_after <- sequence.previous):void
+                }
+            }
+        };
         projection <- observes_host_argument_count(facts, at) || observes_host_argument_item(facts, at);
         callee <- facts[at].call_definition;
         if ((projection && sites[at].event != skipped_operand()) ||
             (callee < used && invocation_reached(nodes, sites, at, used, revision))) {
             caller <- enclosing_callable(nodes, names, names[at].scope);
             if (caller >= used) return at;
-            if (projection) {
-                if (sites[at].supplied_body < used) return at;
-                if (calls[caller].requirement == no_node()) { (calls[caller].requirement <- at):void }
-            } else {
-                calls[at].caller <- caller;
-                calls[at].next_call <- calls[caller].first_call;
-                calls[caller].first_call <- at;
-                calls[at].next_caller <- calls[callee].first_caller;
-                (calls[callee].first_caller <- at):void
+            if (at <= calls[caller].unentered_after) {
+                if (projection) {
+                    if (sites[at].supplied_body < used) return at;
+                    (calls[caller].requirement <- at):void
+                } else {
+                    calls[at].caller <- caller;
+                    calls[at].next_call <- calls[caller].first_call;
+                    calls[caller].first_call <- at;
+                    calls[at].next_caller <- calls[callee].first_caller;
+                    (calls[callee].first_caller <- at):void
+                }
             }
         }
     };
