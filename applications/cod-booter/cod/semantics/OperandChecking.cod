@@ -10659,9 +10659,12 @@ func check_required_record_target(nodes:const ExprNodes in N, facts:const Operan
     return 0:UInt8
 }
 
+array InitializedProductFields[UInt64]:bool;
+
 func check_placed_product_member(nodes:const ExprNodes in N, facts:OperandFacts in F, links:const NameWork in W,
     cases:const ConstructorCaseFacts in C, at:UInt64, member:UInt64, owner_site:UInt64, fields:UInt64,
     first:UInt64, last:UInt64, used:UInt64) -> UInt8 where {const owner N, owner F, const owner W, const owner C} {
+    ref initialized = make InitializedProductFields(fields, false);
     val item <- first;
     val ready <- 0:UInt64;
     val issue <- 0:UInt8;
@@ -10674,11 +10677,11 @@ func check_placed_product_member(nodes:const ExprNodes in N, facts:OperandFacts 
         };
         if (item >= at) return invalid_operand_tree();
         case cases[item] of {
-            ProductMemberInitializer { val construction <-, val declaration <-, val operand <-, val target <-,
+            ProductMemberInitializer { val construction <-, val ordinal <-, val operand <-, val target <-,
                 val readonly <-, } -> {
-                if (construction != at || operand >= item || declaration >= at) return invalid_operand_tree();
+                if (construction != at || operand >= item || ordinal >= fields) return invalid_operand_tree();
                 kind <- target.kind;
-                if ((kind == array_type() || kind == record_type() || readonly) && facts[declaration].last_initializer == at)
+                if ((kind == array_type() || kind == record_type() || readonly) && initialized[ordinal])
                     return repeated_readonly_initializer();
                 if (facts[operand].kind == never_result()) {
                     set_result(facts, at, never_result());
@@ -10701,8 +10704,8 @@ func check_placed_product_member(nodes:const ExprNodes in N, facts:OperandFacts 
                     };
                     if (issue != 0:UInt8) return issue
                 };
-                if (facts[declaration].last_initializer != at) {
-                    facts[declaration].last_initializer <- at;
+                if (!initialized[ordinal]) {
+                    initialized[ordinal] <- true;
                     (ready <- ready + 1:UInt64):void
                 }
             };
