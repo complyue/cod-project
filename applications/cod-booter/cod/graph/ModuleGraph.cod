@@ -178,7 +178,7 @@ using "./../semantics/OperandChecking.cod" {
 using "./../semantics/CompletionChecking.cod" cleanup_invocation;
 using "./../semantics/CompletionChecking.cod" {
     CompletionSite, CompletionSites, CompletionCheckResult, CompletionRecovery, CompletionRecoverySite,
-    no_user_nominal_exit,
+    no_user_nominal_exit, array_slot_failure_flags,
     completed_numeric_fault, unproved_delayed_failure, skipped_operand, can_continue, invocation_reached,
     DrainPrefix, DrainPrefixes,
     CompletionRecoverySites, recovery_body_available,
@@ -1947,6 +1947,10 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
         }
     };
     val callee <- no_node();
+    val recorded <- 0:UInt64;
+    ref failures = make ByteArrayFailures {
+        bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
+    };
     for (at in 0:UInt64 .. used) {
         callee <- forwarded_array_reader(views, at);
         if (callee < used && sites[callee].array_read_completion != NoArrayRead) {
@@ -1968,10 +1972,16 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
             (case views[at] of { PreparedSourceLoanProcedure -> true; _ -> false })) {
             (views[at] <- make CheckedSourceLoanProcedure {}):void
         };
-        if (!executable && demand[at].slot_body &&
-            !finish_array_slot_body(views, at, sites[at].array_failures)) {
-            binding_diagnostic(nodes, result, module_operands_failed(), 1:UInt8, at);
-            return false
+        if (!executable && demand[at].slot_body) {
+            recorded <- array_slot_failure_flags(sites, at);
+            failures.bounds <- recorded % 2:UInt64 != 0:UInt64;
+            failures.out_of_memory <- recorded / 2:UInt64 % 2:UInt64 != 0:UInt64;
+            failures.region_capacity <- recorded / 4:UInt64 % 2:UInt64 != 0:UInt64;
+            failures.invalid_capacity <- recorded / 8:UInt64 % 2:UInt64 != 0:UInt64;
+            if (!finish_array_slot_body(views, at, failures)) {
+                binding_diagnostic(nodes, result, module_operands_failed(), 1:UInt8, at);
+                return false
+            }
         }
     };
     return true
@@ -3459,9 +3469,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         });
         ref sites = make CompletionSites(parsed_tree.used, make CompletionSite {
             event <- 0:UInt8; presence <- 0:UInt8; can_continue <- 0:UInt8; flags <- 0:UInt64;
-            array_read_completion <- NoArrayRead; array_failures <- make ByteArrayFailures {
-                bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
-            };
+            array_read_completion <- NoArrayRead;
             delayed_action <- no_node(); supplied_body <- no_node();
             cleanup_flags <- 0:UInt8;
             guarded_by <- no_node(); incoming_handler <- no_node(); throws_clause <- no_node(); category <- 0:UInt64;

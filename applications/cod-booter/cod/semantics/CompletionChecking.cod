@@ -114,7 +114,7 @@ using "./../graph/ModuleExports.cod" {
     type_assertion_failed_identity, inexact_identity, assertion_failed_identity, text_byte_export, text_size_export, text_slice_export, builder_append_export,
 };
 using "./ExceptionTypes.cod" exception_type_covers;
-using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ByteArrayFailures };
+using "./../graph/ModuleExportStorage.cod" InterfaceRow;
 using "./../graph/ModuleExportStorage.cod" ArrayReadCompletion {
     NoArrayRead, CheckedArrayRead, ArrayReadMayFailBounds
 };
@@ -143,13 +143,13 @@ export data CompletionSite {
     can_continue:UInt8,
     # Bits 4 and 5 hold the checked route, including open arrivals hidden
     # by the current exit. Bits 12 and 13 retain the nominal origin state.
+    # Bits 32 through 35 retain the exported array failure categories.
     flags:UInt64,
     # The registration owning this delayed body, if any.
     delayed_action:UInt64,
     # The innermost supplying syntax site for this invoked body.
     supplied_body:UInt64,
     array_read_completion:ArrayReadCompletion,
-    array_failures:ByteArrayFailures,
     # Case scan on a protected operation, queued catch on its owning
     # callable, or a checked arrival at an individual failure site.
     cleanup_flags:UInt8,
@@ -579,10 +579,6 @@ func initialize_site(sites:CompletionSites in X, at:UInt64) -> void where {owner
     sites[at].delayed_action <- no_node();
     sites[at].supplied_body <- no_node();
     sites[at].array_read_completion <- NoArrayRead;
-    sites[at].array_failures.bounds <- false;
-    sites[at].array_failures.out_of_memory <- false;
-    sites[at].array_failures.region_capacity <- false;
-    sites[at].array_failures.invalid_capacity <- false;
 
     sites[at].cleanup_flags <- 0:UInt8;
     sites[at].guarded_by <- no_node();
@@ -2652,12 +2648,21 @@ func enqueue_failure(reached:ReachedFailures in W, definition:UInt64, count:UInt
     return count + 1:UInt64
 }
 
-func record_array_failure(failures:ByteArrayFailures in F, category:UInt64) -> bool where {owner F} {
-    if (category == index_out_of_bounds_identity()) { failures.bounds <- true; return true };
-    if (category == out_of_memory_identity()) { failures.out_of_memory <- true; return true };
-    if (category == region_capacity_identity()) { failures.region_capacity <- true; return true };
-    if (category == invalid_capacity_identity()) { failures.invalid_capacity <- true; return true };
-    return false
+func record_array_failure(sites:CompletionSites in X, definition:UInt64, category:UInt64)
+    -> bool where {owner X} {
+    val flag <- if (category == index_out_of_bounds_identity()) { 4294967296:UInt64 }
+        else { if (category == out_of_memory_identity()) { 8589934592:UInt64 }
+        else { if (category == region_capacity_identity()) { 17179869184:UInt64 }
+        else { if (category == invalid_capacity_identity()) { 34359738368:UInt64 }
+        else { 0:UInt64 } } } };
+    if (flag == 0:UInt64) return false;
+    mark_completion_flag(sites, definition, flag);
+    return true
+}
+
+export func array_slot_failure_flags(sites:const CompletionSites in X, at:UInt64)
+    -> UInt64 where {const owner X} {
+    return sites[at].flags / 4294967296:UInt64 % 16:UInt64
 }
 
 export func invocation_reached(nodes:const ExprNodes in N, sites:const CompletionSites in X,
@@ -3278,7 +3283,7 @@ func check_escaping_failure_paths(nodes:const ExprNodes in N, names:const NameBi
         val definition <- no_node();
         for (item in 0:UInt64 .. count) {
             definition <- reached[item].order;
-            if (demand[definition].slot_body && !record_array_failure(sites[definition].array_failures, category)) {
+            if (demand[definition].slot_body && !record_array_failure(sites, definition, category)) {
                 report.node <- definition;
                 report.diagnostic <- invalid_completion_tree();
                 return false
@@ -3519,7 +3524,7 @@ func collect_source_delayed_failures(nodes:const ExprNodes in N, names:const Nam
             if (slot_summary) {
                 for (item in 0:UInt64 .. count) {
                     definition <- reached[item].order;
-                    if (demand[definition].slot_body && !record_array_failure(sites[definition].array_failures, identity)) {
+                    if (demand[definition].slot_body && !record_array_failure(sites, definition, identity)) {
                         report.node <- definition;
                         report.diagnostic <- invalid_completion_tree();
                         return false
