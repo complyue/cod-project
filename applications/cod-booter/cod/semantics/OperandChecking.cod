@@ -8,8 +8,8 @@ using "./../graph/ModuleExportStorage.cod" ExportRow;
 using "std:exceptions" OutOfMemoryError;
 using "./../syntax/ParserStorage.cod" HandleBindingSyntax { OwnHandleBinding, BorrowHandleBinding };
 using "./GenericBodyChecking.cod" {
-    complete_generic_field_body, plan_generic_field_body, GenericObjectCounts, GenericObjectBodies, GenericObjectBody, GenericBodyPlan,
-    GenericBodyOperations, GenericBodyOperation { NoGenericOperation },
+    plan_generic_field_body, GenericObjectCounts, GenericObjectBodies, GenericObjectBody, GenericBodyPlan,
+    GenericBodyOperations, GenericBodyOperation { NoGenericOperation, RequireGenericField },
 };
 using "./GenericTypes.cod" { GenericMethodKey, GenericMethodEntry, GenericMethodEntries, find_generic_method };
 using "./../graph/ModuleExportStorage.cod" {
@@ -744,6 +744,21 @@ func set_case_place_requires_read(facts:OperandFacts in F, at:UInt64, enabled:bo
     (facts[at].case_flags <- with_operand_flag(facts[at].case_flags, 16:UInt64, enabled)):void
 }
 
+# Bits 5 through 7 of case_flags retain the generic field requirement and backing origin.
+func requires_lexical_fields(facts:const OperandFacts in F, formal:UInt64) -> bool where {const owner F} {
+    return facts[formal].case_flags / 32:UInt64 % 2:UInt64 != 0:UInt64
+}
+
+func require_lexical_field_actual(facts:OperandFacts in F, actual:UInt64) -> bool where {owner F} {
+    val origin <- facts[actual].selection;
+    if (origin >= facts.size || facts[origin].kind != generic_member_loan()) return false;
+    val placement <- facts[origin].case_flags / 64:UInt64 % 4:UInt64;
+    if (placement == 2:UInt64) return true;
+    if (placement != 1:UInt64) return false;
+    facts[origin].case_flags <- with_operand_flag(facts[origin].case_flags, 32:UInt64, true);
+    return true
+}
+
 export data ScopedTextOutcome { out_of_memory:bool, invalid_slice:bool, numeric_fault:bool, bounds:bool, }
 export array ScopedTextOutcomes[UInt64]:ScopedTextOutcome;
 
@@ -1289,6 +1304,8 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, lin
                     binding.owner_name >= used || names[binding.owner_name].declaration != owner_site ||
                     !owner_parameter(nodes, owner_site)) return unproved_owner();
                 set_fact(facts, formal, generic_member_loan(), borrowed_ref(), owner_site, member, 0:UInt8);
+                facts[formal].selection <- formal;
+                facts[formal].case_flags <- with_operand_flag(facts[formal].case_flags, 64:UInt64, true);
                 (facts[formal].target_readonly <- if (readonly) { 1:UInt8 } else { 0:UInt8 }):void;
                 return 0:UInt8
             };
@@ -3703,6 +3720,10 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
             return expected_writable_place();
         copy_fact(facts, argument, operand);
         facts[argument].target_readonly <- facts[formal].target_readonly;
+        # Argument rows bind the exact parameter independently of its owner role.
+        owners[argument].call_site <- invocation;
+        owners[argument].uses <- owners[formal].uses;
+        (owners[formal].uses <- argument):void;
         return record_owner_argument(nodes, facts, owners, formal, facts[operand].owner, argument, invocation)
     };
     val value_issue <- 0:UInt8;
@@ -5039,6 +5060,18 @@ export func bound_runtime_actor_done(views:const SuppliedViews in V, at:UInt64)
     return at < views.size && (case views[at] of { BoundRuntimeActorDone -> true; _ -> false })
 }
 
+func check_imported_lexical_actuals(nodes:const ExprNodes in N, links:const NameWork in L, facts:OperandFacts in F,
+    arguments:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner L, owner F} {
+    ref argument = make UInt64 { no_node() };
+    if (!first_sequence_entry(nodes, revision, used, arguments, ArgumentSequence, argument)) return false;
+    for (step in 0:UInt64 .. used) {
+        if (argument == no_node()) return true;
+        if (links[argument].imported_passes_owner >= 128:UInt8 && !require_lexical_field_actual(facts, argument)) return false;
+        (argument <- links[argument].next):void
+    };
+    return false
+}
+
 func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in B,
                          selected:const SelectedExports in E, links:const NameWork in L, facts:OperandFacts in F, cases:const ConstructorCaseFacts in C, views:const SuppliedViews in H,
     at:UInt64, arguments:UInt64, used:UInt64, revision:UInt64, source_only:bool, slot_call:bool) -> UInt8
@@ -5095,6 +5128,7 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
     val expected <- 0:UInt8;
     val source_aggregate_loan <- false;
     val scoped_call <- false;
+    val lexical_fields <- false;
     val loans_local_handle <- false;
     val inline_output <- false;
     val slot <- no_node();
@@ -5104,6 +5138,8 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
     };
     for (unused in 0:UInt64 .. used) {
         if (argument == no_node()) {
+            if (lexical_fields && !check_imported_lexical_actuals(nodes, links, facts, arguments, used, revision))
+                return unsupported_generic_type();
             diagnostic <- 0:UInt8;
             if (result_owner != no_node()) {
                 set_fact(facts, at, returned_kind, links[at].imported_reception,
@@ -5151,6 +5187,7 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
             if (facts[value].target_readonly != 0:UInt8 && links[argument].imported_target_readonly == 0:UInt8)
                 return expected_writable_place();
             copy_fact(facts, argument, value);
+            lexical_fields <- lexical_fields || links[argument].imported_passes_owner >= 128:UInt8;
             (facts[argument].target_readonly <- links[argument].imported_target_readonly):void
         } else { if (expected == source_handle_loan() || source_aggregate_loan) {
             if (checked_ref_argument(nodes, argument)) return wrong_operand_type();
@@ -5259,7 +5296,7 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
                     require_regional_owner(facts, actual)
                 }
             };
-            requirement <- imported_owner_requirement(links[argument].imported_passes_owner);
+            requirement <- imported_owner_requirement(links[argument].imported_passes_owner % 128:UInt8);
             if (requirement != (NoOwnerRequirement:OwnerRequirement)) {
                 require_owner(facts, argument, requirement);
                 require_owner(facts, actual, requirement)
@@ -5383,6 +5420,9 @@ func bind_imported_call(nodes:const ExprNodes in N, links:NameWork in L, contrac
         links[argument].imported_passes_owner <- if (slot_signature && role == index && contracts[row:InterfaceRow].source_allocates) {
             owner_requirement_code((ManagedAllocator:OwnerRequirement))
         } else { (contracts[row:InterfaceRow].native_passes_owner) };
+        if (kind == generic_member_loan() && contracts[row:InterfaceRow].enum_code == 1:UInt64) {
+            (links[argument].imported_passes_owner <- links[argument].imported_passes_owner + 128:UInt8):void
+        };
         if (handles || array_loan || product_loan || sum_loan || builder_loan || brand_type(kind) ||
             (source_declared_signature && kind == enum_type()) ||
             (!source_handles && !source_declared_signature &&
@@ -8534,6 +8574,7 @@ func publish_callable_parameter(nodes:const ExprNodes in N, links:const NameWork
         row.type_module <- module_id;
         row.type_identity <- formal;
         row.closed_member_parameter <- true;
+        row.enum_code <- if (requires_lexical_fields(facts, formal)) { 1:UInt64 } else { 0:UInt64 };
         (row.field_mode <- ReferenceFormal):void
     };
     if (row.value_kind == product_kind()) { (row.value_kind <- source_product_loan()):void };
@@ -11794,6 +11835,7 @@ data GenericBodyRequest {
     body:UInt64,
     past:UInt64,
     member:UInt64,
+    argument:UInt64,
     owners_first:UInt64,
     owners_past:UInt64,
 }
@@ -11804,6 +11846,8 @@ data GenericBodyContract {
     member:UInt64,
     valid:bool,
     allocation_role:UInt64,
+    fields_first:UInt64,
+    fields_past:UInt64,
 }
 array GenericBodyContracts[UInt64]:GenericBodyContract;
 array GenericContractSelections[UInt64]:UInt64;
@@ -11816,10 +11860,12 @@ data GenericCallWork {
     const ref owners:GenericOwnerMappings,
     calls:UInt64,
     bindings:UInt64,
+    field_capacity:UInt64,
+    lexical_fields:bool,
 }
 
 func retain_generic_body(interfaces:const ModuleInterfaces in I, owners:const PreparedGenericOwners in O,
-    work:GenericCallWork in W, site:UInt64, first:UInt64, body:UInt64, past:UInt64, member:UInt64) -> void
+    work:GenericCallWork in W, site:UInt64, first:UInt64, body:UInt64, past:UInt64, member:UInt64, argument:UInt64) -> void
     where {const owner I, const owner O, owner W} {
     val owners_first <- work.bindings;
     for (row in first .. body) {
@@ -11832,9 +11878,11 @@ func retain_generic_body(interfaces:const ModuleInterfaces in I, owners:const Pr
         }
     };
     (work.requests[work.calls] <- make GenericBodyRequest {
-        site <- site; first <- first; body <- body; past <- past; member <- member;
+        site <- site; first <- first; body <- body; past <- past; member <- member; argument <- argument;
         owners_first <- owners_first; owners_past <- work.bindings
     }):void;
+    if (body - first > no_node() - work.field_capacity) { (work.field_capacity <- no_node()):void }
+    else { (work.field_capacity <- work.field_capacity + body - first):void };
     (work.calls <- work.calls + 1:UInt64):void
 }
 
@@ -12006,7 +12054,7 @@ func prepare_generic_argument(facts:OperandFacts in F, interfaces:const ModuleIn
 
 func apply_generic_result(facts:OperandFacts in F, interfaces:const ModuleInterfaces in I,
     products:const Products in M, arguments:const TypeKeys in M, owners:const PreparedGenericOwners in O, at:UInt64, first:UInt64, past:UInt64,
-    signature:const GenericCallSignature in S, anchor:UInt64, work:GenericCallWork in W) -> UInt8
+    signature:const GenericCallSignature in S, anchor:UInt64, argument:UInt64, work:GenericCallWork in W) -> UInt8
     where {owner F, const owner I, const owner M, const owner O, const owner S, owner W} {
     val role <- no_node();
     val mode <- ValueRecipe;
@@ -12024,7 +12072,7 @@ func apply_generic_result(facts:OperandFacts in F, interfaces:const ModuleInterf
         return unsupported_generic_type();
     if (signature.exit == FieldOperationsBody) {
         if (signature.body == no_node()) return 168:UInt8;
-        retain_generic_body(interfaces, owners, work, at, first, signature.body, past, anchor)
+        retain_generic_body(interfaces, owners, work, at, first, signature.body, past, anchor, argument)
     };
     if (mode == ValueRecipe && key.category == ScalarType && key.type_kind == builtin_void() && role == no_node()) {
         if (signature.exit != EmptyMethodBody && signature.exit != FieldOperationsBody) return unproved_generic_body();
@@ -12077,6 +12125,7 @@ func check_generic_call(nodes:const ExprNodes in N, names:const NameBindings in 
     ref argument = make UInt64 { no_node() };
     if (!first_sequence_entry(nodes, revision, used, tail, ArgumentSequence, argument)) return wrong_argument_count();
     if (argument == no_node()) return wrong_argument_count();
+    val first_argument <- argument;
     val first_actual <- ordinary_argument_value(nodes, used, revision, argument);
     if (first_actual >= at || facts[first_actual].kind != generic_member_loan()) return wrong_operand_type();
     val anchor <- facts[first_actual].identity;
@@ -12099,6 +12148,9 @@ func check_generic_call(nodes:const ExprNodes in N, names:const NameBindings in 
                     diagnostic <- check_generic_actual(nodes, facts, interfaces, products, arguments, owners, names[at].scope,
                         operand, first, past, formal, anchor);
                     if (diagnostic != 0:UInt8) return diagnostic;
+                    if (facts[operand].kind == generic_member_loan()) {
+                        (facts[argument].selection <- facts[operand].selection):void
+                    };
                     if (object) {
                         diagnostic <- prepare_generic_argument(facts, interfaces, argument, operand, formal);
                         if (diagnostic != 0:UInt8) return diagnostic
@@ -12111,7 +12163,7 @@ func check_generic_call(nodes:const ExprNodes in N, names:const NameBindings in 
     if (argument != no_node()) return wrong_argument_count();
     if (abrupt) { set_result(facts, at, never_result()); return 0:UInt8 };
     if (object) { (facts[at].generic_operand <- (GenericInvocation:GenericOperand)):void };
-    return apply_generic_result(facts, interfaces, products, arguments, owners, at, first, past, signature, anchor, work)
+    return apply_generic_result(facts, interfaces, products, arguments, owners, at, first, past, signature, anchor, first_argument, work)
 }
 
 func prepared_generic_owner(owners:const GenericOwnerMappings in O, first:UInt64, past:UInt64, role:UInt64)
@@ -12122,10 +12174,34 @@ func prepared_generic_owner(owners:const GenericOwnerMappings in O, first:UInt64
     return no_node()
 }
 
-func apply_generic_allocations(nodes:const ExprNodes in N, work:const GenericCallWork in W,
+# The argument sequence is already validated in written order.
+func check_generic_field_actuals(links:const NameWork in L, facts:OperandFacts in F,
+    formals:const GenericBodyOperations in P, first:UInt64, past:UInt64, argument:UInt64)
+    -> bool where {const owner L, owner F, const owner P} {
+    val actual <- argument;
+    val position <- 0:UInt64;
+    val required <- no_node();
+    for (entry in first .. past) {
+        required <- case formals[entry] of {
+            RequireGenericField { val formal <-, } -> formal;
+            _ -> no_node()
+        };
+        if (required == no_node()) return false;
+        for (step in position .. required) {
+            if (actual == no_node()) return false;
+            (actual <- links[actual].next):void
+        };
+        if (actual == no_node() || !require_lexical_field_actual(facts, actual)) return false;
+        (position <- required):void
+    };
+    return true
+}
+
+func apply_generic_allocations(nodes:const ExprNodes in N, links:const NameWork in L, work:GenericCallWork in W,
+    fields:const GenericBodyOperations in B,
     bodies:const GenericBodyContracts in B, selected:const GenericContractSelections in B,
     facts:OperandFacts in F, report:OperandCheckResult in R) -> bool
-    where {const owner N, const owner W, const owner B, owner F, owner R} {
+    where {const owner N, const owner L, owner W, const owner B, owner F, owner R} {
     val site <- no_node();
     val body <- no_node();
     val role <- no_node();
@@ -12134,6 +12210,12 @@ func apply_generic_allocations(nodes:const ExprNodes in N, work:const GenericCal
         site <- work.requests[call].site;
         body <- selected[call];
         if (!bodies[body].valid) return operand_problem(report, site, 168:UInt8);
+        if (bodies[body].fields_first != bodies[body].fields_past) {
+            work.lexical_fields <- true;
+            if (!check_generic_field_actuals(links, facts, fields,
+                bodies[body].fields_first, bodies[body].fields_past, work.requests[call].argument))
+                return operand_problem(report, site, unsupported_generic_type())
+        };
         role <- bodies[body].allocation_role;
         if (role != no_node()) {
             actual <- prepared_generic_owner(work.owners, work.requests[call].owners_first,
@@ -12160,41 +12242,51 @@ func generic_contract(contracts:const GenericBodyContracts in C, count:UInt64, f
 func complete_generic_bodies(rows:const ModuleInterfaces in I, published:UInt64,
     products:const Products in M, arguments:const TypeKeys in M, fields:const MemberFields in M,
     requests:const GenericBodyRequests in Q,
-    used:UInt64, contracts:GenericBodyContracts in W, selected:GenericContractSelections in W) -> void
+    used:UInt64, contracts:GenericBodyContracts in W, selected:GenericContractSelections in W,
+    operations:GenericBodyOperations in W) -> void
     where {const owner I, const owner M, const owner Q, owner W} {
     val count <- 0:UInt64;
     val choice <- 0:UInt64;
     val valid <- false;
-    ref allocation = make UInt64 { no_node() };
+    val fields_first <- 0:UInt64;
+    ref plan = make GenericBodyPlan {
+        allocation <- no_node(); first_operation <- 0:UInt64; past_operation <- 0:UInt64;
+        formals <- 0:UInt64; slots <- 0:UInt64; fields_past <- 0:UInt64; emit_operations <- false
+    };
     for (site in 0:UInt64 .. used) {
         choice <- generic_contract(contracts, count, requests[site].first, requests[site].member);
         if (choice == count) {
-            allocation <- no_node();
-            valid <- complete_generic_field_body(rows, published, products, arguments, fields,
-                requests[site].first, requests[site].body, requests[site].past, requests[site].member, allocation);
+            valid <- plan_generic_field_body(rows, published, products, arguments, fields,
+                requests[site].first, requests[site].body, requests[site].past,
+                requests[site].member, operations, fields_first, plan);
             contracts[count].first <- requests[site].first;
             contracts[count].member <- requests[site].member;
             contracts[count].valid <- valid;
-            contracts[count].allocation_role <- allocation;
+            contracts[count].allocation_role <- plan.allocation;
+            contracts[count].fields_first <- fields_first;
+            contracts[count].fields_past <- plan.fields_past;
+            if (valid) { (fields_first <- plan.fields_past):void };
             (count <- count + 1:UInt64):void
         };
         (selected[site] <- choice):void
     }
 }
 
-func finish_generic_calls(nodes:const ExprNodes in N, interfaces:const ModuleInterfaces in I, published:UInt64,
+func finish_generic_calls(nodes:const ExprNodes in N, links:const NameWork in L, interfaces:const ModuleInterfaces in I, published:UInt64,
     products:const Products in M, arguments:const TypeKeys in M, member_fields:const MemberFields in M,
-    work:const GenericCallWork in W,
+    work:GenericCallWork in W,
     facts:OperandFacts in F, report:OperandCheckResult in R) -> bool
-    where {const owner N, const owner I, const owner M, const owner W, owner F, owner R} {
+    where {const owner N, const owner L, const owner I, const owner M, owner W, owner F, owner R} {
     if (work.calls == 0:UInt64) return true;
     ref bodies = make GenericBodyContracts(work.calls, make GenericBodyContract {
-        first <- no_node(); member <- no_node(); valid <- false; allocation_role <- no_node()
+        first <- no_node(); member <- no_node(); valid <- false; allocation_role <- no_node();
+        fields_first <- 0:UInt64; fields_past <- 0:UInt64
     });
     ref selected = make GenericContractSelections(work.calls, no_node());
+    ref field_operations = make GenericBodyOperations(work.field_capacity, make NoGenericOperation {});
     complete_generic_bodies(interfaces, published, products, arguments, member_fields,
-        work.requests, work.calls, bodies, selected);
-    return apply_generic_allocations(nodes, work, bodies, selected, facts, report)
+        work.requests, work.calls, bodies, selected, field_operations);
+    return apply_generic_allocations(nodes, links, work, field_operations, bodies, selected, facts, report)
 }
 
 func find_staged_generic_method(bodies:const GenericObjectBodies in P, count:UInt64, key:const GenericMethodKey in K)
@@ -12245,7 +12337,7 @@ func prepare_object_generic_keys(products:const Products in M,
         } else {
             group <- find_staged_generic_method(bodies, counts.count, key);
             if (group == counts.count) {
-                size <- requests[call].past - requests[call].body;
+                size <- requests[call].past - requests[call].first;
                 if (capacity >= no_node() - size || base >= no_node() - group) return no_node();
                 first_calls[group] <- call;
                 bodies[group].method.key.interface_row <- key.interface_row;
@@ -12264,12 +12356,13 @@ func prepare_object_generic_keys(products:const Products in M,
     return capacity
 }
 
-proc finish_object_generic_calls(nodes:const ExprNodes in N, rows:const ModuleInterfaces in I, published:UInt64,
+proc finish_object_generic_calls(nodes:const ExprNodes in N, links:const NameWork in L, rows:const ModuleInterfaces in I, published:UInt64,
     products:const Products in M, arguments:const TypeKeys in M, fields:const MemberFields in M,
-    work:const GenericCallWork in W, entries:const GenericMethodEntries in G, method_count:UInt64, base:UInt64,
+    work:GenericCallWork in W, entries:const GenericMethodEntries in G, method_count:UInt64,
+    published_fields:const GenericBodyOperations in G, base:UInt64,
     ref var bodies:GenericObjectBodies in P, ref var operations:GenericBodyOperations in P,
     counts:GenericObjectCounts in P, facts:OperandFacts in F, report:OperandCheckResult in R) -> bool
-    where {const owner N, const owner I, const owner M, const owner W, const owner G, owner P, owner F, owner R} {
+    where {const owner N, const owner L, const owner I, const owner M, owner W, const owner G, owner P, owner F, owner R} {
     if (work.calls == 0:UInt64) return true;
     bodies = make GenericObjectBodies(work.calls, make GenericObjectBody {
         method <- make GenericMethodEntry {
@@ -12279,10 +12372,10 @@ proc finish_object_generic_calls(nodes:const ExprNodes in N, rows:const ModuleIn
                     category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
                 }
             };
-            ordinal <- no_node(); allocation <- no_node()
+            ordinal <- no_node(); allocation <- no_node(); fields_first <- 0:UInt64; fields_past <- 0:UInt64
         };
         body <- make GenericBodyPlan {
-            allocation <- no_node(); first_operation <- 0:UInt64; past_operation <- 0:UInt64; formals <- 0:UInt64; slots <- 0:UInt64
+            allocation <- no_node(); first_operation <- 0:UInt64; past_operation <- 0:UInt64; formals <- 0:UInt64; slots <- 0:UInt64; fields_past <- 0:UInt64; emit_operations <- true
         };
         valid <- false
     }) in P;
@@ -12295,7 +12388,7 @@ proc finish_object_generic_calls(nodes:const ExprNodes in N, rows:const ModuleIn
     operations = make GenericBodyOperations(capacity, make NoGenericOperation {}) in P;
     complete_object_generic_bodies(rows, published, products, arguments, fields,
         work.requests, first, bodies, operations, counts);
-    return apply_prepared_generic_calls(nodes, work, entries, method_count, bodies, selected, facts, report)
+    return apply_prepared_generic_calls(nodes, links, work, entries, method_count, published_fields, bodies, operations, selected, facts, report)
 }
 
 # The preparation driver owns the reference slots. Completion receives their
@@ -12306,7 +12399,7 @@ func complete_object_generic_bodies(rows:const ModuleInterfaces in I, published:
     bodies:GenericObjectBodies in P, operations:GenericBodyOperations in P, counts:GenericObjectCounts in P)
     -> void where {const owner I, const owner M, const owner Q, const owner K, owner P} {
     ref completed = make GenericBodyPlan {
-        allocation <- no_node(); first_operation <- 0:UInt64; past_operation <- 0:UInt64; formals <- 0:UInt64; slots <- 0:UInt64
+        allocation <- no_node(); first_operation <- 0:UInt64; past_operation <- 0:UInt64; formals <- 0:UInt64; slots <- 0:UInt64; fields_past <- 0:UInt64; emit_operations <- true
     };
     val request <- no_node();
     val ready <- false;
@@ -12316,8 +12409,11 @@ func complete_object_generic_bodies(rows:const ModuleInterfaces in I, published:
             requests[request].first, requests[request].body, requests[request].past,
             requests[request].member, operations, counts.used, completed);
         if (ready) {
-            counts.used <- completed.past_operation;
+            counts.used <- completed.fields_past;
             bodies[group].method.allocation <- completed.allocation;
+            bodies[group].method.fields_first <- completed.past_operation;
+            bodies[group].method.fields_past <- completed.fields_past;
+            counts.field_used <- counts.field_used + (completed.fields_past - completed.past_operation);
             bodies[group].body.allocation <- completed.allocation;
             bodies[group].body.first_operation <- completed.first_operation;
             bodies[group].body.past_operation <- completed.past_operation;
@@ -12328,10 +12424,11 @@ func complete_object_generic_bodies(rows:const ModuleInterfaces in I, published:
     };
 }
 
-func apply_prepared_generic_calls(nodes:const ExprNodes in N, work:const GenericCallWork in W,
-    entries:const GenericMethodEntries in G, method_count:UInt64, bodies:const GenericObjectBodies in P,
+func apply_prepared_generic_calls(nodes:const ExprNodes in N, links:const NameWork in L, work:GenericCallWork in W,
+    entries:const GenericMethodEntries in G, method_count:UInt64, published_fields:const GenericBodyOperations in G,
+    bodies:const GenericObjectBodies in P, fields:const GenericBodyOperations in P,
     selected:const GenericContractSelections in K, facts:OperandFacts in F, report:OperandCheckResult in R)
-    -> bool where {const owner N, const owner W, const owner G, const owner P, const owner K, owner F, owner R} {
+    -> bool where {const owner N, const owner L, owner W, const owner G, const owner P, const owner K, owner F, owner R} {
     val choice <- no_node();
     val site <- no_node();
     val role <- no_node();
@@ -12341,11 +12438,24 @@ func apply_prepared_generic_calls(nodes:const ExprNodes in N, work:const Generic
         site <- work.requests[call].site;
         if (choice < method_count) {
             facts[site].object_callee <- entries[choice].ordinal;
-            (role <- entries[choice].allocation):void
+            role <- entries[choice].allocation;
+            if (entries[choice].fields_first != entries[choice].fields_past) {
+                work.lexical_fields <- true;
+                if (!check_generic_field_actuals(links, facts, published_fields,
+                    entries[choice].fields_first, entries[choice].fields_past, work.requests[call].argument))
+                    return operand_problem(report, site, unsupported_generic_type())
+            }
         } else {
-            if (!bodies[choice - method_count].valid) return operand_problem(report, site, 168:UInt8);
-            facts[site].object_callee <- bodies[choice - method_count].method.ordinal;
-            (role <- bodies[choice - method_count].method.allocation):void
+            choice <- choice - method_count;
+            if (!bodies[choice].valid) return operand_problem(report, site, 168:UInt8);
+            facts[site].object_callee <- bodies[choice].method.ordinal;
+            role <- bodies[choice].method.allocation;
+            if (bodies[choice].method.fields_first != bodies[choice].method.fields_past) {
+                work.lexical_fields <- true;
+                if (!check_generic_field_actuals(links, facts, fields,
+                    bodies[choice].method.fields_first, bodies[choice].method.fields_past, work.requests[call].argument))
+                    return operand_problem(report, site, unsupported_generic_type())
+            }
         };
         if (role != no_node()) {
             actual <- prepared_generic_owner(work.owners, work.requests[call].owners_first,
@@ -13224,8 +13334,20 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 return 0:UInt8
             };
             PreparedGenericConstruction { val owner_site <-, val member <-, } -> {
-                if (owner_site >= used || names[at].scope != owner_site) return unproved_owner();
+                if (owner_site >= used) return unproved_owner();
+                if (owner_site != names[at].scope) {
+                    if (owner_site >= at || region_holder_access(nodes, owner_site) == NotRegionHolder)
+                        return unproved_owner();
+                    if (region_holder_access(nodes, owner_site) == ReadonlyRegionHolder)
+                        return readonly_owner_argument();
+                    facts[at].allocation_owner <- owner_site;
+                    (mark_allocation_before_initializers(facts, at)):void
+                };
                 set_fact(facts, at, generic_member_loan(), borrowed_ref(), owner_site, member, 0:UInt8);
+                facts[at].selection <- at;
+                if (owner_site == names[at].scope) {
+                    (facts[at].case_flags <- with_operand_flag(facts[at].case_flags, 128:UInt64, true)):void
+                };
                 return 0:UInt8
             };
             _ -> {}
@@ -15083,6 +15205,48 @@ func demand_owner_inputs(facts:OperandFacts in F, owners:CallOwners in O, owner_
     };
 }
 
+func demand_lexical_field_actuals(facts:OperandFacts in F, owners:CallOwners in O,
+    formal:UInt64, used:UInt64, pending:UInt64 in P, report:OperandCheckResult in R)
+    -> bool where {owner F, owner O, owner P, owner R} {
+    val actual <- owners[formal].uses;
+    val origin <- no_node();
+    val known <- false;
+    for (step in 0:UInt64 .. used) {
+        if (actual == no_node()) return true;
+        if (facts[owners[actual].call_site].call_definition < used) {
+            origin <- facts[actual].selection;
+            known <- origin < used && requires_lexical_fields(facts, origin);
+            if (!require_lexical_field_actual(facts, actual))
+                return operand_problem(report, actual, unsupported_generic_type());
+            if (!known && requires_lexical_fields(facts, origin) && owners[origin].uses != no_node()) {
+                owners[origin].call_site <- pending;
+                (pending <- origin):void
+            }
+        };
+        (actual <- owners[actual].uses):void
+    };
+    return operand_problem(report, formal, invalid_operand_tree())
+}
+
+func close_lexical_field_requirements(facts:OperandFacts in F, owners:CallOwners in O,
+    used:UInt64, report:OperandCheckResult in R) -> bool where {owner F, owner O, owner R} {
+    ref pending = make UInt64 { no_node() };
+    for (formal in 0:UInt64 .. used) {
+        if (requires_lexical_fields(facts, formal) && owners[formal].uses != no_node()) {
+            owners[formal].call_site <- pending;
+            (pending <- formal):void
+        }
+    };
+    val formal <- no_node();
+    for (step in 0:UInt64 .. used) {
+        if (pending == no_node()) return true;
+        formal <- pending;
+        pending <- owners[formal].call_site;
+        if (!demand_lexical_field_actuals(facts, owners, formal, used, pending, report)) return false
+    };
+    return pending == no_node()
+}
+
 func close_owner_requirement(facts:OperandFacts in F, owners:CallOwners in O, used:UInt64,
     requirement:OwnerRequirement) -> void
     where {owner F, owner O} {
@@ -15168,7 +15332,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
                                       member_fields:const MemberFields in M,
                                   cases:const ConstructorCaseFacts in C,
                                   demand:const DeclarationDemands in D,
-                                  entries:const GenericMethodEntries in G, method_count:UInt64,
+                                  entries:const GenericMethodEntries in G, method_count:UInt64, published_fields:const GenericBodyOperations in G,
                                   ref var bodies:GenericObjectBodies in P, ref var operations:GenericBodyOperations in P,
                                   counts:GenericObjectCounts in P, method_base:UInt64,
                                   ref var omitted_void:OmittedVoidNeeds in U,
@@ -15262,7 +15426,13 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false;
     };
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
+    val imported_field_requirements <- false;
+    val generic_capacity <- 0:UInt64;
     for (at in 0:UInt64 .. tree.used) {
+        if (links[at].imported_passes_owner >= 128:UInt8) { (imported_field_requirements <- true):void };
+        if (at < views.size && (case views[at] of { BoundGenericCall -> true; _ -> false })) {
+            (generic_capacity <- generic_capacity + 1:UInt64):void
+        };
         if (links[at].imported_regional_owner || (at < cases.size && (case cases[at] of {
             ReferenceRecordConstruction { val formal_region <-, } -> formal_region;
             StoredExtentField { val formal_owner <-, } -> formal_owner;
@@ -15353,14 +15523,14 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
             (facts[selection.subject].case_after_subject <- at):void;
         } else {};
     };
-    val generic_capacity <- if (products.size == 0:UInt64) { 0:UInt64 } else { (tree.used) };
     ref requests = make GenericBodyRequests(generic_capacity, make GenericBodyRequest {
-        site <- no_node(); first <- no_node(); body <- no_node(); past <- no_node(); member <- no_node();
+        site <- no_node(); first <- no_node(); body <- no_node(); past <- no_node(); member <- no_node(); argument <- no_node();
         owners_first <- 0:UInt64; owners_past <- 0:UInt64
     });
-    ref mappings = make GenericOwnerMappings(generic_capacity, make GenericOwnerMapping { role <- no_node(); actual <- no_node() });
+    val owner_capacity <- if (generic_capacity == 0:UInt64) { 0:UInt64 } else { tree.used };
+    ref mappings = make GenericOwnerMappings(owner_capacity, make GenericOwnerMapping { role <- no_node(); actual <- no_node() });
     const ref generic = make GenericCallWork {
-        requests = requests; owners = mappings; calls <- 0:UInt64; bindings <- 0:UInt64
+        requests = requests; owners = mappings; calls <- 0:UInt64; bindings <- 0:UInt64; field_capacity <- 0:UInt64; lexical_fields <- imported_field_requirements
     };
     val ready <- check_operand_range(source, nodes, names, links, selected, facts, interfaces, published, spellings, spelling_used, owners, fields, views,
         products, arguments, cases, demand, generic, report, recovery,
@@ -15380,15 +15550,17 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         return false
     };
     if (!ready) return false;
+    if (generic.field_capacity == no_node()) return false;
     if (method_base == no_node()) {
-        if (!finish_generic_calls(nodes, interfaces, published, products, arguments, member_fields, generic, facts, report))
+        if (!finish_generic_calls(nodes, links, interfaces, published, products, arguments, member_fields, generic, facts, report))
             return false
     } else {
-        if (!finish_object_generic_calls(nodes, interfaces, published, products, arguments, member_fields, generic,
-            entries, method_count, method_base, bodies, operations, counts, facts, report)) return false
+        if (!finish_object_generic_calls(nodes, links, interfaces, published, products, arguments, member_fields, generic,
+            entries, method_count, published_fields, method_base, bodies, operations, counts, facts, report)) return false
     };
     if (omitted_results != 0:UInt64 &&
         !complete_omitted_results(nodes, names, facts, views, tree, omitted_results, omitted_void, report)) return false;
+    if (generic.lexical_fields && !close_lexical_field_requirements(facts, owners, tree.used, report)) return false;
     close_owner_requirement(facts, owners, tree.used, (LexicalAllocator:OwnerRequirement));
     close_owner_requirement(facts, owners, tree.used, (ManagedAllocator:OwnerRequirement));
     close_owner_requirement(facts, owners, tree.used, (OwnerPlacement:OwnerRequirement));

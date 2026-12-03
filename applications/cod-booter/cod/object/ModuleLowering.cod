@@ -4272,9 +4272,18 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
     }
 }
 
-func lower_null_fields(code:NativeCommands in C, plan:NativePlan in P, destination:UInt64, count:UInt64)
-    -> void where {owner C, owner P} {
-    emit(code, plan, allocate_words(), destination, if (count == 0:UInt64) { 1:UInt64 } else { count });
+func lower_null_fields(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    destination:UInt64, count:UInt64, owner_site:UInt64, source_offset:UInt64)
+    -> void where {owner C, owner P, owner R} {
+    val words <- if (count == 0:UInt64) { 1:UInt64 } else { count };
+    if (owner_site == no_node()) { emit(code, plan, allocate_words(), destination, words) }
+    else {
+        val controller <- region_controller(state, owner_site);
+        if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+        val extent <- new_slot(plan);
+        emit(code, plan, word_constant(), extent, words * 8:UInt64);
+        reserve_regional_extent(code, plan, state, destination, controller, extent, 8:UInt64, source_offset)
+    };
     val zero <- new_slot(plan);
     val field <- new_slot(plan);
     emit(code, plan, word_constant(), zero, 0:UInt64);
@@ -5300,7 +5309,8 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (at < state.aggregates.size) {
         case state.aggregates[at] of {
             ConstructNullFields { val count <-, } -> {
-                lower_null_fields(code, plan, slot(at), count);
+                lower_null_fields(code, plan, state, slot(at), count, facts[at].allocation_owner,
+                    syntax_first(nodes, state.syntax_used, at));
                 return
             };
             ConstructBits { val words <-, val tag <-, val first <-, } -> {

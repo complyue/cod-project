@@ -224,6 +224,7 @@ export data NameWorkSlot {
     imported_ref_slot:bool,
     imported_target_readonly:UInt8,
     imported_owner_readonly:UInt8,
+    # The high bit carries the formal's lexical field representation requirement.
     imported_passes_owner:UInt8,
     imported_failure_checked:UInt8,
     type_selection:TypeAssertionSelection,
@@ -2565,7 +2566,7 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
             resolve_adapted_placement(source, nodes, bindings, work, state, owner_name)
         } else {
             resolve_owner(source, nodes, bindings, work, state, owner_name, state.used,
-                array_initializer || (record_initializer && shape == BracedConstruction))
+                array_initializer || generic_constructor || (record_initializer && shape == BracedConstruction))
         };
         if (state.diagnostic != 0:UInt8) return;
     } else {};

@@ -14,6 +14,8 @@ export data GenericMethodEntry {
     key:GenericMethodKey,
     ordinal:UInt64,
     allocation:UInt64,
+    fields_first:UInt64,
+    fields_past:UInt64,
 }
 export array GenericMethodEntries[UInt64]:GenericMethodEntry;
 

@@ -229,7 +229,8 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
             SumConstructorArgument -> { (commands <- add_commands(commands, 1:UInt64)):void };
             SumConstructorField -> { (commands <- add_commands(commands, 1:UInt64)):void };
             ConstructNullFields { val count <-, } -> {
-                (commands <- add_commands(commands, 2:UInt64 + count * 2:UInt64)):void
+                (commands <- add_commands(commands, count * 2:UInt64 +
+                    if (facts[at].allocation_owner == no_node()) { 2:UInt64 } else { 32:UInt64 })):void
             };
             InitializeBitsField { val layout <-, } -> {
                 (commands <- add_commands(commands, copy_command_count(plans, layout))):void
