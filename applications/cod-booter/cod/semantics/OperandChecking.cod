@@ -4818,8 +4818,8 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
         return procedure_call_in_function();
     if (bound_host_working_directory(views, at)) {
         val owner_site <- names[at].scope;
-        val diagnostic <- check_owner_access(nodes, owner_site, true);
-        if (diagnostic != 0:UInt8) return diagnostic;
+        val owner_problem <- check_owner_access(nodes, owner_site, true);
+        if (owner_problem != 0:UInt8) return owner_problem;
         set_fact(facts, at, c_string_kind(), borrowed_ref(), owner_site, 0:UInt64, 0:UInt8);
         facts[at].target_readonly <- 1:UInt8;
         facts[at].text_nul <- nul_absent();
