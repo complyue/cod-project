@@ -670,7 +670,7 @@ class BodyExtraction {
     std::vector<std::pair<size_t, size_t>> positional_operands;
     std::optional<InitializerOperands> initializer;
     std::optional<size_t> exception_placement = {};
-    std::optional<size_t> region_capacity = {};
+    std::vector<std::pair<const Expression *, size_t>> region_options;
     const char *missing_field_error = nullptr;
   };
   using ConstructionOperands = std::variant<PendingFieldWrites, PendingArrayOperands, PendingTextOperands>;
@@ -4465,9 +4465,13 @@ class BodyExtraction {
       op.type = owned_region_type(schema);
       op.operand_type = schema;
 
-      std::optional<size_t> capacity;
-      if (!bind_capacity(*expr.children.front(), binding, capacity)) return abrupt_place(std::move(op));
-      if (binding) std::get<PendingFieldWrites>(binding->operands).region_capacity = capacity;
+      for (const auto &option : expr.region_options()) {
+        if (option->text == "publish_hint") implementation_gap(option->at, "private DBMR builder acquisition");
+        const auto &input = *option->children.front();
+        std::optional<size_t> pending;
+        if (!bind_capacity(input, binding, pending)) return abrupt_place(std::move(op));
+        if (pending) std::get<PendingFieldWrites>(binding->operands).region_options.emplace_back(&input, *pending);
+      }
       const auto items = expr.initializer_items();
       for (size_t i = 0; i < order.size(); ++i) {
         const auto ordinal = order[i];
@@ -4897,7 +4901,7 @@ class BodyExtraction {
       if (covered) return;
       if (!binding) implementation_gap(expr.at, error);
       auto &fields = std::get<PendingFieldWrites>(binding->operands);
-      if (fields.writes.empty() && !fields.exception_placement && !fields.region_capacity)
+      if (fields.writes.empty() && !fields.exception_placement && fields.region_options.empty())
         implementation_gap(expr.at, error);
       fields.missing_field_error = error;
     }
@@ -11155,9 +11159,11 @@ class BodyExtraction {
               operation = std::move(completed.operation);
               initializer = completed.method;
             }
-            if (fields->region_capacity &&
-                !capacity_completes(values.at(*fields->region_capacity).operation, site.children.front()->at))
+            for (const auto &[input, pending] : fields->region_options) {
+              if (capacity_completes(values.at(pending).operation, input->at)) continue;
               operation = abrupt_place(std::move(operation));
+              break;
+            }
             if (operation.type != Type::never && fields->exception_placement) {
               const auto &placement = values.at(*fields->exception_placement).operation;
               const auto &written = *site.children.back();

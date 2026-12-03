@@ -41,7 +41,7 @@ using "./ParserStorage.cod" ExprPayload {
     FinallyClause, ProtectedBlock, DeferredBlock, DeferredInvocation, DeferredClauses, LocalBinding,
     BareReferenceBinding, ReferenceGroupItem, ReferenceBindingGroup, InitializeReservation, PredicateAssertion,
     LocalCallableSlot, OwningHandleBinding, BorrowedHandleBinding, OwnHandleConstruction, BorrowHandleConstruction,
-    OwningRegionBinding, RegionConstruction,
+    OwningRegionBinding, RegionConstruction, RegionOption,
     NullLiteral, Conditional, ReturningCondition, FieldSelection, IndexSelection,
     CheckedTypeAssertion, RefReadinessAssertion, BoundedErasure, TypeMembership, DiscardedExpression,
     TextLiteral, ArithmeticExpression, ComparisonExpression, ReferenceIdentity, Concatenation, BindSymbolEffect, InstallSymbolEffect,
@@ -49,7 +49,7 @@ using "./ParserStorage.cod" ExprPayload {
     ConstructorCasePattern, ValueCasePattern, CaseValueReceiver, CaseArm, CaseExpression, CaseFailure, CaseFallthrough,
     MisplacedCaseItem, DeclaredPlaceAlias,
 };
-using "./ParserStorage.cod" { LocalMode, ReturningMode, ArithmeticOperation, ComparisonRelation, BinaryOperands, SourceSpan };
+using "./ParserStorage.cod" { LocalMode, ReturningMode, ArithmeticOperation, ComparisonRelation, BinaryOperands, SourceSpan, RegionOptionKind };
 using "./ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, PointerLocal, ExceptionLocal, RawPointerLocal };
 using "./ParserStorage.cod" ReturningMode { InferredReturnMode, ValueReturnMode, ReferenceReturnMode, PointerReturnMode };
 using "./ParserStorage.cod" ArithmeticOperation {
@@ -58,12 +58,14 @@ using "./ParserStorage.cod" ArithmeticOperation {
 using "./ParserStorage.cod" ComparisonRelation { Equal, Unequal, Less, AtMost, Greater, AtLeast };
 using "./ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./ParserStorage.cod" NodeLink { NoLink, LinkTo };
+using "./ParserStorage.cod" RegionOptionKind { CapacityHintOption, MaxCapacityOption, PublishHintOption };
 using "./ParserStorage.cod" NameSyntax { OrdinaryName };
 using "./ParserStorage.cod" BindingSyntax { TypedBinding };
 using "./Lexer.cod" {
     exception_word, own_word, handle_word, ref_word, make_word, typeof_word, from_word,
     rethrow_word, reserved_value_name, reserved_lexical_binder, reserved_module_name, proc_word,
-    func_word, region_word, capacity_word, identifier, integer_literal, real_literal, defer_word,
+    func_word, region_word, capacity_word, capacity_hint_word, max_capacity_word, publish_hint_word,
+    identifier, integer_literal, real_literal, defer_word,
     catch_word, finally_word, try_word, const_word, behave_word, throw_word, symbol_name, in_word, by_word,
     ptr_word, raw_word, val_word, null_word, return_word, void_word, if_word, returning_word, for_word, continue_word,
     break_word, else_word, true_word, false_word, c_linkage, not_word, case_word, of_word, fallthrough_word, effect_word,
@@ -115,7 +117,10 @@ func expected_index_close() -> UInt8 { return 42:UInt8; }
 func expected_case_of() -> UInt8 { return 46:UInt8; }
 func expected_case_arrow() -> UInt8 { return 47:UInt8; }
 func invalid_text_literal() -> UInt8 { return 113:UInt8; }
-func expected_region_capacity() -> UInt8 { return 115:UInt8; }
+func expected_region_option() -> UInt8 { return 115:UInt8; }
+func retired_region_capacity() -> UInt8 { return 233:UInt8; }
+func unknown_region_option() -> UInt8 { return 234:UInt8; }
+func duplicate_region_option() -> UInt8 { return 235:UInt8; }
 func expected_assertion_message() -> UInt8 { return 51:UInt8; }
 func unsupported_case_pattern() -> UInt8 { return 48:UInt8; }
 func invalid_throwing_case_arm() -> UInt8 { return 49:UInt8; }
@@ -2405,30 +2410,93 @@ func append_named_throw(nodes:ExprNodes in A, result:ParseResult in R, first:UIn
     });
 }
 
+func parse_region_options(source:const SourceBytes in S, tokens:const Tokens in T,
+                          nodes:ExprNodes in A, result:ParseResult in R, past:UInt64) -> UInt64
+    where {const owner S, const owner T, owner A, owner R} {
+    ref options = make NoLink {};
+    val hint_seen <- false;
+    val limit_seen <- false;
+    val publication_seen <- false;
+    val operand <- no_node();
+    val arrow <- no_node();
+    val is_hint <- false;
+    val is_limit <- false;
+    val is_publication <- false;
+    val kind <- CapacityHintOption:RegionOptionKind;
+    val separator <- 0:UInt8;
+    for (unused in result.next .. past) {
+        parse_expression_at(source, tokens, nodes, result, past, 1:UInt8);
+        if (result.diagnostic != 0:UInt8) return no_node();
+        operand <- result.root;
+        arrow <- result.next;
+        if (!punct_pair_at(source, tokens, arrow, past, MINUS, GREATER_THAN) || arrow + 1:UInt64 >= past) {
+            result.diagnostic <- expected_region_option();
+            return no_node()
+        };
+        result.next <- arrow + 1:UInt64;
+        if (capacity_word(source, tokens[result.next])) { result.diagnostic <- retired_region_capacity(); return no_node() };
+        is_hint <- capacity_hint_word(source, tokens[result.next]);
+        is_limit <- max_capacity_word(source, tokens[result.next]);
+        is_publication <- publish_hint_word(source, tokens[result.next]);
+        if (!is_hint && !is_limit && !is_publication) {
+            result.diagnostic <- unknown_region_option();
+            return no_node()
+        };
+        if ((is_hint && hint_seen) || (is_limit && limit_seen) || (is_publication && publication_seen)) {
+            result.diagnostic <- duplicate_region_option();
+            return no_node()
+        };
+        hint_seen <- hint_seen || is_hint;
+        limit_seen <- limit_seen || is_limit;
+        publication_seen <- publication_seen || is_publication;
+        kind <- if (is_hint) { CapacityHintOption } else {
+            if (is_limit) { MaxCapacityOption } else { PublishHintOption }
+        };
+        append_syntax_node(nodes, result, syntax_first(nodes, result.used, operand), tokens[result.next].past,
+            make RegionOption {
+                operand <- make NodeId { revision <- result.revision; index <- operand };
+                previous <- options;
+                kind <- kind
+            });
+        if (result.diagnostic != 0:UInt8) return no_node();
+        result.next <- result.next + 1:UInt64;
+        separator <- punct_at(source, tokens, result.next, past);
+        if (separator == RIGHT_PAREN) return result.root;
+        if (separator != COMMA) { result.diagnostic <- expected_argument_separator(); return no_node() };
+        options = make LinkTo { node <- make NodeId { revision <- result.revision; index <- result.root } };
+        result.next <- result.next + 1:UInt64
+    };
+    result.diagnostic <- expected_argument_separator();
+    return no_node()
+}
+
 func parse_region_construction(source:const SourceBytes in S, tokens:const Tokens in T,
                                nodes:ExprNodes in A, result:ParseResult in R, past:UInt64, first:UInt64) -> void
     where {const owner S, const owner T, owner A, owner R} {
     result.next <- result.next + 1:UInt64;
     if (!parse_identifier(source, tokens, nodes, result, past, expected_type())) return;
     val schema <- result.root;
-    if (punct_at(source, tokens, result.next, past) != LEFT_PAREN) { result.diagnostic <- expected_region_capacity(); return; };
-    result.next <- result.next + 1:UInt64;
-    parse_expression_at(source, tokens, nodes, result, past, 1:UInt8);
-    if (result.diagnostic != 0:UInt8) return;
-    val capacity <- result.root;
-    val arrow <- result.next;
-    if (!punct_pair_at(source, tokens, arrow, past, MINUS, GREATER_THAN) || arrow + 1:UInt64 >= past ||
-        !capacity_word(source, tokens[arrow + 1:UInt64]) || punct_at(source, tokens, arrow + 2:UInt64, past) != RIGHT_PAREN) {
-        result.diagnostic <- expected_region_capacity();
-        return;
+    ref options = make NoLink {};
+    if (punct_at(source, tokens, result.next, past) == LEFT_PAREN) {
+        result.next <- result.next + 1:UInt64;
+        if (punct_at(source, tokens, result.next, past) != RIGHT_PAREN) {
+            val last <- parse_region_options(source, tokens, nodes, result, past);
+            if (result.diagnostic != 0:UInt8) return;
+            options = make LinkTo { node <- make NodeId { revision <- result.revision; index <- last } };
+            {}
+        };
+        if (punct_at(source, tokens, result.next, past) != RIGHT_PAREN) {
+            result.diagnostic <- expected_argument_separator();
+            return
+        };
+        result.next <- result.next + 1:UInt64
     };
-    result.next <- arrow + 3:UInt64;
     parse_braced_items(source, tokens, nodes, result, past, (ConstructorInitializerItem:BlockItemMode));
     if (result.diagnostic != 0:UInt8) return;
     val initializers <- result.root;
     append_syntax_node(nodes, result, first, syntax_past(nodes, result.used, initializers), make RegionConstruction {
         schema <- make NodeId { revision <- result.revision; index <- schema; };
-        capacity <- make NodeId { revision <- result.revision; index <- capacity; };
+        options <- options;
         initializers <- make NodeId { revision <- result.revision; index <- initializers; };
     });
 }

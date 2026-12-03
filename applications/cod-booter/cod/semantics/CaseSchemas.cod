@@ -122,7 +122,7 @@ export data ConstructorCaseFact =
         first_initializer:UInt64, last_initializer:UInt64,
     } |
     DirectRegionAcquisition {
-        schema:UInt64, capacity:UInt64, fields:UInt64,
+        schema:UInt64, capacity_hint:UInt64, max_capacity:UInt64, fields:UInt64,
         field_count:UInt64, first_initializer:UInt64, last_initializer:UInt64,
     } |
     RegionLocalAcquisition { input:UInt64, schema:UInt64, } |
@@ -2771,7 +2771,8 @@ func prepare_region_roots(nodes:const ExprNodes in N, names:const NameBindings i
     report:DeclaredExpressionResult in R)
     -> bool where {const owner N, const owner B, const owner W, const owner A, owner F, owner R} {
     ref acquisition = make RegionConstructionSites {
-        schema <- no_node(); capacity <- no_node(); initializers <- no_node();
+        schema <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node();
+        publish_hint <- no_node(); initializers <- no_node();
     };
     ref declaration = make DeclarationSites {
         name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
@@ -2784,6 +2785,8 @@ func prepare_region_roots(nodes:const ExprNodes in N, names:const NameBindings i
         inspect_declaration(nodes, revision, used, schema, declaration) != NamedRegion ||
         aggregate[schema].storage == UnprovedAggregate)
         return case_problem(report, input, unsupported_bits_construction());
+    if (acquisition.publish_hint != no_node())
+        return case_problem(report, acquisition.publish_hint, 236:UInt8);
     val fields <- declaration.entries;
     val count <- local_bits_field_count(nodes, work, fields, used, revision);
     ref first = make UInt64 { no_node() };
@@ -2792,7 +2795,7 @@ func prepare_region_roots(nodes:const ExprNodes in N, names:const NameBindings i
         !first_sequence_entry(nodes, revision, input, last, BlockSequence, first))
         return case_problem(report, input, unsupported_bits_construction());
     facts[input] <- make DirectRegionAcquisition {
-        schema <- schema; capacity <- acquisition.capacity; fields <- fields;
+        schema <- schema; capacity_hint <- acquisition.capacity_hint; max_capacity <- acquisition.max_capacity; fields <- fields;
         field_count <- count; first_initializer <- first; last_initializer <- last
     };
     return true

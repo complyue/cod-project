@@ -11675,15 +11675,24 @@ func check_bits_construction(facts:OperandFacts in F, links:const NameWork in L,
 
 func check_region_initialization(nodes:const ExprNodes in N, facts:OperandFacts in F,
     links:const NameWork in L, cases:const ConstructorCaseFacts in C, at:UInt64, used:UInt64,
-    schema:UInt64, capacity:UInt64, count:UInt64, begin:UInt64, last:UInt64) -> UInt8
+    schema:UInt64, hint:UInt64, maximum:UInt64, count:UInt64, begin:UInt64, last:UInt64) -> UInt8
     where {const owner N, owner F, const owner L, const owner C} {
-    if (capacity >= at) return invalid_operand_tree();
-    if (facts[capacity].kind == never_result()) {
-        set_result(facts, at, never_result());
-        return 0:UInt8
+    val first <- if (hint < maximum) { hint } else { maximum };
+    val second <- if (hint < maximum) { maximum } else { hint };
+    val option <- first;
+    val diagnostic <- 0:UInt8;
+    for (unused in 0:UInt64 .. 2:UInt64) {
+        if (option != no_node()) {
+            if (option >= at) return invalid_operand_tree();
+            if (facts[option].kind == never_result()) {
+                set_result(facts, at, never_result());
+                return 0:UInt8
+            };
+            diagnostic <- require_widening_u64(nodes, facts, option);
+            if (diagnostic != 0:UInt8) return diagnostic;
+            option <- second
+        };
     };
-    val diagnostic <- require_widening_u64(nodes, facts, capacity);
-    if (diagnostic != 0:UInt8) return diagnostic;
     ref type = make DeclaredType { kind <- named_region_schema(); defining_module <- 0:UInt64; identity <- schema };
     return check_bits_construction(facts, links, cases, at, type, count, begin, last, used)
 }
@@ -13321,10 +13330,10 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 return check_bits_construction(facts, links, cases, at, type, count, begin, last, used)
             };
             DirectRegionAcquisition {
-                val schema <-, val capacity <-, val count <- field_count,
+                val schema <-, val hint <- capacity_hint, val maximum <- max_capacity, val count <- field_count,
                 val begin <- first_initializer, val last <- last_initializer,
             } -> {
-                return check_region_initialization(nodes, facts, links, cases, at, used, schema, capacity, count, begin, last)
+                return check_region_initialization(nodes, facts, links, cases, at, used, schema, hint, maximum, count, begin, last)
             };
             RegionLocalAcquisition { val input <-, val schema <-, } -> {
                 if (input >= at) return unsupported_named_region();

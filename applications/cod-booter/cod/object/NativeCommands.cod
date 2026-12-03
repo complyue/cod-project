@@ -210,6 +210,7 @@ export func include_host_launch_path(paths:UInt64, command:UInt8, selector:UInt6
 }
 export func host_working_directory() -> UInt8 { return 99:UInt8 }
 export func actor_completion() -> UInt8 { return 100:UInt8 }
+export func growable_region_acquire() -> UInt8 { return 101:UInt8 }
 export func request_actor_completion() -> UInt64 { return 0:UInt64 }
 export func pending_actor_completion() -> UInt64 { return 1:UInt64 }
 export func called_actor_completion() -> UInt64 { return 2:UInt64 }

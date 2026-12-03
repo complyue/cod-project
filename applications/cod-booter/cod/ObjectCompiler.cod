@@ -147,8 +147,8 @@ proc write_providers(visits:const Visits in G, keys:const SourceBytes in G, spel
         interfaces_used, directory) (code) => { report_provider_error(diagnostic, code); continue; };
 }
 
-func fresh_graph(capacity:UInt64, string_limit:UInt64) -> own region :GraphRoot {
-    return make region GraphRoot(capacity -> capacity) {
+func fresh_graph(graph_budget:UInt64, string_limit:UInt64) -> own region :GraphRoot {
+    return make region GraphRoot(graph_budget -> max_capacity) {
         strings = make StringTable {
             bytes = make SourceBytes(0:UInt64, 0:UInt8);
             entries = make StringEntries(0:UInt64, raw);

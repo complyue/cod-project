@@ -464,9 +464,16 @@ struct Expression {
   // Explicit exception and native handle placement follows initializer operands in children.
   ExceptionPlacement exception_placement = ExceptionPlacement::default_region;
   const Expression *construction_initializer() const {
-    const auto index = construction_type_query || kind == Kind::make_region ? 1u : 0u;
+    if (kind == Kind::make_region && annotation)
+      return initializer_block && !children.empty() && children.back()->kind == Kind::block
+          ? children.back().get() : nullptr;
+    const auto index = construction_type_query ? 1u : 0u;
     return initializer_block && children.size() > index && children[index]->kind == Kind::block
         ? children[index].get() : nullptr;
+  }
+  std::span<const std::unique_ptr<Expression>> region_options() const {
+    if (kind != Kind::make_region || !annotation || !construction_initializer()) return {};
+    return std::span(children).first(children.size() - 1);
   }
   std::span<const std::unique_ptr<Expression>> initializer_items() const {
     if (kind == Kind::make_exception &&
@@ -1410,7 +1417,8 @@ class Parser {
         (is("{", close + 1 - cursor_) || here_header(close + 1 - cursor_));
     const bool labelled_yield = controls_.labelled_yield && expr.kind == Expression::Kind::call && expr.text == "yield";
     const bool inline_here = expr.kind == Expression::Kind::call || expr.kind == Expression::Kind::value_call;
-    const bool named = inline_here ||
+    const bool region = expr.kind == Expression::Kind::make_region;
+    const bool named = inline_here || region ||
         expr.kind == Expression::Kind::make_exception || expr.kind == Expression::Kind::make_object ||
         (accepts_supplied_body(expr) && follows_call) || labelled_yield;
     const bool accepts_ref_argument = expr.kind == Expression::Kind::call || expr.kind == Expression::Kind::value_call ||
@@ -1428,7 +1436,8 @@ class Parser {
           argument = argument_operand(accepts_ref_argument, named, inline_here);
         }
         if (named && take("->")) {
-          const bool construction = expr.kind == Expression::Kind::make_object || expr.kind == Expression::Kind::make_exception;
+          const bool construction = region || expr.kind == Expression::Kind::make_object ||
+              expr.kind == Expression::Kind::make_exception;
           auto selected = make(Expression::Kind::named_argument, construction ? field_name() : value_name());
           if (argument) selected->children.push_back(std::move(argument));
           else if (labelled_yield) fail(selected->at, "a labelled yield operand cannot request a default");
@@ -2015,11 +2024,23 @@ class Parser {
       result->owner_name = name.text;
       result->annotation = parse_type();
     } else result->annotation = Type{Type::named, name.text};
-    expect("(");
-    result->children.push_back(expression(0, HereAttachment::initializer_operand, false));
-    expect("->");
-    expect("capacity");
-    expect(")");
+    if (is("(")) {
+      arguments(*result, false);
+      std::set<std::string_view> options;
+      for (const auto &argument : result->children) {
+        if (argument->syntax_error) continue;
+        if (argument->kind != Expression::Kind::named_argument || argument->children.size() != 1 ||
+            argument->children.front()->spread)
+          fail(argument->at, "a built-in region option requires one operand and a label");
+        const auto &label = argument->text;
+        if (label == "capacity")
+          fail(argument->at, "built-in region option 'capacity' was replaced by 'capacity_hint' and 'max_capacity'");
+        if (label != "capacity_hint" && label != "max_capacity" && label != "publish_hint")
+          fail(argument->at, "unknown built-in region option '" + label + "'");
+        if (!options.insert(label).second)
+          fail(argument->at, "duplicate built-in region option '" + label + "'");
+      }
+    }
     result->initializer_block = true;
     result->children.push_back(block(true));
     return result;
