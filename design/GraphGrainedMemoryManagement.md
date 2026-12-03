@@ -1,8 +1,10 @@
 # CoD Regional Memory Vision and Implementation Tracker
 
-Design revision 43 · 2026-11-28
+Design revision 44 · 2026-12-03
 
 ## Design authority
+
+R44 applies the [same-backing pointer rule](RegionalAndLexicalStorageRefactor.md#backed-graph-pointer-layout) and DBMR width precondition under [P-853](DesignAuthorityRegistry.md#p-853). R43 is **continued** for the distinction between intrinsic and provider-defined regions. [User decision](../CHANGELOG.md#h-backed-graph-ptr-bits-20261203)
 
 At r43 the [DBMR terminology decision](../CHANGELOG.md#h-dbmr-storage-technique-20261128) distinguishes the storage technique from a package’s nominal region interface. The r42 structural root rules, exact nominal identity, actual owner and intrinsic publication contract continue under D-13-NOMINAL-REGIONS/P-786/P-787.
 
@@ -140,7 +142,7 @@ A receiver can use its own effects to process a packet, but this does not turn t
 
 Current source-language regional support is tracked in the [archived source capability reference](https://github.com/complyue/cod-project/blob/b7fd6327984f537e2256ca14383bbeedd7e833bd/tests/cod/language/README.md). The storage contract requires same-owner stored edges, actual-owner lifetime checks and relocation without pointer repair; C++ storage facilities do not establish CoD language acceptance.
 
-The current encoding has an accepted temporary limitation. Assigning an object to its first pointer field can encode a displacement of zero that reads back as null. [Self-reference limitation](SymbolicDynamicScope.md#accepted-temporary-self-reference-limitation)
+An intrinsic graph stores unsigned 32- or 64-bit offsets from its backing base. A first-field self-link and any other reference to the same record store its positive offset. A nullable field stores zero for absence. For an intrinsic DBMR, select the expected layout before opening the image. [Graph layout](RegionalAndLexicalStorageRefactor.md#backed-graph-pointer-layout) · [DBMR opening contract](ConstructionAndAcquisition.md#dbmr-modes)
 
 ## Open design work
 
@@ -172,7 +174,7 @@ Conditional transfer is a compiler-design case, not just a local send return cod
 
 Physical relocation remains independent of holding transfer. Same-address-space handoff can pass a system owner and the root’s region-relative location without repairing internal edges. Copying an entire supported image can preserve its offsets but costs bytes and creates another lifetime; read-only sharing requires a shared lifetime and a stable-content rule. Neither copying nor sharing is implicitly included in exclusive transfer. A queue’s system envelope is not a user regional object and does not create a language-level cross-region pointer permission.
 
-The proposed first milestone and decision table are in [Actor implementation readiness](GlobalVariablesDoneRight.md#actor-implementation-readiness). Existing allocator symmetry, region-only allocation, pointer encoding and H-146’s temporary first-field self-reference limitation remain unchanged. Synchronous resource shadowing, cleanup and module lifetime have native evidence; relocation does not establish ordinary owner moves, Actor send, receipt or isolation.
+The proposed first milestone and decision table are in [Actor implementation readiness](GlobalVariablesDoneRight.md#actor-implementation-readiness). Only the region backing supplies storage for its graph. Its selected pointer width and allocator pairing follow the ordinary intrinsic region contract. Synchronous resource shadowing, cleanup and module lifetime have native evidence; relocation does not establish ordinary owner moves, Actor send, receipt or isolation.
 
 <a id="effect-held-region-ownership"></a>
 ## Whole-region ownership

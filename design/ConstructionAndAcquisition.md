@@ -1,8 +1,10 @@
 # CoD construction, bits ADTs and region acquisition
 
-Design revision: 93 · Recorded: 2026-12-03 · Status: DBMR design confirmed (modes, publication and image completion); logical result destinations, named return/receiving forms and result-bound owners confirmed; bounded structural-result and receiving source rules selected; remaining conflicts/extensions and full proofs under review; whole-document approval pending; implementation incomplete.
+Design revision: 94 · Recorded: 2026-12-03 · Status: DBMR design confirmed (modes, publication and image completion); logical result destinations, named return/receiving forms and result-bound owners confirmed; bounded structural-result and receiving source rules selected; remaining conflicts/extensions and full proofs under review; whole-document approval pending; implementation incomplete.
 
 ## Design authority
+
+R94 selects [pointer width and total backing size](#arguments-to-built-in-region-construction) and the [DBMR caller’s width precondition](#dbmr-modes) under [P-853](DesignAuthorityRegistry.md#p-853). R93 is **continued** for owner selection, construction order, native ownership and private publication. The total backing limit supersedes P-839’s payload-only maximum. [User decision](../CHANGELOG.md#h-backed-graph-ptr-bits-20261203)
 
 R93 adopts `in handle` for the [read-only interop owner](#manual-heap-placement-in-crt) under [P-852](DesignAuthorityRegistry.md#p-852). R92/P-851 is **continued** for the lending resource, allocation authority and whole-block release in `crt`. [User decision](../CHANGELOG.md#h-handle-owner-spelling-20261203)
 
@@ -775,16 +777,19 @@ Use `make region Root { … }` for an ordinary private RAM region. Declare its o
 | Optional label | Meaning | When omitted |
 | --- | --- | --- |
 | `capacity_hint` | A `UInt64` byte estimate for the initial virtual reservation and any OS-supported commitment hint. | The backend chooses an initial reservation that covers the actual allocation. |
-| `max_capacity` | A `UInt64` hard ceiling on usable payload bytes, including internal alignment padding. | Growth follows ordinary backing availability and representable extent limits. |
+| `ptr_bits` | Integer width of unsigned base-relative graph pointers. Supported values are 32 and 64. | Create a 32-bit graph. |
+| `max_backing_size` | A `UInt64` hard ceiling in bytes on the **total logical backing**, including magic, header, alignment, root and data. | The selected pointer format, host representation and backing availability bound growth. |
 | `publish_hint` | A path whose parent selects the publication filesystem for a private DBMR builder. The final name is chosen by `publish`. | The constructor selects private RAM backing. |
 
-The two byte inputs can be supplied independently or together, including for a DBMR builder. `max_capacity` bounds every placement even if a larger hint was supplied or a page was rounded up. Evaluate each written input once, in source order, before acquisition and root initialization. Unknown or repeated labels reject. Diagnose the old built-in allocator label `capacity` at its use and identify both replacements. Root-field and ordinary constructor labels retain their own meanings.
+Evaluate each option once in written order. A runtime expression may select `ptr_bits`. An unsupported value throws immediately at that option, before later options, acquisition or root initialization. Values other than 32 and 64 are reserved. Unknown or repeated labels reject. The hint can be specified independently of the hard maximum. Every allocation must fit the logical backing limit even if page rounding reserves more virtual space. Apply the smaller of the explicit maximum and the format’s representable backing size, using checked arithmetic. A 4 GiB limit for a 32-bit format covers the **whole** backing. The size of a reservation is independent of the width of its stored pointers. [Graph layout and owner rules](RegionalAndLexicalStorageRefactor.md#backed-graph-pointer-layout)
 
 ```cod
 region Packet { sequence:UInt64 }
 own region small:Packet <- make region Packet { sequence <- 1:UInt64 }
-own region bounded:Packet <- make region Packet(72:UInt64 -> max_capacity) { sequence <- 2:UInt64 }
+own region bounded:Packet <- make region Packet(72:UInt64 -> max_backing_size) { sequence <- 2:UInt64 }
 ```
+
+A catalog builder can take `requested_bits` and `limit` as inputs and use `make region Catalog(requested_bits -> ptr_bits, limit -> max_backing_size) { count <- 4u64 }`. A width of 48 throws before evaluating the limit or initializing the count. The 32-bit default applies to construction. Opening an existing DBMR requires the expected width. [DBMR modes](#dbmr-modes)
 
 ### Construction-local owner and helper initialization
 
@@ -920,7 +925,7 @@ Selection preserves the ordinary construction boundary. For a fixed-layout ctor,
 
 ### Manual heap placement in crt
 
-CoD exposes two distinct intrinsic owners in the process’s native address space.
+CoD exposes two distinct intrinsic owners in the process’s native address space. Native heap placement selects `crt` and obtains malloc-family storage. CoD uses `in handle` for loans of storage supplied by C under the provider’s own allocation and release protocol.
 
 | Owner | Authority available to ordinary CoD code |
 | --- | --- |
@@ -1082,7 +1087,7 @@ Applications and third-party libraries may provide allocation-undo frameworks wi
 
 ## Regional and lexical storage boundaries
 
-[Regional and lexical storage refactoring](RegionalAndLexicalStorageRefactor.md) owns the current direction: a regional stored graph uses relative/local references, while H-435/H-436 supports dynamic lexical capacity with separate storage locators and reference contents. A materialized lexical slot is located by its storage-scope offset; same-scope ref/ptr contents use that scope's offset convention, while other-owner contents retain their target-owner interpretation. Register/stack allocation may optimize this model when observable semantics are preserved. A lexical scope is a lifetime owner, not an implicit region. A view's binding lifetime and the referenced payload's owner remain distinct; libraries/frameworks may exploit that separation to decouple memory management from business processing.
+[Regional and lexical storage refactoring](RegionalAndLexicalStorageRefactor.md) owns the current direction: a regional stored graph uses relative/local references, while H-435/H-436 supports dynamic lexical capacity with separate storage locators and reference contents. A graph field holds a same-backing unsigned offset at the selected width. Only a lexical owner can place payload storage proved unable to enter a graph in registers or on the stack. A nongraph temporary borrow retains the actual target owner and layout. A lexical scope is a lifetime owner, not an implicit region. A view's binding lifetime and the referenced payload's owner remain distinct; libraries/frameworks may exploit that separation to decouple memory management from business processing.
 
 Construction can share an owner/access/initialization model across those domains without sharing their allocator or reference encoding. Current full-scope and ordinary-grouping boundaries retain D-17. Lexical bits construction remains available; H-478 selects reference-bearing lexical placement under D-28's one-ADT contract, whose physical layout and complete native coverage remain outstanding. No scope-region resource, lexical region-capacity hint, automatic capture permission or new outer-selector syntax is implied.
 
@@ -1126,6 +1131,8 @@ Migrate live fixtures, generated programs and examples together, and diagnose un
 
 ## DBMR modes
 
+The caller selects the expected `ptr_bits` **before opening** a published image. For example, a catalog deployment can establish the width from a manifest, a filename or its containing directory. One process can hold both formats open. Supplying the wrong width violates the caller’s precondition and is undefined behavior. Implementations document the checks they perform and the exceptions they may raise. Width-specific magic in a fixed-position prefix can detect a mismatch immediately on the opened file, before any width-dependent root or field access. Passing the documented checks gives no general guarantee that every caller precondition holds. The image’s width stays fixed when a private builder grows, trims and publishes. [Image completion and validation](#building-and-maintaining-dbmr-versions)
+
 **Design status: confirmed.** [H-DBMR-APPROVED-20261119](../CHANGELOG.md#h-dbmr-approved-20261119) covers these modes, same-filesystem publication, and image completion after writer-process exit.
 
 An image published through CoD’s intrinsic [DBMR facilities](GraphGrainedMemoryManagement.md#dbmr-as-a-storage-technique) is immutable through CoD. Any number of processes may open it readonly. A process changing a graph works in a private region and publishes a complete new image. Exclusivity belongs to that private region and requires no claim on the destination name. These operations require no file locks, sidecar markers, holder registration or acquisition retries. The C provider implements three modes.
@@ -1161,7 +1168,7 @@ Before exposing a public name, the provider finishes all writes to the image and
 
 For the catalog workload, keep version A open while a private builder outgrows its estimate for version B on the selected filesystem. Publish B under a fresh name and reopen it. Check that the image ends at the retained extent, its checksum validates and A’s reader still sees its original graph. Force a private-file flush failure and a collision at installation. In each case the destination keeps its prior state and the consumed builder releases once. Selecting which published version an application calls current is a separate operation.
 
-The final payload checksum marks completion and covers a validated extent. Exclude the checksum record from its own input. Distinguish an absent record from a valid checksum of an empty payload. Validate format, bounds, layout, root type and required references before granting graph access. Validate and map the same opened file object, including when a directory entry changes between lookup and mapping. A verified immutable image can be shared while its identity and bytes remain established. A path string alone does not establish the image’s identity.
+The final payload checksum marks completion and covers a validated extent. Exclude the checksum record from its own input. Distinguish an absent record from a valid checksum of an empty payload. For a correctly selected width, validate format, bounds, layout, root type and required references before granting graph access. The width precondition and the implementation’s published mismatch checks apply at open. Validate and map the same opened file object, including when a directory entry changes between lookup and mapping. A verified immutable image can be shared while its identity and bytes remain established. A path string alone does not establish the image’s identity.
 
 | Observation | Required result |
 | --- | --- |
