@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-03 — Command identity, environment reads and method family contracts
+
+<a id="h-entry-and-family-contracts-20261203"></a>
+**H-ENTRY-AND-FAMILY-CONTRACTS-20261203.** The project user ruled out “direct loose-file launches”, selected `os.cod_entry_name`, approved the `getenv` key, result and failure cases, and specified “OO method families 跟着所属type一起 export/import/using； free method families 独自 export/import/using；extend 时都必须精确指定”. They confirmed the explicit manager and item for `@reuse`, its omitted `throws`, and the general defining-family ceiling with “是这个意思。交给主对话落实”. [Human decision](codex://threads/01a23b12-557b-7f13-845e-9660c9be77cd)
+
+[D-15 r116→117](design/ModuleWorlds.md#source-runs-and-deployed-commands) refines the [previous command and family contract](https://github.com/complyue/cod-project/blob/b9ea37c6581e6ee363ce84a2b63d063ec2edf3e3/design/ModuleWorlds.md) under [P-840](design/DesignAuthorityRegistry.md#p-840), [P-841](design/DesignAuthorityRegistry.md#p-841) and [P-842](design/DesignAuthorityRegistry.md#p-842). Check a known empty or staged command name across deployment, caller-owned environment text across native edits, and independent member and free families of one spelling. CLI spellings for selecting a valid entry remain separately scoped.
+
+[D-17 r157→158](design/ExceptionControl.md#checked-exception-ceiling-of-a-method-family) and [D-10 r304→305](design/SymbolicDynamicScope.md#procedure-families-before-the-first-method) extend the [previous applicable-signature rule](https://github.com/complyue/cod-project/blob/b9ea37c6581e6ee363ce84a2b63d063ec2edf3e3/design/ExceptionControl.md#checked-nullpointerexception) under [P-843](design/DesignAuthorityRegistry.md#p-843). An explicit bodyless header sets the ceiling even when it omits `throws`. The first defining-module body sets it only for a family without such a header. Overload selection, unchecked errors and narrower override promises retain their rules.
+
+[D-14 r159→160](design/RegionalOwnership.md#intrinsic-field-selection-for-reuse) and [Reuse plan r11→12](design/ReuseImplementationPlan.md#4-integrate-traversal-and-region-operations) apply [P-844](design/DesignAuthorityRegistry.md#p-844) to the [existing Page traversal](https://github.com/complyue/cod-project/blob/b9ea37c6581e6ee363ce84a2b63d063ec2edf3e3/design/RegionalOwnership.md#intrinsic-field-selection-for-reuse). Verify same-owner borrowing, local checked recovery and preservation of completed offers when an unchecked child failure escapes.
+
 ## 2026-12-02 — Name the built-in region constructor inputs
 
 <a id="h-region-construction-arguments-20261202"></a>
