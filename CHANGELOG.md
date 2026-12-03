@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-03 — Clarify what a generated C regional loan carries
+
+<a id="h-c-regional-loans-20261203"></a>
+**H-C-REGIONAL-LOANS-20261203.** The project user asked whether `proc "C"` already gives C the owner information needed for relative references and requested a design correction wherever the boundary was unclear. [Original request](codex://threads/01a23b93-dbbe-76b0-b413-e37419debae8)
+
+[D-20 interop r36→37](applications/cod-booter/docs/LLVMInterop.md#regional-loans-across-callbacks) and [D-28 r56→57](design/RegionalAndLexicalStorageRefactor.md#foreign-interfaces-adapt-to-cod-semantics) **continue** H-443/P-393/P-394 and P-837. The [prior interop contract](https://github.com/complyue/cod-project/blob/1e5f8b1f0ed0fcaf2caaceaf73f7a86b94741bf2/applications/cod-booter/docs/LLVMInterop.md#native-callable-kind-and-c-linkage) distinguished callable permissions, borrowed handle words and loan contexts. The [ordinary array-view generator](https://github.com/complyue/cod-project/blob/1e5f8b1f0ed0fcaf2caaceaf73f7a86b94741bf2/applications/cod-booter/cod/providers/ProviderViews.cod) emits only a base and count. Test a second C read after a moving callback that also rebinds the selection, and after a refused grow. A linked comparator recovered the original bytes using test-supplied owner and locator. The combined production crossing and its physical interface remain implementation work. Registry r1481→1482.
+
 ## 2026-12-03 — Close temporary worktrees with each assignment
 
 <a id="h-parallel-worktree-closeout-20261203"></a>
