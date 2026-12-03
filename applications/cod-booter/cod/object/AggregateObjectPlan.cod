@@ -872,8 +872,8 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                 (plans[at] <- make BindRegion { input <- input }):void
             };
             RegionLocalTransfer { val source <-, val acquisition <-, } -> {
-                case plans[acquisition] of {
-                    BindRegion { val input <-, } -> {
+                case cases[acquisition] of {
+                    RegionLocalAcquisition { val input <-, } -> {
                         (plans[at] <- make TransferRegion { source <- source; input <- input }):void
                     };
                     _ -> { return at }
