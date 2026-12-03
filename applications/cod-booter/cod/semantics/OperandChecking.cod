@@ -2709,6 +2709,7 @@ func contiguous_regional_bytes(nodes:const ExprNodes in N, names:const NameBindi
             PreparedArrayConstruction { val placement <-, val owner <- owner_site, val element <-, } ->
                 placement != no_node() && owner == owner_site && element == ByteArrayElement &&
                 facts[selected].allocation_owner == owner_site;
+            PreparedManagedArrayConstruction -> facts[selected].allocation_owner == owner_site;
             _ -> false
         }) return true;
         if (names[selected].kind != local_binding()) return false;
