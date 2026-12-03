@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-03 — Reuse a canonical-path miss during visit insertion
+
+<a id="k-canonical-path-miss-20261203"></a>
+**K-CANONICAL-PATH-MISS-20261203.** Audit W15 traced the [first lookup and source open](https://github.com/complyue/cod-project/blob/d781028486ac7d0ca0d9832c55972ad653bcd0c0/applications/cod-booter/cod/graph/ModuleGraph.cod#L3775) and the [repeated hash and probe](https://github.com/complyue/cod-project/blob/d781028486ac7d0ca0d9832c55972ad653bcd0c0/applications/cod-booter/cod/StringTable.cod#L91). [Module graph r106→107](applications/cod-booter/docs/ModuleGraph.md#module-index-and-visit-policy) **continues** P-680/P-681 and the [publication decision](#k-graph-backing-and-visit-publication-20261201). Design cleared reusing scalar lookup results within the same path selection and graph operation. A bucket rebuild requires placement in the new buckets. A failed child open still consumes neither a string entry nor a visit. Implementation and linked verification belong to development mainline.
+
+## 2026-12-03 — Correct the seed guidance for writable growth, fills and copy
+
+<a id="k-seed-writable-schedules-20261203"></a>
+**K-SEED-WRITABLE-SCHEDULES-20261203.** Audit W16 found the [r205–r207 proof schedules](https://github.com/complyue/cod-project/blob/d781028486ac7d0ca0d9832c55972ad653bcd0c0/design/ImplementationArchitecture.md#completing-the-writable-array-growth-procedures) still prescribed after [checked-seed retirement](#h-seed-shared-switch-retirement-20261126). [Architecture r233→234](design/ImplementationArchitecture.md#completing-the-writable-array-growth-procedures) **continues** P-682/P-683. The [current seed](https://github.com/complyue/cod-project/blob/d781028486ac7d0ca0d9832c55972ad653bcd0c0/cod/lang_seed_bodies.hh#L13475) completes recorded requirements and seals once. The guidance retains allocator forwarding, ordered fill and prefix copy, publication on success, old backing on failure, and forward byte transfer with overlapping loans. Registry r1486→1487.
+
 ## 2026-12-03 — Reserve `in handle` for the native C virtual owner
 
 <a id="h-handle-owner-spelling-20261203"></a>
