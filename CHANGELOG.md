@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-02 — Prove unchecked preparation failure before a consuming call enters
+
+<a id="k-booter-unchecked-preparation-arrival-20261202"></a>
+**K-BOOTER-UNCHECKED-PREPARATION-ARRIVAL-20261202.** The checked compiler links the original `ConsumingEntry` with its unannotated preparation failure. A failed later argument keeps the updated region live through the caller's catch and release. A failure after entry runs the callee's reached cleanup and releases the region before the caller catches it. The completed proof uses the concrete nominal preparation failure and excludes an applicable entered origin. The same-nominal and opaque entered controls reject a read of the original holder and preserve prior outputs. [Implementation](https://github.com/complyue/cod-project/commit/329fb8a47e0d28004892733ed06d9d525a13339b) · [Consuming calls](design/ExceptionControl.md#e4--consuming-calls-and-results)
+
 ## 2026-12-02 — Publish and select a fixed named method family
 
 <a id="k-booter-fixed-named-family-views-20261202"></a>
