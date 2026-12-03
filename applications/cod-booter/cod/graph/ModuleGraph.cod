@@ -2115,7 +2115,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     ref member_fields = make MemberFields(member_capacity, make MemberField {
         declaration <- no_node();
         target <- make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
-        mode <- ValueFormal; readonly <- false; fixed <- false; next <- no_node(); ordinal <- no_node();
+        mode <- ValueFormal; readonly <- false; fixed <- false; raw_target <- false; next <- no_node(); ordinal <- no_node();
         object_offset <- no_node(); object_words <- no_node()
     });
     ref members = make ConcreteMembers {

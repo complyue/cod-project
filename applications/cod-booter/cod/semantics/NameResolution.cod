@@ -4636,14 +4636,15 @@ func resolve_header_types(source:const SourceBytes in S, nodes:const ExprNodes i
     };
 }
 
-enum FormalNameRole:UInt8 { OrdinaryParameters, OtherCallableParameters, AggregateFields, }
+enum FormalNameRole:UInt8 { OrdinaryParameters, OtherCallableParameters, AggregateFields, GenericProductFields, }
 
 func resolve_ordinary_formal(source:const SourceBytes in S, nodes:const ExprNodes in N,
     bindings:NameBindings in B, work:NameWork in W, state:NameState in R, parameter:UInt64,
     formal:const FormalSites in F, binding:const BindingSites in F, names:FormalNameRole) -> void
     where {const owner S, const owner N, owner B, owner W, owner R, const owner F} {
     val fixed <- formal_binding_is_fixed(nodes, state.syntax_revision, state.syntax_used, parameter);
-    val field <- names == (AggregateFields:FormalNameRole);
+    val generic_field <- names == (GenericProductFields:FormalNameRole);
+    val field <- names == (AggregateFields:FormalNameRole) || generic_field;
     if (fixed && names != (OrdinaryParameters:FormalNameRole) &&
         !(field && (formal.mode == ReferenceFormal || formal.mode == PointerFormal))) {
         reject_name(state, parameter, unsupported_fixed_formal());
@@ -4651,14 +4652,17 @@ func resolve_ordinary_formal(source:const SourceBytes in S, nodes:const ExprNode
     };
     # Field labels share a duplicate-check extent. An annotation borrows the
     # enclosing namespace, ending before the first label.
-    val owner_past <- if (names == (AggregateFields:FormalNameRole)) { (state.first) } else { (state.used) };
+    val owner_past <- if (field) { (state.first) } else { (state.used) };
     resolve_type_annotation(source, nodes, bindings, work, state, binding.annotation, owner_past, false, false);
     if (state.diagnostic != 0:UInt8) return;
     val raw_extent <- formal.mode == PointerFormal && bindings[binding.target_type].kind == builtin_void() &&
         ((field && binding.owner_name == no_node()) ||
          (names == (OrdinaryParameters:FormalNameRole) && binding.owner_name < state.syntax_used));
+    val target_kind <- bindings[binding.target_type].kind;
+    val raw_array_field <- field && formal.mode == ReferenceFormal &&
+        (target_kind == array_type() || (generic_field && array_application_binding(target_kind)));
     if (formal_raw_target(nodes, state.syntax_revision, state.syntax_used, parameter) &&
-        !(raw_extent || (field && formal.mode == ReferenceFormal && bindings[binding.target_type].kind == array_type()))) {
+        !(raw_extent || raw_array_field)) {
         reject_name(state, parameter, unsupported_ordinary_construction());
         return
     };
@@ -4667,7 +4671,7 @@ func resolve_ordinary_formal(source:const SourceBytes in S, nodes:const ExprNode
         reject_name(state, parameter, invalid_direct_string_place());
         return
     };
-    if (names == (AggregateFields:FormalNameRole)) {
+    if (field) {
         if (lookup(source, nodes, work, binding.name, state.first, state.used) != no_node()) {
             reject_name(state, binding.name, duplicate_binding());
             return
@@ -4708,7 +4712,8 @@ func resolve_formals(source:const SourceBytes in S, nodes:const ExprNodes in N, 
     for (unused in 0:UInt64 .. state.syntax_used) {
         if (parameter == no_node()) return;
         shape <- inspect_formal(nodes, state.syntax_revision, state.syntax_used, parameter, formal);
-        if (shape == HereFormalSyntax && names != (AggregateFields:FormalNameRole)) {
+        if (shape == HereFormalSyntax &&
+            names != (AggregateFields:FormalNameRole) && names != (GenericProductFields:FormalNameRole)) {
             resolve_here_formal(source, nodes, bindings, work, state, parameter, formal.signature);
         } else {
             if (shape != OrdinaryFormal ||
@@ -5417,7 +5422,7 @@ func bind_generic_product_fields(source:const SourceBytes in S, nodes:const Expr
             owner_binding(), duplicate_binding());
         if (state.diagnostic != 0:UInt8) return
     };
-    resolve_formals(source, nodes, bindings, work, state, product.fields, AggregateFields:FormalNameRole)
+    resolve_formals(source, nodes, bindings, work, state, product.fields, GenericProductFields:FormalNameRole)
 }
 
 func resolve_module_types(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
