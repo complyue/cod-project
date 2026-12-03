@@ -171,7 +171,7 @@ using "./NameResolution.cod" {
 using "./../syntax/ParserStorage.cod" { ReadinessAssertionSites, inspect_ref_readiness_assertion };
 using "./../syntax/ParserStorage.cod" ExprPayload { PrecedingAddition, PrecedingNamedMethod };
 using "./../syntax/ParserStorage.cod" ExprPayload {
-    AnnotatedBinding, ArgumentItem, BlockSyntax, Conditional, LocalBinding,
+    AnnotatedBinding, ArgumentItem, BlockSyntax, Conditional, LocalBinding, Formal, ValueResult,
     ArithmeticExpression, ComparisonExpression, Negation, Conjunction, Disjunction
 };
 using "./../syntax/ParserStorage.cod" { completion_syntax, CompletionSyntax { ReturnCompletion, ContinueCompletion } };
@@ -313,6 +313,7 @@ export array OperandFacts[UInt64]:OperandFact;
 # place-layout and loan facts. Bit 11 requires a regional owner. Bits 12
 # through 17 hold independent product, context and statement facts.
 # Bits 18 and 19 record checked host argument count and item operands.
+# Bit 20 records a named method's potentially receiving-sensitive addition.
 # Bit 21 suppresses a private host-dependent callable with no entered caller.
 # Bits 22 and 23 hold omitted-result and fixed-signature facts.
 # Bytes 3 and 4 retain the addition call and its copy modes.
@@ -484,6 +485,14 @@ func has_addition_fixed_context(facts:const OperandFacts in F, at:UInt64) -> boo
 
 func set_addition_fixed_context(facts:OperandFacts in F, at:UInt64, enabled:bool) -> void where {owner F} {
     (facts[at].operation_checks <- with_operand_flag(facts[at].operation_checks, 16384:UInt64, enabled)):void
+}
+
+func named_operator_lookup(facts:const OperandFacts in F, at:UInt64) -> bool where {const owner F} {
+    return facts[at].operation_checks / 1048576:UInt64 % 2:UInt64 != 0:UInt64
+}
+
+func mark_named_operator_lookup(facts:OperandFacts in F, at:UInt64) -> void where {owner F} {
+    (facts[at].operation_checks <- with_operand_flag(facts[at].operation_checks, 1048576:UInt64, true)):void
 }
 
 export func is_statement_operand(facts:const OperandFacts in F, at:UInt64) -> bool where {const owner F} {
@@ -6567,7 +6576,7 @@ func named_value_predecessor(contracts:const ModuleInterfaces in I, header:Inter
 }
 
 func bind_named_value_call(links:NameWork in L, views:SuppliedViews in H, at:UInt64, header:InterfaceRow,
-    local_family:UInt64, preceding:bool) -> void where {owner L, owner H} {
+    local_family:UInt64, preceding:bool, receiving:bool) -> void where {owner L, owner H} {
     links[at].imported_kind <- scalar_u64();
     links[at].imported_callable_kind <- CheckedFunction;
     if (header != (no_node()):InterfaceRow) {
@@ -6577,7 +6586,7 @@ func bind_named_value_call(links:NameWork in L, views:SuppliedViews in H, at:UIn
         links[at].imported_numeric_fault <- true
     };
     (views[at] <- make BoundNamedValueCall {
-        header <- header; local_family <- local_family; preceding <- preceding
+        header <- header; local_family <- local_family; preceding <- preceding; receiving <- receiving
     }):void
 }
 
@@ -6658,6 +6667,7 @@ func prepare_named_value_use(nodes:const ExprNodes in N, names:const NameBinding
         _ -> false
     };
     val family <- no_node();
+    val receiving <- false;
     if (preceding) {
         val definition <- enclosing_callable(nodes, names, names[at].scope);
         if (definition >= used || links[definition].imported_interface != header)
@@ -6667,8 +6677,11 @@ func prepare_named_value_use(nodes:const ExprNodes in N, names:const NameBinding
             path <- no_node(); resource <- no_node(); local <- no_node(); members <- no_node();
             symbolic <- false; mode <- UseResource; nature <- OrdinaryResource
         };
-        if (inspect_module_selection(nodes, revision, used, selected[site:AstRow].selection_site:UInt64, written) == SelectionReady &&
-            written.mode == ImportResource) {
+        if (inspect_module_selection(nodes, revision, used,
+            selected[site:AstRow].selection_site:UInt64, written) != SelectionReady)
+            return operand_problem(report, at, unproved_call_target());
+        if (written.mode == ImportResource) {
+            receiving <- true;
             for (definition in 0:UInt64 .. used) {
                 if (names[definition].declaration == definition && named_override(links, definition) &&
                     links[definition].imported_interface == header) {
@@ -6691,7 +6704,7 @@ func prepare_named_value_use(nodes:const ExprNodes in N, names:const NameBinding
             }
         }
     };
-    bind_named_value_call(links, supplied, at, header, family, preceding);
+    bind_named_value_call(links, supplied, at, header, family, preceding, receiving);
     if (required == no_node()) { (required <- at):void };
     return true
 }
@@ -6712,7 +6725,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
     val target <- names[callee].declaration;
     if (names[callee].kind == callable_binding() && target < used &&
         (named_value_export(links, target) || named_value_method(links, target))) {
-        bind_named_value_call(links, supplied, at, links[target].imported_interface, target, false);
+        bind_named_value_call(links, supplied, at, links[target].imported_interface, target, false, named_override(links, target));
         if (required == no_node()) { (required <- at):void };
         return true
     };
@@ -8095,7 +8108,9 @@ export func append_named_value_interfaces(nodes:const ExprNodes in N, names:cons
                 row <- next:InterfaceRow;
                 write_interface_header(interfaces[row], module, method, 0:UInt8, scalar_u64(), 0:UInt64);
                 if (admitted && base != no_node()) { (interfaces[row].native_function <- base + method):void };
-                interfaces[row].payload <- make NamedValueMethod { formal_kind <- kind; entry_admitted <- admitted };
+                interfaces[row].payload <- make NamedValueMethod {
+                    formal_kind <- kind; entry_admitted <- admitted; operator_lookup <- named_operator_lookup(facts, method)
+                };
                 next <- next + 1:UInt64;
                 (method <- links[method].next_method):void
             };
@@ -8120,6 +8135,15 @@ export func append_named_value_interfaces(nodes:const ExprNodes in N, names:cons
                     if (!replaced) {
                         if (next >= interfaces.size) return no_node();
                         interfaces[next:InterfaceRow] <- imported[row];
+                        case imported[row].payload of {
+                            NamedValueMethod { val lookup <- operator_lookup, } | lookup -> {
+                                interfaces[next:InterfaceRow].native_function <- no_node();
+                                (interfaces[next:InterfaceRow].payload <- make NamedValueMethod {
+                                    formal_kind <- kind; entry_admitted <- false; operator_lookup <- true
+                                }):void
+                            };
+                            _ -> {}
+                        };
                         (next <- next + 1:UInt64):void
                     }
                 }
@@ -10033,7 +10057,7 @@ func consider_named_value(facts:const OperandFacts in F, actual:UInt64, kind:UIn
 
 func check_named_value_call(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     facts:OperandFacts in F, interfaces:const ModuleInterfaces in I, published:UInt64, at:UInt64,
-    header:InterfaceRow, family:UInt64, used:UInt64, revision:UInt64, source_only:bool) -> UInt8
+    header:InterfaceRow, family:UInt64, used:UInt64, revision:UInt64, source_only:bool, receiving:bool) -> UInt8
     where {const owner N, const owner B, const owner L, owner F, const owner I} {
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
     val argument <- no_node();
@@ -10087,7 +10111,8 @@ func check_named_value_call(nodes:const ExprNodes in N, names:const NameBindings
     if (best.ambiguous) return ambiguous_value_call();
     if (best.interface != absent) {
         if (!(case interfaces[best.interface].payload of {
-            NamedValueMethod { val admitted <- entry_admitted, } -> admitted;
+            NamedValueMethod { val admitted <- entry_admitted, val lookup <- operator_lookup, } ->
+                admitted && (!receiving || !lookup);
             _ -> false
         }) || (!source_only && interfaces[best.interface].native_function == no_node())) return unproved_call_target()
     };
@@ -12916,6 +12941,8 @@ func named_value_body_operation(nodes:const ExprNodes in N, names:const NameBind
             BooleanLiteral -> true;
             Parenthesized -> true;
             ArgumentItem -> true;
+            Formal -> true;
+            ValueResult -> true;
             PrecedingNamedMethod -> true;
             ReturnValue -> true;
             BlockItem -> true;
@@ -12965,10 +12992,10 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     val writer_piece <- no_node();
     if (at < views.size) {
         case views[at] of {
-            BoundNamedValueCall { val header <-, val family <- local_family, val preceding <-, } -> {
+            BoundNamedValueCall { val header <-, val family <- local_family, val preceding <-, val receiving <-, } -> {
                 if (!preceding) { (mark_receiving_dependency(nodes, names, links, facts, at, used)):void };
                 return check_named_value_call(nodes, names, links, facts, interfaces, published, at,
-                    header, family, used, revision, source_only)
+                    header, family, used, revision, source_only, receiving)
             };
             PreparedSumConstruction { val definition <-, val first_argument <-, val owner_site <-, } -> {
                 return check_sum_constructor_use(nodes, names, links, facts, views, at, definition, first_argument,
@@ -13888,7 +13915,11 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             binary.relation != Equal);
     if (operator == ArithmeticBinary) {
         if (binary.arithmetic == Addition) {
-            mark_receiving_dependency(nodes, names, links, facts, at, used);
+            val method <- enclosing_callable(nodes, names, names[at].scope);
+            if (method < used) {
+                if (links[method].addition_method) { (set_addition_fixed_context(facts, method, false)):void };
+                if (named_value_method(links, method)) { (mark_named_operator_lookup(facts, method)):void }
+            };
             if (names[at].kind != 0:UInt8)
                 return check_addition_use(nodes, names, links, selected, facts, interfaces, published,
                     at, at, binary, no_node(), no_node(), used, revision)

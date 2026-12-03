@@ -5901,6 +5901,15 @@ func record_extent_publication(nodes:const ExprNodes in N, work:NameWork in W, s
     reject_name(state, if (site == definition) { raw } else { site }, unsupported_module_declaration())
 }
 
+func record_callable_publication(nodes:const ExprNodes in N, work:NameWork in W, state:NameState in R,
+    definition:UInt64, site:UInt64) -> void where {const owner N, owner W, owner R} {
+    if (!work[definition].addition_method && (named_value_method(work, definition) ||
+        work[definition].next_method != no_node())) {
+        set_named_value_export(work, definition, true)
+    };
+    record_extent_publication(nodes, work, state, definition, site)
+}
+
 func resolve_publication(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
                           work:NameWork in W, state:NameState in R, name:UInt64) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
@@ -5925,11 +5934,7 @@ func resolve_publication(source:const SourceBytes in S, nodes:const ExprNodes in
             reject_name(state, name, unproved_module_binding());
             return
         };
-        if (!work[definition].addition_method && (named_value_method(work, definition) ||
-            work[definition].next_method != no_node())) {
-            set_named_value_export(work, definition, true)
-        };
-        record_extent_publication(nodes, work, state, definition, name);
+        record_callable_publication(nodes, work, state, definition, name);
         if (state.diagnostic != 0:UInt8) return
     };
     remember(bindings, name, bindings[found].declaration, bindings[found].kind);
@@ -6010,7 +6015,7 @@ func resolve_module_form(source:const SourceBytes in S, nodes:const ExprNodes in
     if (mode == ModuleCallable || mode == ModuleCallablePromise || mode == CProvider ||
         mode == CEntry) {
         if (published && mode == ModuleCallable) {
-            record_extent_publication(nodes, work, state, bindings[form].declaration, form);
+            record_callable_publication(nodes, work, state, bindings[form].declaration, form);
             if (state.diagnostic != 0:UInt8) return
         };
         resolve_callable(source, nodes, bindings, work, state, form);
