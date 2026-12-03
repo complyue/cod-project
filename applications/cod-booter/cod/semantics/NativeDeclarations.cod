@@ -112,7 +112,7 @@ using "./../graph/ModuleExportStorage.cod" {
     CallableUseProofs, checked_callable_context,
     ModuleInterfaceRow, ModuleInterfaces, find_interface, write_interface_header, enum_type, sum_type, checked_aggregate_storage,
     array_length_family_interface, source_text_family_interface, text_writer_family_interface, ScopedRoutineContracts,
-    InterfacePayload { NoInterfacePayload, CheckedTextReceiver, CheckedLocalTextRoutine, CheckedSourceLoanSignature, CheckedNiladicProcedureSignature, CheckedTextWriter, CheckedRegionalSignature }, constructor_type,
+    InterfacePayload { NoInterfacePayload, CheckedTextReceiver, CheckedLocalTextRoutine, CheckedSourceLoanSignature, CheckedNiladicProcedureSignature, CheckedTextWriter, CheckedRegionalSignature, CheckedReadonlyMemberSignature }, constructor_type,
     AggregateStorage { UnprovedAggregate, CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate },
 };
 using "./DeclarationTypes.cod" { DeclaredType, describe_type, type_module, type_identity, interior_nul_in_c_string,
@@ -1752,7 +1752,7 @@ export data SuppliedView =
     CheckedNiladicProcedure {} |
     ImportedNiladicProcedure {} |
     ImportedExtentFunction {} |
-    ImportedRegionalCall {} |
+    ImportedProductLoanCall {} |
     BoundHostProcessExit {} |
     BoundHostWorkingDirectory {} |
     CheckedScalarPredicateCall {} |
@@ -8637,7 +8637,7 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
                                selected:const SelectedExports in E, work:const NameWork in W,
                                views:const SuppliedViews in V, routines:const ScopedRoutineContracts in H,
                                used:UInt64, revision:UInt64, defining_module:UInt64, start:UInt64,
-                               has_regional_signatures:bool, object_base:UInt64, contracts:ModuleInterfaces in C,
+                               has_checked_loan_signatures:bool, object_base:UInt64, contracts:ModuleInterfaces in C,
                                report:NativeDeclarationResult in R) -> UInt64
     where {const owner N, const owner B, const owner E, const owner W, const owner V, const owner H, owner C,
         owner R} {
@@ -8681,7 +8681,7 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
     val array_read_completion <- NoArrayRead;
     val source_writer <- NoSourceWriter;
     val scalar_source_body <- false;
-    val regional_header <- (no_node()):InterfaceRow;
+    val loan_header <- (no_node()):InterfaceRow;
     for (at in 0:UInt64 .. used) {
         kind <- names[at].kind;
         shape <- inspect_declaration(nodes, revision, used, at, declaration);
@@ -8701,10 +8701,10 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
                 if (ordinary &&
                     !find_signature_clause(nodes, revision, used, callable.signature,
                         ThrowsSignatureClause, failure)) return no_node();
-                if (ordinary && has_regional_signatures) {
-                    regional_header <- find_interface(contracts, start, defining_module, at);
-                    if (regional_header != (no_node()):InterfaceRow && (case contracts[regional_header].payload of {
-                        CheckedRegionalSignature -> true; _ -> false
+                if (ordinary && has_checked_loan_signatures) {
+                    loan_header <- find_interface(contracts, start, defining_module, at);
+                    if (loan_header != (no_node()):InterfaceRow && (case contracts[loan_header].payload of {
+                        CheckedRegionalSignature -> true; CheckedReadonlyMemberSignature -> true; _ -> false
                     })) { (ordinary <- false):void }
                 };
                 source_handle <- ordinary &&

@@ -2655,16 +2655,15 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         }
     };
     val object_base <- if (native) { (progress[0:UInt64].function_base) } else { no_node() };
-    # These callable rows carry closed caller requirements. Reserve the
-    # defining header before the declaration-only publisher stages fallbacks.
-    val regional_prefix <- native_prefix;
-    if (operands.regional_roles) {
-        (regional_prefix <- append_callable_interfaces(nodes, names, work, facts, views, routines, staged, count, used,
+    # Publish completed loan signatures before declaration-only fallbacks.
+    val loan_prefix <- native_prefix;
+    if (operands.regional_roles || result.has_closed_application) {
+        (loan_prefix <- append_callable_interfaces(nodes, names, work, facts, views, routines, staged, count, cases, used,
             revision, publication.module_identity, false, true, object_base, native_prefix, staged_interfaces, operands)):void
     };
-    val interfaces <- if (regional_prefix == no_node()) { no_node() } else {
+    val interfaces <- if (loan_prefix == no_node()) { no_node() } else {
         publish_interfaces(nodes, names, selected, work, views, routines, used, revision, publication.module_identity,
-            regional_prefix, regional_prefix != native_prefix, object_base, staged_interfaces, interface_report)
+            loan_prefix, loan_prefix != native_prefix, object_base, staged_interfaces, interface_report)
     };
     if (interface_report.diagnostic != 0:UInt8) {
         delivered <- report_graph_rejection(source, lines, diagnostic, module_binding_failed(),
@@ -2702,7 +2701,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             staged_interfaces, publication.module_identity, interfaces, used, revision, operands)):void
     };
     if (interfaces != no_node() && (native || declared != no_node() || source_cases)) {
-        (interfaces <- append_callable_interfaces(nodes, names, work, facts, views, routines, staged, count, used,
+        (interfaces <- append_callable_interfaces(nodes, names, work, facts, views, routines, staged, count, cases, used,
             revision, publication.module_identity, declared == no_node(), false,
                                                   object_base, interfaces, staged_interfaces,
                                                       operands)):void;
