@@ -205,6 +205,7 @@ export data NameWorkSlot {
     arm_case:UInt64,
     sum_loan_formals:bool,
     value_product_signature:bool,
+    published_extent_function:bool,
     addition_method:bool,
     addition_use:bool,
     preceding_addition:InterfaceRow,
@@ -1330,6 +1331,7 @@ func link_entries(nodes:const ExprNodes in N, work:NameWork in W, revision:UInt6
         work[at].arm_case <- no_node();
         work[at].sum_loan_formals <- false;
         work[at].value_product_signature <- false;
+        work[at].published_extent_function <- false;
         work[at].addition_method <- false;
         work[at].addition_use <- false;
         work[at].preceding_addition <- (no_node()):InterfaceRow;
@@ -5552,9 +5554,60 @@ func private_extent_formal(nodes:const ExprNodes in N, work:const NameWork in W,
     return no_node()
 }
 
+# A fixed readonly geometry signature can reach ordinary checked publication.
+# The bound operand pass establishes the exact builtin type and owner role.
+func record_extent_publication(nodes:const ExprNodes in N, work:NameWork in W, state:NameState in R,
+    definition:UInt64, site:UInt64) -> void where {const owner N, owner W, owner R} {
+    val used <- state.syntax_used;
+    val revision <- state.syntax_revision;
+    val raw <- private_extent_formal(nodes, work, definition, used, revision);
+    if (raw == no_node()) return;
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    ref first = make UInt64 { no_node() };
+    ref formal = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal };
+    ref binding = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    if (inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable ||
+        !callable.function_form || callable.body >= used || work[definition].next_method != no_node() ||
+        !signature_formals(nodes, revision, used, callable.signature, first) ||
+        first != raw || work[raw].next != no_node() ||
+        inspect_formal(nodes, revision, used, raw, formal) != OrdinaryFormal ||
+        inspect_binding(nodes, revision, used, formal.binding, binding) != TypedBinding ||
+        !binding.readonly || binding.owner_name >= used) {
+        reject_name(state, if (site == definition) { raw } else { site }, unsupported_module_declaration());
+        return
+    };
+    ref clause = make SignatureSites {
+        previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
+    };
+    val next <- callable.signature;
+    val result <- false;
+    val owner_seen <- false;
+    val shape <- InvalidSignature;
+    for (position in 0:UInt64 .. 3:UInt64) {
+        shape <- inspect_signature(nodes, revision, used, next, clause);
+        if (shape == SignatureHead && result && owner_seen) {
+            (work[definition].published_extent_function <- true):void;
+            return
+        };
+        if (shape == ValueResultClause && !result && !clause.readonly) {
+            (result <- true):void
+        } else {
+            if (shape != OwnerSignatureClause || owner_seen || !clause.readonly) {
+                reject_name(state, if (site == definition) { raw } else { site }, unsupported_module_declaration());
+                return
+            };
+            (owner_seen <- true):void
+        };
+        (next <- clause.previous):void
+    };
+    reject_name(state, if (site == definition) { raw } else { site }, unsupported_module_declaration())
+}
+
 func resolve_publication(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
-                          work:const NameWork in W, state:NameState in R, name:UInt64) -> void
-    where {const owner S, const owner N, owner B, const owner W, owner R} {
+                          work:NameWork in W, state:NameState in R, name:UInt64) -> void
+    where {const owner S, const owner N, owner B, owner W, owner R} {
     val found <- lookup(source, nodes, work, name, 0:UInt64, state.module_names);
     val symbolic <- name_syntax(nodes, state.syntax_used, name) == SymbolicName;
     if (found == no_node()) {
@@ -5574,10 +5627,9 @@ func resolve_publication(source:const SourceBytes in S, nodes:const ExprNodes in
         check_sum_publication(nodes, work, state, bindings[found].declaration, name);
         if (state.diagnostic != 0:UInt8) return
     };
-    if (bindings[found].kind == callable_binding() && private_extent_formal(nodes, work,
-        bindings[found].declaration, state.syntax_used, state.syntax_revision) != no_node()) {
-        reject_name(state, name, unsupported_module_declaration());
-        return
+    if (bindings[found].kind == callable_binding()) {
+        record_extent_publication(nodes, work, state, bindings[found].declaration, name);
+        if (state.diagnostic != 0:UInt8) return
     };
     remember(bindings, name, bindings[found].declaration, bindings[found].kind);
 }
@@ -5657,12 +5709,8 @@ func resolve_module_form(source:const SourceBytes in S, nodes:const ExprNodes in
     if (mode == ModuleCallable || mode == ModuleCallablePromise || mode == CProvider ||
         mode == CEntry) {
         if (published && mode == ModuleCallable) {
-            val private_formal <- private_extent_formal(nodes, work, bindings[form].declaration,
-                state.syntax_used, state.syntax_revision);
-            if (private_formal != no_node()) {
-                reject_name(state, private_formal, unsupported_module_declaration());
-                return
-            }
+            record_extent_publication(nodes, work, state, bindings[form].declaration, form);
+            if (state.diagnostic != 0:UInt8) return
         };
         resolve_callable(source, nodes, bindings, work, state, form);
         return;
