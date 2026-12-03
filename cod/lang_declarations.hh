@@ -88,6 +88,7 @@ class ModuleBinder {
     std::map<std::string, Resource> exports;
     std::vector<std::string> public_order;
     std::vector<DefaultSelection> defaults;
+    std::optional<size_t> managed_array_claim;
     bool publication_ready = false;
   };
   std::vector<ModuleNames> modules_;
@@ -1277,10 +1278,12 @@ class ModuleBinder {
       valid &= check_schema_part(diagnostics, [&] {
         if (!names.insert(field.name).second)
           fail(field.at, "duplicate field '" + field.name + "' of '" + definition.name + "'");
-        if (field.raw_target) implementation_gap(field.at, "raw stored targets in generic products");
         auto type = nominal_recipe_type(field.type, definition, field.at);
         const auto mode = place_kind(field.declaration_kind.empty() || field.declaration_kind == "val",
                                      field.declaration_kind == "ref");
+        if (field.raw_target && (mode != PlaceKind::reference ||
+            (type.kind != Type::array && type.kind != Type::array_application)))
+          implementation_gap(field.at, "raw generic fields outside non-null array references");
         if (type.kind != Type::parameter && !nominal_application(type) &&
             !scalar_type(type) && type.kind != Type::product && type.kind != Type::sum &&
             !(type.kind == Type::array && mode != PlaceKind::value))
@@ -2317,6 +2320,27 @@ class ModuleBinder {
     }
   }
 
+  void bind_managed_array_claim(size_t module) {
+    auto &names = modules_.at(module);
+    const auto family_name = names.callables.find("claim_vector_cells");
+    const auto manager = names.types.find("Offers");
+    if (family_name == names.callables.end() || manager == names.types.end()) return;
+    const auto &family = program_.families.at(family_name->second);
+    if (family.module != module || family.imported_from || !family.union_members.empty() ||
+        !family.declarations.empty() || family.methods.size() != 1) return;
+    const auto id = family.methods.front();
+    const auto &method = program_.methods.at(id);
+    const auto roles = method.input_owners();
+    const auto formals = method.input_parameters();
+    if (method.module != module || method.interpretation || method.parameters.size() != 2 ||
+        method.parameters.front() != manager->second || method.parameters.back() != Type::uint64 ||
+        roles.size() != 1 || roles.front().read_only || formals.size() != 2 ||
+        formals.front().owner != roles.front().name || formals.front().read_only ||
+        !formals.back().owner.empty() || !method.result.fitted_extent() ||
+        method.result.owner != roles.front().name) return;
+    names.managed_array_claim = id;
+  }
+
   bool register_source_modules(const SourceProgram &source, CompilationDiagnostics &diagnostics) {
     modules_.resize(source.modules.size());
     std::optional<size_t> print_symbol;
@@ -2345,6 +2369,7 @@ class ModuleBinder {
     }
     if (!registered || diagnostics.has_error() || !diagnostics.continue_work()) return false;
     check_native_type_names();
+    if (source.bundled_reuse_vector) bind_managed_array_claim(*source.bundled_reuse_vector);
     return true;
   }
 

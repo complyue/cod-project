@@ -683,6 +683,61 @@ class LLVMEmission {
                    b_.CreateStructGEP(array_header_, storage, 1));
   }
 
+  void check_array_size(llvm::Value *count, llvm::Value *capability, const ArrayStorageLayout &layout,
+                        const Location &at) {
+    auto *fits = block("array.size.valid"), *overflow = block("array.size.overflow");
+    b_.CreateCondBr(b_.CreateICmpULE(count, integer(layout.largest_count)), fits, overflow);
+    b_.SetInsertPoint(overflow);
+    auto *invalid = block("array.region.unrepresentable"), *unavailable = block("array.lexical.unrepresentable");
+    b_.CreateCondBr(b_.CreateExtractValue(capability, 0), invalid, unavailable);
+    b_.SetInsertPoint(invalid);
+    fail_path(ExceptionCategory::invalid_capacity, at);
+    b_.SetInsertPoint(unavailable);
+    fail_path(ExceptionCategory::out_of_memory, at);
+    b_.SetInsertPoint(fits);
+  }
+
+  llvm::Value *claim_managed_array(const Expression &expr, const CheckedOperation &fact, llvm::Value *count) {
+    if (!fact.callee) {
+      emit_expression(*expr.construction_reuser);
+      if (reachable()) throw std::logic_error("managed acquisition without its checked call");
+      return nullptr;
+    }
+    std::vector<llvm::Value *> owners;
+    auto *manager = prepare_argument(expr, 0, &owners);
+    if (!reachable()) return nullptr;
+    const auto method = program_->instances.at(*fact.callee).method;
+    auto *outcome = native_call(expr, methods_.at(method), method, {manager, pack(count, Type::uint64)}, nullptr, owners);
+    return view_address(propagate(outcome));
+  }
+
+  llvm::Value *initialize_managed_array(const Expression &expr, const ArrayStorageLayout &layout,
+                                        const Type &element, llvm::Value *capability, llvm::Value *selection,
+                                        llvm::Value *requested, llvm::Value *fill_value) {
+    auto *reuse = block("array.fit.hit"), *fresh = block("array.fit.miss"), *ready = block("array.fit.selected");
+    b_.CreateCondBr(b_.CreateIsNotNull(selection), reuse, fresh);
+    b_.SetInsertPoint(reuse);
+    auto *owner = b_.CreateExtractValue(capability, 1);
+    auto *hit = region_address(owner, extent_word(selection, extent_offset), extent_word(selection, extent_bytes));
+    auto *fitted = extent_word(selection, extent_count);
+    auto *reuse_from = b_.GetInsertBlock();
+    b_.CreateBr(ready);
+    b_.SetInsertPoint(fresh);
+    check_array_size(requested, capability, layout, expr.at);
+    auto *miss = allocate_extent(capability, array_storage_bytes(requested, layout), layout.alignment, expr.at);
+    auto *fresh_from = b_.GetInsertBlock();
+    b_.CreateBr(ready);
+    b_.SetInsertPoint(ready);
+    auto *chosen = b_.CreatePHI(b_.getPtrTy(), 2, "array.storage");
+    chosen->addIncoming(hit, reuse_from);
+    chosen->addIncoming(miss, fresh_from);
+    auto *count = b_.CreatePHI(b_.getInt64Ty(), 2, "array.fit.count");
+    count->addIncoming(fitted, reuse_from);
+    count->addIncoming(requested, fresh_from);
+    initialize_array_storage(chosen, count, layout, element, *expr.children.back(), fill_value);
+    return chosen;
+  }
+
   llvm::Value *emit_array_construction(const Expression &expr, bool discard, llvm::Value *regional_owner = nullptr) {
     const auto &length = *expr.children.front();
     const auto &fill = *expr.children.back();
@@ -691,28 +746,28 @@ class LLVMEmission {
     const auto &fact = checked_.at(&expr);
     const auto &element = program_->arrays.at(fact.operand_type.identity).element;
     const StorageFormat length_format{checked_.at(&length).type};
+    auto *count = convert(count_value, length_format.type(), Type::uint64);
+    llvm::Value *selection = nullptr;
+    if (expr.construction_reuser) {
+      selection = claim_managed_array(expr, fact, count);
+      if (!reachable()) return nullptr;
+    }
     llvm::Value *fill_value = nullptr;
     if (fact.readiness != PayloadReadiness::raw_elements) {
       fill_value = inline_aggregate_type(element) ? emit_aggregate_source(fill) : emit_expression(fill);
       if (!reachable()) return nullptr;
     }
     const auto layout = array_storage_layout(element, expr.at);
-    auto *count = convert(count_value, length_format.type(), Type::uint64);
     auto *capability = static_cast<llvm::Value *>(nullptr);
     if (regional_owner) {
       capability = b_.CreateInsertValue(llvm::PoisonValue::get(allocation_capability_), b_.getTrue(), 0);
       capability = b_.CreateInsertValue(capability, regional_owner, 1);
     } else capability = allocation_capability(fact.extent_allocator.value());
-    auto *fits = block("array.size.valid"), *overflow = block("array.size.overflow");
-    b_.CreateCondBr(b_.CreateICmpULE(count, integer(layout.largest_count)), fits, overflow);
-    b_.SetInsertPoint(overflow);
-    auto *invalid = block("array.region.unrepresentable"), *unavailable = block("array.lexical.unrepresentable");
-    b_.CreateCondBr(b_.CreateExtractValue(capability, 0), invalid, unavailable);
-    b_.SetInsertPoint(invalid);
-    fail_path(ExceptionCategory::invalid_capacity, expr.at);
-    b_.SetInsertPoint(unavailable);
-    fail_path(ExceptionCategory::out_of_memory, expr.at);
-    b_.SetInsertPoint(fits);
+    if (selection) {
+      auto *storage = initialize_managed_array(expr, layout, element, capability, selection, count, fill_value);
+      return discard ? empty_scalar() : storage;
+    }
+    check_array_size(count, capability, layout, expr.at);
     auto *bytes = array_storage_bytes(count, layout);
     llvm::Value *offset = nullptr, *storage = nullptr;
     if (lexical_span_frame_ && lexical_span_frame_->allocations.contains(&expr)) {
@@ -2125,7 +2180,8 @@ class LLVMEmission {
         auto *present = unpack(b_.CreateExtractValue(result, 0), Type::boolean);
         auto *available = b_.CreateAnd(present, b_.CreateNot(failed(result)));
         auto *selected = b_.CreateSelect(available, destination, null_pointer());
-        result = b_.CreateInsertValue(result, pack_view(selected, expr), 0);
+        const auto &type = *program_->instances.at(*checked_.at(&expr).callee).result.type;
+        result = b_.CreateInsertValue(result, pack_view(selected, type), 0);
       } else if (layout.aggregate_destination)
         result = b_.CreateInsertValue(result, pack_address(destination), 0);
       else if (layout.callable_destination)

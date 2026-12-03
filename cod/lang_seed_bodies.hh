@@ -5448,8 +5448,6 @@ class BodyExtraction {
     };
 
     Type construction_type(const Expression &expr) const {
-      if (expr.construction_reuser)
-        implementation_gap(expr.construction_reuser->at, "managed construction through 'by'");
       if (!expr.construction_type_query) {
         expect(expr.annotation.has_value(), expr.at, "seed needs a declared construction type");
         const auto type = resolve_annotation(*expr.annotation, expr.at);
@@ -5533,6 +5531,11 @@ class BodyExtraction {
     CheckedOperation make(const Expression &expr, AggregateTarget target = AggregateTarget::object,
                           ConstructionBinding *binding = nullptr, const std::string &contextual_owner = {},
                           const Type *destination = nullptr) {
+      if (expr.construction_reuser) {
+        if (target != AggregateTarget::object || expr.construction_type_query || expr.owner_root_view)
+          implementation_gap(expr.construction_reuser->at, "managed construction in this placement");
+        return make_managed_array(expr, construction_type(expr), contextual_owner);
+      }
       CheckedOperation op;
       const auto &spelling = expr.annotation ? expr.annotation->name : expr.text;
       if (const auto *visible = visible_constructor(expr)) {
@@ -5631,8 +5634,54 @@ class BodyExtraction {
       return fill.kind == Kind::name && fill.text == "raw" && !fill.checked_ref_argument && !fill.spread;
     }
 
+    CheckedOperation make_managed_array(const Expression &expr, const Type &type, const std::string &contextual_owner) {
+      const auto &manager = *expr.construction_reuser;
+      const auto method = names().managed_array_claim;
+      if (!method || type.kind != Type::array || !expr.constructor_arguments || expr.children.size() != 2 ||
+          expr.initializer_block || supplied_body())
+        implementation_gap(manager.at, "managed construction for this manager and array shape");
+      const auto &claim = extraction_.method(*method);
+      if (*claim.result.type->target != type)
+        fail(manager.at, "the selected manager's private acquisition does not supply this array type");
+      if (form_.kind == Form::Kind::function) fail(manager.at, "a function cannot invoke a managed acquisition procedure");
+      CheckedOperation op;
+      op.type = op.operand_type = type;
+      op.view = true;
+      const auto &count = *expr.children.front();
+      const auto &fill = *expr.children.back();
+      if (raw_array_fill(fill)) op.readiness = PayloadReadiness::raw_elements;
+      if (std::get<OperandCompletion>(bind_array_operand(count, Type::uint64, true, nullptr)) == OperandCompletion::abrupt)
+        return abrupt_place(std::move(op));
+      const auto &actual = ordinary_operand(manager, OperandUse::ordinary_argument);
+      if (actual.type == Type::never) return abrupt_place(std::move(op));
+      const auto owner = single_owner(actual, manager.at);
+      if ((!expr.owner_name.empty() && named_owner(expr.owner_name, expr.at) != owner) ||
+          (!contextual_owner.empty() && named_owner(contextual_owner, expr.at) != owner))
+        fail(manager.at, "managed construction requires the manager's actual owner");
+      const auto allocator = allocator_for(owner);
+      expect(allocator && owner_placement(owner) == OwnerPlacement::region, manager.at,
+             "managed acquisition requires an actual region with allocation access");
+      op.owners.insert(owner);
+      op.extent_allocator = allocator;
+      OrdinaryLoans loans;
+      op.arguments = {bind_ordinary_argument(claim, 0, manager, actual, true, false, false, loans),
+                      {ArgumentMode::value, Type::uint64}};
+      op.argument_sources = std::vector<const Expression *>{&manager, &count};
+      const auto callee = extraction_.demand_direct_body(*method, manager.at, std::move(loans.placements));
+      BoundCall edge{&expr, callee, call_allocators(claim, loans)};
+      edge.replay = replay_inputs(manager.at, false);
+      body_.calls.push_back(std::move(edge));
+      op.callee = callee;
+      if (op.readiness != PayloadReadiness::raw_elements &&
+          std::get<OperandCompletion>(bind_array_operand(fill, Type::uint8, false, nullptr)) == OperandCompletion::abrupt)
+        return abrupt_place(std::move(op));
+      return op;
+    }
+
     CheckedOperation make_array(const Expression &expr, const Type &type, ConstructionBinding *binding,
                                 bool contextual_region = false) {
+      if (expr.construction_reuser)
+        implementation_gap(expr.construction_reuser->at, "managed construction in this field initializer");
       CheckedOperation op;
       const auto &spelling = expr.annotation ? expr.annotation->name : expr.text;
       expect(type.kind == Type::array && expr.constructor_arguments &&
