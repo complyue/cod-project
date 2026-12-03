@@ -730,7 +730,6 @@ func scalar_i64() -> UInt8 { return 31:UInt8 }
 func scalar_i32() -> UInt8 { return 32:UInt8 }
 export func erased_extent() -> UInt8 { return 33:UInt8 }
 export func fitted_extent() -> UInt8 { return 34:UInt8 }
-export func fit_residual() -> UInt8 { return 35:UInt8 }
 func unproved_generic_body() -> UInt8 { return 167:UInt8 }
 
 func nominal_source_loan(kind:UInt8) -> bool {
@@ -2945,8 +2944,7 @@ func check_extent_member(source:const SourceBytes in S, nodes:const ExprNodes in
     val past <- syntax_past(nodes, used, member.field);
     if (first > past || past > source.size) return invalid_operand_tree();
     val kind <- facts[receiver].kind;
-    val residual <- kind == fit_residual();
-    if (!residual && past - first == 9:UInt64 && source[first] == LOWER_A &&
+    if (past - first == 9:UInt64 && source[first] == LOWER_A &&
         source[first + 1:UInt64] == LOWER_L && source[first + 2:UInt64] == LOWER_I &&
         source[first + 3:UInt64] == LOWER_G && source[first + 4:UInt64] == LOWER_N &&
         source[first + 5:UInt64] == LOWER_M && source[first + 6:UInt64] == LOWER_E &&
@@ -2959,15 +2957,15 @@ func check_extent_member(source:const SourceBytes in S, nodes:const ExprNodes in
     if (past - first == 6:UInt64 && source[first] == LOWER_N && source[first + 1:UInt64] == LOWER_B &&
         source[first + 2:UInt64] == LOWER_Y && source[first + 3:UInt64] == LOWER_T &&
         source[first + 4:UInt64] == LOWER_E && source[first + 5:UInt64] == LOWER_S) {
-        (word <- if (residual) { 0:UInt64 } else { extent_bytes_word() }):void
+        (word <- extent_bytes_word()):void
     };
     if (kind == fitted_extent() && names[member.field].kind == size_member_spelling()) { (word <- fit_count_word()):void };
-    if (kind == fitted_extent() && past - first == 6:UInt64 && source[first] == LOWER_P &&
+    if (past - first == 6:UInt64 && source[first] == LOWER_P &&
         source[first + 1:UInt64] == LOWER_R && source[first + 2:UInt64] == LOWER_E && source[first + 3:UInt64] == LOWER_F &&
         source[first + 4:UInt64] == LOWER_I && source[first + 5:UInt64] == LOWER_X) {
         (word <- fit_prefix_word()):void
     };
-    if (kind == fitted_extent() && past - first == 8:UInt64 && source[first] == LOWER_L &&
+    if (past - first == 8:UInt64 && source[first] == LOWER_L &&
         source[first + 1:UInt64] == LOWER_E && source[first + 2:UInt64] == LOWER_F && source[first + 3:UInt64] == LOWER_T &&
         source[first + 4:UInt64] == LOWER_O && source[first + 5:UInt64] == LOWER_V &&
         source[first + 6:UInt64] == LOWER_E && source[first + 7:UInt64] == LOWER_R) {
@@ -2975,7 +2973,8 @@ func check_extent_member(source:const SourceBytes in S, nodes:const ExprNodes in
     };
     if (word == no_node()) return unknown_product_field();
     if (word == fit_prefix_word() || word == fit_suffix_word()) {
-        set_fact(facts, at, fit_residual(), borrowed_ref(), facts[receiver].owner, 0:UInt64, 0:UInt8);
+        set_fact(facts, at, erased_extent(), nullable_ptr(), facts[receiver].owner, 0:UInt64, 0:UInt8);
+        facts[at].target_presence <- present_target();
         (facts[at].target_readonly <- facts[receiver].target_readonly):void
     } else { scalar_fact(facts, at, independent_value(), no_node()) };
     (facts[at].word_offset <- word):void;
@@ -9594,7 +9593,7 @@ func check_group(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
         return 0:UInt8
     };
     if (kind == void_result() || kind == never_result() || kind == exception_type() || immutable_text_kind(kind) ||
-        kind == null_literal() || kind == fitted_extent() || kind == fit_residual() ||
+        kind == null_literal() || kind == fitted_extent() ||
         (kind == source_array_loan() && facts[inner].reception == borrowed_ref()) ||
         facts[inner].reception == nullable_ptr()) {
         copy_fact(facts, at, inner);
@@ -13417,8 +13416,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             (facts[at].operation_checks <- with_operand_flag(facts[at].operation_checks, 262144:UInt64, true)):void;
             return 0:UInt8
         };
-        if (facts[receiver].kind == fitted_extent() || facts[receiver].kind == fit_residual() ||
-            facts[receiver].kind == erased_extent())
+        if (facts[receiver].kind == fitted_extent() || facts[receiver].kind == erased_extent())
             return check_extent_member(source, nodes, names, facts, at, used, field);
         if (facts[receiver].kind == source_product_loan() &&
             ((names[receiver].kind == local_binding() && binding < receiver && has_value_product(facts, binding)) ||

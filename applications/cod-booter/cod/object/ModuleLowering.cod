@@ -13,7 +13,7 @@ using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./../syntax/ParserStorage.cod" { ReservationInitializerSites, inspect_reservation_initializer, AssertionSites, inspect_type_assertion };
 using "./../semantics/NameResolution.cod" TypeAssertionSelection { FittedArrayHead };
 using "./../semantics/NameResolution.cod" raw_array_fill;
-using "./../semantics/OperandChecking.cod" { erased_extent, fitted_extent, fit_residual,
+using "./../semantics/OperandChecking.cod" { erased_extent, fitted_extent,
     extent_offset_word, extent_bytes_word, fit_count_word, fit_prefix_word, fit_suffix_word, observes_extent_alignment };
 using "./AggregateObjectPlan.cod" {
     ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity,
@@ -3374,6 +3374,26 @@ func assemble_extent(code:NativeCommands in C, plan:NativePlan in P,
     emit(code, plan, store_target(), descriptor_word(code, plan, descriptor, extent_bytes_word()), bytes)
 }
 
+func lower_extent_residual(code:NativeCommands in C, plan:NativePlan in P,
+    result:UInt64, selection:UInt64, fitted:bool, projection:UInt64) -> void where {owner C, owner P} {
+    val start <- descriptor_load(code, plan, selection, extent_offset_word());
+    val bytes <- no_node();
+    if (fitted) {
+        (bytes <- descriptor_load(code, plan, selection, projection)):void
+    } else {
+        bytes <- new_slot(plan);
+        emit(code, plan, word_constant(), bytes, 0:UInt64)
+    };
+    val offset <- new_slot(plan);
+    if (projection == fit_prefix_word()) {
+        command(code, plan, checked_subtract(), offset, start, bytes, arithmetic_fault())
+    } else {
+        val selected_bytes <- descriptor_load(code, plan, selection, extent_bytes_word());
+        command(code, plan, checked_add(), offset, start, selected_bytes, arithmetic_fault())
+    };
+    assemble_extent(code, plan, result, offset, bytes)
+}
+
 # The selected field stores no lexical descriptor address. Both words
 # are ready before either is written, including the null representation.
 func store_regional_extent(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
@@ -4541,7 +4561,7 @@ func snapshot_fitted_result(code:NativeCommands in C, plan:NativePlan in P, stat
 }
 
 func extent_descriptor(kind:UInt8) -> bool {
-    return kind == erased_extent() || kind == fitted_extent() || kind == fit_residual()
+    return kind == erased_extent() || kind == fitted_extent()
 }
 
 func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
@@ -5644,13 +5664,18 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
         if (extent_descriptor(facts[receiver].kind)) {
             lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, receiver);
             if (!state.live || plan.diagnostic != 0:UInt8) return;
+            if (facts[at].kind == erased_extent()) {
+                lower_extent_residual(code, plan, slot(at), slot(receiver), facts[receiver].kind == fitted_extent(),
+                    facts[at].word_offset);
+                return
+            };
             if (observes_extent_alignment(facts, at)) {
                 val offset <- descriptor_load(code, plan, slot(receiver), extent_offset_word());
                 emit(code, plan, region_extent_alignment(), slot(at), offset);
                 return
             };
             val descriptor_field <- descriptor_word(code, plan, slot(receiver), facts[at].word_offset);
-            emit(code, plan, if (facts[at].kind == fit_residual()) { copy_word() } else { load_target() }, slot(at), descriptor_field);
+            emit(code, plan, load_target(), slot(at), descriptor_field);
             return
         };
         if (facts[receiver].kind == source_array_loan() || facts[receiver].kind == never_result()) {
