@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-03 — Include built-in regions in production tuning and classify DBMR space exhaustion
+
+<a id="h-region-tuning-and-dbmr-space-20261203"></a>
+**H-REGION-TUNING-AND-DBMR-SPACE-20261203.** The project user directed “也应该在规划里把 intrinsic region 包含上了” for reservation and retention controls, and delegated “授权你引入合适的 Error/Exception” for private DBMR disk exhaustion. [Design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50)
+
+[D-28 r55→56](design/RegionalAndLexicalStorageRefactor.md#future-e-wrkscod-reservation-profiling) extends the [lexical production plan](https://github.com/complyue/cod-project/blob/7da1a9915869116e490f8a1b001b7578d190e000/design/RegionalAndLexicalStorageRefactor.md#future-e-wrkscod-reservation-profiling) under [P-845](design/DesignAuthorityRegistry.md#p-845). Check site overrides on a catalog run with lexical scratch and private RAM or file-backed regions, then account for eligible idle reservations and backing after owner cleanup. Deployment syntax remains future production work.
+
+[D-22 r90→91](design/ConstructionAndAcquisition.md#filesystem-space-exhaustion) and [D-17 r158→159](design/ExceptionControl.md#built-in-failure-names-and-assertion-responsibility) select unchecked `DiskSpaceExhaustedError` under [P-846](design/DesignAuthorityRegistry.md#p-846). A filesystem space or quota refusal can reach an ordinary placement or consuming publication with the same identity. Ordinary allocation helpers retain their checked contracts. The [previous builder contract](https://github.com/complyue/cod-project/blob/7da1a9915869116e490f8a1b001b7578d190e000/design/ConstructionAndAcquisition.md#anonymous-backing-and-capacity) already permits lazy backing and failure before final-name installation. Verify both the still-owned builder and the failed consuming publication while reading the older version. Registry r1480→1481.
+
 ## 2026-12-03 — Command identity, environment reads and method family contracts
 
 <a id="h-entry-and-family-contracts-20261203"></a>
