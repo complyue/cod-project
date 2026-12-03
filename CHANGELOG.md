@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-02 — Initialize the declared reuser field and call an imported readonly helper
+
+<a id="k-booter-declared-reuser-field-20261202"></a>
+**K-BOOTER-DECLARED-REUSER-FIELD-20261202.** Regional placement initializes the collection's declared fixed `reuser` field from the checked owner root. The seed and booter store one relative edge in the field's actual slot. Two collections in one owner keep managers 13 and 29 after root rebinding, including a rebind during initialization. Neighboring fields, target access and abrupt publication follow ordinary field rules. Written managed acquisition has its own delivery scope. [Contract](https://github.com/complyue/cod-project/blob/b25c317a1092852732cef43ee020e51fccfe4078/design/ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload)
+
+<a id="k-booter-imported-readonly-member-call-20261202"></a>
+**K-BOOTER-IMPORTED-READONLY-MEMBER-CALL-20261202.** A fixed ordinary checked callable can receive the canonical imported readonly closed product. Source and provider consume the checked signature and owner role. Object emission passes the existing owner operand when the body requires it. Renamed and forwarded calls distinguish the actual 13 and 29 managers. The complete split reaches the independent `published_extent` source interface. [Implementation](https://github.com/complyue/cod-project/commit/5e9b4ebd7854047e0b0518ad33f3df1ef868456f)
+
 ## 2026-12-02 — Carry Linux hosted launch provenance
 
 <a id="k-booter-hosted-launch-provenance-20261202"></a>
