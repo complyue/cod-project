@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-03 — Share deque entries with stable regional receivers
+
+<a id="k-booter-fixed-regional-deque-20261203"></a>
+**K-BOOTER-FIXED-REGIONAL-DEQUE-20261203.** The same checked `deque[UInt64]` push and pop entries serve lexical and directly placed stable regional receivers. The actual owner view selects the link encoding. A 72-byte region holds two nodes. A third reserve fails with its endpoints and surviving links intact, and subsequent pops return 11, 31 and null before the region releases once. A separate link uses a detached item from the same region as a later push input and keeps its value of 42 when the new item changes to 73. Movable receiver and detached item loans remain open. [Implementation](https://github.com/complyue/cod-project/commit/e20df800586e094d052c664bdc63953b86c38fc8) · [Deque contract](design/CollectionsAndBuiltinContainers.md#container-pointer-results)
+
 ## 2026-12-03 — Bind explicit region owners on local scalar pointers
 
 <a id="k-booter-explicit-scalar-pointer-owner-20261203"></a>
