@@ -19,6 +19,7 @@
 #include "../../include/cod_utf8.h"
 #include "../lang_intrinsic_catalog.h"
 
+#include <errno.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -277,6 +278,8 @@ struct cod_text {
 
 struct cod_lang_host_arguments {
     uint64_t count;
+    struct cod_text *executable;
+    struct cod_text *launch_dir;
     struct cod_text *items[];
 };
 
@@ -516,6 +519,8 @@ void cod_lang_host_arguments_release(cod_lang_host_arguments *arguments) {
     if (!arguments) return;
     for (uint64_t index = 0; index < arguments->count; ++index)
         free(arguments->items[index]);
+    free(arguments->executable);
+    free(arguments->launch_dir);
     free(arguments);
 }
 
@@ -532,7 +537,7 @@ int cod_lang_host_arguments_snapshot(int argc, char *const *argv,
     cod_lang_host_arguments *arguments =
         malloc(sizeof(*arguments) + (size_t)count * sizeof(*arguments->items));
     if (!arguments) return COD_HOST_ARGUMENTS_OUT_OF_MEMORY;
-    arguments->count = 0;
+    *arguments = (cod_lang_host_arguments){0};
 
     for (uint64_t index = 0; index < count; ++index) {
         const char *argument = argv[index];
@@ -560,6 +565,90 @@ uint64_t cod_lang_host_arguments_count(const cod_lang_host_arguments *arguments)
 
 const void *cod_lang_host_arguments_at(const cod_lang_host_arguments *arguments, uint64_t index) {
     return index < arguments->count ? arguments->items[index] : NULL;
+}
+
+static char *host_executable_path(void) {
+#if defined(__linux__)
+    size_t capacity = 256;
+    char *path = NULL;
+    for (;;) {
+        char *grown = realloc(path, capacity);
+        if (!grown) {
+            free(path);
+            errno = ENOMEM;
+            return NULL;
+        }
+        path = grown;
+        const ssize_t size = readlink("/proc/self/exe", path, capacity);
+        if (size < 0 || (size_t)size < capacity) {
+            if (size > 0 && path[0] == '/') {
+                path[size] = 0;
+                return path;
+            }
+            const int error = size < 0 ? errno : EINVAL;
+            free(path);
+            errno = error;
+            return NULL;
+        }
+        if (capacity > (size_t)PTRDIFF_MAX / 2) {
+            free(path);
+            errno = ENOMEM;
+            return NULL;
+        }
+        capacity *= 2;
+    }
+#else
+    errno = ENOSYS;
+    return NULL;
+#endif
+}
+
+static char *host_launch_directory(void) {
+#if defined(__unix__) || defined(__APPLE__)
+    return getcwd(NULL, 0);
+#else
+    errno = ENOSYS;
+    return NULL;
+#endif
+}
+
+static int host_path_payload(unsigned path, struct cod_text **result) {
+    char *bytes = path == COD_HOST_EXECUTABLE ? host_executable_path() : host_launch_directory();
+    if (!bytes) {
+        if (errno == ENOMEM) return COD_HOST_PATHS_OUT_OF_MEMORY;
+        return path == COD_HOST_EXECUTABLE ? COD_HOST_EXECUTABLE_UNAVAILABLE : COD_HOST_LAUNCH_DIR_UNAVAILABLE;
+    }
+    *result = copy_text((const uint8_t *)bytes, strlen(bytes));
+    free(bytes);
+    return *result ? COD_HOST_PATHS_READY : COD_HOST_PATHS_OUT_OF_MEMORY;
+}
+
+int cod_lang_host_paths_prepare(unsigned requested, cod_lang_host_arguments **owner) {
+    struct cod_text *executable = NULL, *launch_dir = NULL;
+    int status = COD_HOST_PATHS_READY;
+    if (requested & COD_HOST_EXECUTABLE)
+        status = host_path_payload(COD_HOST_EXECUTABLE, &executable);
+    if (status == COD_HOST_PATHS_READY && (requested & COD_HOST_LAUNCH_DIR))
+        status = host_path_payload(COD_HOST_LAUNCH_DIR, &launch_dir);
+    cod_lang_host_arguments *prepared = *owner;
+    if (status == COD_HOST_PATHS_READY && !prepared) {
+        prepared = malloc(sizeof(*prepared));
+        if (prepared) *prepared = (cod_lang_host_arguments){0};
+        else status = COD_HOST_PATHS_OUT_OF_MEMORY;
+    }
+    if (status != COD_HOST_PATHS_READY) {
+        free(executable);
+        free(launch_dir);
+        return status;
+    }
+    prepared->executable = executable;
+    prepared->launch_dir = launch_dir;
+    *owner = prepared;
+    return COD_HOST_PATHS_READY;
+}
+
+const void *cod_lang_host_path(const cod_lang_host_arguments *owner, unsigned path) {
+    return path == COD_HOST_EXECUTABLE ? owner->executable : owner->launch_dir;
 }
 
 static int utf8_boundary(const struct cod_text *text, uint64_t at) {

@@ -44,6 +44,7 @@ typedef struct cod_llvm_construction {
   unsigned argument_count, argument_capacity;
   bool owned_outcomes;
   bool native_arguments;
+  bool host_argv;
 } cod_llvm_construction;
 
 static inline cod_llvm_command cod_llvm_word_record(const void *records, size_t index) {
@@ -1142,13 +1143,13 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
       cod_llvm_write_word(state, a, cod_llvm_word(state, state->site_base + b));
       return true;
     case COD_LLVM_HOST_ARGUMENTS: {
-      if (!state->host_arguments) return false;
+      if (!state->host_argv) return false;
       LLVMValueRef owner = LLVMBuildLoad2(builder, state->pointer, state->host_arguments, "");
       cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, owner, state->word, ""));
       return true;
     }
     case COD_LLVM_HOST_ARGUMENT_COUNT: {
-      if (!state->host_arguments || a >= slots || b >= slots || c || d) return false;
+      if (!state->host_argv || a >= slots || b >= slots || c || d) return false;
       LLVMValueRef owner = cod_llvm_read_address(state, b);
       LLVMValueRef count = cod_llvm_runtime_call(state, "cod_lang_host_arguments_count",
           state->word, &state->pointer, &owner, 1);
@@ -1156,11 +1157,22 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
       return true;
     }
     case COD_LLVM_HOST_ARGUMENT_AT: {
-      if (!state->host_arguments || a >= slots || b >= slots || c >= slots || d) return false;
+      if (!state->host_argv || a >= slots || b >= slots || c >= slots || d) return false;
       LLVMTypeRef types[] = {state->pointer, state->word};
       LLVMValueRef args[] = {cod_llvm_read_address(state, b), cod_llvm_read_word(state, c)};
       LLVMValueRef text = cod_llvm_runtime_call(state, "cod_lang_host_arguments_at",
           state->pointer, types, args, 2);
+      cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, text, state->word, ""));
+      return true;
+    }
+    case COD_LLVM_HOST_PATH: {
+      if (!state->host_arguments || a >= slots || (b != COD_HOST_EXECUTABLE && b != COD_HOST_LAUNCH_DIR) || c || d)
+        return false;
+      LLVMTypeRef selector_type = LLVMInt32TypeInContext(state->session->context);
+      LLVMTypeRef types[] = {state->pointer, selector_type};
+      LLVMValueRef args[] = {LLVMBuildLoad2(builder, state->pointer, state->host_arguments, ""),
+                            LLVMConstInt(selector_type, b, false)};
+      LLVMValueRef text = cod_llvm_runtime_call(state, "cod_lang_host_path", state->pointer, types, args, 2);
       cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, text, state->word, ""));
       return true;
     }
@@ -1513,7 +1525,12 @@ typedef struct cod_llvm_limits {
   unsigned arity;
   uint64_t site_limit;
   bool owned_outcomes, native_calls, native_entries, host_arguments;
+  unsigned host_paths;
 } cod_llvm_limits;
+
+static bool cod_llvm_needs_host_main(const cod_llvm_limits *limits) {
+  return limits->host_arguments || limits->host_paths;
+}
 
 static bool cod_llvm_measure_units(const cod_llvm_command_unit *units, size_t count, cod_llvm_limits *limits) {
   *limits = (cod_llvm_limits){.arity = 1, .site_limit = count > 1 ? 1 : 0};
@@ -1536,6 +1553,12 @@ static bool cod_llvm_measure_units(const cod_llvm_command_unit *units, size_t co
       if (command.opcode == COD_LLVM_HOST_ARGUMENTS) {
         if (command.a >= unit->slots || command.b || command.c || command.d) return false;
         limits->host_arguments = true;
+      }
+      if (command.opcode == COD_LLVM_HOST_PATH) {
+        if (command.a >= unit->slots ||
+            (command.b != COD_HOST_EXECUTABLE && command.b != COD_HOST_LAUNCH_DIR) || command.c || command.d)
+          return false;
+        limits->host_paths |= (unsigned)command.b;
       }
       if (command.opcode == COD_LLVM_NATIVE_ENTRY) {
         cod_llvm_entry_shape shape;
@@ -1640,8 +1663,8 @@ static bool cod_llvm_declare_functions(cod_llvm_construction *state, const cod_l
       char name[32];
       snprintf(name, sizeof(name), "cod.proc.%" PRIu64, command.a);
       LLVMValueRef function = LLVMAddFunction(session->module,
-          entry ? (limits->host_arguments ? "cod.program" : "main") : name, signature);
-      if (!entry || limits->host_arguments) LLVMSetLinkage(function, LLVMInternalLinkage);
+          entry ? (cod_llvm_needs_host_main(limits) ? "cod.program" : "main") : name, signature);
+      if (!entry || cod_llvm_needs_host_main(limits)) LLVMSetLinkage(function, LLVMInternalLinkage);
       if (entry) state->program = function;
       state->functions[command.a] = (cod_llvm_function){.value = function, .unit = u, .here_entry = here_entry};
       ++state->functions_to_begin;
@@ -1649,11 +1672,11 @@ static bool cod_llvm_declare_functions(cod_llvm_construction *state, const cod_l
     }
     if (state->unit_count > 1) site_base += unit->source_size + UINT64_C(1);
   }
-  return (entry_declared || (limits->native_entries && !limits->host_arguments)) &&
+  return (entry_declared || (limits->native_entries && !cod_llvm_needs_host_main(limits))) &&
       cod_llvm_finish_exception_names(state);
 }
 
-static void cod_llvm_host_arguments_error(cod_llvm_construction *state, const char *message,
+static void cod_llvm_host_preparation_error(cod_llvm_construction *state, const char *message,
     LLVMValueRef index) {
   LLVMBuilderRef builder = state->session->builder;
   LLVMValueRef printer = cod_llvm_diagnostic_printer(state);
@@ -1664,9 +1687,80 @@ static void cod_llvm_host_arguments_error(cod_llvm_construction *state, const ch
   LLVMBuildCall2(builder, LLVMGlobalGetValueType(printer), printer, args, index ? 3 : 2, "");
 }
 
+static void cod_llvm_prepare_host_arguments(cod_llvm_construction *state, LLVMValueRef main,
+    LLVMValueRef prepared, LLVMBasicBlockRef ready, LLVMBasicBlockRef failed) {
+  LLVMContextRef context = state->session->context;
+  LLVMBuilderRef builder = state->session->builder;
+  LLVMTypeRef i32 = LLVMInt32TypeInContext(context), pointer = state->pointer;
+  LLVMBasicBlockRef invalid = LLVMAppendBasicBlockInContext(context, main, "invalid");
+  LLVMBasicBlockRef invalid_item = LLVMAppendBasicBlockInContext(context, main, "invalid.item");
+  LLVMBasicBlockRef invalid_vector = LLVMAppendBasicBlockInContext(context, main, "invalid.vector");
+  LLVMBasicBlockRef unavailable = LLVMAppendBasicBlockInContext(context, main, "out.of.memory");
+  LLVMValueRef bad_index = LLVMBuildAlloca(builder, state->word, "bad.index");
+  LLVMTypeRef snapshot_types[] = {i32, pointer, pointer, pointer};
+  LLVMValueRef inputs[] = {LLVMGetParam(main, 0), LLVMGetParam(main, 1), prepared, bad_index};
+  LLVMValueRef preparation = cod_llvm_runtime_call(state, "cod_lang_host_arguments_snapshot",
+      i32, snapshot_types, inputs, 4);
+  LLVMValueRef decision = LLVMBuildSwitch(builder, preparation, unavailable, 2);
+  LLVMAddCase(decision, LLVMConstInt(i32, COD_HOST_ARGUMENTS_READY, false), ready);
+  LLVMAddCase(decision, LLVMConstInt(i32, COD_HOST_ARGUMENTS_INVALID, false), invalid);
+  LLVMPositionBuilderAtEnd(builder, invalid);
+  LLVMValueRef index = LLVMBuildLoad2(builder, state->word, bad_index, "index");
+  LLVMValueRef unknown = LLVMBuildICmp(builder, LLVMIntEQ, index, cod_llvm_word(state, UINT64_MAX), "");
+  LLVMBuildCondBr(builder, unknown, invalid_vector, invalid_item);
+  LLVMPositionBuilderAtEnd(builder, invalid_item);
+  cod_llvm_host_preparation_error(state, "host argument %" PRIu64 " is invalid UTF-8\n", index);
+  LLVMBuildBr(builder, failed);
+  LLVMPositionBuilderAtEnd(builder, invalid_vector);
+  cod_llvm_host_preparation_error(state, "invalid host argument vector\n", NULL);
+  LLVMBuildBr(builder, failed);
+  LLVMPositionBuilderAtEnd(builder, unavailable);
+  cod_llvm_host_preparation_error(state, "host argument snapshot is out of memory\n", NULL);
+  LLVMBuildBr(builder, failed);
+}
+
+static void cod_llvm_release_host_owner(cod_llvm_construction *state, LLVMValueRef owner) {
+  cod_llvm_runtime_call(state, "cod_lang_host_arguments_release",
+      LLVMVoidTypeInContext(state->session->context), &state->pointer, &owner, 1);
+}
+
+static void cod_llvm_prepare_host_paths(cod_llvm_construction *state, LLVMValueRef main, LLVMValueRef prepared,
+    const cod_llvm_limits *limits, LLVMBasicBlockRef ready, LLVMBasicBlockRef failed) {
+  LLVMContextRef context = state->session->context;
+  LLVMBuilderRef builder = state->session->builder;
+  LLVMTypeRef i32 = LLVMInt32TypeInContext(context);
+  LLVMBasicBlockRef image = LLVMAppendBasicBlockInContext(context, main, "executable.unavailable");
+  LLVMBasicBlockRef cwd = LLVMAppendBasicBlockInContext(context, main, "launch.dir.unavailable");
+  LLVMBasicBlockRef allocation = LLVMAppendBasicBlockInContext(context, main, "path.out.of.memory");
+  LLVMBasicBlockRef cleanup = limits->host_arguments ?
+      LLVMAppendBasicBlockInContext(context, main, "path.failed") : failed;
+  LLVMTypeRef types[] = {i32, state->pointer};
+  LLVMValueRef inputs[] = {LLVMConstInt(i32, limits->host_paths, false), prepared};
+  LLVMValueRef status = cod_llvm_runtime_call(state, "cod_lang_host_paths_prepare", i32, types, inputs, 2);
+  LLVMValueRef decision = LLVMBuildSwitch(builder, status, allocation, 3);
+  LLVMAddCase(decision, LLVMConstInt(i32, COD_HOST_PATHS_READY, false), ready);
+  LLVMAddCase(decision, LLVMConstInt(i32, COD_HOST_EXECUTABLE_UNAVAILABLE, false), image);
+  LLVMAddCase(decision, LLVMConstInt(i32, COD_HOST_LAUNCH_DIR_UNAVAILABLE, false), cwd);
+
+  LLVMPositionBuilderAtEnd(builder, image);
+  cod_llvm_host_preparation_error(state, "could not determine the host executable path\n", NULL);
+  LLVMBuildBr(builder, cleanup);
+  LLVMPositionBuilderAtEnd(builder, cwd);
+  cod_llvm_host_preparation_error(state, "could not determine the host launch directory\n", NULL);
+  LLVMBuildBr(builder, cleanup);
+  LLVMPositionBuilderAtEnd(builder, allocation);
+  cod_llvm_host_preparation_error(state, "host path snapshot is out of memory\n", NULL);
+  LLVMBuildBr(builder, cleanup);
+  if (limits->host_arguments) {
+    LLVMPositionBuilderAtEnd(builder, cleanup);
+    cod_llvm_release_host_owner(state, LLVMBuildLoad2(builder, state->pointer, prepared, "arguments"));
+    LLVMBuildBr(builder, failed);
+  }
+}
+
 /* The logical program already handles its shutdown and returns its status.
    Keep the host snapshot live across that call, including its final reports. */
-static void cod_llvm_build_host_main(cod_llvm_construction *state) {
+static void cod_llvm_build_host_main(cod_llvm_construction *state, const cod_llvm_limits *limits) {
   cod_llvm_supply_exception_site(state);
   cod_llvm_session *session = state->session;
   LLVMContextRef context = session->context;
@@ -1676,45 +1770,28 @@ static void cod_llvm_build_host_main(cod_llvm_construction *state) {
   LLVMValueRef main = LLVMAddFunction(session->module, "main", LLVMFunctionType(i32, parameters, 2, false));
   LLVMBasicBlockRef entry = LLVMAppendBasicBlockInContext(context, main, "entry");
   LLVMBasicBlockRef run = LLVMAppendBasicBlockInContext(context, main, "command");
-  LLVMBasicBlockRef invalid = LLVMAppendBasicBlockInContext(context, main, "invalid");
-  LLVMBasicBlockRef invalid_item = LLVMAppendBasicBlockInContext(context, main, "invalid.item");
-  LLVMBasicBlockRef invalid_vector = LLVMAppendBasicBlockInContext(context, main, "invalid.vector");
-  LLVMBasicBlockRef unavailable = LLVMAppendBasicBlockInContext(context, main, "out.of.memory");
   LLVMBasicBlockRef failed = LLVMAppendBasicBlockInContext(context, main, "failed");
+  LLVMBasicBlockRef paths = limits->host_paths && limits->host_arguments ?
+      LLVMAppendBasicBlockInContext(context, main, "paths") : entry;
   LLVMPositionBuilderAtEnd(builder, entry);
   LLVMValueRef prepared = LLVMBuildAlloca(builder, pointer, "prepared");
-  LLVMValueRef bad_index = LLVMBuildAlloca(builder, state->word, "bad.index");
-  LLVMTypeRef snapshot_types[] = {i32, pointer, pointer, pointer};
-  LLVMValueRef inputs[] = {LLVMGetParam(main, 0), LLVMGetParam(main, 1), prepared, bad_index};
-  LLVMValueRef preparation = cod_llvm_runtime_call(state, "cod_lang_host_arguments_snapshot",
-      i32, snapshot_types, inputs, 4);
-  LLVMValueRef decision = LLVMBuildSwitch(builder, preparation, unavailable, 2);
-  LLVMAddCase(decision, LLVMConstInt(i32, COD_HOST_ARGUMENTS_READY, false), run);
-  LLVMAddCase(decision, LLVMConstInt(i32, COD_HOST_ARGUMENTS_INVALID, false), invalid);
-
+  if (limits->host_paths && !limits->host_arguments)
+    LLVMBuildStore(builder, LLVMConstNull(pointer), prepared);
+  if (limits->host_arguments)
+    cod_llvm_prepare_host_arguments(state, main, prepared, limits->host_paths ? paths : run, failed);
+  if (limits->host_paths) {
+    LLVMPositionBuilderAtEnd(builder, paths);
+    cod_llvm_prepare_host_paths(state, main, prepared, limits, run, failed);
+  }
   LLVMPositionBuilderAtEnd(builder, run);
   LLVMValueRef owner = LLVMBuildLoad2(builder, pointer, prepared, "owner");
   LLVMBuildStore(builder, owner, state->host_arguments);
   LLVMValueRef status = LLVMBuildCall2(builder, LLVMGlobalGetValueType(state->program),
       state->program, NULL, 0, "");
   LLVMBuildStore(builder, LLVMConstNull(pointer), state->host_arguments);
-  cod_llvm_runtime_call(state, "cod_lang_host_arguments_release",
-      LLVMVoidTypeInContext(context), &pointer, &owner, 1);
+  cod_llvm_release_host_owner(state, owner);
   LLVMBuildRet(builder, status);
 
-  LLVMPositionBuilderAtEnd(builder, invalid);
-  LLVMValueRef index = LLVMBuildLoad2(builder, state->word, bad_index, "index");
-  LLVMValueRef unknown = LLVMBuildICmp(builder, LLVMIntEQ, index, cod_llvm_word(state, UINT64_MAX), "");
-  LLVMBuildCondBr(builder, unknown, invalid_vector, invalid_item);
-  LLVMPositionBuilderAtEnd(builder, invalid_item);
-  cod_llvm_host_arguments_error(state, "host argument %" PRIu64 " is invalid UTF-8\n", index);
-  LLVMBuildBr(builder, failed);
-  LLVMPositionBuilderAtEnd(builder, invalid_vector);
-  cod_llvm_host_arguments_error(state, "invalid host argument vector\n", NULL);
-  LLVMBuildBr(builder, failed);
-  LLVMPositionBuilderAtEnd(builder, unavailable);
-  cod_llvm_host_arguments_error(state, "host argument snapshot is out of memory\n", NULL);
-  LLVMBuildBr(builder, failed);
   LLVMPositionBuilderAtEnd(builder, failed);
   LLVMBuildRet(builder, LLVMConstInt(i32, 70, false));
 }
@@ -1774,7 +1851,7 @@ bool cod_llvm_construct_units(cod_llvm_session *session, const cod_llvm_command_
     for (size_t u = 0; u < unit_count; ++u)
       if (units[u].slots <= COD_LLVM_CALL_EXCEPTION_OWNER) return false;
   cod_llvm_construction state = {
-    .session = session, .word = LLVMInt64TypeInContext(session->context),
+    .session = session, .word = LLVMInt64TypeInContext(session->context), .host_argv = limits.host_arguments,
     .pointer = LLVMPointerTypeInContext(session->context, 0), .argument_capacity = limits.arity,
     .units = units, .unit_count = unit_count, .function_count = function_count,
     .site_base = unit_count > 1 ? 1 : 0, .site_limit = limits.site_limit, .owned_outcomes = limits.owned_outcomes,
@@ -1799,7 +1876,7 @@ bool cod_llvm_construct_units(cod_llvm_session *session, const cod_llvm_command_
   }
   for (unsigned i = 0; i < limits.arity; ++i) state.word_parameters[i] = state.word;
   if (!cod_llvm_declare_functions(&state, &limits)) goto done;
-  if (limits.host_arguments) {
+  if (cod_llvm_needs_host_main(&limits)) {
     state.host_arguments = LLVMAddGlobal(session->module, state.pointer, "cod.host.arguments");
     LLVMSetLinkage(state.host_arguments, LLVMInternalLinkage);
     LLVMSetInitializer(state.host_arguments, LLVMConstNull(state.pointer));
@@ -1810,7 +1887,7 @@ bool cod_llvm_construct_units(cod_llvm_session *session, const cod_llvm_command_
     if (unit_count > 1) state.site_base += units[state.unit_index].source_size + UINT64_C(1);
   }
   if (state.functions_to_begin != 0) goto done;
-  if (limits.host_arguments) cod_llvm_build_host_main(&state);
+  if (cod_llvm_needs_host_main(&limits)) cod_llvm_build_host_main(&state, &limits);
   success = true;
 
 done:
