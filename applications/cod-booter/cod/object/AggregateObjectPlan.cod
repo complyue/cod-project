@@ -61,7 +61,7 @@ export data ObjectAggregateOperation =
     AcquireRegion { capacity:UInt64, words:UInt64, first:UInt64, } |
     BindRegion { input:UInt64, } |
     TransferRegion { source:UInt64, input:UInt64, } |
-    ReceiveRegionParameter {} |
+    ReceiveRegionParameter { place:UInt64, } |
     ConstructReferenceRecord { owner_site:UInt64, words:UInt64, first:UInt64, root:UInt64, root_offset:UInt64, formal_region:bool, } |
     ReadProductRootReceiver { formal:UInt64, } |
     ProjectProductRoot { receiver:UInt64, offset:UInt64, } |
@@ -872,7 +872,9 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             RegionLocalAcquisition { val input <-, } -> {
                 (plans[at] <- make BindRegion { input <- input }):void
             };
-            RegionParameter -> { (plans[at] <- make ReceiveRegionParameter {}):void };
+            RegionParameter { val place <-, } -> {
+                (plans[at] <- make ReceiveRegionParameter { place <- place }):void
+            };
             RegionLocalTransfer { val source <-, val acquisition <-, } -> {
                 case cases[acquisition] of {
                     RegionLocalAcquisition { val input <-, } -> {

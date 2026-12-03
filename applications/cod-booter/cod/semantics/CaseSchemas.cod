@@ -126,7 +126,7 @@ export data ConstructorCaseFact =
         field_count:UInt64, first_initializer:UInt64, last_initializer:UInt64,
     } |
     RegionLocalAcquisition { input:UInt64, schema:UInt64, } |
-    RegionParameter { schema:UInt64, } |
+    RegionParameter { schema:UInt64, place:UInt64, } |
     RegionLocalTransfer { source:UInt64, acquisition:UInt64, } |
     RegionRootField { owner_site:UInt64, field:UInt64, value_type:DeclaredType, readonly:bool, stored:bool, } |
     RegionReferenceInitializer {
@@ -4157,7 +4157,7 @@ func prepare_region_parameter(nodes:const ExprNodes in N, names:const NameBindin
         inspect_binding(nodes, revision, used, formal.binding, type) != TypedBinding ||
         names[type.target_type].kind != named_region_schema()) return false;
     val schema <- names[type.target_type].declaration;
-    (facts[at] <- make RegionParameter { schema <- schema }):void;
+    (facts[at] <- make RegionParameter { schema <- schema; place <- formal.binding }):void;
     return true
 }
 

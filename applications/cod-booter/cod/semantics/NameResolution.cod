@@ -953,6 +953,8 @@ func resolve_value(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     };
     if (kind == owned_region_binding()) {
         if (!live_region_holder(bindings, state, name, declaration)) return;
+        bindings[name].scope <- state.scope_node;
+        bindings[name].finalizer <- state.finalizer;
         if (region_receiver) { remember(bindings, name, region_identity(bindings, declaration), kind) }
         else {
             if (name == state.region_actual && !symbolic) {
@@ -1022,6 +1024,8 @@ func resolve_owner(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     };
     if (kind == owned_region_binding()) {
         if (!live_region_holder(bindings, state, name, declaration)) return;
+        bindings[name].scope <- state.scope_node;
+        bindings[name].finalizer <- state.finalizer;
         remember(bindings, name, region_identity(bindings, declaration), kind)
     } else { remember(bindings, name, declaration, kind) };
 }

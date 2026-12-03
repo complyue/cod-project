@@ -1432,13 +1432,14 @@ func invoke(nodes:const ExprNodes in N, links:const NameWork in L, facts:const O
         destination <- new_slot(plan);
         emit(code, plan, allocate_words(), destination, result_words)
     };
+    val consumed <- region_consumption_link(facts, call);
+    if (consumed != no_node()) { emit(code, plan, write_flow_flag(), slot(consumed), 0:UInt64) };
     val definition <- facts[call].call_definition;
     if (planned_lexical_procedure(state, definition)) {
         pass_lexical_handles(code, plan, state, definition)
     };
     val argument <- first;
     val target <- no_node();
-    val consumed <- region_consumption_link(facts, call);
     for (unused in 0:UInt64 .. syntax_len(nodes)) {
         if (argument == no_node()) {
             target <- facts[call].object_callee;
@@ -1449,7 +1450,6 @@ func invoke(nodes:const ExprNodes in N, links:const NameWork in L, facts:const O
             };
             if (allocator != no_node()) { emit(code, plan, pass_argument(), allocator, 0:UInt64) };
             if (destination != no_node()) { emit(code, plan, pass_argument(), destination, 0:UInt64) };
-            if (consumed != no_node()) { emit(code, plan, write_flow_flag(), slot(consumed), 0:UInt64) };
             command(code, plan, invoke_function(), target, slot(call), call_category(), call_site());
             return destination
         };
@@ -3223,7 +3223,7 @@ func region_controller(state:const LoweringState in R, owner_site:UInt64) -> UIn
         BindRegion { val input <-, } -> slot(input);
         TransferRegion { val input <-, } -> slot(input);
         AcquireRegion -> slot(owner_site);
-        ReceiveRegionParameter -> slot(owner_site);
+        ReceiveRegionParameter { val place <-, } -> slot(place);
         _ -> no_node()
     }
 }
@@ -5778,10 +5778,10 @@ func receive_formals(nodes:const ExprNodes in N, links:const NameWork in L, fact
             plan.diagnostic <- invalid_native_module();
             return;
         };
-        emit(code, plan, receive_parameter(), slot(formal), index);
         if (facts[formal].reception == owning_region_argument()) {
+            emit(code, plan, receive_parameter(), region_controller(state, formal), index);
             register_fixed_action(code, plan, state, formal)
-        };
+        } else { emit(code, plan, receive_parameter(), slot(formal), index) };
         if (form == OrdinaryFormal && sites.mode == InitializingPlaceFormal) {
             storage_operation(code, plan, unbind_local(), 0:UInt64, 0:UInt64, formal, formal);
         };
