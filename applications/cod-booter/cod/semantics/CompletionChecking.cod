@@ -121,6 +121,7 @@ func slot_summary_flag() -> UInt64 { 8:UInt64 }
 func numeric_fault_flag() -> UInt64 { 64:UInt64 }
 func delayed_failure_flag() -> UInt64 { 128:UInt64 }
 func case_break_flag() -> UInt64 { 256:UInt64 }
+func finally_context_flag() -> UInt64 { 512:UInt64 }
 
 export data CompletionSite {
     event:UInt8,
@@ -163,6 +164,12 @@ func mark_completion_flag(sites:CompletionSites in X, at:UInt64, flag:UInt64)
     -> void where {owner X} {
     val flags <- sites[at].flags;
     if (!completion_flag_set(flags, flag)) { (sites[at].flags <- flags + flag):void }
+}
+
+export func cleanup_invocation(sites:const CompletionSites in X, at:UInt64)
+    -> bool where {const owner X} {
+    return sites[at].registration != no_node() || sites[at].delayed_action != no_node() ||
+        completion_flag_set(sites[at].flags, finally_context_flag())
 }
 
 export func completed_numeric_fault(sites:const CompletionSites in X, at:UInt64)
@@ -566,6 +573,9 @@ func inherit_context(sites:CompletionSites in X, parent:UInt64, child:UInt64, gu
     sites[child].replacing_try <- replacing_try;
     sites[child].delayed_action <- sites[parent].delayed_action;
     sites[child].supplied_body <- sites[parent].supplied_body;
+    if (completion_flag_set(sites[parent].flags, finally_context_flag())) {
+        mark_completion_flag(sites, child, finally_context_flag())
+    };
     if (sites[parent].destination != no_node()) {
         (sites[child].destination <- sites[parent].destination):void
     };
@@ -710,6 +720,7 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
         if (replacing != no_node() && inspect_protected(nodes, revision, used, replacing, protected) &&
             protected.clauses == at) { (replacing <- sites[replacing].replacing_try):void; };
         inherit_context(sites, at, clause.target, guard, incoming, replacing);
+        mark_completion_flag(sites, clause.target, finally_context_flag());
         return;
     };
     ref caught = make HandlerSites { binding <- no_node(); body <- no_node(); };

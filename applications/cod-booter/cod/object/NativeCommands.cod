@@ -52,7 +52,7 @@ export array NativeUnitRows[UInt64]:NativeUnitRow;
 
 # Private initializer ordinals in checked graph publication order. A checked
 # split dependency also publishes its prefix and two ordered suffix entries.
-export data NativeInitializer { ordinal:UInt64, retained:bool, fragments:UInt64, frame_words:UInt64, }
+export data NativeInitializer { ordinal:UInt64, retained:bool, actor_outcomes:bool, fragments:UInt64, frame_words:UInt64, }
 export array NativeInitializers[UInt64]:NativeInitializer;
 
 export data NativePlan {
@@ -61,6 +61,7 @@ export data NativePlan {
     startup_frame_words:UInt64,
     startup_functions:UInt64,
     here_outcomes:bool,
+    actor_outcomes:bool,
     exception_names:UInt64,
     used:UInt64,
     functions:UInt64,
@@ -208,6 +209,10 @@ export func include_host_launch_path(paths:UInt64, command:UInt8, selector:UInt6
     return paths
 }
 export func host_working_directory() -> UInt8 { return 99:UInt8 }
+export func actor_completion() -> UInt8 { return 100:UInt8 }
+export func request_actor_completion() -> UInt64 { return 0:UInt64 }
+export func pending_actor_completion() -> UInt64 { return 1:UInt64 }
+export func called_actor_completion() -> UInt64 { return 2:UInt64 }
 
 export func has_native_adapter_name(opcode:UInt8) -> bool {
     return opcode == native_call() || opcode == native_construct() || opcode == native_destroy() ||
