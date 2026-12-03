@@ -130,6 +130,7 @@ export data ExprPayload =
     | DiscardedExpression { operand:NodeId, colon:UInt64, }
     | TextLiteral { interior_zero:bool, }
     | PrecedingAddition { operator_at:UInt64, }
+    | PrecedingNamedMethod { name:NodeId, }
     | ArithmeticExpression { operands:BinaryOperands, operation:ArithmeticOperation, }
     | ComparisonExpression { operands:BinaryOperands, relation:ComparisonRelation, }
     | ReferenceIdentity { operands:BinaryOperands, operator_past:UInt64, negated:bool, }

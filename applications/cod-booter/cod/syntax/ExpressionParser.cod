@@ -30,7 +30,7 @@ using "./ParserStorage.cod" ExprPayload {
     CallableDefinition, CallablePromise, ScopedProcedureDefinition, ProcedureActivation, CProviderDeclaration,
         CEntryDefinition,
     ArgumentItem, NamedArgument, SymbolReference, SymbolicInvocation, HereInvocation, HereSupply, HereReceiver,
-    PrecedingAddition,
+    PrecedingAddition, PrecedingNamedMethod,
     RangeHeader, RangeLoop, Parenthesized, Transfer, AugmentedTransfer, Rebind,
     InitializerTransfer, InitializerRebind,
     NamedConstruction, ExceptionConstruction, ReserveStorage, PositionalInitializer, BracedInitializer,
@@ -1862,6 +1862,16 @@ func parse_primary(source:const SourceBytes in S, tokens:const Tokens in T,
         append_syntax_node(nodes, result, first, tokens[at + 3:UInt64].past,
             make PrecedingAddition { operator_at <- tokens[at + 2:UInt64].first });
         result.next <- at + 4:UInt64;
+        return
+    };
+    if (default_word(source, tokens[at]) && at + 1:UInt64 < past &&
+        tokens[at + 1:UInt64].kind == identifier() &&
+        punct_at(source, tokens, at + 2:UInt64, past) == LEFT_PAREN) {
+        result.next <- at + 1:UInt64;
+        if (!parse_identifier(source, tokens, nodes, result, past, expected_name())) return;
+        val name <- result.root;
+        append_syntax_node(nodes, result, first, syntax_past(nodes, result.used, name),
+            make PrecedingNamedMethod { name <- make NodeId { revision <- result.revision; index <- name } });
         return
     };
     if (parenthesized_addition(source, tokens, at, past) &&

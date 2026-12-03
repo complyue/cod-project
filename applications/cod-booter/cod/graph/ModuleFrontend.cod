@@ -76,7 +76,7 @@ using "./../semantics/NativeDeclarations.cod" {
 };
 using "./../semantics/AggregateSchemas.cod" AggregateFacts;
 using "./ModuleExportStorage.cod" {
-    ReceiverImportCheck { ReceiverCallablesReady },
+    ReceiverImportCheck { ReceiverCallablesReady, NamedPredecessorReady },
     ModuleInterfaces, generic_type_arity,
 };
 using "./../semantics/ExceptionPayload.cod" { CaughtFieldUses, CaughtFieldUse { NoCaughtField } };
@@ -177,7 +177,8 @@ func first_extended_declaration(nodes:const ExprNodes in N, work:const NameWork 
     for (unused in 0:UInt64 .. tree.used) {
         if (item == no_node()) return no_node();
         if (inspect_sequence_entry(nodes, tree.revision, tree.used, item, entry) != ModuleSequence) return item;
-        if (!(emit_object && work[entry.item].receiver_import == ReceiverCallablesReady) &&
+        if (!(emit_object && (work[entry.item].receiver_import == ReceiverCallablesReady ||
+              work[entry.item].receiver_import == NamedPredecessorReady)) &&
             extended_declaration(nodes, tree.revision, tree.used, item, entry.item, emit_object)) return entry.item;
         item <- work[item].next;
     };
