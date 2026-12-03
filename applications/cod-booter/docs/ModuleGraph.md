@@ -2,6 +2,8 @@
 
 ## Design authority
 
+At r106 the graph factory uses `max_capacity` under [P-839](../../../design/DesignAuthorityRegistry.md#p-839). R105’s configured hard limits, failure and publication are **continued**. [Delegated constructor design](../../../CHANGELOG.md#h-region-construction-arguments-20261202)
+
 At r105 [P-837](../../../design/DesignAuthorityRegistry.md#p-837) separates the graph’s [hard byte budget](#graph-and-stringtable-capacity-options) from its initial backing capacity. The r104 configured limits, failure categories and publication rules are **continued**. [User decision](../../../CHANGELOG.md#h-private-region-growth-20261202)
 
 The [array size decision](../../../CHANGELOG.md#h-array-size-operator-default-20261202) updates the growth example. D-20-MODULE-GRAPH r104 continues for placement, failure, and publication.
@@ -213,7 +215,7 @@ Count each distinct spelling the compiler must retain after a visit closes, incl
 
 ### Graph and StringTable capacity options
 
-The planned booter accepts both limits for declaration checking, provider generation and the `cod-booter SOURCE OUTPUT` object command. Each invocation applies them to its compilation graph. The graph factory must supply the configured byte ceiling as an explicit hard budget when acquiring its growable built-in region. Its initial capacity can be chosen separately. The StringTable option still limits the number of entries.
+The planned booter accepts both limits for declaration checking, provider generation and the `cod-booter SOURCE OUTPUT` object command. Each invocation applies them to its compilation graph. The graph factory passes the configured graph byte ceiling as `max_capacity` when acquiring its growable built-in region. Migrate the compiler readers and the existing factory call together so the configured ceiling stays effective. Its initial capacity can be chosen separately. The StringTable option still limits the number of entries.
 
 | Option | Unit of a bare integer | Suffix multipliers (case-insensitive) | Initial default |
 | --- | --- | --- | --- |
@@ -367,7 +369,7 @@ The real object driver declares a structural root schema and later acquires one 
 
 ```cod
 region GraphRoot { used:UInt64, next_revision:UInt64 }
-own region graph:GraphRoot <- make region GraphRoot(budget -> capacity) {
+own region graph:GraphRoot <- make region GraphRoot(budget -> max_capacity) {
     used <- 0u64;
     next_revision <- 1u64;
 };
@@ -375,7 +377,7 @@ own region graph:GraphRoot <- make region GraphRoot(budget -> capacity) {
 
 In the module parser recognize the `region Name {` heading. Reuse the field reader for the shared root syntax, retaining each field’s name, type, qualifiers and source order under the schema. In the expression parser preserve the local holder name, ownership, annotation and transfer operand. Represent acquisition separately with the named schema, capacity expression, `-> capacity` site and ordered initializer block. If the construction-local binder spelling is parsed, keep its declaration and span distinct from the receiving holder. The block uses ordinary ordered syntax, including repeated writes. Keep revision-bound links and spans through the closing brace. Existing native handle construction, exception capacity placement, product declarations and `make T in graph` retain their own syntax roles. [Region construction and named root initializers](../../../design/ConstructionAndAcquisition.md#region-construction-and-named-root-initializers)
 
-Inspect all fields of the actual `GraphRoot` in `ObjectCompiler.cod`, the holder and its acquisition, and the runtime capacity operand. Check empty braces, a missing arrow or capacity label, a missing closing brace and the wrong binding operator for an owning holder. Distinguish a malformed construct from well-formed syntax with a mismatched schema or an uninitialized root. Schema resolution, readiness, ownership transfer and execution belong to the checker and backend. Until supported there, reject at the recognized source before publishing or emitting anything. Passing the original line 17 heading establishes parser progress only.
+Inspect all fields of the actual `GraphRoot` in `ObjectCompiler.cod`, the holder and its acquisition, and the runtime capacity operand. Check empty braces, a missing arrow or allocator label, a missing closing brace and the wrong binding operator for an owning holder. Distinguish a malformed construct from well-formed syntax with a mismatched schema or an uninitialized root. Schema resolution, readiness, ownership transfer and execution belong to the checker and backend. Until supported there, reject at the recognized source before publishing or emitting anything. Passing the original line 17 heading establishes parser progress only.
 
 ### Checking a direct named region acquisition
 
@@ -389,7 +391,7 @@ Verify out-of-declaration-order and repeated initializers, incompatible capacity
 
 ### Parsing the graph budget declaration
 
-`ObjectCompiler.cod` uses a readonly local for the capacity passed to `make region`.
+The object driver uses a readonly local for the graph budget passed to `make region`.
 
 ```cod
 const val graph_budget <- 64u64 * 1024u64 * 1024u64;
@@ -399,7 +401,7 @@ At expression start, recognize the consecutive tokens `const val` with bounded l
 
 The parser can accept the declaration before the checker supports readonly locals. Until checking carries the access restriction through direct writes and writable borrows, report a located unsupported form wherever a checked or executable body would otherwise proceed as an ordinary mutable local. Declaration inspection can expose the syntax. This review covers that safeguard, the typed parser and its direct consumers.
 
-Parse the unedited object driver and inspect the budget initializer, all roots of `GraphRoot` and the capacity argument naming the budget. Compare inferred and annotated `const val` with ordinary `val`. Check missing name, wrong assignment operator and missing initializer at their source sites. A focused write or writable loan of the initialized constant must fail before emission. Keep existing local and parameter forms working.
+Parse the unedited object driver and inspect the budget initializer, all roots of `GraphRoot` and the `max_capacity` argument naming the budget. Compare inferred and annotated `const val` with ordinary `val`. Check missing name, wrong assignment operator and missing initializer at their source sites. A focused write or writable loan of the initialized constant must fail before emission. Keep existing local and parameter forms working.
 
 ### Typed syntax consumers
 
@@ -1152,7 +1154,7 @@ Use one named CoD factory for the initial graph. Each invocation acquires one in
 ```cod
 func fresh_graph() -> own region :GraphRoot {
     const val graph_budget <- 64u64 * 1024u64 * 1024u64;
-    return make region GraphRoot(graph_budget -> capacity) {
+    return make region GraphRoot(graph_budget -> max_capacity) {
         used <- 0u64; key_used <- 0u64; next_revision <- 1u64;
         export_used <- 0u64; interface_used <- 0u64; spelling_used <- 0u64;
         command_used <- 0u64; unit_used <- 0u64; literal_used <- 0u64; function_used <- 0u64;

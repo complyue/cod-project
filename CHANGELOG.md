@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-02 — Name the built-in region constructor inputs
+
+<a id="h-region-construction-arguments-20261202"></a>
+**H-REGION-CONSTRUCTION-ARGUMENTS-20261202.** The project user delegated “make own region 参数个数和名称你可以按最新语义调整优化”. Design selected zero required arguments and three optional labels. `capacity_hint` supplies the initial size hint, `max_capacity` sets a hard byte budget, and `publish_hint` selects private DBMR backing. [Design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50)
+
+[D-22’s constructor arguments](design/ConstructionAndAcquisition.md#arguments-to-built-in-region-construction) under [P-839](design/DesignAuthorityRegistry.md#p-839) supersede the [earlier required `capacity` label](https://github.com/complyue/cod-project/blob/c16258bed9b1c37c3d5eecb5dc5b78caccc3813f/design/RegionalOwnership.md#whole-region-construction-needs-a-separate-contract). Migrate the seed and booter readers with the graph factory’s explicit hard budget. Verify normal zero-input construction, each optional input, combinations, written evaluation order, migration diagnostics and the DBMR path-only form. The exception-specific budget clause, root initialization, and command-line graph limits continue. [Graph contract r106](applications/cod-booter/docs/ModuleGraph.md#graph-and-stringtable-capacity-options)
+
+## 2026-12-02 — Share page migration between built-in regions and lexical backing
+
+<a id="h-shared-region-pages-20261202"></a>
+**H-SHARED-REGION-PAGES-20261202.** The project user specified “内置region跟lexical backing使用同一套物理页迁移策略，初始容量参数仅作为参考，向最近的整页对齐分配地址空间，os支持时以指定容量为提示commit物理内存”. [Design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50)
+
+[D-28 r54→55](design/RegionalAndLexicalStorageRefactor.md#live-growth-of-private-regions) applies the lexical page migration strategy to built-in regions under [P-838](design/DesignAuthorityRegistry.md#p-838), refining [the previous regional growth contract](https://github.com/complyue/cod-project/blob/c16258bed9b1c37c3d5eecb5dc5b78caccc3813f/design/RegionalAndLexicalStorageRefactor.md#live-growth-of-private-regions). [D-22 r89→90](design/ConstructionAndAcquisition.md#anonymous-backing-and-capacity), [D-14 r158→159](design/RegionalOwnership.md) and [D-17 r156→157](design/ExceptionControl.md#e5--bounded-construction-and-acceptance-scope) distinguish the advisory reservation and commitment request from the byte-exact hard budget. Check the effective virtual reservation and a move beyond it. A 72-byte hint can fit all three deque nodes in one page. A private DBMR retains its chosen filesystem and publication rules.
+
 ## 2026-12-02 — Grow private built-in regions during allocation
 
 <a id="h-private-region-growth-20261202"></a>

@@ -1,8 +1,10 @@
 # CoD construction, bits ADTs and region acquisition
 
-Design revision: 89 · Recorded: 2026-12-02 · Status: DBMR design confirmed (modes, publication and image completion); logical result destinations, named return/receiving forms and result-bound owners confirmed; bounded structural-result and receiving source rules selected; remaining conflicts/extensions and full proofs under review; whole-document approval pending; implementation incomplete.
+Design revision: 90 · Recorded: 2026-12-02 · Status: DBMR design confirmed (modes, publication and image completion); logical result destinations, named return/receiving forms and result-bound owners confirmed; bounded structural-result and receiving source rules selected; remaining conflicts/extensions and full proofs under review; whole-document approval pending; implementation incomplete.
 
 ## Design authority
+
+R90 makes the construction capacity a virtual-reservation and host commitment hint under [P-838](DesignAuthorityRegistry.md#p-838). Under [P-839](DesignAuthorityRegistry.md#p-839), the user delegates the [constructor argument list](#arguments-to-built-in-region-construction) to design. [Delegated constructor design](../CHANGELOG.md#h-region-construction-arguments-20261202). R89/P-837 is **continued** for live growth, hard budgets and [private DBMR publication](#publishing-a-newly-created-dbmr). [User decision](../CHANGELOG.md#h-shared-region-pages-20261202)
 
 R89 applies [P-837](DesignAuthorityRegistry.md#p-837) to region construction and [private DBMR backing](#anonymous-backing-and-capacity). R88’s managed fallback and the r62 consuming, trimmed, same-filesystem publication contract are **continued**. A private catalog can outgrow its estimate while readers retain the previous version. [User decision](../CHANGELOG.md#h-private-region-growth-20261202)
 
@@ -110,7 +112,7 @@ At r69 [D-22-REGIONAL-REF-INIT](DesignAuthorityRegistry.md#d-22-regional-ref-ini
 
 - **Group-scope continuity:** [K-KNOT-COST-20261115](../CHANGELOG.md#k-knot-cost-20261115) covers r16→17 under H-317/P-284, H-428 and H-444. C-65/C-72 and candidate P-348/P-350 preserve ordered, checked construction and visible effects under charter §§3.3/6.3/8; no value path is newly qualified. Ordinary groups gain no forward data bindings or provisional ref escape; required-ref cycles remain deferred after D-28's cost assessment. Future pure knot-tying belongs to D-19-KNOT. Acceptance and whole-document exclusions remain unchanged; no implementation claim follows. H-447/[K-INIT-CONFIRM-20261115](../CHANGELOG.md#k-init-confirm-20261115) continues r17→18 with the confirmed staged-acceptance plan; it introduces no forward names, rollback or automatic incomplete-object publication.
 
-- **Registry / coverage:** [D-22](DesignAuthorityRegistry.md#d-22), revision 70. H-383–H-386 confirms the scoped construction requirements; H-425–H-427 develops RHS normalization and intentional lifetime separation without move semantics. H-428 confirms allocation effects without language checkpoints/rewind. [H-429](../CHANGELOG.md#h-429) establishes distinct regional/lexical storage directions; [D-28](RegionalAndLexicalStorageRefactor.md) owns that refactoring. [H-430](../CHANGELOG.md#h-430) rules out automatic/in-place language growth in favor of consuming replacement; [H-431](../CHANGELOG.md#h-431) selects ordinary owned-parameter failure cleanup. H-432 proposes lossless resize(r, new_cap) for growth and shrinkage. Detailed RHS, capacity/error mapping and resize backend protocols remain under review; P-348–P-350 and whole-document qualification remain pending-human. H-433 sets the lexical pointer-bearing goal; H-478/D-28-ADT selects one nominal ADT across both domains. Bits-only lexical construction remains an implementation fallback, with physical layout/encoding and complete coverage still outstanding. H-435 selects dynamic lexical capacity and owner-base-relative lexical storage independently of the remaining ADT/ABI work. H-436 separates lexical slot location from reference contents and permits register/stack optimization. [K-OWNER-ALLOCATION-20261114](../CHANGELOG.md#k-owner-allocation-20261114) records H-438 allocation through non-const owners and optional const-owner restriction with writable targets, using H-437 shared owner information. [K-REFERENCE-IDENTITY-20261114](../CHANGELOG.md#k-reference-identity-20261114) integrates H-439/H-440 owner-plus-locator identity and is null, preserving established access, result and lifetime behavior. Current bounded source/native coverage is recorded in the [archived source capability reference](https://github.com/complyue/cod-project/blob/b7fd6327984f537e2256ca14383bbeedd7e833bd/tests/cod/language/README.md). Placement, allocator transport and whole-document qualification remain separate.
+- **Registry / coverage:** [D-22](DesignAuthorityRegistry.md#d-22), revision 70. H-383–H-386 confirms the scoped construction requirements; H-425–H-427 develops RHS normalization and intentional lifetime separation without move semantics. H-428 confirms allocation effects without language checkpoints/rewind. [H-429](../CHANGELOG.md#h-429) establishes distinct regional/lexical storage directions; [D-28](RegionalAndLexicalStorageRefactor.md) owns that refactoring. [P-837](DesignAuthorityRegistry.md#p-837) covers live growth. [H-430](../CHANGELOG.md#h-430) governs consuming replacement; [H-431](../CHANGELOG.md#h-431) selects ordinary owned-parameter failure cleanup. H-432 proposes lossless resize(r, new_cap) for growth and shrinkage. Detailed RHS, capacity/error mapping and resize backend protocols remain under review; P-348–P-350 and whole-document qualification remain pending-human. H-433 sets the lexical pointer-bearing goal; H-478/D-28-ADT selects one nominal ADT across both domains. Bits-only lexical construction remains an implementation fallback, with physical layout/encoding and complete coverage still outstanding. H-435 selects dynamic lexical capacity and owner-base-relative lexical storage independently of the remaining ADT/ABI work. H-436 separates lexical slot location from reference contents and permits register/stack optimization. [K-OWNER-ALLOCATION-20261114](../CHANGELOG.md#k-owner-allocation-20261114) records H-438 allocation through non-const owners and optional const-owner restriction with writable targets, using H-437 shared owner information. [K-REFERENCE-IDENTITY-20261114](../CHANGELOG.md#k-reference-identity-20261114) integrates H-439/H-440 owner-plus-locator identity and is null, preserving established access, result and lifetime behavior. Current bounded source/native coverage is recorded in the [archived source capability reference](https://github.com/complyue/cod-project/blob/b7fd6327984f537e2256ca14383bbeedd7e833bd/tests/cod/language/README.md). Placement, allocator transport and whole-document qualification remain separate.
 - **Candidate value path:** C-39/C-65/C-72 → C-01/C-06 (P-348) makes storage, access and lifetime intent explicit and checkable in readable source, including distinct lexical/regional construction and explicit initialization effects; C-09/C-54 → C-05 (P-349) separates persistent data from acquisition responsibility and preserves inspectable preparation effects. D-22 organizes these responsibilities through P-350. Charter §§2–5/§7–8 governs those boundaries; §§6/12 requires practical native execution and measured costs. These scoped paths do not qualify the wider ownership or DBMR designs.
 - **Dependencies:** P-351: native region allocation and relative references; D-14 owners, capabilities, fields and qualifiers; D-23 scalar value/view reception; D-17 initialization, failure and cleanup; D-10/D-15/D-18/D-21 dynamic context, values and native dispatch; D-16 bits validity, layout and numeric compatibility. Dependency edges grant no authority.
 - **Invariants / non-goals:** no ordinary reference ownership, per-object cleanup, owner-free heap graphs, cross-owner stored edge, implicit graph copy/move, lifetime extension or native callable environment in a regional field. Lexical scopes are not backed by implicit regions; D-28 records H-435 owner-base lexical views and H-478 same-nominal lexical ADTs; physical carrier/layout protocols remain separate. Regional C++ types remain region-only and noncopyable. Actual-owner unions, abstract-result RTTI, fraction execution, pure/TCO and the compiler pilot remain separate.
@@ -635,7 +637,7 @@ Illustrative candidate source, not current parser acceptance:
 ref p:Point = make Point { x <- 1; y <- 2 };
 ref n:Node in r = make Node in r { ... };
 ref bad:Node in r = make Node in s { ... }; # Reject distinct actual owners.
-own region arena:Root <- make region Root(bytes -> capacity) { ... };
+own region arena:Root <- make region Root(bytes -> capacity_hint) { ... };
 ```
 
 Completed construction must preserve initializer order and effects and publish only a valid initialized result. Bare typed reservation has the separate identity-only contract below. Existing D-17 failed acquisition cleanup does not promise rollback of effects or arbitrary reservations in an already-live region. Nested constructor naming/access, partial construction and allocator-policy interaction require review before implementing an uncovered case. Explicit owner spelling cannot bypass readonly allocation checks or same-owner stored edges.
@@ -743,7 +745,7 @@ H-596 requires individual root initializers; H-597 accepts a construction-local 
 data Node { value:u64 }
 region State { count:u64, ref head:Node, ptr optional:Node }
 
-own region state:State <- make region State(4096u64 -> capacity) {
+own region state:State <- make region State {
     count <- 1u64;
     head = make Node { value <- 7u64; };
     optional = null;
@@ -754,11 +756,29 @@ The head destination supplies the new region as the contextual owner for its nes
 
 Every root must be definitely initialized on each successful completion of the block. Named initializer entries cannot name an unknown root; repeated ordinary writes are allowed and do not create another field. Missing initialization rejects; no implicit zero/default-null root initialization is added. An empty block completes only a schema with no outstanding root initialization obligations. Use `<-` for direct bits roots and `=` to establish ref/ptr root bindings, following ordinary field-kind rules. A root ref initialization is not a later write through an uninitialized reference. Implicit materialization beyond the independently admitted bits cases retains its separate D-22 review; the explicit nested make above needs no non-bits transfer or graph copy.
 
-Evaluate allocation arguments once in source order before acquisition. Capacity selects the initial payload capacity. Ordinary allocation follows [live growth of private regions](RegionalAndLexicalStorageRefactor.md#live-growth-of-private-regions). A separate hard budget may bound growth. After acquiring the new owner and reserving its typed root storage, evaluate root initializers once in written order, independently of schema declaration order. Each completed item establishes its root's initialization fact. A field called capacity is distinct from the allocator argument. The free block admits ordinary initialization statements, admitted local declarations, control flow and helper calls. It executes in source order; it is not an unordered root map. Its local names remain internal to construction, while ordinary explicit full scopes retain their own lifetimes and cleanup. Root labels on initializer destinations select that new region's fields; a local-name collision requires explicit qualification through the construction binder rather than an ambiguous implicit choice.
+Evaluate allocation arguments once in source order before acquisition. The optional `capacity_hint` supplies the size hint for a whole-page virtual reservation and, where supported, for committing backing. The initial span must fit the actual root allocation. Ordinary allocation follows [live growth of private regions](RegionalAndLexicalStorageRefactor.md#live-growth-of-private-regions). A separate hard budget may bound growth. After acquiring the new owner and reserving its typed root storage, evaluate root initializers once in written order, independently of schema declaration order. Each completed item establishes its root's initialization fact. Root fields are selected by labels inside the braces. The free block admits ordinary initialization statements, admitted local declarations, control flow and helper calls. It executes in source order; it is not an unordered root map. Its local names remain internal to construction, while ordinary explicit full scopes retain their own lifetimes and cleanup. Root labels on initializer destinations select that new region's fields; a local-name collision requires explicit qualification through the construction binder rather than an ambiguous implicit choice.
 
 All roots belong to the same actual region. Their direct bits occupy its storage; every non-null stored ref/ptr targets that same owner. An externally live object in another owner cannot be installed merely because its lifetime is long enough or its type matches. Setting a reference slot does not by itself prove its target readable. Successful construction must satisfy every root's declared access/null/readiness contract under the existing initialization proof; staged graph construction does not gain a bypass.
 
 The new resource has one cleanup responsibility from acquisition until successful delivery. Publish the completed owning result only after all root initializers and required construction cleanup succeed. On failure, release that unfinished region exactly once and perform ordinary cleanup of initializer temporaries. Prior effects on existing storage remain: this is normal cleanup of a newly owned resource, not an allocation checkpoint/transaction for other live regions. A reference published through an initializer must satisfy ordinary lifetime checks including failure paths; do not silently retain failed construction storage to repair an escape. The caller's new owning declaration is not available as an initialized source inside its own RHS.
+
+### Arguments to built-in region construction
+
+Use `make region Root { … }` for an ordinary private RAM region. Declare its owning holder with `own region`. The allocator takes zero required arguments. When supplying options, write each as `expression -> label` in the parentheses before the root initializer. An empty argument list also denotes the defaults.
+
+| Optional label | Meaning | When omitted |
+| --- | --- | --- |
+| `capacity_hint` | A `UInt64` byte estimate for the initial virtual reservation and any OS-supported commitment hint. | The backend chooses an initial reservation that covers the actual allocation. |
+| `max_capacity` | A `UInt64` hard ceiling on usable payload bytes, including internal alignment padding. | Growth follows ordinary backing availability and representable extent limits. |
+| `publish_hint` | A path whose parent selects the publication filesystem for a private DBMR builder. The final name is chosen by `publish`. | The constructor selects private RAM backing. |
+
+The two byte inputs can be supplied independently or together, including for a DBMR builder. `max_capacity` bounds every placement even if a larger hint was supplied or a page was rounded up. Evaluate each written input once, in source order, before acquisition and root initialization. Unknown or repeated labels reject. Diagnose the old built-in allocator label `capacity` at its use and identify both replacements. Root-field and ordinary constructor labels retain their own meanings.
+
+```cod
+region Packet { sequence:UInt64 }
+own region small:Packet <- make region Packet { sequence <- 1:UInt64 }
+own region bounded:Packet <- make region Packet(72:UInt64 -> max_capacity) { sequence <- 2:UInt64 }
+```
 
 ### Construction-local owner and helper initialization
 
@@ -766,7 +786,7 @@ H-597 accepts an optional region binder that lets later initializers name alread
 
 ```cod
 own region result:State <-
-    make region r:State(4096u64 -> capacity) {
+    make region r:State {
         count <- 1u64;
         head = make Node in r { value <- r.count; };
         optional = r.head;
@@ -786,7 +806,7 @@ proc initialize(init region r:State) {
     r.optional = r.head;
 }
 
-own region result:State <- make region r:State(4096u64 -> capacity) {
+own region result:State <- make region r:State {
     initialize(r);
 };
 ```
@@ -1082,12 +1102,12 @@ The construction basename is a hint within the fixed publication filesystem. It 
 ```cod
 region Catalog { count:u64 }
 
-own region a:Catalog <- make region Catalog(4096u64 -> capacity) { count <- 3u64; };
+own region a:Catalog <- make region Catalog { count <- 3u64; };
 publish(a, "versions/v1.dbmr");
 
-# Illustrative parameter name for anonymous backing.
+# Select the filesystem for private construction.
 own region b:Catalog <- make region Catalog(
-    50_000_000u64 -> capacity, "versions/v2.dbmr" -> publish_hint
+    50_000_000u64 -> capacity_hint, "versions/v2.dbmr" -> publish_hint
 ) { count <- 4u64; };
 publish(b, "versions/v2.dbmr");
 ```
@@ -1116,7 +1136,7 @@ The final payload checksum marks completion and covers a validated extent. Exclu
 
 ### Anonymous backing and capacity
 
-Capacity selects the initial payload size of the private builder. As the graph grows, extend the private backing on the publication filesystem selected at construction. A separate explicit budget can bound it. A provider can obtain file-backed pages on demand and let the host write back dirty pages and reclaim clean ones. On a disk filesystem this works even with system swap disabled. A large declared capacity need not occupy the same amount of RAM or allocate all storage blocks eagerly. Touched pages, the current working set, address-space limits, filesystem limits and quotas still matter. Disk exhaustion or filesystem quota is a storage failure distinct from RAM exhaustion. A provider can discover it while extending backing, writing or performing the required pre-install flush. The contract leaves disk pre-reservation, the precise reporting point and the concrete disk error category open. [Linux virtual memory and page cache](https://docs.kernel.org/admin-guide/mm/concepts.html)
+Capacity hints at the private builder’s initial reservation and, where supported, at memory commitment. As the graph grows, apply the [shared page migration strategy](RegionalAndLexicalStorageRefactor.md#live-growth-of-private-regions) to the private file mapping on the publication filesystem selected at construction. A separate explicit budget can bound it. A provider can obtain file-backed pages on demand and let the host write back dirty pages and reclaim clean ones. On a disk filesystem this works even with system swap disabled. A large declared capacity need not occupy the same amount of RAM or allocate all storage blocks eagerly. Touched pages, the current working set, address-space limits, filesystem limits and quotas still matter. Disk exhaustion or filesystem quota is a storage failure distinct from RAM exhaustion. A provider can discover it while extending backing, writing or performing the required pre-install flush. The contract leaves disk pre-reservation, the precise reporting point and the concrete disk error category open. [Linux virtual memory and page cache](https://docs.kernel.org/admin-guide/mm/concepts.html)
 
 Anonymity is observable through CoD. Until installation, even a fully checksummed and flushed staging image cannot be acquired as a published DBMR. A provider may use an unnamed inode, a private randomly named file or a provider-controlled location in a recycle area on that same filesystem. A random basename or a recycle directory by itself supplies no access rule. A named strategy must keep staging outside the namespace accepted by ordinary CoD DBMR open, including after a process crash. On abandonment the provider releases its resources. It may reclaim residual native staging later without touching a published image. Raw non-CoD filesystem access is outside this cooperative contract.
 
@@ -1124,7 +1144,7 @@ On supporting Linux filesystems, `O_TMPFILE` without `O_EXCL` and a subsequent `
 
 **One filesystem from construction to publication.** Resolve the hint’s parent directory when creating the anonymous builder and create its actual backing on the filesystem that can install the final directory entry. A different basename or directory is compatible if the provider can perform that same-filesystem atomic install. At publication, resolve the actual destination directory and enforce the boundary at installation. Common path prefixes, the same volume label, or a device number alone do not prove that a native link or rename can cross a mount boundary. A change of mount or directory resolution cannot authorize a cross-filesystem transfer.
 
-For example, suppose `/graphs` and `/archive` are different mounts. A builder created with `"/graphs/hint.dbmr"` may publish as `"/graphs/v2.dbmr"`. Calling `publish(b, "/archive/v2.dbmr")` fails, consumes the passed owner under ordinary call rules and creates no destination. To publish in `/archive`, construct the anonymous builder there to begin with. A RAM region has no prior backing filesystem: `publish(ram, "/archive/v2.dbmr")` creates its file staging there directly. This rule also applies to native temporary or recycle locations. No cross-filesystem copy fallback is permitted. The explicit two-argument form covers both sources. The construction option’s spelling and a possible one-argument form using the hint are separate syntax refinements. [Linux linkat](https://man7.org/linux/man-pages/man2/linkat.2.html)
+For example, suppose `/graphs` and `/archive` are different mounts. A builder created with `"/graphs/hint.dbmr"` may publish as `"/graphs/v2.dbmr"`. Calling `publish(b, "/archive/v2.dbmr")` fails, consumes the passed owner under ordinary call rules and creates no destination. To publish in `/archive`, construct the anonymous builder there to begin with. A RAM region has no prior backing filesystem: `publish(ram, "/archive/v2.dbmr")` creates its file staging there directly. This rule also applies to native temporary or recycle locations. No cross-filesystem copy fallback is permitted. The explicit two-argument form covers both sources. The constructor accepts the path as `publish_hint`. A possible one-argument publication form using the hint remains a separate syntax question. [Linux linkat](https://man7.org/linux/man-pages/man2/linkat.2.html)
 
 ## Implementation dependencies
 
