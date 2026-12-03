@@ -1,6 +1,6 @@
 using "string" { StringBuilder, append };
 using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces };
-using "./../semantics/NameResolution.cod" { array_type, builtin_bool, builtin_c_string, builtin_string, c_operation, c_entry,
+using "./../semantics/NameResolution.cod" { array_type, record_type, builtin_bool, builtin_c_string, builtin_string, c_operation, c_entry,
     text_type };
 
 export proc begin_provider_pair(header:StringBuilder in H, stubs:StringBuilder in S) -> void
@@ -59,7 +59,8 @@ export func prepare_provider_preamble(interfaces:const ModuleInterfaces in G, us
         };
         for (row in head + 1:UInt64 .. head + 1:UInt64 + count) {
             value_kind <- interfaces[row:InterfaceRow].value_kind;
-            if (kind == c_operation() && interfaces[head:InterfaceRow].has_here == 0:UInt8 && value_kind == array_type()) {
+            if (kind == c_operation() && interfaces[head:InterfaceRow].has_here == 0:UInt8 &&
+                (value_kind == array_type() || value_kind == record_type())) {
                 (features.outgoing_array_loans <- true):void
             };
             if (kind == c_entry() && text_type(value_kind)) { (features.incoming_text <- true):void; };

@@ -124,7 +124,7 @@ using "./ExceptionObjectLayout.cod" {
 using "./../semantics/NameResolution.cod" LocalRuntimeState { GuardsInitialization, ObservesReturn, ObservesReturnValue };
 using "./../semantics/NameResolution.cod" {
     NameBindings, NameWork, exception_binding, formal_binding, builtin_void, builtin_string, builtin_c_string, builtin_i64,
-    c_entry, c_handle_type, array_type, return_pattern_binding, return_owner_pattern, function_value_reference
+    c_entry, c_handle_type, array_type, record_type, return_pattern_binding, return_owner_pattern, function_value_reference
 };
 using "./../semantics/NativeDeclarations.cod" { SuppliedViews, object_native_width, has_object_native_call,
     SuppliedView { PreparedObjectNativeHere, BoundReferenceSymbol, ObjectTextInstallation,
@@ -195,6 +195,7 @@ data ObjectNativeSite =
     NativeHandleRelease { header:UInt64, acquisition:UInt64, } |
     NativeAdapterOperand { input:UInt64, width:UInt64, } |
     NativeTextAdapterOperand { input:UInt64, } |
+    NativeRecordAdapterOperand { input:UInt64, selection:UInt64, } |
     NativeArrayAdapterOperand { input:UInt64, owner_site:UInt64, owner_view:UInt64, };
 array ObjectNativeSites[UInt64]:ObjectNativeSite;
 
@@ -218,13 +219,17 @@ func stage_native_operands(views:const SuppliedViews in V, links:const NameWork 
                         input <- input; owner_site <- facts[argument].owner;
                         owner_view <- incoming_storage_view(facts, facts[argument].owner)
                     }):void
+                } else { if (kind == record_type()) {
+                    (native[argument] <- make NativeRecordAdapterOperand {
+                        input <- input; selection <- facts[argument].selection
+                    }):void
                 } else {
                     if (kind == builtin_string() || kind == builtin_c_string()) {
                         (native[argument] <- make NativeTextAdapterOperand { input <- input }):void
                     } else {
                         (native[argument] <- make NativeAdapterOperand { input <- input; width <- width }):void
                     }
-                }
+                } }
             };
             _ -> {}
         };
@@ -1616,6 +1621,23 @@ func prepare_native_span_view(code:NativeCommands in C, plan:NativePlan in P, st
     write_native_array_view(code, plan, view, zero, count, owner, offset, storage)
 }
 
+func prepare_native_record_view(code:NativeCommands in C, plan:NativePlan in P, state:const LoweringState in R,
+    view:UInt64, target:UInt64, selection:UInt64) -> void where {owner C, owner P, const owner R} {
+    if (selection >= state.aggregates.size) { plan.diagnostic <- invalid_native_module(); return };
+    val array <- case state.aggregates[selection] of {
+        IndexArray { val array <-, } -> array;
+        _ -> no_node()
+    };
+    if (array == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+    # The native callback header carries the original supplying owner after base.
+    val owner <- descriptor_load(code, plan, slot(array), 3:UInt64);
+    val one <- new_slot(plan);
+    val zero <- new_slot(plan);
+    emit(code, plan, word_constant(), one, 1:UInt64);
+    emit(code, plan, word_constant(), zero, 0:UInt64);
+    write_native_array_view(code, plan, view, target, one, owner, zero, zero)
+}
+
 func emit_native_text_view(code:NativeCommands in C, plan:NativePlan in P, view:UInt64, text:UInt64)
     -> void where {owner C, owner P} {
     val bytes <- new_slot(plan);
@@ -1657,6 +1679,11 @@ func lower_native_arguments(nodes:const ExprNodes in N, names:const NameBindings
                 if (!state.live || plan.diagnostic != 0:UInt8) return;
                 emit_native_text_view(code, plan, slot(argument), slot(input))
             };
+            NativeRecordAdapterOperand { val input <-, val selection <-, } -> {
+                lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
+                if (!state.live || plan.diagnostic != 0:UInt8) return;
+                prepare_native_record_view(code, plan, state, slot(argument), slot(input), selection)
+            };
             NativeAdapterOperand { val input <-, val width <-, } -> {
                 if (width == 0:UInt64) {
                     lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input)
@@ -1678,6 +1705,7 @@ func pass_native_arguments(links:const NameWork in L, code:NativeCommands in C, 
             NativeAdapterOperand { val input <-, val bytes <- width, } ->
                 emit(code, plan, native_argument(), slot(input), bytes);
             NativeArrayAdapterOperand -> emit(code, plan, native_argument(), slot(argument), 0:UInt64);
+            NativeRecordAdapterOperand -> emit(code, plan, native_argument(), slot(argument), 0:UInt64);
             NativeTextAdapterOperand -> emit(code, plan, native_argument(), slot(argument), 0:UInt64);
             _ -> { plan.diagnostic <- invalid_native_module(); return; }
         };

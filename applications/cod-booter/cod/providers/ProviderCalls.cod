@@ -43,7 +43,7 @@ proc emit_argument(name:const String in N, visits:const Visits in G, keys:const 
                    input:UInt64, index:UInt64, abi:ArgumentABI) -> bool where {const owner N, const owner G, const owner R} {
     val kind <- rows[input:InterfaceRow].value_kind;
     val entry <- abi == (EntryInput:ArgumentABI) || abi == (EntryBodyInput:ArgumentABI);
-    if (kind == c_handle_type() || kind == array_type()) {
+    if (kind == c_handle_type() || kind == array_type() || kind == record_type()) {
         if (abi != (ImplementationInput:ArgumentABI)) { emit("const "); };
         if (kind == c_handle_type()) {
             val borrowed <- find_provider_handle(rows, prefix.interfaces, rows[input:InterfaceRow].type_module, rows[input:InterfaceRow].type_identity);
@@ -158,7 +158,7 @@ proc emit_call_input_checks(name:const String in N, visits:const Visits in G, ke
     for (index in 0:UInt64 .. rows[head:InterfaceRow].entry_count) {
         input <- head + 1:UInt64 + index;
         kind <- rows[input:InterfaceRow].value_kind;
-        if (kind == c_handle_type() || kind == array_type()) {
+        if (kind == c_handle_type() || kind == array_type() || kind == record_type()) {
             emit("    if (!");
             emit_arg_site(index, false, false);
             if (kind == c_handle_type()) {
@@ -179,6 +179,15 @@ proc emit_call_input_checks(name:const String in N, visits:const Visits in G, ke
                         emit("owner");
                     };
                 };
+            } else { if (kind == record_type()) {
+                if (entry) return false;
+                emit(" || ");
+                emit_arg_site(index, false, true);
+                emit("count != 1 || !");
+                emit_indexed_name(name, "_view", index);
+                emit("_data(*");
+                emit_arg_site(index, false, false);
+                emit(")");
             } else {
                 related <- native_argument_array(rows, prefix.interfaces, input);
                 if (entry || related == no_node()) return false;
@@ -191,7 +200,7 @@ proc emit_call_input_checks(name:const String in N, visits:const Visits in G, ke
                 emit("_data(*");
                 emit_arg_site(index, false, false);
                 emit("))");
-            };
+            } };
             emit(") return COD_NATIVE_BOUNDARY_ERROR;\n");
         };
         if (!entry && kind == builtin_string()) {
@@ -285,7 +294,7 @@ proc emit_implementation_call(name:const String in N, rows:const ModuleInterface
         if (prepared_text(kind, entry)) {
             emit("text");
         } else {
-            if (!entry && (kind == array_type() || kind == c_handle_type())) { emit("*"); };
+            if (!entry && (kind == array_type() || kind == record_type() || kind == c_handle_type())) { emit("*"); };
             emit("arg");
         };
         emitStr(index);
@@ -377,14 +386,19 @@ export proc write_provider_call_views(header:StringBuilder in H, stubs:StringBui
         rows[head:InterfaceRow].interface_kind != c_operation() || rows[head:InterfaceRow].has_here != 0:UInt8 ||
         rows[head:InterfaceRow].value_kind != 0:UInt8 || rows[head:InterfaceRow].entry_count >= prefix.interfaces - head) return false;
     val input <- 0:UInt64;
-    val array_head <- no_node();
+    val view_type <- no_node();
+    val kind <- 0:UInt8;
     for (index in 0:UInt64 .. rows[head:InterfaceRow].entry_count) {
         input <- head + 1:UInt64 + index;
-        if (rows[input:InterfaceRow].value_kind == array_type()) {
-            array_head <- native_argument_array(rows, prefix.interfaces, input);
-            if (array_head == no_node() || rows[input:InterfaceRow].target_readonly == 0:UInt8 ||
+        kind <- rows[input:InterfaceRow].value_kind;
+        if (kind == array_type() || kind == record_type()) {
+            view_type <- if (kind == array_type()) { native_argument_array(rows, prefix.interfaces, input) } else {
+                (find_interface(rows, prefix.interfaces, rows[input:InterfaceRow].type_module,
+                    rows[input:InterfaceRow].type_identity)):UInt64
+            };
+            if (view_type == no_node() || rows[input:InterfaceRow].target_readonly == 0:UInt8 ||
                 !write_provider_view(header, stubs, target_layouts, name, index, true, true, rows, prefix.interfaces,
-                                     array_head, spellings, prefix.spellings)) return false;
+                                     view_type, spellings, prefix.spellings)) return false;
         };
     };
     return true;

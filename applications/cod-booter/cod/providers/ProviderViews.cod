@@ -162,16 +162,22 @@ proc emit_view_layout(name:const String in N, index:UInt64, representation:Scala
 export proc write_provider_view(header:StringBuilder in H, stubs:StringBuilder in S,
                                target_layouts:const ABITypeLayouts in L,
                                name:const String in N, index:UInt64, readonly:bool, outbound:bool,
-                               interfaces:const ModuleInterfaces in G, used:UInt64, array_row:UInt64,
+                               interfaces:const ModuleInterfaces in G, used:UInt64, type_row:UInt64,
                                spellings:const SourceBytes in G, spelling_used:UInt64) -> bool
     where {owner H, owner S, const owner L, const owner N, const owner G} {
-    if (used > interfaces.size || spelling_used > spellings.size ||
-        array_row >= used || interfaces[array_row:InterfaceRow].interface_kind != array_type() ||
-        interfaces[array_row:InterfaceRow].value_kind != 0:UInt8 || interfaces[array_row:InterfaceRow].entry_count != 0:UInt64) return false;
-    val element <- interfaces[array_row:InterfaceRow].element_kind;
+    if (used > interfaces.size || spelling_used > spellings.size || type_row >= used ||
+        interfaces[type_row:InterfaceRow].value_kind != 0:UInt8) return false;
+    val kind <- interfaces[type_row:InterfaceRow].interface_kind;
+    if (kind == array_type()) {
+        if (interfaces[type_row:InterfaceRow].entry_count != 0:UInt64) return false
+    } else { if (!outbound || kind != record_type()) return false };
+    val element <- if (kind == record_type()) { kind } else { (interfaces[type_row:InterfaceRow].element_kind) };
     val representation <- scalar_spelling(element);
     if (element == record_type()) {
-        val record <- (find_interface(interfaces, used, interfaces[array_row:InterfaceRow].type_module, interfaces[array_row:InterfaceRow].type_identity)):UInt64;
+        val record <- if (kind == record_type()) { type_row } else {
+            (find_interface(interfaces, used, interfaces[type_row:InterfaceRow].type_module,
+                interfaces[type_row:InterfaceRow].type_identity)):UInt64
+        };
         if (record == no_node() || interfaces[record:InterfaceRow].interface_kind != record_type() ||
             interfaces[record:InterfaceRow].entry_count == 0:UInt64) return false;
         val record_alignment <- host_record_alignment(target_layouts);

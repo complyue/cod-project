@@ -897,12 +897,14 @@ static LLVMValueRef cod_llvm_native_here_bridge(cod_llvm_construction *state,
   LLVMValueRef views = LLVMGetParam(shim, 1);
   LLVMValueRef descriptor = LLVMBuildLoad2(builder, state->word,
       LLVMBuildStructGEP2(builder, frame, saved, 0, ""), "");
+  LLVMValueRef owner = LLVMBuildLoad2(builder, state->word,
+      LLVMBuildStructGEP2(builder, frame, saved, 2, ""), "");
   LLVMValueRef entry = LLVMBuildLoad2(builder, state->word,
       LLVMBuildIntToPtr(builder, descriptor, pointer, ""), "");
   LLVMTypeRef native_fields[] = {pointer, state->word};
-  LLVMTypeRef loan_fields[] = {state->word, state->word, pointer};
+  LLVMTypeRef loan_fields[] = {state->word, state->word, pointer, state->word};
   LLVMTypeRef native_view = LLVMStructTypeInContext(context, native_fields, 2, false);
-  LLVMTypeRef loan_view = LLVMStructTypeInContext(context, loan_fields, 3, false);
+  LLVMTypeRef loan_view = LLVMStructTypeInContext(context, loan_fields, 4, false);
   state->arguments[0] = descriptor;
   for (unsigned i = 0; i < offers; ++i) {
     LLVMValueRef index = cod_llvm_word(state, i);
@@ -915,6 +917,7 @@ static LLVMValueRef cod_llvm_native_here_bridge(cod_llvm_construction *state,
     LLVMBuildStore(builder, count, LLVMBuildStructGEP2(builder, loan_view, loan, 0, ""));
     LLVMBuildStore(builder, cod_llvm_word(state, 0), LLVMBuildStructGEP2(builder, loan_view, loan, 1, ""));
     LLVMBuildStore(builder, base, LLVMBuildStructGEP2(builder, loan_view, loan, 2, ""));
+    LLVMBuildStore(builder, owner, LLVMBuildStructGEP2(builder, loan_view, loan, 3, ""));
     state->arguments[i + 1] = LLVMBuildPtrToInt(builder, loan, state->word, "");
   }
   LLVMTypeRef signature = LLVMFunctionType(state->result, state->word_parameters, offers + 1, false);
@@ -952,13 +955,17 @@ static bool cod_llvm_invoke_native_here(cod_llvm_construction *state, cod_llvm_c
   LLVMTypeRef parameters[] = {state->pointer, state->pointer, state->pointer, state->pointer, state->pointer};
   LLVMValueRef adapter = cod_llvm_native_adapter(state, command.a, "_call", status_type, parameters, 5);
   if (!adapter) return false;
-  LLVMTypeRef fields[] = {state->word, state->result};
-  LLVMTypeRef frame = LLVMStructTypeInContext(context, fields, 2, false);
+  LLVMTypeRef fields[] = {state->word, state->result, state->word};
+  LLVMTypeRef frame = LLVMStructTypeInContext(context, fields, 3, false);
   LLVMValueRef handle = state->arguments[0];
   LLVMValueRef shim = cod_llvm_native_here_bridge(state, frame, (unsigned)offers, feedback, (unsigned)width);
-  LLVMValueRef saved = cod_llvm_allocate_words(state, 1 + cod_llvm_actor_field(state) + state->actor_outcomes);
+  LLVMValueRef saved = cod_llvm_allocate_words(state, 2 + cod_llvm_actor_field(state) + state->actor_outcomes);
   LLVMBuildStore(builder, cod_llvm_read_word(state, command.c),
       LLVMBuildStructGEP2(builder, frame, saved, 0, ""));
+  LLVMValueRef owner_word = cod_llvm_word(state, 1);
+  LLVMValueRef owner = LLVMBuildLoad2(builder, state->word,
+      LLVMBuildGEP2(builder, state->word, handle, &owner_word, 1, ""), "");
+  LLVMBuildStore(builder, owner, LLVMBuildStructGEP2(builder, frame, saved, 2, ""));
   LLVMValueRef step = cod_llvm_allocate_words(state, 1);
   LLVMBuildStore(builder, LLVMConstInt(status_type, step_invalid, false), step);
   LLVMValueRef output = cod_llvm_allocate_words(state, 1);

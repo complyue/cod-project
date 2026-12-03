@@ -441,6 +441,22 @@ func check_type_declaration(nodes:const ExprNodes in N, names:const NameBindings
     return shape;
 }
 
+func native_record_view(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
+    element:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B, const owner E} {
+    val record <- names[element].declaration;
+    if (names[element].kind == record_type() && !has_exception_parent(nodes, names, record, revision, used)) {
+        ref declaration = make DeclarationSites {
+            name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
+            index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
+        };
+        val shape <- inspect_declaration(nodes, revision, used, record, declaration);
+        return (shape == NominalRecord || shape == NativeRecord) && declaration.entries != no_node() &&
+            uses_direct_scalars(nodes, names, declaration.entries, true, used, revision)
+    };
+    return imported_kind(names, selected, element) == record_export() &&
+        selected[record:AstRow].shape == numeric_record_shape()
+}
+
 func array_shape(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
                  form:UInt64, used:UInt64, revision:UInt64) -> UInt8 where {const owner N, const owner B, const owner E} {
     ref declaration = make DeclarationSites {
@@ -452,14 +468,7 @@ func array_shape(nodes:const ExprNodes in N, names:const NameBindings in B, sele
          selected_brand_kind(names, selected, declaration.index_type) != numeric_brand_type())) return 0:UInt8;
     val element <- declaration.value_type;
     if (numeric_native(names[element].kind)) return readonly_numeric_array();
-    val record <- names[element].declaration;
-    if (names[element].kind == record_type() && !has_exception_parent(nodes, names, record, revision, used)) {
-        val shape <- inspect_declaration(nodes, revision, used, record, declaration);
-        if ((shape == NominalRecord || shape == NativeRecord) && declaration.entries != no_node() &&
-            uses_direct_scalars(nodes, names, declaration.entries, true, used, revision)) return numeric_record_array();
-    };
-    if (imported_kind(names, selected, element) == record_export() &&
-        selected[record:AstRow].shape == numeric_record_shape()) return numeric_record_array();
+    if (native_record_view(nodes, names, selected, element, used, revision)) return numeric_record_array();
     return 0:UInt8;
 }
 
@@ -554,7 +563,8 @@ func check_native_argument(nodes:const ExprNodes in N, names:const NameBindings 
             return;
         } else {};
         if (direction != c_operation() || !readonly || !const_role ||
-            !native_array_view(nodes, names, selected, declared_type, true, used, revision)) {
+            (!native_array_view(nodes, names, selected, declared_type, true, used, revision) &&
+             !native_record_view(nodes, names, selected, declared_type, used, revision))) {
             reject_declaration(report, parameter, invalid_native_parameter());
         } else {
             if (work[role].active == no_node()) { (work[role].active <- role):void; } else {};
@@ -950,7 +960,7 @@ func describe_parameter(nodes:const ExprNodes in N, names:const NameBindings in 
                           else {
                               if (builder) { lexical_builder_type() } else {
                               if (text_type(kind) || scalar_place) { kind }
-                              else { if (fixed_values && (kind == record_type() ||
+                              else { if ((fixed_values || provider) && (kind == record_type() ||
                                   imported_kind(names, selected, marker) == record_export())) {
                                   record_type()
                               } else { array_type() } }
@@ -6374,7 +6384,8 @@ func imported_native_loan_profile(contracts:const ModuleInterfaces in C, publish
         return false;
     if (kind == CheckedProcedure && result == builtin_bool()) return false;
     for (row in head + 1:UInt64 .. head + 1:UInt64 + arity) {
-        if (contracts[row:InterfaceRow].value_kind == array_type() || contracts[row:InterfaceRow].value_kind == c_handle_type())
+        if (contracts[row:InterfaceRow].value_kind == array_type() || contracts[row:InterfaceRow].value_kind == record_type() ||
+            contracts[row:InterfaceRow].value_kind == c_handle_type())
             return true
     };
     return false
@@ -6388,7 +6399,7 @@ func checked_native_loan_row(row:const ModuleInterfaceRow in R, roles:UInt64) ->
     if (row.value_kind == c_handle_type())
         return row.field_mode == HandleFormal && row.type_module != 0:UInt64 &&
             row.type_identity != no_node();
-    if (row.value_kind == array_type())
+    if (row.value_kind == array_type() || row.value_kind == record_type())
         return row.type_module != 0:UInt64 && row.type_identity != no_node() && row.field_mode == ReferenceFormal &&
             row.target_readonly == 1:UInt8 && row.owner_readonly == 1:UInt8;
     return text_type(row.value_kind) && row.field_mode == ReferenceFormal &&
@@ -6600,6 +6611,7 @@ func prepare_imported_native_loans(nodes:const ExprNodes in N, names:const NameB
                 (owner_site <- loan.owner):void
             };
         } };
+        if (kind == record_type()) { (requires_body <- true):void };
         if (kind == array_type() && object_header == no_node()) {
             type <- (find_interface(contracts, published, contracts[row:InterfaceRow].type_module, contracts[row:InterfaceRow].type_identity)):UInt64;
             if (type == no_node() || contracts[type:InterfaceRow].interface_kind != array_type() ||
@@ -6609,7 +6621,7 @@ func prepare_imported_native_loans(nodes:const ExprNodes in N, names:const NameB
             };
             (requires_body <- true):void
         };
-        if (object_header != no_node() && kind != array_type()) {
+        if (object_header != no_node() && kind != array_type() && kind != record_type()) {
             object_width <- object_native_operand_width(contracts, published, row);
             if (object_width == no_node()) {
                 reject_declaration(report, entry.item, invalid_native_parameter());
@@ -6648,7 +6660,7 @@ func prepare_imported_native_loans(nodes:const ExprNodes in N, names:const NameB
     return true
 }
 
-func has_readonly_array_formal(nodes:const ExprNodes in N, names:const NameBindings in B,
+func has_readonly_native_view_formal(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, work:const NameWork in W, first:UInt64, used:UInt64, revision:UInt64)
     -> bool where {const owner N, const owner B, const owner E, const owner W} {
     ref formal = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal };
@@ -6660,7 +6672,8 @@ func has_readonly_array_formal(nodes:const ExprNodes in N, names:const NameBindi
         if (parameter == no_node() || !typed_formal(nodes, revision, used, parameter, formal, binding)) return false;
         if (formal.mode == ReferenceFormal && binding.readonly &&
             (names[binding.target_type].kind == array_type() ||
-             imported_kind(names, selected, binding.target_type) == array_export())) return true;
+             imported_kind(names, selected, binding.target_type) == array_export() ||
+             native_record_view(nodes, names, selected, binding.target_type, used, revision))) return true;
         parameter <- work[parameter].next
     };
     return false
@@ -6720,7 +6733,7 @@ func prepare_local_native_loans(nodes:const ExprNodes in N, names:const NameBind
             scalar_value <- row.owner_role == no_node() &&
                 (row.field_mode == ValueFormal || row.field_mode == ExplicitValueFormal) &&
                 (source_call_scalar(row.value_kind) || row.value_kind == enum_type());
-            readonly_view <- row.value_kind == array_type() && row.field_mode == ReferenceFormal &&
+            readonly_view <- (row.value_kind == array_type() || row.value_kind == record_type()) && row.field_mode == ReferenceFormal &&
                 row.owner_role < used && row.target_readonly == 1:UInt8 && row.owner_readonly == 1:UInt8;
             if (!scalar_value && !readonly_view) {
                 reject_declaration(report, entry.item, invalid_native_parameter());
@@ -6886,7 +6899,7 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
             return check_native_here_forward(nodes, names, selected, work, views, at, parameter, argument,
                 call.arguments, used, revision, row, report)
         };
-        if (has_readonly_array_formal(nodes, names, selected, work, parameter, used, revision))
+        if (has_readonly_native_view_formal(nodes, names, selected, work, parameter, used, revision))
             return prepare_local_native_loans(nodes, names, selected, work, views, definition,
                 callable.signature, parameter, argument, at, used, revision, callable.function_form, row, report);
         ref role = make SignatureSites {
@@ -8526,7 +8539,8 @@ func prepare_object_native_call(nodes:const ExprNodes in N, names:const NameBind
     for (row in head + 1:UInt64 .. head + 1:UInt64 + contracts[head:InterfaceRow].entry_count) {
         width <- object_native_width(contracts[row:InterfaceRow].value_kind);
         if (contracts[row:InterfaceRow].value_kind == c_handle_type() || (marker == no_node() &&
-            (contracts[row:InterfaceRow].value_kind == array_type() || text_type(contracts[row:InterfaceRow].value_kind)))) {
+            (contracts[row:InterfaceRow].value_kind == array_type() || contracts[row:InterfaceRow].value_kind == record_type() ||
+             text_type(contracts[row:InterfaceRow].value_kind)))) {
             if (!checked_native_loan_row(contracts[row:InterfaceRow], contracts[head:InterfaceRow].owner_count) &&
                 !(marker != no_node() && parent == no_node() && checked_retained_handle_row(contracts[row:InterfaceRow]))) return true
         } else {

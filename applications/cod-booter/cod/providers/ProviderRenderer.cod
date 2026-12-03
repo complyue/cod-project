@@ -43,6 +43,7 @@ export func provider_record_layout_needed(rows:const ModuleInterfaces in G, used
         if (rows[head:InterfaceRow].value_kind != 0:UInt8 || count >= used - head) return false;
         if (rows[head:InterfaceRow].interface_kind == c_operation()) {
             for (input in head + 1:UInt64 .. head + 1:UInt64 + count) {
+                if (rows[input:InterfaceRow].value_kind == record_type()) return true;
                 if (rows[input:InterfaceRow].value_kind == array_type()) {
                     array_head <- native_argument_array(rows, used, input);
                     if (array_head != no_node() && rows[array_head:InterfaceRow].element_kind == record_type()) return true;
@@ -206,6 +207,11 @@ export func provider_boundary_error(rows:const ModuleInterfaces in G, spellings:
         };
         if (rows[head:InterfaceRow].interface_kind == c_operation()) {
             for (input in head + 1:UInt64 .. past) {
+                if (rows[input:InterfaceRow].value_kind == record_type()) {
+                    status <- check_provider_record(rows, spellings, prefix, rows[input:InterfaceRow].type_module,
+                                                    rows[input:InterfaceRow].type_identity);
+                    if (status != 0:UInt32) return status
+                };
                 if (rows[input:InterfaceRow].value_kind == array_type()) {
                     array_head <- native_argument_array(rows, prefix.interfaces, input);
                     if (array_head == no_node()) return 2:UInt32;
