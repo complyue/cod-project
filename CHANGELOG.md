@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-03 — Reserve `in handle` for the native C virtual owner
+
+<a id="h-handle-owner-spelling-20261203"></a>
+**H-HANDLE-OWNER-SPELLING-20261203.** The project user chose `in handle` to reuse the existing word and confirmed “Reserve `handle` as an owner name.” The booter is the only current CoD source project. Source changes can be applied to it directly under the [project rules](AGENTS.md#before-coding). [Original decision](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50)
+
+[P-852](design/DesignAuthorityRegistry.md#p-852) supersedes the [P-851 interop owner spelling](https://github.com/complyue/cod-project/blob/39fe3293f2754e48b0de080f834c09f3fb3ca3dd/design/ConstructionAndAcquisition.md#manual-heap-placement-in-crt). The read-only owner, the actual lender’s lifetime and the separate `crt` heap continue. D-10r307 reserves the owner name at declaration and use. Interop r41 distinguishes a native buffer loan from a dependent handle’s nominal parent. [Name binding](design/SymbolicDynamicScope.md#clause-words-and-lexical-variable-names) · [Interop example](applications/cod-booter/docs/LLVMInterop.md#native-c-as-a-virtual-owner). Registry r1485→1486.
+
+## 2026-12-03 — Register Reuse managers and separate native loans from the CRT heap
+
+<a id="h-native-crt-and-reuse-roots-20261203"></a>
+**H-NATIVE-CRT-AND-REUSE-ROOTS-20261203.** The project user specified “reuser必须注册为root，自行构建的都是UB”, confirmed “Yes, apply it to all Reuse managers”, and authorized ordinary users to opt into manual allocation at their own risk. The user then selected a split: “native owner 只读不许分配，也没有reuser所以不支持spare” and “另设以后叫crt的intrinsic owner”. The single fixed reuser, fresh `malloc`, immediate `free` of a whole returned allocation and absence of owner cleanup now belong to `crt`. [Original decisions](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50)
+
+[P-850](design/DesignAuthorityRegistry.md#p-850) qualifies [manager construction](design/RegionalOwnership.md#constructing-a-registered-reuse-manager) for regional and lexical owners and the intrinsic CRT root. Existing [mixed-root source](https://github.com/complyue/cod-project/blob/2ebe27ba4d5bc0e023680aa06fac1f5bdd11026b/applications/cod-booter/workloads/reuse-multiple-roots.cod) already constructs managers at root initialization and retains each collection’s manager after rebinding. [P-851](design/DesignAuthorityRegistry.md#p-851) supersedes the [system-only native heap restriction](https://github.com/complyue/cod-project/blob/2ebe27ba4d5bc0e023680aa06fac1f5bdd11026b/design/SymbolicDynamicScope.md#storage-carriers-capture-types-and-lifetime) for [explicit CRT placement](design/ConstructionAndAcquisition.md#manual-heap-placement-in-crt). The author owns leaks, wrong or duplicate frees and stale accesses. The [plan](design/ReuseImplementationPlan.md#4-integrate-traversal-and-region-operations) includes a page with separate native bytes and a shared dictionary. The native allocation example is a compiler and runtime delivery target. Registry r1484→1485.
+
 ## 2026-12-03 — Pass owner-base offsets for CoD locations lent to C
 
 <a id="h-c-owner-base-offsets-20261203"></a>

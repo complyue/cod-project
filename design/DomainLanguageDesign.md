@@ -1,12 +1,14 @@
 # Domain language design: discussion and decision tracker
 
-Discussion revision: 260
+Discussion revision: 261
 
-Recorded: 2026-12-02
+Recorded: 2026-12-03
 
 Phase: coordinated language/SNN design, implementation planning and validation.
 
 ## Design authority
+
+R261 updates G-07 under [P-851](DesignAuthorityRegistry.md#p-851) to admit [explicit heap placement in `crt`](ConstructionAndAcquisition.md#manual-heap-placement-in-crt) with author responsibility for lifetime and release. R260 is **continued** for collection fields and ordinary placement. [User decision](../CHANGELOG.md#h-native-crt-and-reuse-roots-20261203)
 
 R260 shows the selected manager as a fixed field in [a collection family with a placement requirement](#element-modes-and-placement-in-a-family-head). R259 and P-812/P-815 are **continued** for member identity and root selection. [P-835](DesignAuthorityRegistry.md#p-835) qualifies manager use inside the implementation. [User decision](../CHANGELOG.md#h-make-by-reuser-20261202)
 
@@ -197,7 +199,7 @@ These are summaries of the user's statements, not inferred approval of the prece
 | G-04 | Provide C/C++ compatibility interfaces for interoperability with other language runtimes. | DL-11 |
 | G-05 | Advance language and SNN design, implementation and validation together, using simulator requirements to choose useful initial language features. | H-96; DL-12–DL-16 |
 | G-06 | Nominal symbols, Actor-local scoped effects, captured/current procedure invocation, lexical functions and lexical or symbol-bound procedures, with whole-program call-path checking. | H-96–H-98, H-102–H-104, H-180; DL-02, DL-14, DL-15 |
-| G-07 | User storage is stack or `@region`. Captures are bits or regional pointers. Each region contains one direct-pointer graph. Relationships between regions are logical business associations. | H-99/H-100/H-156/H-157; DL-03, DL-08, DL-15 |
+| G-07 | User storage defaults to lexical or regional placement. The intrinsic `crt` owner permits explicit manual heap storage. Captures are bits or regional pointers. Each region contains one direct-pointer graph. Relationships between regions are logical business associations. | H-99/H-100/H-156/H-157, [P-851](DesignAuthorityRegistry.md#p-851), DL-03, DL-08, DL-15 |
 
 H-352 assigns update/versioning behavior to the selected library's `<-` methods rather than one mandatory DBMR-wide policy. Actor-model design supplies language-level facilities for application outcomes and recovery; applications choose their business protocol. Snapshot save/replace and intrinsic SPI support are planning directions, with their operational interfaces still to be designed.
 
@@ -1320,7 +1322,7 @@ Package means the dependency/version unit; namespace means an internal grouping 
 
 H-262 permits a named non-optional owning region to supply an effect installation; after transfer its name is unavailable at compile time, with no implicit null value. H-182’s writable optional source is a separate facility for explicit optionality. H-183 still requires the remaining ownership language to be coherent. The [regional ownership draft](RegionalOwnership.md) coordinates construction, expression categories, writable-place syntax, optionality, borrow validity and cleanup. H-263 preserves pre-existing views while the new local owner remains alive and permits access; ending that scope or sending the region out revokes access. H-264 selects the first typed let/make/root-initializer form. H-267 qualifies D-17 E1–E5 for bounded typed construction, borrowing/owning calls and exception control; H-269 retains explicit causes beyond catch. K-414 records native acceptance. Extended qualifiers, reassignment and transport remain separate.
 
-**Confirmed local direction:** ordinary user storage uses lexical scopes and regions; H-277 additionally places symbolic bits payloads directly in TLS. The native heap is reserved for system code. H-180 reaffirms capture of permitted dynamic values; resource capture/replay does not copy the graph or consume ownership. H-277 admits region-symbol-backed interior references with lifetime checks; H-280/H-281 distinguishes their scoped rebinding from bits transfer. H-177 allows ordinary owning handles. Each region holds one direct-pointer graph, and all of its pointer edges stay inside that region. H-99/H-100/H-156/H-157. [Capture and lifetime discussion](SymbolicDynamicScope.md#storage-carriers-capture-types-and-lifetime)
+**Confirmed local direction:** ordinary user storage uses lexical scopes and regions; H-277 additionally places symbolic bits payloads directly in TLS. Ordinary users can opt into [explicit heap placement in `crt`](ConstructionAndAcquisition.md#manual-heap-placement-in-crt) and take responsibility for its lifetime. H-180 reaffirms capture of permitted dynamic values; resource capture/replay does not copy the graph or consume ownership. H-277 admits region-symbol-backed interior references with lifetime checks; H-280/H-281 distinguishes their scoped rebinding from bits transfer. H-177 allows ordinary owning handles. Each region holds one direct-pointer graph, and all of its pointer edges stay inside that region. H-99/H-100/H-156/H-157. [Capture and lifetime discussion](SymbolicDynamicScope.md#storage-carriers-capture-types-and-lifetime)
 
 **Regional access:** functions operate on explicitly supplied regional data and may modify it; they cannot read/write dynamic bindings or invoke procedures. Procedures may call functions. H-197/H-198 establishes this mutable-state baseline; a separate const function may serve future read-only requirements. Regional references preserve their enclosing region association and lifetime across nested calls and returned views. See [D-10 storage semantics](SymbolicDynamicScope.md#storage-carriers-capture-types-and-lifetime).
 
