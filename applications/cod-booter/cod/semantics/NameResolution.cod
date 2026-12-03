@@ -216,7 +216,7 @@ export data NameWorkSlot {
     product_type_diagnostic:UInt8,
     imported_named_array:bool,
     imported_regional_owner:bool,
-    imported_record_locator:bool,
+    imported_storage_locator:bool,
     imported_kind:UInt8,
     imported_callable_kind:InterfaceCallableKind,
     imported_array_read_completion:ArrayReadCompletion,
@@ -1450,7 +1450,7 @@ func link_entries(nodes:const ExprNodes in N, work:NameWork in W, revision:UInt6
         work[at].imported_type_identity <- 0:UInt64;
         work[at].imported_named_array <- false;
         work[at].imported_regional_owner <- false;
-        work[at].imported_record_locator <- false;
+        work[at].imported_storage_locator <- false;
         work[at].imported_member <- no_node();
         work[at].imported_function <- no_node();
         work[at].imported_owner_argument <- no_node();

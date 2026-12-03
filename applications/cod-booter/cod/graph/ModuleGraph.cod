@@ -405,7 +405,7 @@ proc reserve_interfaces(ref var rows:ModuleInterfaces in G, used:UInt64, capacit
         exception_schema <- OrdinarySchema; field_mode <- ValueFormal;
         scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- NoArrayRead; source_numeric_fault <- false; source_writer <- NoSourceWriter; object_view <- make NoCallableObjectView {};
         array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
-        closed_member_parameter <- false; regional_owner_required <- false; record_locator <- false; no_user_nominal_exit <- false;
+        closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; no_user_nominal_exit <- false;
         array_slot_failures <- make ByteArrayFailures {
             bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
         }
@@ -1415,7 +1415,9 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
                 interfaces, interface_count, exits, used, revision)
         };
         if (text.size != 0:UInt64 || ambient_handles) {
-            ref operands = make OperandCheckResult { actor_use <- false; regional_roles <- false; diagnostic <- 0:UInt8; node <- no_node() };
+            ref operands = make OperandCheckResult {
+                actor_use <- false; regional_roles <- false; array_placement <- false; diagnostic <- 0:UInt8; node <- no_node()
+            };
             checked <- check_scoped_effect_requirements(nodes, names, work, views, interfaces, facts, demand,
                 sites, exits, routines, progress[0:UInt64].identity, result.frontend.tree.root, used, revision,
                 interface_count, operands);
@@ -2303,7 +2305,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         entry <- progress[0:UInt64].entry != 0:UInt8;
         requires_operand_checks <- false; has_host_callables <- false; has_scalar_symbols <- false;
         has_deferred_catch <- false; has_source_bodies <- false;
-        has_closed_application <- false; has_regional_roles <- false; source_interface_rows <- no_node();
+        has_closed_application <- false; has_regional_roles <- false; has_array_placement <- false; source_interface_rows <- no_node();
     };
     val used <- result.frontend.tree.used;
     val revision <- result.frontend.tree.revision;
@@ -2497,7 +2499,9 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     val byte_function <- if (native) { no_node() } else { first_byte_function(views, used) };
     val array_slot_work <- if (native) { no_node() } else { first_array_slot_work(views, used) };
     ref required = make UInt64 { no_node() };
-    ref operands = make OperandCheckResult { actor_use <- false; regional_roles <- false; diagnostic <- 0:UInt8; node <- no_node(); };
+    ref operands = make OperandCheckResult {
+        actor_use <- false; regional_roles <- false; array_placement <- false; diagnostic <- 0:UInt8; node <- no_node()
+    };
     if (!prepare_imported_calls(nodes, names, selected, work, published_interfaces, interface_count,
         catalog_exports, callable_uses, views, aggregate_facts, cases, visits, visit_count,
         members.products, members.arrays, members.arguments,
@@ -2653,6 +2657,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             generic_bodies, generic_operations, generic_counts, generic_units, target, result, keys, key_first, key_past, run);
         if (checked_unit != Complete) return checked_unit;
         operands.regional_roles <- operands.regional_roles || result.has_regional_roles;
+        operands.array_placement <- operands.array_placement || result.has_array_placement;
         if (!locate_generic_units(published_interfaces, visits, visit_count, key_used, generic_bodies, generic_counts.count, generic_units)) return ScratchFailed;
         finish_text_writer_contracts(nodes, names, work, views, facts, sites, used, revision);
         if (formatter != no_node()) {
@@ -2734,7 +2739,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     # Publish completed loan signatures before declaration-only fallbacks.
     val loan_prefix <- named_prefix;
-    if (operands.regional_roles || result.has_closed_application || source_cases || object_cases) {
+    if (operands.regional_roles || operands.array_placement || result.has_closed_application || source_cases || object_cases) {
         (loan_prefix <- append_callable_interfaces(nodes, names, work, facts, views, routines, staged, count, cases, used,
             revision, publication.module_identity, false, true, object_base, named_prefix, staged_interfaces, operands)):void
     };
@@ -3470,7 +3475,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             next <- no_node(); next_method <- no_node();
             imported_interface <- (no_node()):InterfaceRow; imported_type_module <- 0:UInt64; imported_type_identity <-
                 0:UInt64;
-            imported_named_array <- false; imported_regional_owner <- false; imported_record_locator <- false; imported_member <- no_node();
+            imported_named_array <- false; imported_regional_owner <- false; imported_storage_locator <- false; imported_member <- no_node();
             imported_function <- no_node(); imported_owner_argument <- no_node(); imported_failure <- 0:UInt64;
             imported_failure_module <- 0:UInt64;
             imported_kind <- 0:UInt8; imported_callable_kind <- NoCallableKind;
@@ -3540,7 +3545,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             exception_schema <- OrdinarySchema; field_mode <- ValueFormal;
             scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- NoArrayRead; source_numeric_fault <- false; source_writer <- NoSourceWriter; object_view <- make NoCallableObjectView {};
             array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
-            closed_member_parameter <- false; regional_owner_required <- false; record_locator <- false; no_user_nominal_exit <- false;
+            closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; no_user_nominal_exit <- false;
             array_slot_failures <- make ByteArrayFailures {
                 bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
             }

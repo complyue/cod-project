@@ -37,7 +37,7 @@ using "./../semantics/OperandChecking.cod" { membership_plan, discarded_result_m
 using "./../semantics/OperandChecking.cod" MembershipPlan { KnownNonmember, KnownMember, PresentMember, ConstructorMember };
 using "./../semantics/OperandChecking.cod" { generic_member_loan, source_sum_target, independent_sum_bits, source_array_loan, source_product_loan, independent_product_bits, received_product, received_sum };
 using "./../semantics/OperandChecking.cod" borrowed_member_result;
-using "./../semantics/OperandChecking.cod" { record_locator_operand, region_scalar_bytes };
+using "./../semantics/OperandChecking.cod" { storage_locator_operand, region_scalar_bytes };
 using "./../semantics/OperandChecking.cod" OwnerRequirement { ManagedAllocator, LexicalAllocator };
 using "./../semantics/OperandChecking.cod" requires_regional_owner;
 using "./../semantics/OperandChecking.cod" GenericOperand { GenericInvocation, GenericTemporary, GenericStorageInvocation };
@@ -124,7 +124,7 @@ using "./ExceptionObjectLayout.cod" {
 };
 using "./../semantics/NameResolution.cod" LocalRuntimeState { GuardsInitialization, ObservesReturn, ObservesReturnValue };
 using "./../semantics/NameResolution.cod" {
-    NameBindings, NameWork, exception_binding, formal_binding, builtin_void, builtin_string, builtin_c_string, builtin_i64,
+    NameBindings, NameWork, exception_binding, formal_binding, local_binding, builtin_void, builtin_string, builtin_c_string, builtin_i64,
     c_entry, c_handle_type, array_type, record_type, builtin_u8, return_pattern_binding, return_owner_pattern, function_value_reference
 };
 using "./../semantics/NativeDeclarations.cod" { SuppliedViews, object_native_width, has_object_native_call,
@@ -1215,9 +1215,10 @@ func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
         }
     };
     if (!state.live || plan.diagnostic != 0:UInt8) return;
-    if (record_locator_operand(facts, argument)) {
+    if (storage_locator_operand(facts, argument) && facts[argument].array_slot == no_node()) {
         val owner_site <- facts[argument].owner;
-        if (facts[argument].kind != generic_member_loan() && moving_array_owner(state, owner_site)) {
+        if (facts[argument].kind != generic_member_loan() &&
+            facts[argument].kind != source_array_loan() && moving_array_owner(state, owner_site)) {
             plan.node <- actual;
             plan.diagnostic <- native_unsupported();
             return
@@ -2238,9 +2239,12 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
         if (state.live) {
             val selection <- slot(input);
-            if (regional_here_slot(state, binding)) {
+            if (regional_here_slot(state, binding) || storage_locator_operand(facts, binding) ||
+                region_controller(state, facts[binding].owner) != no_node() ||
+                incoming_storage_view(facts, facts[binding].owner) != no_node()) {
                 selection <- new_slot(plan);
-                command(code, plan, region_locator(), selection, region_controller(state, facts[binding].owner), slot(input), 0:UInt64)
+                emit(code, plan, copy_word(), selection, slot(input));
+                retain_storage_address(facts, code, plan, state, facts[binding].owner, selection)
             };
             emit(code, plan, store_target(), slot(place), selection);
             emit(code, plan, copy_word(), slot(at), slot(input))
@@ -2316,23 +2320,13 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
                 _ -> {}
             }
         };
-        val controller <- region_controller(state, target_owner);
-        val position_offset <- no_node();
-        if (controller != no_node()) {
-            position_offset <- new_slot(plan);
-            command(code, plan, region_locator(), position_offset, controller, slot(place), 0:UInt64)
-        };
+        retain_storage_address(facts, code, plan, state, target_owner, slot(place));
         lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
         if (!state.live || plan.diagnostic != 0:UInt8) return;
         val destination <- slot(place);
-        if (controller != no_node()) {
-            val extent <- new_slot(plan);
-            destination <- new_slot(plan);
-            emit(code, plan, word_constant(), extent, target_width);
-            command(code, plan, region_address(), destination, controller, position_offset, extent)
-        } else { if (moving_array_owner(state, index_owner)) {
+        if (moving_array_owner(state, index_owner)) {
             (destination <- resolve_span_place(code, plan, state, facts, index_owner, slot(place), target_width)):void
-        } };
+        } else { resolve_storage_address(facts, code, plan, state, target_owner, destination, target_width) };
         if (has_byte_place(facts, place)) { emit(code, plan, store_byte(), destination, slot(input)) }
         else { if (region_scalar_bytes(facts, place) == 4:UInt64) {
             emit(code, plan, store_u32(), destination, slot(input))
@@ -3461,12 +3455,16 @@ func retained_region_extent(nodes:const ExprNodes in N, facts:const OperandFacts
     val owner_site <- facts[at].owner;
     if (binding.mode != ReferenceLocal || facts[at].reception != borrowed_ref() ||
         facts[binding.initializer].owner != owner_site) return 0:UInt64;
+    if (facts[at].kind == source_array_loan() && facts[binding.initializer].kind == source_array_loan()) {
+        if (region_controller(state, owner_site) != no_node() || incoming_storage_view(facts, owner_site) != no_node())
+            return 16:UInt64;
+        return 0:UInt64
+    };
     if (binding.declaration_const && (at >= state.here.size || !state.here[at].captured_slot)) {
         val record_bytes <- selected_record_scalar(facts, state, binding.initializer);
         if (record_bytes != 0:UInt64) return record_bytes
     };
     if (region_controller(state, owner_site) == no_node()) return 0:UInt64;
-    if (regional_here_slot(state, at)) return 16:UInt64;
     if (at < state.here.size && state.here[at].captured_slot) return 0:UInt64;
     val input <- ungrouped(nodes, state.syntax_revision, state.syntax_used, binding.initializer);
     if (input >= state.aggregates.size) return 0:UInt64;
@@ -3484,8 +3482,6 @@ func retained_region_extent(nodes:const ExprNodes in N, facts:const OperandFacts
         }
     };
     val kind <- facts[at].kind;
-    if (kind == source_array_loan() && binding.declaration_const && facts[binding.initializer].kind == source_array_loan())
-        return 16:UInt64;
     if (kind != source_product_loan() && kind != generic_member_loan()) return 0:UInt64;
     return case state.aggregates[input] of {
         ConstructReferenceRecord { val owner <- owner_site, val words <-, val size32 <-, } | owner == owner_site ->
@@ -5473,14 +5469,20 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
         resolve_storage_address(facts, code, plan, state, facts[declaration].owner, slot(at), record_prefix);
         return
     };
+    if (names[at].kind == formal_binding() && facts[at].kind == source_array_loan() &&
+        storage_locator_operand(facts, declaration)) {
+        if (captured != no_node()) { emit(code, plan, load_target(), slot(at), captured) }
+        else { emit(code, plan, if (array_slot_alias(facts, declaration)) { load_target() } else { copy_word() },
+            slot(at), slot(declaration)) };
+        resolve_storage_address(facts, code, plan, state, facts[declaration].owner, slot(at), 16:UInt64);
+        return
+    };
     if (captured != no_node()) {
         val read <- if (facts[at].reception == local_place()) { copy_word() } else { load_target() };
         emit(code, plan, read, slot(at), captured);
-        if (regional_here_slot(state, declaration)) {
-            val captured_extent <- new_slot(plan);
-            emit(code, plan, word_constant(), captured_extent, 16:UInt64);
-            command(code, plan, region_address(), slot(at), region_controller(state, facts[declaration].owner),
-                slot(at), captured_extent)
+        if (facts[at].kind == source_array_loan() &&
+            (regional_here_slot(state, declaration) || names[at].kind == local_binding())) {
+            resolve_storage_address(facts, code, plan, state, facts[declaration].owner, slot(at), 16:UInt64)
         };
         return
     };
