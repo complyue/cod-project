@@ -1,7 +1,7 @@
 using "./../CompilerStatus.cod" CompilerStatus { Complete, OpenFailed, Rejected, ScratchFailed, DiagnosticsIncomplete };
 using "std:exceptions" OutOfMemoryError;
 using "./../NativeSource.cod" {
-    PathOwner, SourceRevision,
+    PathOwner, PathStorageException, PathNotReadyException, SourceRevision, path_key,
 };
 using "./../NativeModuleInputs.cod" {
     DirectoryStorageException, BundledDirectory, BundledDirectoryException, bundled_directory_use,
@@ -228,6 +228,61 @@ proc prepare_resolved_module(
         return report_package_issue(
             opened, diagnostic, PackageLookupFailure, error.os_error, keys, spelling, edge, run)
     }
+}
+
+proc resolve_host_module(handle destination:PathOwner in P, bundle:const SourceBytes in B,
+    module:const SourceBytes in M) -> CompilerStatus where {owner P, const owner B, const owner M} {
+    val prepared <- prepare_package_module(destination, bundle, 0:UInt64, bundle.size, module, 0:UInt64, module.size);
+    return if (prepared == 0:UInt64) { Complete } else { OpenFailed }
+}
+
+func retain_host_module(packages:PackageInputs in G, key:const SourceBytes in K)
+    -> CompilerStatus where {owner G, const owner K} {
+    ref retained = make SourceBytes(key.size, 0:UInt8) in G;
+    for (index in 0:UInt64 .. key.size) { (retained[index] <- key[index]):void };
+    (packages.host_module = retained):void;
+    return Complete
+}
+
+proc read_installed_host_module(packages:PackageInputs in G, handle directory:BundledDirectory in B,
+    handle destination:PathOwner in P, module:const SourceBytes in M) -> CompilerStatus
+    throws PathNotReadyException where {owner G, const owner B, owner P, const owner M} {
+    val prepared <- bundled_directory_use(directory) (bundle) => {
+        continue resolve_host_module(destination, bundle, module);
+    };
+    if (prepared != Complete) return Complete;
+    return path_key(destination) (key) => { continue retain_host_module(packages, key); };
+}
+
+# Capture the actual bundled resource before a relative alias can publish its visit.
+# An unavailable bundled resource leaves ordinary package diagnostics to their existing path.
+export proc prepare_host_module(packages:PackageInputs in G) -> CompilerStatus where {owner G} {
+    try {
+        own handle directory:BundledDirectory <- make own handle BundledDirectory();
+        own handle destination:PathOwner <- make own handle PathOwner();
+        ref name = make SourceBytes(2:UInt64, 0:UInt8);
+        name[0:UInt64] <- 111:UInt8;
+        name[1:UInt64] <- 115:UInt8;
+        ref module = make SourceBytes(module_target_length(name, 0:UInt64, name.size), 0:UInt8);
+        write_module_target(name, 0:UInt64, name.size, module);
+        return read_installed_host_module(packages, directory, destination, module);
+    } catch (error:const BundledDirectoryException) {
+        return Complete
+    } catch (error:const PathStorageException) {
+        return ScratchFailed
+    } catch (error:const PathNotReadyException) {
+        return ScratchFailed
+    }
+}
+
+export func matches_host_module(packages:const PackageInputs in G, keys:const SourceBytes in G,
+    first:UInt64, past:UInt64) -> bool where {const owner G} {
+    const ref host = packages.host_module;
+    if (host.size == 0:UInt64 || first >= past || past - first != host.size || past > keys.size) return false;
+    for (index in 0:UInt64 .. host.size) {
+        if (keys[first + index] != host[index]) return false
+    };
+    return true
 }
 
 export proc prepare_logical_dependency(

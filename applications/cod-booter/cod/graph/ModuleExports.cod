@@ -296,6 +296,7 @@ export func generic_callable_export() -> UInt8 { return 140:UInt8; }
 export func brand_export() -> UInt8 { return 141:UInt8 }
 export func generic_array_export() -> UInt8 { return 142:UInt8 }
 export func region_schema_export() -> UInt8 { return 143:UInt8 }
+export func host_arguments_export() -> UInt8 { return 144:UInt8 }
 export func ordinary_callable_shape() -> UInt8 { return 1:UInt8; }
 export func array_slot_callable_shape() -> UInt8 { return 2:UInt8; }
 export func addition_family_shape() -> UInt8 { return 3:UInt8; }

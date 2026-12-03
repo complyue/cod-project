@@ -1,5 +1,5 @@
 using "./PackageInputs.cod" PackageInputs;
-using "./PackageGraphPaths.cod" { PackageEdge, prepare_logical_dependency, report_package_issue };
+using "./PackageGraphPaths.cod" { PackageEdge, prepare_logical_dependency, report_package_issue, prepare_host_module, matches_host_module };
 using "./PackageDiagnostics.cod" {
     package_issue, package_delivery_failure, dependency_diagnostics_incomplete,
 }
@@ -11,3 +11,6 @@ export report_package_issue;
 export package_issue;
 export package_delivery_failure;
 export dependency_diagnostics_incomplete;
+
+export prepare_host_module;
+export matches_host_module;

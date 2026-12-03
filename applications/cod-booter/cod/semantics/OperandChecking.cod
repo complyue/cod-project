@@ -137,6 +137,7 @@ using "./NameResolution.cod" {
     return_pattern_binding, return_owner_pattern, function_value_annotation, function_value_reference,
     LocalRuntimeState { ReadsObservedValue, ObservesReturnValue },
 };
+using "./../graph/ModuleExports.cod" host_arguments_export;
 using "./../graph/ModuleExports.cod" {
     SelectedExports, symbol_export, print_export_identity,
     exception_root_identity, exception_type_export, text_size_export, text_byte_export, text_slice_export, builder_append_export, lexical_result_export,
@@ -308,6 +309,7 @@ export array OperandFacts[UInt64]:OperandFact;
 # regional extent alignment observation. Bits 6 through 10 hold index,
 # place-layout and loan facts. Bit 11 requires a regional owner. Bits 12
 # through 17 hold independent product, context and statement facts.
+# Bit 18 records a checked host argument count.
 # Bytes 3 and 4 retain the addition call and its copy modes.
 # set_fact clears bits 6 through 10 and the value-product flag.
 # copy_fact keeps its selective copies.
@@ -499,6 +501,11 @@ func requires_regional_owner(facts:const OperandFacts in F, role:UInt64) -> bool
 
 func require_regional_owner(facts:OperandFacts in F, role:UInt64) -> void where {owner F} {
     (facts[role].operation_checks <- with_operand_flag(facts[role].operation_checks, 2048:UInt64, true)):void
+}
+
+export func observes_host_argument_count(facts:const OperandFacts in F, at:UInt64)
+    -> bool where {const owner F} {
+    return (facts[at].operation_checks / 262144:UInt64) % 2:UInt64 != 0:UInt64
 }
 
 export func observes_extent_alignment(facts:const OperandFacts in F, at:UInt64)
@@ -12752,6 +12759,16 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     if (inspect_field_selection(nodes, revision, used, at, field)) {
         val receiver <- field.receiver;
         val binding <- names[receiver].declaration;
+        if (names[receiver].kind == ordinary_selection() && binding < used &&
+            links[binding].module_kind == host_arguments_export()) {
+            if (names[field.field].kind != size_member_spelling()) return unknown_product_field();
+            # This view belongs to the running command. The admitted use is
+            # a direct module initializer or command-body operand.
+            if (names[at].scope != used - 1:UInt64) return unproved_operand();
+            scalar_fact(facts, at, independent_value(), no_node());
+            (facts[at].operation_checks <- with_operand_flag(facts[at].operation_checks, 262144:UInt64, true)):void;
+            return 0:UInt8
+        };
         if (facts[receiver].kind == fitted_extent() || facts[receiver].kind == fit_residual() ||
             facts[receiver].kind == erased_extent())
             return check_extent_member(source, nodes, names, facts, at, used, field);

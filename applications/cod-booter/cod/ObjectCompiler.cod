@@ -165,6 +165,7 @@ func fresh_graph(capacity:UInt64, string_limit:UInt64) -> own region :GraphRoot 
             roots = make PackageSourceRoots(0:UInt64, make PackageSourceRoot {
                 path_first <- 0:UInt64; path_past <- 0:UInt64
             });
+            host_module = make SourceBytes(0:UInt64, 0:UInt8);
             used <- 0:UInt64;
             ready <- false;
         };
