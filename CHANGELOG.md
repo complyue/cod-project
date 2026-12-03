@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-02 — Terminate hosted commands and preserve acquired source revisions
+
+<a id="k-booter-host-process-exit-20261202"></a>
+**K-BOOTER-HOST-PROCESS-EXIT-20261202.** The bundled `os.exit` publishes an ordinary checked `Int32` procedure with bottom result. Startup and command callers use the fixed argument context, including both signed bounds. After successful preparation the lowering enters C `exit` directly. The linked controls keep native `atexit`, bypass CoD shutdown, preserve ordinary handling of a failed status expression, and run the actual hosted command. [Host module contract](design/ModuleWorlds.md#command-body-and-host-modules) · [Source](https://github.com/complyue/cod-project/commit/7bb6ca5a672612a555e36a88d816634827b9e99e)
+
+<a id="k-native-owned-source-revision-20261202"></a>
+**K-NATIVE-OWNED-SOURCE-REVISION-20261202.** The shared seed and booter source reader acquires the bytes and line index into one owned revision. On Linux, truncation, same-size newline edits and atomic replacement after acquisition preserve the original locations. A detected edit during acquisition takes the source-open failure path and preserves prior artifacts. Linked controls cover short reads, acquisition and allocation failures, and the native CLI loan. [Indexed source boundary](applications/cod-booter/docs/ModuleGraph.md#owners-across-a-visit) · [Source](https://github.com/complyue/cod-project/commit/6adf13b84799aaf6098b2a7bc29273c318571c03)
+
+<a id="k-booter-exported-regional-owner-role-20261202"></a>
+**K-BOOTER-EXPORTED-REGIONAL-OWNER-ROLE-20261202.** A fixed exported callable carries its completed regional requirement through the selected owner role, including a closed vector formal. Direct and forwarded regional calls link the original successful, capacity-failure and initializer-failure traces at 42, 71 and 73. Lexical and mismatched actuals preserve prior artifacts. The full split now reaches imported concrete vector placement. [Regional ownership](design/RegionalOwnership.md#owner-qualified-reference-arguments) · [Source](https://github.com/complyue/cod-project/commit/20c2ea792807f8005087bac44207cecf627384b7)
+
 ## 2026-12-02 — Read host arguments in a CoD command
 
 <a id="k-booter-hosted-argv-20261202"></a>
