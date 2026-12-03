@@ -251,7 +251,9 @@ proc read_installed_host_module(packages:PackageInputs in G, handle directory:Bu
         continue resolve_host_module(destination, bundle, module);
     };
     if (prepared != Complete) return Complete;
-    return path_key(destination) (key) => { continue retain_host_module(packages, key); };
+    const ref inputs = packages;
+    val retained <- path_key(destination) (key) => { continue retain_host_module(inputs, key); };
+    return retained;
 }
 
 # Capture the actual bundled resource before a relative alias can publish its visit.
