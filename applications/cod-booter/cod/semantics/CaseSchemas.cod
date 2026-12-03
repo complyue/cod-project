@@ -167,7 +167,7 @@ export data ConstructorCaseFact =
         receiver:UInt64, owner_site:UInt64, field:UInt64, record:DeclaredType,
         formal_owner:bool, readonly:bool, fixed:bool,
     } |
-    ProductMemberFormal { definition:UInt64, member:UInt64, owner_site:UInt64, readonly:bool, } |
+    ProductMemberFormal { definition:UInt64, member:UInt64, owner_site:UInt64, readonly:bool, words:UInt64, } |
     ProductRootInput { receiver:UInt64, compatible:bool, } |
     ProductRootReceiver { formal:UInt64, } |
     ProductMemberLocal { construction:UInt64, owner_site:UInt64, } |
@@ -836,7 +836,8 @@ func prepare_case_loan_formals(nodes:const ExprNodes in N, names:const NameBindi
                 CompletedProductMember { val member <-, } -> {
                     owner_site <- names[binding.owner_name].declaration;
                     facts[formal] <- make ProductMemberFormal {
-                        definition <- definition; member <- member; owner_site <- owner_site; readonly <- binding.readonly
+                        definition <- definition; member <- member; owner_site <- owner_site;
+                        readonly <- binding.readonly; words <- products[member].object_words
                     };
                     remember_product_root_input(nodes, names, selected, products, facts, formal, owner_site, member, module, used, revision);
                     if (first == no_node()) { (first <- formal):void }

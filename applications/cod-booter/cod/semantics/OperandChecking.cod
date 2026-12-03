@@ -319,6 +319,7 @@ export array OperandFacts[UInt64]:OperandFact;
 # Bits 22 and 23 hold omitted-result and fixed-signature facts.
 # Bytes 3 and 4 retain the addition call and its copy modes.
 # Bytes 5 and 6 retain the result-use mode and the membership plan.
+# Bit 56 marks an ordinary closed record argument using its owner's storage view.
 # set_fact clears bits 6 through 10 and the value-product flag.
 # copy_fact keeps its selective copies.
 export func integer_conversion(facts:const OperandFacts in F, at:UInt64)
@@ -1300,11 +1301,13 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, lin
                 facts[formal].target_readonly <- if (readonly) { 1:UInt8 } else { 0:UInt8 };
                 return 0:UInt8
             };
-            ProductMemberFormal { val bound <- definition, val member <-, val owner_site <-, val readonly <-, } -> {
+            ProductMemberFormal { val bound <- definition, val member <-, val owner_site <-, val readonly <-, val words <-, } -> {
                 if (bound != definition || form != ReferenceFormal || binding.readonly != readonly ||
                     binding.owner_name >= used || names[binding.owner_name].declaration != owner_site ||
                     !owner_parameter(nodes, owner_site)) return unproved_owner();
                 set_fact(facts, formal, generic_member_loan(), borrowed_ref(), owner_site, member, 0:UInt8);
+                facts[formal].product_words <- words;
+                require_owner(facts, owner_site, (OwnerPlacement:OwnerRequirement));
                 facts[formal].selection <- formal;
                 facts[formal].case_flags <- with_operand_flag(facts[formal].case_flags, 64:UInt64, true);
                 (facts[formal].target_readonly <- if (readonly) { 1:UInt8 } else { 0:UInt8 }):void;
@@ -2530,6 +2533,14 @@ func require_owner(facts:OperandFacts in F, site:UInt64, requirement:OwnerRequir
     }
 }
 
+export func record_locator_operand(facts:const OperandFacts in F, at:UInt64) -> bool where {const owner F} {
+    return facts[at].operation_checks / 72057594037927936:UInt64 % 2:UInt64 != 0:UInt64
+}
+
+func mark_record_locator_operand(facts:OperandFacts in F, at:UInt64) -> void where {owner F} {
+    (facts[at].operation_checks <- with_operand_flag(facts[at].operation_checks, 72057594037927936:UInt64, true)):void
+}
+
 func record_owner_argument(nodes:const ExprNodes in N, facts:OperandFacts in F, owners:CallOwners in O,
                            formal:UInt64, actual_owner:UInt64, argument:UInt64, invocation:UInt64) -> UInt8
     where {const owner N, owner F, owner O} {
@@ -3724,7 +3735,8 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
         # Argument rows bind the exact parameter independently of its owner role.
         owners[argument].call_site <- invocation;
         owners[argument].uses <- owners[formal].uses;
-        (owners[formal].uses <- argument):void;
+        owners[formal].uses <- argument;
+        mark_record_locator_operand(facts, argument);
         return record_owner_argument(nodes, facts, owners, formal, facts[operand].owner, argument, invocation)
     };
     val value_issue <- 0:UInt8;
@@ -5204,6 +5216,7 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
             if (facts[value].target_readonly != 0:UInt8 && links[argument].imported_target_readonly == 0:UInt8)
                 return expected_writable_place();
             copy_fact(facts, argument, value);
+            mark_record_locator_operand(facts, argument);
             lexical_fields <- lexical_fields || links[argument].imported_passes_owner >= 128:UInt8;
             (facts[argument].target_readonly <- links[argument].imported_target_readonly):void
         } else { if (expected == source_handle_loan() || source_aggregate_loan) {
