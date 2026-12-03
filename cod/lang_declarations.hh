@@ -1277,10 +1277,12 @@ class ModuleBinder {
       valid &= check_schema_part(diagnostics, [&] {
         if (!names.insert(field.name).second)
           fail(field.at, "duplicate field '" + field.name + "' of '" + definition.name + "'");
-        if (field.raw_target) implementation_gap(field.at, "raw stored targets in generic products");
         auto type = nominal_recipe_type(field.type, definition, field.at);
         const auto mode = place_kind(field.declaration_kind.empty() || field.declaration_kind == "val",
                                      field.declaration_kind == "ref");
+        if (field.raw_target && (mode != PlaceKind::reference ||
+            (type.kind != Type::array && type.kind != Type::array_application)))
+          implementation_gap(field.at, "raw generic fields outside non-null array references");
         if (type.kind != Type::parameter && !nominal_application(type) &&
             !scalar_type(type) && type.kind != Type::product && type.kind != Type::sum &&
             !(type.kind == Type::array && mode != PlaceKind::value))
