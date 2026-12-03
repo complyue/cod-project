@@ -1472,9 +1472,9 @@ func guard_word(code:NativeCommands in C, plan:NativePlan in P, state:LoweringSt
 
 func lower_text_intrinsic(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
-    at:UInt64, text:UInt64, first:UInt64, intrinsic_kind:UInt8) -> void
+    at:UInt64, text:UInt64, first:UInt64, intrinsic_kind:UInt64) -> void
     where {const owner N, const owner L, const owner F, owner C, owner P, owner R} {
-    if (intrinsic_kind == builder_append_export()) {
+    if (intrinsic_kind == (builder_append_export():UInt64)) {
         val piece <- links[text].next;
         val builder <- facts[piece].kind == source_builder_loan();
         val ready <- new_slot(plan);
@@ -1483,7 +1483,7 @@ func lower_text_intrinsic(nodes:const ExprNodes in N, links:const NameWork in L,
         guard_word(code, plan, state, ready, true, out_of_memory_identity(), first);
         return
     };
-    if (intrinsic_kind == text_slice_export()) {
+    if (intrinsic_kind == (text_slice_export():UInt64)) {
         val lower <- links[text].next;
         val upper <- links[lower].next;
         prepare_owner_address(nodes, facts, code, plan, state, facts[at].owner, slot(at));
@@ -1492,7 +1492,7 @@ func lower_text_intrinsic(nodes:const ExprNodes in N, links:const NameWork in L,
         guard_word(code, plan, state, slot(at), true, out_of_memory_identity(), first);
         return
     };
-    if (intrinsic_kind != text_byte_export()) {
+    if (intrinsic_kind != (text_byte_export():UInt64)) {
         emit(code, plan, text_size(), slot(at), slot(text));
         return;
     };
@@ -1780,7 +1780,7 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
         return
     };
     val intrinsic_kind <- operand_text_intrinsic(facts, at);
-    if (intrinsic_kind != 0:UInt8) {
+    if (intrinsic_kind != 0:UInt64) {
         lower_text_intrinsic(nodes, links, facts, code, plan, state, at, first_argument, first, intrinsic_kind);
         return;
     };

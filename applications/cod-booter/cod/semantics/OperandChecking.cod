@@ -391,16 +391,16 @@ func with_operand_code(flags:UInt64, place:UInt64, code:UInt64) -> UInt64 {
 
 # The first two bytes hold the NUL evidence and the intrinsic kind.
 # Bits 16 and 17 record a writable text place and a required assertion.
-func operand_text_nul(facts:const OperandFacts in F, at:UInt64) -> UInt8 where {const owner F} {
-    return (facts[at].text_checks % 256:UInt64):UInt8
+func operand_text_nul(facts:const OperandFacts in F, at:UInt64) -> UInt64 where {const owner F} {
+    return facts[at].text_checks % 256:UInt64
 }
 
-func set_operand_text_nul(facts:OperandFacts in F, at:UInt64, code:UInt8) -> void where {owner F} {
-    (facts[at].text_checks <- with_operand_code(facts[at].text_checks, 1:UInt64, code:UInt64)):void
+func set_operand_text_nul(facts:OperandFacts in F, at:UInt64, code:UInt64) -> void where {owner F} {
+    (facts[at].text_checks <- with_operand_code(facts[at].text_checks, 1:UInt64, code)):void
 }
 
-export func operand_text_intrinsic(facts:const OperandFacts in F, at:UInt64) -> UInt8 where {const owner F} {
-    return (facts[at].text_checks / 256:UInt64 % 256:UInt64):UInt8
+export func operand_text_intrinsic(facts:const OperandFacts in F, at:UInt64) -> UInt64 where {const owner F} {
+    return facts[at].text_checks / 256:UInt64 % 256:UInt64
 }
 
 func set_operand_text_intrinsic(facts:OperandFacts in F, at:UInt64, code:UInt8) -> void where {owner F} {
@@ -935,7 +935,7 @@ func set_fact(facts:OperandFacts in F, at:UInt64, kind:UInt8, reception:UInt8,
     facts[at].target_readonly <- 0:UInt8;
     set_writable_text_place(facts, at, false);
     facts[at].selection <- no_node();
-    set_operand_text_nul(facts, at, 0:UInt8);
+    set_operand_text_nul(facts, at, 0:UInt64);
     facts[at].target_presence <- if (kind == null_literal()) { absent_target() } else {
         if (reception == nullable_ptr()) { unknown_target() } else { present_target() }
     };
@@ -1387,7 +1387,7 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, lin
         if (reception == nullable_ptr()) { (facts[formal].selection <- formal):void; } else {};
         facts[formal].target_readonly <- if (place) { 1:UInt8 } else { readonly };
         if (place) { set_writable_text_place(facts, formal, true); };
-        if (borrowed_kind == c_string_kind()) { set_operand_text_nul(facts, formal, nul_absent()); };
+        if (borrowed_kind == c_string_kind()) { set_operand_text_nul(facts, formal, (nul_absent():UInt64)); };
         return 0:UInt8;
     } else {};
     if (place) return unsupported_text_operation();
@@ -1477,7 +1477,7 @@ func check_borrowed_result(nodes:const ExprNodes in N, names:const NameBindings 
         (facts[definition].identity_module <- type_module(names, selected, target, 0:UInt64)):void
     };
     facts[definition].target_readonly <- if (readonly) { 1:UInt8 } else { 0:UInt8 };
-    if (kind == c_string_kind()) { set_operand_text_nul(facts, definition, nul_absent()); };
+    if (kind == c_string_kind()) { set_operand_text_nul(facts, definition, (nul_absent():UInt64)); };
     return 0:UInt8
 }
 
@@ -2078,7 +2078,7 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
         if (immutable_text_kind(kind)) {
             if (!immutable_text_kind(facts[initializer].kind)) return string_operand_required();
             if (kind == c_string_kind() && facts[initializer].kind != c_string_kind() &&
-                !(text_literal_syntax(nodes, used, ungrouped(nodes, revision, used, initializer)) == NulFreeLiteral && operand_text_nul(facts, initializer) == nul_absent()))
+                !(text_literal_syntax(nodes, used, ungrouped(nodes, revision, used, initializer)) == NulFreeLiteral && operand_text_nul(facts, initializer) == (nul_absent():UInt64)))
                 return c_string_operand_required();
         } else {
             if ((!scalar_kind(kind) && kind != product_kind()) || facts[initializer].kind != kind)
@@ -2326,11 +2326,11 @@ func check_text_assertion(facts:OperandFacts in F, at:UInt64, operand:UInt64) ->
     where {owner F} {
     if (facts[operand].kind == never_result()) { copy_fact(facts, at, operand); return 0:UInt8; };
     if (!immutable_text_kind(facts[operand].kind)) return string_operand_required();
-    if (operand_text_nul(facts, operand) == nul_present()) return interior_literal_nul();
+    if (operand_text_nul(facts, operand) == (nul_present():UInt64)) return interior_literal_nul();
     set_fact(facts, at, c_string_kind(), borrowed_ref(), facts[operand].owner, 0:UInt64, 0:UInt8);
     facts[at].target_readonly <- 1:UInt8;
-    set_operand_text_nul(facts, at, nul_absent());
-    set_text_assertion_check(facts, at, operand_text_nul(facts, operand) != nul_absent());
+    set_operand_text_nul(facts, at, (nul_absent():UInt64));
+    set_text_assertion_check(facts, at, operand_text_nul(facts, operand) != (nul_absent():UInt64));
     return 0:UInt8;
 }
 
@@ -3332,7 +3332,7 @@ func check_argument_operand(nodes:const ExprNodes in N, facts:OperandFacts in F,
     if (immutable_text_kind(kind)) {
         if (!immutable_text_kind(facts[actual].kind)) return string_operand_required();
         if (kind == c_string_kind() && facts[actual].kind != c_string_kind() &&
-            !(text_literal_syntax(nodes, used, ungrouped(nodes, revision, used, actual)) == NulFreeLiteral && operand_text_nul(facts, actual) == nul_absent()))
+            !(text_literal_syntax(nodes, used, ungrouped(nodes, revision, used, actual)) == NulFreeLiteral && operand_text_nul(facts, actual) == (nul_absent():UInt64)))
             return c_string_operand_required();
     } else {
         if (facts[actual].kind != kind || !compatible_operand_nominal(facts, actual, kind, identity, module))
@@ -4975,7 +4975,7 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
         if (owner_problem != 0:UInt8) return owner_problem;
         set_fact(facts, at, c_string_kind(), borrowed_ref(), owner_site, 0:UInt64, 0:UInt8);
         facts[at].target_readonly <- 1:UInt8;
-        set_operand_text_nul(facts, at, nul_absent());
+        set_operand_text_nul(facts, at, (nul_absent():UInt64));
         require_owner(facts, owner_site, (LexicalAllocator:OwnerRequirement));
         return 0:UInt8
     };
@@ -5025,7 +5025,7 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
                 set_fact(facts, at, returned_kind, links[at].imported_reception,
                     facts[result_owner].owner, 0:UInt64, 0:UInt8);
                 facts[at].target_readonly <- links[at].imported_target_readonly;
-                if (returned_kind == c_string_kind()) { set_operand_text_nul(facts, at, nul_absent()); };
+                if (returned_kind == c_string_kind()) { set_operand_text_nul(facts, at, (nul_absent():UInt64)); };
             } else {
                 if (returned_kind == scalar_enum() ||
                     (returned_kind == enum_type() && links[at].imported_array_read_completion != NoArrayRead)) {
@@ -8901,7 +8901,7 @@ func prepare_reference_case(nodes:const ExprNodes in N, names:const NameBindings
     facts[pattern].identity_module <- module;
     set_byte_place(facts, pattern, has_byte_place(facts, subject));
     facts[pattern].target_readonly <- if (subject_readonly || receiver.readonly) { 1:UInt8 } else { 0:UInt8 };
-    if (kind == c_string_kind()) { set_operand_text_nul(facts, pattern, nul_absent()) };
+    if (kind == c_string_kind()) { set_operand_text_nul(facts, pattern, (nul_absent():UInt64)) };
     return 0:UInt8
 }
 
@@ -10282,7 +10282,7 @@ func check_bound_name(names:const NameBindings in B, links:const NameWork in L,
         val host_path_reception <- if (host_path_use >= 4:UInt64) { nullable_ptr() } else { borrowed_ref() };
         set_fact(facts, at, c_string_kind(), host_path_reception, host_arguments_owner(), 0:UInt64, 0:UInt8);
         facts[at].target_readonly <- 1:UInt8;
-        set_operand_text_nul(facts, at, nul_absent());
+        set_operand_text_nul(facts, at, (nul_absent():UInt64));
         return 0:UInt8
     };
     if (binding == owned_region_binding()) return 0:UInt8;
@@ -12549,7 +12549,7 @@ func check_host_argument_item(nodes:const ExprNodes in N, facts:OperandFacts in 
     if (diagnostic != 0:UInt8) return diagnostic;
     set_fact(facts, at, c_string_kind(), borrowed_ref(), host_arguments_owner(), 0:UInt64, 0:UInt8);
     facts[at].target_readonly <- 1:UInt8;
-    set_operand_text_nul(facts, at, nul_absent());
+    set_operand_text_nul(facts, at, (nul_absent():UInt64));
     set_checks_array_bounds(facts, at, true);
     (facts[at].operation_checks <- with_operand_flag(facts[at].operation_checks, 524288:UInt64, true)):void;
     return 0:UInt8
@@ -13195,7 +13195,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     if (names[at].scope == no_node()) return 0:UInt8;
                     set_fact(facts, at, string_kind(), borrowed_ref(), static_text_owner(), 0:UInt64, 0:UInt8);
                     facts[at].target_readonly <- 1:UInt8;
-                    set_operand_text_nul(facts, at, if (interior) { nul_present() } else { nul_absent() });
+                    set_operand_text_nul(facts, at, if (interior) { (nul_present():UInt64) } else { (nul_absent():UInt64) });
                     return 0:UInt8;
                 };
                 (NullLiteral { val owner <- owner_name, }) -> {
@@ -13522,7 +13522,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     ref deferred = make DeferSites { operand <- no_node(); invocation <- no_node(); clauses <- no_node(); };
     val registration <- inspect_defer(nodes, revision, used, at, deferred);
     if (registration == InvalidDefer) return invalid_operand_tree();
-    if (registration == DeferCall && operand_text_intrinsic(facts, deferred.invocation) != 0:UInt8) return unsupported_text_operation();
+    if (registration == DeferCall && operand_text_intrinsic(facts, deferred.invocation) != 0:UInt64) return unsupported_text_operation();
     if (registration == DeferFallback) {
         if (!first_sequence_entry(nodes, revision, used, deferred.clauses, ClauseSequence, tail) ||
             inspect_guard_clause(nodes, revision, used, tail, clause) != HandlerClause) return invalid_operand_tree();

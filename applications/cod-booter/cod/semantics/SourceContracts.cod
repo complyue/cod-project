@@ -508,7 +508,7 @@ func collect_text_writer_operations(nodes:const ExprNodes in N, names:const Name
                 if (facts[operation].kind == void_result() && can_continue(sites, operation) &&
                     inspect_invocation(nodes, revision, used, operation, call) == OrdinaryInvocation &&
                     forwards_text_writer_formals(nodes, names, call.arguments, operations[method], used, revision)) {
-                    if (operand_text_intrinsic(facts, operation) == builder_append_export() &&
+                    if (operand_text_intrinsic(facts, operation) == (builder_append_export():UInt64) &&
                         sites[operation].event == possible_failure() && sites[operation].category_module == 0:UInt64 &&
                         sites[operation].category == out_of_memory_identity() && sites[operation].destination == method) {
                         (operations[method].leaf <- (TextMayRaiseOutOfMemory:TextWriterExit)):void
@@ -868,7 +868,7 @@ func collect_function_operations(nodes:const ExprNodes in N, names:const NameBin
     val checked_call <- false;
     val imported_effects <- false;
     val imported_text <- false;
-    val intrinsic_kind <- 0:UInt8;
+    val intrinsic_kind <- 0:UInt64;
     val text_operation <- false;
     val text_acquisition <- false;
     val entered <- false;
@@ -888,8 +888,8 @@ func collect_function_operations(nodes:const ExprNodes in N, names:const NameBin
             imported_effects <- checked_source_array_call(views, at) || checked_scalar_call(views, at);
             imported_text <- facts[at].text_method != no_node();
             intrinsic_kind <- operand_text_intrinsic(facts, at);
-            text_operation <- imported_text || intrinsic_kind == text_size_export() ||
-                intrinsic_kind == text_byte_export() || intrinsic_kind == text_slice_export();
+            text_operation <- imported_text || intrinsic_kind == (text_size_export():UInt64) ||
+                intrinsic_kind == (text_byte_export():UInt64) || intrinsic_kind == (text_slice_export():UInt64);
             text_acquisition <- lexical_text_acquisition(nodes, facts, at, names[at].scope);
             entered <- ordinary && invocation_reached(nodes, sites, at, used, revision);
             generic_call <- facts[at].kind != 0:UInt8 && (case views[at] of { BoundGenericCall -> true; _ -> false });
@@ -910,14 +910,14 @@ func collect_function_operations(nodes:const ExprNodes in N, names:const NameBin
                 if (text_acquisition) { (local[definition].text_storage <- true):void };
                 if (entered && text_operation) {
                     # Literal backing and intrinsic size/byte reads acquire no storage.
-                    if (imported_text || intrinsic_kind == text_slice_export()) { (local[definition].text_storage <- true):void };
+                    if (imported_text || intrinsic_kind == (text_slice_export():UInt64)) { (local[definition].text_storage <- true):void };
                     if (imported_text) {
                         local[definition].bounds <- local[definition].bounds || text[at].bounds;
                         local[definition].numeric <- local[definition].numeric || text[at].numeric_fault;
                         local[definition].text_allocation <- local[definition].text_allocation || text[at].out_of_memory;
                         (local[definition].invalid_slice <- local[definition].invalid_slice || text[at].invalid_slice):void
                     };
-                    if (intrinsic_kind == text_slice_export()) {
+                    if (intrinsic_kind == (text_slice_export():UInt64)) {
                         local[definition].text_allocation <- true;
                         (local[definition].invalid_slice <- true):void
                     }

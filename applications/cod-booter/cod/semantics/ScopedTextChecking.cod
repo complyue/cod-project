@@ -182,7 +182,7 @@ func record_text_call_prefix(nodes:const ExprNodes in N, facts:const OperandFact
     where {const owner N, const owner F, const owner X, owner U} {
     if (sites[at].event == skipped_operand() || boolean_literal(nodes, used, at) != OtherBooleanSyntax ||
         (facts[at].kind == scalar_bool() && name_syntax(nodes, used, at) == OrdinaryName)) return true;
-    if ((facts[at].call_definition == no_node() && facts[at].text_method == no_node() && operand_text_intrinsic(facts, at) == 0:UInt8) ||
+    if ((facts[at].call_definition == no_node() && facts[at].text_method == no_node() && operand_text_intrinsic(facts, at) == 0:UInt64) ||
         !invocation_reached(nodes, sites, at, used, revision) ||
         !preserves_text_installations(nodes, facts, used, revision, at)) return false;
     uses[at].installation_prefix <- prefix;
