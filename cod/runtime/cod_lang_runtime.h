@@ -34,10 +34,11 @@ void *cod_lang_region_acquire(uint64_t capacity);
 #define COD_RUNTIME_REGION_NO_BACKING (UINT64_MAX - UINT64_C(1))
 #define COD_RUNTIME_REGION_INVALID (UINT64_MAX - UINT64_C(2))
 #define COD_RUNTIME_REGION_NO_LIMIT UINT64_MAX
-/* Private Linux acquisition. The capacity hint may prefault pages. NO_LIMIT
-   omits the hard budget. Returns zero and publishes the controller on
-   success. Otherwise the receiving word is untouched. */
-uint64_t cod_lang_region_acquire_growable(uint64_t capacity_hint, uint64_t max_capacity, void **result);
+/* Private Linux acquisition. Initial extent is the checked end of the first
+   allocation. NO_LIMIT omits the hard budget. Returns zero and publishes the
+   controller on success. Otherwise the receiving word is untouched. */
+uint64_t cod_lang_region_acquire_growable(uint64_t capacity_hint, uint64_t max_capacity,
+                                          uint64_t initial_extent, void **result);
 uint64_t cod_lang_region_reserve(void *owner, uint64_t bytes, uint64_t alignment);
 void *cod_lang_region_address(void *owner, uint64_t offset, uint64_t bytes);
 /* Available bytes in the current mapping, subject to the owner's hard budget. */

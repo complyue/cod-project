@@ -361,6 +361,14 @@ static size_t region_mapping_size(size_t required, size_t page_size) {
     return pages <= (size_t)PTRDIFF_MAX / page_size ? pages * page_size : 0;
 }
 
+static size_t hinted_region_mapping_size(uint64_t hint, size_t page_size) {
+    const size_t largest = (size_t)PTRDIFF_MAX / page_size * page_size;
+    if (hint >= largest) return largest;
+    const size_t remainder = (size_t)hint % page_size;
+    const size_t rounded_down = (size_t)hint - remainder;
+    return remainder >= page_size - remainder ? rounded_down + page_size : rounded_down;
+}
+
 static cod_region_storage_status grow_region_pages(cod_region_storage *storage, size_t past) {
     if (past <= storage->capacity) return COD_REGION_STORAGE_OK;
     const struct cod_host_region *region = (const struct cod_host_region *)storage;
@@ -424,33 +432,43 @@ void *cod_lang_region_acquire(uint64_t capacity) {
 #endif
 }
 
-uint64_t cod_lang_region_acquire_growable(uint64_t capacity_hint, uint64_t max_capacity, void **result) {
-    if (!result || (max_capacity != COD_RUNTIME_REGION_NO_LIMIT && max_capacity > PTRDIFF_MAX))
+uint64_t cod_lang_region_acquire_growable(uint64_t capacity_hint, uint64_t max_capacity,
+                                          uint64_t initial_extent, void **result) {
+    if (!result || initial_extent > PTRDIFF_MAX ||
+        (max_capacity != COD_RUNTIME_REGION_NO_LIMIT && max_capacity > PTRDIFF_MAX))
         return COD_RUNTIME_REGION_INVALID;
 #if defined(__linux__) && defined(MAP_ANONYMOUS)
-    const long page_size = sysconf(_SC_PAGESIZE);
-    if (page_size <= 0 || (size_t)page_size % _Alignof(max_align_t) != 0)
+    const long page_query = sysconf(_SC_PAGESIZE);
+    if (page_query <= 0 || (size_t)page_query % _Alignof(max_align_t) != 0)
         return COD_RUNTIME_REGION_NO_BACKING;
+    const size_t page_size = (size_t)page_query;
+    const size_t minimum = region_mapping_size(initial_extent ? (size_t)initial_extent : 1, page_size);
+    if (!minimum) return COD_RUNTIME_REGION_INVALID;
+    if (initial_extent > max_capacity) return COD_RUNTIME_REGION_FULL;
+    size_t length = hinted_region_mapping_size(capacity_hint, page_size);
+    if (length < minimum) length = minimum;
 
     struct cod_growable_region *region = malloc(sizeof(*region));
     if (!region) return COD_RUNTIME_REGION_NO_BACKING;
-    int flags = MAP_PRIVATE | MAP_ANONYMOUS;
-#if defined(MAP_POPULATE)
-    if (capacity_hint) flags |= MAP_POPULATE;
-#else
-    (void)capacity_hint;
-#endif
-    // The empty region needs one page for a live mapping. Later reserves
-    // size that mapping from the actual aligned extent.
-    void *base = mmap(NULL, (size_t)page_size, PROT_READ | PROT_WRITE, flags, -1, 0);
+    const int access = PROT_READ | PROT_WRITE;
+    const int flags = MAP_PRIVATE | MAP_ANONYMOUS;
+    void *base = mmap(NULL, length, access, flags, -1, 0);
+    if (base == MAP_FAILED && length > minimum) {
+        length = minimum;
+        base = mmap(NULL, length, access, flags, -1, 0);
+    }
     if (base == MAP_FAILED) {
         free(region);
         return COD_RUNTIME_REGION_NO_BACKING;
     }
+#if defined(MADV_POPULATE_WRITE)
+    const size_t prefault = capacity_hint < length ? (size_t)capacity_hint : length;
+    if (prefault) (void)madvise(base, prefault, MADV_POPULATE_WRITE);
+#endif
     region->backing.storage = (cod_region_storage){
-        base, (size_t)page_size, 0, grow_region_pages, close_host_region
+        base, length, 0, grow_region_pages, close_host_region
     };
-    region->backing.page_size = (size_t)page_size;
+    region->backing.page_size = page_size;
     region->limit = max_capacity == COD_RUNTIME_REGION_NO_LIMIT ? (size_t)PTRDIFF_MAX : (size_t)max_capacity;
     *result = &region->backing.storage;
     return 0;
