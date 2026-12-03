@@ -67,7 +67,7 @@ proc claim_vector_cells(manager:Offers in O, count:UInt64) -> raw ptr VectorCell
     }
 }
 
-export proc grow(destination:Vector[UInt8] in O, count:UInt64) -> UInt64 where {owner O:VectorStore} {
+proc grow_managed(destination:Vector[UInt8] in O, count:UInt64) -> UInt64 where {owner O:VectorStore} {
     if (count <= destination.cells.size || destination.length > destination.cells.size) return 10:UInt64;
     ref staged = make SavedExtent in O { span = destination.extent.span };
     val prior_donor_bytes <- bytes(destination.reuser.donor);
@@ -79,7 +79,11 @@ export proc grow(destination:Vector[UInt8] in O, count:UInt64) -> UInt64 where {
     return 73:UInt64
 }
 
-export proc append_from(destination:WorkList[UInt8] in O, source:const WorkList[UInt8] in O,
+export proc grow(destination:Vector[UInt8] in O, count:UInt64) -> UInt64 where {owner O:VectorStore} {
+    return grow_managed(destination, count)
+}
+
+proc append_managed(destination:WorkList[UInt8] in O, source:const WorkList[UInt8] in O,
     capacity:UInt64) -> UInt64 where {owner O:VectorStore} {
     # Preserve the outgoing record and reserve its handoff before payload acquisition.
     ref retired = make SavedExtent in O { span = destination.extent.span };
@@ -98,4 +102,9 @@ export proc append_from(destination:WorkList[UInt8] in O, source:const WorkList[
     (destination.length <- length):void;
     (destination.reuser.retired = retired):void;
     return 42:UInt64
+}
+
+export proc append_from(destination:WorkList[UInt8] in O, source:const WorkList[UInt8] in O,
+    capacity:UInt64) -> UInt64 where {owner O:VectorStore} {
+    return append_managed(destination, source, capacity)
 }
