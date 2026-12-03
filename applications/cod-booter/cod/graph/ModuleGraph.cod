@@ -1394,6 +1394,13 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         if (checked && routines.size != 0:UInt64) { publish_object_call_exits(nodes, names, exits, routines, used, revision) }
     };
     checked <- checked && check_scalar_symbols(nodes, names, work, views, sites, result);
+    if (checked && result.has_host_callables) {
+        val host_problem <- check_host_invocations(nodes, result.frontend.tree, names, facts, sites);
+        if (host_problem != no_node()) {
+            binding_diagnostic(nodes, result, module_operands_failed(), 1:UInt8, host_problem);
+            (checked <- false):void
+        }
+    };
     if (checked && startup) {
         val root <- result.frontend.tree.root;
         val retained <- retained_initializer_site(nodes, names, facts, sites, views, root, revision);
@@ -1839,7 +1846,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
     if (!check_startup_places(nodes, names, work, facts, sites, result) ||
         !check_scalar_symbols(nodes, names, work, views, sites, result) ||
         !finish_graph_omitted_void(nodes, omitted_void, sites, demand, facts, result, used)) return false;
-    if (result.has_host_callables) {
+    if (!executable && result.has_host_callables) {
         val host_problem <- check_host_invocations(nodes, result.frontend.tree, names, facts, sites);
         if (host_problem != no_node()) {
             binding_diagnostic(nodes, result, module_operands_failed(), 1:UInt8, host_problem);
