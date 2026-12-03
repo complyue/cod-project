@@ -3417,8 +3417,8 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             active <- no_node(); module_selection <- no_node(); module_kind <- 0:UInt8; module_scalar <- 0:UInt8;
             local_symbol_conflict <- no_node();
             next <- no_node(); next_method <- no_node();
-            imported_interface <- (no_node()):InterfaceRow; imported_type_module <- 0:UInt64; imported_type_identity <-
-                0:UInt64;
+            imported_interface <- (no_node()):InterfaceRow; imported_checks <- 0:UInt64;
+            imported_type_module <- 0:UInt64; imported_type_identity <- 0:UInt64;
             imported_member <- no_node();
             imported_function <- no_node(); imported_owner_argument <- no_node(); imported_failure <- 0:UInt64;
             imported_failure_module <- 0:UInt64;
