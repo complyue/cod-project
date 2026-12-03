@@ -1,8 +1,10 @@
 # CoD construction, bits ADTs and region acquisition
 
-Design revision: 92 · Recorded: 2026-12-03 · Status: DBMR design confirmed (modes, publication and image completion); logical result destinations, named return/receiving forms and result-bound owners confirmed; bounded structural-result and receiving source rules selected; remaining conflicts/extensions and full proofs under review; whole-document approval pending; implementation incomplete.
+Design revision: 93 · Recorded: 2026-12-03 · Status: DBMR design confirmed (modes, publication and image completion); logical result destinations, named return/receiving forms and result-bound owners confirmed; bounded structural-result and receiving source rules selected; remaining conflicts/extensions and full proofs under review; whole-document approval pending; implementation incomplete.
 
 ## Design authority
+
+R93 adopts `in handle` for the [read-only interop owner](#manual-heap-placement-in-crt) under [P-852](DesignAuthorityRegistry.md#p-852). R92/P-851 is **continued** for the lending resource, allocation authority and whole-block release in `crt`. [User decision](../CHANGELOG.md#h-handle-owner-spelling-20261203)
 
 R92 adds [explicit heap placement in `crt`](#manual-heap-placement-in-crt) for ordinary users under [P-851](DesignAuthorityRegistry.md#p-851). R91/P-835/P-836 are **continued** for owner selection, construction order and failure. [P-850](DesignAuthorityRegistry.md#p-850) requires root-registered managers. [User decision](../CHANGELOG.md#h-native-crt-and-reuse-roots-20261203)
 
@@ -922,10 +924,10 @@ CoD exposes two distinct intrinsic owners in the process’s native address spac
 
 | Owner | Authority available to ordinary CoD code |
 | --- | --- |
-| `native` | Forward an opaque C handle or access a native-backed target under its declared loan. The owner is read-only and has no `reuser` root. A writable loan can still update its already-lent target when the provider permits it. The lending resource and activation determine the lifetime. |
-| `crt` | Select manual C runtime heap storage with `make T in crt`, including through an ordinary allocation-capable owner role bound to `crt`. This process-lifetime owner has one fixed, runtime-registered manager, `crt.reuser`. |
+| `in handle` | Forward an opaque C handle or access a native-backed target under its declared loan. The owner is read-only and has no `reuser` root. A writable loan can still update its already-lent target when the provider permits it. The lending resource and activation determine the lifetime. |
+| `in crt` | Select manual C runtime heap storage with `make T in crt`, including through an ordinary allocation-capable owner role bound to `crt`. This process-lifetime owner has one fixed, runtime-registered manager, `crt.reuser`. |
 
-The checker rejects `make T in native`, selection of `native.reuser`, and supplying a `native` loan to `crt.reuser.spare`. This also holds through owner-role forwarding. A C provider may allocate or dispose of its own resources under its declared native protocol. An opaque handle is passed unchanged.
+The checker rejects `make T in handle`, selection of `handle.reuser`, and supplying a loan under this owner to `crt.reuser.spare`. This also holds through owner-role forwarding. A C provider may allocate or dispose of its own resources under its declared native protocol. An opaque handle is passed unchanged.
 
 Placement in `crt` and placement explicitly selecting `by crt.reuser` have the same allocation behavior. Each request obtains a fresh `malloc`-family allocation meeting the target’s size and alignment. An unsatisfied allocation propagates the existing `OutOfMemoryError`. Construction follows the usual argument, initialization and publication rules. Omitted placement keeps the existing contextual-owner and lexical defaults.
 

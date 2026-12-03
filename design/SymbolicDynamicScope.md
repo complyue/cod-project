@@ -1,8 +1,10 @@
 # CoD symbols, dynamic scope and callable kinds
 
-Design revision: 306 · Recorded: 2026-12-03 · Phase: language/application co-design.
+Design revision: 307 · Recorded: 2026-12-03 · Phase: language/application co-design.
 
 ## Design authority
+
+R307 reserves `handle` as an owner name under [P-852](DesignAuthorityRegistry.md#p-852). R306 is **continued** for owner capabilities. The [contextual name rule](#clause-words-and-lexical-variable-names) distinguishes the intrinsic owner from ordinary values named `handle`. [User decision](../CHANGELOG.md#h-handle-owner-spelling-20261203)
 
 R306 supersedes the system-only native heap restriction for [explicit heap placement in `crt`](ConstructionAndAcquisition.md#manual-heap-placement-in-crt) under [P-851](DesignAuthorityRegistry.md#p-851). R305 is **continued** for actual owner, capture lifetime and callable permissions. [User decision](../CHANGELOG.md#h-native-crt-and-reuse-roots-20261203)
 
@@ -2251,6 +2253,8 @@ Field selectors retain contextual identifier meaning: `record.true` selects the 
 Acceptance checks inaccessible parameter/local/loop names before execution, including during dependency scanning, while preserving ordinary contextual names and field selectors. Rejection names the offending spelling and its source location. P-130 records the confirmed local constraint; the complete language contract remains pending-human.
 
 ### Clause words and lexical variable names
+
+In an owner position, `in handle` always selects the read-only [native C virtual owner](../applications/cod-booter/docs/LLVMInterop.md#native-c-as-a-virtual-owner). Reserve `handle` as an owner name. Diagnose an owner declaration such as `where {const owner handle}` at the declared name. A named owner role can use `where {const owner S}` and `in S`. An ordinary value parameter such as `handle:UInt64` is valid. The word `native` follows ordinary name lookup.
 
 `from` and `throws` are ordinary identifiers wherever a name is expected. Recognize them as clause words in the grammatical positions for a module source, an exception cause or a callable's checked-failure declaration. Name visibility does not choose the parse. An explicit `rethrow from (cause);` keeps its cause-clause meaning even when a callable or type named from is in scope. An exception type actually named from can be constructed unambiguously with `make exception from(...)`.
 
