@@ -200,7 +200,7 @@ export data InterfacePayload =
     RawArrayField { fixed:bool, } |
     BrandedArrayIndex { defining_module:UInt64, declaration:UInt64, backing:UInt8, } |
     RawExtentField { fixed:bool, } |
-    CheckedReadonlyMemberSignature {};
+    CheckedReadonlyProductSignature {};
 
 # An interface header has value_kind zero and precedes its entries. A here
 # operation lists its supplier, then receivers. A record lists its fields.
