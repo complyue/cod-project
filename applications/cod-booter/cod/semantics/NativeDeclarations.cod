@@ -1,3 +1,4 @@
+using "./../graph/ModuleExportStorage.cod" BackedLayout;
 using "./NameResolution.cod" is_array_construction;
 using "./../graph/ModuleExportStorage.cod" ExportRow;
 using "./NameResolution.cod" TypeAssertionSelection { ConstantNumericAssertion };
@@ -1186,6 +1187,8 @@ func check_constructor_arguments(nodes:const ExprNodes in N, names:const NameBin
     ref loan = make HandleLoan { marker <- no_node(); owner <- no_node(); readonly <- false; };
     ref parameter = make ModuleInterfaceRow {
         object_words <- 0:UInt64; object_offset <- 0:UInt64; declared_c <- false;
+        backed <- make BackedLayout { size32 <- 0:UInt64; align32 <- 0:UInt64; offset32 <- 0:UInt64;
+            size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64 };
         defining_module <- 0:UInt64; declaration <- 0:UInt64; entry_count <- 0:UInt64; owner_count <- 0:UInt64;
         interface_kind <- 0:UInt8; result_kind <- 0:UInt8; element_kind <- 0:UInt8; array_index_kind <- 0:UInt8; value_kind <- 0:UInt8;
         type_module <- 0:UInt64; type_identity <- 0:UInt64; owner_role <- no_node(); target_readonly <- 0:UInt8; owner_readonly <- 0:UInt8;
@@ -5053,6 +5056,8 @@ func check_local_here(nodes:const ExprNodes in N, names:const NameBindings in B,
     ref loan = make HandleLoan { marker <- no_node(); owner <- no_node(); readonly <- false; };
     ref parameter = make ModuleInterfaceRow {
         object_words <- 0:UInt64; object_offset <- 0:UInt64; declared_c <- false;
+        backed <- make BackedLayout { size32 <- 0:UInt64; align32 <- 0:UInt64; offset32 <- 0:UInt64;
+            size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64 };
         defining_module <- 0:UInt64; declaration <- 0:UInt64; entry_count <- 0:UInt64; owner_count <- 0:UInt64;
         interface_kind <- 0:UInt8; result_kind <- 0:UInt8; element_kind <- 0:UInt8; array_index_kind <- 0:UInt8; value_kind <- 0:UInt8;
         type_module <- 0:UInt64; type_identity <- 0:UInt64; owner_role <- no_node(); target_readonly <- 0:UInt8; owner_readonly <- 0:UInt8;
@@ -7029,6 +7034,8 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
         };
         ref row = make ModuleInterfaceRow {
             object_words <- 0:UInt64; object_offset <- 0:UInt64; declared_c <- false;
+            backed <- make BackedLayout { size32 <- 0:UInt64; align32 <- 0:UInt64; offset32 <- 0:UInt64;
+                size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64 };
             defining_module <- 0:UInt64; declaration <- 0:UInt64; entry_count <- 0:UInt64; owner_count <- 0:UInt64;
             interface_kind <- 0:UInt8; result_kind <- 0:UInt8; element_kind <- 0:UInt8; array_index_kind <- 0:UInt8; value_kind <- 0:UInt8;
             type_module <- 0:UInt64; type_identity <- 0:UInt64; owner_role <- no_node();

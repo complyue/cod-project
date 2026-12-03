@@ -1070,6 +1070,32 @@ static bool cod_llvm_construct_region(cod_llvm_construction *state, cod_llvm_com
       cod_llvm_write_word(state, a + 1, LLVMBuildPtrToInt(builder, acquired, state->word, ""));
       return true;
     }
+    case COD_LLVM_GRAPH_ACQUIRE: {
+      if (slots < 5 || a >= slots - 1 || b > slots - 5 || c > 1 || d) return false;
+      LLVMValueRef owner = cod_llvm_allocate_words(state, 1);
+      LLVMBuildStore(builder, LLVMConstNull(state->pointer), owner);
+      LLVMTypeRef types[] = {state->word, state->word, state->word, state->word,
+                             state->word, state->word, state->pointer};
+      LLVMValueRef args[] = {cod_llvm_read_word(state, b), cod_llvm_read_word(state, b + 1),
+                             cod_llvm_read_word(state, b + 2), cod_llvm_read_word(state, b + 3),
+                             cod_llvm_read_word(state, b + 4), cod_llvm_word(state, c), owner};
+      LLVMValueRef status = cod_llvm_runtime_call(state, "cod_lang_graph_region_acquire",
+                                                  state->word, types, args, 7);
+      cod_llvm_write_word(state, a, status);
+      LLVMValueRef acquired = LLVMBuildLoad2(builder, state->pointer, owner, "");
+      cod_llvm_write_word(state, a + 1, LLVMBuildPtrToInt(builder, acquired, state->word, ""));
+      return true;
+    }
+    case COD_LLVM_GRAPH_WIDTH:
+    case COD_LLVM_GRAPH_ROOT: {
+      if (b >= slots || c || d) return false;
+      LLVMTypeRef types[] = {state->pointer};
+      LLVMValueRef args[] = {cod_llvm_read_address(state, b)};
+      const char *name = command.opcode == COD_LLVM_GRAPH_WIDTH ? "cod_lang_graph_region_ptr_bits"
+                                                               : "cod_lang_graph_region_root_offset";
+      cod_llvm_write_word(state, a, cod_llvm_runtime_call(state, name, state->word, types, args, 1));
+      return true;
+    }
     case COD_LLVM_REGION_RESERVE:
     case COD_LLVM_LEXICAL_SPAN_RESERVE: {
       if (b >= slots || c >= slots || !d || d > _Alignof(max_align_t) || (d & (d - 1))) return false;
@@ -1338,6 +1364,9 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
     case COD_LLVM_REGION_ACQUIRE:
     case COD_LLVM_REGION_ACQUIRE_GROWABLE:
     case COD_LLVM_REGION_ACQUIRE_WORKSPACE:
+    case COD_LLVM_GRAPH_ACQUIRE:
+    case COD_LLVM_GRAPH_WIDTH:
+    case COD_LLVM_GRAPH_ROOT:
     case COD_LLVM_REGION_RESERVE:
     case COD_LLVM_REGION_ADDRESS:
     case COD_LLVM_REGION_RELEASE:
@@ -1356,14 +1385,17 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
       return true;
     }
     case COD_LLVM_LOAD_BYTE:
-    case COD_LLVM_STORE_BYTE: {
+    case COD_LLVM_STORE_BYTE:
+    case COD_LLVM_LOAD_U32:
+    case COD_LLVM_STORE_U32: {
       if (a >= slots || b >= slots || c || d) return false;
-      LLVMTypeRef byte = LLVMInt8TypeInContext(state->session->context);
-      if (command.opcode == COD_LLVM_LOAD_BYTE) {
-        LLVMValueRef value = LLVMBuildLoad2(builder, byte, cod_llvm_read_address(state, b), "");
+      const bool byte = command.opcode == COD_LLVM_LOAD_BYTE || command.opcode == COD_LLVM_STORE_BYTE;
+      LLVMTypeRef type = LLVMIntTypeInContext(state->session->context, byte ? 8 : 32);
+      if (command.opcode == COD_LLVM_LOAD_BYTE || command.opcode == COD_LLVM_LOAD_U32) {
+        LLVMValueRef value = LLVMBuildLoad2(builder, type, cod_llvm_read_address(state, b), "");
         cod_llvm_write_word(state, a, LLVMBuildZExt(builder, value, state->word, ""));
       } else {
-        LLVMValueRef value = LLVMBuildTrunc(builder, cod_llvm_read_word(state, b), byte, "");
+        LLVMValueRef value = LLVMBuildTrunc(builder, cod_llvm_read_word(state, b), type, "");
         LLVMBuildStore(builder, value, cod_llvm_read_address(state, a));
       }
       return true;

@@ -1099,6 +1099,14 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
             interfaces[count:InterfaceRow].aggregate_storage <- storage;
             interfaces[count:InterfaceRow].declared_c <- shape == NativeRecord;
             interfaces[count:InterfaceRow].object_words <- words;
+            if (record < layouts.size) {
+                interfaces[count:InterfaceRow].backed.size32 <- layouts[record].backed.size32;
+                interfaces[count:InterfaceRow].backed.align32 <- layouts[record].backed.align32;
+                interfaces[count:InterfaceRow].backed.offset32 <- layouts[record].backed.offset32;
+                interfaces[count:InterfaceRow].backed.size64 <- layouts[record].backed.size64;
+                interfaces[count:InterfaceRow].backed.align64 <- layouts[record].backed.align64;
+                (interfaces[count:InterfaceRow].backed.offset64 <- layouts[record].backed.offset64):void
+            };
             interfaces[count:InterfaceRow].exception_schema <- classification;
             if (object_exception_fields) {
                 (interfaces[count:InterfaceRow].payload <- make CheckedExceptionFields {}):void
@@ -1142,6 +1150,14 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
         if (words != 0:UInt64) {
             interfaces[next:InterfaceRow].object_words <- layouts[field].words;
             (interfaces[next:InterfaceRow].object_offset <- layouts[field].offset):void
+        };
+        if (record < layouts.size && layouts[record].backed.size32 != 0:UInt64) {
+            interfaces[next:InterfaceRow].backed.size32 <- layouts[field].backed.size32;
+            interfaces[next:InterfaceRow].backed.align32 <- layouts[field].backed.align32;
+            interfaces[next:InterfaceRow].backed.offset32 <- layouts[field].backed.offset32;
+            interfaces[next:InterfaceRow].backed.size64 <- layouts[field].backed.size64;
+            interfaces[next:InterfaceRow].backed.align64 <- layouts[field].backed.align64;
+            (interfaces[next:InterfaceRow].backed.offset64 <- layouts[field].backed.offset64):void
         };
         field <- work[field].next;
         next <- next + 1:UInt64;
@@ -1199,7 +1215,7 @@ func stage_constructor_header(interfaces:ModuleInterfaces in I, start:UInt64, mo
 
 func stage_constructor(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
                        work:const NameWork in W, defining_module:UInt64, sum:UInt64, arm:UInt64, start:UInt64, revision:UInt64, used:UInt64,
-                       sites:const SumArmSites in A, layouts:const AggregateFacts in O, has_layout:bool,
+                       sites:const SumArmSites in A, layouts:const AggregateFacts in O, has_layout:bool, has_backing:bool,
                        interfaces:ModuleInterfaces in I) -> UInt64
     where {const owner N, const owner B, const owner E, const owner W, const owner A, const owner O, owner I} {
     val limit <- interfaces.size;
@@ -1227,6 +1243,14 @@ func stage_constructor(nodes:const ExprNodes in N, names:const NameBindings in B
         if (has_layout) {
             interfaces[next:InterfaceRow].object_words <- layouts[field].words;
             (interfaces[next:InterfaceRow].object_offset <- layouts[field].offset):void
+        };
+        if (has_backing) {
+            interfaces[next:InterfaceRow].backed.size32 <- layouts[field].backed.size32;
+            interfaces[next:InterfaceRow].backed.align32 <- layouts[field].backed.align32;
+            interfaces[next:InterfaceRow].backed.offset32 <- layouts[field].backed.offset32;
+            interfaces[next:InterfaceRow].backed.size64 <- layouts[field].backed.size64;
+            interfaces[next:InterfaceRow].backed.align64 <- layouts[field].backed.align64;
+            (interfaces[next:InterfaceRow].backed.offset64 <- layouts[field].backed.offset64):void
         };
         field <- work[field].next;
         next <- next + 1:UInt64;
@@ -1278,13 +1302,22 @@ func stage_sum(nodes:const ExprNodes in N, names:const NameBindings in B, select
     for (entry in start + 1:UInt64 .. member_past) {
         if (!inspect_sum_arm(nodes, revision, used, arm, sites)) return no_node();
         row <- stage_constructor(nodes, names, selected, work, defining_module, sum, arm, row,
-            revision, used, sites, layouts, words != 0:UInt64, interfaces);
+            revision, used, sites, layouts, words != 0:UInt64,
+            sum < layouts.size && layouts[sum].backed.size32 != 0:UInt64, interfaces);
         if (row == no_node() || checked_sum_constructor(interfaces, row, start, entry) == no_node())
             return no_node();
         arm <- work[arm].next;
     };
     interfaces[start:InterfaceRow].aggregate_storage <- storage;
     interfaces[start:InterfaceRow].object_words <- words;
+    if (sum < layouts.size) {
+        interfaces[start:InterfaceRow].backed.size32 <- layouts[sum].backed.size32;
+        interfaces[start:InterfaceRow].backed.align32 <- layouts[sum].backed.align32;
+        interfaces[start:InterfaceRow].backed.offset32 <- layouts[sum].backed.offset32;
+        interfaces[start:InterfaceRow].backed.size64 <- layouts[sum].backed.size64;
+        interfaces[start:InterfaceRow].backed.align64 <- layouts[sum].backed.align64;
+        (interfaces[start:InterfaceRow].backed.offset64 <- layouts[sum].backed.offset64):void
+    };
     return row;
 }
 

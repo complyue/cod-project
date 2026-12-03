@@ -1,3 +1,4 @@
+using "./ModuleExportStorage.cod" BackedLayout;
 using "./../semantics/NameResolution.cod" named_value_export;
 using "./../semantics/OperandChecking.cod" { operand_has_omitted_result };
 using "./ModuleExportStorage.cod" ExportRow;
@@ -389,6 +390,8 @@ proc reserve_interfaces(ref var rows:ModuleInterfaces in G, used:UInt64, capacit
     if (capacity <= rows.size) return;
     ref next = make ModuleInterfaces(capacity, make ModuleInterfaceRow {
         object_words <- 0:UInt64; object_offset <- 0:UInt64; declared_c <- false;
+        backed <- make BackedLayout { size32 <- 0:UInt64; align32 <- 0:UInt64; offset32 <- 0:UInt64;
+            size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64 };
         defining_module <- 0:UInt64; declaration <- 0:UInt64; entry_count <- 0:UInt64; owner_count <- 0:UInt64;
         interface_kind <- 0:UInt8; result_kind <- 0:UInt8; element_kind <- 0:UInt8; array_index_kind <- 0:UInt8; value_kind <- 0:UInt8;
         type_module <- 0:UInt64; type_identity <- 0:UInt64; owner_role <- no_node();
@@ -2338,7 +2341,13 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         if (delivered != Complete) return delivered;
         return Rejected
     };
-    ref aggregate_facts = make AggregateFacts(used, make AggregateFact { storage <- UnprovedAggregate; words <- 0:UInt64; offset <- 0:UInt64; declared_c <- false });
+    ref aggregate_facts = make AggregateFacts(used, make AggregateFact {
+        storage <- UnprovedAggregate; words <- 0:UInt64; offset <- 0:UInt64; declared_c <- false;
+        backed <- make BackedLayout {
+            size32 <- 0:UInt64; align32 <- 0:UInt64; offset32 <- 0:UInt64;
+            size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64
+        }
+    });
     ref views = make SuppliedViews(result.frontend.tree.used, make NoSuppliedView {});
     val maximum <- if (run[0:UInt64].limit == 0:UInt64) { no_node() } else {
         run[0:UInt64].limit - run[0:UInt64].retained
@@ -3517,6 +3526,8 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         } else { 0:UInt64 };
         ref staged_interfaces = make ModuleInterfaces(initial_interface_capacity, make ModuleInterfaceRow {
             object_words <- 0:UInt64; object_offset <- 0:UInt64; declared_c <- false;
+            backed <- make BackedLayout { size32 <- 0:UInt64; align32 <- 0:UInt64; offset32 <- 0:UInt64;
+                size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64 };
             defining_module <- 0:UInt64; declaration <- 0:UInt64; entry_count <- 0:UInt64; owner_count <- 0:UInt64;
             interface_kind <- 0:UInt8; result_kind <- 0:UInt8; element_kind <- 0:UInt8; array_index_kind <- 0:UInt8; value_kind <- 0:UInt8;
             type_module <- 0:UInt64; type_identity <- 0:UInt64; owner_role <- no_node();
