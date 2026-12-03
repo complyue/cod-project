@@ -1,8 +1,10 @@
 # CoD symbols, dynamic scope and callable kinds
 
-Design revision: 303 · Recorded: 2026-12-02 · Phase: language/application co-design.
+Design revision: 304 · Recorded: 2026-12-02 · Phase: language/application co-design.
 
 ## Design authority
+
+R304 uses the default built-in region constructor in the effect installation example under [P-839](DesignAuthorityRegistry.md#p-839). R303’s scope and dispatch rules are **continued**. [Delegated constructor design](../CHANGELOG.md#h-region-construction-arguments-20261202)
 
 At r303 [delegation in a named method](#delegating-to-the-preceding-method-family) uses the preceding view of its family under [P-833](DesignAuthorityRegistry.md#p-833). R302/P-818 is **continued** for operator delegation, argument evaluation, ordinary applicability and ambiguity. [Human decision](../CHANGELOG.md#h-named-method-overrides-20261202)
 
@@ -426,10 +428,10 @@ The selected association is **per installed effect**, not a requirement to agree
 
 ```cod
 # Design sketch: State has a bits field bias.
-effect @arena <- make region State(256u64 -> capacity) { bias <- 10u64; };
+effect @arena <- make region State { bias <- 10u64; };
 effect @bias = @arena.bias;       # Borrow R1's scalar target.
 {{
-    effect @arena <- make region State(256u64 -> capacity) { bias <- 20u64; };
+    effect @arena <- make region State { bias <- 20u64; };
     val old <- @bias;                  # 10: R1 is hidden but alive.
     effect @bias = @arena.bias;   # New reference effect selects R2.
     val current <- @bias;              # 20.

@@ -13,6 +13,8 @@ dependencies are identified where needed. For a compact reference to the source 
 
 ## Design authority
 
+Guide revision 33 uses the default built-in region constructor in the stock example and syntax showcase. Revision 32’s scope is **continued** under [P-839](../design/DesignAuthorityRegistry.md#p-839). [Constructor arguments](../design/ConstructionAndAcquisition.md#arguments-to-built-in-region-construction)
+
 Guide revision 32 uses the [shared family terminology](../CHANGELOG.md#h-family-specializations-20261201) for bracketed type applications. The r31 semantic scope is **continued**.
 
 Guide revision 31 continues [D-DOC-IDIOMATICS](../design/DesignAuthorityRegistry.md#d-doc-idiomatics), P-694/P-695. The [namespace examples](#choose-the-public-interface-for-the-workflow) distinguish splitting private source from publishing an additional interface. [Design clarification](../CHANGELOG.md#h-namespace-private-decomposition-20261201)
@@ -449,7 +451,7 @@ func accept_stock(own region stock:Stock) -> own region :Stock {
     return stock
 }
 
-own region incoming:Stock <- make region Stock(4096:UInt64 -> capacity) {
+own region incoming:Stock <- make region Stock {
     remaining <- 12:UInt64
 }
 val before <- stock_count(incoming)

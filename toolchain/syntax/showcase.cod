@@ -45,7 +45,7 @@ func accept_stock(own region stock:Stock) -> own region :Stock {
     return stock
 }
 
-own region incoming:Stock <- make region Stock(4096:UInt64 -> capacity) {
+own region incoming:Stock <- make region Stock {
     remaining <- 12
 }
 own region inventory:Stock <- accept_stock(incoming)
