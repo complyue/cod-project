@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-02 — Use hosted invocation data from private helpers and place imported products
+
+<a id="k-booter-host-argument-helpers-20261202"></a>
+**K-BOOTER-HOST-ARGUMENT-HELPERS-20261202.** Checked command and dependency calls give private ordinary helpers access to `os.argv`. The published `require_operand` example exits with 64 without an operand and succeeds with one. Forwarded helpers retain the argument view. An independently callable C bridge that needs the command's invocation is rejected. Unused helpers and calls after a completed bottom prefix emit no snapshot request. [Exact command example](https://github.com/complyue/cod-project/blob/044ae7ecfca50022ee86f64865839e9923f6c86a/design/ModuleWorlds.md#command-body-and-host-modules)
+
+<a id="k-booter-host-process-paths-20261202"></a>
+**K-BOOTER-HOST-PROCESS-PATHS-20261202.** Linux commands prepare demanded `os.executable` and `os.launch_dir` before module initialization. Direct and symlink launches observe the running image. A source run observes its private child image, and a later `chdir` leaves the original launch directory readable through shutdown. Path-only and argv-only preparation are independent. A failed native query or allocation stops startup and releases partially prepared observations. [Host paths](design/ModuleWorlds.md#host-environment-and-paths) · [Source](https://github.com/complyue/cod-project/commit/f9890d87cb04c65881a1c54d2987a1d76e167736)
+
+<a id="k-booter-imported-placed-product-20261202"></a>
+**K-BOOTER-IMPORTED-PLACED-PRODUCT-20261202.** Imported closed generic products use their defining field recipes and construction-local readiness. The linked Vector-backing control observes two retained manager selections and reserves before written initializer effects. It matches the seed at 42, 71 and 73 across successful construction, reservation refusal and later initializer failure. The full module split reaches imported member projection. [Regional manager selection](design/RegionalOwnership.md#owner-root-binding-at-placement) · [Source](https://github.com/complyue/cod-project/commit/feca38e8c3ff8db4d3136dda72d3850f3ace0662)
+
 ## 2026-12-02 — Terminate hosted commands and preserve acquired source revisions
 
 <a id="k-booter-host-process-exit-20261202"></a>
