@@ -326,6 +326,13 @@ static void cod_llvm_finish_exception_history(cod_llvm_construction *state) {
       LLVMVoidTypeInContext(state->session->context), NULL, NULL, 0);
 }
 
+static void cod_llvm_emit_process_exit(cod_llvm_construction *state, LLVMValueRef status) {
+  LLVMTypeRef status_type = LLVMTypeOf(status);
+  LLVMTypeRef result_type = LLVMVoidTypeInContext(state->session->context);
+  cod_llvm_runtime_call(state, "exit", result_type, &status_type, &status, 1);
+  LLVMBuildUnreachable(state->session->builder);
+}
+
 static void cod_llvm_finish_failure(cod_llvm_construction *state, LLVMValueRef owner, bool terminal,
     LLVMBasicBlockRef next) {
   LLVMContextRef context = state->session->context;
@@ -337,8 +344,7 @@ static void cod_llvm_finish_failure(cod_llvm_construction *state, LLVMValueRef o
     LLVMBuildBr(builder, next);
   } else if (terminal) {
     cod_llvm_finish_exception_history(state);
-    cod_llvm_runtime_call(state, "exit", LLVMVoidTypeInContext(context), &status_type, &status, 1);
-    LLVMBuildUnreachable(builder);
+    cod_llvm_emit_process_exit(state, status);
   } else {
     LLVMBuildRet(builder, status);
   }
@@ -1102,6 +1108,13 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
       if (a || b || c || d) return false;
       LLVMBuildUnreachable(builder);
       return true;
+    case COD_LLVM_HOST_PROCESS_EXIT: {
+      if (a >= slots || b || c || d) return false;
+      LLVMTypeRef status_type = LLVMInt32TypeInContext(state->session->context);
+      LLVMValueRef status = LLVMBuildTrunc(builder, cod_llvm_read_word(state, a), status_type, "");
+      cod_llvm_emit_process_exit(state, status);
+      return true;
+    }
     case COD_LLVM_JUMP:
       if (!cod_llvm_local_block(state, a)) return false;
       LLVMBuildBr(builder, state->blocks[a]);

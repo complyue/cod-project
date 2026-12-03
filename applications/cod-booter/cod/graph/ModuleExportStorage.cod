@@ -153,6 +153,7 @@ export data InterfacePayload =
     } |
     CheckedSourceLoanSignature {} |
     CheckedNiladicProcedureSignature {} |
+    HostProcessExit {} |
     CheckedLocalTextRoutine { out_of_memory:bool, invalid_slice:bool, numeric_fault:bool, bounds:bool, } |
     CheckedObjectCallExit { out_of_memory:bool, invalid_slice:bool, numeric_fault:bool, bounds:bool, } |
     CheckedTextWriter { target_module:UInt64, target_identity:UInt64, out_of_memory:bool, } |
@@ -307,6 +308,14 @@ export func write_interface_header(row:ModuleInterfaceRow in R, defining_module:
     row.source_allocates <- false;
     row.closed_array_parameter <- false;
     return;
+}
+
+export func host_process_exit_interface(interfaces:const ModuleInterfaces in I, row:InterfaceRow)
+    -> bool where {const owner I} {
+    return row:UInt64 < interfaces.size && (case interfaces[row].payload of {
+        HostProcessExit -> true;
+        _ -> false
+    })
 }
 
 export func write_payload_row(interfaces:ModuleInterfaces in I, row:UInt64, module:UInt64, declaration:UInt64,

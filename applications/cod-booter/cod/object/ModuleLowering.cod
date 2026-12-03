@@ -1,5 +1,5 @@
 using "./../semantics/OperandChecking.cod" { arm_result_mode, case_item_status, case_match_kind, case_guard_behavior, case_resume_mode, case_end_reachability, addition_call_kind, addition_copy_modes };
-using "./NativeCommands.cod" { host_arguments, host_argument_count, host_argument_at };
+using "./NativeCommands.cod" { host_arguments, host_argument_count, host_argument_at, host_process_exit };
 using "./../syntax/ParserStorage.cod" ExprPayload { IndexSelection };
 using "./../semantics/OperandChecking.cod" { observes_host_argument_count, observes_host_argument_item };
 using "./../semantics/OperandChecking.cod" { has_byte_place, uses_c_record_storage };
@@ -100,7 +100,7 @@ using "./../syntax/ParserStorage.cod" AssignmentSyntax {
 };
 using "./../syntax/ParserStorage.cod" LiteralRange { EmptyLiteralRange, NonemptyLiteralRange, InvalidRange };
 using "./../syntax/ParserInput.cod" ParseResult;
-using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, find_interface, enum_type };
+using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, find_interface, enum_type, host_process_exit_interface };
 using "./../semantics/ExceptionConstructionFacts.cod" ExceptionConstructionFacts;
 using "./../semantics/ExceptionPayload.cod" CaughtFieldUses;
 using "./ExceptionObjectLayout.cod" {
@@ -1702,6 +1702,12 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
     };
     prepare_arguments(nodes, names, links, interfaces, facts, sites, code, plan, state, first_argument);
     if (!state.live) return;
+    if (!symbolic && host_process_exit_interface(interfaces, links[at].imported_interface)) {
+        if (plan.diagnostic != 0:UInt8) return;
+        emit(code, plan, host_process_exit(), slot(first_argument), 0:UInt64);
+        (state.live <- false):void;
+        return
+    };
     val intrinsic_kind <- facts[at].text_intrinsic;
     if (intrinsic_kind != 0:UInt8) {
         lower_text_intrinsic(nodes, links, facts, code, plan, state, at, first_argument, first, intrinsic_kind);

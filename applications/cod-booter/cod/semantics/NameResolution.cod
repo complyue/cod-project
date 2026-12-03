@@ -189,7 +189,7 @@ export enum TypeAssertionSelection:UInt8 {
     FittedArrayHead,
 }
 
-export enum IntegerContext:UInt8 { NoIntegerContext, PeerIntegerContext, DeclaredIntegerResult, }
+export enum IntegerContext:UInt8 { NoIntegerContext, PeerIntegerContext, DeclaredIntegerResult, Int32FormalContext, }
 
 export data NameWorkSlot {
     receiver_import:ReceiverImportCheck,
