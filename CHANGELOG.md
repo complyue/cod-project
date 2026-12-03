@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-02 — Delegate a fixed named override and publish imported offer fields
+
+<a id="k-booter-fixed-named-predecessor-20261202"></a>
+**K-BOOTER-FIXED-NAMED-PREDECESSOR-20261202.** An explicitly imported fixed free `UInt64` function supplies the preceding view of the checked override. The published `postage` example links at 0/7. A source-preserving `using` in the same module observes 2/7, and a complete replacement still selects the local body. Renamed and transparent type-alias controls link, and unsupported signatures and selections preserve prior outputs. The existing operator predecessor remains available. [Named override contract](https://github.com/complyue/cod-project/blob/dc2d47d0638c77922db461b8cae9ddd0a3301a8e/CHANGELOG.md#h-named-method-overrides-20261202)
+
+<a id="k-booter-imported-saved-extent-20261202"></a>
+**K-BOOTER-IMPORTED-SAVED-EXTENT-20261202.** Explicit imported regional construction initializes a checked `SavedExtent` through its defining ordinary field recipe. Direct and forwarded prefixes link with the exact same-owner 18-byte offer, preserve neighbors and release once. Raw initialized geometry is usable before element initialization, and wrong owner, readonly and lexical cases retain earlier artifacts. [Source](https://github.com/complyue/cod-project/commit/0a54ab3f42fe409b72d2c49396574fb9a3c7b590)
+
+<a id="k-booter-imported-donor-bindings-20261202"></a>
+**K-BOOTER-IMPORTED-DONOR-BINDINGS-20261202.** An imported stored raw-offer field uses its published bound and checks fixedness separately from target access. After a region root rebind, writes through the retained reference reach manager 13 and preserve manager 29. A failed right-hand allocation leaves the previous 24-byte offer intact. Fixed and readonly controls retain prior artifacts. The full vector split reaches the selected readonly helper in all three commands. [Source](https://github.com/complyue/cod-project/commit/f716de06c380d4f402320ee31441b062f6d45799)
+
+<a id="k-booter-imported-closed-array-reception-20261202"></a>
+**K-BOOTER-IMPORTED-CLOSED-ARRAY-RECEPTION-20261202.** Imported closed array calls use the normalized operand kind to resolve the member. The mixed predecessor-operator and named-array workload links again through all three commands, along with renamed, re-exported and branded array controls. A different nominal array remains invalid. [Source](https://github.com/complyue/cod-project/commit/37d2a00f5634cac32a96ced5bffbda0693a8d8c9)
+
+Both compiler generations reproduce the complete self-object and C provider pair. The native launcher supplies the single `main`. Dense512 peaks at 72,536 KiB for declarations, 73,364 KiB for providers and 96,456 KiB for object emission.
+
 ## 2026-12-02 — Query the live working directory and resolve imported vector fields
 
 <a id="k-booter-live-working-directory-20261202"></a>
