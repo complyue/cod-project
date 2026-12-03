@@ -1,8 +1,10 @@
 # CoD regional ownership: syntax, semantics and use
 
-Design revision: 160 · Recorded: 2026-12-03 · Status: design draft with scoped confirmed requirements.
+Design revision: 161 · Recorded: 2026-12-03 · Status: design draft with scoped confirmed requirements.
 
 ## Design authority
+
+R161 requires [root registration for every Reuse manager](#constructing-a-registered-reuse-manager) under [P-850](DesignAuthorityRegistry.md#p-850). R160/P-815/P-835/P-836 are **continued** for distinct registered managers, instance capture, rebinding and same-owner offers. [P-851](DesignAuthorityRegistry.md#p-851) adds explicit user allocation under the intrinsic native owner. [User decision](../CHANGELOG.md#h-native-owner-and-reuse-roots-20261203)
 
 R160 fixes the [public reuse family header](#intrinsic-field-selection-for-reuse) under [P-844](DesignAuthorityRegistry.md#p-844). R159 and P-832 are **continued** for manager identity, defining-module authority and the order of child and parent offers. Its empty checked-exception ceiling applies to both forms of item policy. [Human decision](../CHANGELOG.md#h-entry-and-family-contracts-20261203)
 
@@ -794,7 +796,7 @@ Here **ownership responsibility** means responsibility for retaining, releasing 
 | Ordinary typed CoD operations | Regional placement, intra-region pointer edges, bounded field/array access, initialization/type validity and the function/procedure boundary. | Knowledge of a pool's live/free membership or its business object identity. |
 | User library in the region | Pool/free-list topology and metadata, reuse eligibility, logical item identity and any library-specific stale-handle/double-return checks. | Authority to free or transfer the enclosing region, invent an owning handle, or bypass typed storage rules. |
 
-The user-storage boundary remains stack plus regions. Temporary local values/references can still be used while operating on regional data. The clarification concerns ownership and allocation policy; it does not require every compiler temporary or stack bits value to become a regional object.
+Lexical scopes and regions provide default user storage. The [explicit native owner](ConstructionAndAcquisition.md#explicit-native-heap-placement) also permits manual heap storage. Temporary local values/references can still be used while operating on regional data. The clarification concerns ownership and allocation policy; it does not require every compiler temporary or stack bits value to become a regional object.
 
 ### Reuse is not whole-region release
 
@@ -809,7 +811,7 @@ The typed slot in this example continues to hold the same type of object. A libr
 
 ### Fitting and reusing storage
 
-A `reuse.cod` reuser can live in an outer full lexical scope. An inner block or synchronous `here` body with direct lexical access can use that same reuser. A region can instead supply one through a structural root such as `ref reuser:Reuse`. In either case the backing keeps its actual owner. If an inner call needs fresh backing for the outer scope, its ordinary `make` must select that outer owner with allocation access. Retaining a pointer in the reuser follows the ordinary outlives rule. [Direct lexical access](CallableViewsAndCaptures.md#here-callables-and-direct-lexical-access) · [Root-policy access](#region-owners-with-root-policy-access)
+A `reuse.cod` reuser can be constructed for a direct root of an outer full lexical scope. An inner block or synchronous `here` body with direct lexical access can use that same reuser. A region can instead supply one through a structural root such as `ref reuser:Reuse`. In either case the backing keeps its actual owner. If an inner call needs fresh backing for the outer scope, its ordinary `make` must select that outer owner with allocation access. Retaining a pointer in the reuser follows the ordinary outlives rule. [Direct lexical access](CallableViewsAndCaptures.md#here-callables-and-direct-lexical-access) · [Root-policy access](#region-owners-with-root-policy-access)
 
 Write `envelope.cargo : raw ptr void in O` to erase the type of the selected field in its actual owner O. This postfix expression selects the place once and yields a bounded span with the same extent, nullness, access and owner. It leaves the occupant intact. For the whole object, `envelope : raw ptr void in O` covers the envelope. Reuse managers typically work with erased spans. Containers can keep concrete typed raw pointers to their arrays or elements.
 
@@ -861,6 +863,14 @@ If manager A supplies storage in `r`, manager B in `r` must accept an otherwise 
 The concrete managers can implement fixed-slot and variable-size reuse, with separate state for the two variable-size instances. Their metadata and backing follow ordinary same-owner references and access. These requirements do not prescribe fixed contiguous per-root partitions, a central manager, a manager-to-manager transfer protocol or a physical metadata encoding. A provider's managed extent set must respect the supplied storage bounds. The [field policy](#intrinsic-field-selection-for-reuse) remains independent of the selected root and storage strategy.
 
 Acceptance interleaves reuse through two different strategies and a second instance of one strategy in a single region. Verify that each operation reaches the selected instance and that all persistent metadata, including growth and failure paths, retains the same owner. Wrong-owner pairing follows the ordinary owner rule. The [practical validation plan](ReuseImplementationPlan.md#delivery-stages) distinguishes native experiments, representation models and the actual CoD workload. The provider protocol, metadata representation and full compiler/runtime support remain implementation or separately scoped design work.
+
+#### Constructing a registered Reuse manager
+
+Every concrete `Reuse` manager must be constructed for a root of its actual owner. For a region, `buffers = make Pool { … }` in the root initializer constructs and registers that instance when initialization succeeds. A direct manager binding serving as a root of a full lexical owner can do the same. A library may define the concrete type and implement its construction. Independently constructing a manager outside root construction is **author-responsibility undefined behavior**, even if nobody uses it. Later assignment to a root cannot legitimize that earlier construction. Ordinary construction of a manager’s bookkeeping records still follows their own types.
+
+Registration belongs to the instance. An alias, a helper parameter, a collection’s fixed `reuser` field and a `by` clause can all select an already registered manager. They need no second registration. In the [mixed-root workload](../applications/cod-booter/workloads/reuse-multiple-roots.cod), the region constructs managers 13 and 29 in its roots. Rebinding `store.selected` to `store.other` leaves the first vector with 13 and gives a newly placed vector 29. Both are valid while their owner and targets are live. This rule requires no global registry, per-call root scan or mandatory runtime diagnostic for UB.
+
+The intrinsic `native` owner supplies one fixed root, `native.reuser`, established by the runtime. This is the only valid manager for that owner. It accepts a whole outstanding native allocation for immediate release under the [manual heap contract](ConstructionAndAcquisition.md#explicit-native-heap-placement). Other owners retain bounded field and residual offers and can register several manager instances in the same owner.
 
 ### Intrinsic field selection for reuse
 
@@ -1258,7 +1268,7 @@ The function keyword guarantees independence from dynamic context, not mathemati
 | Errors | Lexical cleanup releases owned storage; it does not undo earlier edits to a caller region. Failed effect initialization preserves the prior binding/owner, but does not promise rollback of graph edits made while evaluating its RHS. |
 | Intrinsics with external consequences | H-197 explicitly permits chan send with entirely explicit arguments in a function. It still needs the chan, packet ownership and result contracts; permission is not evidence of a native transport implementation. |
 
-Same-region pointer rules continue to reject storing a reference to a short-lived local region inside another region's graph. Allowing edits inside a function does not grant cross-region pointer storage, user-defined owner containers, per-object destruction or native heap allocation for user objects. Object-pool algorithms remain ordinary region-internal code.
+Same-region pointer rules continue to reject storing a reference to a short-lived local region inside another region's graph. Allowing edits inside a function does not grant cross-region pointer storage, user-defined owner containers, per-object destruction or implicit native heap placement. Explicit `in native` uses the manual heap contract. Object-pool algorithms remain ordinary region-internal code.
 
 The compiler separates function-context checks from memory operations. The language permits payload writes, field rebinding and function overloads that mutate explicit regional arguments; it preserves rejection of symbolic reads/writes, perform/behave and procedure calls. Bare region locals/parameters/results borrow an already held region. Functions can allocate data and arrays into that explicit input using `make T(args) in arena`. Returned regional views retain the same owner. Typed make and explicit owning results additionally create and transfer whole-region responsibility under D-17 E4/E5. chan transport remains unavailable. Concrete data products use the regional path, and returned views remain dependent on their existing owners. Field writes accept an explicit record reference or an already dereferenced borrowed record view; both use the same checked native address and field encoding. This does not add per-object allocation, copy/move, lifetime extension or a new pointer representation.
 

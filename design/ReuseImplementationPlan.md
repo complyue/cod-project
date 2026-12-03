@@ -1,8 +1,10 @@
 # Reuse implementation and practical validation plan
 
-Plan revision: 12 · Recorded: 2026-12-03 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
+Plan revision: 13 · Recorded: 2026-12-03 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
 
 ## Design authority
+
+Revision 13 adds [root registration](RegionalOwnership.md#constructing-a-registered-reuse-manager) and [explicit native heap placement](ConstructionAndAcquisition.md#explicit-native-heap-placement) under [P-850](DesignAuthorityRegistry.md#p-850)/[P-851](DesignAuthorityRegistry.md#p-851). R12 is **continued** for multi-manager workloads and traversal order. [User decision](../CHANGELOG.md#h-native-owner-and-reuse-roots-20261203)
 
 Revision 12 adds the [public policy header and exception cases](RegionalOwnership.md#intrinsic-field-selection-for-reuse) to stage four under [P-844](DesignAuthorityRegistry.md#p-844). Revision 11 is **continued** for manager selection, traversal, live growth and publication. [Human decision](../CHANGELOG.md#h-entry-and-family-contracts-20261203)
 
@@ -60,7 +62,7 @@ region WorkingSet {
 }
 ```
 
-The acceptance workload uses a fixed-slot strategy through `nodes` and two independent variable-size instances through `buffers` and `other_buffers`. A client can adapt `buffers` to a required root named `reuser` at placement. All manager objects, persistent metadata and managed extents have the region as their actual owner. A scope-owned manager follows the corresponding same-owner rule with its lexical owner.
+The acceptance workload uses a fixed-slot strategy through `nodes` and two independent variable-size instances through `buffers` and `other_buffers`. A client can adapt `buffers` to a required root named `reuser` at placement. All manager objects, persistent metadata and managed extents have the region as their actual owner. A scope-owned manager is constructed for a direct root of its full lexical owner. Standalone construction outside a root has undefined behavior.
 
 - Include control blocks, free-list heads, bitmaps, extent descriptions, auxiliary indexes, persistent counters and metadata allocated during growth. Separate descriptors are allowed when they remain in the same owner. Ordinary temporary execution values retain their existing lexical rules.
 - Bind the actual manager to each container at construction. Grow an existing instance after rebinding the root and a new instance constructed afterward through the same helper. The first uses the original manager and the second uses the newly selected one. Include distinct managers of the same implementation in one owner.
@@ -159,6 +161,8 @@ The current booter uses `SOURCE OUTPUT`; record any actual additional link input
 **Exit evidence:** source revision, actual checker/compiler/link/run commands, expected observations, exit status, and remaining unsupported paths. Preserve the existing SourceBytePool behavior as a relevant regression baseline; replacing that exact-length pool is not a prerequisite for this vector workload.
 
 ### 4. Integrate traversal and region operations
+
+Check that the existing mixed-root workload establishes its three managers through root initialization and still selects 13 and 29 across rebinding. For a native-heap page, build the page and its bytes as distinct allocations. Verify a fresh allocation per request, byte-buffer release before page release on normal traversal, a still-live shared dictionary, and ordinary allocation failure and explicit cleanup. The native owner supplies one fixed manager even when reached through an owner role. The author-responsibility cases (standalone manager construction, interior or duplicate free and use after free) have no prescribed runtime result.
 
 **Question:** does the complete manager preserve the established Reuse and region contracts when used by the first consumer?
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-03 — Register Reuse managers at their owner roots and permit explicit native heap storage
+
+<a id="h-native-owner-and-reuse-roots-20261203"></a>
+**H-NATIVE-OWNER-AND-REUSE-ROOTS-20261203.** The project user specified “reuser必须注册为root，自行构建的都是UB”, confirmed “Yes, apply it to all Reuse managers”, and authorized “允许用户用native，但是caveat声明结果自负”. The same discussion specifies one intrinsic native manager, fresh `malloc` per allocation, immediate `free` on return, and no owner cleanup. [Original decisions](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50)
+
+[P-850](design/DesignAuthorityRegistry.md#p-850) qualifies [manager construction](design/RegionalOwnership.md#constructing-a-registered-reuse-manager) for regional and lexical owners and the intrinsic native root. Existing [mixed-root source](https://github.com/complyue/cod-project/blob/2ebe27ba4d5bc0e023680aa06fac1f5bdd11026b/applications/cod-booter/workloads/reuse-multiple-roots.cod) already constructs managers at root initialization and retains each collection’s manager after rebinding. [P-851](design/DesignAuthorityRegistry.md#p-851) supersedes the [system-only native heap restriction](https://github.com/complyue/cod-project/blob/2ebe27ba4d5bc0e023680aa06fac1f5bdd11026b/design/SymbolicDynamicScope.md#storage-carriers-capture-types-and-lifetime) for [explicit native placement](design/ConstructionAndAcquisition.md#explicit-native-heap-placement). The author owns leaks, wrong or duplicate frees and stale accesses. The [plan](design/ReuseImplementationPlan.md#4-integrate-traversal-and-region-operations) includes a page with separate native bytes and a shared dictionary. The native allocation example is a compiler and runtime delivery target. Registry r1484→1485.
+
 ## 2026-12-03 — Pass owner-base offsets for CoD locations lent to C
 
 <a id="h-c-owner-base-offsets-20261203"></a>
