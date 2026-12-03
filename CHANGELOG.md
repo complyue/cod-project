@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-02 — Read host arguments in a CoD command
+
+<a id="k-booter-hosted-argv-20261202"></a>
+**K-BOOTER-HOSTED-ARGV-20261202.** Ordinary package lookup publishes the bundled `os.argv` under one canonical module identity. Direct command and initializer reads use `argv.size` and bounds-checked `UInt64` indexing to borrow invocation-owned `CString` data. The original dependency reads the exact launch spelling, an empty element and UTF-8 bytes through its own generated providers. The checked command prepares the complete argument snapshot before any initializer and releases it after shutdown. Invalid input and allocation failure have distinct pre-entry diagnostics. [Host module contract](design/ModuleWorlds.md#command-body-and-host-modules)
+
+<a id="k-booter-readonly-cstring-source-call-20261202"></a>
+**K-BOOTER-READONLY-CSTRING-SOURCE-CALL-20261202.** Source and provider commands check the fixed immediate native call with a readonly `CString` and scalar operands using the same ordered operand facts as object compilation. The linked controls preserve written operand order and keep a rejected conversion from entering the provider. A wrong scalar actual or extra argument fails before output publication. [Source](https://github.com/complyue/cod-project/commit/9215eaa7ec5d14158ecf98e2a27f462278ce5270)
+
 ## 2026-12-02 — Resolve renamed region requirements and call a stored extent helper across modules
 
 <a id="k-booter-exported-region-requirement-20261202"></a>
