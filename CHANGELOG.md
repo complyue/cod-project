@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-03 — Close temporary worktrees with each assignment
+
+<a id="h-parallel-worktree-closeout-20261203"></a>
+**H-PARALLEL-WORKTREE-CLOSEOUT-20261203.** The project user asked for temporary parallel checkouts to live under the external worklogs and be cleaned up when work finishes. [The worktree rule](AGENTS.md#temporary-worktrees-and-side-chats) requires same-turn closeout and a named owner, consumer and review point for any retained checkout. [User request](codex://threads/01a1d485-00a9-7022-96a1-6d7b5faecfd5)
+
 ## 2026-12-03 — Include built-in regions in production tuning and classify DBMR space exhaustion
 
 <a id="h-region-tuning-and-dbmr-space-20261203"></a>
