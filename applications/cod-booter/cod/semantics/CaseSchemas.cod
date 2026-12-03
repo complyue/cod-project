@@ -57,7 +57,7 @@ using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow,
     ModuleInterfaces, find_interface, published_region_root, sum_type, enum_type, constructor_type, checked_aggregate_storage,
     AggregateStorage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate, UnprovedAggregate },
-    InterfacePayload { ConstructorField, RebindableArrayField, RawArrayField }, ArrayReadCompletion { NoArrayRead }
+    InterfacePayload { ConstructorField, RebindableArrayField, RawArrayField, CheckedRegionalSignature }, ArrayReadCompletion { NoArrayRead }
 };
 
 export data ConstructorCaseFact =
@@ -227,8 +227,9 @@ func value_product_initializer(nodes:const ExprNodes in N, names:const NameBindi
 }
 
 export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const NameBindings in B,
-    selected:const SelectedExports in E, work:const NameWork in W, used:UInt64, revision:UInt64)
-    -> bool where {const owner N, const owner B, const owner E, const owner W} {
+    selected:const SelectedExports in E, work:const NameWork in W, aggregate:const AggregateFacts in A,
+    interfaces:const ModuleInterfaces in I, published:UInt64, used:UInt64, revision:UInt64)
+    -> bool where {const owner N, const owner B, const owner E, const owner W, const owner A, const owner I} {
     ref index = make IndexSites { target <- no_node(); index <- no_node() };
     ref field = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
     ref formal = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal };
@@ -238,13 +239,29 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const 
     ref local = make LocalBindingSites {
         binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false;
     };
+    ref placed_record = make ConstructionSites {
+        requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
+        initializer <- no_node(); contents <- no_node()
+    };
+    ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    val imported_record_formal <- false;
+    val call_selection <- no_node();
+    val call_header <- (no_node()):InterfaceRow;
     val requested <- no_node();
     for (at in 0:UInt64 .. used) {
         if (inspect_local_binding(nodes, revision, used, at, local) &&
             (local.mode == ValueLocal || local.mode == ReferenceLocal)) {
             requested <- value_product_initializer(nodes, names, selected, local.initializer, used, revision);
             if (requested != no_node() && (local.mode == ValueLocal || names[requested].kind == ordinary_selection()))
-                return true
+                return true;
+            if (local.mode == ReferenceLocal &&
+                inspect_construction(nodes, revision, used, local.initializer, placed_record) == BracedConstruction &&
+                placed_record.requested < at && placed_record.placement < at &&
+                names[placed_record.placement].kind == owner_binding() &&
+                names[placed_record.requested].kind == record_type()) {
+                requested <- names[placed_record.requested].declaration;
+                if (requested < aggregate.size && aggregate[requested].storage == NonBitsAggregate) return true
+            }
         };
         if (names[at].kind == sum_constructor_binding() ||
             work[at].inline_sum_initializer || is_array_construction(work, at) ||
@@ -266,6 +283,12 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const 
         }) return true;
         if (inspect_formal(nodes, revision, used, at, formal) == OrdinaryFormal &&
             inspect_binding(nodes, revision, used, formal.binding, binding) == TypedBinding) {
+            if (formal.mode == ReferenceFormal && binding.owner_name < used &&
+                names[binding.owner_name].kind == owner_binding() && binding.target_type < used &&
+                names[binding.target_type].kind == ordinary_selection() &&
+                selected[names[binding.target_type].declaration:AstRow].kind == record_export()) {
+                (imported_record_formal <- true):void
+            };
             if (value_product_annotation(names, selected, formal.mode, binding, used) ||
                 readonly_nullable_sum_parameter(names, selected, formal.mode, binding, used)) return true;
             if (names[at].scope == no_node() && formal.mode == ReferenceFormal &&
@@ -275,6 +298,17 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const 
                  (names[binding.target_type].kind == ordinary_selection() &&
                   names[binding.target_type].declaration < used &&
                   selected[(names[binding.target_type].declaration):AstRow].kind == record_export()))) return true
+        };
+        if (imported_record_formal && direct_invocation(nodes, revision, used, at, call) == DirectInvocationReady &&
+            names[call.callee].kind == ordinary_selection()) {
+            call_selection <- names[call.callee].declaration;
+            if (call_selection < used && selected[call_selection:AstRow].kind == callable_export()) {
+                call_header <- find_interface(interfaces, published,
+                    selected[call_selection:AstRow].origin_module, selected[call_selection:AstRow].identity);
+                if (call_header != (no_node()):InterfaceRow && (case interfaces[call_header].payload of {
+                    CheckedRegionalSignature -> true; _ -> false
+                })) return true
+            }
         };
     };
     return false
@@ -684,8 +718,7 @@ func remember_product_root_input(nodes:const ExprNodes in N, names:const NameBin
         parameters <- no_node(); name <- no_node(); schema <- no_node(); readonly <- false
     };
     if (!inspect_structural_owner(nodes, revision, used, role, required)) return;
-    val matches <- member < products.size && products[member].module == module &&
-        products[member].root_schema_module == type_module(names, selected, required.schema, module) &&
+    val matches <- member < products.size && products[member].root_schema_module == type_module(names, selected, required.schema, module) &&
         products[member].root_schema == type_identity(names, selected, required.schema);
     val compatible <- case facts[role] of {
         ProductRootInput { val compatible <-, } -> compatible && matches;
