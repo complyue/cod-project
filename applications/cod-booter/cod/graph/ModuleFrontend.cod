@@ -11,7 +11,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
     RethrowWithCause, NamedArgument, OwningHandleBinding, BorrowedHandleBinding, OwnHandleConstruction,
     BorrowHandleConstruction, HereFormal, HereInvocation, HereSupply, RegionDefinition, OwningRegionBinding, RegionConstruction, OwningRegionResult,
     ProcedureSymbol, ScopedProcedureDefinition, ProcedureActivation, SymbolicInvocation, ValueSymbol,
-    Publication,
+    Publication, Call, EmptyCall,
     BareReferenceBinding, ReferenceBindingGroup, InitializeReservation, BoundedErasure, PredicateAssertion, ReferenceIdentity,
     ReturningCondition, AppliedType,
 };
@@ -42,7 +42,7 @@ using "./../syntax/ParserStorage.cod" FormalMode {
 };
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFacts;
 using "./../syntax/ParserStorage.cod" {
-    AstRow, ExprNodes, no_node, integer_type_first, integer_type_past, ConstructionSites, inspect_construction, syntax_first, syntax_past,
+    AstRow, NodeId, ExprNodes, no_node, integer_type_first, integer_type_past, ConstructionSites, inspect_construction, syntax_first, syntax_past,
     first_module_item, module_postpon_tail, module_startup_catches, first_sequence_entry, SequenceEntry, inspect_sequence_entry, module_item_publication,
     DeclarationSites, inspect_declaration, CallableSites, inspect_callable, ModuleSelectionSites, inspect_module_selection,
     SignatureSites, inspect_signature, BindingSites, inspect_binding, inspect_type_annotation, CatchSites, inspect_catch_binding,
@@ -479,6 +479,15 @@ func selects_empty_procedure_symbol(bindings:const NameBindings in B, selected:c
         selected[target:AstRow].shape == niladic_void_procedure_symbol_shape()
 }
 
+func empty_procedure_invocation(nodes:const ExprNodes in N, bindings:const NameBindings in B,
+    selected:const SelectedExports in E, at:UInt64, used:UInt64, revision:UInt64, callee:NodeId) -> UInt8
+    where {const owner N, const owner B, const owner E} {
+    if (published_syntax_id(nodes, revision, at, callee) &&
+        selects_empty_procedure_symbol(bindings, selected, callee.index, used))
+        return unproved_call_target();
+    return 0:UInt8
+}
+
 func procedure_symbol_profile(nodes:const ExprNodes in N, bindings:const NameBindings in B,
     selected:const SelectedExports in E, at:UInt64, used:UInt64, revision:UInt64) -> UInt8
     where {const owner N, const owner B, const owner E} {
@@ -497,10 +506,13 @@ func procedure_symbol_profile(nodes:const ExprNodes in N, bindings:const NameBin
                     0:UInt8
                 };
                 (SymbolicInvocation { val callee <-, }) -> {
-                    if (published_syntax_id(nodes, revision, at, callee) &&
-                        selects_empty_procedure_symbol(bindings, selected, callee.index, used))
-                        return unproved_call_target();
-                    0:UInt8
+                    empty_procedure_invocation(nodes, bindings, selected, at, used, revision, callee)
+                };
+                (EmptyCall { val callee <-, }) -> {
+                    empty_procedure_invocation(nodes, bindings, selected, at, used, revision, callee)
+                };
+                (Call { val callee <-, }) -> {
+                    empty_procedure_invocation(nodes, bindings, selected, at, used, revision, callee)
                 };
                 (_) -> { 0:UInt8 }
             }
