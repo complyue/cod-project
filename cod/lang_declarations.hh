@@ -1521,7 +1521,7 @@ class ModuleBinder {
       std::optional<size_t> role;
       const bool handle = parameter.declaration_kind == "handle";
       const bool view = readonly_views && parameter.declaration_kind == "ref" &&
-          (type.kind == Type::array || type.kind == Type::product);
+          (type.kind == Type::array || type.kind == Type::product || (first_operand && type == Type::uint8));
       const bool text = text_type(type) && (form.body || readonly_views);
       if (retained_parent == inputs.size()) {
         if (type.kind != Type::c_type_marker) fail(parameter.at, "C constructor parent requires a 'handle type' name");
@@ -1551,7 +1551,7 @@ class ModuleBinder {
           if (!owner->read_only || !parameter.read_only)
             implementation_gap(parameter.at, "C operation loans other than readonly views under a const owner");
           if (type.kind == Type::array) check_native_array(type, true, parameter.at);
-          else if (!native_record_layout(type, parameter.at))
+          else if (type.kind == Type::product && !native_record_layout(type, parameter.at))
             implementation_gap(parameter.at, "C record loans outside the numeric record profile");
         }
         if (readonly_views && handle && parameter.read_only && !owner->read_only)
@@ -1642,8 +1642,10 @@ class ModuleBinder {
     if (program_.schemas.at(handle.type.identity).native_owner)
       implementation_gap(form.parameters[1].at, "native here operations supplied by an attached child handle");
     for (size_t i = 1; i < native.inputs.size(); ++i)
-      if (native.inputs[i].type.kind != Type::array)
-        implementation_gap(form.parameters[i + 1].at, "C here operation operands other than the supplier handle and readonly arrays");
+      if (native.inputs[i].type.kind != Type::array &&
+          !(native.inputs[i].type == Type::uint8 && native.inputs[i].borrows()))
+        implementation_gap(form.parameters[i + 1].at,
+                           "C here operation operands outside the supplier handle and readonly array or byte loans");
     const auto &role = form.owner_parameters.at(*handle.owner);
     auto &contract = native.contract;
     contract.source = &form;

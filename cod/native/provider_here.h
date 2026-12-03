@@ -9,6 +9,7 @@ enum { cod_provider_here_value, cod_provider_here_protected, cod_provider_here_i
 typedef struct {
     const char *scalar;
     bool read_only;
+    bool single_element;
 } cod_provider_view;
 
 typedef struct {
@@ -117,6 +118,12 @@ static inline void cod_provider_check_outbound_view(cod_provider_text *stubs, co
         argument, argument, argument, name, view, argument);
 }
 
+static inline void cod_provider_check_single_view(cod_provider_text *stubs, const char *name,
+                                                  size_t view, size_t argument) {
+    cod_provider_print(stubs, "    if (!arg%zu || arg%zu->count != 1 || !cod_native_%s_view%zu_data(*arg%zu))"
+        " return COD_NATIVE_BOUNDARY_ERROR;\n", argument, argument, name, view, argument);
+}
+
 static inline void cod_provider_here_outbound_parameters(cod_provider_text *output, const char *name,
                                                          size_t first, size_t count, bool indirect) {
     for (size_t i = 0; i < count; ++i)
@@ -134,7 +141,7 @@ static inline void cod_provider_here_signature(cod_provider_text *output, const 
 
 static inline void cod_provider_write_here(cod_provider_text *header, cod_provider_text *stubs, const char *name,
                                            const char *handle, const cod_provider_view *views, size_t count,
-                                           size_t outbound_count, const char *enum_type) {
+                                           const cod_provider_view *outbound, size_t outbound_count, const char *enum_type) {
     const char *type = enum_type ? enum_type : "uint8_t";
     cod_provider_print(header, "typedef struct cod_native_%s_arrays {\n", name);
     for (size_t i = 0; i < count; ++i)
@@ -182,8 +189,10 @@ static inline void cod_provider_write_here(cod_provider_text *header, cod_provid
     cod_provider_print(stubs, " {\n"
         "    if (!handle || !body || !context || !completion || !value)\n"
         "        return COD_NATIVE_BOUNDARY_ERROR;\n");
-    for (size_t i = 0; i < outbound_count; ++i)
-        cod_provider_check_outbound_view(stubs, name, count + i, i);
+    for (size_t i = 0; i < outbound_count; ++i) {
+        if (outbound[i].single_element) cod_provider_check_single_view(stubs, name, count + i, i);
+        else cod_provider_check_outbound_view(stubs, name, count + i, i);
+    }
     cod_provider_print(stubs,
         "    cod_native_%s_state state = {*handle, body, context, COD_NATIVE_HERE_VALUE};\n"
         "    %s result = 0;\n"

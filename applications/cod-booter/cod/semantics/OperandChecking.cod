@@ -4270,6 +4270,13 @@ func check_prepared_native_operand(nodes:const ExprNodes in N, names:const NameB
                     copy_fact(facts, argument, view);
                     mark_outbound_array_loan(facts, view);
                     mark_outbound_array_loan(facts, argument)
+                } else { if (kind == builtin_u8()) {
+                    view <- ungrouped(nodes, revision, used, input);
+                    if (facts[view].kind != scalar_u8() || !has_byte_place(facts, view) ||
+                        facts[view].selection != view) return wrong_operand_type();
+                    if (!readonly || !const_owner || facts[view].reception != borrowed_ref() ||
+                        facts[view].target_presence != present_target() || facts[view].owner >= used) return unproved_owner();
+                    copy_fact(facts, argument, view)
                 } else { if (kind == record_type()) {
                     view <- ungrouped(nodes, revision, used, input);
                     if (facts[view].kind != source_product_loan() || facts[view].identity_module != module ||
@@ -4284,7 +4291,7 @@ func check_prepared_native_operand(nodes:const ExprNodes in N, names:const NameB
                     diagnostic <- check_prepared_native_text(nodes, facts, input, kind, used, revision);
                     if (diagnostic != 0:UInt8) return diagnostic;
                     copy_fact(facts, argument, input)
-                } }
+                } } }
             };
             owner_site <- facts[argument].owner;
             if (intrinsic && kind != c_handle_type() && (owner_site >= used ||
@@ -11140,7 +11147,8 @@ func check_indexed_case_subject(nodes:const ExprNodes in N, facts:OperandFacts i
 }
 
 func check_slot_array_index(nodes:const ExprNodes in N, facts:OperandFacts in F,
-    at:UInt64, target:UInt64, index:UInt64, destination:bool, asserting:bool) -> UInt8 where {const owner N, owner F} {
+    at:UInt64, target:UInt64, index:UInt64, destination:bool, asserting:bool, loan:bool)
+    -> UInt8 where {const owner N, owner F} {
     if (facts[target].kind == never_result() || facts[index].kind == never_result()) {
         set_result(facts, at, never_result());
         set_checks_array_bounds(facts, at, true);
@@ -11151,6 +11159,7 @@ func check_slot_array_index(nodes:const ExprNodes in N, facts:OperandFacts in F,
         return unproved_nonnull_borrow();
     val element_identity <- facts[target].array_element_identity;
     val element_kind <- facts[target].array_scalar;
+    if (loan && element_kind != scalar_u8()) return wrong_operand_type();
     val nominal_element <- element_kind == scalar_enum() || brand_type(element_kind);
     val literal_problem <- complete_array_index_literal(facts, target, index);
     if (literal_problem != 0:UInt8) return literal_problem;
@@ -11165,8 +11174,8 @@ func check_slot_array_index(nodes:const ExprNodes in N, facts:OperandFacts in F,
     };
     if (diagnostic != 0:UInt8) return diagnostic;
     val raw <- array_payload_readiness(facts, target) == (RawArrayElements:PayloadReadiness);
-    if (raw && !destination && !asserting) return raw_place_use_required();
-    if (destination || (raw && asserting)) {
+    if (raw && (loan || (!destination && !asserting))) return raw_place_use_required();
+    if (destination || loan || (raw && asserting)) {
         if (destination && facts[target].target_readonly != 0:UInt8) return expected_writable_place();
         if (element_kind != 0:UInt8) {
             set_fact(facts, at, element_kind, borrowed_ref(), facts[target].owner,
@@ -11179,6 +11188,11 @@ func check_slot_array_index(nodes:const ExprNodes in N, facts:OperandFacts in F,
             facts[at].array_place <- with_array_payload_readiness(facts[at].array_place, (RawElementPlace:PayloadReadiness));
             facts[at].target_readonly <- facts[target].target_readonly;
             set_byte_place(facts, at, element_kind == scalar_u8())
+        };
+        if (loan) {
+            facts[at].target_readonly <- 1:UInt8;
+            facts[at].selection <- at;
+            mark_outbound_array_loan(facts, target)
         }
     } else {
         if (element_kind != 0:UInt8) {
@@ -13790,6 +13804,24 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             _ -> {}
         }
     };
+    if (at < views.size) {
+        val diagnostic <- 0:UInt8;
+        val object_assertion:bool <- false;
+        case views[at] of {
+            ObjectScalarIndex { val target <-, val index <-, val writable <-, val loan <-, }
+                | !source_only || loan -> {
+                if (facts[target].array_scalar == 0:UInt8 && facts[target].kind != never_result())
+                    return unsupported_transfer_signature();
+                object_assertion <- raw_element_assertion(links, at);
+                diagnostic <- check_slot_array_index(nodes, facts, at, target, index, writable, object_assertion, loan);
+                if (diagnostic == 0:UInt8) {
+                    set_byte_place(facts, at, facts[at].reception == borrowed_ref() && facts[at].kind == scalar_u8())
+                };
+                return diagnostic
+            };
+            _ -> {}
+        }
+    };
     if (source_only) {
         ref indexed = make IndexSites { target <- no_node(); index <- no_node() };
         if (at < views.size && inspect_index_selection(nodes, revision, used, at, indexed) &&
@@ -13800,38 +13832,21 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     if (assignment <= at || inspect_assignment(nodes, revision, used, assignment, transfer) != PlaceTransfer ||
                         transfer.destination != at || target != indexed.target || index != indexed.index ||
                         names[assignment].kind != 0:UInt8) return invalid_operand_tree();
-                    return check_slot_array_index(nodes, facts, at, target, index, true, false)
+                    return check_slot_array_index(nodes, facts, at, target, index, true, false, false)
                 };
                 IndexedArraySource { val assignment <-, val target <-, val index <-, } -> {
                     if (assignment <= at || inspect_assignment(nodes, revision, used, assignment, transfer) != PlaceTransfer ||
                         transfer.input != at || target != indexed.target || index != indexed.index ||
                         names[assignment].kind != 0:UInt8) return invalid_operand_tree();
-                    return check_slot_array_index(nodes, facts, at, target, index, false, false)
+                    return check_slot_array_index(nodes, facts, at, target, index, false, false, false)
                 };
                 _ -> {}
             };
             if (facts[indexed.target].array_scalar != 0:UInt8) {
                 val asserted:bool <- raw_element_assertion(links, at);
-                return check_slot_array_index(nodes, facts, at, indexed.target, indexed.index, false, asserted)
+                return check_slot_array_index(nodes, facts, at, indexed.target, indexed.index, false, asserted, false)
             };
             return unsupported_transfer_signature()
-        }
-    };
-    if (!source_only && at < views.size) {
-        val diagnostic <- 0:UInt8;
-        val object_assertion:bool <- false;
-        case views[at] of {
-            ObjectScalarIndex { val target <-, val index <-, val writable <-, } -> {
-                if (facts[target].array_scalar == 0:UInt8 && facts[target].kind != never_result())
-                    return unsupported_transfer_signature();
-                object_assertion <- raw_element_assertion(links, at);
-                diagnostic <- check_slot_array_index(nodes, facts, at, target, index, writable, object_assertion);
-                if (diagnostic == 0:UInt8) {
-                    set_byte_place(facts, at, facts[at].reception == borrowed_ref() && facts[at].kind == scalar_u8())
-                };
-                return diagnostic
-            };
-            _ -> {}
         }
     };
     ref installed_expression = make UInt64 { no_node() };

@@ -1999,7 +1999,7 @@ class LLVMEmission {
       }
       return prepare_native_array_loan(array, input.type, operand, input.intrinsic_handle_owner || native.has_here());
     }
-    if (input.type.kind == Type::product) {
+    if (input.type.kind == Type::product || (input.type == Type::uint8 && input.borrows())) {
       auto *target = checked_address(argument, operand, operand.at);
       auto *owner = selected_owner(operand);
       if (call.arguments.at(i).native_regional_view)

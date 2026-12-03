@@ -2891,7 +2891,8 @@ class BodyExtraction {
       const auto use = input.borrows() ? OperandUse::native_target : OperandUse::expression;
       const auto &actual = native_operand(source, input.type, use);
       // The loan checks presence before preparation of the next operand.
-      if (actual.type != Type::never && (input.type.kind == Type::array || input.type.kind == Type::product) &&
+      if (actual.type != Type::never && input.borrows() &&
+          (input.type.kind == Type::array || input.type.kind == Type::product || input.type == Type::uint8) &&
           actual.targets.contains(null_target))
         record_exception_departure(ExceptionCategory::null_pointer);
       return actual;
@@ -2977,7 +2978,8 @@ class BodyExtraction {
         const bool text = text_type(input.type) && actual.read_only &&
             (actual.type == input.type || widens_text(actual.type, input.type) ||
              (actual.type == Type::string && input.type == Type::c_string && c_string_literal(source)));
-        expect(text || ((input.type.kind == Type::array || input.type.kind == Type::product) && actual.type == input.type),
+        const bool byte = input.type == Type::uint8 && actual.type == input.type && actual.view && !actual.mixed_view;
+        expect(text || byte || ((input.type.kind == Type::array || input.type.kind == Type::product) && actual.type == input.type),
                at, "C provider needs a loan of the declared type and access");
       }
       const auto owner = handle ? native_loan(actual, input.type, at) : single_owner(actual, at);
@@ -3056,11 +3058,11 @@ class BodyExtraction {
         if (actual.type == Type::never) return abrupt_provider_call(std::move(op));
         const auto facts = extraction_.owner_facts(body_);
         auto argument = bind_provider_argument(facts, input, actual, form, source, owners);
-        if (native.has_here() && input.type.kind == Type::array) {
+        if (native.has_here() && (input.type.kind == Type::array || input.type == Type::uint8)) {
           const auto owner = single_owner(actual, source.at);
           argument.native_regional_view = facts.owner_placement(owner) == OwnerPlacement::region;
           if (!argument.native_regional_view && !facts.native_owner(owner))
-            implementation_gap(source.at, "C here operation array loan without a native or regional target");
+            implementation_gap(source.at, "C here operation loan without a native or regional target");
         }
         op.arguments[i] = std::move(argument);
       }

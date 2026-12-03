@@ -161,6 +161,17 @@ export proc emit_outbound_array_failure(name:const String in N, index:UInt64, ar
     emit("))")
 }
 
+export proc emit_single_view_failure(name:const String in N, index:UInt64, argument:UInt64)
+    -> void where {const owner N} {
+    emit(" || ");
+    emit_arg_site(argument, false, true);
+    emit("count != 1 || !");
+    emit_indexed_name(name, "_view", index);
+    emit("_data(*");
+    emit_arg_site(argument, false, false);
+    emit(")")
+}
+
 proc emit_call_input_checks(name:const String in N, visits:const Visits in G, keys:const SourceBytes in G,
                             spellings:const SourceBytes in G, rows:const ModuleInterfaces in G, prefix:const ProviderPrefixes in R,
                             head:UInt64) -> bool where {const owner N, const owner G, const owner R} {
@@ -194,13 +205,7 @@ proc emit_call_input_checks(name:const String in N, visits:const Visits in G, ke
                 };
             } else { if (kind == record_type()) {
                 if (entry) return false;
-                emit(" || ");
-                emit_arg_site(index, false, true);
-                emit("count != 1 || !");
-                emit_indexed_name(name, "_view", index);
-                emit("_data(*");
-                emit_arg_site(index, false, false);
-                emit(")");
+                emit_single_view_failure(name, index, index);
             } else {
                 related <- native_argument_array(rows, prefix.interfaces, input);
                 if (entry || related == no_node()) return false;

@@ -93,8 +93,7 @@ static inline void cod_provider_write_call(cod_provider_text *header, cod_provid
         if (input->kind == cod_provider_argument_view) {
             cod_provider_check_outbound_view(stubs, shape->name, i, i);
         } else if (input->kind == cod_provider_argument_record) {
-            cod_provider_print(stubs, "    if (!arg%zu || arg%zu->count != 1 || !cod_native_%s_view%zu_data(*arg%zu))"
-                " return COD_NATIVE_BOUNDARY_ERROR;\n", i, i, shape->name, i, i);
+            cod_provider_check_single_view(stubs, shape->name, i, i);
         } else if (input->kind == cod_provider_argument_handle) {
             cod_provider_print(stubs, "    if (!arg%zu", i);
             for (size_t j = 0; j < i; ++j) {

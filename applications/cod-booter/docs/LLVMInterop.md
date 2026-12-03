@@ -141,7 +141,11 @@ Both compilers can pass a readonly regional array to a C operation that invokes 
 
 The seed grows through a forwarded owner role during the callback. The booter growth cases capture a writable local region and keep the captured array slots relative to that region. With either compiler, CoD rebinds the source slot to the new tail. C resolves the original bytes at offset 24 and reads 17 and 31 after the move and after a handled refusal. The booter also reads the original byte through a captured CoD alias after movement. Its abrupt-exit case resolves the loan during C cleanup while the owner is still live.
 
-The seed also verifies movement during later argument evaluation before C entry. Booter capture through a forwarded owner, passing a captured regional reference slot to a separate `ref var` formal, lexical arrays in this signature, and the two-frame case remain open.
+Both compilers generate a one-element view for a readonly indexed `UInt8` loan in a mixed `here` call. The booter resolves byte 31 at offset 25 after a move and after a handled refusal. Index bounds are checked before C enters.
+
+The linked seed uses a rebindable field in the region to select both the two-byte outer loan and the one-byte inner loan. The innermost CoD callback grows the region and rebinds that field while both C frames are suspended. Each C frame resolves its original subrange after movement, handled refusal, and an abrupt throw. The two handles and the region release in order. The seed also verifies movement during later argument evaluation before C entry.
+
+The booter two-frame run, capture through a forwarded owner, passing a captured regional reference slot to a separate `ref var` formal, and lexical arrays in this signature remain open.
 
 The instrumented one-callback comparator supplied the owner and locator in its test provider. C resolved original offset 24 and read 17 and 31 after a callback moved the backing and rebound the source slot. After a handled growth refusal it read the same bytes at the old base.
 
