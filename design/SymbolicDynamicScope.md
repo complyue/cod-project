@@ -1,8 +1,10 @@
 # CoD symbols, dynamic scope and callable kinds
 
-Design revision: 304 · Recorded: 2026-12-02 · Phase: language/application co-design.
+Design revision: 305 · Recorded: 2026-12-03 · Phase: language/application co-design.
 
 ## Design authority
+
+R305 applies the [family-wide checked ceiling](ExceptionControl.md#checked-exception-ceiling-of-a-method-family) to an explicit procedure symbol and to ordinary method families under [P-843](DesignAuthorityRegistry.md#p-843). R304 is **continued** for empty-family identity, handler compatibility, overload selection and predecessor delegation. [Human decision](../CHANGELOG.md#h-entry-and-family-contracts-20261203)
 
 R304 uses the default built-in region constructor in the effect installation example under [P-839](DesignAuthorityRegistry.md#p-839). R303’s scope and dispatch rules are **continued**. [Delegated constructor design](../CHANGELOG.md#h-region-construction-arguments-20261202)
 
@@ -1328,6 +1330,8 @@ A named definition can also register a [group of methods](#grouped-method-defini
 #### Procedure families before the first method
 
 Declaring a procedure symbol such as `symbol @p : proc() -> i64;` establishes its family immediately. It has zero methods until a definition contributes one. The written procedure type constrains handlers installed for that symbol. An ordinary header such as `proc p() -> i64;` likewise establishes a family with zero methods when it is the first declaration. The header records a callable signature promise. A later admissible header belongs to the existing family and preserves any methods already present. The ordinary name `p` identifies a lexical callable. The symbolic name `@p` also identifies a dynamic slot.
+
+The explicit header also establishes the [family-wide checked-exception ceiling](ExceptionControl.md#checked-exception-ceiling-of-a-method-family), including an empty checked set when it omits `throws`. A method contributed through an import must satisfy that published bound even when it is the family’s first implementation.
 
 An empty family participates in `export`, `import` and `using` under the ordinary rules for that kind of callable. A permitted receiver may contribute the first method. A direct call in an interpretation with zero applicable methods fails, as does a name-only installation whose family cannot satisfy the symbol’s declared procedure type. Dynamic invocation can still select a compatible handler installed by another scope for the same symbol. [Publication and extension example](ModuleWorlds.md#selecting-a-symbolic-procedure-family)
 

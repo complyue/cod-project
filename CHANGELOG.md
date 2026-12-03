@@ -1,17 +1,36 @@
 # Changelog
 
-## 2026-12-03 — Bind explicit region owners on local scalar pointers
+## 2026-12-03 — Clarify what a generated C regional loan carries
 
-<a id="k-booter-explicit-scalar-pointer-owner-20261203"></a>
-**K-BOOTER-EXPLICIT-SCALAR-POINTER-OWNER-20261203.** A local scalar pointer can name its live region in its type annotation. Binding preserves target access and requires the actual matching region. A linked write through the selected pointer changes its root from 17 to 42 and leaves the peer root at 73. Both compiler generations pass the same null, owner and access controls. The regional deque now reaches its first push call, which still needs regional method lowering. [Implementation](https://github.com/complyue/cod-project/commit/caac349d03d9069cb06446c96ceb9a8955413629) · [Regional ownership](design/RegionalOwnership.md)
+<a id="h-c-regional-loans-20261203"></a>
+**H-C-REGIONAL-LOANS-20261203.** The project user asked whether `proc "C"` already gives C the owner information needed for relative references and requested a design correction wherever the boundary was unclear. [Original request](codex://threads/01a23b93-dbbe-76b0-b413-e37419debae8)
 
-## 2026-12-02 — Deliver local owning results and named-region deque construction
+[D-20 interop r36→37](applications/cod-booter/docs/LLVMInterop.md#regional-loans-across-callbacks) and [D-28 r56→57](design/RegionalAndLexicalStorageRefactor.md#foreign-interfaces-adapt-to-cod-semantics) **continue** H-443/P-393/P-394 and P-837. The [prior interop contract](https://github.com/complyue/cod-project/blob/1e5f8b1f0ed0fcaf2caaceaf73f7a86b94741bf2/applications/cod-booter/docs/LLVMInterop.md#native-callable-kind-and-c-linkage) distinguished callable permissions, borrowed handle words and loan contexts. The [ordinary array-view generator](https://github.com/complyue/cod-project/blob/1e5f8b1f0ed0fcaf2caaceaf73f7a86b94741bf2/applications/cod-booter/cod/providers/ProviderViews.cod) emits only a base and count. Test a second C read after a moving callback that also rebinds the selection, and after a refused grow. A linked comparator recovered the original bytes using test-supplied owner and locator. The combined production crossing and its physical interface remain implementation work. Registry r1481→1482.
 
-<a id="k-booter-local-owning-region-result-20261202"></a>
-**K-BOOTER-LOCAL-OWNING-REGION-RESULT-20261202.** A fixed ordinary local result can return a live owning holder or a fresh acquisition. Reached cleanup retains the pending result until delivery or cancellation. A callee cleanup failure releases the pending owner before caller handling. A normally returned owner belongs to the receiving initializer until binding. If that initializer's cleanup cancels completion, it releases the result before the catch. The linked cases cover late argument failure, a second still-live region, and a handled cleanup failure that leaves the result pending. [Implementation](https://github.com/complyue/cod-project/commit/4284b172a381124fd2f893642c041fc99625e5f9) · [Consuming calls and results](design/ExceptionControl.md#e4--consuming-calls-and-results)
+## 2026-12-03 — Close temporary worktrees with each assignment
 
-<a id="k-booter-regional-empty-deque-20261202"></a>
-**K-BOOTER-REGIONAL-EMPTY-DEQUE-20261202.** The checked niladic constructor reserves the closed layout in the selected writable region and initializes its nullable fields before publication. The real empty deque observes two zero relative slots and one release. A capacity refusal preserves the root and skips construction. A selected method with lexical pointer-field encoding requires the actual lexical receiver through direct and forwarded calls. Independent scalar helpers accept the regional receiver. Regional push and detached pop remain open. [Implementation](https://github.com/complyue/cod-project/commit/707fe276b55462cc378d8e08cc48e1eada9e20f4) · [Collection workload](design/CollectionsAndBuiltinContainers.md#first-edition-scope)
+<a id="h-parallel-worktree-closeout-20261203"></a>
+**H-PARALLEL-WORKTREE-CLOSEOUT-20261203.** The project user asked for temporary parallel checkouts to live under the external worklogs and be cleaned up when work finishes. [The worktree rule](AGENTS.md#temporary-worktrees-and-side-chats) requires same-turn closeout and a named owner, consumer and review point for any retained checkout. [User request](codex://threads/01a1d485-00a9-7022-96a1-6d7b5faecfd5)
+
+## 2026-12-03 — Include built-in regions in production tuning and classify DBMR space exhaustion
+
+<a id="h-region-tuning-and-dbmr-space-20261203"></a>
+**H-REGION-TUNING-AND-DBMR-SPACE-20261203.** The project user directed “也应该在规划里把 intrinsic region 包含上了” for reservation and retention controls, and delegated “授权你引入合适的 Error/Exception” for private DBMR disk exhaustion. [Design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50)
+
+[D-28 r55→56](design/RegionalAndLexicalStorageRefactor.md#future-e-wrkscod-reservation-profiling) extends the [lexical production plan](https://github.com/complyue/cod-project/blob/7da1a9915869116e490f8a1b001b7578d190e000/design/RegionalAndLexicalStorageRefactor.md#future-e-wrkscod-reservation-profiling) under [P-845](design/DesignAuthorityRegistry.md#p-845). Check site overrides on a catalog run with lexical scratch and private RAM or file-backed regions, then account for eligible idle reservations and backing after owner cleanup. Deployment syntax remains future production work.
+
+[D-22 r90→91](design/ConstructionAndAcquisition.md#filesystem-space-exhaustion) and [D-17 r158→159](design/ExceptionControl.md#built-in-failure-names-and-assertion-responsibility) select unchecked `DiskSpaceExhaustedError` under [P-846](design/DesignAuthorityRegistry.md#p-846). A filesystem space or quota refusal can reach an ordinary placement or consuming publication with the same identity. Ordinary allocation helpers retain their checked contracts. The [previous builder contract](https://github.com/complyue/cod-project/blob/7da1a9915869116e490f8a1b001b7578d190e000/design/ConstructionAndAcquisition.md#anonymous-backing-and-capacity) already permits lazy backing and failure before final-name installation. Verify both the still-owned builder and the failed consuming publication while reading the older version. Registry r1480→1481.
+
+## 2026-12-03 — Command identity, environment reads and method family contracts
+
+<a id="h-entry-and-family-contracts-20261203"></a>
+**H-ENTRY-AND-FAMILY-CONTRACTS-20261203.** The project user ruled out “direct loose-file launches”, selected `os.cod_entry_name`, approved the `getenv` key, result and failure cases, and specified “OO method families 跟着所属type一起 export/import/using； free method families 独自 export/import/using；extend 时都必须精确指定”. They confirmed the explicit manager and item for `@reuse`, its omitted `throws`, and the general defining-family ceiling with “是这个意思。交给主对话落实”. [Human decision](codex://threads/01a23b12-557b-7f13-845e-9660c9be77cd)
+
+[D-15 r116→117](design/ModuleWorlds.md#source-runs-and-deployed-commands) refines the [previous command and family contract](https://github.com/complyue/cod-project/blob/b9ea37c6581e6ee363ce84a2b63d063ec2edf3e3/design/ModuleWorlds.md) under [P-840](design/DesignAuthorityRegistry.md#p-840), [P-841](design/DesignAuthorityRegistry.md#p-841) and [P-842](design/DesignAuthorityRegistry.md#p-842). Check a known empty or staged command name across deployment, caller-owned environment text across native edits, and independent member and free families of one spelling. CLI spellings for selecting a valid entry remain separately scoped.
+
+[D-17 r157→158](design/ExceptionControl.md#checked-exception-ceiling-of-a-method-family) and [D-10 r304→305](design/SymbolicDynamicScope.md#procedure-families-before-the-first-method) extend the [previous applicable-signature rule](https://github.com/complyue/cod-project/blob/b9ea37c6581e6ee363ce84a2b63d063ec2edf3e3/design/ExceptionControl.md#checked-nullpointerexception) under [P-843](design/DesignAuthorityRegistry.md#p-843). An explicit bodyless header sets the ceiling even when it omits `throws`. The first defining-module body sets it only for a family without such a header. Overload selection, unchecked errors and narrower override promises retain their rules.
+
+[D-14 r159→160](design/RegionalOwnership.md#intrinsic-field-selection-for-reuse) and [Reuse plan r11→12](design/ReuseImplementationPlan.md#4-integrate-traversal-and-region-operations) apply [P-844](design/DesignAuthorityRegistry.md#p-844) to the [existing Page traversal](https://github.com/complyue/cod-project/blob/b9ea37c6581e6ee363ce84a2b63d063ec2edf3e3/design/RegionalOwnership.md#intrinsic-field-selection-for-reuse). Verify same-owner borrowing, local checked recovery and preservation of completed offers when an unchecked child failure escapes.
 
 ## 2026-12-02 — Name the built-in region constructor inputs
 
@@ -26,6 +45,24 @@
 **H-SHARED-REGION-PAGES-20261202.** The project user specified “内置region跟lexical backing使用同一套物理页迁移策略，初始容量参数仅作为参考，向最近的整页对齐分配地址空间，os支持时以指定容量为提示commit物理内存”. [Design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50)
 
 [D-28 r54→55](design/RegionalAndLexicalStorageRefactor.md#live-growth-of-private-regions) applies the lexical page migration strategy to built-in regions under [P-838](design/DesignAuthorityRegistry.md#p-838), refining [the previous regional growth contract](https://github.com/complyue/cod-project/blob/c16258bed9b1c37c3d5eecb5dc5b78caccc3813f/design/RegionalAndLexicalStorageRefactor.md#live-growth-of-private-regions). [D-22 r89→90](design/ConstructionAndAcquisition.md#anonymous-backing-and-capacity), [D-14 r158→159](design/RegionalOwnership.md) and [D-17 r156→157](design/ExceptionControl.md#e5--bounded-construction-and-acceptance-scope) distinguish the advisory reservation and commitment request from the byte-exact hard budget. Check the effective virtual reservation and a move beyond it. A 72-byte hint can fit all three deque nodes in one page. A private DBMR retains its chosen filesystem and publication rules.
+
+## 2026-12-03 — Share deque entries with stable regional receivers
+
+<a id="k-booter-fixed-regional-deque-20261203"></a>
+**K-BOOTER-FIXED-REGIONAL-DEQUE-20261203.** The same checked `deque[UInt64]` push and pop entries serve lexical and directly placed stable regional receivers. The actual owner view selects the link encoding. A 72-byte region holds two nodes. A third reserve fails with its endpoints and surviving links intact, and subsequent pops return 11, 31 and null before the region releases once. A separate link uses a detached item from the same region as a later push input and keeps its value of 42 when the new item changes to 73. Movable receiver and detached item loans remain open. [Implementation](https://github.com/complyue/cod-project/commit/e20df800586e094d052c664bdc63953b86c38fc8) · [Deque contract](design/CollectionsAndBuiltinContainers.md#container-pointer-results)
+
+## 2026-12-03 — Bind explicit region owners on local scalar pointers
+
+<a id="k-booter-explicit-scalar-pointer-owner-20261203"></a>
+**K-BOOTER-EXPLICIT-SCALAR-POINTER-OWNER-20261203.** A local scalar pointer can name its live region in its type annotation. Binding preserves target access and requires the actual matching region. A linked write through the selected pointer changes its root from 17 to 42 and leaves the peer root at 73. Both compiler generations pass the same null, owner and access controls. The regional deque now reaches its first push call, which still needs regional method lowering. [Implementation](https://github.com/complyue/cod-project/commit/caac349d03d9069cb06446c96ceb9a8955413629) · [Regional ownership](design/RegionalOwnership.md)
+
+## 2026-12-02 — Deliver local owning results and named-region deque construction
+
+<a id="k-booter-local-owning-region-result-20261202"></a>
+**K-BOOTER-LOCAL-OWNING-REGION-RESULT-20261202.** A fixed ordinary local result can return a live owning holder or a fresh acquisition. Reached cleanup retains the pending result until delivery or cancellation. A callee cleanup failure releases the pending owner before caller handling. A normally returned owner belongs to the receiving initializer until binding. If that initializer's cleanup cancels completion, it releases the result before the catch. The linked cases cover late argument failure, a second still-live region, and a handled cleanup failure that leaves the result pending. [Implementation](https://github.com/complyue/cod-project/commit/4284b172a381124fd2f893642c041fc99625e5f9) · [Consuming calls and results](design/ExceptionControl.md#e4--consuming-calls-and-results)
+
+<a id="k-booter-regional-empty-deque-20261202"></a>
+**K-BOOTER-REGIONAL-EMPTY-DEQUE-20261202.** The checked niladic constructor reserves the closed layout in the selected writable region and initializes its nullable fields before publication. The real empty deque observes two zero relative slots and one release. A capacity refusal preserves the root and skips construction. A selected method with lexical pointer-field encoding requires the actual lexical receiver through direct and forwarded calls. Independent scalar helpers accept the regional receiver. Regional push and detached pop remain open. [Implementation](https://github.com/complyue/cod-project/commit/707fe276b55462cc378d8e08cc48e1eada9e20f4) · [Collection workload](design/CollectionsAndBuiltinContainers.md#first-edition-scope)
 
 ## 2026-12-02 — Grow private built-in regions during allocation
 

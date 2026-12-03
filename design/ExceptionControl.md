@@ -1,8 +1,12 @@
 # CoD exception control and regional cleanup
 
-Design revision: 157 · Recorded: 2026-12-02 · Status: confirmed bounded exception, lifecycle, scope, defer and return contracts; full-scope control and live lexical input contracts; current implementation availability is recorded in the source capability reference.
+Design revision: 159 · Recorded: 2026-12-03 · Status: confirmed bounded exception, lifecycle, scope, defer and return contracts; full-scope control and live lexical input contracts; current implementation availability is recorded in the source capability reference.
 
 ## Design authority
+
+R159 classifies the [DBMR space failure](ConstructionAndAcquisition.md#filesystem-space-exhaustion) as unchecked under [P-846](DesignAuthorityRegistry.md#p-846). R158 is **continued** for checked method-family ceilings and ordinary cleanup. The same placement helper can serve RAM and file-backed owners with its existing signature. [User decision](../CHANGELOG.md#h-region-tuning-and-dbmr-space-20261203)
+
+R158 records the [checked-exception ceiling of a method family](#checked-exception-ceiling-of-a-method-family) under [P-843](DesignAuthorityRegistry.md#p-843). R157 is **continued** for checked declarations, unchecked errors, caller obligations and cleanup. The defining family publishes one bound that applies across receiver worlds. [Human decision](../CHANGELOG.md#h-entry-and-family-contracts-20261203)
 
 R157 aligns E5’s initial capacity with [P-838](DesignAuthorityRegistry.md#p-838). R156/P-837 is **continued** for hard-budget exhaustion, RAM backing failure, checked extent arithmetic and ordinary cleanup. [User decision](../CHANGELOG.md#h-shared-region-pages-20261202)
 
@@ -145,6 +149,7 @@ For currently implemented categories, the [compiler descriptors](../cod/lang_exc
 | InexactError | Unchecked failure of an explicit conversion to an integer outside its exact domain | Language contract, compiler delivery pending |
 | TypeAssertionFailedError | Unchecked type-assertion mismatch | Expression type assertion not implemented |
 | OutOfMemoryError | Unchecked | Callable, deferred-record and cause allocation failures |
+| DiskSpaceExhaustedError | Unchecked | Planned intrinsic DBMR filesystem space or quota refusal, including at publication |
 | RegionCapacityExceededError | Unchecked | Category/vocabulary; source regional construction remains outside the current compiler slice |
 | InvalidCapacityError | Unchecked | Category/vocabulary; source regional construction remains outside the current compiler slice |
 | IndexOutOfBoundsError | Unchecked | Bounds checks for indexed access. Cause-link absence uses ordinary pointer rules. |
@@ -855,6 +860,14 @@ The current source compiler exposes `--no-bounds-checks` for an entire compiled 
 
 Acceptance requires default no-throws invocation, optional catch with normal cleanup, empty/boundary accesses, preserved operand effects, consistent read/write/view behavior, proven check elision, and an explicit opt-out affecting only its chosen bounds checks. Opt-out acceptance must not assert a particular result from invalid unchecked execution. Current capability evidence must distinguish implemented source/native indexing paths from the remaining acceptance scope.
 
+## Checked-exception ceiling of a method family
+
+An explicit bodyless family declaration sets the upper bound on checked exceptions for every overload and extension. Its written `throws` names the permitted checked set, including covered subtypes. Omission gives the empty checked set. Only a family without a bodyless declaration takes its ceiling from the first bodied declaration in its defining module, with the same rule for omission. Publish the ceiling with the defining family identity. Renames, independent extensions and import traversal order preserve it.
+
+Each overload’s declared checked exceptions must fit the ceiling. Its body must handle or declare any checked exception it can let escape. A same-signature override also honors a narrower applicable upstream promise. Ordinary selection uses the receiver and arguments. `throws` has no part in choosing the overload. A caller must cover the applicable declared signature even when the selected implementation never raises a declared exception. Unchecked `Error` propagation and cleanup retain their ordinary rules.
+
+For acceptance, publish a bodyless header with `throws Exception` and require coverage at a call through that contract even with a nonthrowing body. With an explicit header that omits `throws`, reject a first method declaring `throws IOException`. In a family defined only by bodies, use a first method declaring `throws IOException`, admit a narrower overload and reject an unrelated checked exception from either of two importing modules in either order. A same-signature replacement of the narrower overload must keep its promise. Repeat with a first body omitting `throws` to verify the empty ceiling.
+
 ## Checked NullPointerException
 
 H-313 accepts checked NPE: every potentially null dereference must be covered by a matching catch or declared by its immediately enclosing function/procedure with `throws NullPointerException`. Module top-level execution must handle it explicitly. A catch-all handles NPE when it covers the operation; no automatic boundary handler satisfies the source obligation. Null/default absence is not a substitute for definite payload initialization or valid owner lifetime.
@@ -1420,7 +1433,7 @@ H-267 accepts E1–E5 together. Their value is a complete construction/edit/tran
 
 ### E1 — Intrinsic exception categories and payload
 
-Apply the [allocation failure categories](#selected-direction) at the failing placement, including a direct owner reserve after a Reuse miss. A refused grow leaves the prior region state available to a handler under ordinary ownership and cleanup rules.
+Apply the [allocation failure categories](#selected-direction) at the failing placement, including a direct owner reserve after a Reuse miss. A private DBMR allocation that the filesystem refuses for lack of space or quota raises `DiskSpaceExhaustedError`. A caller may catch it without adding a checked I/O declaration to an ordinary owner-polymorphic allocation helper. The same error can reach the caller of a consuming `publish` when the refusal is first reported there. [DBMR failure and owner disposition](ConstructionAndAcquisition.md#filesystem-space-exhaustion) A refused grow leaves the prior region state available to a handler under ordinary ownership and cleanup rules.
 
 Expose their type identities through an ordinary standard vocabulary module, with normal explicit selection and local aliases. Their intrinsic payload is bounded bits: category, a source-site identifier and relevant scalar size information. The source-site identifier is resolved against immutable metadata for the executing program; it contains no native address and does not promise meaning under a different program image. Error formatting must not turn it into a stored cross-owner pointer. Catch selection uses a small runtime category discriminator. General type reflection, arbitrary user exception payloads and native C++ type matching remain outside this increment. H-267 accepts this bounded discrimination under H-251; it does not approve general RTTI. Matching needs a type identity at the throw/handler boundary, not a runtime type descriptor embedded in each payload. This bounded intrinsic payload describes current implementation support; the constructor-time trace contract above requires separately qualified trace storage and does not follow from a source-site identifier alone.
 
