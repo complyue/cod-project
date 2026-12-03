@@ -1350,7 +1350,7 @@ func resolve_type_reference(source:const SourceBytes in S, nodes:const ExprNodes
 
 func resolve_type_annotation(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
                               work:const NameWork in W, state:NameState in R, annotation:UInt64, owner_past:UInt64,
-                              local_reference:bool, readiness_reference:bool) -> void
+                              local_mode:LocalMode, readiness_reference:bool) -> void
     where {const owner S, const owner N, owner B, const owner W, owner R} {
     ref sites = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false;
@@ -1362,7 +1362,9 @@ func resolve_type_annotation(source:const SourceBytes in S, nodes:const ExprNode
     resolve_type_name(source, nodes, bindings, work, state, sites.target_type);
     if (state.diagnostic == 0:UInt8 && sites.owner_name != no_node()) {
         val kind <- bindings[sites.target_type].kind;
-        val placed_reference <- local_reference && (readiness_reference || kind == sum_type() || kind == record_type() ||
+        val local_loan <- local_mode == ReferenceLocal || local_mode == PointerLocal || local_mode == RawPointerLocal;
+        val placed_reference <- local_loan && (readiness_reference ||
+            (local_mode == PointerLocal && source_call_scalar(kind)) || kind == sum_type() || kind == record_type() ||
             kind == array_type() || type_application_binding(kind) ||
             (kind == ordinary_selection() && bindings[bindings[sites.target_type].declaration].imported_kind == array_export()));
         resolve_owner(source, nodes, bindings, work, state, sites.owner_name, owner_past, placed_reference);
@@ -1371,7 +1373,7 @@ func resolve_type_annotation(source:const SourceBytes in S, nodes:const ExprNode
 
 func resolve_annotation(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
                          work:const NameWork in W, state:NameState in R, binding:UInt64,
-                         local_reference:bool, readiness_reference:bool) -> void
+                         local_mode:LocalMode, readiness_reference:bool) -> void
     where {const owner S, const owner N, owner B, const owner W, owner R} {
     ref sites = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false;
@@ -1380,7 +1382,7 @@ func resolve_annotation(source:const SourceBytes in S, nodes:const ExprNodes in 
     if (shape == InvalidBindingSyntax) { reject_name(state, binding, invalid_module_tree()); return; };
     if (shape == TypedBinding) {
         resolve_type_annotation(source, nodes, bindings, work, state, sites.annotation, state.used,
-            local_reference, readiness_reference);
+            local_mode, readiness_reference);
     };
 }
 
@@ -1896,8 +1898,7 @@ func resolve_local(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     ref assertion = make ReadinessAssertionSites { operand <- no_node(); annotation <- no_node(); readonly <- false };
     val readiness <- mode == ReferenceLocal && inspect_ref_readiness_assertion(nodes, state.syntax_revision,
         state.syntax_used, ungrouped(nodes, state.syntax_revision, state.syntax_used, initializer.index), assertion);
-    resolve_annotation(source, nodes, bindings, work, state, binding.index,
-        mode == ReferenceLocal || mode == PointerLocal || mode == RawPointerLocal, readiness);
+    resolve_annotation(source, nodes, bindings, work, state, binding.index, mode, readiness);
     if (state.diagnostic != 0:UInt8) return;
     val previous_inline <- state.inline_field_input;
     if (mode == ReferenceLocal &&
@@ -2861,7 +2862,7 @@ func resolve_case_arm_body(source:const SourceBytes in S, nodes:const ExprNodes 
             return
         };
         if (literal.annotation != no_node()) {
-            resolve_type_annotation(source, nodes, bindings, work, state, literal.annotation, state.used, false, false);
+            resolve_type_annotation(source, nodes, bindings, work, state, literal.annotation, state.used, ValueLocal, false);
             if (state.diagnostic != 0:UInt8) return
         }
     };
@@ -2891,7 +2892,7 @@ func resolve_case_arm_body(source:const SourceBytes in S, nodes:const ExprNodes 
         };
         if (receiver_form == TypedBinding) {
             resolve_type_annotation(source, nodes, bindings, work, state, receiver.annotation, state.used,
-                mode == ReferenceCaseTarget, false);
+                if (mode == ReferenceCaseTarget) { ReferenceLocal:LocalMode } else { ValueLocal:LocalMode }, false);
             if (state.diagnostic != 0:UInt8) return
         };
         declare_name(source, nodes, bindings, work, state, receiver.name, arm.pattern, local_binding(), duplicate_binding());
@@ -3148,7 +3149,7 @@ func resolve_returning_pattern(source:const SourceBytes in S, nodes:const ExprNo
             reject_name(state, at, unsupported_returning_condition());
             return
         };
-        resolve_annotation(source, nodes, bindings, work, state, pattern.binding, false, false);
+        resolve_annotation(source, nodes, bindings, work, state, pattern.binding, ValueLocal, false);
         if (state.diagnostic != 0:UInt8) return;
         remember(bindings, at, pattern.binding, return_pattern_binding());
         bindings[pattern.binding].guard_site <- at;
@@ -3506,7 +3507,7 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                         return
                     };
                     resolve_type_annotation(source, nodes, bindings, work, state, annotation.index,
-                        state.used, true, true);
+                        state.used, ReferenceLocal, true);
                     if (state.diagnostic == 0:UInt8) {
                         work[operand.index].array_use <- with_raw_slot_assertion(work[operand.index].array_use);
                         resolve_expression(source, nodes, bindings, work, state, operand.index)
@@ -3519,7 +3520,7 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                         reject_name(state, at, invalid_module_tree());
                         return
                     };
-                    resolve_type_annotation(source, nodes, bindings, work, state, annotation.index, state.used, true, true);
+                    resolve_type_annotation(source, nodes, bindings, work, state, annotation.index, state.used, ReferenceLocal, true);
                     if (state.diagnostic == 0:UInt8) {
                         work[operand.index].array_use <- with_raw_array_receiver(work[operand.index].array_use);
                         resolve_expression(source, nodes, bindings, work, state, operand.index)
@@ -4944,7 +4945,7 @@ func resolve_header_types(source:const SourceBytes in S, nodes:const ExprNodes i
         } else {
             if (shape == ValueResultClause || shape == BorrowedResultClause || shape == PointerResultClause || shape == FittedResultClause ||
                 shape == ThrowsSignatureClause || shape == ExceptionResultClause) {
-                resolve_type_annotation(source, nodes, bindings, work, state, signature.annotation, state.used, false, false);
+                resolve_type_annotation(source, nodes, bindings, work, state, signature.annotation, state.used, ValueLocal, false);
                 if (state.diagnostic != 0:UInt8) return;
             } else {
                 if (shape != OwnerSignatureClause && shape != StructuralOwnerSignatureClause && shape != TypeSignatureClause) {
@@ -4993,7 +4994,7 @@ func resolve_ordinary_formal(source:const SourceBytes in S, nodes:const ExprNode
     # Field labels share a duplicate-check extent. An annotation borrows the
     # enclosing namespace, ending before the first label.
     val owner_past <- if (field) { (state.first) } else { (state.used) };
-    resolve_type_annotation(source, nodes, bindings, work, state, binding.annotation, owner_past, false, false);
+    resolve_type_annotation(source, nodes, bindings, work, state, binding.annotation, owner_past, ValueLocal, false);
     if (state.diagnostic != 0:UInt8) return;
     val raw_extent <- formal.mode == PointerFormal && bindings[binding.target_type].kind == builtin_void() &&
         ((field && binding.owner_name == no_node()) ||
