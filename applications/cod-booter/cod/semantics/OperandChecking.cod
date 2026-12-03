@@ -8309,7 +8309,7 @@ func check_sequence_item(nodes:const ExprNodes in N, facts:OperandFacts in F, at
         return;
     } else {};
     val expression <- entry.item;
-    if (facts[expression].kind == never_result()) {
+    if (!declares_callable && facts[expression].kind == never_result()) {
         # A declared result describes an invocation, after successful entry.
         set_result(facts, at,
             if (is_lexical_callable_definition(nodes, expression)) { void_result() } else { never_result() });
