@@ -1,8 +1,10 @@
 # CoD regional ownership: syntax, semantics and use
 
-Design revision: 161 · Recorded: 2026-12-03 · Status: design draft with scoped confirmed requirements.
+Design revision: 162 · Recorded: 2026-12-03 · Status: design draft with scoped confirmed requirements.
 
 ## Design authority
+
+R162 names the interop owner `handle` under [P-852](DesignAuthorityRegistry.md#p-852). R161/P-850/P-851 is **continued** for [manager registration and the CRT root](#constructing-a-registered-reuse-manager). [User decision](../CHANGELOG.md#h-handle-owner-spelling-20261203)
 
 R161 requires [root registration for every Reuse manager](#constructing-a-registered-reuse-manager) under [P-850](DesignAuthorityRegistry.md#p-850). R160/P-815/P-835/P-836 are **continued** for distinct registered managers, instance capture, rebinding and same-owner offers. [P-851](DesignAuthorityRegistry.md#p-851) adds explicit user allocation under the intrinsic `crt` owner. [User decision](../CHANGELOG.md#h-native-crt-and-reuse-roots-20261203)
 
@@ -870,7 +872,7 @@ Every concrete `Reuse` manager must be constructed for a root of its actual owne
 
 Registration belongs to the instance. An alias, a helper parameter, a collection’s fixed `reuser` field and a `by` clause can all select an already registered manager. They need no second registration. In the [mixed-root workload](../applications/cod-booter/workloads/reuse-multiple-roots.cod), the region constructs managers 13 and 29 in its roots. Rebinding `store.selected` to `store.other` leaves the first vector with 13 and gives a newly placed vector 29. Both are valid while their owner and targets are live. This rule requires no global registry, per-call root scan or mandatory runtime diagnostic for UB.
 
-The intrinsic `native` owner is read-only and has no Reuse manager. The distinct `crt` owner supplies one fixed root, `crt.reuser`, established by the runtime. This is the only valid manager for that owner. It accepts a whole outstanding CRT allocation for immediate release under the [manual heap contract](ConstructionAndAcquisition.md#manual-heap-placement-in-crt). Regional and full lexical owners retain bounded field and residual offers and can register several manager instances in the same owner.
+The intrinsic owner written `in handle` is read-only and has no Reuse manager. The distinct `crt` owner supplies one fixed root, `crt.reuser`, established by the runtime. This is the only valid manager for that owner. It accepts a whole outstanding CRT allocation for immediate release under the [manual heap contract](ConstructionAndAcquisition.md#manual-heap-placement-in-crt). Regional and full lexical owners retain bounded field and residual offers and can register several manager instances in the same owner.
 
 ### Intrinsic field selection for reuse
 
