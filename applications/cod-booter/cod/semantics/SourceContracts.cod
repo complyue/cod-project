@@ -1,3 +1,4 @@
+using "./OperandChecking.cod" { operand_has_omitted_result, operand_text_intrinsic };
 using "./../Deque" { deque, push_back, pop_back };
 using "./CaseSchemas.cod" { ConstructorCaseFacts, ConstructorCaseFact { BitsConstruction, ReferenceRecordConstruction,
     ConstructedProductReference, LexicalSumReference, LexicalSumRebind, StoredArrayElementReference } };
@@ -507,7 +508,7 @@ func collect_text_writer_operations(nodes:const ExprNodes in N, names:const Name
                 if (facts[operation].kind == void_result() && can_continue(sites, operation) &&
                     inspect_invocation(nodes, revision, used, operation, call) == OrdinaryInvocation &&
                     forwards_text_writer_formals(nodes, names, call.arguments, operations[method], used, revision)) {
-                    if (facts[operation].text_intrinsic == builder_append_export() &&
+                    if (operand_text_intrinsic(facts, operation) == builder_append_export() &&
                         sites[operation].event == possible_failure() && sites[operation].category_module == 0:UInt64 &&
                         sites[operation].category == out_of_memory_identity() && sites[operation].destination == method) {
                         (operations[method].leaf <- (TextMayRaiseOutOfMemory:TextWriterExit)):void
@@ -886,7 +887,7 @@ func collect_function_operations(nodes:const ExprNodes in N, names:const NameBin
                 (!can_continue(sites, call.callee) || !can_continue(sites, call.arguments));
             imported_effects <- checked_source_array_call(views, at) || checked_scalar_call(views, at);
             imported_text <- facts[at].text_method != no_node();
-            intrinsic_kind <- facts[at].text_intrinsic;
+            intrinsic_kind <- operand_text_intrinsic(facts, at);
             text_operation <- imported_text || intrinsic_kind == text_size_export() ||
                 intrinsic_kind == text_byte_export() || intrinsic_kind == text_slice_export();
             text_acquisition <- lexical_text_acquisition(nodes, facts, at, names[at].scope);
@@ -1189,11 +1190,11 @@ export func finish_closed_source_functions(nodes:const ExprNodes in N, names:con
         if (available && ((prepared_workspace_writer(views, at) &&
              (is_function(nodes, at) || !outcomes[at].open_scoped_exit)) ||
             (outcomes[at].allocates && prepared_parser_writer(views, at)))) {
-            if (!facts[at].omitted_result || facts[at].kind == void_result()) {
+            if (!operand_has_omitted_result(facts, at) || facts[at].kind == void_result()) {
                 (views[at] <- make CheckedWorkspaceWriter {
                     completion <- if (outcomes[at].bounds) { ArrayReadMayFailBounds } else { CheckedArrayRead };
                     numeric_fault <- outcomes[at].numeric; allocates <- outcomes[at].allocates;
-                    inferred_void <- facts[at].omitted_result
+                    inferred_void <- operand_has_omitted_result(facts, at)
                 }):void
             }
         };

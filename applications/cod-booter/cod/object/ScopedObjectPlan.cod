@@ -1,3 +1,4 @@
+using "./../semantics/OperandChecking.cod" { operand_has_omitted_result };
 using "./../syntax/ParserInput.cod" ParseResult;
 using "./../syntax/ParserStorage.cod" {
     ExprNodes, no_node, CallableSites, inspect_callable, signature_formals,
@@ -138,7 +139,7 @@ export func prepare_scoped_objects(nodes:const ExprNodes in N, tree:const ParseR
     for (site in 0:UInt64 .. used) {
         if (inspect_callable(nodes, revision, used, site, local_callable) == LexicalCallable) {
             scope <- enclosing_callable(nodes, names, names[site].scope);
-            if (scope >= used || local_callable.function_form || facts[site].omitted_result ||
+            if (scope >= used || local_callable.function_form || operand_has_omitted_result(facts, site) ||
                 inspect_callable(nodes, revision, used, scope, parent_procedure) != ModuleCallable ||
                 (!scalar_kind(facts[site].kind) && facts[site].kind != void_result() && facts[site].kind != never_result()) ||
                 facts[site].reception == borrowed_ref() ||

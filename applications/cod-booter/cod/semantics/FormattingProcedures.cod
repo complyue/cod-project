@@ -1,3 +1,4 @@
+using "./OperandChecking.cod" { operand_text_intrinsic };
 using "./../syntax/ParserStorage.cod" {
     AstRow, ExprNodes, no_node, direct_invocation, DirectCallSites, DirectInvocationSyntax { DirectInvocationReady },
     CallableSites, inspect_callable, CallableSyntax { ModuleCallable },
@@ -339,11 +340,11 @@ func collect_format_bodies(nodes:const ExprNodes in N, names:const NameBindings 
                 PreparedFormattingMethod { val operation <-, } -> operation == at;
                 _ -> false
             })) {
-            if (facts[at].text_intrinsic == text_slice_export() && sites[at].event == possible_failure()) {
+            if (operand_text_intrinsic(facts, at) == text_slice_export() && sites[at].event == possible_failure()) {
                 bodies[method].out_of_memory <- true;
                 (bodies[method].invalid_slice <- true):void
             };
-            if (facts[at].text_intrinsic == text_byte_export() && sites[at].event == possible_failure()) {
+            if (operand_text_intrinsic(facts, at) == text_byte_export() && sites[at].event == possible_failure()) {
                 (bodies[method].bounds <- true):void
             };
             if (facts[at].kind == scalar_u64() && (case nodes[at:AstRow] of {

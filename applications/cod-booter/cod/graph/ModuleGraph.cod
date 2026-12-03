@@ -1,3 +1,4 @@
+using "./../semantics/OperandChecking.cod" { operand_has_omitted_result };
 using "./ModuleExportStorage.cod" ExportRow;
 using "./../Deque" { deque, push_back, pop_back };
 using "std:text-storage" { utf8_size, utf8_byte };
@@ -1555,10 +1556,10 @@ func prepare_completion_recovery(names:const NameBindings in N, facts:const Oper
             callee <- facts[site].call_definition;
             # These inputs are completed after the operand range in a
             # successful visit, or require a separate body contract.
-            if (body >= operand_past || facts[site].omitted_result ||
+            if (body >= operand_past || operand_has_omitted_result(facts, site) ||
                 facts[site].generic_operand == PendingSourceGeneric || demand[site].slot_body ||
                 demand[site].requires_byte_completion || demand[site].text_call ||
-                (callee < used && (facts[callee].omitted_result || demand[callee].requires_byte_completion ||
+                (callee < used && (operand_has_omitted_result(facts, callee) || demand[callee].requires_byte_completion ||
                     demand[callee].slot_body))) {
                 recovery[body].unavailable <- true;
                 (state.outstanding <- true):void
@@ -3416,14 +3417,13 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             case_excluded_at <- no_node(); case_exclusion_member <- no_node(); case_exclusion_previous <- no_node();
             case_exclusion_next <- no_node(); case_exit_link <- no_node(); case_exit_tail <- no_node();
             owner <- no_node(); identity <- 0:UInt64; reservation <- no_node(); product_words <- 0:UInt64; product_field <- no_node();
-            word_offset <- 0:UInt64; last_initializer <- no_node(); writable_text_place <- 0:UInt8; call_definition <- no_node(); object_callee <- no_node();
+            word_offset <- 0:UInt64; last_initializer <- no_node(); call_definition <- no_node(); object_callee <- no_node();
             generic_operand <- NoGenericOperand;
-            text_nul <- 0:UInt8; allocation_owner <- no_node(); here_owner <- no_node();
+            allocation_owner <- no_node(); here_owner <- no_node();
             owner_requirement <- NoOwnerRequirement; owner_chain <- no_node(); owner_use_next <- no_node();
-            passes_owner <- 0:UInt8; text_assertion <- 0:UInt8; membership <- KnownNonmember;
-            operation_checks <- 0:UInt64; text_intrinsic <- 0:UInt8;
-            omitted_result <- false; fixed_value_signature <- false;
-            text_method <- no_node()
+            passes_owner <- 0:UInt8; membership <- KnownNonmember;
+            operation_checks <- 0:UInt64;
+            text_checks <- 0:UInt64; text_method <- no_node()
         });
         ref owners = make CallOwners(parsed_tree.used, make OwnerEvidence {
             call_site <- no_node(); actual_owner <- no_node(); uses <- 0:UInt64;
