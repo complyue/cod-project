@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-02 — Link the vector split and supply hosted entry directories and project roots
+
+<a id="k-booter-cross-module-vector-publication-20261202"></a>
+**K-BOOTER-CROSS-MODULE-VECTOR-PUBLICATION-20261202.** Source and provider checking select the ordinary readonly `published_extent` helper on a ready retained `Offers` reference. The executable receives the actual owner for stored regional addressing. The unchanged direct and forwarded vector splits link with their own generated providers and match the five seed results and reservation traces. [Implementation](https://github.com/complyue/cod-project/commit/486f41716c820d583043490185a2e0b6bb14b082)
+
+<a id="k-booter-hosted-project-root-20261202"></a>
+**K-BOOTER-HOSTED-PROJECT-ROOT-20261202.** Linux source runs supply the canonical entry's directory and the nearest selected project root when the graph uses them. An empty project marker still supplies a root. A root-only use needs one marker lookup and skips package enumeration. An unmarked source run observes an absent project root, and a separately deployed identical image sees both values absent. [Implementation](https://github.com/complyue/cod-project/commit/85c84573cb5875212187a3c3a7c7bd5dbb93802e)
+
 ## 2026-12-02 — Initialize the declared reuser field and call an imported readonly helper
 
 <a id="k-booter-declared-reuser-field-20261202"></a>
