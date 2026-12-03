@@ -2698,6 +2698,7 @@ func unsupported_bits_construction() -> UInt8 { return 149:UInt8 }
 func wrong_construction_type() -> UInt8 { return 150:UInt8 }
 func unknown_inline_field() -> UInt8 { return 151:UInt8 }
 func unknown_region_root() -> UInt8 { return 176:UInt8 }
+func repeated_placement_field() -> UInt8 { return 234:UInt8 }
 
 func read_inline_field_type(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, field:UInt64, used:UInt64, revision:UInt64,
@@ -3376,7 +3377,7 @@ func prepare_placed_product_member(source:const SourceBytes in S, nodes:const Ex
         };
         if (field == no_node()) return case_problem(report, assignment.destination, unknown_inline_field());
         if (field == root_member)
-            return case_problem(report, assignment.destination, unsupported_bits_construction());
+            return case_problem(report, assignment.destination, repeated_placement_field());
         kind <- member_field_kind(arrays, member_fields, field);
         if (kind == 0:UInt8 || (mode == FieldRebind) != (kind == array_type() || kind == record_type()))
             return case_problem(report, assignment.destination, unsupported_bits_construction());
