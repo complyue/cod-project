@@ -7,6 +7,11 @@
 
 [P-860](design/DesignAuthorityRegistry.md#p-860) refines the [prior C loan contract](https://github.com/complyue/cod-project/blob/7dbd734ca5769bd9b3a6187532f89ac4a836fdf4/applications/cod-booter/docs/LLVMInterop.md#passing-a-location-to-c). The provider receives layout and owner information for a borrow, while an independent count can travel as a plain value. D-28r63 retains the lexical placement proof and the backing requirement for intrinsic regional payloads. The [fitted-scalar clarification](design/ConstructionAndAcquisition.md#initialization-in-reused-storage) continues P-824 with `init fitted(value)` and the ordinary scalar initializer rules.
 
+## 2026-12-04 — Size named generic array layout requests
+
+<a id="k-named-generic-array-layout-20261204"></a>
+**K-NAMED-GENERIC-ARRAY-LAYOUT-20261204.** The checked booter resolves the bundled vector's `VectorCells[E]` in a typed-null layout query. The compiler projects the element and index from the defining family and the actual type arguments. The seed and both checked generations agree on byte and word arrays, including default, supplied and fixed branded indices, both owner widths and alignment before any donor is selected. The checked generations emit identical objects and providers for the linked controls. Impossible counts still raise `InvalidCapacityError` at the query. [Checked profile](applications/cod-booter/docs/ModuleGraph.md#querying-concrete-raw-layouts) · [P-858](design/DesignAuthorityRegistry.md#p-858)
+
 ## 2026-12-04 — Publish ordered generic method type tuples
 
 <a id="k-generic-method-tuples-20261204"></a>

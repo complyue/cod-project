@@ -15,7 +15,7 @@ using "./GenericBodyChecking.cod" {
     plan_generic_field_body, GenericObjectCounts, GenericObjectBodies, GenericObjectBody, GenericBodyPlan,
     GenericBodyOperations, GenericBodyOperation { NoGenericOperation, GenericFormalPlacement },
 };
-using "./GenericTypes.cod" { GenericMethodKey, GenericMethodEntry, GenericMethodEntries, equal_generic_methods, find_generic_method, intrinsic_array_declaration };
+using "./GenericTypes.cod" { GenericMethodKey, GenericMethodEntry, GenericMethodEntries, equal_generic_methods, find_generic_method, intrinsic_array_declaration, type_argument_ordinal };
 using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow,
     generic_callable_interface, closed_member_term_interface, GenericMethodExit, GenericMethodExit { UnprovedMethodBody, EmptyMethodBody, NullMethodResult, FieldOperationsBody },
@@ -12823,18 +12823,6 @@ func generic_owner_row(interfaces:const ModuleInterfaces in I, first:UInt64, pas
     for (row in first .. past) {
         if (interfaces[row:InterfaceRow].declaration == role &&
             (case interfaces[row:InterfaceRow].payload of { RecipeOwner -> true; _ -> false })) return row
-    };
-    return no_node()
-}
-
-func type_argument_ordinal(interfaces:const ModuleInterfaces in I, first:UInt64, past:UInt64, binder:UInt64) -> UInt64
-    where {const owner I} {
-    val ordinal <- 0:UInt64;
-    for (row in first .. past) {
-        if (case interfaces[row:InterfaceRow].payload of { RecipeParameter -> true; _ -> false }) {
-            if (interfaces[row:InterfaceRow].declaration == binder) return ordinal;
-            (ordinal <- ordinal + 1:UInt64):void
-        }
     };
     return no_node()
 }

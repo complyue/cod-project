@@ -1,7 +1,7 @@
 using "./../syntax/ParserStorage.cod" { no_node, FormalMode };
 using "./../graph/ModuleExportStorage.cod" {
     BackedLayout, InterfaceRow, ModuleInterfaces,
-    InterfacePayload { RecipeApplication, RecipeParameter, RecipeTypeParameter },
+    InterfacePayload { GenericArray, RecipeApplication, RecipeParameter, RecipeTypeParameter },
 };
 
 # Concrete product IDs index Products. Ordinary nominal IDs retain their defining declaration.
@@ -111,6 +111,36 @@ export func find_member_field(fields:const MemberFields in M, first:UInt64, decl
         (site <- fields[site].next):void
     };
     return no_node()
+}
+
+export func type_argument_ordinal(interfaces:const ModuleInterfaces in I, first:UInt64, past:UInt64, binder:UInt64) -> UInt64
+    where {const owner I} {
+    val ordinal <- 0:UInt64;
+    for (row in first .. past) {
+        if (case interfaces[row:InterfaceRow].payload of { RecipeParameter -> true; _ -> false }) {
+            if (interfaces[row:InterfaceRow].declaration == binder) return ordinal;
+            (ordinal <- ordinal + 1:UInt64):void
+        }
+    };
+    return no_node()
+}
+
+# Both array construction and layout queries read the same defining recipe.
+export func array_recipe_past(rows:const ModuleInterfaces in I, published:UInt64, header:UInt64, arity:UInt64)
+    -> UInt64 where {const owner I} {
+    if (header >= published || published > rows.size) return no_node();
+    val count <- rows[header:InterfaceRow].entry_count;
+    if (count > published - header - 1:UInt64 || arity > count) return no_node();
+    if (!(case rows[header:InterfaceRow].payload of {
+        GenericArray { val parameters <-, } -> parameters == arity;
+        _ -> false
+    })) return no_node();
+    val first <- header + 1:UInt64;
+    for (ordinal in 0:UInt64 .. arity) {
+        if (!(case rows[(first + ordinal):InterfaceRow].payload of { RecipeParameter -> true; _ -> false }))
+            return no_node();
+    };
+    return first + count
 }
 
 export func matches_member_application(rows:const ModuleInterfaces in I, first:UInt64, past:UInt64,
