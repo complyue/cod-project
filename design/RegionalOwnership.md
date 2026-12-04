@@ -1,8 +1,10 @@
 # CoD regional ownership: syntax, semantics and use
 
-Design revision: 164 · Recorded: 2026-12-03 · Status: design draft with scoped confirmed requirements.
+Design revision: 165 · Recorded: 2026-12-04 · Status: design draft with scoped confirmed requirements.
 
 ## Design authority
+
+R165 uses the [intrinsic region argument list](ConstructionAndAcquisition.md#arguments-to-built-in-region-construction) in the owning declaration and factory examples. R164 is **continued** for single-owner delivery, access and release. [P-856](DesignAuthorityRegistry.md#p-856)
 
 R164 specifies the [static literal owner](#static-literal-owner) under [P-854](DesignAuthorityRegistry.md#p-854). R163/P-853 is **continued** for stored edges and selected target identity. Compare repeated and distinct literal sites and verify that storing a manifest’s text still requires its own owner. [User decision](../CHANGELOG.md#h-static-array-literals-20261203)
 
@@ -557,7 +559,7 @@ The declaration shape covers locals, explicit parameters, results and symbolic p
 | Inferred owner and actual region reference | `where {region r:NodeStore}` | Confirmed by H-275; infer r from arguments marked `in r`, check its root constraint and provide borrowed access. |
 | Explicit borrowed region parameter | `function edit(region r:NodeStore, node:Node in r) -> void` | The caller supplies r explicitly; the node must belong to that same instance. This also serves calls with no interior argument from which to infer a region. |
 | Borrowed local region binding | `region view:Pool = existing_region;` | No ownership acquisition; retain the actual region and its lifetime dependency. |
-| Owning local region binding | `own region packet:Packet <- make region Packet(bytes -> capacity_hint) { sequence <- initial };` | The holder has the single transfer or release obligation under E4/E5. |
+| Owning local region binding | `own region packet:Packet <- make region(bytes -> capacity_hint) { sequence <- initial };` | The holder has the single transfer or release obligation under E4/E5. |
 | Consuming region parameter | `function process(own region packet:Packet) -> void` | Preserve consumption at callee entry after arguments/conversions succeed. |
 | Borrowed or owning region result | `-> region :Pool` / `-> own region :Pool` | Unnamed result declaration; avoids adding a named-result scope solely to remove the type-constructor spelling. Borrowed provenance and owning-result transfer remain distinct. |
 | Typed symbolic region resource | `region symbol @state:Pool;` | Preferred symbol declaration form under H-276. It does not install a value; installation still uses `effect @state <- rhs`, and lookup cannot extract ownership. |
@@ -723,7 +725,7 @@ H-431 retains D-17 E4: argument evaluation/conversion precedes entry; after entr
 
 ### Construction-to-installation walkthrough
 
-The H-264 construction contract, expressed with the H-307 declaration surface, is `own region packet:Packet <- make region Packet(bytes -> capacity_hint) { sequence <- initial };`: capacity may be a runtime expression, the root initializes directly inside the new region, and the result transfers ownership into the declaration. D-17 governs construction cleanup and unchecked allocation/capacity failures; current source support is limited as recorded in the source capability reference. The extended walkthrough below expresses the target qualifier/field-transfer surface; bits edits use field `<-`, and ref/ptr edge replacement uses `=`. Wider const/resource combinations remain separate from the validated make/call/result lifecycle.
+The H-264 construction contract, expressed with the H-307 declaration surface, is `own region packet:Packet <- make region(bytes -> capacity_hint) { sequence <- initial };`: capacity may be a runtime expression, the root initializes directly inside the new region, and the result transfers ownership into the declaration. D-17 governs construction cleanup and unchecked allocation/capacity failures; current source support is limited as recorded in the source capability reference. The extended walkthrough below expresses the target qualifier/field-transfer surface; bits edits use field `<-`, and ref/ptr edge replacement uses `=`. Wider const/resource combinations remain separate from the validated make/call/result lifecycle.
 
 ```text
 region Packet { sequence:u64 }
@@ -731,7 +733,7 @@ region symbol state:Packet;
 
 function make_packet(bytes:const u64, initial:const u64)
     -> own region :Packet {
-  return make region Packet(bytes -> capacity_hint) { sequence <- initial; };
+  return make region(bytes -> capacity_hint) { sequence <- initial; };
 }
 
 {
@@ -770,7 +772,7 @@ D-17 E4 admits a borrowed argument without transferring responsibility. An ownin
 
 | Gate | Decision required | Existing implementation and acceptance boundary |
 | --- | --- | --- |
-| Construction | D-17 E5 governs budget failures and every-field initialization in written order. | `make region Root(bytes -> capacity_hint) { field <- value }` reserves root storage before evaluating fields and releases unfinished construction on exception. Named root access selects borrowed fields under the actual owner; no whole-product intrinsic is exposed. |
+| Construction | D-17 E5 governs budget failures and every-field initialization in written order. | `make region(bytes -> capacity_hint) { field <- value }` reserves root storage before evaluating fields and releases unfinished construction on exception. Named root access selects borrowed fields under the actual owner; no whole-product intrinsic is exposed. |
 | Access and assignment | H-302 fixes ordinary reference-assignment qualifier selection; wider const/place propagation remains bounded. | LLVM storage places support explicit field/element edits. Fresh owning region declarations use `<-`; unqualified region parameters/results borrow. |
 | Ownership flow | D-17 E4 fixes consuming entry/result boundaries; owner reassignment remains excluded. | Holder availability and region liveness are separate compiler facts. Normal/exceptional joins track consumed names and permit different fresh owning results; potentially ended borrows reject. |
 | Failure and exit | D-17 fixes exact intrinsic catches, finally replacement and cleanup without graph rollback. H-269 retains explicit causes beyond catch exit; K-414 validates their fallible creation and storage. | Native checks cover failure before entry, failure inside the callee, failed root initialization and abandoned owning results. |
@@ -1065,7 +1067,7 @@ H-182 proposes the first wording; the second is an agent alternative, not a conf
 
 | Form to explore | Semantic requirement | Practical trade-off |
 | --- | --- | --- |
-| Explicit resource expression, illustratively `make region Packet(bytes -> capacity_hint) { ... }` | Create and initialize one whole region; yield a checked owning temporary. | Makes effectful construction visible at the use site, but requires syntax for construction inputs, internal access and root completion. |
+| Explicit resource expression, illustratively `make region(bytes -> capacity_hint) { ... }` | Create and initialize one whole region; yield a checked owning temporary. | Makes effectful construction visible at the use site, but requires syntax for construction inputs, internal access and root completion. |
 | Procedure factory, illustratively `behave @make_R(...)` | Its checked result must satisfy the same temporary/ownership contract. | Reuses named, testable procedural construction and composition; owning return semantics must be defined first. |
 | Contextual optional source, illustratively `effect @x : R <- source_place` | The initializer consumes a writable present optional place rather than reading/copying its value. | Concise and consistent with the transfer arrow, but diagnostics and source typing must expose the consumption. |
 | Explicit extraction expression before effect installation | Extraction produces a valid transferable result with a specified absent-source behavior. | Makes removal visible outside the effect form, but introduces another operation and broadens the temporary-result contract. No such operation is selected without a concrete need. |
@@ -1191,14 +1193,14 @@ H-264 selects the construction and initialization contract with allocation param
 region Packet { sequence:u64 }
 {
   own region packet:Packet <-
-    make region Packet(65536u64 -> capacity_hint) { sequence <- 7u64 };
+    make region(65536u64 -> capacity_hint) { sequence <- 7u64 };
   ref view = packet.sequence;
   view <- 8u64;
   # Ordinary scope exit releases the still-held region.
 };
 ```
 
-H-264 establishes the in-place root initializer. D-22 defines the optional arguments to the allocator. H-307 supplies the owning region declaration shown here. D-17 E5 governs this construction; current implementation coverage remains in the source capability reference. Typed root access must preserve the same region provenance as the existing object-access operations. `make region Packet` chooses the structural root schema; the result carries whole-region ownership, while unqualified `region :Packet` supplies borrowed access. The initializer is an in-place root initializer in the newly allocated region, not evaluation of a stack Packet followed by copying it. Named root selection transfers no ownership.
+H-264 establishes the in-place root initializer. D-22 defines the optional arguments to the allocator. H-307 supplies the owning region declaration shown here. D-17 E5 governs this construction; current implementation coverage remains in the source capability reference. Typed root access must preserve the same region provenance as the existing object-access operations. The receiving type `Packet` supplies the structural root schema; the result carries whole-region ownership, while unqualified `region :Packet` supplies borrowed access. The initializer is an in-place root initializer in the newly allocated region, not evaluation of a stack Packet followed by copying it. Named root selection transfers no ownership.
 
 A private RAM region can omit the allocator arguments. Use `capacity_hint` for an estimate, `max_backing_size` for a total byte limit and `ptr_bits` for the pointer layout. The braces initialize the root's fields. A root may have a field named `capacity` or `ptr_bits`. Its initializer belongs in the braces. Allocator arguments may be runtime expressions. For private built-in regions, `capacity_hint` guides the whole-page virtual reservation and at backing commitment where the OS supports it. The actual aligned root allocation must fit. Ordinary allocation grows the [private-region backing](RegionalAndLexicalStorageRefactor.md#live-growth-of-private-regions) as needed. An explicitly selected hard limit bounds subsequent placement.
 
@@ -1227,7 +1229,7 @@ A factory would instead return the newly made resource:
 
 ```text
 proc make_packet(sequence:const u64, bytes:const u64) -> own region :Packet {
-  return make region Packet(bytes -> capacity_hint) { sequence <- sequence; };
+  return make region(bytes -> capacity_hint) { sequence <- sequence; };
 }
 ```
 
