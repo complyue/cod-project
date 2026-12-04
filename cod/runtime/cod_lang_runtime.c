@@ -496,6 +496,19 @@ struct cod_graph_header {
 
 _Static_assert(sizeof(struct cod_graph_header) == 16, "graph prefix size");
 
+static size_t graph_backing_limit(uint64_t ptr_bits, uint64_t max_backing_size) {
+    uint64_t limit = PTRDIFF_MAX;
+    if (ptr_bits == 32 && limit > UINT64_C(0x100000000)) limit = UINT64_C(0x100000000);
+    return (size_t)(max_backing_size < limit ? max_backing_size : limit);
+}
+
+static void write_graph_header(void *base, uint8_t ptr_bits, uint64_t root_offset) {
+    const struct cod_graph_header header = {
+        {'C', 'o', 'D', 'G', 'P', 'H', 1}, ptr_bits, root_offset
+    };
+    memcpy(base, &header, sizeof(header));
+}
+
 uint64_t cod_lang_graph_region_acquire(uint64_t capacity_hint, uint64_t max_backing_size,
                                       uint64_t ptr_bits, uint64_t root_bytes, uint64_t root_alignment,
                                       uint64_t workspace, void **result) {
@@ -503,10 +516,7 @@ uint64_t cod_lang_graph_region_acquire(uint64_t capacity_hint, uint64_t max_back
         root_alignment > SIZE_MAX || workspace > 1)
         return COD_RUNTIME_REGION_INVALID;
 
-    uint64_t limit = PTRDIFF_MAX;
-    if (ptr_bits == 32 && limit > UINT64_C(0x100000000)) limit = UINT64_C(0x100000000);
-    if (max_backing_size < limit) limit = max_backing_size;
-
+    const size_t limit = graph_backing_limit(ptr_bits, max_backing_size);
     size_t initial_extent = sizeof(struct cod_graph_header);
     cod_region_extent root;
     const size_t bytes = root_bytes ? (size_t)root_bytes : 1;
@@ -526,11 +536,9 @@ uint64_t cod_lang_graph_region_acquire(uint64_t capacity_hint, uint64_t max_back
         cod_lang_region_release(owner);
         return reserved == COD_RUNTIME_REGION_NO_BACKING ? reserved : COD_RUNTIME_REGION_INVALID;
     }
-    const struct cod_graph_header header = {
-        {'C', 'o', 'D', 'G', 'P', 'H', 1}, (uint8_t)ptr_bits, root.offset
-    };
-    memcpy(cod_lang_region_address(owner, 0, sizeof(header)), &header, sizeof(header));
-    ((cod_region_storage *)owner)->graph_ptr_bits = header.ptr_bits;
+    write_graph_header(cod_lang_region_address(owner, 0, sizeof(struct cod_graph_header)),
+                       (uint8_t)ptr_bits, root.offset);
+    ((cod_region_storage *)owner)->graph_ptr_bits = (uint8_t)ptr_bits;
     *result = owner;
     return 0;
 }
@@ -605,35 +613,42 @@ uint64_t cod_lang_lexical_span_reserve(cod_lang_lexical_span *span, uint64_t byt
 #if defined(__linux__)
     if (!span || !bytes || bytes > PTRDIFF_MAX || alignment > SIZE_MAX)
         return COD_RUNTIME_REGION_FULL;
-    size_t required = (size_t)span->used;
+    const uint8_t ptr_bits = 32;
+    const size_t limit = graph_backing_limit(ptr_bits, COD_RUNTIME_REGION_NO_LIMIT);
+    size_t required = span->base ? (size_t)span->used : sizeof(struct cod_graph_header);
     cod_region_extent extent;
-    if (cod_region_layout_reserve(&required, PTRDIFF_MAX, 1, (size_t)bytes,
+    if (cod_region_layout_reserve(&required, limit, 1, (size_t)bytes,
                                   (size_t)alignment, &extent) != COD_REGION_STORAGE_OK)
         return COD_RUNTIME_REGION_FULL;
+
+    size_t page = (size_t)span->page;
+    if (!span->base) {
+        const long page_query = sysconf(_SC_PAGESIZE);
+        if (page_query <= 0) return COD_RUNTIME_REGION_NO_BACKING;
+        page = (size_t)page_query;
+    }
+    if (page % alignment) return COD_RUNTIME_REGION_FULL;
     if (required <= span->capacity) {
         span->used = required;
         return extent.offset;
     }
 
-    size_t capacity = (size_t)span->capacity;
-    size_t page = (size_t)span->page;
+    const size_t minimum = region_mapping_size(required, page);
+    if (!minimum) return COD_RUNTIME_REGION_FULL;
+    size_t capacity = minimum;
     void *base;
     if (span->base) {
-        do {
-            if (capacity > PTRDIFF_MAX / 2) return COD_RUNTIME_REGION_FULL;
-            capacity *= 2;
-        } while (capacity < required);
+        const size_t whole_pages = limit / page * page;
+        const size_t ceiling = minimum > whole_pages ? minimum : whole_pages;
+        capacity = (size_t)span->capacity;
+        while (capacity < minimum)
+            capacity = capacity > ceiling / 2 ? ceiling : capacity * 2;
         base = mremap(span->base, (size_t)span->capacity, capacity, MREMAP_MAYMOVE);
     } else {
-        const long page_query = sysconf(_SC_PAGESIZE);
-        if (page_query <= 0) return COD_RUNTIME_REGION_NO_BACKING;
-        page = (size_t)page_query;
-        if (page % alignment) return COD_RUNTIME_REGION_FULL;
-        capacity = region_mapping_size(required, page);
-        if (!capacity) return COD_RUNTIME_REGION_FULL;
         base = mmap(NULL, capacity, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     }
     if (base == MAP_FAILED) return COD_RUNTIME_REGION_NO_BACKING;
+    if (!span->base) write_graph_header(base, ptr_bits, 0);
     *span = (cod_lang_lexical_span){base, capacity, required, page};
     return extent.offset;
 #else

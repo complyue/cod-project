@@ -128,7 +128,8 @@ int cod_lang_lexical_working_directory(void **allocations, void **result);
 
 void *cod_lang_lexical_extent_allocate(void **allocations, uint64_t bytes, uint64_t alignment);
 /* Private activation storage. Keep the zero-initialized record outside
-   its span. Existing stable allocations remain on the separate list. */
+   its span. The default graph prefix precedes every payload reservation.
+   Existing stable allocations remain on the separate list. */
 typedef struct cod_lang_lexical_span {
     void *base;
     uint64_t capacity, used, page;
