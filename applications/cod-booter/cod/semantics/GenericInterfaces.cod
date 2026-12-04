@@ -8,7 +8,7 @@ using "./../syntax/ParserStorage.cod" {
     StructuralOwnerSites, inspect_structural_owner,
     BindingSites, inspect_binding, inspect_type_annotation, FormalSites, inspect_formal, formal_binding_is_fixed, formal_raw_target,
     AssignmentSites, inspect_assignment,
-    LocalBindingSites, inspect_local_binding, LocalMode { ReferenceLocal },
+    LocalBindingSites, inspect_local_binding, LocalMode { ReferenceLocal, RawPointerLocal },
     FieldSelectionSites, inspect_field_selection, name_syntax, NameSyntax { OrdinaryName },
     CaseSites, CaseArmSites, inspect_case, inspect_case_arm, inspect_reference_case, case_pattern,
     CasePatternSyntax { NullCaseTarget }, is_scope_block,
@@ -25,7 +25,7 @@ using "./../syntax/ParserStorage.cod" {
 using "./NameResolution.cod" {
     NameBindings, NameWork, builtin_type_kind, type_parameter_binding, type_application_binding, product_application_binding,
     generic_product_binding, generic_array_binding, intrinsic_array_family, builtin_u32, closed_array_binding, closed_product_binding,
-    generic_method_binding, generic_constructor_binding, owner_binding,
+    generic_method_binding, generic_constructor_binding, owner_binding, layout_nbytes_spelling, layout_alignment_spelling,
     unsupported_generic_export, formal_binding, lexical_owner, local_binding, find_named_field, record_type, ordinary_selection,
 };
 using "./GenericTypes.cod" intrinsic_array_declaration;
@@ -42,7 +42,7 @@ using "./../graph/ModuleExportStorage.cod" {
         RecipeRequiredRoot,
         RecipeFormal, RecipeField, RecipeResult, RecipeBuiltin, RecipeNominal, RecipeTypeParameter, RecipeApplication,
         RecipeNullInitializer, RecipeReturnNull,
-        RecipeBodyOperand, RecipeBodyMake, RecipeBodyInitialize, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyRefArm, RecipeBodyEnd },
+        RecipeBodyOperand, RecipeBodyRawTarget, RecipeBodyLayoutReturn, RecipeBodyMake, RecipeBodyInitialize, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyRefArm, RecipeBodyEnd },
 };
 
 data RecipeWriter { revision:UInt64, used:UInt64, module:UInt64, next:UInt64, exhausted:bool, }
@@ -494,6 +494,25 @@ func append_body_end(interfaces:ModuleInterfaces in I, writer:RecipeWriter in W,
     return append_recipe(interfaces, writer, site, 0:UInt64, 0:UInt64, make RecipeBodyEnd {})
 }
 
+func append_body_raw_target(nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, work:const NameWork in L, interfaces:ModuleInterfaces in I,
+    writer:RecipeWriter in W, at:UInt64, local:const LocalBindingSites in K) -> bool
+    where {const owner N, const owner B, const owner E, const owner L, owner I, owner W, const owner K} {
+    ref binding = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    if (inspect_binding(nodes, writer.revision, writer.used, local.binding, binding) != TypedBinding ||
+        binding.owner_name >= writer.used || names[binding.owner_name].kind != owner_binding()) return false;
+    val owner_role <- names[binding.owner_name].declaration;
+    val initializer <- ungrouped(nodes, writer.revision, writer.used, local.initializer);
+    ref null_role = make UInt64 { no_node() };
+    if (!written_null_owner(nodes, names, writer, initializer, null_role) ||
+        (null_role != no_node() && null_role != owner_role)) return false;
+    return append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyRawTarget {
+        binding <- at; owner_role <- owner_role
+    }) && append_type_recipe(nodes, names, selected, work, interfaces, writer, binding.target_type)
+}
+
 func append_body_make(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, work:const NameWork in L, interfaces:ModuleInterfaces in I,
     writer:RecipeWriter in W, at:UInt64, local:const LocalBindingSites in K) -> bool
@@ -578,8 +597,28 @@ func append_body_return(source:const SourceBytes in S, nodes:const ExprNodes in 
     work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, at:UInt64) -> bool
     where {const owner S, const owner N, const owner B, const owner L, owner I, owner W} {
     ref returned = make UInt64 { no_node() };
-    return completion_operand(nodes, writer.revision, writer.used, at, returned) &&
-        append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyReturn {}) &&
+    if (!completion_operand(nodes, writer.revision, writer.used, at, returned)) return false;
+    val result <- ungrouped(nodes, writer.revision, writer.used, returned);
+    ref member = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
+    if (inspect_field_selection(nodes, writer.revision, writer.used, result, member)) {
+        val spelling <- names[member.field].kind;
+        if (spelling == layout_nbytes_spelling() || spelling == layout_alignment_spelling()) {
+            val receiver <- ungrouped(nodes, writer.revision, writer.used, member.receiver);
+            if (receiver < result && names[receiver].kind == local_binding()) {
+                val declaration <- names[receiver].declaration;
+                ref local = make LocalBindingSites {
+                    binding <- no_node(); initializer <- no_node(); mode <- RawPointerLocal; declaration_const <- false
+                };
+                if (inspect_local_binding(nodes, writer.revision, writer.used, declaration, local) &&
+                    local.mode == RawPointerLocal) {
+                    return append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyLayoutReturn {
+                        binding <- declaration; alignment <- spelling == layout_alignment_spelling()
+                    })
+                }
+            }
+        }
+    };
+    return append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyReturn {}) &&
         append_body_operand(source, nodes, names, work, interfaces, writer, returned)
 }
 
@@ -604,7 +643,11 @@ func append_body_block(source:const SourceBytes in S, nodes:const ExprNodes in N
             if (!append_body_return(source, nodes, names, work, interfaces, writer, at)) return false
         } else {
             if (inspect_local_binding(nodes, writer.revision, writer.used, at, local)) {
-                if (!append_body_make(source, nodes, names, selected, work, interfaces, writer, at, local)) return false
+                if (local.mode == RawPointerLocal) {
+                    if (!append_body_raw_target(nodes, names, selected, work, interfaces, writer, at, local)) return false
+                } else {
+                    if (!append_body_make(source, nodes, names, selected, work, interfaces, writer, at, local)) return false
+                }
             } else {
                 if (inspect_case(nodes, writer.revision, writer.used, at, choice)) {
                     if (!append_body_case(source, nodes, names, selected, work, interfaces, writer, at, choice, depth)) return false

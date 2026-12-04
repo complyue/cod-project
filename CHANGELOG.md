@@ -21,6 +21,11 @@ The renamed import retains the array shape. A finite decimal equally applicable 
 
 [P-858](design/DesignAuthorityRegistry.md#p-858) adds `.layout_nbytes` and `.layout_alignment` for a fixed target and `.layout_nbytes(n)` for a whole array. D-14r166 and D-22r97 preserve actual place selection and the [prior bounded fit](https://github.com/complyue/cod-project/blob/f975f2c79b312d90c2ca06ad6915a6557ba016a2/design/RegionalOwnership.md#fitting-and-reusing-storage). D-28r62 specifies a single offset for an exact fixed-layout target and preserves the independent bound of an erased offer. [Reuse plan r15](design/ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload) applies these queries to the manager’s first allocation and subsequent fit.
 
+## 2026-12-04 — Return fixed layout queries from imported generic helpers
+
+<a id="k-generic-fixed-layout-20261204"></a>
+**K-GENERIC-FIXED-LAYOUT-20261204.** The checked booter instantiates an imported generic function that declares a typed-null raw request and returns its fixed-layout size or alignment. The completed body uses the selected type argument and the actual owner role. The layout of a regional record can come from the second borrowed owner even when the first argument establishes the concrete type. The linked controls exercise both owner-width orders and a scalar target. [Checked profile](applications/cod-booter/docs/ModuleGraph.md#querying-concrete-raw-layouts) · [P-858](design/DesignAuthorityRegistry.md#p-858)
+
 ## 2026-12-04 — Query concrete raw layouts for managed Reuse
 
 <a id="k-concrete-raw-layouts-20261204"></a>

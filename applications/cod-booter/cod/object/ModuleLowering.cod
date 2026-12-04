@@ -34,7 +34,7 @@ using "./AggregateObjectPlan.cod" {
         DeliverBitsResult, SnapshotBitsReturn, ReceiveBitsCall, AdditionCopies, SnapshotProductArgument, SnapshotProductLocal,
         ConstructReferenceRecord, ReadProductRootReceiver, RetainRecordLoan, ReceiveBackedProduct, ProjectStoredReference,
         InitializeStoredReference, InitializeBitsField, ReceiveBitsFields, ReceiveBitsField,
-        ProjectBitsField, ProjectRecordField, ConstructArray, ConstructManagedArray, IndexArray, ReplaceBits, GenericOperationCopy, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField, MeasureRawLayout
+        ProjectBitsField, ProjectRecordField, ConstructArray, ConstructManagedArray, IndexArray, ReplaceBits, GenericOperationCopy, GenericOperationLayout, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField, MeasureRawLayout
     }
 };
 using "./../semantics/OperandChecking.cod" { unsigned_conversion_extent, scalar_representation, unresolved_integer };
@@ -52,7 +52,7 @@ using "./LexicalSpanPlan.cod" { LexicalSpanPlan, prepare_lexical_span, place_lex
 using "./../semantics/AggregateSchemas.cod" AggregateFacts;
 using "./../semantics/GenericBodyChecking.cod" {
     GenericPlace, GenericObjectBodies, GenericBodyOperations, GenericBodyOperation {
-        AllocateGenericProduct, BindGenericPointer, TransferGenericValue, SelectGenericPointer, ReturnGenericPointer, GenericFormalPlacement,
+        AllocateGenericProduct, BindGenericPointer, TransferGenericValue, SelectGenericPointer, ReturnGenericPointer, ReturnGenericLayout, GenericFormalPlacement,
     },
 };
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFacts;
@@ -5549,6 +5549,8 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
     val target <- no_node();
     val operand <- no_node();
     val recipe <- no_node();
+    val width <- no_node();
+    val controller <- no_node();
     for (step in first .. past) {
         if (at == past || !state.live || plan.diagnostic != 0:UInt8) return;
         next <- at + 1:UInt64;
@@ -5570,6 +5572,22 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
                 lower_generic_selection(operations, code, plan, state, frame, subject, reception,
                     next, present, continuation);
                 (next <- continuation):void
+            };
+            ReturnGenericLayout { val owner_formal <-, } -> {
+                case state.aggregates[frame.copy_first + at] of {
+                    GenericOperationLayout { val size32 <-, val size64 <-, } -> {
+                        width <- no_node();
+                        if (size32 != size64) {
+                            controller <- generic_controller(frame, owner_formal);
+                            if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+                            width <- new_slot(plan);
+                            command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64)
+                        };
+                        choose_graph_word(code, plan, state, returned_word(), width, size32, size64);
+                        finish_block(code, plan, state, state.return_target)
+                    };
+                    _ -> { plan.diagnostic <- invalid_native_module(); return }
+                }
             };
             ReturnGenericPointer { val input <-, } -> {
                 operand <- lower_generic_place(code, plan, state, frame, input);
@@ -9608,7 +9626,7 @@ func generic_command_capacity(bodies:const GenericObjectBodies in G, count:UInt6
         formals <- bodies[at].body.formals;
         if (formals >= no_node() - 16:UInt64 || formals + 16:UInt64 >= no_node() - total) return no_node();
         total <- total + 16:UInt64 + formals;
-        if (bodies[at].body.storage_role != no_node()) {
+        if (bodies[at].body.storage_role != no_node() || bodies[at].body.placements != 0:UInt64) {
             # A link binding can decode its source and then encode its destination.
             operations <- bodies[at].body.past_operation - bodies[at].body.first_operation;
             if (operations >= (no_node() - total) / 48:UInt64) return no_node();
