@@ -11,7 +11,7 @@ export data Offers {
 region VectorStore { ref reuser:Offers }
 export type PublicStore = VectorStore;
 
-export data Vector[T, owner O:VectorStore] {
+export data vector[T, owner O:VectorStore] {
     const ref reuser:Offers,
     ref cells:VectorCells[T],
     ref extent:SavedExtent,
@@ -32,7 +32,7 @@ export func bytes(raw ptr span:const void in O) -> UInt64 where {const owner O} 
     }
 }
 
-export func selected_id(vector:const Vector[UInt8] in O) -> UInt64 where {const owner O:VectorStore} {
+export func selected_id(vector:const vector[UInt8] in O) -> UInt64 where {const owner O:VectorStore} {
     return vector.reuser.id
 }
 
@@ -43,7 +43,7 @@ export func published_extent(manager:const Offers in O) -> UInt64 where {const o
     }
 }
 
-func publish_replacement(vector:Vector[UInt8] in O, staged:SavedExtent in O,
+func publish_replacement(vector:vector[UInt8] in O, staged:SavedExtent in O,
     replacement:VectorCells[UInt8] in O, raw ptr span:void in O) -> void where {owner O:VectorStore} {
     const ref previous = vector.cells;
     for (index in 0:UInt64 .. vector.length) {
@@ -67,7 +67,7 @@ proc claim_vector_cells(manager:Offers in O, count:UInt64) -> raw ptr VectorCell
     }
 }
 
-proc grow_managed(destination:Vector[UInt8] in O, count:UInt64) -> UInt64 where {owner O:VectorStore} {
+proc grow_managed(destination:vector[UInt8] in O, count:UInt64) -> UInt64 where {owner O:VectorStore} {
     if (count <= destination.cells.size || destination.length > destination.cells.size) return 10:UInt64;
     ref staged = make SavedExtent in O { span = destination.extent.span };
     val prior_donor_bytes <- bytes(destination.reuser.donor);
@@ -79,7 +79,7 @@ proc grow_managed(destination:Vector[UInt8] in O, count:UInt64) -> UInt64 where 
     return 73:UInt64
 }
 
-export proc grow(destination:Vector[UInt8] in O, count:UInt64) -> UInt64 where {owner O:VectorStore} {
+export proc grow(destination:vector[UInt8] in O, count:UInt64) -> UInt64 where {owner O:VectorStore} {
     return grow_managed(destination, count)
 }
 
