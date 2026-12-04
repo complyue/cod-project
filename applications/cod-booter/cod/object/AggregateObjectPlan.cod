@@ -8,7 +8,7 @@ using "./../syntax/ParserStorage.cod" {
 using "./../semantics/AggregateSchemas.cod" AggregateFacts;
 using "./../graph/ModuleExportStorage.cod" {
     BackedLayout, InterfaceRow,
-    ModuleInterfaces, find_interface, sum_type, enum_type, checked_sum_constructor,
+    ModuleInterfaces, find_interface, named_region_interface, sum_type, enum_type, checked_sum_constructor,
     InterfacePayload { ConstructorField }, AggregateStorage { NonBitsAggregate }
 };
 using "./../semantics/DeclarationTypes.cod" DeclaredType;
@@ -132,7 +132,7 @@ func object_extent(type:const DeclaredType in T, layouts:const AggregateFacts in
 func read_record_layout(type:const DeclaredType in T, layouts:const AggregateFacts in L,
     interfaces:const ModuleInterfaces in I, published:UInt64, target:BackedLayout in B) -> bool
     where {const owner T, const owner L, const owner I, owner B} {
-    if (type.kind != record_type() && type.kind != sum_type()) return false;
+    if (type.kind != record_type() && type.kind != sum_type() && type.kind != named_region_schema()) return false;
     if (type.defining_module == 0:UInt64) {
         if (type.identity >= layouts.size || layouts[type.identity].declared_c ||
             layouts[type.identity].backed.size32 == 0:UInt64) return false;
@@ -143,7 +143,8 @@ func read_record_layout(type:const DeclaredType in T, layouts:const AggregateFac
         return true
     };
     val head <- (find_interface(interfaces, published, type.defining_module, type.identity)):UInt64;
-    if (head == no_node() || interfaces[head:InterfaceRow].interface_kind != type.kind ||
+    val expected <- if (type.kind == named_region_schema()) { named_region_interface() } else { (type.kind) };
+    if (head == no_node() || interfaces[head:InterfaceRow].interface_kind != expected ||
         interfaces[head:InterfaceRow].declared_c ||
         interfaces[head:InterfaceRow].backed.size32 == 0:UInt64) return false;
     target.size32 <- interfaces[head:InterfaceRow].backed.size32;
@@ -176,12 +177,14 @@ func read_backed_field(module:UInt64, field:UInt64, layouts:const AggregateFacts
         target.offset32 <- layouts[field].backed.offset32;
         target.offset64 <- layouts[field].backed.offset64;
         target.size32 <- layouts[field].backed.size32;
+        target.size64 <- layouts[field].backed.size64;
         return true
     };
     if (field >= published || interfaces[field:InterfaceRow].backed.size32 == 0:UInt64) return false;
     target.offset32 <- interfaces[field:InterfaceRow].backed.offset32;
     target.offset64 <- interfaces[field:InterfaceRow].backed.offset64;
     target.size32 <- interfaces[field:InterfaceRow].backed.size32;
+    target.size64 <- interfaces[field:InterfaceRow].backed.size64;
     return true
 }
 
@@ -492,8 +495,15 @@ func prepare_construction(cases:const ConstructorCaseFacts in C, links:const Nam
     if ((words == 0:UInt64 && !region_root) ||
         words > 1152921504606846975:UInt64 ||
         (type.kind == sum_type() && tag == no_node())) return at;
-    if (region_root && (type.identity >= layouts.size || layouts[type.identity].backed.size32 == 0:UInt64 ||
-        layouts[type.identity].backed.size64 == 0:UInt64)) return at;
+    ref root_layout = make BackedLayout {
+        size32 <- 0:UInt64; align32 <- 0:UInt64; offset32 <- 0:UInt64;
+        size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64
+    };
+    ref field_layout = make BackedLayout {
+        size32 <- 0:UInt64; align32 <- 0:UInt64; offset32 <- 0:UInt64;
+        size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64
+    };
+    if (region_root && !read_record_layout(type, layouts, interfaces, prefixes.imported, root_layout)) return at;
     val site <- first;
     val offset <- no_node();
     val nested <- no_node();
@@ -505,8 +515,8 @@ func prepare_construction(cases:const ConstructorCaseFacts in C, links:const Nam
                 DirectRegionAcquisition { val capacity_hint <-, val max_capacity <-, val ptr_bits <-, val publish_hint <-, } -> {
                     (plans[at] <- make AcquireRegion { capacity_hint <- capacity_hint; max_capacity <- max_capacity;
                         ptr_bits <- ptr_bits; publish_hint <- publish_hint;
-                        size32 <- layouts[type.identity].backed.size32; align32 <- layouts[type.identity].backed.align32;
-                        size64 <- layouts[type.identity].backed.size64; align64 <- layouts[type.identity].backed.align64;
+                        size32 <- root_layout.size32; align32 <- root_layout.align32;
+                        size64 <- root_layout.size64; align64 <- root_layout.align64;
                         first <- first; workspace <- max_capacity < at &&
                             (case cases[max_capacity] of { WorkspaceRegionLimit -> true; _ -> false }) }):void
                 };
@@ -522,13 +532,14 @@ func prepare_construction(cases:const ConstructorCaseFacts in C, links:const Nam
                 next <- if (site == last) { no_node() } else { (links[site].next) };
                 if (site != last && (next <= site || next > last)) return site;
                 if (region_root) {
-                    if (!single_word || field >= layouts.size ||
+                    if (!single_word ||
+                        !read_backed_field(type.defining_module, field, layouts, interfaces, prefixes.imported, field_layout) ||
                         (!scalar_kind(facts[operand].kind) && facts[operand].kind != never_result())) return site;
-                    offset <- layouts[field].backed.size32;
+                    offset <- field_layout.size32;
                     if (offset != 1:UInt64 && offset != 4:UInt64 && offset != 8:UInt64) return site;
                     plans[site] <- make InitializeRegionRoot {
-                        operand <- operand; offset32 <- layouts[field].backed.offset32;
-                        offset64 <- layouts[field].backed.offset64; scalar_bytes <- offset; next <- next
+                        operand <- operand; offset32 <- field_layout.offset32;
+                        offset64 <- field_layout.offset64; scalar_bytes <- offset; next <- next
                     };
                     (site <- next):void
                 } else {
@@ -548,13 +559,14 @@ func prepare_construction(cases:const ConstructorCaseFacts in C, links:const Nam
                 }
             };
             RegionReferenceInitializer { val acquisition <-, val field <-, val operand <-, } -> {
-                if (!region_root || acquisition != at || operand >= site || field >= layouts.size ||
-                    layouts[field].backed.size32 != 4:UInt64 || layouts[field].backed.size64 != 8:UInt64) return site;
+                if (!region_root || acquisition != at || operand >= site ||
+                    !read_backed_field(type.defining_module, field, layouts, interfaces, prefixes.imported, field_layout) ||
+                    field_layout.size32 != 4:UInt64 || field_layout.size64 != 8:UInt64) return site;
                 next <- if (site == last) { no_node() } else { (links[site].next) };
                 if (site != last && (next <= site || next > last)) return site;
                 plans[site] <- make InitializeRegionRoot {
-                    operand <- operand; offset32 <- layouts[field].backed.offset32;
-                    offset64 <- layouts[field].backed.offset64; scalar_bytes <- 0:UInt64; next <- next
+                    operand <- operand; offset32 <- field_layout.offset32;
+                    offset64 <- field_layout.offset64; scalar_bytes <- 0:UInt64; next <- next
                 };
                 (site <- next):void
             };
@@ -931,6 +943,10 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
         size32 <- 0:UInt64; align32 <- 0:UInt64; offset32 <- 0:UInt64;
         size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64
     };
+    ref root_field_layout = make BackedLayout {
+        size32 <- 0:UInt64; align32 <- 0:UInt64; offset32 <- 0:UInt64;
+        size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64
+    };
     ref root_type = make DeclaredType { kind <- named_region_schema(); defining_module <- 0:UInt64; identity <- no_node() };
     ref result_type = make DeclaredType { kind <- sum_type(); defining_module <- 0:UInt64; identity <- no_node() };
     ref argument_type = make DeclaredType { kind <- record_type(); defining_module <- 0:UInt64; identity <- no_node() };
@@ -1090,9 +1106,10 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                 if (problem != no_node()) return problem
             };
             DirectRegionAcquisition {
-                val schema <-, val first <- first_initializer, val last <- last_initializer,
+                val schema <-, val schema_module <-, val first <- first_initializer, val last <- last_initializer,
             } -> {
                 root_type.identity <- schema;
+                root_type.defining_module <- schema_module;
                 problem <- prepare_construction(cases, links, facts, layouts, interfaces, local_types,
                     prefixes, plans, at, root_type, no_node(), first, last);
                 if (problem != no_node()) return problem
@@ -1120,8 +1137,12 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                     _ -> { return at }
                 }
             };
-            RegionRootField { val owner_site <-, val field <-, val stored <-, val scalar_bytes <-, val type <- value_type, } -> {
-                if (field >= layouts.size || layouts[field].backed.size32 == 0:UInt64) return at;
+            RegionRootField {
+                val owner_site <-, val field <-, val schema_module <-,
+                val stored <-, val scalar_bytes <-, val type <- value_type,
+            } -> {
+                if (!read_backed_field(schema_module, field, layouts, interfaces, published, root_field_layout))
+                    return at;
                 if (!stored && scalar_bytes != 1:UInt64 && scalar_bytes != 4:UInt64 && scalar_bytes != 8:UInt64) return at;
                 extent <- if (stored) { object_extent(type, layouts, interfaces, published) } else { 0:UInt64 };
                 if (stored && (extent == 0:UInt64 || extent > 1152921504606846975:UInt64)) return at;
@@ -1129,8 +1150,8 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                 graph_target.size64 <- extent * 8:UInt64;
                 if (stored) { read_record_layout(type, layouts, interfaces, published, graph_target):void };
                 (plans[at] <- make ProjectRegionRoot {
-                    owner_site <- owner_site; offset32 <- layouts[field].backed.offset32;
-                    offset64 <- layouts[field].backed.offset64;
+                    owner_site <- owner_site; offset32 <- root_field_layout.offset32;
+                    offset64 <- root_field_layout.offset64;
                     scalar_bytes <- scalar_bytes;
                     stored_extent <- extent * 8:UInt64; extent32 <- graph_target.size32; extent64 <- graph_target.size64
                 }):void

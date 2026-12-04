@@ -34,7 +34,7 @@ using "./NativeDeclarations.cod" NativeDeclarationResult;
 using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow,
     ModuleInterfaces, write_payload_row, recipe_entry, generic_product_interface, generic_array_interface,
-    generic_callable_interface, closed_member_term_interface, named_region_interface, published_region_root,
+    generic_callable_interface, closed_member_term_interface, published_region_root,
     RecipeResultMode { ValueRecipe, ReferenceRecipe, PointerRecipe },
     GenericMethodExit { UnprovedMethodBody, EmptyMethodBody, NullMethodResult, FieldOperationsBody },
     InterfacePayload { NoInterfacePayload, GenericProduct, GenericArray, GenericCallable, ClosedMemberTerm, RecipeParameter, RecipeOwner,
@@ -193,22 +193,6 @@ func append_required_root(nodes:const ExprNodes in N, names:const NameBindings i
             target_declaration <- type_identity(names, selected, target); readonly <- binding.readonly;
             fixed <- formal_binding_is_fixed(nodes, writer.revision, writer.used, field)
         })
-}
-
-export func stage_named_region_schema(nodes:const ExprNodes in N, names:const NameBindings in B,
-    selected:const SelectedExports in E, work:const NameWork in L, interfaces:ModuleInterfaces in I,
-    module:UInt64, schema:UInt64, start:UInt64, used:UInt64, revision:UInt64) -> UInt64
-    where {const owner N, const owner B, const owner E, const owner L, owner I} {
-    ref declaration = make DeclarationSites {
-        name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
-        index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
-    };
-    if (inspect_declaration(nodes, revision, used, schema, declaration) != NamedRegion) return no_node();
-    ref writer = make RecipeWriter { revision <- revision; used <- used; module <- module; next <- start + 1:UInt64; exhausted <- false };
-    if (!append_required_root(nodes, names, selected, work, interfaces, writer, schema)) return no_node();
-    write_payload_row(interfaces, start, module, schema, named_region_interface(), 1:UInt64,
-        syntax_first(nodes, used, declaration.name), syntax_past(nodes, used, declaration.name), make NoInterfacePayload {});
-    return writer.next
 }
 
 func find_placement_member(source:const SourceBytes in S, interfaces:const ModuleInterfaces in I,

@@ -121,7 +121,7 @@ using "./../semantics/CaseSchemas.cod" {
 }
 using "./../semantics/NameResolution.cod" LocalRuntimeState { NoLocalRuntimeState };
 using "./../semantics/NameResolution.cod" {
-    protected_symbol_name, unsupported_scoped_procedure, unsupported_named_region,
+    protected_symbol_name, unsupported_scoped_procedure,
     NameBinding, NameBindings, NameWorkSlot, NameWork, ProductTypeRecovery, record_type, c_entry, c_operation, local_binding,
     handle_binding, owned_region_binding, callable_binding, builtin_i32, builtin_bottom, builtin_c_string,
     enclosing_callable, function_value_reference, project_module_selection_candidates,
@@ -140,9 +140,7 @@ using "./../semantics/NativeDeclarations.cod" {
 using "./../semantics/NativeDeclarations.cod" SuppliedView { PreparedSourceLoanProcedure, CheckedSourceLoanProcedure,
     ScalarSymbolRead, ScalarSymbolInstallation };
 using "./../semantics/NameResolution.cod" { TypeAssertionSelection { NoTypeSelection }, IntegerContext { NoIntegerContext } };
-using "./../semantics/GenericInterfaces.cod" { stage_generic_interfaces, stage_closed_type, stage_named_region_schema };
-using "./ModuleExportStorage.cod" published_region_root;
-using "./ModuleExports.cod" region_schema_export;
+using "./../semantics/GenericInterfaces.cod" { stage_generic_interfaces, stage_closed_type };
 using "./../semantics/GenericBodyChecking.cod" {
     GenericObjectCounts, GenericObjectBodies, GenericObjectBody, GenericBodyPlan,
     GenericBodyOperations, GenericBodyOperation { NoGenericOperation, GenericFormalPlacement },
@@ -2758,29 +2756,6 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
                          syntax_past(nodes, used, interface_report.node), no_node(), keys, key_first, key_past, run);
         if (delivered != Complete) return delivered;
         return Rejected
-    };
-    if (interfaces != no_node()) {
-        val regional_schema <- no_node();
-        for (exported in 0:UInt64 .. count) {
-            if (staged[exported:ExportRow].kind == region_schema_export() &&
-                staged[exported:ExportRow].origin_module == publication.module_identity) {
-                regional_schema <- staged[exported:ExportRow].identity;
-                if (published_region_root(staged_interfaces, interfaces, publication.module_identity, regional_schema) == no_node()) {
-                    if (interfaces + 2:UInt64 > staged_interfaces.size) {
-                        reserve_interfaces(staged_interfaces, interfaces, interfaces + 2:UInt64)
-                    };
-                    interfaces <- stage_named_region_schema(nodes, names, selected, work, staged_interfaces,
-                        publication.module_identity, regional_schema, interfaces, used, revision);
-                    if (interfaces == no_node()) {
-                        delivered <- report_graph_rejection(source, lines, diagnostic, module_binding_failed(), unsupported_named_region(),
-                            syntax_first(nodes, used, regional_schema), syntax_past(nodes, used, regional_schema), no_node(),
-                            keys, key_first, key_past, run);
-                        if (delivered != Complete) return delivered;
-                        return Rejected
-                    }
-                }
-            }
-        }
     };
     if (interfaces != no_node() && !native && (array_slot_work != no_node() || source_cases)) {
         (interfaces <- append_array_slot_interfaces(nodes, names, work, facts, views, cases, staged, count,

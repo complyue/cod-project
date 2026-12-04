@@ -211,6 +211,7 @@ export data InterfacePayload =
     RawArrayField { fixed:bool, } |
     BrandedArrayIndex { defining_module:UInt64, declaration:UInt64, backing:UInt8, } |
     RawExtentField { fixed:bool, } |
+    RecordReferenceField { fixed:bool, } |
     CheckedReadonlyProductSignature {} |
     NativeHereOffers { count:UInt64, };
 
@@ -449,11 +450,18 @@ export func find_interface(interfaces:const ModuleInterfaces in I, published:UIn
     return absent;
 }
 
-export func published_region_root(interfaces:const ModuleInterfaces in I, published:UInt64,
+export func published_region_schema(interfaces:const ModuleInterfaces in I, published:UInt64,
     module:UInt64, schema:UInt64) -> UInt64 where {const owner I} {
     val head <- (find_interface(interfaces, published, module, schema)):UInt64;
-    if (head == no_node() || interfaces[head:InterfaceRow].interface_kind != named_region_interface() ||
-        interfaces[head:InterfaceRow].entry_count != 1:UInt64) return no_node();
+    if (head == no_node() || interfaces[head:InterfaceRow].interface_kind != named_region_interface())
+        return no_node();
+    return head
+}
+
+export func published_region_root(interfaces:const ModuleInterfaces in I, published:UInt64,
+    module:UInt64, schema:UInt64) -> UInt64 where {const owner I} {
+    val head <- published_region_schema(interfaces, published, module, schema);
+    if (head == no_node() || interfaces[head:InterfaceRow].entry_count != 1:UInt64) return no_node();
     val field <- head + 1:UInt64;
     if (interfaces[field:InterfaceRow].defining_module != module) return no_node();
     return case interfaces[field:InterfaceRow].payload of {

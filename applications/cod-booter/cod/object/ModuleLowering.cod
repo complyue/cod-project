@@ -6111,23 +6111,38 @@ func lower_enum_membership(interfaces:const ModuleInterfaces in I, links:const N
     position(code, plan, state, ready);
 }
 
-func lower_null_identity(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+func lower_identity_locator(names:const NameBindings in B, code:NativeCommands in C, plan:NativePlan in P,
+    state:const LoweringState in R, operand:UInt64) -> void where {const owner B, owner C, owner P, const owner R} {
+    val captured <- captured_place(code, plan, state, operand);
+    if (captured == no_node()) {
+        emit(code, plan, copy_word(), slot(operand), slot(names[operand].declaration))
+    } else {
+        emit(code, plan, load_target(), slot(operand), captured)
+    }
+}
+
+func lower_reference_identity(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
     at:UInt64, binary:const BinarySites in Q) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
         owner C, owner P, owner R, const owner Q} {
-    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, binary.left_operand);
-    if (!state.live || plan.diagnostic != 0:UInt8) return;
-    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, binary.right_operand);
+    if (facts[at].selection == no_node()) {
+        # The checked operands are named case receipts carrying owner offsets.
+        # Read each receipt once. There is no payload address to preserve.
+        lower_identity_locator(names, code, plan, state, binary.left_operand);
+        lower_identity_locator(names, code, plan, state, binary.right_operand)
+    } else {
+        lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, binary.left_operand);
+        if (!state.live || plan.diagnostic != 0:UInt8) return;
+        lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, binary.right_operand)
+    };
     if (!state.live || plan.diagnostic != 0:UInt8) return;
     if (facts[at].constant_value != 0:UInt8) {
         emit(code, plan, word_constant(), slot(at), facts[at].value_bits);
         return
     };
-    val selected <- facts[at].selection;
-    val literal <- if (selected == binary.left_operand) { (binary.right_operand) } else { (binary.left_operand) };
-    command(code, plan, compare_words(), slot(at), slot(selected), slot(literal),
+    command(code, plan, compare_words(), slot(at), slot(binary.left_operand), slot(binary.right_operand),
         if (binary.relation == Equal) { equal_words() } else { unequal_words() })
 }
 
@@ -7145,7 +7160,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
     val binary_form <- inspect_binary(nodes, state.syntax_revision, state.syntax_used, at, binary);
     if (binary_form == InvalidBinary) { plan.diagnostic <- invalid_native_module(); return; };
     if (binary_form == IdentityBinary) {
-        lower_null_identity(nodes, names, links, interfaces, facts, sites, code, plan, state, at, binary);
+        lower_reference_identity(nodes, names, links, interfaces, facts, sites, code, plan, state, at, binary);
         return
     };
     if (binary_form == ArithmeticBinary || binary_form == ComparisonBinary) {
