@@ -26,7 +26,7 @@ using "./../semantics/OperandChecking.cod" { erased_extent, fitted_extent, typed
 using "./AggregateObjectPlan.cod" {
     ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity, raw_array_alignment_bytes,
     ObjectAggregateOperation {
-        EraseBoundedPlace, EraseRegionalByteArray, InitializeStoredExtent, ProjectStoredExtent,
+        EraseBoundedPlace, EraseRegionalArray, InitializeStoredExtent, ProjectStoredExtent,
         NoObjectAggregateOperation, ConstructNullFields, InitializeFittedNullFields, ConstructBits, AcquireRegion, WorkspaceRegionLimitValue,
         BindRegion, TransferRegion,
         ReceiveRegionParameter, ReturnRegionHolder, ReceiveProtectedRegion, ProjectRegionRoot, InitializeRegionRoot,
@@ -4815,9 +4815,9 @@ func lower_extent_erasure(nodes:const ExprNodes in N, names:const NameBindings i
     };
 }
 
-func lower_byte_array_erasure(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+func lower_array_erasure(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in I, facts:const OperandFacts in F, sites:const CompletionSites in S,
-    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64, operand:UInt64) -> void
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64, operand:UInt64, stride:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner I, const owner F, const owner S, owner C, owner P, owner R} {
     lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, operand);
     if (!state.live || plan.diagnostic != 0:UInt8) return;
@@ -4829,9 +4829,16 @@ func lower_byte_array_erasure(nodes:const ExprNodes in N, names:const NameBindin
     val bytes <- new_slot(plan);
     command(code, plan, region_locator(), offset, controller, slot(operand), 0:UInt64);
     emit(code, plan, load_target(), count, slot(operand));
-    emit(code, plan, word_constant(), header, 16:UInt64);
     # Construction proved this count fits the original contiguous allocation.
-    command(code, plan, checked_add(), bytes, count, header, arithmetic_fault());
+    if (stride == 1:UInt64) {
+        emit(code, plan, word_constant(), header, 16:UInt64);
+        command(code, plan, checked_add(), bytes, count, header, arithmetic_fault())
+    } else {
+        val factor <- new_slot(plan);
+        emit(code, plan, load_target(), header, descriptor_word(code, plan, slot(operand), 1:UInt64));
+        emit(code, plan, word_constant(), factor, stride);
+        measure_array_extent(code, plan, bytes, count, factor, header)
+    };
     assemble_extent(code, plan, slot(at), offset, bytes)
 }
 
@@ -7147,8 +7154,8 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                     array, index, stride, byte_stride, backed_stride);
                 return
             };
-            EraseRegionalByteArray { val operand <-, } -> {
-                lower_byte_array_erasure(nodes, names, links, interfaces, facts, sites, code, plan, state, at, operand);
+            EraseRegionalArray { val operand <-, val stride <-, } -> {
+                lower_array_erasure(nodes, names, links, interfaces, facts, sites, code, plan, state, at, operand, stride);
                 return
             };
             EraseBoundedPlace { val operand <-, val size32 <-, val size64 <-, } -> {

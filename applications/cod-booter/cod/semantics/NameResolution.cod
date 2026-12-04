@@ -2727,7 +2727,7 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
             resolve_record_initializer(source, nodes, bindings, work, state, construction.contents, inline_sum);
             return
         }
-        if (found == no_node() && state.inline_field_input == at && work[requested].selected_constructor) {
+        if (found == no_node() && work[requested].selected_constructor) {
             remember(bindings, requested, no_node(), constructor_type());
             work[at].inline_sum_initializer <- true;
             work[at].array_use <- with_repeated_indexed_initializer(work[at].array_use, state.repeated);

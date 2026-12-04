@@ -67,7 +67,8 @@ using "./../graph/ModuleExportStorage.cod" {
 export data ConstructorCaseFact =
     NoConstructorCase {} |
     IndexedCaseSubject {
-        expression:UInt64, array_site:UInt64, index:UInt64, owner_site:UInt64, array_module:UInt64, array_type:UInt64, value_type:DeclaredType, count:UInt64,
+        expression:UInt64, array_site:UInt64, index:UInt64, owner_site:UInt64, array_module:UInt64, array_type:UInt64,
+        array_member:UInt64, value_type:DeclaredType, count:UInt64,
     } |
     DirectCaseSubject { expression:UInt64, formal:UInt64, count:UInt64, } |
     ValueCaseSubject { expression:UInt64, value_type:DeclaredType, count:UInt64, } |
@@ -102,11 +103,11 @@ export data ConstructorCaseFact =
     BitsReturnSnapshot { value_type:DeclaredType, } |
     IndexedAggregateLoan {
         consumer:UInt64, array:UInt64, index:UInt64, owner_site:UInt64, array_module:UInt64, array_type:UInt64,
-        element:DeclaredType, index_binds_storage:bool, writable:bool,
+        array_member:UInt64, element:DeclaredType, index_binds_storage:bool, writable:bool,
     } |
     IndexedAggregateDestination {
         transfer:UInt64, input:UInt64, array:UInt64, index:UInt64, owner_site:UInt64, array_module:UInt64, array_type:UInt64,
-        element:DeclaredType, index_binds_storage:bool,
+        array_member:UInt64, element:DeclaredType, index_binds_storage:bool,
     } |
     LexicalSumReference { construction:UInt64, owner_site:UInt64, readonly:bool, } |
     ConstructedProductReference { construction:UInt64, owner_site:UInt64, readonly:bool, } |
@@ -114,7 +115,7 @@ export data ConstructorCaseFact =
     AssertedArrayElement { value_type:DeclaredType, } |
     BitsPlaceTransfer { destination:UInt64, input:UInt64, value_type:DeclaredType, } |
     BoundBitsArray {
-        owner_site:UInt64, array_module:UInt64, array_type:UInt64, element:DeclaredType, readonly:bool,
+        owner_site:UInt64, array_module:UInt64, array_type:UInt64, array_member:UInt64, element:DeclaredType, readonly:bool,
     } |
     LexicalSumRebind { destination:UInt64, construction:UInt64, owner_site:UInt64, } |
     FreshSumInvocation { definition:UInt64, } |
@@ -194,7 +195,7 @@ export data ConstructorCaseFact =
     } |
     ProductMemberField {
         receiver:UInt64, member:UInt64, owner_site:UInt64, offset:UInt64, kind:UInt8, array_member:UInt64,
-        index:ArrayIndexDomain,
+        index:ArrayIndexDomain, element:DeclaredType,
         offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64,
         readonly:bool, fixed:bool, formal_owner:bool, raw_target:bool,
     } |
@@ -329,6 +330,7 @@ data IndexedCaseLoan {
     owner_site:UInt64,
     array_module:UInt64,
     array_type:UInt64,
+    array_member:UInt64,
 }
 
 func describe_case_array_element(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -396,7 +398,7 @@ func describe_indexed_case_loan(nodes:const ExprNodes in N, names:const NameBind
     where {const owner N, const owner B, const owner E, const owner G, owner L} {
     ref candidate = make IndexedCaseLoan {
         expression <- no_node(); array <- no_node(); index <- no_node(); owner_site <- no_node();
-        array_module <- 0:UInt64; array_type <- no_node();
+        array_module <- 0:UInt64; array_type <- no_node(); array_member <- no_node();
     };
     if (!find_indexed_case_formal(nodes, names, expression, used, revision, mode,
         expected_kind == sum_type() && mode == ReferenceFormal, candidate)) return false;
@@ -421,7 +423,7 @@ func remember_indexed_aggregate_loan(nodes:const ExprNodes in N, facts:Construct
     if (loan.expression == no_node()) return;
     facts[loan.expression] <- make IndexedAggregateLoan {
         consumer <- consumer; array <- loan.array; index <- loan.index; owner_site <- loan.owner_site;
-        array_module <- loan.array_module; array_type <- loan.array_type; element <- element;
+        array_module <- loan.array_module; array_type <- loan.array_type; array_member <- loan.array_member; element <- element;
         index_binds_storage <- binds_local_storage(nodes, loan.index); writable <- writable;
     };
     return
@@ -438,7 +440,7 @@ func prepare_native_here_record_index(nodes:const ExprNodes in N, names:const Na
     if (receiver >= at) return false;
     ref loan = make IndexedCaseLoan {
         expression <- at; array <- indexed.target; index <- indexed.index; owner_site <- no_node();
-        array_module <- 0:UInt64; array_type <- no_node()
+        array_module <- 0:UInt64; array_type <- no_node(); array_member <- no_node()
     };
     val writable <- false;
     case views[receiver] of {
@@ -503,7 +505,7 @@ export func prepare_imported_indexed_loan(nodes:const ExprNodes in N, names:cons
         entry.item >= facts.size) return;
     ref loan = make IndexedCaseLoan {
         expression <- no_node(); array <- no_node(); index <- no_node(); owner_site <- no_node();
-        array_module <- 0:UInt64; array_type <- no_node();
+        array_module <- 0:UInt64; array_type <- no_node(); array_member <- no_node();
     };
     ref element = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     if ((describe_indexed_case_loan(nodes, names, selected, interfaces, published, entry.item, used, revision,
@@ -1161,12 +1163,12 @@ func remember_case_subject(facts:ConstructorCaseFacts in F, at:UInt64,
     facts[at] <- make IndexedCaseSubject {
         expression <- loan.expression; array_site <- loan.array; index <- loan.index;
         owner_site <- loan.owner_site; array_module <- loan.array_module; array_type <- loan.array_type;
-        value_type <- type; count <- count
+        array_member <- loan.array_member; value_type <- type; count <- count
     };
     facts[loan.expression] <- make IndexedCaseSubject {
         expression <- loan.expression; array_site <- loan.array; index <- loan.index;
         owner_site <- loan.owner_site; array_module <- loan.array_module; array_type <- loan.array_type;
-        value_type <- type; count <- count
+        array_member <- loan.array_member; value_type <- type; count <- count
     };
     return
 }
@@ -1536,7 +1538,7 @@ func prepare_borrowed_field_sum_case(source:const SourceBytes in S, nodes:const 
     val receiver <- projection.receiver;
     ref index = make IndexedCaseLoan {
         expression <- no_node(); array <- no_node(); index <- no_node(); owner_site <- no_node();
-        array_module <- 0:UInt64; array_type <- no_node();
+        array_module <- 0:UInt64; array_type <- no_node(); array_member <- no_node();
     };
     ref record = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     val origin <- if (names[receiver].kind == formal_binding()) { (names[receiver].declaration) } else { (receiver) };
@@ -1649,7 +1651,7 @@ func prepare_sum_case(source:const SourceBytes in S, nodes:const ExprNodes in N,
     if (work[at].case_schema_prepared) return true;
     ref loan = make IndexedCaseLoan {
         expression <- no_node(); array <- no_node(); index <- no_node(); owner_site <- no_node();
-        array_module <- 0:UInt64; array_type <- no_node()
+        array_module <- 0:UInt64; array_type <- no_node(); array_member <- no_node()
     };
     ref type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- 0:UInt64 };
     val described <- describe_prepared_bits_element(nodes, names, facts, choice.subject, used, revision,
@@ -1810,10 +1812,10 @@ func remember_inline_product_field(facts:ConstructorCaseFacts in F, site:UInt64,
 }
 
 func remember_bits_array(facts:ConstructorCaseFacts in F, at:UInt64, owner_site:UInt64,
-    array_module:UInt64, array_type:UInt64, kind:UInt8, module:UInt64, identity:UInt64, readonly:bool) -> void
+    array_module:UInt64, array_type:UInt64, array_member:UInt64, kind:UInt8, module:UInt64, identity:UInt64, readonly:bool) -> void
     where {owner F} {
     facts[at] <- make BoundBitsArray {
-        owner_site <- owner_site; array_module <- array_module; array_type <- array_type;
+        owner_site <- owner_site; array_module <- array_module; array_type <- array_type; array_member <- array_member;
         element <- make DeclaredType { kind <- kind; defining_module <- module; identity <- identity };
         readonly <- readonly
     };
@@ -1844,8 +1846,16 @@ func prepare_lexical_bits_array(nodes:const ExprNodes in N, names:const NameBind
                 if ((element.kind != record_type() && element.kind != sum_type()) ||
                     (!local.declaration_const && index.identity == no_node())) return false;
                 facts[at] <- make BoundBitsArray {
-                    owner_site <- owner_site; array_module <- array_module; array_type <- identity;
+                    owner_site <- owner_site; array_module <- array_module; array_type <- identity; array_member <- no_node();
                     element <- element; readonly <- target_readonly || stored_array_receiver_readonly(receiver_flags) || binding.readonly
+                };
+                return true
+            };
+            ProductMemberField { val owner_site <-, val array_member <-, val element <-, val index <-, val readonly <-, } -> {
+                if (element.kind != sum_type() || (!local.declaration_const && index.identity == no_node())) return false;
+                facts[at] <- make BoundBitsArray {
+                    owner_site <- owner_site; array_module <- 0:UInt64; array_type <- no_node(); array_member <- array_member;
+                    element <- element; readonly <- readonly || binding.readonly
                 };
                 return true
             };
@@ -1856,8 +1866,9 @@ func prepare_lexical_bits_array(nodes:const ExprNodes in N, names:const NameBind
         names[input].declaration < input &&
         inspect_binding(nodes, revision, used, local.binding, binding) != InvalidBindingSyntax) {
         case facts[names[input].declaration] of {
-            BoundBitsArray { val owner_site <-, val array_module <-, val array_type <-, val element <-, val readonly <-, } -> {
-                remember_bits_array(facts, at, owner_site, array_module, array_type,
+            BoundBitsArray { val owner_site <-, val array_module <-, val array_type <-, val array_member <-,
+                val element <-, val readonly <-, } -> {
+                remember_bits_array(facts, at, owner_site, array_module, array_type, array_member,
                     element.kind, element.defining_module, element.identity, readonly || binding.readonly);
                 return true
             };
@@ -1868,14 +1879,14 @@ func prepare_lexical_bits_array(nodes:const ExprNodes in N, names:const NameBind
     return case views[input] of {
         PreparedArrayConstruction {
             val placement <-, val owner_site <-, val type_module <-, val type_identity <-,
-            val kind <- element, val module <- element_module, val identity <- element_identity,
+            val array_member <-, val kind <- element, val module <- element_module, val identity <- element_identity,
         } -> {
             sum <- kind == SumArrayElement;
             if ((kind != ProductArrayElement && !sum) ||
                 (placement == no_node() && owner_site != names[at].scope) ||
                 inspect_binding(nodes, revision, used, local.binding, binding) == InvalidBindingSyntax)
                 return false;
-            remember_bits_array(facts, at, owner_site, type_module, type_identity,
+            remember_bits_array(facts, at, owner_site, type_module, type_identity, array_member,
                 if (sum) { sum_type() } else { record_type() }, module, identity, binding.readonly);
             true
         };
@@ -1901,12 +1912,28 @@ func describe_prepared_bits_element(nodes:const ExprNodes in N, names:const Name
             loan.owner_site <- owner_site;
             loan.array_module <- array_module;
             loan.array_type <- array_identity;
+            loan.array_member <- no_node();
             element.kind <- schema.kind;
             element.defining_module <- schema.defining_module;
             element.identity <- schema.identity;
             return if (target_readonly || stored_array_receiver_readonly(receiver_flags)) {
                 (ReadonlyLexicalArray:LexicalArrayAccess)
             } else { (WritableLexicalArray:LexicalArrayAccess) }
+        };
+        ProductMemberField { val owner_site <-, val array_member <-, val schema <- element, val readonly <-, } -> {
+            if (schema.kind != sum_type() || (expected_kind != 0:UInt8 && schema.kind != expected_kind) ||
+                names[expression].kind != 0:UInt8) return (NoLexicalArray:LexicalArrayAccess);
+            loan.expression <- expression;
+            loan.array <- indexed.target;
+            loan.index <- indexed.index;
+            loan.owner_site <- owner_site;
+            loan.array_module <- 0:UInt64;
+            loan.array_type <- no_node();
+            loan.array_member <- array_member;
+            element.kind <- schema.kind;
+            element.defining_module <- schema.defining_module;
+            element.identity <- schema.identity;
+            return if (readonly) { (ReadonlyLexicalArray:LexicalArrayAccess) } else { (WritableLexicalArray:LexicalArrayAccess) }
         };
         _ -> {}
     };
@@ -1915,7 +1942,8 @@ func describe_prepared_bits_element(nodes:const ExprNodes in N, names:const Name
     val origin <- names[indexed.target].declaration;
     if (origin >= indexed.target) return (NoLexicalArray:LexicalArrayAccess);
     return case facts[origin] of {
-        BoundBitsArray { val owner_site <-, val array_module <-, val array_type <-, val schema <- element, val readonly <-, } -> {
+        BoundBitsArray { val owner_site <-, val array_module <-, val array_type <-, val array_member <-,
+            val schema <- element, val readonly <-, } -> {
             if (expected_kind != 0:UInt8 && schema.kind != expected_kind) return (NoLexicalArray:LexicalArrayAccess);
             loan.expression <- expression;
             loan.array <- indexed.target;
@@ -1923,6 +1951,7 @@ func describe_prepared_bits_element(nodes:const ExprNodes in N, names:const Name
             loan.owner_site <- owner_site;
             loan.array_module <- array_module;
             loan.array_type <- array_type;
+            loan.array_member <- array_member;
             element.kind <- schema.kind;
             element.defining_module <- schema.defining_module;
             element.identity <- schema.identity;
@@ -1951,7 +1980,7 @@ func prepare_asserted_aggregate_index(nodes:const ExprNodes in N, names:const Na
     val index <- ungrouped(nodes, revision, at, assertion.operand);
     ref loan = make IndexedCaseLoan {
         expression <- no_node(); array <- no_node(); index <- no_node(); owner_site <- no_node();
-        array_module <- 0:UInt64; array_type <- no_node()
+        array_module <- 0:UInt64; array_type <- no_node(); array_member <- no_node()
     };
     ref element = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     if (describe_prepared_bits_element(nodes, names, facts, index, used, revision, 0:UInt8, loan, element) ==
@@ -1969,7 +1998,7 @@ func prepare_stored_element_reference(nodes:const ExprNodes in N, names:const Na
     if (!local.declaration_const) return;
     ref loan = make IndexedCaseLoan {
         expression <- no_node(); array <- no_node(); index <- no_node(); owner_site <- no_node();
-        array_module <- 0:UInt64; array_type <- no_node()
+        array_module <- 0:UInt64; array_type <- no_node(); array_member <- no_node()
     };
     ref element = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     val input <- local.initializer;
@@ -2027,7 +2056,7 @@ func prepare_stored_element_transfer(nodes:const ExprNodes in N, names:const Nam
     })) return;
     ref loan = make IndexedCaseLoan {
         expression <- no_node(); array <- no_node(); index <- no_node(); owner_site <- no_node();
-        array_module <- 0:UInt64; array_type <- no_node()
+        array_module <- 0:UInt64; array_type <- no_node(); array_member <- no_node()
     };
     ref element = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     if (describe_stored_product_element(nodes, names, facts, assignment.input, used, revision, loan, element) == (NoLexicalArray:LexicalArrayAccess))
@@ -2114,7 +2143,7 @@ func locate_local_product_member_field(source:const SourceBytes in S, nodes:cons
 }
 
 # The placed path admits scalar words, required record references, and
-# required closed byte arrays.
+# required closed byte or finite-bits sum arrays.
 func member_field_kind(arrays:const ArrayMembers in M, member_fields:const MemberFields in M, field:UInt64)
     -> UInt8 where {const owner M} {
     val category <- member_fields[field].target.category;
@@ -2129,9 +2158,10 @@ func member_field_kind(arrays:const ArrayMembers in M, member_fields:const Membe
     if ((category == BitsNominal || category == NonBitsNominal) && kind == record_type()) return kind;
     val array <- member_fields[field].target.identity;
     if (category != ConcreteArrayType || array >= arrays.size || !arrays[array].complete) return 0:UInt8;
-    if (arrays[array].element.category != ScalarType || arrays[array].element.type_kind != builtin_u8())
-        return 0:UInt8;
-    return array_type()
+    return if ((arrays[array].element.category == ScalarType && arrays[array].element.type_kind == builtin_u8()) ||
+        (arrays[array].element.category == BitsNominal && arrays[array].element.type_kind == sum_type())) {
+        array_type()
+    } else { 0:UInt8 }
 }
 
 func prepare_product_member_field(source:const SourceBytes in S, nodes:const ExprNodes in N,
@@ -2149,10 +2179,12 @@ func prepare_product_member_field(source:const SourceBytes in S, nodes:const Exp
     val member <- no_node();
     val owner_site <- no_node();
     val formal_owner <- false;
+    val receiver_readonly <- false;
     case facts[origin] of {
-        ProductMemberFormal { val product <- member, val owner <- owner_site, } -> {
+        ProductMemberFormal { val product <- member, val owner <- owner_site, val readonly <-, } -> {
             member <- product;
             owner_site <- owner;
+            receiver_readonly <- readonly;
             (formal_owner <- true):void
         };
         ProductMemberLocal { val construction <-, val owner <- owner_site, } -> {
@@ -2199,15 +2231,22 @@ func prepare_product_member_field(source:const SourceBytes in S, nodes:const Exp
     };
     val array <- if (kind == array_type()) { member_fields[field].target.identity } else { no_node() };
     ref index = make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8 };
-    if (array != no_node() && !completed_array_index(arrays[array].index, work, interfaces, published, module, index))
-        return case_problem(report, selection.field, unsupported_bits_construction());
+    ref element = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
+    if (array != no_node()) {
+        if (!completed_array_index(arrays[array].index, work, interfaces, published, module, index))
+            return case_problem(report, selection.field, unsupported_bits_construction());
+        val defining <- arrays[array].element.module;
+        element.kind <- arrays[array].element.type_kind;
+        element.defining_module <- if (defining == module) { 0:UInt64 } else { defining };
+        (element.identity <- arrays[array].element.identity):void
+    };
     facts[site] <- make ProductMemberField {
         receiver <- receiver; member <- member; owner_site <- owner_site; kind <- kind;
         offset <- member_fields[field].object_offset;
         offset32 <- member_fields[field].backed.offset32; offset64 <- member_fields[field].backed.offset64;
         scalar_bytes <- member_fields[field].backed.size32;
-        array_member <- array; index <- index;
-        readonly <- member_fields[field].readonly; fixed <- member_fields[field].fixed; formal_owner <- formal_owner;
+        array_member <- array; index <- index; element <- element;
+        readonly <- member_fields[field].readonly || receiver_readonly; fixed <- member_fields[field].fixed; formal_owner <- formal_owner;
         raw_target <- member_fields[field].raw_target
     };
     return true
@@ -2404,7 +2443,7 @@ func prepare_received_fields(source:const SourceBytes in S, nodes:const ExprNode
     ref readonly = make bool { false };
     ref loan = make IndexedCaseLoan {
         expression <- no_node(); array <- no_node(); index <- no_node(); owner_site <- no_node();
-        array_module <- 0:UInt64; array_type <- no_node();
+        array_module <- 0:UInt64; array_type <- no_node(); array_member <- no_node();
     };
     val origin <- no_node();
     val access <- (NoLexicalArray:LexicalArrayAccess);
@@ -2540,7 +2579,7 @@ func prepare_aggregate_loan_call(nodes:const ExprNodes in N, names:const NameBin
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
     ref loan = make IndexedCaseLoan {
         expression <- no_node(); array <- no_node(); index <- no_node(); owner_site <- no_node();
-        array_module <- 0:UInt64; array_type <- no_node();
+        array_module <- 0:UInt64; array_type <- no_node(); array_member <- no_node();
     };
     ref record = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     ref field = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
@@ -3909,7 +3948,7 @@ func prepare_indexed_bits_write(nodes:const ExprNodes in N, names:const NameBind
     if (!requires_plan && !local_flat_product) return true;
     ref loan = make IndexedCaseLoan {
         expression <- no_node(); array <- no_node(); index <- no_node(); owner_site <- no_node();
-        array_module <- 0:UInt64; array_type <- no_node();
+        array_module <- 0:UInt64; array_type <- no_node(); array_member <- no_node();
     };
     ref type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     val expected_kind <- if (sum_initializer) { sum_type() } else { record_type() };
@@ -3984,7 +4023,7 @@ func prepare_indexed_sum_field_write(source:const SourceBytes in S, nodes:const 
     ref source_type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     ref source_loan = make IndexedCaseLoan {
         expression <- no_node(); array <- no_node(); index <- no_node(); owner_site <- no_node();
-        array_module <- 0:UInt64; array_type <- no_node()
+        array_module <- 0:UInt64; array_type <- no_node(); array_member <- no_node()
     };
     val copies <- !constructs &&
         (describe_prepared_bits_element(nodes, names, facts, input, used, revision, sum_type(), source_loan,
@@ -3996,7 +4035,7 @@ func prepare_indexed_sum_field_write(source:const SourceBytes in S, nodes:const 
     ref record = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     ref destination_loan = make IndexedCaseLoan {
         expression <- no_node(); array <- no_node(); index <- no_node(); owner_site <- no_node();
-        array_module <- 0:UInt64; array_type <- no_node()
+        array_module <- 0:UInt64; array_type <- no_node(); array_member <- no_node()
     };
     if (describe_prepared_bits_element(nodes, names, facts, field.receiver, used, revision, record_type(), destination_loan,
             record) == (NoLexicalArray:LexicalArrayAccess) &&
@@ -4033,7 +4072,7 @@ func remember_indexed_aggregate_destination(nodes:const ExprNodes in N, facts:Co
     -> void where {const owner N, owner F, const owner L, const owner T} {
     facts[destination] <- make IndexedAggregateDestination {
         transfer <- transfer; input <- input; array <- loan.array; index <- loan.index; owner_site <- loan.owner_site;
-        array_module <- loan.array_module; array_type <- loan.array_type; element <- type;
+        array_module <- loan.array_module; array_type <- loan.array_type; array_member <- loan.array_member; element <- type;
         index_binds_storage <- binds_local_storage(nodes, loan.index)
     };
     return
@@ -4063,11 +4102,11 @@ func prepare_indexed_aggregate_copy(nodes:const ExprNodes in N, names:const Name
         (case facts[destination] of { NoConstructorCase -> false; _ -> true })) return false;
     ref target = make IndexedCaseLoan {
         expression <- no_node(); array <- no_node(); index <- no_node(); owner_site <- no_node();
-        array_module <- 0:UInt64; array_type <- no_node()
+        array_module <- 0:UInt64; array_type <- no_node(); array_member <- no_node()
     };
     ref source = make IndexedCaseLoan {
         expression <- no_node(); array <- no_node(); index <- no_node(); owner_site <- no_node();
-        array_module <- 0:UInt64; array_type <- no_node()
+        array_module <- 0:UInt64; array_type <- no_node(); array_member <- no_node()
     };
     ref type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     ref supplied = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
@@ -4081,7 +4120,7 @@ func prepare_indexed_aggregate_copy(nodes:const ExprNodes in N, names:const Name
             true
         };
         _ -> describe_prepared_bits_element(nodes, names, facts, input, used, revision,
-            expected, source, supplied) != (NoLexicalArray:LexicalArrayAccess);
+            0:UInt8, source, supplied) != (NoLexicalArray:LexicalArrayAccess);
     };
     val slot_source <- false;
     if (!prepared && !describe_indexed_case_loan(nodes, names, selected, interfaces, published, input, used,
@@ -4125,7 +4164,7 @@ func prepare_indexed_local_product_copy(nodes:const ExprNodes in N, names:const 
     if (declaration >= source) return false;
     ref loan = make IndexedCaseLoan {
         expression <- no_node(); array <- no_node(); index <- no_node(); owner_site <- no_node();
-        array_module <- 0:UInt64; array_type <- no_node()
+        array_module <- 0:UInt64; array_type <- no_node(); array_member <- no_node()
     };
     ref type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     if (!describe_indexed_case_loan(nodes, names, selected, interfaces, published, destination,
@@ -4606,7 +4645,7 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
             } -> {
                 sum <- kind == SumArrayElement;
                 if (index != no_node() && (kind == ProductArrayElement || sum)) {
-                    remember_bits_array(facts, at, owner_site, type_module, type_identity,
+                    remember_bits_array(facts, at, owner_site, type_module, type_identity, no_node(),
                         if (sum) { sum_type() } else { record_type() }, module, identity, readonly);
                     if (first == no_node()) { (first <- at):void }
                 }

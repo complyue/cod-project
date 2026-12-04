@@ -116,7 +116,7 @@ export data ObjectAggregateOperation =
     CopyCField { offset:UInt64, width:UInt64, } |
     InitializeStoredExtent { operand:UInt64, offset:UInt64, next:UInt64, offset32:UInt64, offset64:UInt64, erased:bool, } |
     ProjectStoredExtent { receiver:UInt64, owner_site:UInt64, offset:UInt64, offset32:UInt64, offset64:UInt64, erased:bool, } |
-    EraseRegionalByteArray { operand:UInt64, } |
+    EraseRegionalArray { operand:UInt64, stride:UInt64, } |
     MeasureRawLayout { receiver:UInt64, size32:UInt64, size64:UInt64, stride:UInt64, } |
     FitFixedExtent { operand:UInt64, size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64, };
 export array ObjectAggregateSites[UInt64]:ObjectAggregateOperation;
@@ -398,7 +398,7 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
             };
             InitializeStoredExtent -> { (commands <- add_commands(commands, 48:UInt64)):void };
             ProjectStoredExtent -> { (commands <- add_commands(commands, 56:UInt64)):void };
-            EraseRegionalByteArray -> { (commands <- add_commands(commands, 12:UInt64)):void };
+            EraseRegionalArray -> { (commands <- add_commands(commands, 16:UInt64)):void };
             ReceiveBitsCall -> { (commands <- add_commands(commands, 3:UInt64)):void };
             ReceiveBitsField { val layout <-, } -> {
                 copy <- copy_command_count(plans, layout);
@@ -1032,6 +1032,8 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
     val fitted_member <- no_node();
     val layout_use <- 0:UInt64;
     val erase_operand <- no_node();
+    val erase_stride <- 1:UInt64;
+    ref erased_element = make DeclaredType { kind <- sum_type(); defining_module <- 0:UInt64; identity <- no_node() };
     for (back in 0:UInt64 .. used) {
         at <- used - back - 1:UInt64;
         if (!prepare_allocation(views, layouts, interfaces, local_types, prefixes, c_layouts, plans,
@@ -1056,7 +1058,14 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             inspect_bounded_erasure(nodes, revision, used, at, assertion)) {
             erase_operand <- assertion.operand;
             if (facts[erase_operand].kind == source_array_loan()) {
-                (plans[at] <- make EraseRegionalByteArray { operand <- erase_operand }):void
+                erase_stride <- 1:UInt64;
+                if (facts[erase_operand].array_element_identity != no_node()) {
+                    erased_element.defining_module <- facts[erase_operand].array_element_module;
+                    erased_element.identity <- facts[erase_operand].array_element_identity;
+                    erase_stride <- packed_element_stride(erased_element, layouts, interfaces, published);
+                    if (erase_stride == 0:UInt64) return at
+                };
+                (plans[at] <- make EraseRegionalArray { operand <- erase_operand; stride <- erase_stride }):void
             } else {
                 if (facts[at].kind == never_result() || facts[erase_operand].kind == fitted_extent() ||
                     facts[at].target_presence == absent_target()) {
