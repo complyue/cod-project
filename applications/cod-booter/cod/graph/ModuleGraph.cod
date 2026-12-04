@@ -193,7 +193,7 @@ using "./../semantics/ExceptionConstruction.cod" { ExceptionConstructionResult, 
 using "./ModuleCompiler.cod" write_bound_commands;
 using "./../object/NativeCommands.cod" {
     NativeCommand, NativeCommands, NativePlan, NativeUnitRow, NativeUnitRows, NativeInitializers, NativeInitializer,
-    NativeLiteralRange, NativeLiteralRanges, text_literal, exception_name, has_native_adapter_name, include_host_launch_path,
+    NativeLiteralRange, NativeLiteralRanges, text_literal, array_literal_text, exception_name, has_native_adapter_name, include_host_launch_path,
 };
 using "./../StringTable.cod" { StringTable, StringSpan, intern_string, string_span, no_string };
 using "./ModuleIndex.cod" {
@@ -642,6 +642,10 @@ func dbmr_literal_count(opcode:UInt8, shape:UInt64) -> UInt64 {
     return 0:UInt64
 }
 
+func has_text_spelling(opcode:UInt8) -> bool {
+    return opcode == text_literal() || opcode == array_literal_text()
+}
+
 func measure_unit_material(commands:const NativeCommands in F, command_count:UInt64, staged_count:UInt64,
     keys:const SourceBytes in G, visits:const Visits in G, visit_count:UInt64, key_used:UInt64,
     interfaces:const ModuleInterfaces in G, prefix:UInt64, spelling_used:UInt64,
@@ -657,7 +661,7 @@ func measure_unit_material(commands:const NativeCommands in F, command_count:UIn
     for (i in 0:UInt64 .. command_count) {
         launch_paths <- include_host_launch_path(launch_paths, commands[i].opcode, commands[i].b);
         literals <- literals + dbmr_literal_count(commands[i].opcode, commands[i].a);
-        if (commands[i].opcode == text_literal()) {
+        if (has_text_spelling(commands[i].opcode)) {
             if (commands[i].b >= commands[i].c || commands[i].c > limit ||
                 commands[i].c - commands[i].b < 2:UInt64) return false;
             (literals <- literals + 1:UInt64):void
@@ -805,7 +809,7 @@ proc publish_unit_material(strings:StringTable in G, source:const SourceBytes in
             if (!publish_dbmr_literals(commands, command_first + i, interfaces, interface_past,
                 visits, visit_count, key_used, module, key_first, key_past, literals, literal_first, literal_index)) return false;
             (literal_index <- literal_index + schema_literals):void
-        } else { if (staged[i].opcode == text_literal()) {
+        } else { if (has_text_spelling(staged[i].opcode)) {
             if (!retain_spelling(strings, source, staged[i].b, staged[i].c, span)) return false;
             literals[literal_index].first <- span.first;
             literals[literal_index].past <- span.past;

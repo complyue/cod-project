@@ -207,13 +207,21 @@ static bool cod_llvm_array_literal(cod_llvm_construction *state, const cod_llvm_
   LLVMTypeRef element = packed ? LLVMInt8TypeInContext(state->session->context) : state->word;
   for (size_t i = 0; i < count; ++i) {
     const cod_llvm_command item = cod_llvm_word_record(unit->records, first_element + i);
-    if (item.opcode != COD_LLVM_ARRAY_LITERAL_ELEMENT || item.b || item.c || item.d ||
-        (packed && item.a > UINT8_MAX)) {
-      free(elements);
-      free(name);
-      return false;
+    if (item.opcode == COD_LLVM_ARRAY_LITERAL_ELEMENT && !item.b && !item.c && !item.d &&
+        (!packed || item.a <= UINT8_MAX)) {
+      if (elements) elements[i] = LLVMConstInt(element, item.a, false);
+      continue;
     }
-    if (elements) elements[i] = LLVMConstInt(element, item.a, false);
+    if (item.opcode == COD_LLVM_ARRAY_LITERAL_TEXT && !packed && !item.a) {
+      LLVMValueRef text = cod_llvm_text_literal(state, item.b, item.c, item.d);
+      if (text) {
+        if (elements) elements[i] = LLVMConstPtrToInt(text, state->word);
+        continue;
+      }
+    }
+    free(elements);
+    free(name);
+    return false;
   }
   if (!global) {
     LLVMValueRef fields[] = {cod_llvm_word(state, count), cod_llvm_word(state, 16),
