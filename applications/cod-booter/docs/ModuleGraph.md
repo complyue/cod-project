@@ -2,6 +2,8 @@
 
 ## Design authority
 
+R111 stages [source acquisition in CoD](#acquiring-an-indexed-source-revision-in-cod) under [P-859](../../../design/DesignAuthorityRegistry.md#p-859). R110 and P-680/P-681 are **continued** for revision identity, matched byte and line loans, diagnostic positions, publication and cleanup. The seed keeps its bootstrap reader. [User decision](../../../CHANGELOG.md#h-cod-first-implementation-20261204)
+
 R110 clears [sharing a completed DBMR schema](#sharing-a-dbmr-schema-across-object-sites) in checked object preparation and emission. R109 and P-680/P-681 are **continued** for revision-bound interfaces and unit publication. The calling site owns its evaluation, validation and cleanup. [W17 review](../../../CHANGELOG.md#k-dbmr-schema-sharing-20261204)
 
 R109 places the workspace budget on the [intrinsic region acquisition](../../../design/ConstructionAndAcquisition.md#arguments-to-built-in-region-construction). R108 is **continued** for the fixed workspace, total byte limit and factory cleanup. The object driver and both readers migrate together. [P-856](../../../design/DesignAuthorityRegistry.md#p-856)
@@ -196,11 +198,20 @@ The [export kind review](../../../CHANGELOG.md#k-booter-export-kinds-20261122) c
 | Responsibility | Implementation |
 | --- | --- |
 | Compiler state and policy | The seed implements its compiler objects and algorithms in C++. The booter implements its module frame, typed workspace, canonical-key comparison and interning, dependency table, traversal, checking, diagnostic selection and publication in CoD. CoD decodes import spellings and decides which exports, interfaces, native units and generated provider content to produce. |
-| Native operations | C performs OS path resolution, lends bounded canonical path bytes and an owned source snapshot with its line index, supplies aligned raw region storage, and exposes the LLVM and file operations the compiler requests. The launcher enters CoD. A synchronous native loan or call to LLVM has its own checked owner, bounds and completion contract. |
+| Native operations | C performs OS path resolution, lends bounded canonical path bytes, supplies raw backing and invokes file and LLVM operations. The current bootstrap source provider also constructs the indexed snapshot. Its [CoD migration](#acquiring-an-indexed-source-revision-in-cod) starts with line indexing. The launcher enters CoD. A synchronous native loan or call to LLVM has its own checked owner, bounds and completion contract. |
 
 CoD selects the root, recurses into each child, interprets source escapes, assigns a diagnostic to the requesting edge and marks the module checked on success. The same division applies to declaration checking, provider generation and object construction. The [standalone build](#standalone-build-cutover) links the three CoD routes and the native services they call.
 
 The [graph namespace](../cod/graph/__modu__.cod) provides the entry and completion checks used by all three commands. The visit driver, workspace planning, selection and publication live under that namespace. Later passes that read the checked tables select the [visit index](../cod/graph/ModuleIndex.cod) and [publication storage](../cod/graph/ModuleExportStorage.cod) directly.
+
+## Acquiring an indexed source revision in CoD
+
+Each successful open publishes one revision. The parser and subsequent diagnostics borrow the same immutable bytes and matching line table for that revision’s lifetime. The [current reader](../../../include/cod_source.h) reads an editable file into owned bytes, checks the opened file’s size and modification time around the read, and builds the index in C. The booter already [looks up positions in CoD](../cod/SourceAccess.cod).
+
+1. Move line-index construction to CoD first. On the migrated booter path, acquire the bytes without building the bootstrap reader’s C index. Build one table in CoD and retain it for later borrows. Use the existing parser and diagnostic path to check empty input, a final LF and the byte column at EOF. The seed can continue to build its own index with the bootstrap reader.
+2. Move revision acquisition, change detection, lifetime and publication into CoD. Use the bundled `os` module for primitives that open and inspect the selected file, read bounded bytes into revision-owned storage, or acquire and release a readonly mapping. Handle short reads and observed changes before publishing. Mapping can supply the bytes directly when the input guarantees immutable backing for the loan’s lifetime. For an ordinary editable file, finish the owned read before lending either buffer.
+
+Run the migrated path in the self-built booter. Retain a revision through an in-place rewrite, truncation or pathname replacement, then diagnose against its original byte and line positions. A detected change during acquisition or a failed index allocation releases partial resources and leaves prior compiler output intact. These are the [existing source-revision controls](../../../CHANGELOG.md#k-native-owned-source-revision-20261202). Production `e-wrks/cod` should reuse the CoD revision code. Exact OS entry names and platform implementations follow their actual consumers.
 
 ## Owners across a visit
 

@@ -1,10 +1,12 @@
 # CoD booter: a compiler application written in CoD
 
-Roadmap revision: 60 · Recorded: 2026-12-01 · Phase: initial seed delivery through alternating booter and seed development.
+Roadmap revision: 61 · Recorded: 2026-12-04 · Phase: initial seed delivery through alternating booter and seed development.
 
 **Compiler design target.** On the command line, `cod` (Compile on Demand) compiles the entry for the host and executes it immediately, leaving no user-facing executable. The planned production command `cfe` (Compile for Ever) builds optimized executables for the host or a supported cross target and saves them for later use. The booter provides one practical code-generation mode. Both bootstrap compilers prioritize Go-like compile speed with moderate runtime performance. User-selectable performance options belong to `cfe`. **The seed’s default bootstrap build produces and keeps the `cod-booter` binary.** [Compiler modes and release milestones](docs/CompilerPipeline.md#default-execution-and-optimized-builds)
 
 ## Design authority
+
+R61 applies [P-859](../../design/DesignAuthorityRegistry.md#p-859) to the [shared runtime and production compiler](#next-stage-repositories-and-native-runtime). R60 and P-593/P-594 are **continued** for seed bootstrap, C provider interfaces and the generic vector workload. CoD owns Reuse management and source-revision policy in both compiler applications. [User decision](../../CHANGELOG.md#h-cod-first-implementation-20261204)
 
 At r60 the [graph storage decision](../../CHANGELOG.md#h-booter-graph-capacity-20261201) places the first implementation of the general `Reuse` mechanism with generic vector. P-643 continues for typed same-owner backing and successful replacement publication. The booter command limits are specified in the [module graph](docs/ModuleGraph.md#graph-and-stringtable-capacity-options).
 
@@ -1169,7 +1171,7 @@ The first [production project scaffold and lookup](../../design/CodProjectStruct
 
 After the split, a change to what a CoD program means belongs in `cod-lang`. Each compiler repository documents how it implements the rule, its current coverage and any known gaps.
 
-New shared native runtime components are written in C. Package authors may implement the [generated C interface](docs/LLVMInterop.md#native-package-providers-for-nominal-regions) in C or C++. The C++ seed, the booter, the future production compiler and foreign adapters consume the same interface. Specify each operation from the runtime behavior its callers need. Package providers keep C++ classes, templates and exception handling inside their C++ components. This choice covers CoD’s LLVM bindings as well as region support.
+The booter and `e-wrks/cod` use CoD for compiler and library operations that the language can express. Develop reusable CoD implementations of [Reuse managers](../../design/ReuseImplementationPlan.md#extraction-boundary) and [source revisions](docs/ModuleGraph.md#acquiring-an-indexed-source-revision-in-cod) on real booter workloads and carry them into the production toolchain. The bundled `os` module supplies the file or mapping primitives needed by the CoD caller. New shared native primitives are written in C. Package authors may implement the [generated C interface](docs/LLVMInterop.md#native-package-providers-for-nominal-regions) in C or C++. The C++ seed, the booter, the future production compiler and foreign adapters consume the same interface. Specify each operation from the runtime behavior its callers need. Package providers keep C++ classes, templates and exception handling inside their C++ components. This choice covers CoD’s LLVM bindings as well as region support.
 
 ### Shared runtime and independent component builds
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-04 — Implement booter and production compiler features in CoD
+
+<a id="h-cod-first-implementation-20261204"></a>
+**H-COD-FIRST-IMPLEMENTATION-20261204.** The project user authorized proceeding on the principle “能CoD实现的部分就不用C/C++” after reviewing the Reuse implementation and the source reader. [Design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50)
+
+[P-859](design/DesignAuthorityRegistry.md#p-859) strengthens the [previous implementation boundary](https://github.com/complyue/cod-project/blob/d9dcd67f5cbd674c7ee9b9812796f005fc573b7d/design/ImplementationArchitecture.md#retiring-shilos) for the booter and `e-wrks/cod`. The [Reuse manager](design/ReuseImplementationPlan.md#extraction-boundary) adapts applicable upstream algorithms in CoD. The [source migration](applications/cod-booter/docs/ModuleGraph.md#acquiring-an-indexed-source-revision-in-cod) moves line indexing first, then revision acquisition and lifetime, onto CoD and the required `os` primitives. Preserve the editable-file snapshot, mapping lifetime for immutable inputs, and the working C++ seed bootstrap.
+
 ## 2026-12-04 — Check floating elements in static array literals
 
 <a id="k-floating-static-arrays-20261204"></a>

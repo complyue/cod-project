@@ -2,6 +2,8 @@
 
 ## Design authority
 
+R236 applies the [CoD implementation rule](#choosing-cod-or-native-code) to the booter, its libraries and production compiler under [P-859](DesignAuthorityRegistry.md#p-859). R235 and P-593/P-594 are **continued** for seed-private C++, host operations and CoD-defined native interfaces. The Reuse manager and indexed source revision establish the first two migration boundaries. [User decision](../CHANGELOG.md#h-cod-first-implementation-20261204)
+
 R235 applies [P-853](DesignAuthorityRegistry.md#p-853) to the regional cycle and scalar-field acceptance cases. R234 is **continued** for target selection, allocation order and failure. A live graph target now has a positive offset. [Decision](../CHANGELOG.md#h-backed-graph-ptr-bits-20261203)
 
 At r234 the [writable growth](#completing-the-writable-array-growth-procedures), [product fill](#product-fills-in-writable-array-growth) and [overlapping transfer](#completing-an-overlapping-byte-transfer) examples identify the r205–r207 proof schedules as historical. R233/P-682/P-683 are **continued** for trusted translation, ordered effects, actual owners and failure behavior. [Editorial correction](../CHANGELOG.md#k-seed-writable-schedules-20261203)
@@ -541,9 +543,15 @@ For dynamic backing reuse the [lexical extent allocator and release list](../cod
 
 In both seed modes preserve the opening bid result 10 and the caller’s 7. In the nested call, the inner callee must receive 10 and read back 12 after its write. The outer callee still sees 10 and the source still contains 7. Exercise mixed scalar and repeated spreads, empty segments, and an index on either side of a segment boundary. A later operand mutating the source must leave earlier prepared values intact. Inject failure acquiring a later nonempty extent and count prefix cleanup, skipped operands and zero callee entries. Compare with a throw after entry where callee cleanup can still read the pack. Verify exact release and caller-visible effects on both paths, default bounds failure, a readonly formal write and an escaping local reference. Replay fixed-family and array controls. [Bounds and allocation failures](ExceptionControl.md#unchecked-bounds-exceptions-and-optional-checks)
 
+## Choosing CoD or native code
+
+Implement operations that CoD can express in ordinary CoD in the booter, its libraries and `e-wrks/cod`. Keep decisions such as which free extent to offer and when a source revision is ready to publish with the CoD code that owns their state. A system call or an operation on a foreign library such as LLVM can require a native entry. Expose the primitive the caller needs through a CoD-defined interface, with its actual owner, access, failure and cleanup contract.
+
+For a working native implementation, migrate at a real caller. Where the intended CoD source encounters a compiler limit, develop the smallest missing capability on that workload. The current implementation can serve bootstrap callers and supply a behavioral comparison during the transition. The seed continues to implement its own compiler internals in C++. The first applications of this rule are [Reuse management](ReuseImplementationPlan.md#extraction-boundary) and [acquiring an indexed source revision](../applications/cod-booter/docs/ModuleGraph.md#acquiring-an-indexed-source-revision-in-cod).
+
 ## Retiring shilos
 
-The shilos C++ library is obsolete. Remove its dedicated fixtures, headers, library and installation targets. For each live caller, identify the operation it still needs before removing its dependency. Implement shared native support in C behind the applicable CoD interface. Prefer CoD for high-level code. The seed implements its own high-level compiler logic in C++.
+The shilos C++ library is obsolete. Remove its dedicated fixtures, headers, library and installation targets. For each live caller, identify the operation it still needs before removing its dependency. Follow the [CoD implementation rule](#choosing-cod-or-native-code) when replacing a live component. Implement the underlying host or foreign-library operation in C when the CoD caller needs it.
 
 Remove the seed’s C++ REPL as a whole, including C++ submission compilation, interactive startup, the eval command, its workspace/cache machinery and dedicated fixtures. Existing user workspace and cache files belong to their owners. A future REPL is a new feature for `e-wrks/cod`. Remove the package manager and its dedicated build, tests and metadata reader. Both compilers retain module selection on [manually prepared inputs](CodProjectStructureAndPkgMgmt.md#directory-layout). Remove obsolete consumers directly where the only behavior they exercise belongs to shilos. Preserve historical experiment inputs and results through their Git revisions. The fixed-capacity [C region service](../include/cod_region_storage.h) supplies working storage. [Fresh DBMR publication](ConstructionAndAcquisition.md#publishing-a-newly-created-dbmr) has its own operation and acceptance.
 
