@@ -17,7 +17,7 @@ using "./NativeDeclarations.cod" {
 using "./GenericTypes.cod" {
     ConcreteMembers, Product, TypeKey, TypeKeys, MemberField, same_type,
     TypeCategory { UnknownType, ScalarType, BitsNominal, ConcreteProductType, ConcreteArrayType, NonBitsNominal },
-    matches_member_application, find_member_field, intrinsic_array_declaration,
+    matches_member_application, find_member_field, intrinsic_array_declaration, array_recipe_past,
 };
 
 array FieldWrites[UInt64]:bool;
@@ -398,17 +398,9 @@ func complete_array(names:const NameBindings in B, schemas:const AggregateFacts 
                 equal_arguments(members.arguments, members.arrays[candidate].arguments, arguments, arity)) return candidate;
         }
     };
-    val count <- rows[header:InterfaceRow].entry_count;
-    if (count > published - header - 1:UInt64 || arity > count) return no_node();
-    if (!(case rows[header:InterfaceRow].payload of {
-        GenericArray { val parameters <-, } -> parameters == arity;
-        _ -> false
-    })) return no_node();
+    val past <- array_recipe_past(rows, published, header, arity);
+    if (past == no_node()) return no_node();
     val parameter <- header + 1:UInt64;
-    for (ordinal in 0:UInt64 .. arity) {
-        if (!(case rows[(parameter + ordinal):InterfaceRow].payload of { RecipeParameter -> true; _ -> false }))
-            return no_node()
-    };
     val member <- layouts.array_count;
     if (member >= members.arrays.size) {
         (layouts.exhausted <- true):void;
@@ -420,7 +412,7 @@ func complete_array(names:const NameBindings in B, schemas:const AggregateFacts 
     members.arrays[member].arity <- arity;
     layouts.array_count <- member + 1:UInt64;
     ref cursor = make TypeCursor {
-        next <- parameter + arity; past <- parameter + count; parameters <- parameter;
+        next <- parameter + arity; past <- past; parameters <- parameter;
         arguments <- arguments; arity <- arity
     };
     if (!read_type(names, schemas, rows, local, imported, ranges, members, layouts, cursor, members.arrays[member].index, depth + 1:UInt64) ||
