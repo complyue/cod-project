@@ -433,6 +433,8 @@ struct CheckedInput {
   bool binding_slot = false;
   // An ordinary record input carries an offset paired with this owner input.
   std::optional<size_t> regional_record_owner = {};
+  // A scalar view may be direct or may carry a locator for this owner role.
+  std::optional<size_t> adaptive_scalar_owner = {};
   bool operator==(const CheckedInput &) const = default;
 };
 struct CheckedFrame {

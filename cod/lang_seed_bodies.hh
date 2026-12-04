@@ -2401,14 +2401,17 @@ class BodyExtraction {
       expect(std::ranges::find(owners(), parameter.name, &OwnerParameter::name) == owners().end(),
              parameter.at, "seed has no lexical shadow of an owner name");
       const auto local = add_input(body_, parameter, type, mode, owner, method_ && method_->product_initializer);
-      if (method_ && aggregate_loan && extraction_.reference_product(type) &&
+      const bool ordinary_loan_transport = method_ && !parameter.owner.empty() &&
           (mode == ArgumentMode::borrowed_read || mode == ArgumentMode::borrowed_ref) &&
-          owner_placement(owner) == OwnerPlacement::region &&
           !method_->source->c_linkage && !method_->source->symbolic && !method_->scope_inputs &&
           !method_->product_initializer && !method_->sum_initializer && !method_->exception_initializer &&
           method_->operation.empty() && method_->here.empty() && method_->result.mode == ResultMode::value &&
-          method_->result.type && (scalar_type(*method_->result.type) || *method_->result.type == Type::void_type))
+          method_->result.type && (scalar_type(*method_->result.type) || *method_->result.type == Type::void_type);
+      if (ordinary_loan_transport && aggregate_loan && extraction_.reference_product(type) &&
+          owner_placement(owner) == OwnerPlacement::region)
         body_.instance.frame.inputs.back().regional_record_owner = owner;
+      if (ordinary_loan_transport && scalar_type(type) && !body_.input_placements.empty())
+        body_.instance.frame.inputs.back().adaptive_scalar_owner = owner;
       if (mode == ArgumentMode::owning_exception) exception_holders_.emplace(*local.place, *local.place);
       if (mode == ArgumentMode::owning_region) body_.instance.frame.region_controllers.emplace(owner, *local.place);
       publish_local(parameter.at, parameter.name, local);
@@ -6392,20 +6395,20 @@ class BodyExtraction {
       binding.nullable = nullable;
       if (fixed && !receiving && initial && type.kind == Type::array)
         binding.regional_inline_array = selected_regional_inline_array(input, *initial);
-      if (!receiving && !value && !nullable && initial->view && !initial->nullable_view &&
-          !initial->prepared_reference && body_.instance.frame.region_controllers.contains(owner) &&
-          (type.kind == Type::product || (fixed && type.kind == Type::array))) {
+      if (!receiving && !value && !null && initial->view && !initial->prepared_reference &&
+          body_.instance.frame.region_controllers.contains(owner)) {
         const auto &selection = ungrouped_expression(input);
         const auto &selected = body_.instance.operations.at(&selection);
         if (binding.regional_inline_array ||
-            (selection.kind == Kind::make_object && type.kind == Type::product &&
-             selection.initializer_block && !selected.callee && selected.regional_storage))
+            (selection.kind == Kind::make_object && type.kind == Type::product && selected.regional_storage) ||
+            (nullable && scalar_type(type) && selection.kind == Kind::call && selected.callee)) {
           binding.retained_regional_target = true;
-        else if (fixed && (type.kind == Type::array || extraction_.reference_product(type)))
+        } else if (fixed && !nullable && (type.kind == Type::array || extraction_.reference_product(type))) {
           binding.retained_regional_target =
             (selection.kind == Kind::field && selected.product_field && selected.regional_storage) ||
             (selection.kind == Kind::name && selected.binding &&
              body_.instance.bindings.at(*selected.binding).retained_regional_target);
+        }
       }
       if (initial && initial->readiness != PayloadReadiness::ready) {
         expect(local_reference_use(expr) == OperandUse::reference_binding, expr.at,
@@ -13525,9 +13528,11 @@ class BodyExtraction {
         operation.allocator_arguments = std::move(arguments);
       }
       body.instance.allocator_roles = completed[i].allocations;
-      for (auto &input : body.instance.frame.inputs)
-        if (body.instance.bindings.at(body.instance.storage.at(input.place).binding).native_reference_slot)
-          input.regional_record_owner.reset();
+      for (auto &input : body.instance.frame.inputs) {
+        if (!body.instance.bindings.at(body.instance.storage.at(input.place).binding).native_reference_slot) continue;
+        input.regional_record_owner.reset();
+        input.adaptive_scalar_owner.reset();
+      }
       body.instance.complete = true;
       program.methods[body.instance.method].instance = i;
       program.instances.push_back(std::move(body.instance));

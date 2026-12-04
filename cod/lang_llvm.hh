@@ -158,6 +158,7 @@ class LLVMEmission {
     llvm::AllocaInst *controller;
     llvm::AllocaInst *offset;
     Type type;
+    bool may_be_direct = false;
   };
   // A checked place role and its native slots describe one lexical binding.
   // Each payload place has its own index, independently of bindings.
@@ -297,7 +298,22 @@ class LLVMEmission {
     const auto &binding = bindings_.at(id);
     if (const auto &loan = binding.regional_loan) {
       auto *owner = load(loan->controller);
-      return region_address(owner, load(loan->offset), graph_size(graph_target_layout(loan->type), owner));
+      auto *offset = load(loan->offset);
+      const auto layout = graph_target_layout(loan->type);
+      if (!loan->may_be_direct) return region_address(owner, offset, graph_size(layout, owner));
+      auto *prior = b_.GetInsertBlock();
+      auto *backed = block("scalar.loan.backed"), *ready = block("scalar.loan.ready");
+      auto *direct = b_.CreateIntToPtr(offset, b_.getPtrTy());
+      b_.CreateCondBr(b_.CreateIsNull(owner), ready, backed);
+      b_.SetInsertPoint(backed);
+      auto *resolved = region_address(owner, offset, graph_size(layout, owner));
+      auto *resolved_from = b_.GetInsertBlock();
+      b_.CreateBr(ready);
+      b_.SetInsertPoint(ready);
+      auto *address = b_.CreatePHI(b_.getPtrTy(), 2);
+      address->addIncoming(direct, prior);
+      address->addIncoming(resolved, resolved_from);
+      return address;
     }
     if (binding.reference_slot) return b_.CreateLoad(b_.getPtrTy(), binding.reference_slot);
     if (binding.direct_place) return binding.direct_place;
@@ -1943,9 +1959,13 @@ class LLVMEmission {
     const auto &fact = checked_.at(&expr);
     if (fact.owners.size() != 1) throw std::logic_error("unchecked reference owner reached native transport");
     const auto &selection = ungrouped_expression(expr);
-    if (selection.kind == Expression::Kind::name && fact.binding)
-      if (const auto &loan = bindings_.at(*fact.binding).regional_loan)
-        return load(loan->controller);
+    if (selection.kind == Expression::Kind::name && fact.binding) {
+      if (const auto &loan = bindings_.at(*fact.binding).regional_loan) {
+        auto *owner = load(loan->controller);
+        if (!loan->may_be_direct) return owner;
+        return b_.CreateSelect(b_.CreateIsNull(owner), owner_identity(*fact.owners.begin(), expr.at), owner);
+      }
+    }
     return owner_identity(*fact.owners.begin(), expr.at);
   }
   static bool uses_here_activation(const CheckedOperation::SuppliedHere &body, const HereEntry &entry) {
@@ -4576,6 +4596,26 @@ class LLVMEmission {
     if (!reachable()) return nullptr;
     return view ? checked_address(input, expr, expr.at) : input;
   }
+  llvm::Value *pack_scalar_loan(llvm::Value *address, const Expression &source) {
+    const auto &fact = checked_.at(&source);
+    auto *direct = pack_view(address, source);
+    if (fact.owners.size() != 1) return direct;
+    if (ungrouped_expression(source).kind == Expression::Kind::name && fact.binding) {
+      if (const auto &loan = bindings_.at(*fact.binding).regional_loan) {
+        auto *owner = load(loan->controller);
+        if (!loan->may_be_direct)
+          return b_.CreateInsertValue(empty_scalar(), regional_locator(owner, address), 0);
+        // The selection word is already in the transport's representation.
+        auto *locator = b_.CreateInsertValue(empty_scalar(), load(loan->offset), 0);
+        return b_.CreateSelect(b_.CreateIsNull(owner), direct, locator);
+      }
+    }
+    const auto owner = *fact.owners.begin();
+    if (fact.regional_storage || (region_controllers_ && region_controllers_->contains(owner)))
+      return b_.CreateInsertValue(empty_scalar(), regional_locator(selected_owner(source), address), 0);
+    return direct;
+  }
+
   llvm::Value *prepare_argument(const Expression &expr, size_t index,
                                 std::vector<llvm::Value *> *current_owners = nullptr, bool save_selection = false,
                                 llvm::AllocaInst *temporary_owner = nullptr) {
@@ -4590,7 +4630,8 @@ class LLVMEmission {
       return argument.reference == Preparation::checked
           ? checked_address(target, true, child.checked_ref_argument.value()) : target;
     };
-    if (call.callee && program_->instances.at(*call.callee).frame.inputs.at(index).regional_record_owner) {
+    const auto *formal = call.callee ? &program_->instances.at(*call.callee).frame.inputs.at(index) : nullptr;
+    if (formal && formal->regional_record_owner) {
       if (!current_owners) throw std::logic_error("regional record argument lacks owner preparation");
       const auto selected = prepare_reference(child);
       if (!reachable()) return nullptr;
@@ -4683,6 +4724,7 @@ class LLVMEmission {
       value = checked_address(value, child, child.at);
     if (save_selection && argument.mode == ArgumentMode::borrowed_handle) value = snapshot_native_handle(value);
     if (text_type(argument.type)) return pack_view(check_selected_target(value), argument.type);
+    if (formal && formal->adaptive_scalar_owner) return pack_scalar_loan(check_selected_target(value), child);
     return pack_view(check_selected_target(value), child);
   }
   std::vector<llvm::Value *> prepare_arguments(const Expression &expr, llvm::Value *first_place = nullptr,
@@ -6472,6 +6514,15 @@ class LLVMEmission {
         b_.CreateStore(owner_identities_.at(*input.regional_record_owner), loan.controller);
         b_.CreateStore(b_.CreateExtractValue(arguments_[i], 0), loan.offset);
         binding.regional_loan = loan;
+      } else if (input.adaptive_scalar_owner) {
+        auto loan = make_regional_loan(place.type);
+        loan.may_be_direct = true;
+        // These private scalar formals use a zero tag for the selected locator.
+        auto *locator = b_.CreateIsNull(b_.CreateExtractValue(arguments_[i], 1));
+        auto *owner = owner_identities_.at(*input.adaptive_scalar_owner);
+        b_.CreateStore(b_.CreateSelect(locator, owner, null_pointer()), loan.controller);
+        b_.CreateStore(b_.CreateExtractValue(arguments_[i], 0), loan.offset);
+        binding.regional_loan = loan;
       }
       if (!input.binding_slot) continue;
       const auto address = view_address(arguments_[i]);
@@ -6493,7 +6544,7 @@ class LLVMEmission {
     for (size_t i = 0; i < arguments_.size(); ++i) {
       const auto &input = frame.inputs[i];
       const auto place = input.place, binding = storage.at(place).binding;
-      if (input.binding_slot || input.regional_record_owner) continue;
+      if (input.binding_slot || input.regional_record_owner || input.adaptive_scalar_owner) continue;
       if (const auto header = span_headers_.find(binding); header != span_headers_.end()) {
         b_.CreateStore(b_.CreateExtractValue(arguments_[i], 0), header->second);
         continue;
