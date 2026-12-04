@@ -1,4 +1,4 @@
-using "./NameResolution.cod" { owned_region_binding, region_identity, callable_binding };
+using "./NameResolution.cod" { owned_region_binding, region_identity, callable_binding, dbmr_publish_binding };
 using "./OperandChecking.cod" { region_consumption_link };
 using "./OperandChecking.cod" { checks_text_assertion, operand_text_intrinsic };
 using "./OperandChecking.cod" { case_item_status, case_match_kind, case_body_use, case_end_reachability, addition_call_kind };
@@ -1829,7 +1829,7 @@ func has_expired_region_loan(nodes:const ExprNodes in N, names:const NameBinding
             region_holder_access(nodes, owner_site) != NotRegionHolder) {
             if (loan_precedes_region_transfer(nodes, names, owner_site, action)) return true;
             call <- region_consumption_link(facts, owner_site);
-            if (call < used && facts[call].call_definition < used &&
+            if (call < used && (facts[call].call_definition < used || names[call].kind == dbmr_publish_binding()) &&
                 names[action].scope == names[call].scope) return true
         };
         (argument <- links[argument].next):void
@@ -2078,7 +2078,7 @@ func requires_live_consumed_region(nodes:const ExprNodes in N, names:const NameB
     where {const owner N, const owner B, const owner L, const owner F, const owner V, const owner X} {
     if (owner_site >= used) return false;
     val call <- region_consumption_link(facts, owner_site);
-    if (call >= used || facts[call].call_definition >= used ||
+    if (call >= used || (facts[call].call_definition >= used && names[call].kind != dbmr_publish_binding()) ||
         region_holder_access(nodes, owner_site) == NotRegionHolder) return false;
     if (sites[at].delayed_action != no_node() || sites[at].supplied_body != no_node() ||
         enclosing_callable(nodes, names, names[at].scope) != enclosing_callable(nodes, names, names[call].scope))
@@ -2128,7 +2128,8 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     };
     val delayed <- sites[at].registration != no_node() || sites[at].delayed_action != no_node() ||
         sites[at].supplied_body != no_node();
-    if (delayed && facts[at].call_definition < used && region_consumption_link(facts, at) != no_node())
+    if (delayed && (facts[at].call_definition < used || names[at].kind == dbmr_publish_binding()) &&
+        region_consumption_link(facts, at) != no_node())
         return unproved_region_after_entry();
     val managed <- at < views.size && (case views[at] of { PreparedManagedArrayConstruction -> true; _ -> false });
     val synchronous_array_allocation <- delayed && sites[at].registration == no_node() &&
@@ -2156,8 +2157,9 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         schema <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node(); ptr_bits <- no_node();
         publish_hint <- no_node(); path <- no_node(); initializers <- no_node(); readonly <- false
     };
-    if (facts[at].kind == owned_region_value() &&
-        inspect_region_construction(nodes, revision, used, at, operation) && operation.path != no_node()) {
+    if (names[at].kind == dbmr_publish_binding() &&
+        names[at].declaration < at || (facts[at].kind == owned_region_value() &&
+        inspect_region_construction(nodes, revision, used, at, operation) && operation.path != no_node())) {
         if (delayed) return unproved_deferred_error();
         val checked <- check_call_completion(nodes, names, links, facts, sites, at,
             0:UInt64, io_exception_identity(), 1:UInt8, used, revision);

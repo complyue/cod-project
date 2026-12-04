@@ -25,7 +25,7 @@ using "./../syntax/ParserStorage.cod" {
     FormalSyntax { OrdinaryFormal }, BindingSyntax { BareBinding, TypedBinding, InvalidBindingSyntax },
     LocalBindingSites, inspect_local_binding, LocalMode { ReferenceLocal, ValueLocal, PointerLocal },
     IndexSites, inspect_index_selection, owner_constraint_syntax,
-    DirectCallSites, direct_invocation, DirectInvocationSyntax { DirectInvocationReady },
+    DirectCallSites, direct_invocation, DirectInvocationSyntax { DirectInvocationReady }, NamedArgumentSites, inspect_named_argument,
     AssignmentSites, inspect_assignment, AssignmentSyntax { PlaceTransfer, PlaceRebind, FieldTransfer, FieldRebind },
     ConstructionSites, inspect_construction, ConstructionSyntax { BracedConstruction, StorageReservation },
     OwnerRootViewSites, inspect_single_owner_root_view, StructuralOwnerSites, inspect_structural_owner,
@@ -47,7 +47,7 @@ using "./../syntax/ParserStorage.cod" {
     DeferSyntax { NotADefer, DeferCall, DeferBody, DeferFallback }
 };
 using "./NameResolution.cod" {
-    named_region_schema, owned_region_binding, owned_region_actual_binding, region_identity,
+    named_region_schema, owned_region_binding, owned_region_actual_binding, region_identity, dbmr_publish_binding,
     NameBindings, NameWork, builtin_bool, builtin_u8, builtin_u32, builtin_u64, builtin_void, record_type,
     find_named_field, locate_named_field, locate_record_field, array_type, formal_binding, ordinary_selection,
     owner_binding, local_binding, callable_binding, here_receiver_binding, native_scalar, record_initializer_label, enclosing_callable,
@@ -130,6 +130,8 @@ export data ConstructorCaseFact =
         field_count:UInt64, first_initializer:UInt64, last_initializer:UInt64,
     } |
     PublishedRegionAcquisition { schema:UInt64, schema_module:UInt64, path:UInt64, ptr_bits:UInt64, } |
+    RegionPublication { schema:UInt64, schema_module:UInt64, source:UInt64, argument:UInt64, path:UInt64, } |
+    RegionPublicationCallee {} |
     WorkspaceRegionLimit { input:UInt64, } |
     RegionLocalAcquisition { input:UInt64, schema:UInt64, schema_module:UInt64, } |
     RegionParameter { schema:UInt64, place:UInt64, } |
@@ -3045,6 +3047,41 @@ func prepare_region_local(nodes:const ExprNodes in N, names:const NameBindings i
     return true
 }
 
+func prepare_region_publication(nodes:const ExprNodes in N, names:const NameBindings in B,
+    facts:ConstructorCaseFacts in F, at:UInt64, used:UInt64, revision:UInt64, report:DeclaredExpressionResult in R)
+    -> bool where {const owner N, const owner B, owner F, owner R} {
+    ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    ref filename = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    ref owner_input = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    ref named = make NamedArgumentSites { operand <- no_node(); label <- no_node() };
+    if (direct_invocation(nodes, revision, used, at, call) != DirectInvocationReady ||
+        inspect_sequence_entry(nodes, revision, used, call.arguments, filename) != ArgumentSequence ||
+        inspect_sequence_entry(nodes, revision, used, filename.previous, owner_input) != ArgumentSequence ||
+        owner_input.previous != no_node() || checked_ref_argument(nodes, call.arguments) ||
+        checked_ref_argument(nodes, filename.previous) ||
+        inspect_named_argument(nodes, revision, at, filename.item, named))
+        return case_problem(report, at, unsupported_owning_region_result());
+    val source <- owner_input.item;
+    if (names[source].kind != owned_region_actual_binding())
+        return case_problem(report, source, unsupported_owning_region_result());
+    val holder <- names[source].declaration;
+    val actual <- region_identity(names, holder);
+    val schema_module <- 0:UInt64;
+    val schema <- case facts[actual] of {
+        RegionLocalAcquisition { val schema <-, val origin <- schema_module, } -> {
+            schema_module <- origin;
+            schema
+        };
+        _ -> no_node()
+    };
+    if (schema == no_node()) return case_problem(report, source, unsupported_owning_region_result());
+    facts[call.callee] <- make RegionPublicationCallee {};
+    (facts[at] <- make RegionPublication {
+        schema <- schema; schema_module <- schema_module; source <- source; argument <- filename.previous; path <- filename.item
+    }):void;
+    return true
+}
+
 func read_region_reference_type(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, field:UInt64, used:UInt64, revision:UInt64, target:DeclaredType in T,
     readonly:bool in R) -> bool where {const owner N, const owner B, const owner E, owner T, owner R} {
@@ -4250,7 +4287,8 @@ export func needs_constructor_case_plan(nodes:const ExprNodes in N, names:const 
             PreparedNativeOperand { val kind <-, } -> kind == record_type();
             _ -> false
         }) return true;
-        if (inspect_region_binding(nodes, revision, used, at, acquisition_site) ||
+        if (names[at].kind == dbmr_publish_binding() ||
+            inspect_region_binding(nodes, revision, used, at, acquisition_site) ||
             (names[at].kind == owned_region_binding() && names[at].declaration == at) ||
             (names[at].kind == owner_binding() && names[at].declaration == at &&
              inspect_signature(nodes, revision, used, at, signature) == StructuralOwnerSignatureClause) ||
@@ -4479,6 +4517,10 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
             if (!prepare_region_local(nodes, names, selected, work, aggregate, facts, interfaces, published,
                 at, acquisition_site, used, revision, report))
                 return false;
+            if (first == no_node()) { (first <- at):void }
+        };
+        if (names[at].kind == dbmr_publish_binding() && names[at].declaration != no_node()) {
+            if (!prepare_region_publication(nodes, names, facts, at, used, revision, report)) return false;
             if (first == no_node()) { (first <- at):void }
         };
         if (inspect_field_selection(nodes, revision, used, at, field)) {

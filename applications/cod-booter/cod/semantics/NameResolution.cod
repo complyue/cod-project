@@ -497,6 +497,7 @@ export func raw_array_fill() -> UInt8 { return 63:UInt8 }
 export func value_symbol_binding() -> UInt8 { return 64:UInt8 }
 export func owned_region_actual_binding() -> UInt8 { return 65:UInt8 }
 export func native_handle_owner() -> UInt8 { return 66:UInt8 }
+export func dbmr_publish_binding() -> UInt8 { return 67:UInt8 }
 export func brand_type(kind:UInt8) -> bool {
     return kind == numeric_brand_type() || kind == opaque_brand_type()
 }
@@ -946,6 +947,15 @@ func live_region_holder(bindings:const NameBindings in B, state:NameState in R,
     return false
 }
 
+func dbmr_publish_spelling(source:const SourceBytes in S, nodes:const ExprNodes in N, name:UInt64)
+    -> bool where {const owner S, const owner N} {
+    val first <- syntax_first(nodes, syntax_len(nodes), name);
+    return syntax_past(nodes, syntax_len(nodes), name) == first + 7:UInt64 &&
+        source[first] == 112:UInt8 && source[first + 1:UInt64] == 117:UInt8 && source[first + 2:UInt64] == 98:UInt8 &&
+        source[first + 3:UInt64] == 108:UInt8 && source[first + 4:UInt64] == 105:UInt8 &&
+        source[first + 5:UInt64] == 115:UInt8 && source[first + 6:UInt64] == 104:UInt8
+}
+
 func resolve_value(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
                     work:const NameWork in W, state:NameState in R, name:UInt64, symbolic:bool, region_receiver:bool) -> void
     where {const owner S, const owner N, owner B, const owner W, owner R} {
@@ -955,6 +965,10 @@ func resolve_value(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
             if (symbolic) { (SelectedSymbol:ModuleNameUse) } else { (SelectedValue:ModuleNameUse) }, symbolic)) {
             if (symbolic && is_function(nodes, enclosing_callable(nodes, bindings, state.scope_node)))
                 { reject_name(state, name, dynamic_symbol_in_function()) };
+            return
+        };
+        if (!symbolic && !region_receiver && dbmr_publish_spelling(source, nodes, name)) {
+            remember(bindings, name, no_node(), dbmr_publish_binding());
             return
         };
         if (bindings[name].kind != enum_value()) { reject_name(state, name, unresolved_name()); } else {
@@ -3878,6 +3892,11 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     resolve_expression(source, nodes, bindings, work, state, callee.index);
                     reject_noncallable_shadow(nodes, bindings, work, state, callee.index);
                     if (state.diagnostic != 0:UInt8) return;
+                    if (bindings[callee.index].kind == dbmr_publish_binding()) {
+                        remember(bindings, at, callee.index, dbmr_publish_binding());
+                        resolve_list(source, nodes, bindings, work, state, arguments.index, true);
+                        return
+                    };
                     {{
                         ref cast = make AssertionSites { operand <- no_node(); annotation <- no_node() };
                         if (inspect_type_assertion(nodes, state.syntax_revision, at, callee.index, cast) &&
@@ -3901,6 +3920,9 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     };
                     resolve_expression(source, nodes, bindings, work, state, callee.index);
                     reject_noncallable_shadow(nodes, bindings, work, state, callee.index);
+                    if (bindings[callee.index].kind == dbmr_publish_binding()) {
+                        remember(bindings, at, callee.index, dbmr_publish_binding())
+                    };
                     return;
                 };
                 (ReturnValue { val value <- value, }) -> {

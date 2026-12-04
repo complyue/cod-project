@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-04 — Publish typed DBMR catalogs in the checked booter
+
+<a id="k-checked-dbmr-publish-20261204"></a>
+**K-CHECKED-DBMR-PUBLISH-20261204.** The checked booter accepts a fixed synchronous `publish(owner, path)` on a writable named-region holder. It shares the typed image recipe with readonly opening and dispatches on the actual owner’s width. It evaluates and checks the filename before handing the release obligation to the native publisher. A path borrowed from the builder remains live through this boundary.
+
+The catalog publishes v1 from RAM and v2 from an anonymous file after growth, with v1 still open. Both widths return 1731 through the seed and checked readers. Collisions leave both files intact. An injected space refusal at the second flush leaves v2 absent and releases both entered owners once. A filename containing NUL reaches no native publication and caller cleanup releases the builder once. Both booter generations reproduce the catalog objects, providers and images. Checked publication rejects readonly holders and use after entry. A retry in a handler with proved pre-entry custody remains follow-up work. [DBMR source and object delivery](applications/cod-booter/docs/ModuleGraph.md#seed-publication-and-typed-reopening)
+
 ## 2026-12-04 — Reopen typed DBMR catalogs in the checked booter
 
 <a id="k-checked-dbmr-open-20261204"></a>
