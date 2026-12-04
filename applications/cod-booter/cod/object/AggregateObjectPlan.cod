@@ -71,7 +71,7 @@ export data ObjectAggregateOperation =
     ReceiveProtectedRegion { call_site:UInt64, } |
     ConstructReferenceRecord {
         owner_site:UInt64, words:UInt64, first:UInt64, root:UInt64, root_offset32:UInt64, root_offset64:UInt64, formal_region:bool,
-        size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64,
+        size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64, lexical_graph:bool,
     } |
     ReadProductRootReceiver { formal:UInt64, } |
     RetainRecordLoan { size32:UInt64, size64:UInt64, } |
@@ -587,7 +587,7 @@ func prepare_placed_product_fields(cases:const ConstructorCaseFacts in C, links:
             plans[at] <- make ConstructReferenceRecord {
                 owner_site <- owner_site; words <- words; first <- first; root <- root;
                 root_offset32 <- root_offset32; root_offset64 <- root_offset64; formal_region <- false;
-                size32 <- size32; align32 <- align32; size64 <- size64; align64 <- align64
+                size32 <- size32; align32 <- align32; size64 <- size64; align64 <- align64; lexical_graph <- false
             };
             return no_node()
         };
@@ -622,7 +622,7 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
     layouts:const AggregateFacts in L, interfaces:const ModuleInterfaces in I,
     local_types:const ModuleInterfaces in K, prefixes:const LayoutPrefixes in B,
     plans:ObjectAggregateSites in P, at:UInt64, record:const DeclaredType in D, owner_site:UInt64,
-    first:UInt64, last:UInt64, formal_region:bool) -> UInt64
+    first:UInt64, last:UInt64, formal_region:bool, lexical_graph:bool) -> UInt64
     where {const owner C, const owner N, const owner L, const owner I, const owner K, const owner B, owner P, const owner D} {
     val published <- prefixes.imported;
     val words <- object_extent(record, layouts, interfaces, published);
@@ -636,6 +636,7 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
         size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64
     };
     val packed <- read_record_layout(record, layouts, interfaces, published, shape);
+    if (lexical_graph && !packed) return at;
     val item <- first;
     val operand <- no_node();
     val field <- no_node();
@@ -651,7 +652,7 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
                 owner_site <- owner_site; words <- words; first <- first; root <- no_node();
                 root_offset32 <- no_node(); root_offset64 <- no_node(); formal_region <- formal_region;
                 size32 <- shape.size32; align32 <- shape.align32;
-                size64 <- shape.size64; align64 <- shape.align64
+                size64 <- shape.size64; align64 <- shape.align64; lexical_graph <- lexical_graph
             };
             return no_node()
         };
@@ -1137,10 +1138,10 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             RegionReferenceInitializer -> {};
             RegionalArrayInitializer -> {};
             ReferenceRecordConstruction {
-                val record <-, val owner_site <-, val first <- first_initializer, val last <- last_initializer, val formal_region <-,
+                val record <-, val owner_site <-, val first <- first_initializer, val last <- last_initializer, val formal_region <-, val lexical_graph <-,
             } -> {
                 problem <- prepare_reference_record(cases, links, layouts, interfaces, local_types, prefixes,
-                    plans, at, record, owner_site, first, last, formal_region);
+                    plans, at, record, owner_site, first, last, formal_region, lexical_graph);
                 if (problem != no_node()) return problem
             };
             ReferenceFieldInitializer -> {};

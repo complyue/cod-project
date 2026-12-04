@@ -148,7 +148,7 @@ export data ConstructorCaseFact =
     } |
     ReferenceRecordConstruction {
         record:DeclaredType, owner_site:UInt64, root_initializer:bool, formal_region:bool, field_count:UInt64,
-        first_initializer:UInt64, last_initializer:UInt64,
+        first_initializer:UInt64, last_initializer:UInt64, lexical_graph:bool,
     } |
     ReferenceFieldInitializer {
         construction:UInt64, field:UInt64, operand:UInt64, target:DeclaredType, readonly:bool, nullable:bool, raw_target:bool,
@@ -722,7 +722,7 @@ func read_workspace_scalar_field(nodes:const ExprNodes in N, names:const NameBin
         (type.kind == builtin_u64() || type.kind == builtin_u32() || type.kind == builtin_bool() || type.kind == builtin_u8())
 }
 
-enum ReferenceRecordSchema:UInt8 { UnrepresentedReferenceRecord, OrdinaryReferenceRecord, RegionalOfferRecord }
+enum ReferenceRecordSchema:UInt8 { UnrepresentedReferenceRecord, OrdinaryReferenceRecord, RegionalOfferRecord, LexicalSelfReferenceRecord }
 
 func published_regional_offer_record(interfaces:const ModuleInterfaces in I, published:UInt64,
     module:UInt64, declaration:UInt64) -> bool where {const owner I} {
@@ -761,11 +761,17 @@ func local_reference_field_record(nodes:const ExprNodes in N, names:const NameBi
     ref field_type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     ref readonly = make bool { false };
     val shape <- UnrepresentedReferenceRecord:ReferenceRecordSchema;
+    val all_self <- fixed_fields;
+    val needs_span <- false;
     val field <- first;
     for (step in 0:UInt64 .. used) {
         if (read_local_reference_field(nodes, names, selected, views, interfaces, published, aggregate,
             field, regional, array, used, revision)) {
-            if (fixed_fields && !array.fixed) return UnrepresentedReferenceRecord:ReferenceRecordSchema;
+            if (fixed_fields) {
+                if (array.target_kind != record_type() || array.target_module != 0:UInt64 ||
+                    array.target_identity != declaration) { (all_self <- false):void };
+                if (!array.fixed) { (needs_span <- true):void }
+            };
             if (array.target_kind == builtin_void()) {
                 (shape <- RegionalOfferRecord:ReferenceRecordSchema):void
             } else {
@@ -777,7 +783,11 @@ func local_reference_field_record(nodes:const ExprNodes in N, names:const NameBi
             if (!read_workspace_scalar_field(nodes, names, selected, field, used, revision, field_type, readonly))
                 return UnrepresentedReferenceRecord:ReferenceRecordSchema
         };
-        if (field == record.entries) return shape;
+        if (field == record.entries) {
+            if (all_self && shape == (OrdinaryReferenceRecord:ReferenceRecordSchema))
+                return LexicalSelfReferenceRecord:ReferenceRecordSchema;
+            return if (needs_span) { UnrepresentedReferenceRecord:ReferenceRecordSchema } else { shape }
+        };
         if (work[field].next <= field) return UnrepresentedReferenceRecord:ReferenceRecordSchema;
         (field <- work[field].next):void
     };
@@ -3233,7 +3243,7 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
     names:const NameBindings in B, selected:const SelectedExports in E, work:const NameWork in W,
     spellings:const SourceBytes in G, spelling_used:UInt64, interfaces:const ModuleInterfaces in G,
     published:UInt64, aggregate:const AggregateFacts in A, views:const SuppliedViews in V, facts:ConstructorCaseFacts in F,
-    at:UInt64, record:const DeclaredType in T, owner_site:UInt64, root_initializer:bool, body:UInt64,
+    at:UInt64, record:const DeclaredType in T, owner_site:UInt64, root_initializer:bool, lexical_graph:bool, body:UInt64,
     used:UInt64, revision:UInt64, report:DeclaredExpressionResult in R) -> bool
     where {const owner S, const owner N, const owner B, const owner E, const owner W, const owner G,
         const owner A, const owner V, owner F, const owner T, owner R} {
@@ -3285,7 +3295,7 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
             facts[at] <- make ReferenceRecordConstruction {
                 record <- record; owner_site <- owner_site; root_initializer <- root_initializer;
                 formal_region <- formal_region; field_count <- count;
-                first_initializer <- first; last_initializer <- tail
+                first_initializer <- first; last_initializer <- tail; lexical_graph <- lexical_graph
             };
             return true
         };
@@ -3308,7 +3318,7 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
                     return case_problem(report, assignment.destination, unsupported_bits_construction())
             } else {
                 if (!read_local_reference_field(nodes, names, selected, views, interfaces, published, aggregate,
-                    field, regional, array, used, revision) || (!array.fixed && owner_site == names[at].scope))
+                    field, regional, array, used, revision) || (!array.fixed && owner_site == names[at].scope && !lexical_graph))
                     return case_problem(report, assignment.destination, unsupported_bits_construction())
             };
             if (array.target_kind == builtin_void()) {
@@ -3643,6 +3653,7 @@ func prepare_product_reference(source:const SourceBytes in S, nodes:const ExprNo
         !aggregate[type.identity].declared_c && case_bits_type(type, aggregate, interfaces, published);
     val reference_record <- false;
     val offer_record <- false;
+    val lexical_graph <- false;
     if (type.defining_module == 0:UInt64) {
         if (type.identity >= used) return true;
         val local_storage <- aggregate[type.identity].storage;
@@ -3652,7 +3663,8 @@ func prepare_product_reference(source:const SourceBytes in S, nodes:const ExprNo
                 val reference_shape <- local_reference_field_record(nodes, names, selected, interfaces, published,
                     aggregate, views, work, type.identity, !regional, regional && !owner_formal, used, revision);
                 reference_record <- reference_shape != (UnrepresentedReferenceRecord:ReferenceRecordSchema);
-                (offer_record <- reference_shape == (RegionalOfferRecord:ReferenceRecordSchema)):void
+                offer_record <- reference_shape == (RegionalOfferRecord:ReferenceRecordSchema);
+                (lexical_graph <- reference_shape == (LexicalSelfReferenceRecord:ReferenceRecordSchema)):void
             };
             if (!reference_record && !placed_bits) return true
         }
@@ -3677,7 +3689,7 @@ func prepare_product_reference(source:const SourceBytes in S, nodes:const ExprNo
     };
     if (reference_record || placed_bits) {
         if (!prepare_reference_record(source, nodes, names, selected, work, spellings, spelling_used,
-            interfaces, published, aggregate, views, facts, input, type, owner_site, false,
+            interfaces, published, aggregate, views, facts, input, type, owner_site, false, lexical_graph,
             syntax.contents, used, revision, report)) return false
     } else {
         if (!prepare_bits_construction(nodes, names, selected, work, interfaces, published, facts,
@@ -4088,7 +4100,7 @@ func prepare_bits_initializers(source:const SourceBytes in S, nodes:const ExprNo
                 type_identity(names, selected, syntax.requested) != type.identity)
                 return case_problem(report, assignment.input, unsupported_bits_construction());
             if (!prepare_reference_record(source, nodes, names, selected, work, spellings, spelling_used,
-                interfaces, published, aggregate, views, facts, assignment.input, type, at, true, syntax.contents,
+                interfaces, published, aggregate, views, facts, assignment.input, type, at, true, false, syntax.contents,
                 used, revision, report)) return false;
             (facts[item] <- make RegionReferenceInitializer {
                 acquisition <- at; field <- field; operand <- assignment.input; value_type <- type
@@ -4269,7 +4281,7 @@ func prepare_nullable_product_input(source:const SourceBytes in S, nodes:const E
                 type_identity(names, selected, syntax.requested) != target.identity)
                 return case_problem(report, syntax.placement, unsupported_bits_construction());
             prepare_reference_record(source, nodes, names, selected, work, spellings, spelling_used,
-                interfaces, published, aggregate, views, facts, input, target, owner_site, false,
+                interfaces, published, aggregate, views, facts, input, target, owner_site, false, false,
                 syntax.contents, used, revision, report)
         };
         _ -> true

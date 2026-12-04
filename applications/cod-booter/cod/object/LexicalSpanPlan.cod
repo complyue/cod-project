@@ -1,8 +1,8 @@
-using "./AggregateObjectPlan.cod" { ObjectAggregateSites, ObjectAggregateOperation { ConstructArray, IndexArray } };
+using "./AggregateObjectPlan.cod" { ObjectAggregateSites, ObjectAggregateOperation { ConstructArray, IndexArray, ConstructReferenceRecord } };
 using "./../semantics/NameResolution.cod" { NameBindings, NameWork, array_receiver_use };
 using "./../semantics/OperandChecking.cod" {
     discarded_result_mode,
-    OperandFacts, is_statement_operand, scalar_kind, source_array_loan, borrowed_ref, independent_value,
+    OperandFacts, is_statement_operand, scalar_kind, source_array_loan, source_product_loan, borrowed_ref, independent_value,
     present_target, local_place, array_slot_alias, array_slot_loan, outbound_array_loan,
     OwnerRequirement { ManagedAllocator, LexicalAllocator },
 };
@@ -18,7 +18,9 @@ using "./../syntax/ParserStorage.cod" {
 };
 using "./../syntax/ParserInput.cod" ParseResult;
 
-export data LexicalSpanPlan { owner:UInt64, role:UInt64, extra_commands:UInt64, }
+export data LexicalSpanPlan {
+    owner:UInt64, role:UInt64, record_type:UInt64, record_extent:UInt64, extra_commands:UInt64,
+}
 
 data SpanCall {
     site:UInt64, receiver:UInt64, actual:UInt64, argument:UInt64, formal:UInt64, role:UInt64,
@@ -189,4 +191,39 @@ export func prepare_lexical_span(nodes:const ExprNodes in N, tree:const ParseRes
             return
         };
     };
+}
+
+export func place_lexical_records(nodes:const ExprNodes in S, names:const NameBindings in N, facts:const OperandFacts in F,
+    places:const ObjectAggregateSites in A, used:UInt64, result:LexicalSpanPlan in P)
+    -> UInt64 where {const owner S, const owner N, const owner F, const owner A, owner P} {
+    for (at in 0:UInt64 .. used) {
+        case places[at] of {
+            ConstructReferenceRecord { val owner_site <-, val size32 <-, val lexical_graph <-, } | lexical_graph -> {
+                if (owner_site != result.owner || facts[at].identity_module != 0:UInt64 ||
+                    (result.record_type != no_node() && result.record_type != facts[at].identity))
+                    return at;
+                result.record_type <- facts[at].identity;
+                (result.record_extent <- size32):void
+            };
+            _ -> {}
+        }
+    };
+    if (result.record_type == no_node()) return no_node();
+    val declaration <- no_node();
+    for (at in 0:UInt64 .. used) {
+        if (facts[at].owner == result.owner && facts[at].kind == source_product_loan() &&
+            facts[at].identity_module == 0:UInt64 && facts[at].identity == result.record_type) {
+            if (names[at].scope == result.owner) {
+                (result.extra_commands <- result.extra_commands + 12:UInt64):void
+            } else {
+                # The spelling row repeats the checked receiver's type but
+                # has no executable scope of its own.
+                declaration <- names[at].declaration;
+                if (names[at].scope != no_node() || declaration >= used ||
+                    names[declaration].scope != result.owner ||
+                    name_syntax(nodes, used, at) != (OrdinaryName:NameSyntax)) return at
+            }
+        }
+    };
+    return no_node()
 }
