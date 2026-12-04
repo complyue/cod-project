@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-04 — Preserve readonly static text across imports
+
+<a id="k-static-text-20261204"></a>
+**K-STATIC-TEXT-20261204.** The seed and checked booter recognize the readonly `static` owner for text literals and ordinary borrowed `String` and `CString` results. A completed static text result keeps its owner through direct imports and source-preserving re-exports. Repeated use of a defining site selects one target in the compiled image. Equal text at separate sites has distinct identity.
+
+The linked manifest checks a re-export, an equal-text site, readonly owner forwarding, `CString` refinement, distinct empty sites and a destination-owned lexical field copy. The seed also translates the regional field copy. The checked compiler reports a located limit for that fresh root initializer. Static array literals and their index defaults remain open. [Checked compiler coverage](applications/cod-booter/docs/ModuleGraph.md#checking-readonly-static-text) · [P-854](design/DesignAuthorityRegistry.md#p-854)
+
 ## 2026-12-04 — Apply written-site numeric defaults to scalar literals
 
 <a id="k-module-numeric-defaults-20261204"></a>

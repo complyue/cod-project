@@ -69,7 +69,8 @@ using "./../semantics/NameResolution.cod" {
     product_application_binding, type_application_binding,
     generic_method_binding, wrong_type_argument_count, invalid_module_tree, enclosing_callable, uninstantiated_method,
     host_argument_projection, bound_host_path,
-    ProductTypeRecovery, text_type, source_place_scalar, is_lexical_builder, owner_binding, ordinary_selection, symbolic_selection, record_type,
+    ProductTypeRecovery, text_type, source_place_scalar, is_lexical_builder, owner_binding, static_owner_binding,
+    ordinary_selection, symbolic_selection, record_type,
 };
 using "./../semantics/NativeDeclarations.cod" {
     NativeDeclarationResult, declared_exception_type, native_declaration_first, unsupported_owning_region_result,
@@ -663,6 +664,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
     val scoped_site <- no_node();
     val marker <- no_node();
     val text <- false;
+    val static_result <- false;
     val product <- false;
     val annotation <- no_node();
     val selection <- no_node();
@@ -756,11 +758,13 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
                 binding_diagnostic(nodes, result, module_binding_failed(), 35:UInt8, at);
                 return false;
             } else {};
+            static_result <- text && bindings[target.owner_name].kind == static_owner_binding();
             if ((text && !signature.readonly) ||
-                bindings[target.owner_name].kind != owner_binding()) {
+                (!static_result && bindings[target.owner_name].kind != owner_binding())) {
                 binding_diagnostic(nodes, result, module_binding_failed(), 101:UInt8, at);
                 return false;
             } else {};
+            if (static_result) { (result.requires_operand_checks <- true):void };
         } else {};
         if (inspect_catch_binding(nodes, revision, used, at, caught) && caught.annotation != no_node()) {
             annotation <- caught.annotation;

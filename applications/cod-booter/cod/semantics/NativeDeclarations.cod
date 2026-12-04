@@ -84,7 +84,7 @@ using "./../syntax/ParserStorage.cod" HandleConstructionSyntax {
     OwnHandleMake, BorrowHandleMake, InvalidHandleConstruction
 };
 using "./../syntax/ParserStorage.cod" LocalMode { ValueLocal };
-using "./NameResolution.cod" { source_call_scalar, source_place_scalar, declares_scalar_loan,
+using "./NameResolution.cod" { source_call_scalar, source_place_scalar, declares_fixed_loan,
     source_aggregate_formal, direct_source_using, unsupported_named_region,
     NameBindings, NameWork, here_receiver_binding, raw_array_fill,
     c_handle_type, handle_binding, formal_binding, local_binding, loop_index, enclosing_callable, host_argument_projection,
@@ -8075,8 +8075,8 @@ func stage_interface(nodes:const ExprNodes in N, names:const NameBindings in B,
             declared_call_result(nodes, names, work, selected, form, used, revision, result_marker)
         };
         # The ordinary checked publisher owns these result and parameter rows.
-        if (result_kind == 0:UInt8 && shape == ModuleCallable && kind == callable_binding() &&
-            declares_scalar_loan(nodes, names, callable.signature, used, revision)) return count;
+        if ((result_kind == 0:UInt8 || text_type(result_kind)) && shape == ModuleCallable && kind == callable_binding() &&
+            declares_fixed_loan(nodes, names, callable.signature, used, revision)) return count;
         # The completed source/object callable publisher owns bottom results.
         if (kind == callable_binding() && result_kind == builtin_bottom()) return count;
         if (source_array_reader && shape == ModuleCallable && result_kind == 0:UInt8) {

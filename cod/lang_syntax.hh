@@ -1132,6 +1132,7 @@ class Parser {
   Token owner_binder_name() {
     auto token = ordinary_name();
     if (token.text == "handle") fail(token.at, "'handle' is reserved for the native C owner");
+    if (token.text == "static") fail(token.at, "'static' is reserved for the image literal owner");
     return token;
   }
   static bool operation_token(const Token &token) {

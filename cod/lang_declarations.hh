@@ -1936,7 +1936,8 @@ class ModuleBinder {
         }
         owners.insert(owner.name);
       }
-      if (!form->result_owner.empty() && !owners.contains(form->result_owner)) fail(form->at, "unknown result owner '" + form->result_owner + "'");
+      if (!form->result_owner.empty() && form->result_owner != "static" && !owners.contains(form->result_owner))
+        fail(form->at, "unknown result owner '" + form->result_owner + "'");
       if (swap_operation(operation)) {
         if (form->result_type && *form->result_type != Type::void_type) fail(form->at, "swap method must return void");
         for (const auto &parameter : form->parameters)
@@ -2015,6 +2016,12 @@ class ModuleBinder {
             (form->result_kind == "ptr" || form->result_kind == "raw ptr") ? ResultMode::borrowed_ptr : ResultMode::borrowed_ref;
         prepared.result.read_only = form->result_const;
       }
+      if (prepared.result.owner == "static" &&
+          (!prepared.result.read_only || prepared.result.mode != ResultMode::borrowed_ref))
+        fail(form->at, "the static owner supplies readonly literal references");
+      if (prepared.result.owner == "static" &&
+          (!prepared.result.type || !text_type(*prepared.result.type) || form->c_linkage || form->symbolic || here))
+        implementation_gap(form->at, "static result outside an ordinary text reference");
       if (form->result_kind == "raw ptr") {
         if (form->c_linkage || form->exporting || form->symbolic || form->implicit_scope || constructor || here ||
             !operation.empty() || !form->type_parameters.empty() || form->result_const ||

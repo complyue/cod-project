@@ -8,7 +8,8 @@ using "./../SourceAccess.cod" { len, same_bytes };
 using "./../syntax/Lexer.cod" { operator_past, bottom_spelling };
 using "ASCII" ASCII {
     UPPER_C, UPPER_F, UPPER_I, UPPER_S, UPPER_U, LOWER_A, LOWER_B, LOWER_D, LOWER_E, LOWER_G, LOWER_I,
-    LOWER_L, LOWER_N, LOWER_O, LOWER_R, LOWER_S, LOWER_T, LOWER_V, LOWER_W, LOWER_Z, DIGIT_2, DIGIT_3, DIGIT_4, DIGIT_6, DIGIT_8
+    LOWER_C, LOWER_L, LOWER_N, LOWER_O, LOWER_R, LOWER_S, LOWER_T, LOWER_V, LOWER_W, LOWER_Z,
+    DIGIT_2, DIGIT_3, DIGIT_4, DIGIT_6, DIGIT_8
 };
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./../syntax/ParserStorage.cod" ArithmeticOperation { Addition };
@@ -503,6 +504,8 @@ export func value_symbol_binding() -> UInt8 { return 64:UInt8 }
 export func owned_region_actual_binding() -> UInt8 { return 65:UInt8 }
 export func native_handle_owner() -> UInt8 { return 66:UInt8 }
 export func dbmr_publish_binding() -> UInt8 { return 67:UInt8 }
+export func static_owner_binding() -> UInt8 { return 68:UInt8 }
+export func static_text_owner() -> UInt64 { return no_node() - 1:UInt64 }
 
 export func bound_dbmr_publication(names:const NameBindings in B, at:UInt64) -> bool where {const owner B} {
     return names[at].kind == dbmr_publish_binding() && names[at].declaration < at
@@ -571,7 +574,7 @@ export func source_place_scalar(kind:UInt8) -> bool {
     return kind == builtin_u64() || kind == builtin_bool()
 }
 
-export func declares_scalar_loan(nodes:const ExprNodes in N, names:const NameBindings in B,
+export func declares_fixed_loan(nodes:const ExprNodes in N, names:const NameBindings in B,
     signature:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B} {
     ref clause = make UInt64 { no_node() };
     if (!find_signature_clause(nodes, revision, used, signature, PointerResultClause, clause) || clause == no_node()) {
@@ -581,12 +584,14 @@ export func declares_scalar_loan(nodes:const ExprNodes in N, names:const NameBin
     ref result = make SignatureSites {
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
     };
-    inspect_signature(nodes, revision, used, clause, result);
+    val shape <- inspect_signature(nodes, revision, used, clause, result);
     ref target = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
     };
-    return inspect_type_annotation(nodes, revision, used, result.annotation, target) &&
-        source_place_scalar(names[target.target_type].kind)
+    if (!inspect_type_annotation(nodes, revision, used, result.annotation, target)) return false;
+    val kind <- names[target.target_type].kind;
+    return source_place_scalar(kind) || (shape == BorrowedResultClause && result.readonly && text_type(kind) &&
+        target.owner_name < used && names[target.owner_name].kind == static_owner_binding())
 }
 
 export func unresolved_name() -> UInt8 { return 1:UInt8; }
@@ -655,6 +660,8 @@ func native_owner_needs_nominal_parent() -> UInt8 { return 240:UInt8 }
 func writable_region_from_readonly_acquisition() -> UInt8 { return 249:UInt8 }
 func numeric_default_type_required() -> UInt8 { return 250:UInt8 }
 func unrepresented_numeric_default() -> UInt8 { return 251:UInt8 }
+func reserved_static_owner() -> UInt8 { return 252:UInt8 }
+func static_owner_cannot_allocate() -> UInt8 { return 253:UInt8 }
 func expected_generic_product() -> UInt8 { return 154:UInt8; }
 export func wrong_type_argument_count() -> UInt8 { return 155:UInt8; }
 func missing_type_arguments() -> UInt8 { return 156:UInt8; }
@@ -873,11 +880,24 @@ func handle_owner_spelling(source:const SourceBytes in S, nodes:const ExprNodes 
         source[first + 4:UInt64] == 108:UInt8 && source[first + 5:UInt64] == 101:UInt8
 }
 
+func static_owner_spelling(source:const SourceBytes in S, nodes:const ExprNodes in N, name:UInt64)
+    -> bool where {const owner S, const owner N} {
+    val first <- syntax_first(nodes, syntax_len(nodes), name);
+    return syntax_past(nodes, syntax_len(nodes), name) - first == 6:UInt64 &&
+        source[first] == LOWER_S && source[first + 1:UInt64] == LOWER_T &&
+        source[first + 2:UInt64] == LOWER_A && source[first + 3:UInt64] == LOWER_T &&
+        source[first + 4:UInt64] == LOWER_I && source[first + 5:UInt64] == LOWER_C
+}
+
 func declare_name(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
                    work:NameWork in W, state:NameState in R, name:UInt64, declaration:UInt64, kind:UInt8,
                    duplicate:UInt8) -> void where {const owner S, const owner N, owner B, owner W, owner R} {
     if (kind == owner_binding() && handle_owner_spelling(source, nodes, name)) {
         reject_name(state, name, reserved_handle_owner());
+        return
+    };
+    if (kind == owner_binding() && static_owner_spelling(source, nodes, name)) {
+        reject_name(state, name, reserved_static_owner());
         return
     };
     val bound <- lookup(source, nodes, work, name, state.first, state.used);
@@ -1073,6 +1093,10 @@ func resolve_value(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
 func resolve_owner(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
                     work:const NameWork in W, state:NameState in R, name:UInt64, owner_past:UInt64, region_placement:bool) -> void
     where {const owner S, const owner N, owner B, const owner W, owner R} {
+    if (static_owner_spelling(source, nodes, name)) {
+        remember(bindings, name, static_text_owner(), static_owner_binding());
+        return
+    };
     if (handle_owner_spelling(source, nodes, name)) {
         remember(bindings, name, no_node(), native_handle_owner());
         return
@@ -1418,7 +1442,7 @@ func resolve_type_annotation(source:const SourceBytes in S, nodes:const ExprNode
         val local_loan <- local_mode == ReferenceLocal || local_mode == PointerLocal || local_mode == RawPointerLocal;
         val placed_reference <- local_loan && (readiness_reference ||
             (local_mode == PointerLocal && source_call_scalar(kind)) || kind == sum_type() || kind == record_type() ||
-            kind == array_type() || type_application_binding(kind) ||
+            kind == array_type() || text_type(kind) || type_application_binding(kind) ||
             (kind == ordinary_selection() && bindings[bindings[sites.target_type].declaration].imported_kind == array_export()));
         resolve_owner(source, nodes, bindings, work, state, sites.owner_name, owner_past, placed_reference);
     };
@@ -2537,6 +2561,10 @@ func resolve_sum_construction(source:const SourceBytes in S, nodes:const ExprNod
     };
     remember(bindings, requested, arm, constructor_type());
     if (construction.placement != no_node()) {
+        if (static_owner_spelling(source, nodes, construction.placement)) {
+            reject_name(state, construction.placement, static_owner_cannot_allocate());
+            return true
+        };
         if (handle_owner_spelling(source, nodes, construction.placement)) {
             reject_name(state, construction.placement, native_owner_cannot_allocate());
             return true
@@ -2662,6 +2690,10 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
     };
     val owner_name <- construction.placement;
     if (owner_name != no_node()) {
+        if (static_owner_spelling(source, nodes, owner_name)) {
+            reject_name(state, owner_name, static_owner_cannot_allocate());
+            return
+        };
         if (handle_owner_spelling(source, nodes, owner_name)) {
             reject_name(state, owner_name, native_owner_cannot_allocate());
             return
