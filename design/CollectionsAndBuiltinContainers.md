@@ -2,9 +2,11 @@
 
 <a id="collections-and-builtin-containers"></a>
 
-Design revision 44 · 2026-12-03 · Source design draft
+Design revision 45 · 2026-12-04 · Source design draft
 
 ## Design authority
+
+R45 records [bundled type names](#public-names) and the [filesystem path vocabulary](#filesystem-paths) under [P-863](DesignAuthorityRegistry.md#p-863) and [P-864](DesignAuthorityRegistry.md#p-864). R44 is **continued** for collection operations, index domains and placement. Check the public vector name alongside Julia’s, and use the package resolver to distinguish path spelling from host resolution. [User decision](../CHANGELOG.md#h-bundled-vocabulary-and-fs-paths-20261204)
 
 R44 applies [P-854](DesignAuthorityRegistry.md#p-854) and [P-855](DesignAuthorityRegistry.md#p-855) to the fulfillment tally, checklist, deque, plotting column and selector examples. R43 is **continued** for the array and vector defaults, key equality, destination ownership, endpoint operations and provider-defined axes. [Collection design review](../CHANGELOG.md#k-collection-literal-alignment-20261203)
 
@@ -122,6 +124,30 @@ Separate list, queue and stack representations would duplicate operations alread
 A **bundled collection** is an ordinary CoD library implementation distributed with CoD. A **collection interface** describes the operations its callers can rely on. A bundled module, another library or an application can provide an implementation. For example, a linked deque can implement push and pop entirely in CoD using ordinary links, owner-scoped allocation and references. Its name and operations need no deque-specific compiler or runtime intrinsic. The booter already contains a linked deque written in CoD. [Deque source](../applications/cod-booter/cod/Deque/__modu__.cod)
 
 Use **builtin** for forms whose semantics CoD defines directly, such as the one-dimensional named array. A bundled collection may use that array or a general language facility such as `raw` storage. Bundling describes how the module is distributed. It implies neither pre-import into a module nor a particular implementation of the underlying storage. [Language-defined forms](#language-defined-forms-used-by-collections)
+
+### Public names
+
+Choose the vocabulary a caller recognizes at the point of use. The bundled sequence, deque, associative table, membership set and plotting interface are `vector`, `deque`, `map`, `set` and `series`. A caller can select the CoD `vector` and a Julia-facing `Vector` in the same module. The [bootstrap Reuse workload](../cod/library/reuse/vector/__modu__.cod) currently exports `Vector`; the public bundled collection is spelled `vector`. The tagged optional follows its familiar constructor vocabulary, `Maybe`, `Just` and `Nothing`. Select the native array as `CArray`, the Julia array as `Array`, and use the intrinsic `array` for a CoD array. FIFO and LIFO callers use the two ends of `deque`. Matrix and tensor vocabulary belongs to the providing library. [Array vocabulary](JuliaPackagePortability.md#library-defined-arrays-and-the-native-c-boundary) · [Collection inventory](#first-edition-scope)
+
+### Filesystem paths
+
+The bundled path library gives three different roles public names. An `FsRoot` denotes a filesystem root as reached in a host namespace, for example the POSIX namespace root, a selected mounted filesystem at `/mnt/data`, a Windows drive root such as `C:\`, or a UNC share root. An ordinary package directory is a `FullPath` and works as the left operand of a join. Recognizing the initial `/` in an absolute spelling needs no OS query. Establishing that an interior directory is a mount point requires mount information from the host. On Windows, `C:out` depends on the drive’s working directory and cannot supply a fully qualified path by itself. [Windows path syntax](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file#fully-qualified-vs-relative-paths)
+
+A `SubPath` is a sequence of relative components. A `FullPath` has a root and a path from it and can name a destination that has yet to be created. Parsing a whole component selects an alternative of the closed sum `PathComponent`: `CurrentDir` for `.`, `ParentDir` for `..`, or `PathName` carrying the component text for names such as `.cod`. The two navigation alternatives have no payload. A caller matching the three cases can render or interpret every step. These spellings are recognized inside filesystem paths. CoD field selection and range expressions retain their grammar. [Sum constructors](DomainLanguageDesign.md#named-sum-constructors)
+
+The ordinary `/` overload concatenates relative components in written order. A root or full path followed by a subpath gives a full path. Two subpaths compose to a subpath. Join is I/O-free. Keep `link/../out` intact so a symlink named `link` can select a different parent during resolution. Preserve a final directory requirement such as `file/.`; resolving it can fail if `file` is a regular file. The current directory in a `CurrentDir` step is the directory reached so far in this path. A bounded view can borrow spelling from its live inputs, or a caller can render a chain once into scratch. A retained path needs backing that covers its lifetime. CoD text and the native pathname boundary follow the [UTF-8 and interior-NUL rules](Utf8Strings.md#operating-system-paths). [Slash family](ScalarUnitsAndIndexTypes.md#eager-arithmetic-and-fixed-operators)
+
+The free procedure `canonicalize(full)` resolves an existing target and returns its canonical absolute spelling as an immutable `FullPath` in the caller’s full lexical scope. Missing targets, denied lookup and other OS resolution failures raise checked `IOException`. Allocation follows the ordinary storage failure rules. Joining a path to pass to a publisher needs no successful lookup of the future destination. [Host path queries](ModuleWorlds.md#host-environment-and-paths)
+
+**Parent at a selected root.** The path module supplies the bits value symbol `@fs_root_parent` of enum type `RootParentMode`. The library supplies `FollowHost` as its ordinary default binding before a query needs it. A caller can install a scoped override with, for example, `effect @fs_root_parent <- StayAtRoot`. `canonicalize` reads the active mode for this invocation. The pure join needs no binding. [Scoped value symbols](SymbolicDynamicScope.md#declaring-a-bits-value-symbol)
+
+| Mode | Result for a parent step whose host lookup would leave the selected root |
+| --- | --- |
+| `FollowHost` (default) | Follow ordinary host lookup. For an accessible `/mnt/out`, `/mnt/data/../out` can resolve to `/mnt/out` when `/mnt/data` is a mount. |
+| `StayAtRoot` | Resolve that step to the selected root and continue there. The example looks up `/mnt/data/out`. |
+| `RejectCrossing` | Raise checked `IOException` at that step even if the outside target exists. |
+
+Apply the mode when resolving a parent step at the actual selected root, including a step reached through symlink resolution. For a host root whose parent is itself, no crossing occurs. Ordinary parent steps elsewhere follow the host. This option governs upward traversal at that root. A symlink can independently select another target. If lookup reaches a different root, the returned full path names the resolved target in the host namespace. A resolved spelling describes the successful query at the time it ran. [Linux mount traversal](https://docs.kernel.org/filesystems/path-lookup.html) · [Booter package resolver](../applications/cod-booter/docs/ModuleGraph.md#using-bundled-filesystem-paths)
 
 ## Workloads for the collection design
 

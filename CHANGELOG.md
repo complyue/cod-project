@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Name bundled collections and model filesystem path components
+
+<a id="h-bundled-vocabulary-and-fs-paths-20261204"></a>
+**H-BUNDLED-VOCABULARY-AND-FS-PATHS-20261204.** The [project user](codex://threads/01a242f1-ed6b-76d0-83cd-56d7783df887) commissioned a bundled path abstraction and collection naming review. In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) the user confirmed the collection names, proposed typed dot and parent components and filesystem roots such as drives and mounts, and chose a symbolic option for mount-parent lookup, delegating its default. [P-863](design/DesignAuthorityRegistry.md#p-863) and [P-864](design/DesignAuthorityRegistry.md#p-864) record D-30r45 and module graph r112. Design chose a closed component sum and ordinary host traversal by default. The [existing package selection and open order](https://github.com/complyue/cod-project/blob/0bc5b2a3c785b42f485afa48ccc8a6fbbe3e7772/applications/cod-booter/docs/ModuleGraph.md#first-dependency-edge) continue through the path-library migration.
+
 ## 2026-12-04 — Fit concrete generic records in their actual owners
 
 <a id="k-concrete-generic-record-fit-20261204"></a>
