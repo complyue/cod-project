@@ -44,7 +44,7 @@ export data ExprPayload =
     | DecimalLiteral {}
     | NameReference {}
     | AppliedType { name:NodeId, arguments:NodeId, }
-    | TypeListItem { previous:NodeLink, item:NodeId, count:UInt64, }
+    | TypeListItem { previous:NodeLink, item:NodeId, fallback:NodeLink, count:UInt64, required:UInt64, }
     | ParseReport { diagnostic:UInt8, }
     | ErrorReport { role:SyntaxRole, report:NodeId, }
     | MisplacedCaseItem { expression:NodeId, }
@@ -1928,6 +1928,33 @@ export func type_list_count(nodes:const ExprNodes in N, at:UInt64) -> UInt64 whe
             _ -> 0:UInt64
         };
         Vacant -> 0:UInt64
+    }
+}
+
+export func type_parameter_default(nodes:const ExprNodes in N, revision:UInt64, at:UInt64) -> UInt64
+    where {const owner N} {
+    if (at >= nodes.size) return no_node();
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            TypeListItem { val fallback <-, } -> case fallback of {
+                LinkTo { val id <- node, } | published_syntax_id(nodes, revision, at, id) -> id.index;
+                _ -> no_node()
+            };
+            _ -> no_node()
+        };
+        Vacant -> no_node()
+    }
+}
+
+export func required_type_argument_count(nodes:const ExprNodes in N, at:UInt64) -> UInt64
+    where {const owner N} {
+    if (at >= nodes.size) return no_node();
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            TypeListItem { val required <-, } -> required;
+            _ -> no_node()
+        };
+        Vacant -> no_node()
     }
 }
 

@@ -1021,7 +1021,7 @@ func parse_numeric_defaults(source:const SourceBytes in S, tokens:const Tokens i
     val end <- first;
     for (ordinal in 0:UInt64 .. past - result.next) {
         if (!parse_identifier(source, tokens, nodes, result, past, expected_type())) return false;
-        append_type_item(nodes, result, tail, ordinal + 1:UInt64);
+        append_type_item(nodes, result, tail, result.root, no_node(), ordinal + 1:UInt64, ordinal + 1:UInt64);
         if (result.diagnostic != 0:UInt8) return false;
         tail <- result.root;
         if (punct_at(source, tokens, result.next, past) == COMMA) {

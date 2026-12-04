@@ -79,7 +79,7 @@ using "./../semantics/NativeDeclarations.cod" {
 using "./../semantics/AggregateSchemas.cod" AggregateFacts;
 using "./ModuleExportStorage.cod" {
     ReceiverImportCheck { ReceiverCallablesReady, NamedPredecessorReady },
-    ModuleInterfaces, generic_type_arity,
+    ModuleInterfaces, find_interface, generic_recipe_arity,
 };
 using "./../semantics/ExceptionPayload.cod" { CaughtFieldUses, CaughtFieldUse { NoCaughtField } };
 using "./../semantics/ExceptionConstructionFacts.cod" ExceptionConstructionFacts;
@@ -423,10 +423,13 @@ func generic_application_diagnostic(nodes:const ExprNodes in N, bindings:const N
     val chosen <- bindings[sites.name].declaration;
     if (bindings[sites.name].kind != ordinary_selection() || chosen >= used ||
         !generic_type_export(selected[chosen:AstRow].kind)) return invalid_module_tree();
-    val arity <- generic_type_arity(interfaces, published, selected[chosen:AstRow].origin_module,
-        selected[chosen:AstRow].identity);
+    val header <- (find_interface(interfaces, published, selected[chosen:AstRow].origin_module,
+        selected[chosen:AstRow].identity)):UInt64;
+    ref required = make UInt64 { 0:UInt64 };
+    val arity <- generic_recipe_arity(interfaces, published, header, required);
     if (arity == no_node()) return unsupported_generic_export();
-    return if (arity == type_list_count(nodes, sites.arguments)) { 0:UInt8 } else { wrong_type_argument_count() }
+    val written <- type_list_count(nodes, sites.arguments);
+    return if (written >= required && written <= arity) { 0:UInt8 } else { wrong_type_argument_count() }
 }
 
 func check_procedure_type(nodes:const ExprNodes in N, bindings:const NameBindings in B,

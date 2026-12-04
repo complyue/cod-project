@@ -4,7 +4,7 @@ using "./GenericTypes.cod" {
     Products, TypeKeys, TypeKey, MemberFields, MemberField, TypeCategory,
     GenericMethodEntry,
     TypeCategory { UnknownType, ScalarType, BitsNominal, NonBitsNominal, ConcreteProductType },
-    matches_member_application, find_member_field, type_argument_ordinal, array_recipe_past,
+    matches_member_application, find_member_field, type_argument_ordinal, array_recipe_past, array_recipe_body,
 };
 using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow,
@@ -527,7 +527,7 @@ func read_named_array_request(rows:const ModuleInterfaces in I, products:const P
     val past <- array_recipe_past(rows, cursor.published, header, arity);
     if (past == no_node() || arity >= cursor.past - cursor.next) return no_node();
     val first <- header + 1:UInt64;
-    val index <- first + arity;
+    val index <- array_recipe_body(rows, header, arity);
     # A raw scalar array needs one index term and one element term.
     if (past - index != 2:UInt64) return no_node();
     ref concrete = make TypeKeys(arity, make TypeKey {

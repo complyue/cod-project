@@ -204,19 +204,27 @@ func parse_named_type_at(source:const SourceBytes in S, tokens:const Tokens in T
     return result.diagnostic == 0:UInt8
 }
 
-export func append_type_item(nodes:ExprNodes in A, result:ParseResult in R, previous:UInt64, count:UInt64) -> void
+export func append_type_item(nodes:ExprNodes in A, result:ParseResult in R,
+    previous:UInt64, item:UInt64, fallback:UInt64, count:UInt64, required:UInt64) -> void
     where {owner A, owner R} {
-    val item <- result.root;
     ref link = make NoLink {};
     if (previous != no_node()) {
         link = make LinkTo { node <- make NodeId { revision <- result.revision; index <- previous } };
         {}
     };
-    append_syntax_node(nodes, result, syntax_first(nodes, result.used, item), syntax_past(nodes, result.used, item),
+    ref default_type = make NoLink {};
+    if (fallback != no_node()) {
+        default_type = make LinkTo { node <- make NodeId { revision <- result.revision; index <- fallback } };
+        {}
+    };
+    val last <- if (fallback == no_node()) { item } else { fallback };
+    append_syntax_node(nodes, result, syntax_first(nodes, result.used, item), syntax_past(nodes, result.used, last),
         make TypeListItem {
             previous <- link;
             item <- make NodeId { revision <- result.revision; index <- item };
+            fallback <- default_type;
             count <- count;
+            required <- required;
         })
 }
 
@@ -250,6 +258,10 @@ func parse_type_list(source:const SourceBytes in S, tokens:const Tokens in T, no
     val previous <- no_node();
     val delimiter <- 0:UInt8;
     val at <- no_node();
+    val item <- no_node();
+    val fallback <- no_node();
+    val defaulted <- false;
+    val required <- 0:UInt64;
     for (ordinal in 0:UInt64 .. past - result.next) {
         at <- result.next;
         if (role == ProductParameters:TypeListRole && at + 2:UInt64 < past && owner_word(source, tokens[at]) &&
@@ -270,7 +282,22 @@ func parse_type_list(source:const SourceBytes in S, tokens:const Tokens in T, no
         } else {
             if (!parse_named_type_at(source, tokens, nodes, result, past, depth)) return false
         };
-        append_type_item(nodes, result, previous, ordinal + 1:UInt64);
+        item <- result.root;
+        fallback <- no_node();
+        if (role != TypeArguments:TypeListRole) {
+            if (punct_at(source, tokens, result.next, past) == EQUAL) {
+                result.next <- result.next + 1:UInt64;
+                if (!parse_named_type_at(source, tokens, nodes, result, past, 1:UInt64)) return false;
+                fallback <- result.root;
+                (defaulted <- true):void
+            } else { if (defaulted) {
+                result.next <- at;
+                result.diagnostic <- 74:UInt8;
+                return false
+            } }
+        };
+        if (!defaulted) { (required <- ordinal + 1:UInt64):void };
+        append_type_item(nodes, result, previous, item, fallback, ordinal + 1:UInt64, required);
         if (result.diagnostic != 0:UInt8) return false;
         delimiter <- punct_at(source, tokens, result.next, past);
         if (delimiter == RIGHT_BRACKET) {

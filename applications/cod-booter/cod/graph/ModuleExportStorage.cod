@@ -177,8 +177,8 @@ export data InterfacePayload =
     ConstructorReference { defining_module:UInt64, declaration:UInt64, } |
     ConstructorInterface { sum_module:UInt64, sum_declaration:UInt64, } |
     ConstructorField { field_kind:UInt8, field_module:UInt64, field_identity:UInt64, mode:FormalMode, readonly:bool, } |
-    GenericProduct { parameters:UInt64, constructor:UInt64, placement_member:UInt64, } |
-    GenericArray { parameters:UInt64, } |
+    GenericProduct { parameters:UInt64, required:UInt64, defaults:UInt64, constructor:UInt64, placement_member:UInt64, } |
+    GenericArray { parameters:UInt64, required:UInt64, defaults:UInt64, } |
     ClosedMemberTerm { marker:UInt64, } |
     GenericCallable {
         parameters:UInt64, constructor_of:UInt64, function_form:bool, null_initialization:bool,
@@ -197,7 +197,7 @@ export data InterfacePayload =
     RecipeBodyEnd {} |
     RecipeReturnNull { owner_role:UInt64, } |
     RecipeNullInitializer { field:UInt64, owner_role:UInt64, } |
-    RecipeParameter {} |
+    RecipeParameter { default_terms:UInt64, } |
     RecipeOwner { readonly:bool, } |
     RecipeRequiredRoot {
         schema_module:UInt64, schema:UInt64, target_module:UInt64, target_declaration:UInt64,
@@ -476,19 +476,31 @@ export func published_region_root(interfaces:const ModuleInterfaces in I, publis
     }
 }
 
-export func generic_type_arity(interfaces:const ModuleInterfaces in I, published:UInt64,
-    module:UInt64, declaration:UInt64) -> UInt64 where {const owner I} {
-    val header <- (find_interface(interfaces, published, module, declaration)):UInt64;
-    if (header == no_node()) return no_node();
-    return case interfaces[header:InterfaceRow].payload of {
-        GenericProduct { val parameters <-, } |
-            interfaces[header:InterfaceRow].interface_kind == generic_product_interface() &&
-            parameters > 0:UInt64 && parameters <= interfaces[header:InterfaceRow].entry_count -> parameters;
-        GenericArray { val parameters <-, } |
-            interfaces[header:InterfaceRow].interface_kind == generic_array_interface() &&
-            parameters > 0:UInt64 && parameters <= interfaces[header:InterfaceRow].entry_count -> parameters;
-        _ -> no_node()
-    }
+export func generic_recipe_arity(interfaces:const ModuleInterfaces in I, published:UInt64,
+    header:UInt64, required:UInt64 in R) -> UInt64 where {const owner I, owner R} {
+    if (header >= published || published > interfaces.size) return no_node();
+    val entries <- interfaces[header:InterfaceRow].entry_count;
+    if (entries > published - header - 1:UInt64) return no_node();
+    val arity <- 0:UInt64;
+    val minimum <- 0:UInt64;
+    val terms <- 0:UInt64;
+    case interfaces[header:InterfaceRow].payload of {
+        GenericProduct { val parameters <-, val required <-, val defaults <-, } -> {
+            arity <- parameters;
+            minimum <- required;
+            (terms <- defaults):void
+        };
+        GenericArray { val parameters <-, val required <-, val defaults <-, } -> {
+            arity <- parameters;
+            minimum <- required;
+            (terms <- defaults):void
+        };
+        _ -> { return no_node() }
+    };
+    if (arity == 0:UInt64 || arity > entries || minimum > arity || terms > entries - arity)
+        return no_node();
+    required <- minimum;
+    return arity
 }
 
 func sum_field_row(row:const ModuleInterfaceRow in R) -> bool where {const owner R} {

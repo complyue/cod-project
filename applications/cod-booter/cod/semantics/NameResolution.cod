@@ -115,6 +115,7 @@ using "./../syntax/ParserStorage.cod" {
     ungrouped,
     local_resource_name, inspect_default_set, BulkSelectionSites, inspect_bulk_selection,
     TypeApplicationSites, GenericProductSites, inspect_type_application, inspect_generic_product, type_list_count,
+    type_parameter_default, required_type_argument_count,
     numeric_default_types,
 };
 using "./../syntax/ParserInput.cod" ParseResult;
@@ -429,6 +430,7 @@ data NameState {
     effect_prefix:UInt64,
     scope_node:UInt64,
     generic_method:UInt64,
+    type_default_before:UInt64,
     inside_type_argument:bool,
     has_closed_application:bool,
     delayed:UInt64,
@@ -1358,7 +1360,8 @@ func resolve_template_application(source:const SourceBytes in S, nodes:const Exp
                 }
             };
             if (parameters == no_node()) { reject_name(state, name, invalid_module_tree()); return };
-            if (count != type_list_count(nodes, parameters)) {
+            if (count > type_list_count(nodes, parameters) ||
+                count < required_type_argument_count(nodes, parameters)) {
                 reject_name(state, at, wrong_type_argument_count());
                 return
             };
@@ -1435,6 +1438,10 @@ func resolve_type_reference(source:const SourceBytes in S, nodes:const ExprNodes
     if (template_scope) {
         val binder <- lookup(source, nodes, work, name, state.module_names, state.first);
         if (binder != no_node()) {
+            if (bindings[binder].declaration >= state.type_default_before) {
+                reject_name(state, name, 254:UInt8);
+                return
+            };
             remember(bindings, name, bindings[binder].declaration, type_parameter_binding());
             return
         }
@@ -5768,7 +5775,7 @@ func resolve_nested_callable(source:const SourceBytes in S, nodes:const ExprNode
     ref body = make NameState {
         syntax_revision <- state.syntax_revision; syntax_used <- state.syntax_used;
         used <- state.used; first <- state.used; module_names <- state.module_names; scope_node <- definition;
-        generic_method <- no_node(); inside_type_argument <- false; has_closed_application <- false;
+        generic_method <- no_node(); type_default_before <- no_node(); inside_type_argument <- false; has_closed_application <- false;
         module_candidates <- state.module_candidates;
         source_only <- state.source_only; local_sum_input <- no_node(); inline_field_input <- no_node(); region_actual <- no_node();
         lexical_reference_initializer <- no_node(); field_reference_initializer <- no_node();
@@ -6036,6 +6043,7 @@ func bind_generic_parameters(source:const SourceBytes in S, nodes:const ExprNode
     };
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
     val count <- type_list_count(nodes, parameters);
+    val first <- parameter;
     for (ordinal in 0:UInt64 .. count) {
         if (inspect_sequence_entry(nodes, revision, form, parameter, entry) != TypeSequence ||
             name_syntax(nodes, form, entry.item) != OrdinaryName) {
@@ -6052,7 +6060,21 @@ func bind_generic_parameters(source:const SourceBytes in S, nodes:const ExprNode
         return false
     };
     state.first <- state.used;
-    (state.scope_node <- form):void;
+    state.scope_node <- form;
+    if (type_parameter_default(nodes, revision, parameters) != no_node()) {
+        parameter <- first;
+        val fallback <- no_node();
+        for (ordinal in 0:UInt64 .. count) {
+            fallback <- type_parameter_default(nodes, revision, parameter);
+            if (fallback != no_node()) {
+                state.type_default_before <- parameter;
+                resolve_type_name(source, nodes, bindings, work, state, fallback);
+                state.type_default_before <- no_node();
+                if (state.diagnostic != 0:UInt8) return false
+            };
+            (parameter <- work[parameter].next):void
+        }
+    };
     return true
 }
 
@@ -6642,7 +6664,7 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         syntax_revision <- tree.revision; syntax_used <- tree.used;
         used <- 0:UInt64; first <- 0:UInt64; module_names <- 0:UInt64; runtime_floor <- 0:UInt64; scope_node <- tree.root;
         postpon_start <- no_node(); numeric_defaults <- no_node();
-        generic_method <- no_node(); inside_type_argument <- false; has_closed_application <- false;
+        generic_method <- no_node(); type_default_before <- no_node(); inside_type_argument <- false; has_closed_application <- false;
         module_candidates <- selected_used != 0:UInt64;
         source_only <- declarations_only; local_sum_input <- no_node(); inline_field_input <- no_node(); region_actual <- no_node();
         lexical_reference_initializer <- no_node(); field_reference_initializer <- no_node();

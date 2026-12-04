@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Complete declared type defaults in the checked booter
+
+<a id="k-checked-nominal-defaults-20261204"></a>
+**K-CHECKED-NOMINAL-DEFAULTS-20261204.** Local and published record and named-array recipes carry trailing defaults from their defining family. Member completion fills the ordered tuple before selecting an identity or layout. An imported closed receiver accepts the same member with either spelling. The linked controls cover `UInt32` and a distinct `VisitId`, private and dependent defaults, a nested application and an indexed read. Required parameters, later references and an entered default cycle receive located diagnostics. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#generic-named-array-members) · [P-854](design/DesignAuthorityRegistry.md#p-854)
+
 ## 2026-12-04 — Translate defining-family type defaults in the seed
 
 <a id="k-seed-nominal-defaults-20261204"></a>
