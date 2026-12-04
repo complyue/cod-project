@@ -355,6 +355,12 @@ struct cod_growable_region {
     size_t limit;
 };
 
+struct cod_file_region {
+    struct cod_growable_region region;
+    size_t file_extent;
+    int file;
+};
+
 static size_t region_mapping_size(size_t required, size_t page_size) {
     const size_t pages = pages_for(required, page_size);
     return pages <= (size_t)PTRDIFF_MAX / page_size ? pages * page_size : 0;
@@ -382,6 +388,45 @@ static cod_region_storage_status grow_region_pages(cod_region_storage *storage, 
     return COD_REGION_STORAGE_OK;
 }
 
+static cod_region_storage_status file_region_error(int error) {
+    return error == ENOSPC || error == EDQUOT ? COD_REGION_STORAGE_NO_SPACE : COD_REGION_STORAGE_IO;
+}
+
+static cod_region_storage_status reserve_file_pages(struct cod_file_region *builder, size_t past) {
+    if (past <= builder->file_extent) return COD_REGION_STORAGE_OK;
+    const size_t past_page = region_mapping_size(past, builder->region.backing.page_size);
+    if (!past_page) return COD_REGION_STORAGE_TOO_LARGE;
+    if (fallocate(builder->file, 0, (off_t)builder->file_extent,
+                  (off_t)(past_page - builder->file_extent)))
+        return file_region_error(errno);
+    builder->file_extent = past_page;
+    return COD_REGION_STORAGE_OK;
+}
+
+static cod_region_storage_status grow_file_region(cod_region_storage *storage, size_t past) {
+    /* A failed remap can leave reserved blocks in the unnamed file. A
+       retry reuses them; only a successful reserve advances storage->used. */
+    const cod_region_storage_status status = reserve_file_pages((struct cod_file_region *)storage, past);
+    if (status != COD_REGION_STORAGE_OK) return status;
+    return grow_region_pages(storage, past);
+}
+
+static void close_file_region(cod_region_storage *storage) {
+    struct cod_file_region *builder = (struct cod_file_region *)storage;
+    close_host_region(storage);
+    close(builder->file);
+}
+
+static uint64_t growable_region_result(cod_region_storage_status status) {
+    switch (status) {
+    case COD_REGION_STORAGE_OK: return 0;
+    case COD_REGION_STORAGE_NO_MEMORY: return COD_RUNTIME_REGION_NO_BACKING;
+    case COD_REGION_STORAGE_NO_SPACE: return COD_RUNTIME_REGION_NO_SPACE;
+    case COD_REGION_STORAGE_IO: return COD_RUNTIME_REGION_IO;
+    default: return COD_RUNTIME_REGION_INVALID;
+    }
+}
+
 static uint64_t reserve_growable_region(cod_region_storage *storage, uint64_t bytes, uint64_t alignment) {
     if (bytes > PTRDIFF_MAX || alignment > _Alignof(max_align_t)) return COD_RUNTIME_REGION_INVALID;
     size_t used = storage->used;
@@ -393,15 +438,75 @@ static uint64_t reserve_growable_region(cod_region_storage *storage, uint64_t by
     const struct cod_growable_region *region = (const struct cod_growable_region *)storage;
     if (used > region->limit) return COD_RUNTIME_REGION_FULL;
 
-    switch (grow_region_pages(storage, used)) {
-    case COD_REGION_STORAGE_OK:
-        storage->used = used;
-        return extent.offset;
-    case COD_REGION_STORAGE_NO_MEMORY:
+    const cod_region_storage_status status = storage->activate(storage, used);
+    if (status != COD_REGION_STORAGE_OK) return growable_region_result(status);
+    storage->used = used;
+    return extent.offset;
+}
+
+static uint64_t acquire_file_region(const char *hint, uint64_t capacity_hint, size_t limit,
+                                    size_t initial_extent, void **result) {
+    if (!hint || !*hint) return COD_RUNTIME_REGION_INVALID;
+    const char *slash = strrchr(hint, '/');
+    if (slash && !slash[1]) return COD_RUNTIME_REGION_INVALID;
+    const long host_page_size = sysconf(_SC_PAGESIZE);
+    if (host_page_size <= 0 || (size_t)host_page_size % _Alignof(max_align_t) != 0)
         return COD_RUNTIME_REGION_NO_BACKING;
-    default:
-        return COD_RUNTIME_REGION_INVALID;
+    const size_t page_size = (size_t)host_page_size;
+    const size_t minimum = region_mapping_size(initial_extent, page_size);
+    if (!minimum) return COD_RUNTIME_REGION_INVALID;
+
+    char *prefix = NULL;
+    const char *directory = ".";
+    if (slash == hint) directory = "/";
+    else if (slash) {
+        prefix = strndup(hint, (size_t)(slash - hint));
+        if (!prefix) return COD_RUNTIME_REGION_NO_BACKING;
+        directory = prefix;
     }
+    const int parent = open(directory, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    const int open_error = errno;
+    free(prefix);
+    if (parent < 0) return growable_region_result(file_region_error(open_error));
+    const int file = openat(parent, ".", O_TMPFILE | O_RDWR | O_CLOEXEC, 0666);
+    const int stage_error = errno;
+    close(parent);
+    if (file < 0) return growable_region_result(file_region_error(stage_error));
+
+    struct cod_file_region *builder = malloc(sizeof(*builder));
+    if (!builder) {
+        close(file);
+        return COD_RUNTIME_REGION_NO_BACKING;
+    }
+    builder->file = file;
+    builder->file_extent = 0;
+    builder->region.backing.page_size = page_size;
+    builder->region.limit = limit;
+    const cod_region_storage_status prealloc = reserve_file_pages(builder, initial_extent);
+    if (prealloc != COD_REGION_STORAGE_OK) {
+        close(file);
+        free(builder);
+        return growable_region_result(prealloc);
+    }
+    size_t length = hinted_region_mapping_size(capacity_hint, page_size);
+    if (length < minimum) length = minimum;
+    void *base = mmap(NULL, length, PROT_READ | PROT_WRITE, MAP_SHARED, file, 0);
+    if (base == MAP_FAILED && length > minimum) {
+        length = minimum;
+        base = mmap(NULL, length, PROT_READ | PROT_WRITE, MAP_SHARED, file, 0);
+    }
+    if (base == MAP_FAILED) {
+        const int map_error = errno;
+        close(file);
+        free(builder);
+        return map_error == ENOMEM ? COD_RUNTIME_REGION_NO_BACKING
+            : growable_region_result(file_region_error(map_error));
+    }
+    builder->region.backing.storage = (cod_region_storage){
+        base, length, 0, grow_file_region, close_file_region, 0
+    };
+    *result = &builder->region.backing.storage;
+    return 0;
 }
 #endif
 #endif
@@ -549,38 +654,76 @@ static cod_region_storage_status grow_lexical_pages(cod_region_storage *storage,
 }
 #endif
 
-uint64_t cod_lang_graph_region_acquire(uint64_t capacity_hint, uint64_t max_backing_size,
-                                      uint64_t ptr_bits, uint64_t root_bytes, uint64_t root_alignment,
-                                      uint64_t workspace, void **result) {
-    if (!result || (ptr_bits != 32 && ptr_bits != 64) || root_bytes > PTRDIFF_MAX ||
-        root_alignment > SIZE_MAX || workspace > 1)
-        return COD_RUNTIME_REGION_INVALID;
+struct cod_graph_layout {
+    size_t limit;
+    size_t initial_extent;
+    size_t root_offset;
+};
 
-    const size_t limit = graph_backing_limit(ptr_bits, max_backing_size);
+static uint64_t graph_region_layout(uint64_t max_backing_size, uint64_t ptr_bits, uint64_t root_bytes,
+                                    uint64_t root_alignment, struct cod_graph_layout *result) {
+    if ((ptr_bits != 32 && ptr_bits != 64) || root_bytes > PTRDIFF_MAX || root_alignment > SIZE_MAX)
+        return COD_RUNTIME_REGION_INVALID;
     size_t initial_extent = sizeof(struct cod_graph_header);
     cod_region_extent root;
     const size_t bytes = root_bytes ? (size_t)root_bytes : 1;
     const cod_region_storage_status layout = cod_region_layout_reserve(
         &initial_extent, PTRDIFF_MAX, bytes, 1, (size_t)root_alignment, &root);
     if (layout != COD_REGION_STORAGE_OK) return COD_RUNTIME_REGION_INVALID;
+    const size_t limit = graph_backing_limit(ptr_bits, max_backing_size);
     if (initial_extent > limit) return COD_RUNTIME_REGION_FULL;
+    *result = (struct cod_graph_layout){limit, initial_extent, root.offset};
+    return 0;
+}
 
-    void *owner;
-    const uint64_t status = workspace
-        ? cod_lang_region_acquire_workspace(limit, initial_extent, &owner)
-        : cod_lang_region_acquire_growable(capacity_hint, limit, initial_extent, &owner);
-    if (status) return status;
-
-    const uint64_t reserved = cod_lang_region_reserve(owner, initial_extent, 1);
+static uint64_t prepare_graph_region(void *owner, const struct cod_graph_layout *layout,
+                                     uint8_t ptr_bits, void **result) {
+    const uint64_t reserved = cod_lang_region_reserve(owner, layout->initial_extent, 1);
     if (reserved != 0) {
         cod_lang_region_release(owner);
-        return reserved == COD_RUNTIME_REGION_NO_BACKING ? reserved : COD_RUNTIME_REGION_INVALID;
+        if (reserved == COD_RUNTIME_REGION_NO_BACKING || reserved == COD_RUNTIME_REGION_NO_SPACE ||
+            reserved == COD_RUNTIME_REGION_IO) return reserved;
+        return COD_RUNTIME_REGION_INVALID;
     }
     write_graph_header(cod_lang_region_address(owner, 0, sizeof(struct cod_graph_header)),
-                       (uint8_t)ptr_bits, root.offset);
-    ((cod_region_storage *)owner)->graph_ptr_bits = (uint8_t)ptr_bits;
+                       ptr_bits, layout->root_offset);
+    ((cod_region_storage *)owner)->graph_ptr_bits = ptr_bits;
     *result = owner;
     return 0;
+}
+
+uint64_t cod_lang_graph_region_acquire(uint64_t capacity_hint, uint64_t max_backing_size,
+                                      uint64_t ptr_bits, uint64_t root_bytes, uint64_t root_alignment,
+                                      uint64_t workspace, void **result) {
+    if (!result || workspace > 1) return COD_RUNTIME_REGION_INVALID;
+    struct cod_graph_layout layout;
+    const uint64_t layout_status = graph_region_layout(max_backing_size, ptr_bits, root_bytes, root_alignment, &layout);
+    if (layout_status) return layout_status;
+    void *owner;
+    const uint64_t status = workspace
+        ? cod_lang_region_acquire_workspace(layout.limit, layout.initial_extent, &owner)
+        : cod_lang_region_acquire_growable(capacity_hint, layout.limit, layout.initial_extent, &owner);
+    if (status) return status;
+    return prepare_graph_region(owner, &layout, (uint8_t)ptr_bits, result);
+}
+
+uint64_t cod_lang_dbmr_region_acquire(const char *publish_hint, uint64_t capacity_hint,
+                                     uint64_t max_backing_size, uint64_t ptr_bits,
+                                     uint64_t root_bytes, uint64_t root_alignment, void **result) {
+    if (!result) return COD_RUNTIME_REGION_INVALID;
+    struct cod_graph_layout layout;
+    const uint64_t layout_status = graph_region_layout(max_backing_size, ptr_bits, root_bytes, root_alignment, &layout);
+    if (layout_status) return layout_status;
+#if defined(__linux__) && defined(MAP_ANONYMOUS)
+    void *owner;
+    const uint64_t status = acquire_file_region(publish_hint, capacity_hint, layout.limit, layout.initial_extent, &owner);
+    if (status) return status;
+    return prepare_graph_region(owner, &layout, (uint8_t)ptr_bits, result);
+#else
+    (void)publish_hint;
+    (void)capacity_hint;
+    return COD_RUNTIME_REGION_IO;
+#endif
 }
 
 uint64_t cod_lang_graph_region_ptr_bits(const void *owner) {
@@ -599,7 +742,8 @@ uint64_t cod_lang_region_reserve(void *owner, uint64_t bytes, uint64_t alignment
     if (!owner) return COD_RUNTIME_REGION_FULL;
 #if defined(__linux__) && defined(MAP_ANONYMOUS)
     cod_region_storage *storage = owner;
-    if (storage->activate == grow_region_pages) return reserve_growable_region(storage, bytes, alignment);
+    if (storage->activate == grow_region_pages || storage->activate == grow_file_region)
+        return reserve_growable_region(storage, bytes, alignment);
     if (storage->activate == grow_lexical_pages) {
         const uint64_t offset = cod_lang_lexical_span_reserve((cod_lang_lexical_span *)storage, bytes, alignment);
         return offset == COD_RUNTIME_REGION_FULL ? COD_RUNTIME_REGION_NO_BACKING : offset;
@@ -627,7 +771,7 @@ uint64_t cod_lang_region_remaining(const void *owner) {
     const cod_region_storage *storage = owner;
     size_t capacity = storage->capacity;
 #if defined(__linux__) && defined(MAP_ANONYMOUS)
-    if (storage->activate == grow_region_pages) {
+    if (storage->activate == grow_region_pages || storage->activate == grow_file_region) {
         const struct cod_growable_region *region = (const struct cod_growable_region *)storage;
         if (region->limit < capacity) capacity = region->limit;
     }

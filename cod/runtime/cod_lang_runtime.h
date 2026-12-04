@@ -34,6 +34,8 @@ void *cod_lang_region_acquire(uint64_t capacity);
 #define COD_RUNTIME_REGION_FULL UINT64_MAX
 #define COD_RUNTIME_REGION_NO_BACKING (UINT64_MAX - UINT64_C(1))
 #define COD_RUNTIME_REGION_INVALID (UINT64_MAX - UINT64_C(2))
+#define COD_RUNTIME_REGION_NO_SPACE (UINT64_MAX - UINT64_C(3))
+#define COD_RUNTIME_REGION_IO (UINT64_MAX - UINT64_C(4))
 #define COD_RUNTIME_REGION_NO_LIMIT UINT64_MAX
 /* Private Linux acquisition. Initial extent is the checked end of the first
    allocation. NO_LIMIT omits the hard budget. Returns zero and publishes the
@@ -49,6 +51,11 @@ uint64_t cod_lang_region_acquire_workspace(uint64_t max_capacity, uint64_t initi
 uint64_t cod_lang_graph_region_acquire(uint64_t capacity_hint, uint64_t max_backing_size,
                                       uint64_t ptr_bits, uint64_t root_bytes, uint64_t root_alignment,
                                       uint64_t workspace, void **result);
+/* Acquire private file backing on the publication hint's filesystem. The
+   hint need not exist. The builder holds no public name. */
+uint64_t cod_lang_dbmr_region_acquire(const char *publish_hint, uint64_t capacity_hint,
+                                     uint64_t max_backing_size, uint64_t ptr_bits,
+                                     uint64_t root_bytes, uint64_t root_alignment, void **result);
 /* Ordinary native work storage has width zero. */
 uint64_t cod_lang_graph_region_ptr_bits(const void *owner);
 /* The owner must be a live graph backing. The root offset is always positive. */

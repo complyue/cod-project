@@ -15,7 +15,9 @@ typedef enum cod_region_storage_status {
   COD_REGION_STORAGE_INVALID,
   COD_REGION_STORAGE_TOO_LARGE,
   COD_REGION_STORAGE_NO_MEMORY,
-  COD_REGION_STORAGE_FULL
+  COD_REGION_STORAGE_FULL,
+  COD_REGION_STORAGE_NO_SPACE,
+  COD_REGION_STORAGE_IO
 } cod_region_storage_status;
 
 /* Initialize the control record to zero before first use. One caller owns

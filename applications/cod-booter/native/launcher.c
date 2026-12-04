@@ -64,6 +64,8 @@ static const char *scratch_error(uint32_t code) {
     case COD_REGION_STORAGE_TOO_LARGE: return "layout is too large";
     case COD_REGION_STORAGE_NO_MEMORY: return "out of memory";
     case COD_REGION_STORAGE_FULL: return "layout exceeds region capacity";
+    case COD_REGION_STORAGE_NO_SPACE: return "filesystem space exhausted";
+    case COD_REGION_STORAGE_IO: return "backing I/O failed";
     default: return "allocation failed";
     }
 }
