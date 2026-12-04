@@ -2,6 +2,8 @@
 
 ## Design authority
 
+R112 applies [P-864](../../../design/DesignAuthorityRegistry.md#p-864) to [typed paths in package resolution](#using-bundled-filesystem-paths). R111 and P-680/P-681 are **continued** for source-open order, canonical graph keys, diagnostics and atomic publication. [User decision](../../../CHANGELOG.md#h-bundled-vocabulary-and-fs-paths-20261204)
+
 R111 stages [source acquisition in CoD](#acquiring-an-indexed-source-revision-in-cod) under [P-859](../../../design/DesignAuthorityRegistry.md#p-859). R110 and P-680/P-681 are **continued** for revision identity, matched byte and line loans, diagnostic positions, publication and cleanup. The seed keeps its bootstrap reader. [User decision](../../../CHANGELOG.md#h-cod-first-implementation-20261204)
 
 R110 clears [sharing a completed DBMR schema](#sharing-a-dbmr-schema-across-object-sites) in checked object preparation and emission. R109 and P-680/P-681 are **continued** for revision-bound interfaces and unit publication. The calling site owns its evaluation, validation and cleanup. [W17 review](../../../CHANGELOG.md#k-dbmr-schema-sharing-20261204)
@@ -613,6 +615,12 @@ Keep the written import and span for diagnostics. A package warning can need the
 **Storage for the first edge.** The delivery workload uses a real in-memory region for G. It stores canonical key bytes, visit states and the published ranges needed after F or S ends. Links and ranges in G must survive relocation. Resolve them against the live G and form bounded native views only for the call that uses them. For table growth within available regional storage, construct a replacement, transfer the published prefix and install the new table after success. Growth of a table confers no permission to resize the underlying region in place. Across child reentry retain stable IDs and reacquire views from G afterwards.
 
 An isolated root-to-child probe may use named arrays in the compilation's lexical scope to verify CoD path selection, interning, traversal and handler restoration with real files. Keep the same graph operations and verify regional placement, relocation, actual-owner bounds and release on the delivery path. An absolute element pointer in a lexical array descriptor cannot be stored as a regional link. Bring the intended regional source and the smallest required seed increment into the next review together.
+
+### Using bundled filesystem paths
+
+Classify the decoded module request before converting it into a filesystem path. The written `./` selects the importer’s directory. A namespace request retains its package eligibility, ambiguity, shadow warning and bundled fallback. Compose the resulting relative filesystem spelling with the actual directory using the [bundled path library](../../../design/CollectionsAndBuiltinContainers.md#filesystem-paths). Use the same join to probe a candidate and to spell that candidate in [ambiguity and shadow diagnostics](../cod/packages/PackageGraphPaths.cod). Package discovery also appends `.cod/packages` and a directory entry to a selected project directory. A directory entry supplied as one name stays one component. Preserve the written request and its source span independently of both candidate and canonical spellings.
+
+Exercise the importer-relative and namespace cases with the same suffix, two package claimants, a symlink spelling, and lookup of a missing candidate followed by the bundled fallback. Reuse bounded inputs or caller-owned scratch across probes. Copy into graph or diagnostic storage only the spelling that must survive. Root opening still precedes canonicalization, successful canonical bytes identify the visit, and a provider output path may name a directory or file to be created.
 
 ### First-edge implementation
 
