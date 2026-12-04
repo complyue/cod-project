@@ -20,6 +20,11 @@
 <a id="k-checked-nominal-defaults-20261204"></a>
 **K-CHECKED-NOMINAL-DEFAULTS-20261204.** Local and published record and named-array recipes carry trailing defaults from their defining family. Member completion fills the ordered tuple before selecting an identity or layout. An imported closed receiver accepts the same member with either spelling. The linked controls cover `UInt32` and a distinct `VisitId`, private and dependent defaults, a nested application and an indexed read. Required parameters, later references and an entered default cycle receive located diagnostics. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#generic-named-array-members) · [P-854](design/DesignAuthorityRegistry.md#p-854)
 
+## 2026-12-04 — Preserve the bundled byte vector's index domain
+
+<a id="k-vector-index-storage-20261204"></a>
+**K-VECTOR-INDEX-STORAGE-20261204.** The bundled `vector[T, I]` stores a `VectorCells[T, I]` reference, and both families default to `UInt32`. Placed byte-vector field access preserves the completed index type. The linked workload reads and writes through the backing field, replaces the branded backing after a forced move, and reads the default-index vector under the same owner. It uses the compiler's `VisitId` with byte elements at both owner widths. The managed multi-root workload explicitly selects `UInt64` and preserves its capacity limits. Support for `VisitSlot` backing and ordinary vector bracket dispatch remains open. [Workload](applications/cod-booter/workloads/vector-index-storage.cod) · [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#generic-regional-product-members)
+
 ## 2026-12-04 — Separate set interfaces from hash and tree providers
 
 <a id="h-set-families-20261204"></a>

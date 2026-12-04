@@ -15354,7 +15354,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 copy_fact(facts, at, formal);
                 return 0:UInt8
             };
-            ProductMemberField { val receiver <-, val member <-, val owner_site <-, val kind <-, val array_member <-,
+            ProductMemberField { val receiver <-, val member <-, val owner_site <-, val kind <-, val array_member <-, val index <-,
                 val readonly <-, val fixed <-, val formal_owner <-, val raw_target <-, } -> {
                 if (receiver >= at) return unsupported_product_layout();
                 if (facts[receiver].kind == never_result()) { copy_fact(facts, at, receiver); return 0:UInt8 };
@@ -15373,7 +15373,9 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 set_fact(facts, at, source_array_loan(), borrowed_ref(), owner_site, no_node(), 0:UInt8);
                 facts[at].array_member <- array_member;
                 facts[at].array_scalar <- scalar_u8();
-                facts[at].array_index_backing <- builtin_u64();
+                facts[at].array_index_module <- index.defining_module;
+                facts[at].array_index_identity <- index.identity;
+                facts[at].array_index_backing <- index.backing;
                 if (raw_target) {
                     (facts[at].array_place <- with_array_payload_readiness(facts[at].array_place, (RawArrayElements:PayloadReadiness))):void
                 };

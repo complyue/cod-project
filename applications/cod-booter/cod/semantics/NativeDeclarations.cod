@@ -4,7 +4,7 @@ using "./NameResolution.cod" is_array_construction;
 using "./../graph/ModuleExportStorage.cod" ExportRow;
 using "./NameResolution.cod" TypeAssertionSelection { ConstantNumericAssertion };
 using "./NameResolution.cod" { owned_region_binding, size_member_spelling, sum_constructor_binding };
-using "./GenericTypes.cod" { ConcreteMembers, TypeCategory { ScalarType, BitsNominal, NonBitsNominal } };
+using "./GenericTypes.cod" { ConcreteMembers, TypeKey, TypeCategory { ScalarType, BitsNominal, NonBitsNominal } };
 using "./../syntax/ParserStorage.cod" { FieldSelectionSites, inspect_field_selection };
 using "./NameResolution.cod" { brand_type, numeric_brand_type, builtin_bottom };
 using "./../syntax/ParserStorage.cod" BindingSyntax { InvalidBindingSyntax };
@@ -2724,19 +2724,19 @@ func inspect_array_source(nodes:const ExprNodes in N, revision:UInt64, used:UInt
     return reuser != no_node()
 }
 
-func completed_array_index(members:const ConcreteMembers in M, member:UInt64, work:const NameWork in W,
+export func completed_array_index(key:const TypeKey in M, work:const NameWork in W,
     contracts:const ModuleInterfaces in C, published:UInt64, visit_module:UInt64, index:ArrayIndexDomain in D) -> bool
     where {const owner M, const owner W, const owner C, owner D} {
-    val category <- members.arrays[member].index.category;
-    val kind <- members.arrays[member].index.type_kind;
+    val category <- key.category;
+    val kind <- key.type_kind;
     if (category == ScalarType && (kind == builtin_u64() || kind == builtin_u32())) {
         (index.backing <- kind):void;
         return true
     };
     if (category != BitsNominal || kind != numeric_brand_type()) return false;
-    val origin <- members.arrays[member].index.module;
+    val origin <- key.module;
     val module <- if (origin == visit_module) { 0:UInt64 } else { origin };
-    val identity <- members.arrays[member].index.identity;
+    val identity <- key.identity;
     index.defining_module <- module;
     index.identity <- identity;
     val backing <- brand_backing(work, contracts, published, kind, module, identity);
@@ -2770,7 +2770,7 @@ func seal_named_array_schema(members:const ConcreteMembers in M, aggregate:const
         defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8
     };
     if ((!scalars && !nominal && !static_strings) ||
-        !completed_array_index(members, member, work, contracts, published, visit_module, index)) {
+        !completed_array_index(members.arrays[member].index, work, contracts, published, visit_module, index)) {
         reject_declaration(report, at, unsupported_ordinary_construction());
         return false
     };
