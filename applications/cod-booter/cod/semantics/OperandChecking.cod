@@ -22,7 +22,7 @@ using "./../graph/ModuleExportStorage.cod" {
     RecipeResultMode { ValueRecipe, PointerRecipe },
     InterfacePayload { GenericCallable, RecipeApplication, RecipeParameter, RecipeTypeParameter, RecipeBuiltin, RecipeNominal,
         RecipeOwner, RecipeFormal, RecipeResult, RecipeReturnNull,
-        RecipeBodyMake, RecipeBodyRawTarget, RecipeBodyLayoutReturn, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyEnd },
+        RecipeBodyMake, RecipeBodyRawTarget, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyEnd },
 };
 using "./GenericTypes.cod" { Products, ArrayMembers, TypeKeys, TypeKey, MemberFields,
     TypeCategory { UnknownType, BitsNominal, NonBitsNominal, ScalarType, ConcreteArrayType, ConcreteProductType }, matches_member_application };
@@ -12800,7 +12800,7 @@ func generic_call_signature(interfaces:const ModuleInterfaces in I, header:UInt6
     };
     for (row in header + 1:UInt64 .. past) {
         if (signature.body == no_node() && (case interfaces[row:InterfaceRow].payload of {
-            RecipeBodyMake -> true; RecipeBodyRawTarget -> true; RecipeBodyLayoutReturn -> true; RecipeBodyStore -> true; RecipeBodyReturn -> true; RecipeBodyCase -> true; RecipeBodyEnd -> true; _ -> false
+            RecipeBodyMake -> true; RecipeBodyRawTarget -> true; RecipeBodyLayoutReturn -> true; RecipeBodyCountedLayoutReturn -> true; RecipeBodyStore -> true; RecipeBodyReturn -> true; RecipeBodyCase -> true; RecipeBodyEnd -> true; _ -> false
         })) { (signature.body <- row):void };
         case interfaces[row:InterfaceRow].payload of {
             RecipeResult -> {

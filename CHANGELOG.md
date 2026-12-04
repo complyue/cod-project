@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Return counted layouts from imported generic helpers
+
+<a id="k-counted-generic-layout-20261204"></a>
+**K-COUNTED-GENERIC-LAYOUT-20261204.** An imported one-parameter generic helper can size a typed-null intrinsic array of `UInt8` or `UInt64` from an independent count. Both checked generations produce the same linked objects and providers for explicit and default axes, both owner widths and sizes above the owner's remaining budget. An unrepresentable count raises `InvalidCapacityError` at the defining query, including when the method is emitted in an importing unit. [Checked profile](applications/cod-booter/docs/ModuleGraph.md#querying-concrete-raw-layouts) · [P-858](design/DesignAuthorityRegistry.md#p-858)
+
 ## 2026-12-04 — Build the booter's source line index in CoD
 
 <a id="k-cod-source-line-index-20261204"></a>
