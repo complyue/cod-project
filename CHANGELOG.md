@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-04 — Acquire private DBMR builders in the checked booter
+
+<a id="k-checked-dbmr-builder-20261204"></a>
+**K-CHECKED-DBMR-BUILDER-20261204.** The checked booter evaluates `publish_hint` as a readonly text selection in written option order. It validates the path before subsequent options and resolves its original owner and byte extent again before native acquisition. A later option can grow the hint's actual owner. The checked builder raises `DiskSpaceExhaustedError` for space or quota exhaustion and `BackingIOError` for other private backing faults. A shared growth helper keeps its existing checked signature. A handled failure preserves the old graph, and an abrupt initializer releases the unfinished file-backed owner once.
+
+Both compilers link the two-width catalog and preserve the selected path through a real move. Local regional text copies use the shared owner-aware reservation and copy, and local text bindings resolve their current target after growth and rebinding. The linked controls distinguish initial and growth I/O faults, disk/quota refusal, the hard backing budget and NUL validation before width checking. Typed source publication and reopening still require compiler-generated image identities and validators. [Checked construction](applications/cod-booter/docs/ModuleGraph.md#checking-a-direct-named-region-acquisition) · [Private backing failures](design/ConstructionAndAcquisition.md#private-backing-io-failures)
+
 ## 2026-12-04 — Acquire private DBMR backing and migrate intrinsic region construction
 
 <a id="k-intrinsic-dbmr-native-and-construction-20261204"></a>

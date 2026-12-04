@@ -693,14 +693,11 @@ class LLVMEmission {
     auto *backing = region ? load(storage_.at(allocator.place)) : lexical_allocation_owner();
     return pack_allocation_capability(region, backing);
   }
-  llvm::Value *reserve_region_extent(llvm::Value *backing, llvm::Value *bytes, llvm::Value *alignment,
-                                     const Location &at) {
-    auto reserve = runtime("cod_lang_region_reserve", b_.getInt64Ty(),
-        {b_.getPtrTy(), b_.getInt64Ty(), b_.getInt64Ty()});
-    auto *offset = b_.CreateCall(reserve, {backing, bytes, alignment});
-    check_region_backing(offset, at);
+  void check_region_reservation(llvm::Value *backing, llvm::Value *bytes, llvm::Value *status,
+                                const Location &at) {
+    check_region_backing(status, at);
     auto *reserved = block("region.extent.reserved"), *full = block("region.extent.full");
-    b_.CreateCondBr(b_.CreateICmpNE(offset, integer(COD_RUNTIME_REGION_FULL)), reserved, full);
+    b_.CreateCondBr(b_.CreateICmpNE(status, integer(COD_RUNTIME_REGION_FULL)), reserved, full);
     b_.SetInsertPoint(full);
     auto remaining = runtime("cod_lang_region_remaining", b_.getInt64Ty(), {b_.getPtrTy()});
     auto *available = b_.CreateCall(remaining, {backing});
@@ -708,6 +705,13 @@ class LLVMEmission {
                         integer(site(at)), null_pointer(), bytes, available));
     b_.CreateBr(control_->exit);
     b_.SetInsertPoint(reserved);
+  }
+  llvm::Value *reserve_region_extent(llvm::Value *backing, llvm::Value *bytes, llvm::Value *alignment,
+                                     const Location &at) {
+    auto reserve = runtime("cod_lang_region_reserve", b_.getInt64Ty(),
+        {b_.getPtrTy(), b_.getInt64Ty(), b_.getInt64Ty()});
+    auto *offset = b_.CreateCall(reserve, {backing, bytes, alignment});
+    check_region_reservation(backing, bytes, offset, at);
     return offset;
   }
   llvm::Value *reserve_region_extent(llvm::Value *backing, llvm::Value *bytes, std::uint64_t alignment,
@@ -5112,25 +5116,21 @@ class LLVMEmission {
     b_.SetInsertPoint(ready);
     return discard ? empty_scalar() : load(result);
   }
-  llvm::Value *emit_regional_text(const Expression &expr, llvm::Value *source, bool discard) {
+  llvm::Value *emit_regional_text(const Expression &expr, bool discard) {
+    const auto &input = *expr.children.front();
+    const auto selected = prepare_reference(input);
+    if (!reachable()) return nullptr;
     const auto &allocator = checked_.at(&expr).extent_allocator.value();
     auto *backing = b_.CreateExtractValue(allocation_capability(allocator), 1);
-    auto *size = text_size(b_, source);
-    const auto &data = module_.getDataLayout();
-    const auto header = data.getTypeAllocSize(b_.getInt64Ty()).getFixedValue();
-    constexpr auto limit = std::uint64_t{std::numeric_limits<std::ptrdiff_t>::max()};
-    auto *fits = block("text.size.valid"), *overflow = block("text.size.overflow");
-    b_.CreateCondBr(b_.CreateICmpULE(size, integer(limit - header - 1)), fits, overflow);
-    b_.SetInsertPoint(overflow);
-    fail_path(ExceptionCategory::invalid_capacity, expr.at);
-    b_.SetInsertPoint(fits);
-    auto *payload = b_.CreateAdd(size, integer(1));
-    auto *extent = b_.CreateAdd(payload, integer(header));
-    auto *offset = reserve_region_extent(backing, extent, data.getABITypeAlign(b_.getInt64Ty()).value(), expr.at);
-    auto *text = region_address(backing, offset, extent);
-    b_.CreateStore(size, text);
-    b_.CreateMemCpy(text_bytes(b_, text), llvm::Align(1), text_bytes(b_, source), llvm::Align(1), payload);
-    return discard ? empty_scalar() : text;
+    auto *origin = checked_.at(&input).regional_storage ? selected.owner : native_region_owner(input);
+    auto *size = text_size(b_, selected.address);
+    auto *extent = b_.CreateAdd(size, integer(sizeof(std::uint64_t) + 1));
+    auto *result = slot(b_.getPtrTy(), "region.text");
+    auto create = runtime("cod_lang_region_text_create", b_.getInt64Ty(),
+        {b_.getPtrTy(), b_.getPtrTy(), b_.getPtrTy(), b_.getPtrTy()});
+    auto *status = b_.CreateCall(create, {backing, selected.address, origin, result});
+    check_region_reservation(backing, extent, status, expr.at);
+    return discard ? empty_scalar() : load(result);
   }
   llvm::Value *emit_expression(const Expression &expr, Projection projection = Projection::value, bool discard = false) {
     if (discard && projection == Projection::value &&
@@ -6163,14 +6163,13 @@ class LLVMEmission {
       }
       if (fact.text_allocation) {
         using Allocation = CheckedOperation::TextAllocation;
+        if (fact.regional_storage) return emit_regional_text(expr, discard);
         std::vector<llvm::Value *> operands;
         for (const auto &piece : expr.children) {
           operands.push_back(emit_expression(*piece, Projection::target));
           if (!reachable()) return nullptr;
         }
         const auto &plan = *fact.text_allocation;
-        if (fact.regional_storage)
-          return emit_regional_text(expr, operands.front(), discard);
         auto *owner = fact.extent_allocator
             ? b_.CreateExtractValue(allocation_capability(*fact.extent_allocator), 1)
             : lexical_allocation_owner();

@@ -1072,16 +1072,27 @@ static bool cod_llvm_construct_region(cod_llvm_construction *state, cod_llvm_com
       return true;
     }
     case COD_LLVM_GRAPH_ACQUIRE: {
-      if (slots < 5 || a >= slots - 1 || b > slots - 5 || c > 1 || d) return false;
+      if (slots < 5 || a >= slots - 1 || b > slots - 5 || c > 1 || d > slots || (c && d)) return false;
       LLVMValueRef owner = cod_llvm_allocate_words(state, 1);
       LLVMBuildStore(builder, LLVMConstNull(state->pointer), owner);
-      LLVMTypeRef types[] = {state->word, state->word, state->word, state->word,
-                             state->word, state->word, state->pointer};
-      LLVMValueRef args[] = {cod_llvm_read_word(state, b), cod_llvm_read_word(state, b + 1),
-                             cod_llvm_read_word(state, b + 2), cod_llvm_read_word(state, b + 3),
-                             cod_llvm_read_word(state, b + 4), cod_llvm_word(state, c), owner};
-      LLVMValueRef status = cod_llvm_runtime_call(state, "cod_lang_graph_region_acquire",
-                                                  state->word, types, args, 7);
+      LLVMValueRef hint = cod_llvm_read_word(state, b);
+      LLVMValueRef limit = cod_llvm_read_word(state, b + 1);
+      LLVMValueRef width = cod_llvm_read_word(state, b + 2);
+      LLVMValueRef root_size = cod_llvm_read_word(state, b + 3);
+      LLVMValueRef root_align = cod_llvm_read_word(state, b + 4);
+      LLVMValueRef status;
+      if (d) {
+        LLVMTypeRef types[] = {state->pointer, state->word, state->word, state->word,
+                               state->word, state->word, state->pointer};
+        LLVMValueRef path = cod_llvm_text_bytes(state, cod_llvm_read_address(state, d - 1));
+        LLVMValueRef args[] = {path, hint, limit, width, root_size, root_align, owner};
+        status = cod_llvm_runtime_call(state, "cod_lang_dbmr_region_acquire", state->word, types, args, 7);
+      } else {
+        LLVMTypeRef types[] = {state->word, state->word, state->word, state->word,
+                               state->word, state->word, state->pointer};
+        LLVMValueRef args[] = {hint, limit, width, root_size, root_align, cod_llvm_word(state, c), owner};
+        status = cod_llvm_runtime_call(state, "cod_lang_graph_region_acquire", state->word, types, args, 7);
+      }
       cod_llvm_write_word(state, a, status);
       LLVMValueRef acquired = LLVMBuildLoad2(builder, state->pointer, owner, "");
       cod_llvm_write_word(state, a + 1, LLVMBuildPtrToInt(builder, acquired, state->word, ""));
@@ -1504,6 +1515,19 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
       const char *name = d ? "cod_lang_lexical_builder_finish" : "cod_lang_lexical_text_create";
       LLVMValueRef text = cod_llvm_runtime_call(state, name, state->pointer, types, args, 2);
       cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, text, state->word, ""));
+      return true;
+    }
+    case COD_LLVM_REGION_TEXT_CREATE: {
+      if (slots < 2 || a >= slots - 1 || b >= slots || c >= slots || d > slots) return false;
+      LLVMValueRef result = cod_llvm_allocate_words(state, 1);
+      LLVMBuildStore(builder, LLVMConstNull(state->pointer), result);
+      LLVMTypeRef types[] = {state->pointer, state->pointer, state->pointer, state->pointer};
+      LLVMValueRef source_owner = d ? cod_llvm_read_address(state, d - 1) : LLVMConstNull(state->pointer);
+      LLVMValueRef args[] = {cod_llvm_read_address(state, b), cod_llvm_read_address(state, c), source_owner, result};
+      LLVMValueRef status = cod_llvm_runtime_call(state, "cod_lang_region_text_create", state->word, types, args, 4);
+      cod_llvm_write_word(state, a, status);
+      LLVMValueRef address = LLVMBuildLoad2(builder, state->pointer, result, "");
+      cod_llvm_write_word(state, a + 1, LLVMBuildPtrToInt(builder, address, state->word, ""));
       return true;
     }
     case COD_LLVM_BUILDER_CREATE: {
