@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Fit regional records and sums into bounded offers
+
+<a id="k-fixed-aggregate-fit-20261204"></a>
+**K-FIXED-AGGREGATE-FIT-20261204.** The seed and checked booter resolve a fixed regional fit using the defining record or sum layout and the actual owner's pointer width. A fit preserves readonly access and supplies exact target, padding and suffix bounds. Linked controls cover a local record, renamed exports, readonly borrowed owners at both widths, and an exact 32-bit fit that misses at 64 bits while preserving the donor. They also compare padding when the required alignment changes with width. Erasing a fitted target in the seed yields a new offer bounded by the selected span, with empty residual projections. [Checked profile](applications/cod-booter/docs/ModuleGraph.md#querying-concrete-raw-layouts) · [P-824](design/DesignAuthorityRegistry.md#p-824) · [P-858](design/DesignAuthorityRegistry.md#p-858)
+
 ## 2026-12-04 — Explain production diagnostics in the language of the source
 
 <a id="h-production-diagnostic-ux-20261204"></a>

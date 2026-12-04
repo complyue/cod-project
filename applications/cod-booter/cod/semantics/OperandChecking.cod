@@ -191,7 +191,7 @@ using "./ExceptionTypes.cod" { ExceptionType, resolve_exception_type };
 using "./DeclarationDemand.cod" { DeclarationDemands, needs_body_check, needs_signature_check, published_local_family };
 using "./NativeDeclarations.cod" SuppliedView { BoundHandleSymbolRead, AmbientHandleSymbolRead, BoundHandleSymbolInstallation,
     ScalarSymbolRead, ScalarSymbolInstallation, BoundHostProcessExit, BoundHostWorkingDirectory, BoundRuntimeActorDone };
-using "./NameResolution.cod" TypeAssertionSelection { FoldedAssertionOperand, ConstantEnumAssertion, ValueEnumAssertion, ConstantNumericAssertion, UnsignedValueAssertion, FittedArrayHead };
+using "./NameResolution.cod" TypeAssertionSelection { FoldedAssertionOperand, ConstantEnumAssertion, ValueEnumAssertion, ConstantNumericAssertion, UnsignedValueAssertion, FittedArrayHead, FixedAggregateFit };
 using "./AggregateSchemas.cod" { AggregateFacts, graph_scalar_size };
 using "./DeclarationTypes.cod" { type_module, type_identity, DeclaredType, describe_type, describe_record_member, lexical_builder_conforms,
     local_sum_constructor, SumConstructorPosition,
@@ -3313,13 +3313,21 @@ func check_array_fit(nodes:const ExprNodes in N, names:const NameBindings in B, 
 }
 
 func check_fixed_extent_fit(nodes:const ExprNodes in N, facts:OperandFacts in F,
-    at:UInt64, source:UInt64, target_kind:UInt8) -> UInt8 where {const owner N, owner F} {
-    if (graph_scalar_size(target_kind) == 0:UInt64) return unsupported_product_layout();
+    at:UInt64, source:UInt64, target:const DeclaredType in T) -> UInt8 where {const owner N, owner F, const owner T} {
+    if (facts[source].kind != erased_extent()) return wrong_operand_type();
+    val aggregate <- target.kind == record_type() || target.kind == sum_type();
+    if (!aggregate && graph_scalar_size(target.kind) == 0:UInt64) return unsupported_product_layout();
     val owner_site <- facts[source].owner;
-    set_fact(facts, at, fitted_extent(), nullable_ptr(), owner_site, 0:UInt64, 0:UInt8);
-    facts[at].scalar_backing <- target_kind;
+    if (owner_parameter(nodes, owner_site)) {
+        require_owner(facts, owner_site, OwnerPlacement:OwnerRequirement);
+        if (aggregate) { require_regional_owner(facts, owner_site) }
+    } else {
+        if (aggregate && region_holder_access(nodes, owner_site) == NotRegionHolder) return unsupported_product_layout()
+    };
+    set_fact(facts, at, fitted_extent(), nullable_ptr(), owner_site, target.identity, 0:UInt8);
+    facts[at].identity_module <- target.defining_module;
+    facts[at].scalar_backing <- target.kind;
     facts[at].target_readonly <- facts[source].target_readonly;
-    if (owner_parameter(nodes, owner_site)) { require_owner(facts, owner_site, OwnerPlacement:OwnerRequirement) };
     return 0:UInt8
 }
 
@@ -15818,8 +15826,13 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     ref assertion = make AssertionSites { operand <- no_node(); annotation <- no_node(); };
     if (inspect_type_assertion(nodes, revision, used, at, assertion)) {
         val target_kind <- names[assertion.annotation].kind;
-        if (links[at].type_selection != FittedArrayHead && facts[assertion.operand].kind == erased_extent())
-            return check_fixed_extent_fit(nodes, facts, at, assertion.operand, target_kind);
+        val aggregate_fit <- links[at].type_selection == FixedAggregateFit;
+        if (aggregate_fit || facts[assertion.operand].kind == erased_extent()) {
+            ref fit_type = make DeclaredType { kind <- target_kind; defining_module <- 0:UInt64; identity <- 0:UInt64 };
+            if (aggregate_fit && !describe_type(nodes, names, selected, assertion.annotation,
+                0:UInt64, revision, used, fit_type)) return unsupported_product_layout();
+            return check_fixed_extent_fit(nodes, facts, at, assertion.operand, fit_type)
+        };
         if (target_kind == builtin_c_string()) return check_text_assertion(facts, at, assertion.operand);
         return check_bound_assertion(nodes, links, facts, at, assertion.operand, source_only);
     };

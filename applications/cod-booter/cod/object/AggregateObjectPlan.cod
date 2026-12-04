@@ -2,7 +2,8 @@ using "./../semantics/OperandChecking.cod" { addition_call_kind, addition_copy_m
 using "./../providers" ABIStorageRows;
 using "./ObjectRecordLayouts.cod" c_record_layout;
 using "./../syntax/ParserStorage.cod" {
-    ExprNodes, FieldSelectionSites, inspect_field_selection, AssertionSites, inspect_bounded_erasure, BinarySites, inspect_binary, BinarySyntax { ArithmeticBinary },
+    ExprNodes, FieldSelectionSites, inspect_field_selection, AssertionSites, inspect_bounded_erasure, inspect_type_assertion,
+    BinarySites, inspect_binary, BinarySyntax { ArithmeticBinary },
     ArithmeticOperation { Addition }, ComparisonRelation { Equal }, no_node,
 };
 using "./../semantics/AggregateSchemas.cod" { AggregateFacts, graph_scalar_size };
@@ -23,7 +24,7 @@ using "./../semantics/NativeDeclarations.cod" {
 using "./../semantics/OperandChecking.cod" { array_bounds_checked, uses_c_record_storage, storage_locator_operand };
 using "./../semantics/OperandChecking.cod" {
     OperandFacts, has_value_product, scalar_kind, scalar_u8, never_result, independent_product_bits, independent_sum_bits,
-    prepared_product_argument, selected_addition_call, erased_extent, typed_raw_target, absent_target, source_array_loan,
+    prepared_product_argument, selected_addition_call, erased_extent, fitted_extent, typed_raw_target, absent_target, source_array_loan,
     raw_layout_use, raw_layout_alignment, raw_layout_counted,
 };
 using "./../semantics/CaseSchemas.cod" {
@@ -113,7 +114,8 @@ export data ObjectAggregateOperation =
     InitializeStoredExtent { operand:UInt64, offset:UInt64, next:UInt64, offset32:UInt64, offset64:UInt64, erased:bool, } |
     ProjectStoredExtent { receiver:UInt64, owner_site:UInt64, offset:UInt64, offset32:UInt64, offset64:UInt64, erased:bool, } |
     EraseRegionalByteArray { operand:UInt64, } |
-    MeasureRawLayout { receiver:UInt64, size32:UInt64, size64:UInt64, stride:UInt64, };
+    MeasureRawLayout { receiver:UInt64, size32:UInt64, size64:UInt64, stride:UInt64, } |
+    FitFixedExtent { operand:UInt64, size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64, };
 export array ObjectAggregateSites[UInt64]:ObjectAggregateOperation;
 
 # The syntax-indexed operations precede the recipes. Recipe offsets use the
@@ -943,12 +945,28 @@ func field_erasure_bytes(cases:const ConstructorCaseFacts in C,
 
 export func raw_array_alignment_bytes() -> UInt64 { return 8:UInt64 }
 
+func read_fixed_raw_layout(facts:const OperandFacts in F, layouts:const AggregateFacts in L,
+    interfaces:const ModuleInterfaces in I, published:UInt64, at:UInt64, target:BackedLayout in T) -> bool
+    where {const owner F, const owner L, const owner I, owner T} {
+    val scalar_bytes <- graph_scalar_size(facts[at].scalar_backing);
+    if (scalar_bytes != 0:UInt64) {
+        target.size32 <- scalar_bytes;
+        target.align32 <- scalar_bytes;
+        target.size64 <- scalar_bytes;
+        target.align64 <- scalar_bytes;
+        return true
+    };
+    const ref type = make DeclaredType {
+        kind <- facts[at].scalar_backing; defining_module <- facts[at].identity_module; identity <- facts[at].identity
+    };
+    return read_record_layout(type, layouts, interfaces, published, target)
+}
+
 # Consume checked sites and defining geometry, with no body visitor.
 func prepare_raw_layout(facts:const OperandFacts in F, layouts:const AggregateFacts in L,
     interfaces:const ModuleInterfaces in I, published:UInt64, plans:ObjectAggregateSites in P,
     at:UInt64, layout_use:UInt64, graph_target:BackedLayout in T) -> bool
     where {const owner F, const owner L, const owner I, owner P, owner T} {
-    ref query_type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     val receiver <- facts[at].word_offset;
     val element <- facts[receiver].array_scalar;
     if (element != 0:UInt8) {
@@ -959,24 +977,14 @@ func prepare_raw_layout(facts:const OperandFacts in F, layouts:const AggregateFa
             } else { 0:UInt64 }
         }):void
     } else {
-        query_type.kind <- facts[receiver].scalar_backing;
-        query_type.defining_module <- facts[receiver].identity_module;
-        query_type.identity <- facts[receiver].identity;
-        val scalar_bytes <- graph_scalar_size(query_type.kind);
-        if (scalar_bytes != 0:UInt64) {
-            (plans[at] <- make MeasureRawLayout {
-                receiver <- receiver; size32 <- scalar_bytes; size64 <- scalar_bytes; stride <- 0:UInt64
-            }):void
-        } else {
-            if (!read_record_layout(query_type, layouts, interfaces, published, graph_target)) return false;
-            val align <- layout_use == raw_layout_alignment();
-            (plans[at] <- make MeasureRawLayout {
-                receiver <- receiver;
-                size32 <- if (align) { (graph_target.align32) } else { (graph_target.size32) };
-                size64 <- if (align) { (graph_target.align64) } else { (graph_target.size64) };
-                stride <- 0:UInt64
-            }):void
-        }
+        if (!read_fixed_raw_layout(facts, layouts, interfaces, published, receiver, graph_target)) return false;
+        val align <- layout_use == raw_layout_alignment();
+        (plans[at] <- make MeasureRawLayout {
+            receiver <- receiver;
+            size32 <- if (align) { (graph_target.align32) } else { (graph_target.size32) };
+            size64 <- if (align) { (graph_target.align64) } else { (graph_target.size64) };
+            stride <- 0:UInt64
+        }):void
     };
     return true
 }
@@ -1025,7 +1033,7 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
     val left_layout <- no_node();
     val right_layout <- no_node();
     val result_words <- 0:UInt64;
-    ref erasure = make AssertionSites { operand <- no_node(); annotation <- no_node() };
+    ref assertion = make AssertionSites { operand <- no_node(); annotation <- no_node() };
     val layout_use <- 0:UInt64;
     val captured_raw <- false;
     for (back in 0:UInt64 .. used) {
@@ -1035,23 +1043,30 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
         layout_use <- raw_layout_use(facts, at);
         if (layout_use != 0:UInt64 && !prepare_raw_layout(facts, layouts, interfaces, published, plans,
             at, layout_use, graph_target)) return at;
-        if (facts[at].kind == erased_extent() && inspect_bounded_erasure(nodes, revision, used, at, erasure)) {
-            if (facts[erasure.operand].kind == source_array_loan()) {
-                (plans[at] <- make EraseRegionalByteArray { operand <- erasure.operand }):void
+        if (facts[at].kind == fitted_extent() && inspect_type_assertion(nodes, revision, used, at, assertion)) {
+            if (!read_fixed_raw_layout(facts, layouts, interfaces, published, at, graph_target)) return at;
+            (plans[at] <- make FitFixedExtent {
+                operand <- assertion.operand; size32 <- graph_target.size32; align32 <- graph_target.align32;
+                size64 <- graph_target.size64; align64 <- graph_target.align64
+            }):void
+        };
+        if (facts[at].kind == erased_extent() && inspect_bounded_erasure(nodes, revision, used, at, assertion)) {
+            if (facts[assertion.operand].kind == source_array_loan()) {
+                (plans[at] <- make EraseRegionalByteArray { operand <- assertion.operand }):void
             } else {
-                captured_raw <- facts[erasure.operand].kind == typed_raw_target();
+                captured_raw <- facts[assertion.operand].kind == typed_raw_target();
                 extent <- 0:UInt64;
                 if (captured_raw) {
-                    extent <- graph_scalar_size(facts[erasure.operand].scalar_backing);
+                    extent <- graph_scalar_size(facts[assertion.operand].scalar_backing);
                     if (extent == 0:UInt64) return at
                 } else {
                     if (facts[at].target_presence != absent_target()) {
-                        extent <- field_erasure_bytes(cases, facts[erasure.operand].selection, local_types, local, module);
+                        extent <- field_erasure_bytes(cases, facts[assertion.operand].selection, local_types, local, module);
                         if (extent == 0:UInt64) return at
                     }
                 };
                 (plans[at] <- make EraseBoundedPlace {
-                    operand <- erasure.operand; bytes <- extent; captured <- captured_raw
+                    operand <- assertion.operand; bytes <- extent; captured <- captured_raw
                 }):void
             }
         };

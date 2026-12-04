@@ -1088,7 +1088,7 @@ Local and imported ordinary overloads use the element constraints and the length
 
 #### Querying concrete raw layouts
 
-A concrete typed-null raw request retains its target type and actual owner as checked facts. `layout_nbytes` and `layout_alignment` return independent `UInt64` values. A regional record layout uses its defining type and the actual owner's pointer width. This works through a readonly owner role. A present indexed scalar raw place checks the written index and retains the selected location as a regional offset.
+A concrete typed-null raw request retains its target type and actual owner as checked facts. `layout_nbytes` and `layout_alignment` return independent `UInt64` values. A regional record or sum layout uses its defining type, including through renamed imports and re-exports, and the actual owner's pointer width. This works through a readonly owner role. A present indexed scalar raw place checks the written index and retains the selected location as a regional offset.
 
 For supported named and intrinsic arrays of `UInt8` or `UInt64`, `layout_nbytes(n)` sizes the header and all requested elements. The count is independent of the array's index domain. A zero count includes the empty header. The receiver and count evaluate in written order, and the query needs no storage reservation or target payload read. An unrepresentable count raises unchecked `InvalidCapacityError`. A representable count can return a size greater than the owner's remaining budget. The bounded fit uses the same size arithmetic after checking the offer and its padding.
 
@@ -1102,11 +1102,11 @@ An exact stored raw pointer to a builtin scalar in an ordinary regional record u
 
 In an ordinary region, explicit erasure of a typed scalar raw selection supplies its existing owner, offset, exact byte bound and access to the bounded fit operation. The offset remains valid after relocation. Null produces an absent offer. A fit miss leaves the offer and its bound available for another attempt.
 
-A regional erased offer can fit a builtin scalar with `offer:T`. It captures the aligned target and retains independent prefix and suffix bounds. The fixed target supplies its size and alignment without a count. Its successful selection exposes the same layout queries as a typed raw request.
+A regional erased offer can fit a builtin scalar or a represented record or sum with `offer:T`. It captures the aligned target and retains independent prefix and suffix bounds under the original owner and access. The fixed target supplies its size and alignment without a count. The fit and the fitted selection's layout queries use the same defining geometry. The linked record control fits an exact 16-byte span with the 32-bit owner and receives null for the 24-byte layout with the 64-bit owner. A second record checks width-dependent alignment and padding. A readonly helper resolves loans against each actual owner.
 
 A present writable builtin scalar fit can use `init fitted(value)`. The initializer checks the operand against the target type and keeps the selected owner and offset while the operand runs. On normal completion it resolves the current address, stores the scalar at its checked width and returns a ready reference. A throwing operand leaves the initializer's store unexecuted. The linked controls force backing movement and check the original slot, an adjacent value and the reservation count. [P-824](../../../design/DesignAuthorityRegistry.md#p-824)
 
-The Reuse workstream still covers local generic calls, general generic query expressions, ordinary named array targets in generic bodies and additional array layouts, lexical aggregate queries, initialization from a selected typed raw place, and other exact target layouts. [Layout query contract](../../../design/RegionalOwnership.md#layout-queries-on-typed-raw-pointers) · [Reuse workload](../workloads/reuse-multiple-roots.cod)
+The Reuse workstream still covers local generic calls, general generic query expressions, ordinary named array targets in generic bodies and additional array layouts, lexical aggregate queries, fitted aggregate initialization, and other exact erasure and stored layouts. [Layout query contract](../../../design/RegionalOwnership.md#layout-queries-on-typed-raw-pointers) · [Reuse workload](../workloads/reuse-multiple-roots.cod)
 
 #### Returning a borrowed intrinsic array
 
