@@ -4,7 +4,7 @@ Registry revision: 1489 · Audit date: 2026-12-03 (America/Los_Angeles)
 
 ## Design authority
 
-R1489 records [static image literals and index domains](#p-854) and [explicit numeral branding](#p-855). P-590/P-819 are **continued** for one-dimensional access and size. P-116’s r45 bare-brand match is superseded. Charter ``4.3 and 8.1 govern storage identity and readable domain boundaries. [User decision](../CHANGELOG.md#h-static-array-literals-20261203)
+R1489 records [static image literals and index domains](#p-854) and [explicit numeral branding](#p-855). P-590/P-819 are **continued** for one-dimensional access and size. P-116’s r45 bare-brand match is superseded. Charter §§4.3 and 8.1 govern storage identity and readable domain boundaries. [User decision](../CHANGELOG.md#h-static-array-literals-20261203)
 
 At r1488 [P-853](#p-853) qualifies D-28’s backed graph layout and lexical placement proof, and D-22’s construction and DBMR width contracts. The first-field limitation and the payload-only maximum are superseded. Whole-backing growth, ownership, allocation failure and native loans are **continued** under P-837–P-839 and P-847–P-852. Charter §§4.3 and 6.3 govern owner-relative identity and native representation. [User decision](../CHANGELOG.md#h-backed-graph-ptr-bits-20261203)
 

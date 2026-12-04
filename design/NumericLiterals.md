@@ -16,7 +16,7 @@ For example, under `default UInt8`, a sole `send(x:UInt64)` receives `send(7)` a
 
 ## Write the number the program means
 
-Use a bare number when context determines an eligible builtin numeric type. A branded numeric target requires the numeral’s explicit type, such as `7:SheetRow`, even when the selected position requires that exact brand. This types the numeral directly against its representation. [Numeric brands](ScalarUnitsAndIndexTypes.md#numeric-and-opaque-brands) In `func marker() -> UInt8 { 255 }` the return type determines `UInt8`. In `packet[7]` an independently selected `UInt64` index formal supplies the type. Write `7:UInt64` when the choice of type matters. Once a binding has a type, ordinary typed-value rules apply to its uses. A unitless number stays unitless, `10:ASCII` still decodes against the nominal enum, and `//` retains its planned fraction meaning.
+Use a bare number when context determines an eligible builtin numeric type. A branded numeric target requires the numeral’s explicit type, such as `7:SheetRow`, even when the selected position requires that exact brand. The compiler checks the written value against the brand’s representation. In `func marker() -> UInt8 { 255 }` the return type determines `UInt8`. In `packet[7]` an independently selected `UInt64` index formal supplies the type. Write `7:UInt64` when the choice of type matters. Once a binding has a type, ordinary typed-value rules apply to its uses. A unitless number stays unitless, `10:ASCII` still decodes against the nominal enum, and `//` retains its planned fraction meaning. [Numeric brands](ScalarUnitsAndIndexTypes.md#numeric-and-opaque-brands)
 
 The parser records the literal's spelling, span, integer or decimal form, sign and any explicit type annotation. Preserve enough source information to interpret its mathematical value before choosing a width. Semantic analysis resolves types and checks representability. An integer in a known `UInt8` context must fit 0 through 255. Report `256` there even if a wider type appears in the defaults. In a standalone binding without a numeric directive or other type evidence, the baseline integer and decimal types are `Int64` and `Float64`.
 
@@ -45,7 +45,7 @@ val c <- 255 + 1
 
 Read the bindings independently. `a` has type `UInt8` and `b` has type `UInt64`. For `c`, assume ordinary checked addition has already been selected and only its common operand type is undetermined. Both operands fit the first listed type, `UInt8`. If the visible `+` overloads instead leave two equally applicable signatures, the expression is ambiguous at the operator. The expression has type `UInt8` and raises overflow when evaluated. A future enhanced diagnostic should warn that overflow is certain and suggest `255:UInt64 + 1` when 256 is intended. Constant folding must preserve the selected operation and failure. Report an unresolved numeric ambiguity as an error with the competing choices. For a permitted interpretation with material precision risk, explain the source value and the chosen representation.
 
-**Integer literals during overload selection.** Compare a bare integer numeral’s mathematical value with each candidate’s independently known numeric formal. Every admissible type that can represent the value losslessly is a perfect match for that literal, regardless of its position or presence in the default list. Ordinary applicability and specificity still apply to the methods and the other arguments. If otherwise equally good methods both match the unresolved literals perfectly, diagnose ambiguity at the call. This comparison never consults the module’s numeric defaults.
+**Integer literals during overload selection.** Compare a bare integer numeral’s mathematical value with each candidate’s independently known builtin numeric formal, including transparent synonyms. Every admissible type that can represent the value losslessly is a perfect match for that literal, regardless of its position or presence in the default list. Ordinary applicability and specificity still apply to the methods and the other arguments. If otherwise equally good methods both match the unresolved literals perfectly, diagnose ambiguity at the call. This comparison never consults the module’s numeric defaults.
 
 ```cod
 func tag(x:Int64)  -> Int64 { 1 }
@@ -76,7 +76,7 @@ Here both literals fit exactly into each method’s respective parameter types. 
 
 ### Floating literals in overloaded calls
 
-For a bare floating literal, every otherwise admissible floating formal matches, whether its format represents the value exactly or rounds it. If multiple methods remain after ordinary signature matching in the eligible dispatch group, report a static ambiguity at the call. Numeric defaults supply no preference between these candidates.
+For a bare floating literal, every otherwise admissible builtin floating formal matches, whether its format represents the value exactly or rounds it. If multiple methods remain after ordinary signature matching in the eligible dispatch group, report a static ambiguity at the call. Numeric defaults supply no preference between these candidates.
 
 ```cod
 func sample(x:Float32) -> Int64 { 32 }
