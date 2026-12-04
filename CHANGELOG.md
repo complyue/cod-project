@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Reuse canonical-path lookups through child source opening
+
+<a id="k-canonical-path-insertion-20261204"></a>
+**K-CANONICAL-PATH-INSERTION-20261204.** The booter retains the string ID, or the hash and vacant bucket on a miss, while the resolver opens the same canonical source. Insertion borrows the bytes again. It uses the saved hash if the buckets rebuild. An existing string can still acquire its first visit. Linked controls cover equal hashes for distinct canonical paths, canonical aliases at the exact string limit, an existing string without a visit, and failed source opening before publication. [W15 review](#k-canonical-path-miss-20261203) · [Module index policy](applications/cod-booter/docs/ModuleGraph.md#module-index-and-visit-policy)
+
 ## 2026-12-04 — Use owner-base pointers in private RAM graphs and checked lexical spans
 
 <a id="k-backed-ram-and-lexical-catalog-20261204"></a>

@@ -3,7 +3,8 @@ using "./../syntax/ParserStorage.cod" no_node;
 using "./../NativeSource.cod" { PathOwner, PathNotReadyException, path_key };
 using "./../CompilerStatus.cod" CompilerStatus { Complete, Rejected, ScratchFailed };
 using "./../packages/ModulePaths.cod" entry_target;
-using "./../StringTable.cod" { StringTable, StringId, StringSpan, no_string, find_string, string_span, intern_string };
+using "./../StringTable.cod" { StringTable, StringId, StringSpan, no_string, text_hash, path_bucket,
+    string_span, insert_string_miss };
 
 export data VariadicProfileStop {
     first_byte:UInt64,
@@ -64,7 +65,10 @@ export data ModuleIndex {
     used:UInt64,
     next_revision:UInt64,
 }
-export data KeyLookup { id:VisitId, canonical:StringId, first:UInt64, past:UInt64, }
+export data KeyLookup {
+    id:VisitId, canonical:StringId, first:UInt64, past:UInt64,
+    miss_hash:UInt64, miss_bucket:UInt64,
+}
 
 export func no_visit() -> VisitId { return 18446744073709551615:VisitId }
 
@@ -82,27 +86,41 @@ proc reserve_visits(index:ModuleIndex in G, required:UInt64) -> void where {owne
     index.visits = replacement
 }
 
-export proc lookup_path(handle path:PathOwner in P, strings:const StringTable in G, paths:const ModuleIndex in G,
-                        result:KeyLookup in R) -> void throws PathNotReadyException
-    where {const owner P, const owner G, owner R} {
-    const ref table = strings;
-    const ref mapping = paths;
+func probe_path_key(key:const SourceBytes in P, table:const StringTable in G, paths:const ModuleIndex in G,
+    result:KeyLookup in R) -> void where {const owner P, const owner G, owner R} {
     val canonical <- no_string();
     val id <- no_visit();
+    val hash <- 0:UInt64;
+    val bucket <- 0:UInt64;
     ref span = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
-    path_key(path) (key) => {
-        (canonical <- find_string(table, key, 0:UInt64, key.size)):void;
-        if (canonical != no_string() && string_span(table, canonical, span)) {
-            if ((canonical:UInt64) < mapping.by_string.size) {
-                (id <- mapping.by_string[canonical]):void
-            }
-        };
-        continue Complete;
+    if (table.buckets.size != 0:UInt64) {
+        hash <- text_hash(key, 0:UInt64, key.size);
+        bucket <- path_bucket(table, key, key.size, hash):UInt64;
+        if (bucket < table.buckets.size) { (canonical <- table.buckets[bucket]):void }
+    };
+    if (canonical != no_string() && string_span(table, canonical, span)) {
+        if ((canonical:UInt64) < paths.by_string.size) {
+            (id <- paths.by_string[canonical]):void
+        }
     };
     result.id <- id;
     result.canonical <- canonical;
     result.first <- span.first;
     result.past <- span.past;
+    result.miss_hash <- hash;
+    result.miss_bucket <- bucket;
+    return
+}
+
+export proc lookup_path(handle path:PathOwner in P, strings:const StringTable in G, paths:const ModuleIndex in G,
+                        result:KeyLookup in R) -> void throws PathNotReadyException
+    where {const owner P, const owner G, owner R} {
+    const ref table = strings;
+    const ref mapping = paths;
+    path_key(path) (key) => {
+        probe_path_key(key, table, mapping, result);
+        continue Complete
+    };
 }
 
 proc associate_path(key:const SourceBytes in P, entry_allowed:bool, strings:StringTable in G, paths:ModuleIndex in G,
@@ -127,7 +145,9 @@ proc associate_path(key:const SourceBytes in P, entry_allowed:bool, strings:Stri
     } else {
         if (mapping[index] != no_visit()) return ScratchFailed
     };
-    if (existing == no_string() && intern_string(strings, key, 0:UInt64, length) == no_string()) return ScratchFailed;
+    if (existing == no_string() &&
+        insert_string_miss(strings, key, 0:UInt64, length, result.miss_hash, result.miss_bucket) == no_string())
+        return ScratchFailed;
     mapping[index] <- id;
     paths.by_string = mapping;
     result.id <- id;

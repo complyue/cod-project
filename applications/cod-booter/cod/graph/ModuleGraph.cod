@@ -3707,7 +3707,8 @@ export proc compile_graph(handle input:Path in A, handle diagnostic:DiagnosticDe
         };
         handle path:Path = make handle Path() in canonical;
         ref key = make KeyLookup {
-            id <- no_visit(); canonical <- no_string(); first <- 0:UInt64; past <- 0:UInt64
+            id <- no_visit(); canonical <- no_string(); first <- 0:UInt64; past <- 0:UInt64;
+            miss_hash <- 0:UInt64; miss_bucket <- 0:UInt64
         };
         if (prepare_bundled_module_paths(packages) != Complete) {
             report_scratch_error(diagnostic, 3:UInt32);
@@ -3790,7 +3791,8 @@ proc visit_child(handle parent_path:Path in P, handle entry:PathOwner in A,
             }
         };
         ref match_key = make KeyLookup {
-            id <- no_visit(); canonical <- no_string(); first <- 0:UInt64; past <- 0:UInt64
+            id <- no_visit(); canonical <- no_string(); first <- 0:UInt64; past <- 0:UInt64;
+            miss_hash <- 0:UInt64; miss_bucket <- 0:UInt64
         };
         lookup_path(owner_path, strings, index, match_key);
         val child_id <- match_key.id;
@@ -3806,6 +3808,7 @@ proc visit_child(handle parent_path:Path in P, handle entry:PathOwner in A,
         } else {
             if (depth >= 128:UInt64) return 9:UInt8;
             handle child_path:Path = make handle Path() in owner_path;
+            # Opening the source leaves this PathOwner and the string table unchanged.
             own handle child_source:SourceRevision <- make own handle SourceRevision(child_path);
             val revision <- index.next_revision;
             val inserted <- insert_visit(owner_path, false, strings, index, match_key);
