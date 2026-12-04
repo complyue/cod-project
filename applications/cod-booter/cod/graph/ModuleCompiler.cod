@@ -13,7 +13,7 @@ using "./ModuleFrontend.cod" {
     ModuleBindingResult, binding_diagnostic,
     module_completion_failed,
 };
-using "./../object/NativeCommands.cod" { NativeCommands, NativePlan, NativeUnitRows, NativeInitializers };
+using "./../object/NativeCommands.cod" { NativeCommands, NativePlan, NativeUnitRows, NativeInitializers, DbmrSchemaIds };
 using "./../object" {
     complete_object_c_layouts, lower_native_module, check_native_initialization,
     native_unsupported, native_command_capacity,
@@ -33,7 +33,8 @@ export proc write_bound_commands(nodes:const ExprNodes in N, bindings:const Name
                                    bodies:const GenericObjectBodies in G, operations:const GenericBodyOperations in G,
                                    generic_count:UInt64, operation_count:UInt64, ref var units:NativeUnitRows in G,
                                    plan:NativePlan in P, report:ModuleBindingResult in R, base:UInt64, entry:bool,
-                                   startup:bool, initializers:const NativeInitializers in I, initializer_used:UInt64) -> bool
+                                   startup:bool, initializers:const NativeInitializers in I, initializer_used:UInt64,
+                                   dbmr_schemas:const DbmrSchemaIds in I, dbmr_schema_used:UInt64) -> bool
     where {const owner N, const owner Y, const owner W,
            const owner I, const owner F, const owner K, const owner E,
            owner C, const owner H, const owner L, const owner T, owner G, owner P, owner R} {
@@ -54,7 +55,8 @@ export proc write_bound_commands(nodes:const ExprNodes in N, bindings:const Name
     if (!lower_native_module(nodes, report.frontend.tree, bindings, work, interfaces, facts, sites, views,
         cases, layouts, c_layouts, constructions, fields, interface_count, local_types, type_prefix,
         module, report.first_scoped, bodies, operations, generic_count, operation_count, units,
-        commands, ordinary_capacity, plan, base, entry, startup, initializers, initializer_used)) return false;
+        commands, ordinary_capacity, plan, base, entry, startup, initializers, initializer_used,
+        dbmr_schemas, dbmr_schema_used)) return false;
     ref initialization = make InitializationResult { diagnostic <- 0:UInt8; node <- no_node(); };
     if (!check_native_initialization(commands, plan, initialization)) {
         binding_diagnostic(nodes, report, module_completion_failed(), initialization.diagnostic, initialization.node);

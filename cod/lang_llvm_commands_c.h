@@ -50,8 +50,9 @@ typedef enum cod_llvm_command_kind {
   COD_LLVM_ARRAY_LITERAL, COD_LLVM_ARRAY_LITERAL_ELEMENT, COD_LLVM_ARRAY_LITERAL_TEXT
 } cod_llvm_command_kind;
 
-/* DBMR_SCHEMA writes the 32- and 64-bit descriptors in a and a+1. Its b is
-   the shape count and c the number of following metadata records. Each shape
+/* DBMR_SCHEMA defines both immutable width descriptors under module-wide ID a.
+   It precedes function bodies in its defining unit. Its b is the shape count
+   and c the number of following metadata records. Each shape
    supplies ASCII kind/name literal/member count/backed, then 32- and 64-bit
    size/alignment. A non-scalar shape supplies its defining module literal
    and the optional enum backing name. Each field supplies its name, offsets
@@ -62,8 +63,8 @@ typedef enum cod_llvm_command_kind {
    and enum backing names, the high bit can select canonical builtin IDs
    1..8 (bool, UInt8, UInt32, UInt64, Int32, Int64, Float32, Float64).
    DBMR_OPEN writes status and owner in a and a+1, from text b, width c and
-   descriptor pair d. DBMR_PUBLISH writes status a and consumes owner b, with
-   text c and descriptor pair d. */
+   schema ID d. DBMR_PUBLISH writes status a and consumes owner b, with
+   text c and schema ID d. */
 
 /* TEXT_ALLOCATE.d selects the input layout (0 for String, 1 for builder).
    REGION_TEXT_CREATE.a receives the status and a+1 the new text address.

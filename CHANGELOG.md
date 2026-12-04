@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Reuse checked DBMR schema descriptors
+
+<a id="k-dbmr-schema-sharing-20261204"></a>
+**K-DBMR-SCHEMA-SHARING-20261204.** The checked booter shares one reachable DBMR recipe per completed defining root across object units. The writer and guarded retry each emit one immutable descriptor for each width. A reader in a later unit uses the same descriptors through a renamed root, including when its entry runs independently. A distinct nominal root retains its own recipe and rejects the incompatible image at both widths. [Object recipe sharing](applications/cod-booter/docs/ModuleGraph.md#sharing-a-dbmr-schema-across-object-sites)
+
 ## 2026-12-04 — Borrow text from static array literals
 
 <a id="k-checked-static-string-arrays-20261204"></a>

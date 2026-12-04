@@ -2,7 +2,7 @@ using "./../syntax/ParserStorage.cod" no_node;
 using "./NativeCommands.cod" {
     NativeCommands, NativePlan, initialization_access, place_address, load_target, store_target,
     copy_word, position_block, word_constant, jump, branch_equal, branch_catchable,
-    begin_function, declare_function, native_entry, native_entry_parameter, return_outcome, finish_program, unreachable_block, host_process_exit, write_flow_flag,
+    begin_function, declare_function, native_entry, native_entry_parameter, return_outcome, finish_program, unreachable_block, host_process_exit, write_flow_flag, dbmr_schema,
     branch_on_flow_flag, unbind_local, bind_local, use_local, require_initialized_place,
     copy_completion, pending_category,
 };
@@ -94,6 +94,16 @@ func resolve_edge(labels:const InitializationIndices in L, operations:const Init
 
 # Read the command prefix once. The second loop links recorded label operands.
 # Only the driver can pass these fresh rows to later phases as readonly inputs.
+func first_executable_command(code:const NativeCommands in C, used:UInt64) -> UInt64 where {const owner C} {
+    val at <- 0:UInt64;
+    for (unused in 0:UInt64 .. used) {
+        if (at == used || code[at].opcode != dbmr_schema()) return at;
+        if (code[at].c > used - at - 1:UInt64) return no_node();
+        (at <- at + 1:UInt64 + code[at].c):void
+    };
+    return at
+}
+
 export func extract_initialization_flow(
     code:const NativeCommands in C, plan:const NativePlan in P,
     operations:InitializationOperations in F, labels:InitializationIndices in F,
@@ -103,6 +113,8 @@ export func extract_initialization_flow(
     if (used > code.size || used != operations.size ||
         used != entries.size || plan.labels != labels.size ||
         reset_seen.size != demanded.size) return false;
+    val first_command <- first_executable_command(code, used);
+    if (first_command == no_node()) return false;
     val activation <- no_node();
     val constant_slot <- no_node();
     val constant_value <- no_node();
@@ -112,7 +124,7 @@ export func extract_initialization_flow(
     val c <- 0:UInt64;
     val d <- 0:UInt64;
     val access <- (NoAccess:InitializationAccess);
-    for (at in 0:UInt64 .. used) {
+    for (at in first_command .. used) {
         opcode <- code[at].opcode;
         a <- code[at].a;
         b <- code[at].b;
@@ -161,7 +173,7 @@ export func extract_initialization_flow(
     val frame <- no_node();
     val resolved_first <- no_node();
     val resolved_second <- no_node();
-    for (at in 0:UInt64 .. used) {
+    for (at in first_command .. used) {
         if (entries[at] != no_node()) {
             root <- resolve_edge(labels, operations, entries[at], true, at);
             if (root == no_node()) return false;
