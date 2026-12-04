@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-04 — Translate readonly array literals in the seed
+
+<a id="k-seed-static-array-literals-20261204"></a>
+**K-SEED-STATIC-ARRAY-LITERALS-20261204.** The seed translates readonly scalar and text literals in intrinsic `array[E, I]`, with `UInt32` as the omitted index type. A typed receiver or selected ordinary formal supplies the concrete member. Numeric defaults apply once to the list. An overload tie between branded index domains remains ambiguous.
+
+The linked manifest reads `-2` at `1:SheetRow` and preserves the original array across a re-export. Equal arrays at separate sites and different concrete members at one generic site keep distinct identities. Empty arrays have a present target and length zero. Checked booter array literals and the ordinary vector index default remain open. [Seed coverage](applications/cod-booter/docs/ModuleGraph.md#translating-static-array-literals-in-the-seed) · [P-854](design/DesignAuthorityRegistry.md#p-854)
+
 ## 2026-12-04 — Preserve readonly static text across imports
 
 <a id="k-static-text-20261204"></a>

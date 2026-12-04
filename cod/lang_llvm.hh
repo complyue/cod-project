@@ -129,6 +129,7 @@ class LLVMEmission {
   std::map<std::pair<size_t, bool>, llvm::StructType *> regional_product_layouts_;
   std::map<std::pair<size_t, bool>, llvm::GlobalVariable *> dbmr_schemas_;
   std::map<const Expression *, llvm::GlobalVariable *> text_literals_;
+  std::map<std::pair<const Expression *, size_t>, llvm::GlobalVariable *> array_literals_;
   std::vector<llvm::Function *> methods_;
   struct DelayedDeferEntry {
     unsigned field;
@@ -1226,6 +1227,43 @@ class LLVMEmission {
       return pack(llvm::ConstantFP::get(context_, llvm::APFloat(semantics, llvm::APInt(width, bits))), destination);
     }
     return pack(llvm::ConstantInt::get(llvm::cast<llvm::IntegerType>(type), bits), destination);
+  }
+  llvm::GlobalVariable *static_text_literal(const Expression &expr) {
+    auto [literal, first] = text_literals_.try_emplace(&expr);
+    if (first) {
+      auto *bytes = llvm::ConstantDataArray::getString(context_, expr.text);
+      auto *text = llvm::ConstantStruct::getAnon({integer(expr.text.size()), bytes});
+      literal->second = new llvm::GlobalVariable(module_, text->getType(), true, llvm::GlobalValue::PrivateLinkage,
+                                                 text, "text.literal");
+    }
+    return literal->second;
+  }
+  llvm::GlobalVariable *static_array_literal(const Expression &expr, const Type &type) {
+    auto [literal, first] = array_literals_.try_emplace({&expr, type.identity});
+    if (!first) return literal->second;
+    const auto elements = std::span(expr.children).subspan(expr.kind == Expression::Kind::index ? 1 : 0);
+    const auto &element = program_->arrays.at(type.identity).element;
+    std::vector<llvm::Constant *> contents;
+    contents.reserve(elements.size());
+    for (const auto &source : elements) {
+      if (text_type(element)) {
+        const auto &written = ungrouped_expression(*source);
+        const auto &text = written.kind == Expression::Kind::typed_expression
+            ? ungrouped_expression(*written.children.front()) : written;
+        contents.push_back(static_text_literal(text));
+      } else {
+        auto *value = emit_expression(*source);
+        contents.push_back(llvm::cast<llvm::Constant>(convert(value, checked_.at(source.get()).type, element)));
+      }
+    }
+    auto *element_layout = text_type(element) ? b_.getPtrTy() : native_type(element);
+    auto *payload = llvm::ConstantArray::get(llvm::ArrayType::get(element_layout, contents.size()), contents);
+    auto *header = llvm::ConstantStruct::get(array_header_,
+        {integer(contents.size()), b_.getInt8(static_cast<unsigned>(ArrayBacking::inline_elements))});
+    auto *value = llvm::ConstantStruct::getAnon({header, payload});
+    literal->second = new llvm::GlobalVariable(module_, value->getType(), true, llvm::GlobalValue::PrivateLinkage,
+                                               value, "array.literal");
+    return literal->second;
   }
   llvm::FunctionCallee runtime(const std::string &name, llvm::Type *result, std::vector<llvm::Type *> arguments) {
     return module_.getOrInsertFunction(name, llvm::FunctionType::get(result, arguments, false));
@@ -5549,7 +5587,7 @@ class LLVMEmission {
     const auto &shape = program_->arrays.at(array_type.identity);
     const auto &index_type = checked_.at(&index_expr).type;
     auto *index = b_.CreateZExtOrTrunc(convert(index_value, index_type, shape.index), b_.getInt64Ty());
-    auto *element = inline_layout(shape.element);
+    auto *element = text_type(shape.element) ? b_.getPtrTy() : inline_layout(shape.element);
     if (bounds_checks_) {
       auto *address = resolve_indexed({view, span, region, array_prefix(element)});
       check_index_bounds(index, array_length(address), brand_backing(shape.index) == Type::integer, expr.at);
@@ -5657,6 +5695,7 @@ class LLVMEmission {
     }
     if (fact.enum_assertion) return emit_expression(*expr.children.front(), projection, discard);
     if (fact.scalar_literal) return discard ? empty_scalar() : emit_scalar_literal(fact.integer, fact.type);
+    if (fact.static_array_literal) return discard ? empty_scalar() : static_array_literal(expr, fact.type);
     if (fact.numeric_conversion) return explicit_numeric_conversion(expr, fact);
     if (fact.native_call)
       return program_->native_operations.at(*fact.native_call).has_here() ? emit_native_here(expr) : emit_native_call(expr);
@@ -5743,16 +5782,7 @@ class LLVMEmission {
     case K::effect_group: return emit_effect_group(expr);
     case K::boolean:
       return pack(llvm::ConstantInt::get(llvm::cast<llvm::IntegerType>(native_type(fact.type)), fact.integer), fact.type);
-    case K::string_literal: {
-      if (discard) return empty_scalar();
-      auto [literal, first] = text_literals_.try_emplace(&expr);
-      if (!first) return literal->second;
-      auto *bytes = llvm::ConstantDataArray::getString(context_, expr.text);
-      auto *text = llvm::ConstantStruct::getAnon({integer(expr.text.size()), bytes});
-      literal->second = new llvm::GlobalVariable(module_, text->getType(), true, llvm::GlobalValue::PrivateLinkage,
-                                                 text, "text.literal");
-      return literal->second;
-    }
+    case K::string_literal: return discard ? empty_scalar() : static_text_literal(expr);
     case K::predicate_assertion: {
       auto *value = emit_expression(*expr.children.front());
       if (!reachable()) return nullptr;
@@ -6088,6 +6118,7 @@ class LLVMEmission {
       const auto selected = select_indexed_place(expr);
       if (!reachable()) return nullptr;
       auto *address = resolve_indexed(selected);
+      if (text_type(fact.type)) return discard ? empty_scalar() : b_.CreateLoad(b_.getPtrTy(), address);
       return !read ? address : discard ? empty_scalar() : load_place(address, expr);
     }
     case K::field: {
