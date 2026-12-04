@@ -1044,7 +1044,7 @@ class BodyExtraction {
   }
 
   static std::vector<size_t> here_input_roles(const CheckedProgram &program, const CheckedHereContract &contract,
-                                              const Location &at) {
+                                              const Location &at, bool native = false) {
     const auto &result = contract.result;
     expect(contract.here.empty() && !contract.feedback &&
            ((result.mode == ArgumentMode::value && result.type == Type::void_type) ||
@@ -1056,7 +1056,8 @@ class BodyExtraction {
       const bool borrowed_target = (program.bits_payload(offer.type) ||
           (offer.owner == 0 && reference_product(program, offer.type))) &&
           (offer.mode == ArgumentMode::borrowed_ref || offer.mode == ArgumentMode::borrowed_ptr);
-      const bool borrowed_array = offer.type.kind == Type::array && offer.mode == ArgumentMode::borrowed_ref && offer.read_only;
+      const bool borrowed_array = offer.type.kind == Type::array && offer.mode == ArgumentMode::borrowed_ref &&
+          (offer.read_only || native);
       expect((borrowed_target || borrowed_array) && offer.owner,
              at, "seed needs an admitted value or borrowed offer with its declared owner role");
       here_owner_ordinal(owners, offer.owner);
@@ -3103,7 +3104,7 @@ class BodyExtraction {
           record_foreign_call(body_, form.kind, deferred && supplied_group(), std::move(input));
       if (site) {
         const auto &contract = native.contract.here.front();
-        const auto roles = here_input_roles(declarations(), contract, expr.at);
+        const auto roles = here_input_roles(declarations(), contract, expr.at, true);
         expect(roles.size() == 1 && roles.front() != 0, expr.at, "native here loan needs a single declared input owner");
         const auto owner = owners.find(roles.front() - 1);
         expect(owner != owners.end(), expr.at, "native here loan needs the prepared actual owner");

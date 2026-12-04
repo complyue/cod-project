@@ -1,6 +1,6 @@
 using "std:exceptions" Exception;
 using "./CompilerStatus.cod" CompilerStatus;
-using "./SourceStorage.cod" SourceBytes;
+using "./SourceStorage.cod" { SourceBytes, SourceLines };
 
 export handle type PathOwner;
 export handle type Path in PathOwner;
@@ -14,6 +14,19 @@ func "C" PathOwner() throws PathStorageException;
 func "C" Path() throws PathNotReadyException;
 func "C" SourceRevision(handle path:Path in A) throws SourceOpenException
     where {const owner A};
+
+export func "C" source_index_bytes(
+    here work(ref bytes:const SourceBytes in S) -> CompilerStatus,
+    handle revision:SourceRevision in S
+) -> CompilerStatus where {const owner S};
+
+export func "C" source_index_fill(
+    here work(ref bytes:const SourceBytes in S, ref lines:SourceLines in S) -> CompilerStatus,
+    handle revision:SourceRevision in S
+) -> CompilerStatus where {owner S};
+
+export proc "C" source_index_allocate(handle revision:SourceRevision in S, count:UInt64)
+    -> UInt64 where {owner S};
 
 export proc "C" prepare_root(handle destination:PathOwner in D, handle input:Path in A)
     -> UInt64 where {owner D, const owner A};

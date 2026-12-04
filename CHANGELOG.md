@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Build the booter's source line index in CoD
+
+<a id="k-cod-source-line-index-20261204"></a>
+**K-COD-SOURCE-LINE-INDEX-20261204.** The booter counts and records lines in CoD before publishing the owning source revision. Parser and diagnostic loans reuse its stable native byte snapshot and one matching line table. Both checked generations emit the same builder object and C providers. On Linux the original spans survive rewrite, truncation and replacement. An observed acquisition edit and a line-index allocation refusal preserve previous CLI outputs. Empty input, final LF and byte columns at EOF match the previous reader. The seed continues to index in C. [Source revision migration](applications/cod-booter/docs/ModuleGraph.md#acquiring-an-indexed-source-revision-in-cod) · [P-859](design/DesignAuthorityRegistry.md#p-859)
+
 ## 2026-12-04 — Implement booter and production compiler features in CoD
 
 <a id="h-cod-first-implementation-20261204"></a>

@@ -439,15 +439,18 @@ func prepare_native_here_record_index(nodes:const ExprNodes in N, names:const Na
         expression <- at; array <- indexed.target; index <- indexed.index; owner_site <- no_node();
         array_module <- 0:UInt64; array_type <- no_node()
     };
+    val writable <- false;
     case views[receiver] of {
-        SuppliedArrayView { val module <- type_module, val identity <- type_identity, val owner <- owner_role, } -> {
+        SuppliedArrayView { val module <- type_module, val identity <- type_identity, val owner <- owner_role, val readonly <-, } -> {
             loan.array_module <- module;
             loan.array_type <- identity;
-            (loan.owner_site <- owner):void
+            loan.owner_site <- owner;
+            (writable <- !readonly):void
         };
-        ImportedHereArrayReceiver { val call <-, val module <- type_module, val identity <- type_identity, } -> {
+        ImportedHereArrayReceiver { val call <-, val module <- type_module, val identity <- type_identity, val readonly <-, } -> {
             loan.array_module <- module;
             loan.array_type <- identity;
+            writable <- !readonly;
             (loan.owner_site <- case views[call] of {
                 ImportedHereCall { val actual_owner <-, } -> actual_owner;
                 PreparedObjectNativeHere { val actual_owner <-, } -> actual_owner;
@@ -469,7 +472,7 @@ func prepare_native_here_record_index(nodes:const ExprNodes in N, names:const Na
         element.defining_module <- interfaces[row:InterfaceRow].type_module;
         (element.identity <- interfaces[row:InterfaceRow].type_identity):void
     };
-    remember_indexed_aggregate_loan(nodes, facts, at, loan, element, false);
+    remember_indexed_aggregate_loan(nodes, facts, at, loan, element, writable);
     return true
 }
 
@@ -1686,6 +1689,13 @@ func describe_inline_product(facts:const ConstructorCaseFacts in F, site:UInt64,
         _ -> site
     };
     case facts[origin] of {
+        IndexedAggregateLoan { val product <- element, } -> {
+            if (product.kind != record_type()) return false;
+            type.kind <- product.kind;
+            type.defining_module <- product.defining_module;
+            type.identity <- product.identity;
+            return true
+        };
         StoredRecordCaseReceiver { val target <-, } -> {
             type.kind <- target.kind;
             type.defining_module <- target.defining_module;

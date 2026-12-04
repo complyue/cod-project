@@ -1625,8 +1625,8 @@ func record_local_call_result(nodes:const ExprNodes in N, names:const NameBindin
 
 func check_here_receiver(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
                          receiver:UInt64, expected:const ModuleInterfaceRow in P, actual_owner:UInt64, used:UInt64, revision:UInt64,
-                         report:NativeDeclarationResult in R) -> bool
-    where {const owner N, const owner B, const owner E, const owner P, owner R} {
+                         readonly:bool in A, report:NativeDeclarationResult in R) -> bool
+    where {const owner N, const owner B, const owner E, const owner P, owner A, owner R} {
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
     ref binding = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false;
@@ -1636,6 +1636,7 @@ func check_here_receiver(nodes:const ExprNodes in N, names:const NameBindings in
         return false;
     };
     val shape <- inspect_binding(nodes, revision, used, entry.item, binding);
+    readonly <- expected.target_readonly != 0:UInt8;
     if (shape == BareBinding) return true;
     if (shape != TypedBinding || !native_array_view(nodes, names, selected, binding.target_type, true, used, revision) ||
         type_module(names, selected, binding.target_type, 0:UInt64) != expected.type_module ||
@@ -1651,6 +1652,7 @@ func check_here_receiver(nodes:const ExprNodes in N, names:const NameBindings in
         reject_declaration(report, receiver, mismatched_actual_handle_owner());
         return false;
     };
+    (readonly <- binding.readonly):void;
     return true;
 }
 
@@ -1701,7 +1703,7 @@ export data SuppliedView =
         member:UInt64, reuser:UInt64, claim:UInt64,
     } |
     BoundGenericCall { header:UInt64, past:UInt64, arguments:UInt64, } |
-    SuppliedArrayView { type_module:UInt64, type_identity:UInt64, owner_role:UInt64, body:UInt64, readonly:bool,
+    SuppliedArrayView { type_module:UInt64, type_identity:UInt64, owner_role:UInt64, body:UInt64, readonly:bool, byte_elements:bool,
         index_module:UInt64, index_identity:UInt64, index_backing:UInt8,
         } |
     HereFormalContract { first_parameter:UInt64, result_kind:UInt8, result_module:UInt64,
@@ -1711,7 +1713,7 @@ export data SuppliedView =
     OrdinaryHereReceiver { kind:UInt8, } |
     OrdinaryHereArrayReceiver { offer:UInt64, call:UInt64, } |
     ImportedHereArrayReceiver {
-        call:UInt64, type_module:UInt64, type_identity:UInt64, element_kind:UInt8,
+        call:UInt64, type_module:UInt64, type_identity:UInt64, element_kind:UInt8, readonly:bool,
         c_record_module:UInt64, c_record_identity:UInt64,
         index_module:UInt64, index_identity:UInt64, index_backing:UInt8,
     } |
@@ -4960,11 +4962,11 @@ func prepare_here_contract(nodes:const ExprNodes in N, names:const NameBindings 
 
 func remember_supplied_view(views:SuppliedViews in V, receiver:UInt64,
     parameter:const ModuleInterfaceRow in P, index:const ArrayIndexDomain in I,
-    actual_owner:UInt64, body:UInt64) -> void where {owner V, const owner P, const owner I} {
+    actual_owner:UInt64, body:UInt64, readonly:bool, byte_elements:bool) -> void where {owner V, const owner P, const owner I} {
     if (parameter.value_kind != array_type()) return;
     views[receiver] <- make SuppliedArrayView {
         type_module <- parameter.type_module; type_identity <- parameter.type_identity;
-        owner_role <- actual_owner; body <- body; readonly <- parameter.target_readonly != 0:UInt8;
+        owner_role <- actual_owner; body <- body; readonly <- readonly; byte_elements <- byte_elements;
         index_module <- index.defining_module; index_identity <- index.identity; index_backing <- index.backing
     };
     return;
@@ -5128,6 +5130,7 @@ func check_local_here(nodes:const ExprNodes in N, names:const NameBindings in B,
         result_identity <- 0:UInt64; ordinary <- false; owner_role <- no_node()
     };
     val offers <- 0:UInt64;
+    ref readonly = make bool { false };
     ref index = make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8 };
     for (unused in 0:UInt64 .. nodes.size) {
         if (expected == no_node() || receiver == no_node()) {
@@ -5156,7 +5159,7 @@ func check_local_here(nodes:const ExprNodes in N, names:const NameBindings in B,
             reject_declaration(report, callback, invalid_native_callback());
             return;
         };
-        if (!check_here_receiver(nodes, names, selected, receiver, parameter, loan.owner, used, revision, report)) return;
+        if (!check_here_receiver(nodes, names, selected, receiver, parameter, loan.owner, used, revision, readonly, report)) return;
         if (emit_object) {
             if (!(case views[expected] of {
                 ArraySlotFormal { val element <-, } -> element == (ByteArrayElement:ArraySlotElement);
@@ -5179,7 +5182,7 @@ func check_local_here(nodes:const ExprNodes in N, names:const NameBindings in B,
                 };
                 _ -> {}
             };
-            remember_supplied_view(views, receiver, parameter, index, loan.owner, sites.body)
+            remember_supplied_view(views, receiver, parameter, index, loan.owner, sites.body, readonly, false)
         };
         expected <- work[expected].next;
         receiver <- work[receiver].next;
@@ -5251,6 +5254,7 @@ func check_selected_here(nodes:const ExprNodes in N, names:const NameBindings in
     val identity <- no_node();
     val array <- no_node();
     val record <- no_node();
+    ref readonly = make bool { true };
     ref index = make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8 };
     for (row in head + 2:UInt64 .. head + 2:UInt64 + offers) {
         if (receiver == no_node()) { reject_declaration(report, supplied, mismatched_here_receivers()); return; } else {};
@@ -5259,7 +5263,7 @@ func check_selected_here(nodes:const ExprNodes in N, names:const NameBindings in
             reject_declaration(report, supplied, unproved_imported_here_signature());
             return
         };
-        if (!check_here_receiver(nodes, names, selected, receiver, contracts[row:InterfaceRow], loan.owner, used, revision, report)) return;
+        if (!check_here_receiver(nodes, names, selected, receiver, contracts[row:InterfaceRow], loan.owner, used, revision, readonly, report)) return;
         module <- contracts[row:InterfaceRow].type_module;
         identity <- contracts[row:InterfaceRow].type_identity;
         array <- (find_interface(contracts, published, module, identity)):UInt64;
@@ -5273,7 +5277,7 @@ func check_selected_here(nodes:const ExprNodes in N, names:const NameBindings in
         };
         if (emit_object) {
             if ((contracts[array:InterfaceRow].element_kind != builtin_u8() && contracts[array:InterfaceRow].element_kind != record_type()) ||
-                contracts[row:InterfaceRow].target_readonly == 0:UInt8 ||
+                (!native && contracts[row:InterfaceRow].target_readonly == 0:UInt8) ||
                 (native && !object_native_here_offer(contracts, published, array))) {
                 reject_declaration(report, supplied, unproved_imported_here_signature());
                 return
@@ -5286,12 +5290,15 @@ func check_selected_here(nodes:const ExprNodes in N, names:const NameBindings in
             };
             (views[receiver] <- make ImportedHereArrayReceiver {
                 call <- sites.call; type_module <- module; type_identity <- identity;
-                element_kind <- contracts[array:InterfaceRow].element_kind;
+                element_kind <- contracts[array:InterfaceRow].element_kind; readonly <- readonly;
                 c_record_module <- if (record == no_node()) { 0:UInt64 } else { (contracts[record:InterfaceRow].defining_module) };
                 c_record_identity <- if (record == no_node()) { no_node() } else { (contracts[record:InterfaceRow].declaration) };
                 index_module <- index.defining_module; index_identity <- index.identity; index_backing <- index.backing
             }):void
-        } else { remember_supplied_view(views, receiver, contracts[row:InterfaceRow], index, loan.owner, sites.body) };
+        } else {
+            remember_supplied_view(views, receiver, contracts[row:InterfaceRow], index, loan.owner, sites.body, readonly,
+                native && array < published && contracts[array:InterfaceRow].element_kind == builtin_u8())
+        };
         receiver <- work[receiver].next;
     };
     if (receiver != no_node()) { reject_declaration(report, supplied, mismatched_here_receivers()); return; } else {};
