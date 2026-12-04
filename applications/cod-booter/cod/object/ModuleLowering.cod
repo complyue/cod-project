@@ -24,7 +24,7 @@ using "./../semantics/NameResolution.cod" raw_array_fill;
 using "./../semantics/OperandChecking.cod" { erased_extent, fitted_extent, typed_raw_target, present_target,
     extent_offset_word, extent_bytes_word, fit_count_word, fit_prefix_word, fit_suffix_word, observes_extent_alignment };
 using "./AggregateObjectPlan.cod" {
-    ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity,
+    ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity, raw_array_alignment_bytes,
     ObjectAggregateOperation {
         EraseBoundedPlace, EraseRegionalByteArray, InitializeStoredExtent, ProjectStoredExtent,
         NoObjectAggregateOperation, ConstructNullFields, ConstructBits, AcquireRegion, WorkspaceRegionLimitValue,
@@ -52,7 +52,7 @@ using "./LexicalSpanPlan.cod" { LexicalSpanPlan, prepare_lexical_span, place_lex
 using "./../semantics/AggregateSchemas.cod" { AggregateFacts, graph_scalar_size };
 using "./../semantics/GenericBodyChecking.cod" {
     GenericPlace, GenericObjectBodies, GenericBodyOperations, GenericBodyOperation {
-        AllocateGenericProduct, BindGenericPointer, TransferGenericValue, SelectGenericPointer, ReturnGenericPointer, ReturnGenericLayout, ReturnGenericCountedLayout, GenericFormalPlacement,
+        AllocateGenericProduct, BindGenericPointer, TransferGenericValue, SelectGenericPointer, ReturnGenericPointer, ReturnGenericLayout, ReturnGenericCountedLayout, ReturnGenericArrayAlignment, GenericFormalPlacement,
     },
 };
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFacts;
@@ -5636,6 +5636,10 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
                     };
                     _ -> { plan.diagnostic <- invalid_native_module(); return }
                 }
+            };
+            ReturnGenericArrayAlignment -> {
+                emit(code, plan, word_constant(), returned_word(), raw_array_alignment_bytes());
+                finish_block(code, plan, state, state.return_target)
             };
             ReturnGenericCountedLayout { val count <-, val element_bytes <-, val source_offset <-, } -> {
                 measure_counted_layout(code, plan, state, returned_word(), frame.base + count, element_bytes, source_offset);
