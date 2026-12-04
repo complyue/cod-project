@@ -28,6 +28,10 @@ typedef struct cod_llvm_exception_name {
   cod_llvm_literal_spelling spelling;
 } cod_llvm_exception_name;
 
+typedef struct cod_llvm_dbmr_descriptors {
+  LLVMValueRef narrow, wide;
+} cod_llvm_dbmr_descriptors;
+
 typedef struct cod_llvm_construction {
   cod_llvm_session *session;
   LLVMTypeRef word, result, pointer;
@@ -40,7 +44,9 @@ typedef struct cod_llvm_construction {
   LLVMBasicBlockRef entry;
   const cod_llvm_command_unit *units;
   cod_llvm_exception_name *exception_names;
+  cod_llvm_dbmr_descriptors *dbmr_schemas;
   size_t exception_name_count, exception_name_capacity;
+  size_t dbmr_schema_count, dbmr_schema_capacity;
   size_t unit_count, unit_index, function_count, functions_to_begin;
   uint64_t site_base, site_limit;
   unsigned argument_count, argument_capacity;
@@ -1336,9 +1342,8 @@ static bool cod_llvm_dbmr_shape_records(const cod_llvm_command_unit *unit, size_
 
 static bool cod_llvm_dbmr_schema_records(cod_llvm_construction *state, const cod_llvm_command_unit *unit,
                                         size_t at, cod_llvm_command begin) {
-  LLVMBasicBlockRef current = LLVMGetInsertBlock(state->session->builder);
-  if (!state->current || !current || LLVMGetBasicBlockTerminator(current) || state->argument_count ||
-      unit->slots < 2 || begin.a >= unit->slots - 1 || begin.d || !begin.b ||
+  if (state->current || state->argument_count || begin.a != state->dbmr_schema_count ||
+      begin.a >= state->dbmr_schema_capacity || begin.d || !begin.b ||
       begin.b > begin.c / 2 || begin.c > unit->count - at ||
       begin.b > PTRDIFF_MAX / (2 * sizeof(cod_llvm_dbmr_shape)) ||
       begin.c > PTRDIFF_MAX / (2 * sizeof(cod_llvm_dbmr_field)) ||
@@ -1362,8 +1367,7 @@ static bool cod_llvm_dbmr_schema_records(cod_llvm_construction *state, const cod
         LLVMValueRef narrow = cod_llvm_emit_dbmr_schema(module, 32, shapes, count);
         LLVMValueRef wide = cod_llvm_emit_dbmr_schema(module, 64, shapes + count, count);
         if (narrow && wide) {
-          cod_llvm_write_word(state, begin.a, LLVMConstPtrToInt(narrow, state->word));
-          cod_llvm_write_word(state, begin.a + 1, LLVMConstPtrToInt(wide, state->word));
+          state->dbmr_schemas[state->dbmr_schema_count++] = (cod_llvm_dbmr_descriptors){narrow, wide};
           ready = true;
         }
       }
@@ -1375,11 +1379,11 @@ static bool cod_llvm_dbmr_schema_records(cod_llvm_construction *state, const cod
   return ready;
 }
 
-static LLVMValueRef cod_llvm_dbmr_select(cod_llvm_construction *state, uint64_t pair, LLVMValueRef width) {
+static LLVMValueRef cod_llvm_dbmr_select(cod_llvm_construction *state, uint64_t schema, LLVMValueRef width) {
   LLVMBuilderRef builder = state->session->builder;
-  LLVMValueRef narrow = cod_llvm_read_address(state, pair), wide = cod_llvm_read_address(state, pair + 1);
+  const cod_llvm_dbmr_descriptors *descriptors = &state->dbmr_schemas[schema];
   LLVMValueRef selected = LLVMBuildICmp(builder, LLVMIntEQ, width, cod_llvm_word(state, 32), "");
-  return LLVMBuildSelect(builder, selected, narrow, wide, "");
+  return LLVMBuildSelect(builder, selected, descriptors->narrow, descriptors->wide, "");
 }
 
 static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_llvm_command command) {
@@ -1741,7 +1745,7 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
       return true;
     }
     case COD_LLVM_DBMR_OPEN: {
-      if (slots < 2 || a >= slots - 1 || b >= slots || c >= slots || d >= slots - 1) return false;
+      if (slots < 2 || a >= slots - 1 || b >= slots || c >= slots || d >= state->dbmr_schema_count) return false;
       cod_llvm_supply_exception_site(state);
       LLVMValueRef result = cod_llvm_allocate_words(state, 1);
       LLVMBuildStore(builder, LLVMConstNull(state->pointer), result);
@@ -1756,7 +1760,7 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
       return true;
     }
     case COD_LLVM_DBMR_PUBLISH: {
-      if (slots < 2 || a >= slots || b >= slots || c >= slots || d >= slots - 1) return false;
+      if (a >= slots || b >= slots || c >= slots || d >= state->dbmr_schema_count) return false;
       cod_llvm_supply_exception_site(state);
       LLVMValueRef owner = cod_llvm_read_address(state, b);
       LLVMValueRef width = cod_llvm_runtime_call(state, "cod_lang_graph_region_ptr_bits",
@@ -1932,7 +1936,7 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
 }
 
 typedef struct cod_llvm_limits {
-  size_t labels, slots, exception_names;
+  size_t labels, slots, exception_names, dbmr_schemas;
   unsigned arity;
   uint64_t site_limit;
   bool owned_outcomes, native_calls, native_entries, host_arguments, actor_outcomes;
@@ -1961,6 +1965,10 @@ static bool cod_llvm_measure_units(const cod_llvm_command_unit *units, size_t co
     unsigned arguments = 0;
     for (size_t i = 0; i < unit->count; ++i) {
       const cod_llvm_command command = cod_llvm_word_record(unit->records, i);
+      if (command.opcode == COD_LLVM_DBMR_SCHEMA) {
+        if (limits->dbmr_schemas >= PTRDIFF_MAX / sizeof(cod_llvm_dbmr_descriptors)) return false;
+        ++limits->dbmr_schemas;
+      }
       if (command.opcode == COD_LLVM_HOST_ARGUMENTS) {
         if (command.a >= unit->slots || command.b || command.c || command.d) return false;
         limits->host_arguments = true;
@@ -2321,7 +2329,8 @@ bool cod_llvm_construct_units(cod_llvm_session *session, const cod_llvm_command_
     .pointer = LLVMPointerTypeInContext(session->context, 0), .argument_capacity = limits.arity,
     .units = units, .unit_count = unit_count, .function_count = function_count,
     .site_base = unit_count > 1 ? 1 : 0, .site_limit = limits.site_limit, .owned_outcomes = limits.owned_outcomes,
-    .exception_name_capacity = limits.exception_names, .actor_outcomes = limits.actor_outcomes
+    .exception_name_capacity = limits.exception_names, .dbmr_schema_capacity = limits.dbmr_schemas,
+    .actor_outcomes = limits.actor_outcomes
   };
   LLVMTypeRef outcome_fields[6] = {state.word, state.word, state.word, state.word, state.pointer};
   unsigned outcome_count = cod_llvm_actor_field(&state);
@@ -2342,6 +2351,10 @@ bool cod_llvm_construct_units(cod_llvm_session *session, const cod_llvm_command_
     state.exception_names = malloc(limits.exception_names * sizeof(*state.exception_names));
     if (!state.exception_names) goto done;
   }
+  if (limits.dbmr_schemas) {
+    state.dbmr_schemas = malloc(limits.dbmr_schemas * sizeof(*state.dbmr_schemas));
+    if (!state.dbmr_schemas) goto done;
+  }
   for (unsigned i = 0; i < limits.arity; ++i) state.word_parameters[i] = state.word;
   if (!cod_llvm_declare_functions(&state, &limits)) goto done;
   if (limits.actor_outcomes && !state.program) goto done;
@@ -2360,6 +2373,7 @@ bool cod_llvm_construct_units(cod_llvm_session *session, const cod_llvm_command_
   success = true;
 
 done:
+  free(state.dbmr_schemas);
   free(state.native_parameters);
   free(state.exception_names);
   free(state.word_parameters);

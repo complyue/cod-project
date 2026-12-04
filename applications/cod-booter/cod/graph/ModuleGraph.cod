@@ -193,6 +193,7 @@ using "./../semantics/ExceptionConstruction.cod" { ExceptionConstructionResult, 
 using "./ModuleCompiler.cod" write_bound_commands;
 using "./../object/NativeCommands.cod" {
     NativeCommand, NativeCommands, NativePlan, NativeUnitRow, NativeUnitRows, NativeInitializers, NativeInitializer,
+    DbmrSchemaIds, dbmr_schema,
     NativeLiteralRange, NativeLiteralRanges, text_literal, array_literal_text, exception_name, has_native_adapter_name, include_host_launch_path,
 };
 using "./../StringTable.cod" { StringTable, StringSpan, intern_string, string_span, no_string };
@@ -231,6 +232,8 @@ export data ObjectPublications {
     ref methods:GenericMethodEntries,
     ref method_fields:GenericBodyOperations,
     ref initializers:NativeInitializers,
+    ref dbmr_schemas:DbmrSchemaIds,
+    dbmr_schema_used:UInt64,
     command_used:UInt64,
     unit_used:UInt64,
     literal_used:UInt64,
@@ -423,6 +426,30 @@ proc reserve_commands(objects:ObjectPublications in G, required:UInt64) -> void 
         make NativeCommand { opcode <- 0:UInt8; a <- 0:UInt64; b <- 0:UInt64; c <- 0:UInt64; d <- 0:UInt64; }) in G;
     for (i in 0:UInt64 .. objects.command_used) { next[i] <- rows[i]; };
     objects.commands = next
+}
+
+proc reserve_dbmr_schemas(objects:ObjectPublications in G, required:UInt64) -> void where {owner G} {
+    const ref roots = objects.dbmr_schemas;
+    val capacity <- roots.size;
+    if (required <= capacity) return;
+    ref next = make DbmrSchemaIds(growth_capacity(capacity, required), no_node()) in G;
+    for (row in 0:UInt64 .. capacity) { next[row] <- roots[row]; };
+    objects.dbmr_schemas = next
+}
+
+func publish_dbmr_schemas(staged:const NativeCommands in F, count:UInt64, objects:ObjectPublications in G)
+    -> void where {const owner F, owner G} {
+    val at <- 0:UInt64;
+    val root <- no_node();
+    val id <- no_node();
+    for (unused in 0:UInt64 .. count) {
+        if (at >= count || staged[at].opcode != dbmr_schema()) return;
+        root <- staged[at].d;
+        id <- staged[at].a;
+        objects.dbmr_schemas[root] <- id;
+        objects.dbmr_schema_used <- id + 1:UInt64;
+        (at <- at + staged[at].c + 1:UInt64):void
+    }
 }
 
 proc reserve_units(objects:ObjectPublications in G, required:UInt64) -> void where {owner G} {
@@ -804,6 +831,8 @@ proc publish_unit_material(strings:StringTable in G, source:const SourceBytes in
     val schema_literals <- 0:UInt64;
     for (i in 0:UInt64 .. count) {
         commands[command_first + i] <- staged[i];
+        # The root row is publication metadata. LLVM receives the schema ID in a.
+        if (staged[i].opcode == dbmr_schema()) { (commands[command_first + i].d <- 0:UInt64):void };
         schema_literals <- dbmr_literal_count(staged[i].opcode, staged[i].a);
         if (schema_literals != 0:UInt64) {
             if (!publish_dbmr_literals(commands, command_first + i, interfaces, interface_past,
@@ -1401,6 +1430,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
                         selected:const SelectedExports in W, names:const NameBindings in W, work:NameWork in W,
                         interfaces:const ModuleInterfaces in G, interface_count:UInt64,
                         initializers:const NativeInitializers in G, initializer_used:UInt64,
+                        dbmr_schemas:const DbmrSchemaIds in G, dbmr_schema_used:UInt64,
                         spellings:const SourceBytes in G, spelling_used:UInt64,
                         progress:ModuleProgressRows in W, facts:OperandFacts in W,
                             owners:CallOwners in W,
@@ -1535,7 +1565,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         target, storage, progress[0:UInt64].identity, generic_bodies, generic_operations,
         generic_counts.count, generic_counts.used, generic_units, plan, result,
         progress[0:UInt64].function_base, program, startup, initializers,
-        if (program) { initializer_used } else { 0:UInt64 })) {
+        if (program) { initializer_used } else { 0:UInt64 }, dbmr_schemas, dbmr_schema_used)) {
         if (result.stage != 0:UInt8) {
             delivered <- report_graph_rejection(source, lines, diagnostic, result.stage, result.diagnostic, result.frontend.diagnostic_first,
                              result.frontend.diagnostic_past, result.related_first, keys, key_first, key_past, run);
@@ -2329,6 +2359,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
                        spellings:const SourceBytes in G, published:const ModuleExports in G, spelling_size:UInt64, export_count:UInt64,
                        visits:const Visits in G, visit_count:UInt64, units:const NativeUnitRows in G,
                        initializers:const NativeInitializers in G, initializer_used:UInt64,
+                       dbmr_schemas:const DbmrSchemaIds in G, dbmr_schema_used:UInt64,
                        published_defaults:const DefaultExportRefs in G, published_default_count:UInt64,
                        published_interfaces:const ModuleInterfaces in G, interface_count:UInt64,
                        keys:const SourceBytes in G, const val key_first:UInt64,
@@ -2712,7 +2743,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     if (native) {
         val checked_unit <- compile_graph_unit(source, lines, diagnostic, nodes, selected, names,
-            work, published_interfaces, interface_count, initializers, initializer_used, spellings, spelling_size,
+            work, published_interfaces, interface_count, initializers, initializer_used, dbmr_schemas, dbmr_schema_used,
+            spellings, spelling_size,
             progress, facts, owners, sites, commands, ordinary_capacity,
             views, routines, text, ambient_handles, cases, aggregate_facts,
             constructions, fields, staged_interfaces, native_prefix, members, entries, method_count, published_fields,
@@ -3089,6 +3121,9 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     reserve_generic_entries(objects, next_method);
     reserve_generic_field_formals(objects, next_fields);
     reserve_initializers(objects, next_initializer);
+    if (has_commands && staged_commands[0:UInt64].opcode == dbmr_schema()) {
+        reserve_dbmr_schemas(objects, interface_past)
+    };
 
     const ref exports = published.exports;
     const ref commands = objects.commands;
@@ -3145,6 +3180,7 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     objects.method_fields_used <- next_fields;
     objects.method_used <- next_method;
     objects.host_launch_paths <- sizes[0:UInt64].host_launch_paths;
+    publish_dbmr_schemas(staged_commands, command_count, objects);
     if (initializer != no_node()) {
         objects.initializers[objects.initializer_used] <- make NativeInitializer {
             ordinal <- initializer; retained <- progress[0:UInt64].initializer_retained;
@@ -3641,11 +3677,14 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         const ref published_fields = objects.method_fields;
         const ref initializers = objects.initializers;
         const val initializer_used <- objects.initializer_used;
+        const ref dbmr_schemas = objects.dbmr_schemas;
+        const val dbmr_schema_used <- objects.dbmr_schema_used;
         val bound <- with_source(opened) (source, lines) => {
             continue bind_graph_module(source, lines, diagnostic, binding_workspace, staged_commands, command_allowance,
                 staged_interfaces, generic_bodies, generic_operations, generic_counts, generic_units, checked_methods, method_count, published_fields,
                 builtin_spellings, builtins, graph_bytes, exports, spelling_size, export_count,
-                visits, visit_count, units, initializers, initializer_used, defaults, default_count, interfaces, interface_count,
+                visits, visit_count, units, initializers, initializer_used, dbmr_schemas, dbmr_schema_used,
+                defaults, default_count, interfaces, interface_count,
                 graph_bytes, key_first, key_past, spelling_size, dependency_target, run)
         };
         if (bound != Complete) {
