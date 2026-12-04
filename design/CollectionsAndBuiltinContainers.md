@@ -2,9 +2,11 @@
 
 <a id="collections-and-builtin-containers"></a>
 
-Design revision 45 · 2026-12-04 · Source design draft
+Design revision 46 · 2026-12-04 · Source design draft
 
 ## Design authority
+
+R46 **continues** [R45](https://github.com/complyue/cod-project/blob/fde0303eaed7ce22ee914ce1398ad782f0c8969f/design/CollectionsAndBuiltinContainers.md#public-names) and [P-863](DesignAuthorityRegistry.md#p-863) for the public names. The implementation note follows the bundled prototype’s lowercase export. The two spellings retain distinct type identities and the existing index, placement and Reuse contracts continue. [Delivery and acceptance](../CHANGELOG.md#k-bundled-vector-name-20261204)
 
 R45 records [bundled type names](#public-names) and the [filesystem path vocabulary](#filesystem-paths) under [P-863](DesignAuthorityRegistry.md#p-863) and [P-864](DesignAuthorityRegistry.md#p-864). R44 is **continued** for collection operations, index domains and placement. Check the public vector name alongside Julia’s, and use the package resolver to distinguish path spelling from host resolution. [User decision](../CHANGELOG.md#h-bundled-vocabulary-and-fs-paths-20261204)
 
@@ -127,7 +129,7 @@ Use **builtin** for forms whose semantics CoD defines directly, such as the one-
 
 ### Public names
 
-Choose the vocabulary a caller recognizes at the point of use. The bundled sequence, deque, associative table, membership set and plotting interface are `vector`, `deque`, `map`, `set` and `series`. A caller can select the CoD `vector` and a Julia-facing `Vector` in the same module. The [bootstrap Reuse workload](../cod/library/reuse/vector/__modu__.cod) currently exports `Vector`; the public bundled collection is spelled `vector`. The tagged optional follows its familiar constructor vocabulary, `Maybe`, `Just` and `Nothing`. Select the native array as `CArray`, the Julia array as `Array`, and use the intrinsic `array` for a CoD array. FIFO and LIFO callers use the two ends of `deque`. Matrix and tensor vocabulary belongs to the providing library. [Array vocabulary](JuliaPackagePortability.md#library-defined-arrays-and-the-native-c-boundary) · [Collection inventory](#first-edition-scope)
+Choose the vocabulary a caller recognizes at the point of use. The bundled sequence, deque, associative table, membership set and plotting interface are `vector`, `deque`, `map`, `set` and `series`. A caller can select the CoD `vector` and a Julia-facing `Vector` in the same module. The [bundled Reuse prototype](../cod/library/reuse/vector/__modu__.cod) exports `vector`. The tagged optional follows its familiar constructor vocabulary, `Maybe`, `Just` and `Nothing`. Select the native array as `CArray`, the Julia array as `Array`, and use the intrinsic `array` for a CoD array. FIFO and LIFO callers use the two ends of `deque`. Matrix and tensor vocabulary belongs to the providing library. [Array vocabulary](JuliaPackagePortability.md#library-defined-arrays-and-the-native-c-boundary) · [Collection inventory](#first-edition-scope)
 
 ### Filesystem paths
 

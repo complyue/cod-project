@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Publish the bundled vector under its lowercase name
+
+<a id="k-bundled-vector-name-20261204"></a>
+**K-BUNDLED-VECTOR-NAME-20261204.** The bundled Reuse module and its multi-root workload use `vector`. D-30r46 continues P-863 and updates the implementation note. The seed and both checked generations preserve the manager selections, failure outcomes and exact backing budgets at both widths. The original and renamed workload emit identical checked objects and C providers. A separate control imports an independent generic `Vector` beside the bundled family and exercises both identities. [Public names](design/CollectionsAndBuiltinContainers.md#public-names) · [User decision](#h-bundled-vocabulary-and-fs-paths-20261204)
+
 ## 2026-12-04 — Initialize a fitted concrete generic record
 
 <a id="k-fitted-generic-record-init-20261204"></a>
