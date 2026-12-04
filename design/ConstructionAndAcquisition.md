@@ -1,8 +1,10 @@
 # CoD construction, bits ADTs and region acquisition
 
-Design revision: 97 · Recorded: 2026-12-04 · Status: DBMR design confirmed (modes, publication and image completion); logical result destinations, named return/receiving forms and result-bound owners confirmed; bounded structural-result and receiving source rules selected; remaining conflicts/extensions and full proofs under review; whole-document approval pending; implementation incomplete.
+Design revision: 98 · Recorded: 2026-12-04 · Status: DBMR design confirmed (modes, publication and image completion); logical result destinations, named return/receiving forms and result-bound owners confirmed; bounded structural-result and receiving source rules selected; remaining conflicts/extensions and full proofs under review; whole-document approval pending; implementation incomplete.
 
 ## Design authority
+
+R98 **continues** r97 and [P-824](DesignAuthorityRegistry.md#p-824) for [initialization in a fitted scalar place](#initialization-in-reused-storage). The one-operand form uses the ordinary scalar value initializer and retains the chosen destination across operand effects. [Design discussion](../CHANGELOG.md#h-typed-c-views-and-values-20261204)
 
 R97 applies [P-858](DesignAuthorityRegistry.md#p-858) to [raw declarations and array shape](#raw-places-and-explicit-readiness-assertions). R96 and P-816/P-824/P-831 are **continued** for binding, readiness and checked construction geometry. Check an empty collection and an actual selected raw element. [User decision](../CHANGELOG.md#h-raw-pointer-layout-20261204)
 
@@ -969,6 +971,8 @@ Both owners use the [absolute-pointer native addressing convention](../applicati
 ### Initialization in reused storage
 
 A successful [bounded fit](RegionalOwnership.md#fitting-and-reusing-storage) selects the writable destination for `init candi(args)`. It uses ordinary construction and the captured array shape, with no second destination allocation. The count value in `init candi(n, fill)` must equal the count used in the fit. A different expression producing the same value is valid. Supplying another count, even a smaller one that would fit physically, is author-responsibility undefined behavior. No runtime comparison, null result or typed exception is required for a mismatch. A valid initialization occupies exactly the fitted span. Selection of the ctor or initializer, actual owner, access, argument evaluation, and cleanup follow the corresponding `make`. A normal filled result has its header and all required elements initialized. A failed fit leaves the old occupant intact.
+
+For a writable fitted scalar, `init fitted(value)` takes one operand under the ordinary scalar initializer rules, as in `make UInt64 { value }` for a fitted `UInt64`. Prepare the value once. On normal completion resolve the originally selected place after any movement, store once, and return the ready reference under its original owner and access. An abrupt operand prevents the initializer’s store and result. Effects already performed by the operand stand.
 
 With explicit `raw` as the fill, both `make SheetCounts(n, raw) in R` and `init candi(n, raw)` establish the array header, count and checked index domain. Selecting an element gives a raw place whose payload requires initialization before an ordinary read. No default value or required reference target is synthesized. If a provider uses a ready zero fill on its allocation path and raw elements on its reuse path, its common promise is raw elements. A tally that requires zeros uses `0` on both paths.
 

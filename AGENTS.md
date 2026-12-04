@@ -64,7 +64,7 @@ Before an evaluation, name the decision it could change or the requirement it wo
 
 ### When to measure an improvement
 
-Implement a well-founded, maintainable improvement once its scope is cleared. Collect precise benefit figures only on user request, for a concrete decision, or to meet an acceptance requirement. Use existing evidence first. Add instrumentation or benchmarks only for remaining questions.
+Implement a well-founded, maintainable improvement once its scope is cleared. Collect precise benefit figures only on user request, for a concrete decision, or to meet an acceptance requirement. Use existing evidence first. Add instrumentation or benchmarks only for remaining questions. Preserve ordinary by-value interface arguments. Use register or stack placement for eligible simple lexical values when existing lowering facts make it straightforward and useful. Treat this as an opportunity during ordinary implementation, without a separate optimization milestone. [Value arguments and C views](applications/cod-booter/docs/LLVMInterop.md#typed-c-views-and-independent-values)
 
 ## Implementation boundaries
 

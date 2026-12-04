@@ -1,8 +1,10 @@
 # Native C providers, LLVM bindings and scoped cleanup
 
-Revision 43 · 2026-12-04 · Confirmed for the first booter: synchronous calls, scoped native handles, LLVM session ownership, C declaration direction, typed `SourceRevision` failure generation and declared owner CTypes for borrowed handles.
+Revision 44 · 2026-12-04 · Confirmed for the first booter: synchronous calls, scoped native handles, LLVM session ownership, C declaration direction, typed `SourceRevision` failure generation and declared owner CTypes for borrowed handles.
 
 ## Design authority
+
+R44 specifies [typed C views and independent value arguments](#typed-c-views-and-independent-values) under [P-860](../../../design/DesignAuthorityRegistry.md#p-860). R43 and P-847–P-853 are **continued** for actual owner, declared access, relative and native locations, and resolution across reentry. The owner kind must be apparent to C for each borrow. Independent scalar arguments continue to use the ordinary value interface. [User decision](../../../CHANGELOG.md#h-typed-c-views-and-values-20261204)
 
 R43 **continues** r42 for source-handle acquisition and loans. The current provider owns its read buffer and line index. [P-859](../../../design/DesignAuthorityRegistry.md#p-859) moves revision policy into CoD while preserving the underlying file and loan lifetimes. [Source migration](ModuleGraph.md#acquiring-an-indexed-source-revision-in-cod) · [User decision](../../../CHANGELOG.md#h-cod-first-implementation-20261204)
 
@@ -88,6 +90,21 @@ The first-host C interface exposes generated entries, arguments and synchronous 
 Check both frontends and generators on a CoD function constructing and inspecting a view under one of two live sessions. The provider must observe the selected owner. Compare with a CoD procedure selecting the session through its symbol. Reject that lookup in a function and reject a call from a function to a named procedure across C linkage. Preserve the declared kind through module selection, the generated loan representation, callback completion, constructor rollback and disposal. A concrete production migration case is [`path_ready`](../native/path_provider.c), which tests the explicitly supplied path owner.
 
 **Implementation status.** Both the C++ seed and the CoD-written booter check `func "C"` and `proc "C"` declarations and generate adapters for ordinary `bool` results. The bundled [`path_ready` declaration](../cod/NativeSource.cod) returns `bool` and its caller uses it directly as a predicate. Linked C witnesses exercised both readiness states and invalid result bytes through the booter-generated adapters in both bootstrap modes. The booter verifies a procedure-supplied synchronous callback with supported feedback. Its source checker still rejects feedback obtained from a borrowed array element in the `NativeViews.cod` workload.
+
+### Typed C views and independent values
+
+The generated interface describes each CoD type exposed by a native signature and the operations permitted on its borrowed fields. Give C the field types, layout and access it needs for that signature. A borrowed object view pairs that description with the actual owner or lender, owner kind, addressing convention, bounds, access and duration of this loan. C can identify these through the generated type or the call’s resolution context. For a generic `in O`, use the owner selected at the call. Multiple fields can share the context. Use the owner of the selected target even when a reference binding lives elsewhere. A type or a numerical address alone cannot distinguish two live owners.
+
+| Target owner | Interpretation available to the C provider |
+| --- | --- |
+| `static` | A readonly program-image target with its declared layout and image lifetime. |
+| `handle` | A provider-supplied absolute pointer associated with the particular live lender and its bounded loan. Permission to write depends on the lent target. |
+| `crt` | A native absolute pointer into a manual heap allocation. An interior borrow carries its stated access. Whole-allocation release has its own authority. |
+| Backed lexical scope or intrinsic region | The actual backing and its pointer width determine the layout. Stored nullable graph edges are unsigned owner-base offsets with zero for null. The view distinguishes the backing kind and its access, including an immutable opened DBMR. |
+
+For example, a provider reading an exposed catalog link uses the field layout for that catalog’s `ptr_bits`. A nonzero edge selects a target in the same catalog. A writable, rebindable link admits a compatible target in that owner, encoded at the field’s width. Readiness and target access apply separately. After a callback, resolve the originally selected target again before access. Check two catalogs with equal target offsets, including a 32-bit and a 64-bit backing. The existing [generated providers](../cod/providers/ProviderViews.cod) implement selected array and record views. Their `DIRECT`, `REGION` and `LEXICAL` resolution modes cover those paths. Complete owner-kind reporting and typed field access for ordinary graph objects are rollout work.
+
+A simple independent value parameter carries the value alone under its declared C representation. This applies to scalars and the already admitted recursively bits-only by-value `data "C"` records. The target ABI determines how to pass such a record. For example, [`write_source_reports`](../cod/NativeDiagnostics.cod) takes `rows` as a readonly loan and `used:UInt64` as a count. C can copy or change its local count without affecting the caller. Even if the count came from a backed field, passing its value needs no owner word, addressable copy or object view. A formal that borrows the count’s place instead preserves its identity and access under the loan rules. The backend and target ABI may use registers or stack slots for simple values. Use opportunities already apparent during lowering when they benefit the workload. Machine placement is an implementation choice. [Lexical storage and graph fields](../../../design/RegionalAndLexicalStorageRefactor.md#backed-graph-pointer-layout)
 
 ### Passing a location to C
 
