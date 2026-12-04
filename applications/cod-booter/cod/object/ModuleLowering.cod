@@ -2302,9 +2302,9 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
                 emit(code, plan, copy_word(), slot(at), slot(input));
                 return
             };
-            ProjectStoredExtent { val receiver <-, val owner_site <-, val offset32 <-, val offset64 <-, } -> {
+            ProjectStoredExtent { val receiver <-, val owner_site <-, val offset32 <-, val offset64 <-, val erased <-, } -> {
                 lower_stored_extent_rebind(nodes, names, links, interfaces, facts, sites, code, plan, state,
-                    at, receiver, owner_site, offset32, offset64, input);
+                    at, receiver, owner_site, offset32, offset64, input, erased);
                 return
             };
             ProjectStoredReference { val receiver <-, val owner_site <-, val offset <-, val extent <-, val nullable <-,
@@ -3678,6 +3678,10 @@ func lower_binding(nodes:const ExprNodes in N, names:const NameBindings in B, li
     if (facts[at].kind == typed_raw_target()) {
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, initializer);
         if (!state.live || plan.diagnostic != 0:UInt8) return;
+        if (facts[initializer].kind == typed_raw_target()) {
+            emit(code, plan, copy_word(), slot(at), slot(initializer));
+            return
+        };
         if (facts[at].target_presence == present_target()) {
             val raw_controller <- record_controller(facts, code, plan, state, facts[at].owner);
             if (raw_controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
@@ -4068,7 +4072,7 @@ func load_regional_extent(code:NativeCommands in C, plan:NativePlan in P, state:
 func lower_stored_extent_read(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in I, facts:const OperandFacts in F, sites:const CompletionSites in S,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
-    at:UInt64, receiver:UInt64, owner_site:UInt64, offset32:UInt64, offset64:UInt64) -> void
+    at:UInt64, receiver:UInt64, owner_site:UInt64, offset32:UInt64, offset64:UInt64, erased:bool) -> void
     where {const owner N, const owner B, const owner L, const owner I, const owner F, const owner S, owner C, owner P, owner R} {
     lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, receiver);
     if (!state.live || plan.diagnostic != 0:UInt8) return;
@@ -4078,13 +4082,17 @@ func lower_stored_extent_read(nodes:const ExprNodes in N, names:const NameBindin
     val width <- new_slot(plan);
     command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
     graph_field_address(code, plan, state, cell, slot(receiver), width, offset32, offset64);
-    load_regional_extent(code, plan, state, slot(at), width, cell)
+    if (erased) {
+        load_regional_extent(code, plan, state, slot(at), width, cell)
+    } else {
+        access_graph_edge(code, plan, state, width, cell, slot(at), false)
+    }
 }
 
 func lower_stored_extent_rebind(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in I, facts:const OperandFacts in F, sites:const CompletionSites in S,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
-    at:UInt64, receiver:UInt64, owner_site:UInt64, offset32:UInt64, offset64:UInt64, input:UInt64) -> void
+    at:UInt64, receiver:UInt64, owner_site:UInt64, offset32:UInt64, offset64:UInt64, input:UInt64, erased:bool) -> void
     where {const owner N, const owner B, const owner L, const owner I, const owner F, const owner S, owner C, owner P, owner R} {
     lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, receiver);
     if (!state.live || plan.diagnostic != 0:UInt8) return;
@@ -4099,9 +4107,18 @@ func lower_stored_extent_rebind(nodes:const ExprNodes in N, names:const NameBind
     lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
     if (!state.live || plan.diagnostic != 0:UInt8) return;
     val extent <- new_slot(plan);
-    emit(code, plan, word_constant(), extent, 16:UInt64);
+    if (erased) {
+        emit(code, plan, word_constant(), extent, 16:UInt64)
+    } else {
+        choose_graph_word(code, plan, state, extent, width, 4:UInt64, 8:UInt64)
+    };
     command(code, plan, region_address(), cell, controller, locator, extent);
-    store_regional_extent(code, plan, state, cell, width, slot(input), slot(at))
+    if (erased) {
+        store_regional_extent(code, plan, state, cell, width, slot(input), slot(at))
+    } else {
+        access_graph_edge(code, plan, state, width, cell, slot(input), true);
+        emit(code, plan, copy_word(), slot(at), slot(input))
+    }
 }
 
 func guard_region_backing(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
@@ -5111,7 +5128,7 @@ func initialize_aggregate_fields(nodes:const ExprNodes in N, names:const NameBin
                 };
                 (item <- next):void
             };
-            InitializeStoredExtent { val operand <-, val offset32 <-, val offset64 <-, val next <-, } -> {
+            InitializeStoredExtent { val operand <-, val offset32 <-, val offset64 <-, val next <-, val erased <-, } -> {
                 if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, operand);
                 if (!state.live || plan.diagnostic != 0:UInt8) return;
@@ -5119,7 +5136,11 @@ func initialize_aggregate_fields(nodes:const ExprNodes in N, names:const NameBin
                 address <- new_slot(plan);
                 command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
                 graph_field_address(code, plan, state, address, target, width, offset32, offset64);
-                store_regional_extent(code, plan, state, address, width, slot(operand), no_node());
+                if (erased) {
+                    store_regional_extent(code, plan, state, address, width, slot(operand), no_node())
+                } else {
+                    access_graph_edge(code, plan, state, width, address, slot(operand), true)
+                };
                 (item <- next):void
             };
             InitializeStoredReference { val operand <-, val offset <-, val next <-, val nullable <-, val offset32 <-, val offset64 <-, } -> {
@@ -6948,9 +6969,9 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 read_record_formal(facts, code, plan, state, at, formal);
                 return
             };
-            ProjectStoredExtent { val receiver <-, val owner_site <-, val offset32 <-, val offset64 <-, } -> {
+            ProjectStoredExtent { val receiver <-, val owner_site <-, val offset32 <-, val offset64 <-, val erased <-, } -> {
                 lower_stored_extent_read(nodes, names, links, interfaces, facts, sites, code, plan, state,
-                    at, receiver, owner_site, offset32, offset64);
+                    at, receiver, owner_site, offset32, offset64, erased);
                 return
             };
             ProjectStoredReference { val receiver <-, val owner_site <-, val offset <-, val extent <-, val nullable <-,

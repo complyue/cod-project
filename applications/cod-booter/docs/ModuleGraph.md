@@ -1089,7 +1089,9 @@ For supported named and intrinsic arrays of `UInt8` or `UInt64`, `layout_nbytes(
 
 The checked compiler covers builtin scalar targets, represented record and sum targets in regional backing, and those scalar array layouts. A directly imported generic helper can declare a typed-null request from its type parameter and return its fixed-layout size or alignment. The defining recipe retains the type term and owner role. The concrete method reads its resolved layout and the indicated owner view. The same prepared method can serve 32-bit and 64-bit owners. A different formal may supply the type argument.
 
-The Reuse workstream still covers local generic calls, general generic query expressions and counted generic queries, additional array layouts, lexical aggregate queries, erasure or initialization from a selected typed raw place, and stored exact typed raw targets. [Layout query contract](../../../design/RegionalOwnership.md#layout-queries-on-typed-raw-pointers) · [Reuse workload](../workloads/reuse-multiple-roots.cod)
+An exact stored raw pointer to a builtin scalar in an ordinary regional record uses one offset in the owner's graph format. Offset zero denotes null. The defining interface preserves the target type and access. Reading the field captures its selected offset, and rebinding prepares the destination before evaluating the right-hand side. Erased offers retain a separate length. The local and imported controls read and rebind a field after the backing moves.
+
+The Reuse workstream still covers local generic calls, general generic query expressions and counted generic queries, additional array layouts, lexical aggregate queries, erasure or initialization from a selected typed raw place, and other stored exact target layouts. [Layout query contract](../../../design/RegionalOwnership.md#layout-queries-on-typed-raw-pointers) · [Reuse workload](../workloads/reuse-multiple-roots.cod)
 
 #### Returning a borrowed intrinsic array
 

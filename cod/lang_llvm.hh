@@ -465,7 +465,7 @@ class LLVMEmission {
       const auto &schema = program_->schemas.at(id);
       std::vector<llvm::Type *> fields;
       for (const auto &field : schema.fields) {
-        if (field.type.kind == Type::raw_extent) fields.push_back(narrow ? stored_extent32_ : stored_extent_);
+        if (erased_raw_extent(field.type)) fields.push_back(narrow ? stored_extent32_ : stored_extent_);
         else fields.push_back(field.stores_target() ? graph_edge_type(narrow) : inline_layout(field.type));
       }
       if (schema.owner_root_schema && !schema.placement_root_field) fields.push_back(graph_edge_type(narrow));
@@ -971,15 +971,18 @@ class LLVMEmission {
     return b_.CreateSelect(present, fitted_return_destination_, null_pointer());
   }
 
-  llvm::Value *load_stored_extent(llvm::Value *field, llvm::Value *owner) {
+  llvm::Value *load_stored_extent(llvm::Value *field, llvm::Value *owner, const Type &type) {
     auto *offset = load_graph_edge(field, owner);
     auto *start = b_.GetInsertBlock();
     auto *present = block("offer.present"), *join = block("offer.selection");
     b_.CreateCondBr(b_.CreateICmpEQ(offset, integer(0)), join, present);
     b_.SetInsertPoint(present);
-    const GraphLayout layout{stored_extent32_, stored_extent_};
-    auto *length = graph_field_address(layout, field, 1, owner);
-    auto *bytes = b_.CreateLoad(b_.getInt64Ty(), length);
+    llvm::Value *bytes;
+    if (erased_raw_extent(type)) {
+      const GraphLayout layout{stored_extent32_, stored_extent_};
+      auto *length = graph_field_address(layout, field, 1, owner);
+      bytes = b_.CreateLoad(b_.getInt64Ty(), length);
+    } else bytes = graph_size(graph_target_layout(*type.target), owner);
     auto *descriptor = extent_descriptor(offset, bytes);
     auto *selected = b_.GetInsertBlock();
     b_.CreateBr(join);
@@ -991,26 +994,31 @@ class LLVMEmission {
   }
 
   llvm::Value *store_extent(llvm::Value *field, llvm::Value *owner, llvm::Value *descriptor,
-                             bool graph_storage = true) {
+                            const Type &type, bool graph_storage) {
+    const bool erased = erased_raw_extent(type);
+    if (!erased && !graph_storage) throw std::logic_error("stored exact raw pointer outside graph backing");
     auto *start = b_.GetInsertBlock();
     auto *present = block("offer.store.present"), *join = block("offer.store");
     b_.CreateCondBr(b_.CreateIsNull(descriptor), join, present);
     b_.SetInsertPoint(present);
     auto *target = extent_word(descriptor, extent_offset);
     if (!graph_storage) target = b_.CreateSub(target, regional_locator(owner, field));
-    auto *length = b_.CreateSelect(b_.CreateICmpEQ(target, integer(0)), integer(0),
-                                   extent_word(descriptor, extent_bytes));
+    auto *length = erased ? b_.CreateSelect(b_.CreateICmpEQ(target, integer(0)), integer(0),
+                                          extent_word(descriptor, extent_bytes)) : nullptr;
     b_.CreateBr(join);
     b_.SetInsertPoint(join);
     auto *offset = b_.CreatePHI(b_.getInt64Ty(), 2);
     offset->addIncoming(integer(0), start);
     offset->addIncoming(target, present);
-    auto *bytes = b_.CreatePHI(b_.getInt64Ty(), 2);
-    bytes->addIncoming(integer(0), start);
-    bytes->addIncoming(length, present);
+    llvm::PHINode *bytes = nullptr;
+    if (erased) {
+      bytes = b_.CreatePHI(b_.getInt64Ty(), 2);
+      bytes->addIncoming(integer(0), start);
+      bytes->addIncoming(length, present);
+    }
     if (graph_storage) {
       store_graph_edge(field, owner, offset);
-      b_.CreateStore(bytes, graph_field_address({stored_extent32_, stored_extent_}, field, 1, owner));
+      if (erased) b_.CreateStore(bytes, graph_field_address({stored_extent32_, stored_extent_}, field, 1, owner));
     } else {
       b_.CreateStore(offset, b_.CreateStructGEP(stored_extent_, field, 0));
       b_.CreateStore(bytes, b_.CreateStructGEP(stored_extent_, field, 1));
@@ -4776,7 +4784,7 @@ class LLVMEmission {
     auto *member = graph_field_address(layout, base, *fact.product_field, owner);
     const auto &field = program_->schemas.at(schema).fields.at(*fact.product_field);
     if (projection != Projection::slot && field.stores_target())
-      member = field.type.kind == Type::raw_extent ? load_stored_extent(member, owner)
+      member = field.type.kind == Type::raw_extent ? load_stored_extent(member, owner, field.type)
                                                   : load_regional_field(owner, member, field);
     return {member, owner};
   }
@@ -5090,7 +5098,7 @@ class LLVMEmission {
     if (!owner) return {address, nullptr};
     if (written.kind == Expression::Kind::field && destination.product_field &&
         destination.operand_type.kind != Type::exception) {
-      auto *bytes = checked_.at(&expr).operand_type.kind == Type::raw_extent
+      auto *bytes = erased_raw_extent(checked_.at(&expr).operand_type)
           ? graph_size({stored_extent32_, stored_extent_}, owner)
           : graph_geometry(graph_is_narrow(owner), 4, 8);
       return {address, owner, true, regional_locator(owner, address), bytes};
@@ -5117,7 +5125,7 @@ class LLVMEmission {
     }
     auto *target = view_address(source);
     if (checked_.at(&expr).operand_type.kind == Type::raw_extent)
-      return store_extent(destination, prepared.regional_owner, target, prepared.graph_field);
+      return store_extent(destination, prepared.regional_owner, target, checked_.at(&expr).operand_type, prepared.graph_field);
     if (prepared.graph_field)
       store_graph_edge(destination, prepared.regional_owner, regional_locator(prepared.regional_owner, target, 0));
     else if (prepared.regional_owner)
@@ -6235,7 +6243,10 @@ class LLVMEmission {
         llvm::Value *field = slot;
         if (projection != Projection::slot && description.stores_target()) {
           if (owner) {
-            if (description.type.kind == Type::raw_extent) field = load_stored_extent(slot, owner);
+            if (description.type.kind == Type::raw_extent) {
+              if (discard && !erased_raw_extent(description.type)) return empty_scalar();
+              field = load_stored_extent(slot, owner, description.type);
+            }
             else if (program_->schemas[schema].placement_root_field == number)
               field = load_instance_root(slot, owner, description.type);
             else field = load_regional_field(owner, slot, description);
@@ -6495,7 +6506,7 @@ class LLVMEmission {
         if (member.type.kind == Type::raw_extent) {
           auto *descriptor = emit_expression(input, Projection::target);
           if (!reachable()) return;
-          store_extent(field_address(index), regional_owner, descriptor, backed);
+          store_extent(field_address(index), regional_owner, descriptor, member.type, backed);
           continue;
         }
         llvm::Value *target;

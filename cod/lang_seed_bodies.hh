@@ -5187,7 +5187,7 @@ class BodyExtraction {
       write.product_field = ordinal;
       const bool reference = field.storage != PlaceKind::value;
       if (type.kind == Type::raw_extent)
-        expect(placement.regional, item.at, "a stored erased offer requires regional placement");
+        expect(placement.regional, item.at, "a stored raw pointer requires regional placement");
       if (!reference) expect(declarations().bits_payload(type), item.at,
                              "seed needs an inline bits field in a braced product initializer");
       const bool contextual_make = input.kind == Kind::make_object && input.owner_name.empty();
@@ -8434,7 +8434,7 @@ class BodyExtraction {
       op.fixed_binding = base.read_only || (member.direct_text_place() ? readonly_field(member) : member.source->fixed_binding);
       op.owners = base.owners;
       if (member.type.kind == Type::raw_extent)
-        expect(op.regional_storage, expr.at, "a stored erased offer needs its actual region");
+        expect(op.regional_storage, expr.at, "a stored raw pointer needs its actual region");
       if (member.source->raw_target && member.type.kind == Type::array)
         op.readiness = PayloadReadiness::raw_elements;
       else if (base.readiness == PayloadReadiness::raw_slot) op.readiness = PayloadReadiness::raw_slot;

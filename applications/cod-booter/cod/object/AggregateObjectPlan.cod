@@ -110,8 +110,8 @@ export data ObjectAggregateOperation =
     CopyField { offset:UInt64, nested:UInt64, backed_offset:UInt64, backed_bytes:UInt64, } |
     CopyCRecord { first:UInt64, past:UInt64, size:UInt64, alignment:UInt64, data_offset:UInt64, } |
     CopyCField { offset:UInt64, width:UInt64, } |
-    InitializeStoredExtent { operand:UInt64, offset:UInt64, next:UInt64, offset32:UInt64, offset64:UInt64, } |
-    ProjectStoredExtent { receiver:UInt64, owner_site:UInt64, offset:UInt64, offset32:UInt64, offset64:UInt64, } |
+    InitializeStoredExtent { operand:UInt64, offset:UInt64, next:UInt64, offset32:UInt64, offset64:UInt64, erased:bool, } |
+    ProjectStoredExtent { receiver:UInt64, owner_site:UInt64, offset:UInt64, offset32:UInt64, offset64:UInt64, erased:bool, } |
     EraseRegionalByteArray { operand:UInt64, } |
     MeasureRawLayout { receiver:UInt64, size32:UInt64, size64:UInt64, stride:UInt64, };
 export array ObjectAggregateSites[UInt64]:ObjectAggregateOperation;
@@ -580,12 +580,13 @@ func prepare_construction(cases:const ConstructorCaseFacts in C, links:const Nam
 }
 
 func stored_extent_offset(layouts:const AggregateFacts in L, interfaces:const ModuleInterfaces in I,
-    published:UInt64, field:UInt64, module:UInt64) -> UInt64 where {const owner L, const owner I} {
+    published:UInt64, field:UInt64, module:UInt64, erased:bool) -> UInt64 where {const owner L, const owner I} {
+    val words <- if (erased) { 2:UInt64 } else { 1:UInt64 };
     if (module == 0:UInt64) {
-        if (field >= layouts.size || layouts[field].words != 2:UInt64) return no_node();
+        if (field >= layouts.size || layouts[field].words != words) return no_node();
         return layouts[field].offset
     };
-    if (field >= published || interfaces[field:InterfaceRow].object_words != 2:UInt64) return no_node();
+    if (field >= published || interfaces[field:InterfaceRow].object_words != words) return no_node();
     return interfaces[field:InterfaceRow].object_offset
 }
 
@@ -660,6 +661,7 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
     val edge <- false;
     val nullable_edge <- false;
     val erased_edge <- false;
+    val raw_edge <- false;
     val nested <- no_node();
     for (unused in 0:UInt64 .. at + 1:UInt64) {
         if (item == no_node()) {
@@ -674,11 +676,13 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
         if (item >= at) return at;
         nested <- no_node();
         erased_edge <- false;
+        raw_edge <- false;
         case cases[item] of {
             ReferenceFieldInitializer { val parent <- construction, val target <-, val input <- operand, val member <- field,
                 val nullable <-, val raw_target <-, } -> {
-                erased_edge <- target.kind == builtin_void() && raw_target && nullable;
-                if (parent != at || (!erased_edge && target.kind != array_type() && target.kind != record_type()) ||
+                raw_edge <- raw_target && nullable;
+                erased_edge <- target.kind == builtin_void() && raw_edge;
+                if (parent != at || (!raw_edge && target.kind != array_type() && target.kind != record_type()) ||
                     (target.kind == record_type() &&
                         declared_c_layout(layouts, interfaces, published, target.defining_module, target.identity))) return item;
                 operand <- input;
@@ -699,8 +703,8 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
             _ -> { return item }
         };
         if (operand >= item) return item;
-        offset <- if (erased_edge) {
-            stored_extent_offset(layouts, interfaces, published, field, record.defining_module)
+        offset <- if (raw_edge) {
+            stored_extent_offset(layouts, interfaces, published, field, record.defining_module, erased_edge)
         } else { field_word_offset(record.defining_module, field, layouts, interfaces, published, nested == no_node()) };
         next <- if (item == last) { no_node() } else { (links[item].next) };
         if (offset >= words || (item != last && (next <= item || next > last))) return item;
@@ -710,10 +714,10 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
         member_bytes.size32 <- 0:UInt64;
         if (packed && !read_backed_field(record.defining_module, field, layouts, interfaces, published, member_bytes))
             return item;
-        if (erased_edge) {
+        if (raw_edge) {
             (plans[item] <- make InitializeStoredExtent {
                 operand <- operand; offset <- offset; next <- next;
-                offset32 <- member_bytes.offset32; offset64 <- member_bytes.offset64
+                offset32 <- member_bytes.offset32; offset64 <- member_bytes.offset64; erased <- erased_edge
             }):void
         } else { if (edge) {
             (plans[item] <- make InitializeStoredReference {
@@ -1293,13 +1297,13 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                     extent32 <- 16:UInt64; extent64 <- 16:UInt64
                 }):void
             };
-            StoredExtentField { val receiver <-, val owner_site <-, val record <-, val field <-, } -> {
-                offset <- stored_extent_offset(layouts, interfaces, published, field, record.defining_module);
+            StoredExtentField { val receiver <-, val owner_site <-, val record <-, val field <-, val target_kind <-, } -> {
+                offset <- stored_extent_offset(layouts, interfaces, published, field, record.defining_module, target_kind == builtin_void());
                 if (offset == no_node() || !read_backed_field(record.defining_module, field, layouts, interfaces, published, graph_field))
                     return at;
                 (plans[at] <- make ProjectStoredExtent {
                     receiver <- receiver; owner_site <- owner_site; offset <- offset;
-                    offset32 <- graph_field.offset32; offset64 <- graph_field.offset64
+                    offset32 <- graph_field.offset32; offset64 <- graph_field.offset64; erased <- target_kind == builtin_void()
                 }):void
             };
             StoredProductReference { val receiver <-, val owner_site <-, val record <-, val field <-, val target <-, val nullable <-, } -> {

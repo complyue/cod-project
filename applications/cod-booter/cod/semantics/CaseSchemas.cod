@@ -56,7 +56,7 @@ using "./NameResolution.cod" {
 using "./../graph/ModuleExports.cod" { SelectedExports, array_export, record_export, sum_export, callable_export,
     ordinary_callable_shape, workspace_limit_export };
 using "./DeclarationTypes.cod" { DeclaredType, DeclaredExpressionResult, describe_type, describe_record_member, local_sum_constructor, SumConstructorPosition, remember_type, type_module, type_identity };
-using "./AggregateSchemas.cod" AggregateFacts;
+using "./AggregateSchemas.cod" { AggregateFacts, graph_scalar_size };
 using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow,
     ModuleInterfaces, find_interface, published_region_schema, published_region_root, sum_type, enum_type, constructor_type, generic_product_interface, checked_aggregate_storage,
@@ -173,7 +173,7 @@ export data ConstructorCaseFact =
     } |
     StoredExtentField {
         receiver:UInt64, owner_site:UInt64, field:UInt64, record:DeclaredType,
-        formal_owner:bool, readonly:bool, fixed:bool,
+        formal_owner:bool, readonly:bool, fixed:bool, target_kind:UInt8,
     } |
     ProductMemberFormal {
         definition:UInt64, member:UInt64, owner_site:UInt64, readonly:bool, words:UInt64,
@@ -597,7 +597,10 @@ func read_published_initializer_field(interfaces:const ModuleInterfaces in I, pu
     val module <- interfaces[field:InterfaceRow].type_module;
     val identity <- interfaces[field:InterfaceRow].type_identity;
     val erased <- published_erased_offer_field(interfaces, field);
-    if (!erased) {
+    val exact <- interfaces[field:InterfaceRow].field_mode == PointerFormal && graph_scalar_size(kind) != 0:UInt64 &&
+        module == 0:UInt64 && identity == 0:UInt64 && interfaces[field:InterfaceRow].target_readonly <= 1:UInt8 &&
+        (case interfaces[field:InterfaceRow].payload of { RawExtentField -> true; _ -> false });
+    if (!erased && !exact) {
         if (interfaces[field:InterfaceRow].field_mode != PointerFormal ||
             interfaces[field:InterfaceRow].target_readonly > 1:UInt8 || kind != record_type() || module == 0:UInt64)
             return false;
@@ -611,7 +614,7 @@ func read_published_initializer_field(interfaces:const ModuleInterfaces in I, pu
     target.target_identity <- identity;
     target.readonly <- interfaces[field:InterfaceRow].target_readonly != 0:UInt8;
     target.nullable <- true;
-    target.raw_target <- erased;
+    target.raw_target <- erased || exact;
     target.fixed <- case interfaces[field:InterfaceRow].payload of {
         RecordReferenceField { val fixed <-, } -> fixed;
         RawExtentField { val fixed <-, } -> fixed;
@@ -642,14 +645,17 @@ func read_local_reference_field(nodes:const ExprNodes in N, names:const NameBind
     val storage <- if (local_record) { aggregate[identity].storage } else { UnprovedAggregate };
     val bits_record <- storage == CoDBitsAggregate || storage == CLayoutBitsRecord;
     if (array.nullable || (regional && bits_record)) {
-        if (array.raw_target && names[marker].kind == builtin_void()) {
-            array.target_kind <- builtin_void();
+        val target_kind <- names[marker].kind;
+        if (array.raw_target && array.nullable &&
+            (target_kind == builtin_void() || graph_scalar_size(target_kind) != 0:UInt64)) {
+            array.target_kind <- target_kind;
             array.target_module <- 0:UInt64;
-            array.target_identity <- no_node();
+            array.target_identity <- if (target_kind == builtin_void()) { no_node() } else { 0:UInt64 };
             array.fixed <- fixed;
             array.readonly <- binding.readonly;
             return true
         };
+        if (array.raw_target && array.nullable) return false;
         if (!bits_record && storage != NonBitsAggregate) return false;
         array.target_kind <- record_type();
         array.target_module <- module;
@@ -784,7 +790,7 @@ func local_reference_field_record(nodes:const ExprNodes in N, names:const NameBi
                     array.target_identity != declaration) { (all_self <- false):void };
                 if (!array.fixed) { (needs_span <- true):void }
             };
-            if (array.target_kind == builtin_void()) {
+            if (array.raw_target && array.nullable) {
                 (shape <- RegionalOfferRecord:ReferenceRecordSchema):void
             } else {
                 if (shape == UnrepresentedReferenceRecord:ReferenceRecordSchema) {
@@ -2039,10 +2045,11 @@ func remember_stored_reference_field(facts:ConstructorCaseFacts in F, site:UInt6
     owner_site:UInt64, field:UInt64, record:const DeclaredType in T, array:const StoredReferenceType in A,
     readonly:bool, formal_owner:bool) -> void
     where {owner F, const owner T, const owner A} {
-    if (array.target_kind == builtin_void()) {
+    if (array.raw_target && array.nullable) {
         facts[site] <- make StoredExtentField {
             receiver <- receiver; owner_site <- owner_site; field <- field; record <- record;
             formal_owner <- formal_owner; readonly <- array.readonly; fixed <- array.fixed;
+            target_kind <- array.target_kind
         };
         return
     };
@@ -3420,7 +3427,7 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
                     field, regional, array, used, revision) || (!array.fixed && owner_site == names[at].scope && !lexical_graph))
                     return case_problem(report, assignment.destination, unsupported_bits_construction())
             };
-            if (array.target_kind == builtin_void()) {
+            if (array.raw_target && array.nullable) {
                 if (owner_site == names[at].scope)
                     return case_problem(report, assignment.destination, unsupported_bits_construction());
                 (formal_region <- owner_constraint_syntax(nodes, owner_site) != NotOwnerConstraint):void
