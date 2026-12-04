@@ -5,7 +5,7 @@ using "./NativeDeclarations.cod" {
     SuppliedViews, prepared_writable_product_formal, describe_byte_array,
     ArraySlotType, branded_aggregate_array_formal,
     published_array_field_header, published_array_field_record, published_workspace_array, declared_c_layout,
-    ArrayIndexDomain, read_published_array_index,
+    ArrayIndexDomain, read_published_array_index, completed_array_index,
     SuppliedView { BrandedArraySchema, PreparedArrayConstruction, ArraySlotFormal, IndexedArrayDestination, IndexedArraySource, ObjectScalarIndex,
         ImportedWorkspaceSumWriterCandidate, PreparedSumConstructor, PreparedSumConstruction,
         CompletedProductMember, BoundPlacedMemberInitializer, SuppliedArrayView, ImportedHereArrayReceiver,
@@ -194,6 +194,7 @@ export data ConstructorCaseFact =
     } |
     ProductMemberField {
         receiver:UInt64, member:UInt64, owner_site:UInt64, offset:UInt64, kind:UInt8, array_member:UInt64,
+        index:ArrayIndexDomain,
         offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64,
         readonly:bool, fixed:bool, formal_owner:bool, raw_target:bool,
     } |
@@ -2113,7 +2114,7 @@ func locate_local_product_member_field(source:const SourceBytes in S, nodes:cons
 }
 
 # The placed path admits scalar words, required record references, and
-# required closed byte arrays with the ordinary UInt64 index domain.
+# required closed byte arrays.
 func member_field_kind(arrays:const ArrayMembers in M, member_fields:const MemberFields in M, field:UInt64)
     -> UInt8 where {const owner M} {
     val category <- member_fields[field].target.category;
@@ -2128,8 +2129,7 @@ func member_field_kind(arrays:const ArrayMembers in M, member_fields:const Membe
     if ((category == BitsNominal || category == NonBitsNominal) && kind == record_type()) return kind;
     val array <- member_fields[field].target.identity;
     if (category != ConcreteArrayType || array >= arrays.size || !arrays[array].complete) return 0:UInt8;
-    if (arrays[array].index.category != ScalarType || arrays[array].index.type_kind != builtin_u64() ||
-        arrays[array].element.category != ScalarType || arrays[array].element.type_kind != builtin_u8())
+    if (arrays[array].element.category != ScalarType || arrays[array].element.type_kind != builtin_u8())
         return 0:UInt8;
     return array_type()
 }
@@ -2197,12 +2197,16 @@ func prepare_product_member_field(source:const SourceBytes in S, nodes:const Exp
         }):void;
         return true
     };
+    val array <- if (kind == array_type()) { member_fields[field].target.identity } else { no_node() };
+    ref index = make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8 };
+    if (array != no_node() && !completed_array_index(arrays[array].index, work, interfaces, published, module, index))
+        return case_problem(report, selection.field, unsupported_bits_construction());
     facts[site] <- make ProductMemberField {
         receiver <- receiver; member <- member; owner_site <- owner_site; kind <- kind;
         offset <- member_fields[field].object_offset;
         offset32 <- member_fields[field].backed.offset32; offset64 <- member_fields[field].backed.offset64;
         scalar_bytes <- member_fields[field].backed.size32;
-        array_member <- if (kind == array_type()) { (member_fields[field].target.identity) } else { no_node() };
+        array_member <- array; index <- index;
         readonly <- member_fields[field].readonly; fixed <- member_fields[field].fixed; formal_owner <- formal_owner;
         raw_target <- member_fields[field].raw_target
     };

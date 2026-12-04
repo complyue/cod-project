@@ -1,4 +1,4 @@
-export array VectorCells[T][UInt64]:T
+export array VectorCells[T, I = UInt32][I]:T
 
 export data SavedExtent { raw ptr span:void }
 
@@ -11,16 +11,16 @@ export data Offers {
 region VectorStore { ref reuser:Offers }
 export type PublicStore = VectorStore;
 
-export data vector[T, owner O:VectorStore] {
+export data vector[T, I = UInt32, owner O:VectorStore] {
     const ref reuser:Offers,
-    ref cells:VectorCells[T],
+    ref cells:VectorCells[T, I],
     ref extent:SavedExtent,
     length:UInt64,
 }
 
 export data WorkList[T, owner O:VectorStore] {
     const ref reuser:Offers,
-    raw ref cells:VectorCells[T],
+    raw ref cells:VectorCells[T, UInt64],
     ref extent:SavedExtent,
     length:UInt64,
 }
@@ -32,7 +32,7 @@ export func bytes(raw ptr span:const void in O) -> UInt64 where {const owner O} 
     }
 }
 
-export func selected_id(vector:const vector[UInt8] in O) -> UInt64 where {const owner O:VectorStore} {
+export func selected_id(vector:const vector[UInt8, UInt64] in O) -> UInt64 where {const owner O:VectorStore} {
     return vector.reuser.id
 }
 
@@ -43,8 +43,8 @@ export func published_extent(manager:const Offers in O) -> UInt64 where {const o
     }
 }
 
-func publish_replacement(vector:vector[UInt8] in O, staged:SavedExtent in O,
-    replacement:VectorCells[UInt8] in O, raw ptr span:void in O) -> void where {owner O:VectorStore} {
+func publish_replacement(vector:vector[UInt8, UInt64] in O, staged:SavedExtent in O,
+    replacement:VectorCells[UInt8, UInt64] in O, raw ptr span:void in O) -> void where {owner O:VectorStore} {
     const ref previous = vector.cells;
     for (index in 0:UInt64 .. vector.length) {
         (replacement[index] <- previous[index]):void
@@ -55,9 +55,9 @@ func publish_replacement(vector:vector[UInt8] in O, staged:SavedExtent in O,
 }
 
 # Withdraw the single donor only when the requested array fits the entire offer.
-proc claim_vector_cells(manager:Offers in O, count:UInt64) -> raw ptr VectorCells[UInt8] in O where {owner O} {
+proc claim_vector_cells(manager:Offers in O, count:UInt64) -> raw ptr VectorCells[UInt8, UInt64] in O where {owner O} {
     raw ptr offered = manager.donor;
-    case offered:VectorCells[UInt8](count) of {
+    case offered:VectorCells[UInt8, UInt64](count) of {
         null -> { return null in O }
         raw ptr fitted -> {
             if (fitted.nbytes != bytes(offered)) return null in O;
@@ -67,11 +67,11 @@ proc claim_vector_cells(manager:Offers in O, count:UInt64) -> raw ptr VectorCell
     }
 }
 
-proc grow_managed(destination:vector[UInt8] in O, count:UInt64) -> UInt64 where {owner O:VectorStore} {
+proc grow_managed(destination:vector[UInt8, UInt64] in O, count:UInt64) -> UInt64 where {owner O:VectorStore} {
     if (count <= destination.cells.size || destination.length > destination.cells.size) return 10:UInt64;
     ref staged = make SavedExtent in O { span = destination.extent.span };
     val prior_donor_bytes <- bytes(destination.reuser.donor);
-    const ref replacement = make VectorCells[UInt8](count, 41:UInt8) in O by destination.reuser;
+    const ref replacement = make VectorCells[UInt8, UInt64](count, 41:UInt8) in O by destination.reuser;
     publish_replacement(destination, staged, replacement, replacement : raw ptr void in O);
     if (prior_donor_bytes != 0:UInt64 && bytes(destination.reuser.donor) == 0:UInt64) {
         return 42:UInt64
@@ -79,7 +79,7 @@ proc grow_managed(destination:vector[UInt8] in O, count:UInt64) -> UInt64 where 
     return 73:UInt64
 }
 
-export proc grow(destination:vector[UInt8] in O, count:UInt64) -> UInt64 where {owner O:VectorStore} {
+export proc grow(destination:vector[UInt8, UInt64] in O, count:UInt64) -> UInt64 where {owner O:VectorStore} {
     return grow_managed(destination, count)
 }
 
@@ -87,7 +87,7 @@ proc append_managed(destination:WorkList[UInt8] in O, source:const WorkList[UInt
     capacity:UInt64) -> UInt64 where {owner O:VectorStore} {
     # Preserve the outgoing record and reserve its handoff before payload acquisition.
     ref retired = make SavedExtent in O { span = destination.extent.span };
-    const ref replacement = make VectorCells[UInt8](capacity, raw) in O by destination.reuser;
+    const ref replacement = make VectorCells[UInt8, UInt64](capacity, raw) in O by destination.reuser;
     for (index in 0:UInt64 .. destination.length) {
         (replacement[index] <- destination.cells[index] : ref const UInt8 in O):void
     };
