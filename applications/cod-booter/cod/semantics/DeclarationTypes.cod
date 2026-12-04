@@ -1,5 +1,5 @@
 using "./../syntax/ParserStorage.cod" DeclarationSyntax {
-    NominalRecord, NativeRecord, EnumTypeDeclaration, NominalSum, ArrayTypeDeclaration,
+    NominalRecord, NativeRecord, EnumTypeDeclaration, NominalSum, ArrayTypeDeclaration, NamedRegion,
     NumericBrandDeclaration, OpaqueBrandDeclaration
 };
 using "./../syntax/ParserStorage.cod" FormalMode {
@@ -62,9 +62,9 @@ using "./../graph/ModuleExports.cod" {
 using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow,
     ModuleInterfaceRow, ModuleInterfaces, find_interface, write_interface_header, write_payload_row, enum_type, sum_type, constructor_type, checked_sum_constructor,
-    ExceptionSchema { OrdinarySchema }, FamilyMembership { FixedMethods },
+    ExceptionSchema { OrdinarySchema }, FamilyMembership { FixedMethods }, named_region_interface,
     InterfacePayload { SumInterface, BrandedArrayIndex, ConstructorReference, ConstructorInterface,
-        ConstructorField, CheckedExceptionFields, RebindableArrayField, RawArrayField, RawExtentField },
+        ConstructorField, CheckedExceptionFields, RebindableArrayField, RawArrayField, RawExtentField, RecordReferenceField, RecipeRequiredRoot },
     AggregateStorage { UnprovedAggregate, CoDBitsAggregate, NonBitsAggregate, CLayoutBitsRecord },
 };
 using "./AggregateSchemas.cod" AggregateFacts;
@@ -1065,7 +1065,8 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
                   declaration:const DeclarationSites in D, interfaces:ModuleInterfaces in I)
     -> UInt64 where {const owner N, const owner B, const owner E, const owner W, const owner O, const owner D, owner I} {
     val limit <- interfaces.size;
-    if (lexical_builder_record(nodes, names, record, revision, used)) {
+    val region_schema <- shape == NamedRegion;
+    if (!region_schema && lexical_builder_record(nodes, names, record, revision, used)) {
         val parent <- declaration.parent_type;
         if (!builder_abstract_parent(names, selected, parent)) return count;
         if (count >= limit) return no_node();
@@ -1093,7 +1094,8 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
     val object_exception_fields <- classification != (OrdinarySchema:ExceptionSchema) && storage == CLayoutBitsRecord;
     for (unused in 0:UInt64 .. nodes.size) {
         if (field == no_node()) {
-            write_interface_header(interfaces[count:InterfaceRow], defining_module, record, record_type(), 0:UInt8, next - count - 1:UInt64);
+            write_interface_header(interfaces[count:InterfaceRow], defining_module, record,
+                if (region_schema) { named_region_interface() } else { record_type() }, 0:UInt8, next - count - 1:UInt64);
             interfaces[count:InterfaceRow].name_first <- syntax_first(nodes, used, name);
             interfaces[count:InterfaceRow].name_past <- syntax_past(nodes, used, name);
             interfaces[count:InterfaceRow].aggregate_storage <- storage;
@@ -1140,6 +1142,22 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
             if (formal.mode == PointerFormal && type.kind == builtin_void()) {
                 (interfaces[next:InterfaceRow].payload <- make RawExtentField {
                     fixed <- formal_binding_is_fixed(nodes, revision, used, field)
+                }):void
+            }
+        };
+        if (!region_schema && type.kind == record_type() && (formal.mode == ReferenceFormal || formal.mode == PointerFormal)) {
+            (interfaces[next:InterfaceRow].payload <- make RecordReferenceField {
+                fixed <- formal_binding_is_fixed(nodes, revision, used, field)
+            }):void
+        };
+        if (region_schema) {
+            interfaces[next:InterfaceRow].defining_module <- defining_module;
+            interfaces[next:InterfaceRow].declaration <- field;
+            if (formal.mode == ReferenceFormal && type.kind == record_type() && binding.owner_name == no_node()) {
+                (interfaces[next:InterfaceRow].payload <- make RecipeRequiredRoot {
+                    schema_module <- defining_module; schema <- record;
+                    target_module <- type.defining_module; target_declaration <- type.identity;
+                    readonly <- binding.readonly; fixed <- formal_binding_is_fixed(nodes, revision, used, field)
                 }):void
             }
         };
@@ -1369,7 +1387,7 @@ export func publish_type_interfaces(nodes:const ExprNodes in N, names:const Name
     val shape <- NominalRecord;
     for (at in 0:UInt64 .. used) {
         shape <- inspect_declaration(nodes, revision, used, at, declaration);
-        if (shape == NominalRecord || shape == NativeRecord) {
+        if (shape == NominalRecord || shape == NativeRecord || shape == NamedRegion) {
             (count <- stage_record(nodes, names, selected, work, at, defining_module, count,
                                   revision, used, facts[at].storage, shape, facts, declaration, interfaces)):void;
         } else {

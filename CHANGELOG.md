@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-04 — Construct and read imported named regions in the checked booter
+
+<a id="k-checked-imported-named-region-20261204"></a>
+**K-CHECKED-IMPORTED-NAMED-REGION-20261204.** The checked booter publishes complete named-region root fields and their layouts through the existing type interfaces. Direct fresh construction and root selections can use the original schema through an import alias. Checking carries the defining module and declaration together and retains the selected field’s type, binding and access. The native object path uses the owner’s width for the root and its stored references.
+
+The catalog exercises an imported recursive record, nested inline enum storage and two references to the same target. Both widths return 1731. Present regional record case receipts compare by actual owner and offset. Different offsets in one owner and equal offsets in separate owners compare unequal. Missing roots and writes through a readonly holder reject. The self-built booter reproduces both catalog objects and their C providers. Typed DBMR open and consuming publication remain separate compiler work. [Checking fresh construction](applications/cod-booter/docs/ModuleGraph.md#checking-a-direct-named-region-acquisition) · [Reference identity](design/RegionalAndLexicalStorageRefactor.md#reference-identity-and-the-is-operator)
+
 ## 2026-12-04 — Focus on correctness and performance through CoD 2.0
 
 <a id="h-post-2-0-security-hardening-20261204"></a>

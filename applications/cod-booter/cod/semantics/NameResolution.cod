@@ -131,7 +131,7 @@ using "./../graph/ModuleExports.cod" {
 using "./../object/NativeCommands.cod" { host_entry_module_path_selector, host_launcher_executable_selector,
     host_entry_module_dir_selector, host_project_root_selector };
 using "./../graph/ModuleExportStorage.cod" {
-    enum_type, sum_type, constructor_type, ModuleInterfaces, find_interface, array_length_family_interface, published_region_root,
+    enum_type, sum_type, constructor_type, ModuleInterfaces, find_interface, array_length_family_interface, published_region_schema,
     FamilyMembership { UnprovedMembership, PromiseOnly, FixedMethods, VariadicMethod },
 };
 using "./../graph/ModuleExportStorage.cod" InterfaceCallableKind { NoCallableKind, CheckedFunction };
@@ -692,7 +692,7 @@ func project_bound_name_use(selections:const CheckedSelections in F, selected_us
     if (role == (SelectedValue:ModuleNameUse) &&
         (admits_selected_type(kind) || generic_type_export(kind) || kind == region_schema_export())) return expected_value_binding();
     if (kind == region_schema_export() &&
-        published_region_root(interfaces, interface_used, selected.origin_module, selected.identity) == no_node())
+        published_region_schema(interfaces, interface_used, selected.origin_module, selected.identity) == no_node())
         return unproved_module_binding();
     if (kind == enum_export() || kind == sum_export()) {
         val header <- (find_interface(interfaces, interface_used, selected.origin_module, selected.identity)):UInt64;
@@ -2391,7 +2391,7 @@ func resolve_region_local(source:const SourceBytes in S, nodes:const ExprNodes i
         reject_name(state, at, unsupported_named_region());
         return
     };
-    resolve_region_schema(source, nodes, bindings, work, state, holder.schema, false);
+    resolve_region_schema(source, nodes, bindings, work, state, holder.schema, true);
     if (state.diagnostic != 0:UInt8) return;
     ref acquisition = make RegionConstructionSites {
         schema <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node(); ptr_bits <- no_node();
@@ -4067,10 +4067,6 @@ func register_module(source:const SourceBytes in S, nodes:const ExprNodes in N, 
         };
         kind <- declaration_binding_kind(declaration_shape);
         if (kind != 0:UInt8) {
-            if (kind == named_region_schema() && module_item_publication(nodes, state.syntax_used, item)) {
-                reject_name(state, form, unsupported_named_region());
-                return
-            };
             if (kind == value_symbol_binding() && module_item_publication(nodes, state.syntax_used, item)) {
                 reject_name(state, form, unsupported_module_declaration());
                 return

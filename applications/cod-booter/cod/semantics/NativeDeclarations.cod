@@ -7731,7 +7731,7 @@ export func check_native_declarations(source:const SourceBytes in S, nodes:const
             if (shape == ArrayTypeDeclaration || shape == NumericBrandDeclaration || shape == OpaqueBrandDeclaration) {
                 (rows <- rows + 1:UInt64):void
             } else {
-                if (shape == NominalRecord || shape == NativeRecord || shape == NominalSum ||
+                if (shape == NominalRecord || shape == NativeRecord || shape == NominalSum || shape == NamedRegion ||
                     shape == EnumTypeDeclaration || shape == HandleTypeDeclaration) {
                     (rows <- no_node()):void
                 }

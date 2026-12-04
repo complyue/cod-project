@@ -3764,7 +3764,7 @@ func check_consuming_region_argument(nodes:const ExprNodes in N, names:const Nam
     -> UInt8 where {const owner N, const owner B, owner F} {
     if (operand >= argument || names[operand].kind != owned_region_actual_binding() ||
         facts[operand].kind != owned_region_value() || facts[operand].identity != facts[formal].identity ||
-        checked_ref_argument(nodes, argument)) return wrong_operand_type();
+        facts[operand].identity_module != facts[formal].identity_module || checked_ref_argument(nodes, argument)) return wrong_operand_type();
     if (facts[operand].target_readonly != 0:UInt8 && facts[formal].target_readonly == 0:UInt8)
         return readonly_owner_argument();
     val holder <- names[operand].declaration;
@@ -10180,6 +10180,7 @@ func validate_return(nodes:const ExprNodes in N, names:const NameBindings in B, 
     if (value == no_node()) return wrong_return_type();
     if (facts[result_site].kind == owned_region_value()) {
         return if (facts[value].kind == owned_region_value() && facts[value].identity == facts[result_site].identity &&
+            facts[value].identity_module == facts[result_site].identity_module &&
             facts[value].target_readonly == 0:UInt8) {
             0:UInt8
         } else { wrong_return_type() }
@@ -11011,6 +11012,7 @@ func check_bound_name(names:const NameBindings in B, links:const NameWork in L,
         val actual <- region_identity(names, holder);
         if (facts[holder].kind == never_result()) { set_result(facts, at, never_result()); return 0:UInt8 };
         set_fact(facts, at, owned_region_value(), owning_region_argument(), actual, facts[holder].identity, 0:UInt8);
+        facts[at].identity_module <- facts[holder].identity_module;
         facts[at].target_readonly <- facts[holder].target_readonly;
         return 0:UInt8
     };
@@ -11916,6 +11918,7 @@ func check_bits_construction(facts:OperandFacts in F, links:const NameWork in L,
             if (type.kind == named_region_schema()) {
                 if (ready != count) return missing_region_initializer();
                 set_fact(facts, at, owned_region_value(), 0:UInt8, no_node(), type.identity, 0:UInt8);
+                facts[at].identity_module <- type.defining_module;
                 return 0:UInt8
             };
             if (ready != count) return missing_product_initializer();
@@ -11965,7 +11968,7 @@ func check_bits_construction(facts:OperandFacts in F, links:const NameWork in L,
 
 func check_region_initialization(nodes:const ExprNodes in N, facts:OperandFacts in F,
     links:const NameWork in L, cases:const ConstructorCaseFacts in C, at:UInt64, used:UInt64,
-    schema:UInt64, hint:UInt64, maximum:UInt64, width:UInt64, publication:UInt64,
+    schema:UInt64, schema_module:UInt64, hint:UInt64, maximum:UInt64, width:UInt64, publication:UInt64,
     count:UInt64, begin:UInt64, last:UInt64, revision:UInt64) -> UInt8
     where {const owner N, owner F, const owner L, const owner C} {
     val previous <- no_node();
@@ -11996,7 +11999,7 @@ func check_region_initialization(nodes:const ExprNodes in N, facts:OperandFacts 
             previous <- option
         };
     };
-    ref type = make DeclaredType { kind <- named_region_schema(); defining_module <- 0:UInt64; identity <- schema };
+    ref type = make DeclaredType { kind <- named_region_schema(); defining_module <- schema_module; identity <- schema };
     return check_bits_construction(facts, links, cases, at, type, count, begin, last, used)
 }
 
@@ -13215,14 +13218,42 @@ func prove_distinct_null_owner(nodes:const ExprNodes in N, left:UInt64, right:UI
         (right_region && is_scope_block(nodes, left))
 }
 
-func check_null_identity(nodes:const ExprNodes in N, names:const NameBindings in B, facts:OperandFacts in F,
-    at:UInt64, left:UInt64, right:UInt64, negated:bool) -> UInt8
-    where {const owner N, const owner B, owner F} {
+func regional_case_loan_owner(names:const NameBindings in B, facts:const OperandFacts in F,
+    cases:const ConstructorCaseFacts in C, operand:UInt64) -> UInt64
+    where {const owner B, const owner F, const owner C} {
+    val declaration <- names[operand].declaration;
+    val holder <- facts[operand].owner;
+    if (names[operand].kind != local_binding() || declaration >= operand || holder >= declaration ||
+        facts[operand].kind != source_product_loan() || facts[operand].reception != borrowed_ref() ||
+        facts[operand].target_presence != present_target() || facts[operand].reservation != no_node() ||
+        !(case cases[declaration] of { StoredRecordCaseReceiver -> true; _ -> false })) return no_node();
+    val actual <- region_identity(names, holder);
+    if (actual > holder || !(case cases[actual] of { RegionLocalAcquisition -> true; _ -> false })) return no_node();
+    return actual
+}
+
+func check_reference_identity(nodes:const ExprNodes in N, names:const NameBindings in B, facts:OperandFacts in F,
+    cases:const ConstructorCaseFacts in C, at:UInt64, left:UInt64, right:UInt64, negated:bool) -> UInt8
+    where {const owner N, const owner B, owner F, const owner C} {
     if (case_place_requires_read(facts, left) || case_place_requires_read(facts, right))
         return unproved_case_place_lifetime();
     val left_null <- facts[left].kind == null_literal();
     val right_null <- facts[right].kind == null_literal();
-    if (left_null == right_null) return unproved_operand();
+    if (left_null && right_null) return unproved_operand();
+    if (!left_null && !right_null) {
+        val left_owner <- regional_case_loan_owner(names, facts, cases, left);
+        val right_owner <- regional_case_loan_owner(names, facts, cases, right);
+        if (left_owner == no_node() || right_owner == no_node() ||
+            facts[left].identity_module != facts[right].identity_module ||
+            facts[left].identity != facts[right].identity) return unproved_operand();
+        set_result(facts, at, scalar_bool());
+        facts[at].selection <- no_node();
+        if (left_owner != right_owner) {
+            facts[at].constant_value <- 1:UInt8;
+            (facts[at].value_bits <- if (negated) { 1:UInt64 } else { 0:UInt64 }):void
+        };
+        return 0:UInt8
+    };
     val literal <- if (left_null) { left } else { right };
     val reference <- if (left_null) { right } else { left };
     if ((names[reference].kind != local_binding() && names[reference].kind != formal_binding()) ||
@@ -13771,10 +13802,11 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 return check_bits_construction(facts, links, cases, at, type, count, begin, last, used)
             };
             DirectRegionAcquisition {
-                val schema <-, val hint <- capacity_hint, val maximum <- max_capacity, val width <- ptr_bits, val count <- field_count,
+                val schema <-, val schema_module <-, val hint <- capacity_hint, val maximum <- max_capacity,
+                val width <- ptr_bits, val count <- field_count,
                 val publication <- publish_hint, val begin <- first_initializer, val last <- last_initializer,
             } -> {
-                return check_region_initialization(nodes, facts, links, cases, at, used, schema, hint, maximum,
+                return check_region_initialization(nodes, facts, links, cases, at, used, schema, schema_module, hint, maximum,
                     width, publication, count, begin, last, revision)
             };
             ProtectedRegionInitializer { val call_site <-, val cleanup <-, } -> {
@@ -13790,16 +13822,17 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 copy_fact(facts, at, call_site);
                 return 0:UInt8
             };
-            RegionLocalAcquisition { val input <-, val schema <-, } -> {
+            RegionLocalAcquisition { val input <-, val schema <-, val schema_module <-, } -> {
                 if (input >= at) return unsupported_named_region();
                 if (facts[input].kind == never_result()) {
                     set_result(facts, at, never_result());
                     return 0:UInt8
                 };
-                if (facts[input].kind != owned_region_value() || facts[input].identity != schema)
-                    return unsupported_named_region();
+                if (facts[input].kind != owned_region_value() || facts[input].identity != schema ||
+                    facts[input].identity_module != schema_module) return unsupported_named_region();
                 only_void(facts, at);
                 facts[at].identity <- schema;
+                facts[at].identity_module <- schema_module;
                 facts[at].target_readonly <- if (region_holder_access(nodes, at) == ReadonlyRegionHolder) { 1:UInt8 } else { 0:UInt8 };
                 return 0:UInt8
             };
@@ -13809,6 +13842,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 else {
                     only_void(facts, at);
                     facts[at].identity <- facts[source].identity;
+                    facts[at].identity_module <- facts[source].identity_module;
                     (facts[at].target_readonly <- facts[source].target_readonly):void
                 };
                 return 0:UInt8
@@ -14220,14 +14254,14 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
         val record_rebind_issue <- 0:UInt8;
         if (destination < cases.size) {
             case cases[destination] of {
-                RegionRootField { val owner_site <-, val field <-, val target <- value_type, val readonly <-, val stored <-, }
+                RegionRootField { val owner_site <-, val target <- value_type, val readonly <-, val stored <-, val fixed <-, }
                     | stored && target.kind == record_type() -> {
                     if (facts[destination].kind == never_result() || facts[assignment.input].kind == never_result()) {
                         set_result(facts, at, never_result());
                         return 0:UInt8
                     };
-                    if (region_holder_access(nodes, owner_site) != WritableRegionHolder ||
-                        formal_binding_is_fixed(nodes, revision, used, field)) return expected_writable_place();
+                    if (region_holder_access(nodes, owner_site) != WritableRegionHolder || fixed)
+                        return expected_writable_place();
                     record_rebind_issue <- check_required_record_target(nodes, facts, assignment.input, owner_site, target, readonly);
                     if (record_rebind_issue != 0:UInt8) return record_rebind_issue;
                     copy_fact(facts, at, destination);
@@ -14469,7 +14503,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     val operator <- inspect_binary(nodes, revision, used, at, binary);
     if (operator == InvalidBinary) return invalid_operand_tree();
     if (operator == IdentityBinary)
-        return check_null_identity(nodes, names, facts, at, binary.left_operand, binary.right_operand,
+        return check_reference_identity(nodes, names, facts, cases, at, binary.left_operand, binary.right_operand,
             binary.relation != Equal);
     if (operator == ArithmeticBinary) {
         if (binary.arithmetic == Addition) {
