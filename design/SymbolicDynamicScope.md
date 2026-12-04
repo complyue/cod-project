@@ -1,8 +1,10 @@
 # CoD symbols, dynamic scope and callable kinds
 
-Design revision: 310 · Recorded: 2026-12-04 · Phase: language/application co-design.
+Design revision: 311 · Recorded: 2026-12-04 · Phase: language/application co-design.
 
 ## Design authority
+
+R311 settles [where an expression annotation ends](#expression-type-conversion-and-assertion) under [P-868](DesignAuthorityRegistry.md#p-868). R310 is **continued** for membership evaluation. The explicit ref assertion preserves the selected target, its owner and the existing non-null requirement. [User decision](../CHANGELOG.md#h-membership-after-annotation-20261204)
 
 R310 adds [collection membership operators](#collection-membership-operators) under [P-868](DesignAuthorityRegistry.md#p-868). R309 is **continued** for contextual names, unary negation and left-to-right operand evaluation. Check a side-effecting key and collection through both spellings and a failing preparation. [User decision](../CHANGELOG.md#h-collection-membership-20261204)
 
@@ -1472,6 +1474,8 @@ A postfix `:` applies to the immediately preceding operand before an infix opera
 
 The parser consumes the written target type before resuming expression parsing. Thus `x:T[i]` annotates `x` with `T[i]`, even across a comment or newline. Write `(x:T)[i]` to index the annotated value. Type lookup checks the application after grouping. [Nominal type arguments](DomainLanguageDesign.md#brackets-in-generic-type-heads)
 
+In an expression, a bare target type ends before `in` or `not in`. Thus `7:SheetRow in seen` groups as `(7:SheetRow) in seen`, and `7:SheetRow not in tally` uses the same typed key. The reader determines this grouping before name lookup. To assert a reference target and its owner, write `x:ref Node in O`. Here the owner clause belongs to the explicit reference assertion. A declaration such as `ref key:K in O` uses the declaration grammar. [Collection membership operators](#collection-membership-operators)
+
 H-453 selects `expression : Type` for explicit conversion/type assertion. It is not a named-argument separator; declaration annotations retain their own grammar. A void target requests [explicit discard](#void-inference-and-explicit-discard). For other targets H-468/H-471 chooses the operation from its concrete types at semantic specialization. An integer literal or backing value with a concrete enum target uses [checked code membership](TypedEnums.md#decoding-an-integer-into-an-enum). When the selected operand is a `raw` place, asserting its ordinary same-type view uses the [author’s readiness guarantee](ConstructionAndAcquisition.md#raw-places-and-explicit-readiness-assertions). A pure numeric value-to-value pair uses the [destination rule](ScalarUnitsAndIndexTypes.md#explicit-scalar-numeric-conversions). Floating conversions round directly. Integer conversions require an exact result and raise InexactError on failure. Ordinary membership assertions follow H-467/H-470: resolve provable success/failure at compile time and check unresolved membership at runtime, throwing an unchecked mismatch. Numeric warnings and bounds-check opt-out do not disable those checks. A numeric payload inside a ref/ptr, unit-bearing type or other nominal contract does not erase that contract or turn the whole operation into a pure numeric value conversion.
 
 Conversion produces a value through an admitted conversion. A membership assertion checks whether an existing value or view satisfies the requested type. Once the assertion path is selected, it invokes no constructor, user conversion, payload copy, graph transfer or method-body probe to make the check pass. Its result retains the value or selected target, actual type identity, owner/locator and permitted lifetime/access. A narrowed reference view is not a new object. Ordinary initialization/passage rules still govern how the surrounding expression receives that result.
@@ -1534,7 +1538,7 @@ data Node <: Entity { count:u64 }
 data Edge <: Entity { weight:u64 }
 
 proc node_count(x:Entity in O) -> u64 where {owner O} {
-    ref n = x : Node in O;
+    ref n = x:ref Node in O
     return n.count;
 }
 ```
@@ -1607,7 +1611,7 @@ Successful normal continuation gains facts justified by the predicate, using the
 ```cod
 proc checked_node_count(ptr p:Entity in O) -> u64 where {owner O} {
     assert p is not null, "node required";
-    ref n = p : Node in O;   # Non-null proof already exists; check Node membership.
+    ref n = p:ref Node in O   # The preceding assertion established non-nullness.
     return n.count;
 }
 ```

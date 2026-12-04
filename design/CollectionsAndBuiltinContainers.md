@@ -2,9 +2,11 @@
 
 <a id="collections-and-builtin-containers"></a>
 
-Design revision 50 · 2026-12-04 · Source design draft
+Design revision 51 · 2026-12-04 · Source design draft
 
 ## Design authority
+
+R51 applies [postfix annotation before membership](SymbolicDynamicScope.md#expression-type-conversion-and-assertion) to the catalog’s branded key. R50 is **continued** for the membership test and [P-855](DesignAuthorityRegistry.md#p-855) for explicit numeric brand typing. [User decision](../CHANGELOG.md#h-membership-after-annotation-20261204)
 
 R50 gives the catalog a [Boolean membership query](#collection-membership) under [P-868](DesignAuthorityRegistry.md#p-868). R49 is **continued** for set equality and provider order. Map membership uses the same key-presence rule as lookup. Check a present zero quantity, a present nullable value and a missing key through readonly views. [User decision](../CHANGELOG.md#h-collection-membership-20261204)
 
@@ -342,7 +344,7 @@ For the packing slip, let sheet keys compare by spelling. The two `"F"` sites in
 
 For a key that compares ASCII case-insensitively, insert the literals `"Ada" → 1` and `"Bob" → 2`. Read a key with spelling ADA from a temporary request, use it to update the tally to 3, then release the request. Iteration yields `"Ada" → 3`, `"Bob" → 2`. Delete with the literal `"ada"` and reinsert `"ADA" → 4`. Iteration now yields `"Bob" → 2`, `"ADA" → 4`. A writable iterator can update the 4 and exposes the stored key as const.
 
-If the tally and checklist are keyed by the numeric brand `SheetRow`, membership queries use `lookup(tally, 7:SheetRow)` or `contains(seen, 7:SheetRow)`. A bare `7` cannot supply either branded key. A tally declared with `UInt32` keys can accept the same bare numeral. Both key types retain the public `UInt64` hash result. [Numeric brands](ScalarUnitsAndIndexTypes.md#numeric-and-opaque-brands)
+If the tally and checklist are keyed by the numeric brand `SheetRow`, write `7:SheetRow in seen` to find a checklist member and `7:SheetRow not in tally` to test for a missing tally key. Use `lookup(tally, 7:SheetRow)` when the caller needs the value slot. A bare `7` cannot supply either branded key. A tally declared with `UInt32` keys can accept the same bare numeral. Both key types retain the public `UInt64` hash result. [Numeric brands](ScalarUnitsAndIndexTypes.md#numeric-and-opaque-brands)
 
 <a id="builtin-containers-and-related-forms"></a>
 
