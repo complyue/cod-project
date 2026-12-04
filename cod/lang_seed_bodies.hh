@@ -2780,7 +2780,7 @@ class BodyExtraction {
       operands.inputs[typed] = bind(*expr.children[typed]);
       const auto &source = *expr.children[literal];
       if (const auto *ready = std::get_if<const CheckedOperation *>(&operands.inputs[typed]);
-          ready && numeric_integer_match(left ? *left : *right, (*ready)->type))
+          ready && contextual_integer_match(left ? *left : *right, (*ready)->type))
         operands.inputs[literal] = contextual_numeric_operand(source, (*ready)->type);
       else operands.inputs[literal] = bind(source);
       return operands;
@@ -3341,7 +3341,7 @@ class BodyExtraction {
         if (numerals) {
           const auto literal = numerals->find(i);
           if (literal != numerals->end()) {
-            if (call && (mode != ArgumentMode::value || !numeric_integer_match(literal->second, formal))) return false;
+            if (call && (mode != ArgumentMode::value || !contextual_integer_match(literal->second, formal))) return false;
             continue;
           }
         }
@@ -3399,13 +3399,13 @@ class BodyExtraction {
       return candidates;
     }
 
-    std::optional<IntegerNumeral> branded_argument_numeral(const Expression &source,
+    std::optional<IntegerNumeral> argument_integer_numeral(const Expression &source,
                                                           std::span<const size_t> candidates, size_t ordinal) const {
       const auto &literal = ungrouped_expression(source);
       if (literal.kind != Kind::integer || source.checked_ref_argument ||
           std::ranges::none_of(candidates, [&](size_t id) {
             const auto &method = extraction_.method(id);
-            return method.parameters[ordinal].kind == Type::numeric_brand &&
+            return numeric_literal_type(method.parameters[ordinal]) &&
                 argument_mode(method.input_parameters()[ordinal]) == ArgumentMode::value;
           })) return {};
       const auto numeral = integer_numeral(literal.text);
@@ -3424,7 +3424,7 @@ class BodyExtraction {
       operands.reserve(expr.children.size());
       for (size_t i = 0; i < expr.children.size(); ++i) {
         const auto &source = *expr.children[i];
-        if (const auto numeral = branded_argument_numeral(source, candidates, i)) {
+        if (const auto numeral = argument_integer_numeral(source, candidates, i)) {
           numerals.emplace(i, *numeral);
           operands.push_back(nullptr);
           types.emplace_back();
@@ -3441,7 +3441,7 @@ class BodyExtraction {
         CheckedOperation operation;
         operation.type = method.parameters[i];
         operation.scalar_literal = true;
-        operation.integer = numeric_integer_match(numeral, operation.type).value();
+        operation.integer = contextual_integer_match(numeral, operation.type).value();
         operands[i] = &remember(*expr.children[i], std::move(operation));
       }
       return selected;
@@ -4114,7 +4114,7 @@ class BodyExtraction {
           for (const auto &[ordinal, numeral] : numerals) {
             const auto &source = *expr.children[ordinal];
             if (builtin_comparison(operation) && types.size() == 2 && numerals.size() == 1 &&
-                numeric_integer_match(numeral, types[1 - ordinal]))
+                contextual_integer_match(numeral, types[1 - ordinal]))
               types[ordinal] = contextual_numeric_operand(source, types[1 - ordinal])->type;
             else types[ordinal] = ordinary_operand(source, OperandUse::ordinary_argument).type;
           }
@@ -4129,7 +4129,7 @@ class BodyExtraction {
           CheckedOperation literal;
           literal.type = method.parameters[ordinal];
           literal.scalar_literal = true;
-          literal.integer = numeric_integer_match(numeral, literal.type).value();
+          literal.integer = contextual_integer_match(numeral, literal.type).value();
           operands[ordinal] = &remember(*expr.children[ordinal], std::move(literal));
         }
       }
@@ -4186,13 +4186,12 @@ class BodyExtraction {
       for (size_t written = 0; written < parameters.size(); ++written) {
         const auto i = op.argument_order.empty() ? written : op.argument_order[written];
         const auto &source = op.argument(expr, i);
-        const auto &literal = ungrouped_expression(source);
+        const auto mode = argument_mode(parameters[i]);
+        const auto *literal = operands.empty() && mode == ArgumentMode::value && !source.checked_ref_argument
+            ? contextual_numeric_operand(source, target.parameters[i]) : nullptr;
         const auto &arg = !operands.empty() ? *operands[i]
-            : argument_mode(parameters[i]) == ArgumentMode::value && target.parameters[i].kind == Type::numeric_brand &&
-                  literal.kind == Kind::integer && !source.checked_ref_argument
-              ? remember(source, numeric_literal(literal, target.parameters[i]))
-            : argument_mode(parameters[i]) == ArgumentMode::owning_region
-              ? region_source(source, target.parameters[i].target.get())
+            : literal ? *literal
+            : mode == ArgumentMode::owning_region ? region_source(source, target.parameters[i].target.get())
             : ordinary_operand(source, OperandUse::ordinary_argument);
         if (arg.type == Type::never) {
           ordinary_reference(parameters[i], source, arg);
@@ -5315,14 +5314,16 @@ class BodyExtraction {
 
     const CheckedOperation *contextual_numeric_operand(const Expression &expr, const Type &destination) {
       const auto &literal = ungrouped_expression(expr);
-      if (!numeric_literal_type(destination)) return nullptr;
-      if (literal.kind == Kind::integer) {
-        if (floating(brand_backing(destination))) {
-          const auto numeral = integer_numeral(literal.text);
-          if (!numeral || !numeric_integer_match(*numeral, destination))
-            fail(literal.at, "integer literal does not fit exactly in " + type_name(destination));
-        }
-      } else if (literal.kind != Kind::real || !floating(brand_backing(destination))) return nullptr;
+      if (!numeric_literal_type(destination) || (literal.kind != Kind::integer && literal.kind != Kind::real))
+        return nullptr;
+      if (destination.kind == Type::numeric_brand)
+        fail(literal.at, "numeric brand requires an explicit literal type");
+      if (literal.kind == Kind::real && !floating(destination)) return nullptr;
+      if (literal.kind == Kind::integer && floating(destination)) {
+        const auto numeral = integer_numeral(literal.text);
+        if (!numeral || !contextual_integer_match(*numeral, destination))
+          fail(literal.at, "integer literal does not fit exactly in " + type_name(destination));
+      }
       return &remember(expr, numeric_literal(literal, destination));
     }
 
@@ -9198,7 +9199,9 @@ class BodyExtraction {
         const auto &formal = selected.parameters[i];
         const auto &source = methods.argument(expr, i);
         if (const auto numeral = methods.integer_actuals.find(i); numeral != methods.integer_actuals.end()) {
-          const auto bits = numeric_integer_match(numeral->second, formal);
+          if (formal.kind == Type::numeric_brand)
+            fail(source.at, "numeric brand requires an explicit literal type");
+          const auto bits = contextual_integer_match(numeral->second, formal);
           expect(bits.has_value(), source.at, "integer literal is outside the selected parameter type");
           argument = {ArgumentMode::value, formal};
           argument.literal_bits = *bits;
@@ -9288,7 +9291,7 @@ class BodyExtraction {
           continue;
         }
         if (!operation) {
-          if (const auto numeral = branded_argument_numeral(argument, methods->candidates, i)) {
+          if (const auto numeral = argument_integer_numeral(argument, methods->candidates, i)) {
             methods->integer_actuals.emplace(i, *numeral);
             // Fixed-call completion will select the type before materializing the argument.
             static const CheckedOperation untyped;

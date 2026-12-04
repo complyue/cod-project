@@ -1022,6 +1022,12 @@ In the importing visit, match the direct, source-preserving `using` selection, i
 
 Verify the three frozen call sites through declaration checking and provider generation. Include a renamed use, a same-spelled definition in another module, a nonempty signature whose structural row looks empty, and a failed body or malformed header. Restore the frozen 38-input comparison and its dependent modules alongside the real resolver, supported workloads and memory checks before cutover.
 
+#### Checking explicit numeric brands
+
+Use `7:SheetRow` when a literal supplies a branded argument, subscript or fill. The annotation supplies the defining brand identity and the checked scalar range. During ordinary selection, a bare integer participates in the existing builtin numeric matching rules. Two equally applicable builtin overloads remain ambiguous. Direct fixed calls diagnose a missing brand annotation at operand checking, including a supported imported scalar function whose defining parameter carries the brand. The declaration and C provider commands check that imported call against the published source signature.
+
+The checked booter’s native object profile covers `UInt32` and `UInt64` branded subscripts and named branded element fills with `UInt64` backing. Ordinary mixed branded overload families imported as free functions remain outside checked emission. The seed translates the mixed family and both fill widths. Static array images and whole-literal defaults are tracked with the imported manifest. [P-855](../../../design/DesignAuthorityRegistry.md#p-855) · [Manifest](../../../design/CollectionsAndBuiltinContainers.md#static-array-literals)
+
 ### Selecting checked exception evidence for declaration commands
 
 Both declaration commands bind the complete revision and run the existing declaration, native signature, schema, owner and visibility checks. In the visit frame F, identify **all** supported sites with checked obligations from bound selections and source signatures. These include calls to local or imported procedures with a declared checked failure, native acquisitions with a declared failure, constructing throws, caught-field uses and bodies declaring a failure. Include private and uncalled definitions with such sites. Preserve a declared failure even if that body always returns normally. A bodyless declaration supplies its checked signature. A required site without a supported enclosing context produces a located failure.

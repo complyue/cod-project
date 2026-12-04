@@ -3081,7 +3081,8 @@ func prepare_scalar_function(nodes:const ExprNodes in N, names:const NameBinding
         type <- independent_formal_type(nodes, formal, used, revision);
         if (type >= used) return;
         kind <- native_value_kind(names, selected, type);
-        if (!source_call_scalar(kind) && kind != enum_type()) return;
+        if (!source_call_scalar(kind) && kind != enum_type() &&
+            selected_brand_kind(names, selected, type) != numeric_brand_type()) return;
         formal <- work[formal].next;
         if (formal == no_node()) {
             (views[definition] <- make PreparedScalarFunction {}):void;
