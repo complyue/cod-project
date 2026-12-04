@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-04 — Require explicit numeric brands on literals
+
+<a id="k-explicit-numeric-brand-literals-20261204"></a>
+**K-EXPLICIT-NUMERIC-BRAND-LITERALS-20261204.** The seed and checked booter require a postfix type such as `7:SheetRow` to introduce a numeric brand. Ordinary overload selection considers each fitting builtin formal for a bare integer, and equally applicable builtin overloads remain ambiguous. Fixed branded parameters, branded subscripts and supported fills diagnose a missing annotation. An explicit annotation checks the brand’s backing range. Independent displacement arithmetic retains its existing typing.
+
+The strict seed builds the booter, which compiles its own source and repeats the linked checks. The checks cover both `UInt32` and `UInt64` index backing, an imported fixed branded parameter, and the checked `UInt64` branded fill profile. [Checked compiler coverage](applications/cod-booter/docs/ModuleGraph.md#checking-explicit-numeric-brands) · [P-855](design/DesignAuthorityRegistry.md#p-855)
+
 ## 2026-12-04 — Prepare objects for imported scalar region roots
 
 <a id="k-imported-scalar-region-20261204"></a>

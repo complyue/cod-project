@@ -114,11 +114,10 @@ inline std::optional<std::uint64_t> integer_literal_bits(IntegerNumeral numeral,
   return type == Type::int32 ? static_cast<std::uint32_t>(bits) : bits;
 }
 
-inline std::optional<std::uint64_t> numeric_integer_match(IntegerNumeral numeral, const Type &formal) {
-  if (!numeric_literal_type(formal)) return {};
-  const auto backing = brand_backing(formal);
-  if (fixed_integer(backing)) return integer_literal_bits(numeral, backing);
-  llvm::APFloat value(backing == Type::float32 ? llvm::APFloat::IEEEsingle() : llvm::APFloat::IEEEdouble());
+inline std::optional<std::uint64_t> contextual_integer_match(IntegerNumeral numeral, const Type &formal) {
+  if (!numeric_literal_type(formal) || formal.kind == Type::numeric_brand) return {};
+  if (fixed_integer(formal)) return integer_literal_bits(numeral, formal);
+  llvm::APFloat value(formal == Type::float32 ? llvm::APFloat::IEEEsingle() : llvm::APFloat::IEEEdouble());
   if (value.convertFromAPInt(llvm::APInt(64, numeral.magnitude), false, llvm::APFloat::rmNearestTiesToEven) !=
       llvm::APFloat::opOK) return {};
   if (numeral.negative) value.changeSign();
