@@ -1,12 +1,14 @@
 # Domain language design: discussion and decision tracker
 
-Discussion revision: 263
+Discussion revision: 264
 
-Recorded: 2026-12-03
+Recorded: 2026-12-04
 
 Phase: coordinated language/SNN design, implementation planning and validation.
 
 ## Design authority
+
+R264 uses the [explicit owner assertion](SymbolicDynamicScope.md#expression-type-conversion-and-assertion) in the case-arm example under [P-868](DesignAuthorityRegistry.md#p-868). R263 is **continued** for typed arm heads, nominal checks and branch-local non-null evidence. [User decision](../CHANGELOG.md#h-membership-after-annotation-20261204)
 
 R263 gives [trailing type parameters](#brackets-in-generic-type-heads) a defining-family default for the array and bundled vector index domain under [P-854](DesignAuthorityRegistry.md#p-854). R262 is **continued** for nominal identity, ordered arguments and existing named-array brackets. Check that omitted and explicit `UInt32` denote one member across imports. [User decision](../CHANGELOG.md#h-static-array-literals-20261203)
 
@@ -860,7 +862,7 @@ A constructor mismatch in the example skips both reception and `audit`. If Accep
 
 **Types, assertions and coverage.** Typed heads such as `(ref n:Node in O)` test a present target’s membership under the existing nominal/conformance rules, then bind it with the proven owner and access. A null or nonmember can proceed to the next arm. A receiver annotation inside a constructor’s field spec has its ordinary declaration/receiving meaning. Readiness, owner, readonly or lifetime violations are static errors. For a value subject, `(val n:UInt8)` can match an actual `UInt8`. If the established subject type is `UInt64`, reject that concrete type pattern at its head. A failed value guard or a different active alternative of the subject’s nominal sum follows the ordinary ordered scan. For scalar alternatives, built-in Boolean and fixed-width integer literals use typed value matching. Numeric pattern extensions preserve unit and fraction type identity and the independent D-16 conversion rules.
 
-An explicit `x : T` in the subject, guard or body is an ordinary expression. For example, inside an arm receiving an abstract Entity ref, `ref n = x : Node in O;` may raise TypeAssertionFailedError. A proved impossible assertion rejects statically. Nullable-to-ref requires a prior non-null fact. For example, given a nullable Entity slot p, `p isa Node` as a guard tests membership and establishes non-nullness on success. A later rebind of p requires fresh evidence for that slot. An ordinary numeric `x : u8` retains the specialization-based conversion and potential-loss rules. A failed `assert predicate;` raises AssertionFailedError under its own contract. None of these exceptions implicitly retries matching. [Type tests and assertions](SymbolicDynamicScope.md#expression-type-conversion-and-assertion)
+An explicit `x : T` in the subject, guard or body is an ordinary expression. For example, inside an arm receiving an abstract Entity ref, `ref n = x:ref Node in O` may raise TypeAssertionFailedError. A proved impossible assertion rejects statically. Nullable-to-ref requires a prior non-null fact. For example, given a nullable Entity slot p, `p isa Node` as a guard tests membership and establishes non-nullness on success. A later rebind of p requires fresh evidence for that slot. An ordinary numeric `x : u8` retains the specialization-based conversion and potential-loss rules. A failed `assert predicate;` raises AssertionFailedError under its own contract. None of these exceptions implicitly retries matching. [Type tests and assertions](SymbolicDynamicScope.md#expression-type-conversion-and-assertion)
 
 **Coverage diagnostics.** A void case may be partial, including over an open abstract type. A value-producing case requires static evidence of completion, supplied by exhaustive arms or by an explicit fallback. Both can benefit from diagnostics about omitted constructors or null, guards that can decline, and shadowed arms. A partial import leaves the declared sum intact. The [compiler-wide diagnostic policy](../applications/cod-booter/README.md#diagnostics-by-compiler-stage) assigns additional coverage analysis to the CoD-written compiler. Definite initialization, owner validity and sound field access remain mandatory.
 

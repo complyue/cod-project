@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Finish a bare type annotation before collection membership
+
+<a id="h-membership-after-annotation-20261204"></a>
+**H-MEMBERSHIP-AFTER-ANNOTATION-20261204.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) confirmed that `7:SheetRow in seen` groups as `(7:SheetRow) in seen` and that the explicit owner assertion is written `x:ref Node in O`. This supersedes the bare owner-check spelling in the [earlier assertion example](https://github.com/complyue/cod-project/blob/1fb7c35c98e311f9627265394ba87b5570c95400/design/SymbolicDynamicScope.md#nonnumeric-assertion-contract). [P-868](design/DesignAuthorityRegistry.md#p-868) retains the set and map membership contract. The case and predicate examples retain their original type, owner and non-null checks.
+
 ## 2026-12-04 — Use word operators for set and map membership
 
 <a id="h-collection-membership-20261204"></a>
