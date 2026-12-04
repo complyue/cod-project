@@ -3151,14 +3151,16 @@ func check_extent_erasure(nodes:const ExprNodes in N, names:const NameBindings i
     val actual_owner <- facts[operand].owner;
     if (owner_site != actual_owner) return owner_conflict(nodes, actual_owner, owner_site);
     val region_access <- region_holder_access(nodes, owner_site);
-    val exact <- facts[operand].kind == typed_raw_target() && graph_scalar_size(facts[operand].scalar_backing) != 0:UInt64;
+    val input_kind <- facts[operand].kind;
+    val captured <- input_kind == typed_raw_target() || input_kind == fitted_extent();
+    val aggregate <- input_kind == source_product_loan() || input_kind == source_sum_target();
     val needs_region <- false;
     if (region_access == NotRegionHolder) {
-        if (exact) {
+        if (captured || aggregate) {
             if (!owner_parameter(nodes, owner_site)) return unproved_owner();
             (needs_region <- true):void
         } else {
-            if (facts[operand].kind != source_array_loan()) return unproved_owner();
+            if (input_kind != source_array_loan()) return unproved_owner();
             if (!formal_regional_offer_owner(nodes, names, links, cases, at, owner_site, used, revision)) {
                 if (owner_site >= at || !owner_parameter(nodes, owner_site) || facts[owner_site].passes_owner == 0:UInt8 ||
                     facts[operand].target_presence != present_target() || !private_region_callable(nodes, names, links,
@@ -3170,22 +3172,16 @@ func check_extent_erasure(nodes:const ExprNodes in N, names:const NameBindings i
     val base <- ungrouped(nodes, revision, used, operand);
     if (base < at && names[base].kind == local_binding() && names[base].declaration < at &&
         rebinds_local_selection(links, names[base].declaration)) return unsupported_product_layout();
-    val field <- facts[operand].selection;
     val absent <- facts[operand].target_presence == absent_target();
-    if (!absent && !exact) {
+    if (!absent && !captured) {
         if (uses_c_record_storage(facts, operand) || facts[operand].target_presence != present_target())
             return unsupported_product_layout();
-        if (facts[operand].kind == source_array_loan()) {
+        if (input_kind == source_array_loan()) {
             if (facts[operand].reception != borrowed_ref() || facts[operand].array_scalar != scalar_u8() ||
                 !contiguous_regional_bytes(nodes, names, facts, views, operand, owner_site, used, revision))
                 return unsupported_product_layout()
         } else {
-            if (facts[operand].kind != source_product_loan() || facts[operand].identity_module != 0:UInt64 ||
-                field >= at || field >= cases.size ||
-                !(case cases[field] of {
-                    InlineProductField { val type <- value_type, } -> type.kind == record_type() && type.defining_module == 0:UInt64;
-                    _ -> false
-                })) return unsupported_product_layout()
+            if (!aggregate || facts[operand].reception != borrowed_ref()) return unsupported_product_layout()
         }
     };
     if (needs_region) {
@@ -3196,8 +3192,7 @@ func check_extent_erasure(nodes:const ExprNodes in N, names:const NameBindings i
         (report.regional_roles <- true):void
     };
     set_fact(facts, at, erased_extent(), nullable_ptr(), owner_site, 0:UInt64, 0:UInt8);
-    facts[at].target_presence <- if (exact) { (facts[operand].target_presence) }
-        else { if (absent) { absent_target() } else { present_target() } };
+    facts[at].target_presence <- facts[operand].target_presence;
     facts[at].target_readonly <- if (annotation.readonly || region_access == ReadonlyRegionHolder) {
         1:UInt8
     } else { (facts[operand].target_readonly) };

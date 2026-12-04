@@ -1082,6 +1082,8 @@ class LLVMEmission {
       const auto layout = array_storage_layout(element, expr.at);
       // The checked inline construction already established the valid count and extent.
       bytes = array_storage_bytes(array_length(selection), layout);
+    } else if (inline_aggregate_type(fact.operand_type)) {
+      bytes = graph_size(graph_target_layout(fact.operand_type), owner);
     } else {
       auto *layout = inline_layout(fact.operand_type);
       bytes = integer(module_.getDataLayout().getTypeAllocSize(layout).getFixedValue());

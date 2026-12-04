@@ -24,7 +24,8 @@ using "./../semantics/NativeDeclarations.cod" {
 using "./../semantics/OperandChecking.cod" { array_bounds_checked, uses_c_record_storage, storage_locator_operand };
 using "./../semantics/OperandChecking.cod" {
     OperandFacts, has_value_product, scalar_kind, scalar_u8, never_result, independent_product_bits, independent_sum_bits,
-    prepared_product_argument, selected_addition_call, erased_extent, fitted_extent, typed_raw_target, absent_target, source_array_loan,
+    prepared_product_argument, selected_addition_call, erased_extent, fitted_extent, absent_target,
+    source_array_loan, source_product_loan, source_sum_target,
     raw_layout_use, raw_layout_alignment, raw_layout_counted,
 };
 using "./../semantics/CaseSchemas.cod" {
@@ -98,7 +99,7 @@ export data ObjectAggregateOperation =
     } |
     ProjectBitsField { receiver:UInt64, offset:UInt64, byte_offset:bool, } |
     ProjectRecordField { receiver:UInt64, offset:UInt64, offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64, } |
-    EraseBoundedPlace { operand:UInt64, bytes:UInt64, captured:bool, } |
+    EraseBoundedPlace { operand:UInt64, size32:UInt64, size64:UInt64, } |
     ConstructArray { length:UInt64, fill:UInt64, words:UInt64, layout:UInt64, packed_byte:bool, c_layout:UInt64, } |
     ConstructManagedArray { length:UInt64, fill:UInt64, reuser:UInt64, claim:UInt64, } |
     IndexArray { array:UInt64, index:UInt64, stride:UInt64, byte_stride:bool, backed_stride:UInt64, } |
@@ -919,36 +920,14 @@ func prepare_generic_aggregates(operations:const GenericBodyOperations in O, use
     return true
 }
 
-func field_erasure_bytes(cases:const ConstructorCaseFacts in C,
-    projection:UInt64, local_types:const ModuleInterfaces in T, local:UInt64, module:UInt64) -> UInt64
-    where {const owner C, const owner T} {
-    if (projection >= cases.size) return 0:UInt64;
-    val header <- 0:UInt64;
-    val field <- 0:UInt64;
-    val words <- 0:UInt64;
-    case cases[projection] of {
-        InlineProductField { val record <-, val ordinal <-, val type <- value_type, } -> {
-            if (record.defining_module != 0:UInt64 || type.defining_module != 0:UInt64 ||
-                type.kind != record_type()) return 0:UInt64;
-            header <- (find_interface(local_types, local, module, record.identity)):UInt64;
-            if (header >= local || local_types[header:InterfaceRow].interface_kind != record_type() ||
-                ordinal >= local_types[header:InterfaceRow].entry_count || ordinal >= local - header - 1:UInt64)
-                return 0:UInt64;
-            field <- header + 1:UInt64 + ordinal;
-            words <- local_types[field:InterfaceRow].object_words;
-            if (words == 0:UInt64 || words > 1152921504606846975:UInt64) return 0:UInt64;
-            return words * 8:UInt64
-        };
-        _ -> { return 0:UInt64 }
-    }
-}
-
 export func raw_array_alignment_bytes() -> UInt64 { return 8:UInt64 }
 
-func read_fixed_raw_layout(facts:const OperandFacts in F, layouts:const AggregateFacts in L,
+func read_fixed_extent_layout(facts:const OperandFacts in F, layouts:const AggregateFacts in L,
     interfaces:const ModuleInterfaces in I, published:UInt64, at:UInt64, target:BackedLayout in T) -> bool
     where {const owner F, const owner L, const owner I, owner T} {
-    val scalar_bytes <- graph_scalar_size(facts[at].scalar_backing);
+    val kind <- if (facts[at].kind == source_product_loan()) { record_type() }
+        else { if (facts[at].kind == source_sum_target()) { sum_type() } else { (facts[at].scalar_backing) } };
+    val scalar_bytes <- graph_scalar_size(kind);
     if (scalar_bytes != 0:UInt64) {
         target.size32 <- scalar_bytes;
         target.align32 <- scalar_bytes;
@@ -957,7 +936,7 @@ func read_fixed_raw_layout(facts:const OperandFacts in F, layouts:const Aggregat
         return true
     };
     const ref type = make DeclaredType {
-        kind <- facts[at].scalar_backing; defining_module <- facts[at].identity_module; identity <- facts[at].identity
+        kind <- kind; defining_module <- facts[at].identity_module; identity <- facts[at].identity
     };
     return read_record_layout(type, layouts, interfaces, published, target)
 }
@@ -977,7 +956,7 @@ func prepare_raw_layout(facts:const OperandFacts in F, layouts:const AggregateFa
             } else { 0:UInt64 }
         }):void
     } else {
-        if (!read_fixed_raw_layout(facts, layouts, interfaces, published, receiver, graph_target)) return false;
+        if (!read_fixed_extent_layout(facts, layouts, interfaces, published, receiver, graph_target)) return false;
         val align <- layout_use == raw_layout_alignment();
         (plans[at] <- make MeasureRawLayout {
             receiver <- receiver;
@@ -1035,7 +1014,7 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
     val result_words <- 0:UInt64;
     ref assertion = make AssertionSites { operand <- no_node(); annotation <- no_node() };
     val layout_use <- 0:UInt64;
-    val captured_raw <- false;
+    val erase_operand <- no_node();
     for (back in 0:UInt64 .. used) {
         at <- used - back - 1:UInt64;
         if (!prepare_allocation(views, layouts, interfaces, local_types, prefixes, c_layouts, plans,
@@ -1044,29 +1023,25 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
         if (layout_use != 0:UInt64 && !prepare_raw_layout(facts, layouts, interfaces, published, plans,
             at, layout_use, graph_target)) return at;
         if (facts[at].kind == fitted_extent() && inspect_type_assertion(nodes, revision, used, at, assertion)) {
-            if (!read_fixed_raw_layout(facts, layouts, interfaces, published, at, graph_target)) return at;
+            if (!read_fixed_extent_layout(facts, layouts, interfaces, published, at, graph_target)) return at;
             (plans[at] <- make FitFixedExtent {
                 operand <- assertion.operand; size32 <- graph_target.size32; align32 <- graph_target.align32;
                 size64 <- graph_target.size64; align64 <- graph_target.align64
             }):void
         };
         if (facts[at].kind == erased_extent() && inspect_bounded_erasure(nodes, revision, used, at, assertion)) {
-            if (facts[assertion.operand].kind == source_array_loan()) {
-                (plans[at] <- make EraseRegionalByteArray { operand <- assertion.operand }):void
+            erase_operand <- assertion.operand;
+            if (facts[erase_operand].kind == source_array_loan()) {
+                (plans[at] <- make EraseRegionalByteArray { operand <- erase_operand }):void
             } else {
-                captured_raw <- facts[assertion.operand].kind == typed_raw_target();
-                extent <- 0:UInt64;
-                if (captured_raw) {
-                    extent <- graph_scalar_size(facts[assertion.operand].scalar_backing);
-                    if (extent == 0:UInt64) return at
+                if (facts[erase_operand].kind == fitted_extent() || facts[at].target_presence == absent_target()) {
+                    graph_target.size32 <- 0:UInt64;
+                    (graph_target.size64 <- 0:UInt64):void
                 } else {
-                    if (facts[at].target_presence != absent_target()) {
-                        extent <- field_erasure_bytes(cases, facts[assertion.operand].selection, local_types, local, module);
-                        if (extent == 0:UInt64) return at
-                    }
+                    if (!read_fixed_extent_layout(facts, layouts, interfaces, published, erase_operand, graph_target)) return at
                 };
                 (plans[at] <- make EraseBoundedPlace {
-                    operand <- assertion.operand; bytes <- extent; captured <- captured_raw
+                    operand <- erase_operand; size32 <- graph_target.size32; size64 <- graph_target.size64
                 }):void
             }
         };

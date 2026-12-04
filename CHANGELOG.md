@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Erase regional aggregates into exact bounded offers
+
+<a id="k-regional-aggregate-erasure-20261204"></a>
+**K-REGIONAL-AGGREGATE-ERASURE-20261204.** The seed and checked booter erase supported whole and inline regional aggregates using the defining layout and the actual owner's width. Re-erasing a fit carries its captured offset and exact byte count into a new offer with empty residual projections. A typed null yields an absent offer. The linked controls preserve the original offset through a real backing move, both neighbors of a fitted inline field, and readonly access through re-erasure. A packed inline field containing two bytes now offers exactly two bytes in either format. [Checked profile](applications/cod-booter/docs/ModuleGraph.md#querying-concrete-raw-layouts) · [P-830](design/DesignAuthorityRegistry.md#p-830)
+
 ## 2026-12-04 — Fit regional records and sums into bounded offers
 
 <a id="k-fixed-aggregate-fit-20261204"></a>
