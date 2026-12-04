@@ -1,8 +1,10 @@
 # Ranged for-loops and synchronous generators
 
-Design revision: 29 · Recorded: 2026-11-26 · Status: selected generator/feedback syntax and checked forwarding; remaining scope, effect proofs and transport pending.
+Design revision: 30 · Recorded: 2026-12-03 · Status: selected generator/feedback syntax and checked forwarding; remaining scope, effect proofs and transport pending.
 
 ## Design authority
+
+R30 applies [explicit literal branding](ScalarUnitsAndIndexTypes.md#numeric-and-opaque-brands) to the endpoints of a range passed to a collection. R29 is **continued** for coordinate and step types, open bounds and selector dispatch. [Collection design review](../CHANGELOG.md#k-collection-literal-alignment-20261203)
 
 [Type family terminology](../CHANGELOG.md#h-family-specializations-20261201) is aligned editorially. The existing semantic scope and acceptance are **continued**.
 
@@ -79,16 +81,18 @@ CoD defines two builtin ADT schemas. Each application of a schema to canonical f
 | Expression | Concrete type of the selector | Observable content |
 | --- | --- | --- |
 | `1 ..= 6 by 2` | `RangeValue[Int64, Int64]` | Start 1, inclusive stop 6, step 2. Last visited value 5. |
-| `9u64 .. 1u64 by -2` | `RangeValue[UInt64, Int64]` | Unsigned coordinates, signed step, exclusive stop. |
+| `9:UInt64 .. 1:UInt64 by -2` | `RangeValue[UInt64, Int64]` | Unsigned coordinates, signed step, exclusive stop. |
 | `m[.., j]` | `SliceValue[omitted, omitted, default]` on the first axis | No written bounds or step. |
 | `m[.. by -1, j]` | `SliceValue[omitted, omitted, Int64]` on the first axis | Both bounds omitted, signed step −1. |
 | `m[lo .., j]` for `lo:UInt32(Row)` | `SliceValue[UInt32(Row), omitted, default]` on the first axis | The written start keeps its row unit. |
 
 For `RangeValue`, determine a common coordinate type for the endpoints using their established identities and ordinary whole-type lossless rules. Preserve named units. If that evidence does not identify a unique coordinate, the source must disambiguate it. Retain the explicit step's type and check that the domain supports that advance. For a bounded ordinary integer range the omitted step is the unitless forward count `1` of type `Int64`. A measured coordinate needs an established default advance for that domain if the author omits the step. No physical displacement is inferred from the receiving collection. The observable members are `start`, `stop`, `step` and `stop_inclusive`. The flag describes the written limit even when the progression never reaches it.
 
+For a sheet interval with branded coordinates, `1:SheetRow .. 4:SheetRow` supplies two `SheetRow` endpoints. Neither a receiving collection nor one annotated endpoint brands another bare numeral. The step retains the type of the advance supported by that coordinate domain. [Numeric brands](ScalarUnitsAndIndexTypes.md#numeric-and-opaque-brands)
+
 For `SliceValue`, type each supplied endpoint and step independently. The absent slots are represented by fieldless alternatives. An omitted step requests the axis default. Preserve the written endpoint policy. A library can [match the written shape](#matching-a-slice-in-a-case-arm) and bind a present field in the arm. The full-axis selector needs no invented coordinate type, numeric sentinel or backing address. Its contact with an actual axis occurs in the selected library operation.
 
-Literal identity uses the canonical builtin schema and canonical field types, including UoM. Endpoint values, the inclusion flag, module-local aliases, import spelling, source site and receiving array do not enter that identity. Dynamic operands of established types produce the same ADT as literal operands of those types. Determine these facts before overload selection. Evaluate the supplied fields once in written order, then pass the result as one argument. The compiler can eliminate temporary storage while preserving the selected type, observations and effects. No general user-defined parametric ADT facility or erased storage representation is required by these two schemas.
+The selector’s concrete type identity uses the canonical builtin schema and canonical field types, including UoM. Endpoint values, the inclusion flag, module-local aliases, import spelling, source site and receiving array do not enter that identity. Dynamic operands of established types produce the same ADT as literal operands of those types. Determine these facts before overload selection. Evaluate the supplied fields once in written order, then pass the result as one argument. The compiler can eliminate temporary storage while preserving the selected type, observations and effects. No general user-defined parametric ADT facility or erased storage representation is required by these two schemas.
 
 Acceptance distinguishes direct and forwarded occurrences, different arrays receiving the same range, half-open and inclusive limits with identical field types, signed descent and coordinate units. Exercise the common abstract formal and both typed case arms, including a library conformer taking the open fallback. A bare integer still binds an ordinary numeric subscript. [Nominal conformance](DomainLanguageDesign.md#abstract-types-and-data-declarations) · [Typed case](DomainLanguageDesign.md#case-expressions-and-branch-local-variables) · [Per-axis arguments](CollectionsAndBuiltinContainers.md#multidimensional-subscript-overloads)
 
