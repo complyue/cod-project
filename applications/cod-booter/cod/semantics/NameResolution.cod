@@ -498,6 +498,10 @@ export func value_symbol_binding() -> UInt8 { return 64:UInt8 }
 export func owned_region_actual_binding() -> UInt8 { return 65:UInt8 }
 export func native_handle_owner() -> UInt8 { return 66:UInt8 }
 export func dbmr_publish_binding() -> UInt8 { return 67:UInt8 }
+
+export func bound_dbmr_publication(names:const NameBindings in B, at:UInt64) -> bool where {const owner B} {
+    return names[at].kind == dbmr_publish_binding() && names[at].declaration < at
+}
 export func brand_type(kind:UInt8) -> bool {
     return kind == numeric_brand_type() || kind == opaque_brand_type()
 }

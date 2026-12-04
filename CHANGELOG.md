@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-04 — Retry DBMR publication after a proved preparation failure
+
+<a id="k-checked-dbmr-publish-retry-20261204"></a>
+**K-CHECKED-DBMR-PUBLISH-RETRY-20261204.** The checked booter permits a fixed publication and a retry in its handler when completed failure facts establish that every arrival at the owner-dependent use leaves the caller’s builder live. The entered checked outcome is `IOException`. Catching an exception that can arrive during both preparation and publication does not by itself establish custody. Each entered call transfers the original release obligation.
+
+The linked catalog tests a selected filename returned by a helper, a distinct preparation exception followed by a read and retry, and a collision in that retry. At both widths each run enters native publication once and releases the builder once. Both compiler generations reject ambiguous catches and use after the retry. [DBMR source and object delivery](applications/cod-booter/docs/ModuleGraph.md#seed-publication-and-typed-reopening)
+
 ## 2026-12-04 — Publish typed DBMR catalogs in the checked booter
 
 <a id="k-checked-dbmr-publish-20261204"></a>

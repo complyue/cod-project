@@ -26,7 +26,7 @@ using "./GenericTypes.cod" { Products, ArrayMembers, TypeKeys, TypeKey, MemberFi
 using "./NameResolution.cod" { source_aggregate_formal, source_call_scalar, source_place_scalar, declares_scalar_loan, named_override };
 using "./NameResolution.cod" { named_value_method, named_value_export };
 using "./NameResolution.cod" { named_region_schema, owned_region_binding, owned_region_actual_binding,
-    region_identity, unsupported_named_region, array_application_binding };
+    region_identity, unsupported_named_region, array_application_binding, bound_dbmr_publication };
 using "./NameResolution.cod" { brand_type, numeric_brand_type, opaque_brand_type, size_member_spelling };
 using "./NativeDeclarations.cod" {
     checked_source_array_call, published_sum_array, prepared_text_writer, prepared_formatting_method, independent_formal_type, describe_local_u64_array_element,
@@ -906,11 +906,18 @@ export func borrowed_reception(mode:UInt8) -> bool { return mode == borrowed_ref
 export func owning_exception() -> UInt8 { return 6:UInt8; }
 export func owning_region_argument() -> UInt8 { return 7:UInt8; }
 
-# The owner-use link on the acquisition names its fixed consuming call.
-# On that invocation the link names the exact caller holder to disarm.
+# The acquisition links to its first consuming call. Each invocation links
+# to the exact caller holder to disarm. A publication's direct intrinsic
+# callee row can also link to its one guarded retry.
 export func region_consumption_link(facts:const OperandFacts in F, at:UInt64)
     -> UInt64 where {const owner F} {
     return facts[at].owner_use_next
+}
+
+export func region_publication_retry(names:const NameBindings in B, facts:const OperandFacts in F, call:UInt64)
+    -> UInt64 where {const owner B, const owner F} {
+    if (call >= names.size || !bound_dbmr_publication(names, call)) return no_node();
+    return region_consumption_link(facts, names[call].declaration)
 }
 
 export func present_target() -> UInt8 { return 1:UInt8; }
@@ -3776,11 +3783,18 @@ func record_region_consumption(names:const NameBindings in B, facts:OperandFacts
     val actual <- facts[operand].owner;
     if (actual > holder || holder >= operand || names[holder].scope != names[invocation].scope ||
         names[holder].guard_site < invocation || facts[holder].reception == owning_region_argument() ||
-        region_consumption_link(facts, actual) != no_node() ||
         region_consumption_link(facts, invocation) != no_node())
         return unproved_owner();
+    val previous <- region_consumption_link(facts, actual);
+    val link <- actual;
+    if (previous != no_node()) {
+        if (!bound_dbmr_publication(names, previous) || !bound_dbmr_publication(names, invocation) ||
+            region_consumption_link(facts, previous) != holder ||
+            region_publication_retry(names, facts, previous) != no_node()) return unproved_owner();
+        (link <- names[previous].declaration):void
+    };
     copy_fact(facts, argument, operand);
-    facts[actual].owner_use_next <- invocation;
+    facts[link].owner_use_next <- invocation;
     (facts[invocation].owner_use_next <- holder):void;
     return 0:UInt8
 }
