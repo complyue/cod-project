@@ -29,6 +29,10 @@ inline constexpr size_t null_target = std::numeric_limits<size_t>::max();
   fail(at, "seed translation limit: " + detail);
 }
 
+inline bool erased_raw_extent(const Type &type) {
+  return type.kind == Type::raw_extent && *type.target == Type::void_type;
+}
+
 inline bool scalar_type(const Type &type) {
   return numeric_literal_type(type) || type == Type::boolean || type.kind == Type::enumeration || type.kind == Type::opaque_brand;
 }

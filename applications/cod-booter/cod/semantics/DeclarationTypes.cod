@@ -70,7 +70,7 @@ using "./../graph/ModuleExportStorage.cod" {
         ConstructorField, CheckedExceptionFields, RebindableArrayField, RawArrayField, RawExtentField, RecordReferenceField, FixedValueField, RecipeRequiredRoot },
     AggregateStorage { UnprovedAggregate, CoDBitsAggregate, NonBitsAggregate, CLayoutBitsRecord },
 };
-using "./AggregateSchemas.cod" AggregateFacts;
+using "./AggregateSchemas.cod" { AggregateFacts, graph_scalar_size };
 using "./ExceptionTypes.cod" { selected_exception_parent, exception_payload_width };
 
 export func type_module(names:const NameBindings in B, selected:const SelectedExports in E,
@@ -1035,6 +1035,7 @@ func describe_schema_field(nodes:const ExprNodes in N, names:const NameBindings 
             result.identity <- no_node();
             return true
         };
+        if (raw_target && mode == PointerFormal && graph_scalar_size(kind) == 0:UInt64) return false;
         val selection <- names[marker].declaration;
         if (kind == array_type() ||
             (kind == ordinary_selection() && selection < selected.size && selected[selection:AstRow].kind == array_export())) {
@@ -1159,7 +1160,8 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
                 }
             }
         } else {
-            if (formal.mode == PointerFormal && type.kind == builtin_void()) {
+            if (formal.mode == PointerFormal && (type.kind == builtin_void() || graph_scalar_size(type.kind) != 0:UInt64) &&
+                formal_raw_target(nodes, revision, used, field)) {
                 (interfaces[next:InterfaceRow].payload <- make RawExtentField {
                     fixed <- formal_binding_is_fixed(nodes, revision, used, field)
                 }):void

@@ -265,15 +265,21 @@ func collect_field_input(nodes:const ExprNodes in N, names:const NameBindings in
         };
         return
     };
-    if (formal.mode == PointerFormal && kind == builtin_void() && formal_raw_target(nodes, revision, used, field)) {
+    if (formal.mode == PointerFormal && (kind == builtin_void() || graph_scalar_size(kind) != 0:UInt64) &&
+        formal_raw_target(nodes, revision, used, field)) {
         if (declarations[schema].kind == (ProductSchema:SchemaKind)) {
             receipt.storage <- NonBitsAggregate;
             if (object_layout) {
-                receipt.words <- 2:UInt64;
-                receipt.backed.size32 <- 16:UInt64;
-                receipt.backed.size64 <- 16:UInt64;
-                receipt.backed.align32 <- 8:UInt64;
-                (receipt.backed.align64 <- 8:UInt64):void
+                if (kind == builtin_void()) {
+                    receipt.words <- 2:UInt64;
+                    receipt.backed.size32 <- 16:UInt64;
+                    receipt.backed.size64 <- 16:UInt64;
+                    receipt.backed.align32 <- 8:UInt64;
+                    (receipt.backed.align64 <- 8:UInt64):void
+                } else {
+                    receipt.words <- 1:UInt64;
+                    edge_graph_layout(receipt)
+                }
             }
         };
         return

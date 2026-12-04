@@ -21,6 +21,11 @@ The renamed import retains the array shape. A finite decimal equally applicable 
 
 [P-858](design/DesignAuthorityRegistry.md#p-858) adds `.layout_nbytes` and `.layout_alignment` for a fixed target and `.layout_nbytes(n)` for a whole array. D-14r166 and D-22r97 preserve actual place selection and the [prior bounded fit](https://github.com/complyue/cod-project/blob/f975f2c79b312d90c2ca06ad6915a6557ba016a2/design/RegionalOwnership.md#fitting-and-reusing-storage). D-28r62 specifies a single offset for an exact fixed-layout target and preserves the independent bound of an erased offer. [Reuse plan r15](design/ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload) applies these queries to the manager’s first allocation and subsequent fit.
 
+## 2026-12-04 — Store exact scalar raw targets in one graph offset
+
+<a id="k-stored-scalar-raw-targets-20261204"></a>
+**K-STORED-SCALAR-RAW-TARGETS-20261204.** The seed and checked booter store an exact scalar raw target as one owner-width offset. Offset zero represents null. Adjacent fields in local and imported records preserve their original selections and the following scalar through a real backing move. A recovered selection can be stored again. The existing multiple-root and padded donor controls preserve the independent bound of erased offers. [Checked profile](applications/cod-booter/docs/ModuleGraph.md#querying-concrete-raw-layouts) · [P-858](design/DesignAuthorityRegistry.md#p-858)
+
 ## 2026-12-04 — Return fixed layout queries from imported generic helpers
 
 <a id="k-generic-fixed-layout-20261204"></a>

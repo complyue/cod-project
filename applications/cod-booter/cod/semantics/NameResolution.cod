@@ -5302,8 +5302,10 @@ func resolve_ordinary_formal(source:const SourceBytes in S, nodes:const ExprNode
     val target_kind <- bindings[binding.target_type].kind;
     val raw_array_field <- field && formal.mode == ReferenceFormal &&
         (target_kind == array_type() || (generic_field && array_application_binding(target_kind)));
+    val exact_raw_field <- field && !generic_field && formal.mode == PointerFormal &&
+        native_scalar(target_kind) && binding.owner_name == no_node();
     if (formal_raw_target(nodes, state.syntax_revision, state.syntax_used, parameter) &&
-        !(raw_extent || raw_array_field)) {
+        !(raw_extent || raw_array_field || exact_raw_field)) {
         reject_name(state, parameter, unsupported_ordinary_construction());
         return
     };
