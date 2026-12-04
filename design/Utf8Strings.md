@@ -1,8 +1,10 @@
 # UTF-8 strings and C string arguments
 
-Design revision 8 · 2026-12-03 · Qualified for UTF-8 text, owner-bound ADT fields and the first synchronous native argument profile.
+Design revision 9 · 2026-12-03 · Qualified for UTF-8 text, owner-bound ADT fields and the first synchronous native argument profile.
 
 ## Design authority
+
+R9 names the [static owner](RegionalOwnership.md#static-literal-owner) of quoted text under [P-854](DesignAuthorityRegistry.md#p-854). R8/P-674/P-675 are **continued** for UTF-8, CString refinement, live native loans and same-owner text fields. Compare two equal spellings with two calls returning one site. [User decision](../CHANGELOG.md#h-static-array-literals-20261203)
 
 R8 clarifies the backing used for a [native CString argument](#borrowing-text-for-a-c-call) across reentry under [P-847](DesignAuthorityRegistry.md#p-847). R7/P-674/P-675 are **continued** for immutable bytes, termination, loan duration and cleanup. [User correction](../CHANGELOG.md#h-callback-owner-address-20261203)
 
@@ -24,7 +26,7 @@ At r5 the [newline and long-text decision](../CHANGELOG.md#h-newline-and-long-te
 
 The builtin `String` denotes immutable, length-delimited UTF-8 text. Its byte length includes every encoded scalar, including U+0000. The empty string has byte length zero. Text preserves the source sequence, including canonically equivalent spellings with different byte sequences. Runtime text need not undergo Unicode normalization. UTF-8 validity follows [RFC 3629, §§3–4](https://www.rfc-editor.org/rfc/rfc3629#section-3).
 
-A quoted runtime expression can supply a string wherever its backing lives long enough. Literal backing can live in the read-only image. Runtime borrows retain the actual owner of their backing. A readonly parameter alone cannot rule out mutation through another reference or native code. Validate external bytes once only when they remain stable throughout the loan. Otherwise establish immutable backing in a suitable owner before publishing the string. An address and a length do not make the text a transferable bits value or a relocatable regional field.
+A quoted runtime expression can supply a string wherever its backing lives long enough. A runtime string literal selects its immutable text in the image’s [static owner](RegionalOwnership.md#static-literal-owner). Its borrow survives the evaluating call. The defining literal site supplies the target identity. Runtime borrows retain the actual owner of their backing. A readonly parameter alone cannot rule out mutation through another reference or native code. Validate external bytes once only when they remain stable throughout the loan. Otherwise establish immutable backing in a suitable owner before publishing the string. An address and a length do not make the text a transferable bits value or a relocatable regional field.
 
 The ordinary double-quoted literal grammar accepts UTF-8 source characters, escaped quotes and backslashes, `\n`, `\r`, `\t`, `\0` and a Unicode scalar escape such as `\u{1F680}`. Malformed sequences, unknown escapes, unescaped newlines, surrogate escapes and values above U+10FFFF reject at the literal. Keep the module-path escape grammar and the exact foreign linkage marker `"C"` in their respective grammar positions. Inside a runtime literal `#` and `//` are text. The indexed source revision and its location table continue to use original byte offsets.
 

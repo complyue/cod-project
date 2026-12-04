@@ -1,8 +1,10 @@
 # Scalar units, strict brands and array index domains
 
-Discussion revision: 49 · Recorded: 2026-12-01 · Status: alternatives under discussion.
+Discussion revision: 50 · Recorded: 2026-12-03 · Status: alternatives under discussion.
 
 ## Design authority
+
+R50 requires [explicit numeric literal branding](#numeric-and-opaque-brands) under [P-855](DesignAuthorityRegistry.md#p-855). This supersedes r45’s implicit literal-to-brand match. R49/P-116 is **continued** for cross-brand conversion and inherited arithmetic. Check an AST lookup, competing builtin and branded formals, and a branded array fill. [User decision](../CHANGELOG.md#h-static-array-literals-20261203)
 
 At r49 the [multiple abstract parent decision](../CHANGELOG.md#h-multiple-abstract-parents-20261201) removes the prior deferral for nominal abstract-to-abstract inheritance. Existing unique-best dispatch and explicit concrete conformance rules continue. The r48 fraction example uses the [D-16 type separator](FixedWidthFractions.md#purpose-and-type-model); earlier brand, unit and conversion contracts continue.
 
@@ -155,7 +157,9 @@ func in_prefix(row:SmallRow, used:UInt64) -> bool {
 
 With `site:AstRow`, `site + 1:UInt32` produces `AstRow`. With `row:SmallRow`, `row + 1:UInt64` rejects even though the literal value fits in `UInt32`: its written type requires a wider sum. In `advance`, extracting `row:UInt32` lets the addition take place in `UInt64`. A completed sum of 4,294,967,296 raises catchable `InexactError` at the final conversion. In `in_prefix`, the comparison widens losslessly to `UInt64` and produces `bool`.
 
-For an integer numeral in range, a numeric brand participates in the ordinary [dispatch-before-typing rules](NumericLiterals.md#dispatch-before-literal-typing). Given only `f(AstRow)` and `f(Opaque64)`, `f(7)` selects the numeric formal. With `f(AstRow)` and `f(ExportRow)`, the same call is ambiguous. The module’s numeric defaults cannot break that tie. An already typed backing integer requires an explicit domain boundary when passed to an ordinary branded formal or used on a builtin branded array axis.
+To give a numeric literal a brand, write its postfix type explicitly, for example `7:AstRow`. This is checked literal typing at the written site. The target's numeric representation must admit the literal. Transparent synonyms retain the identity of their referents. Neither an expected branded type nor a module numeric default can implicitly supply a brand. Apply this at binding, return, overload selection, array construction (including fills and literal elements) and indexed access. An ordinary subscript on the branded domain accepts `rows[7:AstRow]` and rejects `rows[7]` and `rows[7:ExportRow]`.
+
+Given only `f(AstRow)` and `f(ExportRow)`, `f(7)` has no applicable method and `f(7:AstRow)` selects the first. If the family also contains `f(UInt64)`, `f(7)` selects the builtin formal. `AstRow[7]` requests a branded element but supplies no annotation on the numeral. Write `[7:AstRow]` to infer the branded element type, or `AstRow[7:AstRow]` to spell both. In `[7:AstRow, 8]`, the first annotation cannot brand the second numeral. With an established `site:AstRow`, inherited arithmetic can still take a plain numeric displacement and produce a branded result under its existing representation rules. Already typed conversions and enum decoding keep their own rules. [Literal inference](NumericLiterals.md#dispatch-before-literal-typing)
 
 The first compiler workload uses one declared AST-row domain for tables keyed by the same syntax node and a separate domain for published export rows. Check a valid lookup, a swapped site and export row rejected at the call, and a wrong-domain subscript. A correctly branded index still needs the source revision, published-prefix, occupancy and bounds checks required by the lookup. Keep UoM for quantity calculations. [Checked object call](https://github.com/complyue/cod-project/blob/3e8b74b929ea1b883f8540e6e010bfb13d715b7f/applications/cod-booter/src/OperandChecking.cod#L4683) · [AST publication check](https://github.com/complyue/cod-project/blob/3e8b74b929ea1b883f8540e6e010bfb13d715b7f/applications/cod-booter/src/ParserStorage.cod#L202-L209)
 
