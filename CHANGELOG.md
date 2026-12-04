@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Put intrinsic region inputs on `region` and open published roots readonly
+
+<a id="h-intrinsic-region-arguments-20261204"></a>
+**H-INTRINSIC-REGION-ARGUMENTS-20261204.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) supplied `own region book:const Catalog <- make const region(path, width -> ptr_bits)` and requested separate parameter lists for the intrinsic and typed constructors, with braces for intrinsic root initialization. D-22r95 adopts this form. Read the initialized catalog through its validated mapping. A fresh builder at the same path uses `path -> publish_hint` and initializes its own roots. The [previous constructor and DBMR contract](https://github.com/complyue/cod-project/blob/50b487c4ca75b5e30027fae7ba2fad977c641847/design/ConstructionAndAcquisition.md#dbmr-modes) continues for format expectations, private publication and cleanup. D-14r165, D-17r162 and ModuleGraph r109 align the packet and workspace examples. Migrate the seed and booter readers, the compiler graph factory and the multiple-root Reuse workload together. Registry r1490→1491. [P-856](design/DesignAuthorityRegistry.md#p-856) · [Construction arguments](design/ConstructionAndAcquisition.md#arguments-to-built-in-region-construction) · [DBMR modes](design/ConstructionAndAcquisition.md#dbmr-modes)
+
 ## 2026-12-04 — Reuse canonical-path lookups through child source opening
 
 <a id="k-canonical-path-insertion-20261204"></a>

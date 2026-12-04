@@ -1,8 +1,10 @@
 # CoD construction, bits ADTs and region acquisition
 
-Design revision: 94 · Recorded: 2026-12-03 · Status: DBMR design confirmed (modes, publication and image completion); logical result destinations, named return/receiving forms and result-bound owners confirmed; bounded structural-result and receiving source rules selected; remaining conflicts/extensions and full proofs under review; whole-document approval pending; implementation incomplete.
+Design revision: 95 · Recorded: 2026-12-04 · Status: DBMR design confirmed (modes, publication and image completion); logical result destinations, named return/receiving forms and result-bound owners confirmed; bounded structural-result and receiving source rules selected; remaining conflicts/extensions and full proofs under review; whole-document approval pending; implementation incomplete.
 
 ## Design authority
+
+R95 places intrinsic acquisition arguments on `region`. A fresh catalog supplies its [root initializers](#arguments-to-built-in-region-construction) in braces. Opening a [published catalog](#dbmr-modes) takes its path and expected width, with the root schema supplied by the receiving type. R94/P-853 is **continued** for width, validation, readiness, ownership and cleanup. [P-856](DesignAuthorityRegistry.md#p-856) · [User decision](../CHANGELOG.md#h-intrinsic-region-arguments-20261204)
 
 R94 selects [pointer width and total backing size](#arguments-to-built-in-region-construction) and the [DBMR caller’s width precondition](#dbmr-modes) under [P-853](DesignAuthorityRegistry.md#p-853). R93 is **continued** for owner selection, construction order, native ownership and private publication. The total backing limit supersedes P-839’s payload-only maximum. [User decision](../CHANGELOG.md#h-backed-graph-ptr-bits-20261203)
 
@@ -645,7 +647,7 @@ Illustrative candidate source, not current parser acceptance:
 ref p:Point = make Point { x <- 1; y <- 2 };
 ref n:Node in r = make Node in r { ... };
 ref bad:Node in r = make Node in s { ... }; # Reject distinct actual owners.
-own region arena:Root <- make region Root(bytes -> capacity_hint) { ... };
+own region arena:Root <- make region(bytes -> capacity_hint) { ... };
 ```
 
 Completed construction must preserve initializer order and effects and publish only a valid initialized result. Bare typed reservation has the separate identity-only contract below. Existing D-17 failed acquisition cleanup does not promise rollback of effects or arbitrary reservations in an already-live region. Nested constructor naming/access, partial construction and allocator-policy interaction require review before implementing an uncovered case. Explicit owner spelling cannot bypass readonly allocation checks or same-owner stored edges.
@@ -753,7 +755,7 @@ H-596 requires individual root initializers; H-597 accepts a construction-local 
 data Node { value:u64 }
 region State { count:u64, ref head:Node, ptr optional:Node }
 
-own region state:State <- make region State {
+own region state:State <- make region {
     count <- 1u64;
     head = make Node { value <- 7u64; };
     optional = null;
@@ -772,7 +774,9 @@ The new resource has one cleanup responsibility from acquisition until successfu
 
 ### Arguments to built-in region construction
 
-Use `make region Root { … }` for an ordinary private RAM region. Declare its owning holder with `own region`. The allocator takes zero required arguments. When supplying options, write each as `expression -> label` in the parentheses before the root initializer. An empty argument list also denotes the defaults.
+Use `own region state:State <- make region { … }` to create a private RAM region. The receiving type supplies the structural schema. The braced block initializes its roots. For intrinsic acquisition, the argument list follows `region` directly. A private builder takes optional labeled arguments written as `expression -> label`. Omitting the list or writing `()` uses the defaults. An explicit structural schema or [construction-local binder](#construction-local-owner-and-helper-initialization) can still precede the braces.
+
+A [nominal region type](GraphGrainedMemoryManagement.md#opaque-nominal-region-types) gets its constructor parameters from its package declaration. Selecting that constructor binds its declared inputs. Intrinsic backing options belong to the intrinsic acquisition, and root labels belong to the structural initializer.
 
 | Optional label | Meaning | When omitted |
 | --- | --- | --- |
@@ -785,11 +789,11 @@ Evaluate each option once in written order. A runtime expression may select `ptr
 
 ```cod
 region Packet { sequence:UInt64 }
-own region small:Packet <- make region Packet { sequence <- 1:UInt64 }
-own region bounded:Packet <- make region Packet(72:UInt64 -> max_backing_size) { sequence <- 2:UInt64 }
+own region small:Packet <- make region { sequence <- 1:UInt64 }
+own region bounded:Packet <- make region(72:UInt64 -> max_backing_size) { sequence <- 2:UInt64 }
 ```
 
-A catalog builder can take `requested_bits` and `limit` as inputs and use `make region Catalog(requested_bits -> ptr_bits, limit -> max_backing_size) { count <- 4u64 }`. A width of 48 throws before evaluating the limit or initializing the count. The 32-bit default applies to construction. Opening an existing DBMR requires the expected width. [DBMR modes](#dbmr-modes)
+With a receiving type of `Catalog`, the builder can use `make region(requested_bits -> ptr_bits, limit -> max_backing_size) { count <- 4u64 }`. A width of 48 throws before evaluating the limit or initializing the count. The 32-bit default applies to construction. Opening an existing DBMR requires the expected width. [DBMR modes](#dbmr-modes)
 
 ### Construction-local owner and helper initialization
 
@@ -1123,13 +1127,23 @@ D-16 fractions remain fixed valid bits with nonzero denominators. Storage repres
 
 ## Source migration
 
-H-386 selects one coordinated cutover after this design and the required representation integration are qualified. Use one semantic construction model: ordinary `make T [in o]` is distinct from whole-region `make region Root(...)`; a receiving variable’s `own` qualifier cannot silently select allocation.
+H-386 selects one coordinated cutover after this design and the required representation integration are qualified. Ordinary `make T [in o]` constructs data in the selected owner. Whole-region `make region(options) { … }` acquires and initializes a structural region. Allocation remains explicit on the right-hand side of an owning declaration.
 
 Use `make T(args) in arena` for placement in an existing writable region. Where `T` is a sum, name the selected data constructor. A named array keeps its length and fill inputs, for example `make Rates(4u64, 0.5f32) in @arena`. The result borrows the same owner, including for an empty array. Preserve the existing constructor, array size, capacity and failure checks. A function can pass a named lexical borrow as the owner under its ordinary permissions.
 
 Migrate live fixtures, generated programs and examples together, and diagnose unsupported spellings with an actionable replacement. There is no compatibility period or permanent parallel syntax. This direction does not settle aggregate ABI or DBMR protocols.
 
 ## DBMR modes
+
+The owning declaration supplies the expected structural root schema when opening a published catalog.
+
+```cod
+own region book:const Catalog <- make const region(path, width -> ptr_bits)
+```
+
+The positional path selects an existing image. Evaluate the path and explicit width once, in that order, before opening it. The expected schema must be determined by the program before reading the file. Check the image against that schema and width under the [image validation contract](#building-and-maintaining-dbmr-versions). The image supplies the initialized roots, so this form takes no root initializer block. A successful open delivers one owner of the readonly mapping. A failed open releases any partial acquisition.
+
+The positional path form requires `make const region` and an explicit `ptr_bits`. A fresh construction may also return a readonly region. It initializes its own roots in braces. Giving a builder the same path as `publish_hint` selects the directory for its private backing and leaves the published catalog untouched.
 
 The caller selects the expected `ptr_bits` **before opening** a published image. For example, a catalog deployment can establish the width from a manifest, a filename or its containing directory. One process can hold both formats open. Supplying the wrong width violates the caller’s precondition and is undefined behavior. Implementations document the checks they perform and the exceptions they may raise. Width-specific magic in a fixed-position prefix can detect a mismatch immediately on the opened file, before any width-dependent root or field access. Passing the documented checks gives no general guarantee that every caller precondition holds. The image’s width stays fixed when a private builder grows, trims and publishes. [Image completion and validation](#building-and-maintaining-dbmr-versions)
 
@@ -1148,13 +1162,15 @@ The construction basename is a hint within the fixed publication filesystem. It 
 ```cod
 region Catalog { count:u64 }
 
-own region a:Catalog <- make region Catalog { count <- 3u64; };
+own region a:Catalog <- make region { count <- 3u64; };
 publish(a, "versions/v1.dbmr");
 
-# Select the filesystem for private construction.
-own region b:Catalog <- make region Catalog(
-    50_000_000u64 -> capacity_hint, "versions/v2.dbmr" -> publish_hint
-) { count <- 4u64; };
+own region prior:const Catalog <- make const region("versions/v1.dbmr", 32 -> ptr_bits);
+
+# Build on the same filesystem while the old catalog is open.
+own region b:Catalog <- make region(
+    50_000_000u64 -> capacity_hint, "versions/v1.dbmr" -> publish_hint
+) { count <- prior.count + 1u64; };
 publish(b, "versions/v2.dbmr");
 ```
 
