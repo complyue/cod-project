@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Classify I/O faults acquiring or growing private DBMR backing
+
+<a id="h-dbmr-backing-io-error-20261204"></a>
+**H-DBMR-BACKING-IO-ERROR-20261204.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) approved unchecked `BackingIOError` for filesystem I/O faults such as `EIO` during acquisition or growth of a private DBMR builder’s backing. The catalog placement helper keeps its empty checked ceiling for RAM and DBMR owners. A handler can use the old graph after failed growth. The [previous filesystem-space contract](https://github.com/complyue/cod-project/blob/1bf5c3227dd1488584be830d22055fde456719b4/design/ConstructionAndAcquisition.md#filesystem-space-exhaustion) still governs space and quota refusals, including during publication. D-22r95→96, D-17r162→163, registry r1491→1492. [P-857](design/DesignAuthorityRegistry.md#p-857) · [Private backing I/O failures](design/ConstructionAndAcquisition.md#private-backing-io-failures)
+
 ## 2026-12-04 — Put intrinsic region inputs on `region` and open published roots readonly
 
 <a id="h-intrinsic-region-arguments-20261204"></a>

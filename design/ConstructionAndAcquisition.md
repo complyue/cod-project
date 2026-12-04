@@ -1,8 +1,10 @@
 # CoD construction, bits ADTs and region acquisition
 
-Design revision: 95 · Recorded: 2026-12-04 · Status: DBMR design confirmed (modes, publication and image completion); logical result destinations, named return/receiving forms and result-bound owners confirmed; bounded structural-result and receiving source rules selected; remaining conflicts/extensions and full proofs under review; whole-document approval pending; implementation incomplete.
+Design revision: 96 · Recorded: 2026-12-04 · Status: DBMR design confirmed (modes, publication and image completion); logical result destinations, named return/receiving forms and result-bound owners confirmed; bounded structural-result and receiving source rules selected; remaining conflicts/extensions and full proofs under review; whole-document approval pending; implementation incomplete.
 
 ## Design authority
+
+R96 assigns unchecked `BackingIOError` to [I/O faults during private backing acquisition and growth](#private-backing-io-failures) under [P-857](DesignAuthorityRegistry.md#p-857). R95/P-856 and P-846 are **continued** for readonly opening, space exhaustion and consuming publication. [User decision](../CHANGELOG.md#h-dbmr-backing-io-error-20261204)
 
 R95 places intrinsic acquisition arguments on `region`. A fresh catalog supplies its [root initializers](#arguments-to-built-in-region-construction) in braces. Opening a [published catalog](#dbmr-modes) takes its path and expected width, with the root schema supplied by the receiving type. R94/P-853 is **continued** for width, validation, readiness, ownership and cleanup. [P-856](DesignAuthorityRegistry.md#p-856) · [User decision](../CHANGELOG.md#h-intrinsic-region-arguments-20261204)
 
@@ -1215,6 +1217,12 @@ Use the intrinsic unchecked `DiskSpaceExhaustedError` from `std:exceptions` when
 A failed nonconsuming growth preserves the original owner, used extent, contents and live borrows. A failed fresh construction cleans up its partial acquisition. Once `publish` has taken the owner, a space refusal before installation releases it once and preserves the destination. A previously published reader continues to see its own version. Exceeding a written byte ceiling raises `RegionCapacityExceededError`. A refusal of required RAM backing raises `OutOfMemoryError`. [Allocation failures](ExceptionControl.md#selected-direction)
 
 In the catalog workload, refuse an in-budget extension on quota and read the old root from the catch. Separately allow the build to finish and report insufficient space on the required flush. Catch the same type, verify the new name remains absent and read the old catalog through its existing mapping. A destination-name collision and an unrelated write error retain their own failure paths. Disk preallocation and the native mechanism for delivering a filesystem refusal remain provider choices.
+
+#### Private backing I/O failures
+
+A filesystem I/O fault such as `EIO` while acquiring or growing a private DBMR builder’s backing raises the intrinsic unchecked `BackingIOError` from `std:exceptions`. Report it at the failing acquisition or placement. An identified space or quota refusal raises [`DiskSpaceExhaustedError`](#filesystem-space-exhaustion). Explicit readonly opening and consuming publication follow their respective operation contracts.
+
+The catalog’s placement helper can keep its empty checked-exception ceiling when called with either a RAM owner or a file-backed owner. On a failed private acquisition, release partially acquired resources once. To verify growth, induce an in-budget backing I/O fault and catch `BackingIOError` around the placement. The handler can read the old root and a previously borrowed target, with the original used extent and owner still live. Exercise space or quota refusal separately and catch its own category.
 
 ## Implementation dependencies
 
