@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Use word operators for set and map membership
+
+<a id="h-collection-membership-20261204"></a>
+**H-COLLECTION-MEMBERSHIP-20261204.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) requested `in` and `not in` and accepted once-only key-before-collection evaluation. [P-868](design/DesignAuthorityRegistry.md#p-868) applies those spellings to the catalog’s [set and map interfaces](https://github.com/complyue/cod-project/blob/0a303c1489083688e4844682007c62f935f86f4f/design/CollectionsAndBuiltinContainers.md#set-families). A map tests key presence even when the value slot holds null. The two spellings share one membership method.
+
 ## 2026-12-04 — Complete declared type defaults in the checked booter
 
 <a id="k-checked-nominal-defaults-20261204"></a>

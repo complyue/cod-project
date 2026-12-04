@@ -2,9 +2,11 @@
 
 <a id="collections-and-builtin-containers"></a>
 
-Design revision 49 · 2026-12-04 · Source design draft
+Design revision 50 · 2026-12-04 · Source design draft
 
 ## Design authority
+
+R50 gives the catalog a [Boolean membership query](#collection-membership) under [P-868](DesignAuthorityRegistry.md#p-868). R49 is **continued** for set equality and provider order. Map membership uses the same key-presence rule as lookup. Check a present zero quantity, a present nullable value and a missing key through readonly views. [User decision](../CHANGELOG.md#h-collection-membership-20261204)
 
 R49 records the [abstract and concrete set families](#set-families) under [P-867](DesignAuthorityRegistry.md#p-867). R48 is **continued** for the [catalog’s first-seen checklist](#insertion-ordered-dict-and-set), supplied by `hash_set`. Compare membership through the abstract view with both providers and key order through `sorted_set`. [User decision](../CHANGELOG.md#h-set-families-20261204)
 
@@ -112,9 +114,9 @@ A catalog reader needs three different answers about A, F, B, F. Traversing the 
 | Caller and provider | First-edition calls | Item, access and outcome |
 | --- | --- | --- |
 | Packing slip or editor reading a pinned sequence of sheet keys | `len(xs)`, `visit(xs) (index, item) => { … }`, `xs[i]` for an indexed provider | The index is in the provider's declared domain. Visit all occurrences in order, including duplicates. A read in bits context returns the value. A borrow requires an addressable element and follows the provider's actual owner and access. An editor constructs the next revision in the chosen order. |
-| Stock reservation through `map[K,V]`, with a bundled `dict[K,V]` tally | `lookup(tally, key)`, `put(tally, key, value)`, `remove(tally, key)`, `len(tally)`, `visit(tally) (key, value) => { … }` | Lookup yields a nullable loan of the stored V, readonly through a readonly map. Put returns void on successful insertion or update. Remove returns a Boolean indicating whether a member was removed. Visit yields const K and, for a writable receiver, writable V. The dictionary enumerates in insertion order. |
+| Stock reservation through `map[K,V]`, with a bundled `dict[K,V]` tally | `key in tally`, `contains(tally, key)`, `lookup(tally, key)`, `put(tally, key, value)`, `remove(tally, key)`, `len(tally)`, `visit(tally) (key, value) => { … }` | Lookup yields a nullable loan of the stored V, readonly through a readonly map. Put returns void on successful insertion or update. Remove returns a Boolean indicating whether a member was removed. Visit yields const K and, for a writable receiver, writable V. The dictionary enumerates in insertion order. |
 | Sheet-key report through `sorted_map[K,V]`, with a bundled `tree_map[K,V]` tally | The same map operations, including `visit(tally) (key, value) => { … }` | Visit each entry in key order. With ascending spelling, a tally built from A, F, B, F visits A, B, F and reports two for F. |
-| Sheet membership through `set[K]`, with a bundled `hash_set[K]` for first-seen order | `contains(seen, key)`, `add(seen, key)`, `remove(seen, key)`, `len(seen)`, `visit(seen) (key) => { … }` | Add and remove return true on a membership change. Equal keys denote one member. The hash set uses the dictionary’s equality and hash rules and keeps the first insertion position. A readonly set permits membership and traversal. Failed key preparation or growth preserves the previous members and order. |
+| Sheet membership through `set[K]`, with a bundled `hash_set[K]` for first-seen order | `key in seen`, `contains(seen, key)`, `add(seen, key)`, `remove(seen, key)`, `len(seen)`, `visit(seen) (key) => { … }` | Add and remove return true on a membership change. Equal keys denote one member. The hash set uses the dictionary’s equality and hash rules and keeps the first insertion position. A readonly set permits membership and traversal. Failed key preparation or growth preserves the previous members and order. |
 | Key-sorted sheet checklist through `sorted_set[K]`, with a bundled `tree_set[K]` | The same set operations, including `visit(seen) (key) => { … }` | Visit each distinct key once according to the key ordering. |
 | FIFO packing station and LIFO declaration walk with bundled `deque[T]` | `push_back(q, item)` with `pop_front(q)` for FIFO. `push_back(s, item)` with `pop_back(s)` for LIFO. The deque also provides `push_front`. | A push prepares the value in the deque owner before linking the node. Failure leaves both endpoints intact. Pop on a writable deque yields a nullable pointer to a detached item slot, including for the last item. A later push cannot recycle that slot. |
 | Availability bins backed by a builtin named array | `bins.size`, `bins[row]`, `bins[row] <- count` | One fixed declared index domain. Reading and writing the last row succeeds. A same-width index of a different strict domain rejects. A checked out-of-range destination fails before evaluating the RHS. |
@@ -211,6 +213,12 @@ Preparing a new dictionary entry completes the key transfer, value initializatio
 `map[K,V]` is a nominal abstract type family. The bundled data type family `dict[K,V]` explicitly conforms to it. A stock reservation can take any provider satisfying `M <: map[K,V]` and ask for a quantity by key. It uses the ordinary `lookup`, `put`, `remove`, `len` and `visit` operations under the actual owner and access permissions. A miss yields null. A hit borrows the stored value under the provider’s owner, and iteration lends a const key for each entry. The abstract contract leaves the traversal order to the provider. [Explicit nominal conformance](DomainLanguageDesign.md#type-families-and-member-types)
 
 The packing report builds its first-seen tally in a `dict`. A stock reservation taking a `map` view of that dictionary can borrow a quantity by key. Passing the provider through the abstract view preserves its actual iteration order.
+
+### Collection membership
+
+The catalog can ask `sheet in seen` through a readonly `set[K]` and `sheet not in tally` through a readonly `map[K,V]`. Both use the collection’s Boolean `contains(collection, key)` operation. Set membership uses the provider’s member equality. Map membership asks whether lookup would find a value slot for that key. A recorded quantity of zero and a present slot holding null both count as hits. A missing key is a miss. A provider can answer from its index without loading the value. [Lookup results](#container-pointer-results)
+
+For either spelling, evaluate the key, then the collection, and pass those prepared operands to the selected membership method. A failing key skips collection evaluation. A failing collection skips the membership call. The negative spelling complements the one successful Boolean result. In the catalog, removing F changes both membership answers on the next query, regardless of the provider’s traversal order. [Expression grammar and evaluation](SymbolicDynamicScope.md#collection-membership-operators)
 
 ### Key-sorted maps
 
