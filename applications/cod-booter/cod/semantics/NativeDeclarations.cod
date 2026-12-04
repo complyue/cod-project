@@ -3,7 +3,7 @@ using "./NameResolution.cod" is_array_construction;
 using "./../graph/ModuleExportStorage.cod" ExportRow;
 using "./NameResolution.cod" TypeAssertionSelection { ConstantNumericAssertion };
 using "./NameResolution.cod" { owned_region_binding, size_member_spelling, sum_constructor_binding };
-using "./GenericTypes.cod" { ConcreteMembers, TypeCategory { ScalarType, BitsNominal } };
+using "./GenericTypes.cod" { ConcreteMembers, TypeCategory { ScalarType, BitsNominal, NonBitsNominal } };
 using "./../syntax/ParserStorage.cod" { FieldSelectionSites, inspect_field_selection };
 using "./NameResolution.cod" { brand_type, numeric_brand_type, builtin_bottom };
 using "./../syntax/ParserStorage.cod" BindingSyntax { InvalidBindingSyntax };
@@ -1668,7 +1668,7 @@ export data ArrayIndexDomain {
 
 export enum ArraySlotElement:UInt8 {
     ByteArrayElement, SumArrayElement, UInt64ArrayElement, ProductArrayElement, BoolArrayElement, EnumArrayElement,
-    BrandedWordArrayElement, UInt32ArrayElement, Int32ArrayElement, Int64ArrayElement,
+    BrandedWordArrayElement, UInt32ArrayElement, Int32ArrayElement, Int64ArrayElement, StringArrayElement,
 }
 
 export data ArrayConstructionInputs {
@@ -2346,6 +2346,7 @@ func slot_element(kind:UInt8) -> ArraySlotElement {
     if (kind == builtin_u32()) return (UInt32ArrayElement:ArraySlotElement);
     if (kind == builtin_i32()) return (Int32ArrayElement:ArraySlotElement);
     if (kind == builtin_i64()) return (Int64ArrayElement:ArraySlotElement);
+    if (kind == builtin_string()) return (StringArrayElement:ArraySlotElement);
     if (kind == record_type()) return (ProductArrayElement:ArraySlotElement);
     if (kind == enum_type()) return (EnumArrayElement:ArraySlotElement);
     if (kind == numeric_brand_type()) return (BrandedWordArrayElement:ArraySlotElement);
@@ -2750,6 +2751,7 @@ func seal_named_array_schema(members:const ConcreteMembers in M, aggregate:const
     val scalars <- category == ScalarType &&
         (kind == builtin_u8() || kind == builtin_u64() || kind == builtin_bool() ||
          (intrinsic && (kind == builtin_u32() || kind == builtin_i32() || kind == builtin_i64())));
+    val static_strings <- intrinsic && category == NonBitsNominal && kind == builtin_string();
     val nominal <- category == BitsNominal &&
         (kind == sum_type() || kind == record_type() || kind == enum_type() ||
          (kind == numeric_brand_type() && brand_backing(work, contracts, published,
@@ -2757,7 +2759,8 @@ func seal_named_array_schema(members:const ConcreteMembers in M, aggregate:const
     ref index = make ArrayIndexDomain {
         defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8
     };
-    if ((!scalars && !nominal) || !completed_array_index(members, member, work, contracts, published, visit_module, index)) {
+    if ((!scalars && !nominal && !static_strings) ||
+        !completed_array_index(members, member, work, contracts, published, visit_module, index)) {
         reject_declaration(report, at, unsupported_ordinary_construction());
         return false
     };
@@ -2779,6 +2782,10 @@ func prepare_completed_array_construction(views:SuppliedViews in V, at:UInt64,
     where {owner V, const owner S, owner R} {
     return case views[inputs.requested] of {
         CheckedArrayMember { val member <-, val schema <-, } -> {
+            if (schema.element == (StringArrayElement:ArraySlotElement)) {
+                reject_declaration(report, inputs.requested, unsupported_ordinary_construction());
+                return false
+            };
             (views[at] <- make PreparedArrayConstruction {
                 requested <- inputs.requested; placement <- inputs.placement; length <- inputs.length; fill <- inputs.fill;
                 owner_site <- inputs.owner_site; type_module <- 0:UInt64; type_identity <- no_node(); array_member <- member;

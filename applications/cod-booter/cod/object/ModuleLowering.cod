@@ -1,6 +1,6 @@
 using "./DbmrObjectPlan.cod" { DbmrRecipes, DbmrOperationPlan, DbmrOperationPlans, first_dbmr_operation, prepare_dbmr_operations };
 using "./NativeCommands.cod" { NativeCommand, dbmr_schema, dbmr_open, dbmr_publish };
-using "./NativeCommands.cod" { array_literal, array_literal_element };
+using "./NativeCommands.cod" { array_literal, array_literal_element, array_literal_text };
 using "./../syntax/ParserStorage.cod" { ArrayLiteralSites, inspect_array_brackets, syntax_past };
 using "./../semantics/NameResolution.cod" { static_array_literal_binding, static_text_owner };
 using "./../semantics/OperandChecking.cod" { owning_region_argument, region_consumption_link };
@@ -4923,7 +4923,8 @@ func lower_array_index(nodes:const ExprNodes in N, names:const NameBindings in B
     } else { if (byte_stride) {
         command(code, plan, advance_bytes(), slot(at), data, slot(index), stride)
     } else { command(code, plan, advance_words(), slot(at), data, slot(index), stride) } };
-    if (scalar_kind(facts[at].kind) && facts[at].reception == independent_value()) {
+    if (immutable_text_kind(facts[at].kind) ||
+        (scalar_kind(facts[at].kind) && facts[at].reception == independent_value())) {
         emit(code, plan, if (byte_stride) { load_byte() } else { load_target() }, slot(at), slot(at))
     }
 }
@@ -6642,6 +6643,10 @@ func lower_array_literal_element(nodes:const ExprNodes in N, facts:const Operand
     where {const owner N, const owner F, owner C, owner P} {
     val element <- ungrouped(nodes, revision, at, operand);
     if (element >= at) { plan.diagnostic <- invalid_native_module(); return };
+    if (facts[element].kind == string_kind()) {
+        command(code, plan, array_literal_text(), 0:UInt64, syntax_first(nodes, at, element), syntax_past(nodes, at, element), 0:UInt64);
+        return
+    };
     val bits <- case nodes[element:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
             BooleanLiteral { val truth <-, } -> if (truth) { 1:UInt64 } else { 0:UInt64 };

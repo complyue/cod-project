@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Borrow text from static array literals
+
+<a id="k-checked-static-string-arrays-20261204"></a>
+**K-CHECKED-STATIC-STRING-ARRAYS-20261204.** The checked booter accepts quoted `String` elements in a readonly static array. An indexed read borrows the original text object in `static`. The linked status manifests exercise inferred and written members, a branded axis through imports and a re-export, empty arrays and distinct equal strings. A runtime element and a write to the array reject at their source locations. [Checked compiler coverage](applications/cod-booter/docs/ModuleGraph.md#checking-readonly-static-array-literals) · [P-854](design/DesignAuthorityRegistry.md#p-854)
+
 ## 2026-12-04 — Check readonly static array manifests in the booter
 
 <a id="k-checked-static-array-literals-20261204"></a>

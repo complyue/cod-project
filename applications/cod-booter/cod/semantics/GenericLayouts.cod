@@ -1,5 +1,5 @@
 using "./../syntax/ParserStorage.cod" { no_node, FormalMode { ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal } };
-using "./NameResolution.cod" { NameBindings, native_scalar, record_type, array_type, numeric_brand_type, builtin_u64 };
+using "./NameResolution.cod" { NameBindings, native_scalar, record_type, array_type, numeric_brand_type, builtin_u64, builtin_string };
 using "./AggregateSchemas.cod" { AggregateFacts, graph_scalar_size, align_graph_size };
 using "./../graph/ModuleExportStorage.cod" {
     BackedLayout, InterfaceRow,
@@ -483,6 +483,7 @@ func read_type(names:const NameBindings in B, schemas:const AggregateFacts in A,
     val header <- no_node();
     val family <- 0:UInt8;
     val member <- no_node();
+    val intrinsic <- false;
     case rows[row:InterfaceRow].payload of {
         RecipeBuiltin { val kind <-, } -> {
             if (!native_scalar(kind)) return false;
@@ -511,10 +512,21 @@ func read_type(names:const NameBindings in B, schemas:const AggregateFacts in A,
                 return false
             };
             layouts.argument_count <- first + arguments;
+            intrinsic <- defining_module == 0:UInt64 && declaration == intrinsic_array_declaration();
             for (ordinal in 0:UInt64 .. arguments) {
-                if (!read_type(names, schemas, rows, local, imported, ranges, members, layouts, cursor, members.arguments[first + ordinal], depth + 1:UInt64)) return false
+                if (intrinsic && ordinal == 0:UInt64 && cursor.next < cursor.past &&
+                    (case rows[cursor.next:InterfaceRow].payload of { RecipeBuiltin { val kind <-, } -> kind == builtin_string(); _ -> false })) {
+                    members.arguments[first].category <- (NonBitsNominal:TypeCategory);
+                    members.arguments[first].type_kind <- builtin_string();
+                    members.arguments[first].module <- 0:UInt64;
+                    members.arguments[first].identity <- 0:UInt64;
+                    (cursor.next <- cursor.next + 1:UInt64):void
+                } else {
+                    if (!read_type(names, schemas, rows, local, imported, ranges, members, layouts, cursor,
+                        members.arguments[first + ordinal], depth + 1:UInt64)) return false
+                }
             };
-            if (defining_module == 0:UInt64 && declaration == intrinsic_array_declaration()) {
+            if (intrinsic) {
                 member <- complete_intrinsic_array(members, layouts, first, arguments);
                 if (member == no_node()) return false;
                 result.category <- (ConcreteArrayType:TypeCategory);

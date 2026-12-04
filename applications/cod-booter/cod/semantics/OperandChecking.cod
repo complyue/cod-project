@@ -218,7 +218,7 @@ using "./NativeDeclarations.cod" {
 using "./NativeDeclarations.cod" {
     ArraySlotElement, ArraySlotElement {
         ByteArrayElement, SumArrayElement, UInt64ArrayElement, ProductArrayElement, BoolArrayElement,
-        EnumArrayElement, BrandedWordArrayElement, UInt32ArrayElement, Int32ArrayElement, Int64ArrayElement,
+        EnumArrayElement, BrandedWordArrayElement, UInt32ArrayElement, Int32ArrayElement, Int64ArrayElement, StringArrayElement,
     },
     published_enum_array_header, SourceArrayFormals { ArrayReferenceSlotFormal }
 };
@@ -1276,11 +1276,12 @@ func check_named_array_formal(facts:OperandFacts in F, views:const SuppliedViews
     if (marker >= views.size) return invalid_operand_tree();
     return case views[marker] of {
         CheckedArrayMember { val member <-, val schema <-, } -> {
+            if (schema.element == (StringArrayElement:ArraySlotElement) && readonly == 0:UInt8) return unproved_operand();
             set_fact(facts, formal, source_array_loan(), borrowed_ref(), owner_site, no_node(), 0:UInt8);
             facts[formal].array_member <- member;
             facts[formal].target_readonly <- readonly;
             facts[formal].array_slot <- formal;
-            facts[formal].array_scalar <- slot_scalar_kind(schema.element);
+            facts[formal].array_scalar <- slot_element_kind(schema.element);
             facts[formal].array_index_module <- schema.index.defining_module;
             facts[formal].array_index_identity <- schema.index.identity;
             facts[formal].array_index_backing <- schema.index.backing;
@@ -1478,7 +1479,7 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, lin
                             if (!valid_array_slot_element(element, element_identity, element_module, used))
                                 return unproved_operand()
                         };
-                        facts[formal].array_scalar <- slot_scalar_kind(element);
+                        facts[formal].array_scalar <- slot_element_kind(element);
                         facts[formal].array_index_module <- index_module;
                         facts[formal].array_index_identity <- index_identity;
                         facts[formal].array_index_backing <- index_backing;
@@ -1904,13 +1905,14 @@ export func has_slot_array(facts:const OperandFacts in F, at:UInt64) -> bool
         (facts[at].array_scalar != 0:UInt8 || facts[at].array_element_identity != no_node())
 }
 
-func slot_scalar_kind(element:ArraySlotElement) -> UInt8 {
+func slot_element_kind(element:ArraySlotElement) -> UInt8 {
     if (element == (ByteArrayElement:ArraySlotElement)) return scalar_u8();
     if (element == (UInt64ArrayElement:ArraySlotElement)) return scalar_u64();
     if (element == (BoolArrayElement:ArraySlotElement)) return scalar_bool();
     if (element == (UInt32ArrayElement:ArraySlotElement)) return scalar_u32();
     if (element == (Int32ArrayElement:ArraySlotElement)) return scalar_i32();
     if (element == (Int64ArrayElement:ArraySlotElement)) return scalar_i64();
+    if (element == (StringArrayElement:ArraySlotElement)) return string_kind();
     if (element == (EnumArrayElement:ArraySlotElement)) return scalar_enum();
     if (element == (BrandedWordArrayElement:ArraySlotElement)) return numeric_brand_type();
     return 0:UInt8
@@ -1919,7 +1921,7 @@ func slot_scalar_kind(element:ArraySlotElement) -> UInt8 {
 func valid_array_slot_element(element:ArraySlotElement, identity:UInt64, module:UInt64, used:UInt64) -> bool {
     if (element == EnumArrayElement || element == SumArrayElement || element == BrandedWordArrayElement)
         return identity != no_node() && module != no_node() && (module != 0:UInt64 || identity < used);
-    return (slot_scalar_kind(element) != 0:UInt8 || element == (ProductArrayElement:ArraySlotElement)) &&
+    return (slot_element_kind(element) != 0:UInt8 || element == (ProductArrayElement:ArraySlotElement)) &&
         identity == no_node() && module == 0:UInt64
 }
 
@@ -2120,7 +2122,7 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
                     CheckedArrayMember { val member <-, val schema <-, } -> {
                         if (member != matched_member &&
                             !(array_owner == static_text_owner() && intrinsic_array_application(names, type_name) &&
-                              facts[initializer].array_scalar == slot_scalar_kind(schema.element) &&
+                              facts[initializer].array_scalar == slot_element_kind(schema.element) &&
                               facts[initializer].array_index_backing == schema.index.backing &&
                               facts[initializer].array_index_module == schema.index.defining_module &&
                               facts[initializer].array_index_identity == schema.index.identity)) return wrong_operand_type();
@@ -2366,7 +2368,7 @@ func check_prepared_array_construction(nodes:const ExprNodes in N, names:const N
         if (fill_entry.item != fill || names[fill].kind == raw_array_fill())
             return invalid_operand_tree()
     };
-    val element_kind <- slot_scalar_kind(element);
+    val element_kind <- slot_element_kind(element);
     val product <- element == (ProductArrayElement:ArraySlotElement);
     val sum <- element == (SumArrayElement:ArraySlotElement);
     val local_region <- placement != no_node() && names[placement].kind == owned_region_binding();
@@ -5888,7 +5890,7 @@ func checked_static_result(contracts:const ModuleInterfaces in I, row:InterfaceR
     if (immutable_text_kind(contracts[row].result_kind)) return true;
     if (contracts[row].result_kind != source_array_loan()) return false;
     val element <- contracts[row].element_kind;
-    if (!fixed_integer_kind(element) && element != scalar_bool()) return false;
+    if (!static_array_element_kind(element)) return false;
     val index <- contracts[row].array_index_kind;
     if (contracts[row].type_identity == no_node())
         return contracts[row].type_module == 0:UInt64 && (index == builtin_u32() || index == builtin_u64());
@@ -11052,7 +11054,7 @@ func check_ordinary_here_array_receiver(facts:OperandFacts in F, views:const Sup
             set_fact(facts, at, source_array_loan(), borrowed_ref(), facts[call].here_owner, identity, 0:UInt8);
             facts[at].identity_module <- module;
             facts[at].target_readonly <- 1:UInt8;
-            facts[at].array_scalar <- slot_scalar_kind(element);
+            facts[at].array_scalar <- slot_element_kind(element);
             facts[at].array_index_module <- index_module;
             facts[at].array_index_identity <- index_identity;
             facts[at].array_index_backing <- index_backing;
@@ -11395,6 +11397,14 @@ func check_slot_array_index(nodes:const ExprNodes in N, facts:OperandFacts in F,
     };
     if (diagnostic != 0:UInt8) return diagnostic;
     val raw <- array_payload_readiness(facts, target) == (RawArrayElements:PayloadReadiness);
+    if (element_kind == string_kind()) {
+        if (destination) return expected_writable_place();
+        if (raw || facts[target].owner != static_text_owner()) return unproved_owner();
+        set_fact(facts, at, string_kind(), borrowed_ref(), static_text_owner(), 0:UInt64, 0:UInt8);
+        facts[at].target_readonly <- 1:UInt8;
+        set_checks_array_bounds(facts, at, true);
+        return 0:UInt8
+    };
     if (raw && (loan || (!destination && !asserting))) return raw_place_use_required();
     if (destination || loan || (raw && asserting)) {
         if (destination && facts[target].target_readonly != 0:UInt8) return expected_writable_place();
@@ -13609,6 +13619,10 @@ data ArrayLiteralEvidence {
     has_numeral:bool,
 }
 
+func static_array_element_kind(kind:UInt8) -> bool {
+    return fixed_integer_kind(kind) || kind == scalar_bool() || kind == string_kind()
+}
+
 func array_literal_negative(nodes:const ExprNodes in N, at:UInt64) -> bool where {const owner N} {
     return case nodes[at:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
@@ -13636,12 +13650,13 @@ func collect_array_element(nodes:const ExprNodes in N, facts:const OperandFacts 
         val constant <- case nodes[at:AstRow] of {
             Occupied { val syntax <- node, } -> case syntax.payload of {
                 BooleanLiteral -> true;
+                TextLiteral -> true;
                 TypedIntegerLiteral -> facts[at].constant_value != 0:UInt8;
                 _ -> false
             };
             _ -> false
         };
-        if (!constant || (!fixed_integer_kind(kind) && kind != scalar_bool())) return array_literal_needs_constant();
+        if (!constant || !static_array_element_kind(kind)) return array_literal_needs_constant();
         if (expected != 0:UInt8) {
             if (kind != expected && !widens_unsigned(kind, expected)) return wrong_operand_type()
         } else {
@@ -13738,8 +13753,9 @@ func check_static_array(nodes:const ExprNodes in N, names:const NameBindings in 
         (facts[at].target_readonly <- 1:UInt8):void
     };
     if (syntax.head != no_node()) {
-        val explicit <- declared_scalar(names[syntax.head].kind);
-        if ((!fixed_integer_kind(explicit) && explicit != scalar_bool()) ||
+        val written <- names[syntax.head].kind;
+        val explicit <- if (written == builtin_string()) { string_kind() } else { declared_scalar(written) };
+        if (!static_array_element_kind(explicit) ||
             (expected != 0:UInt8 && expected != explicit)) return wrong_operand_type();
         (expected <- explicit):void
     };
