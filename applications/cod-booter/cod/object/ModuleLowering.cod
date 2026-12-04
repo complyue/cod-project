@@ -4741,39 +4741,58 @@ func initialize_array_payload(code:NativeCommands in C, plan:NativePlan in P, st
     emit(code, plan, store_target(), storage, count)
 }
 
-# The checked place supplies a live regional selection and its exact extent.
-# A typed raw selection already holds the offset in that backing.
+# An erased offer carries the original selection and the exact span. For a
+# fitted target take those two words from its captured shape.
 func lower_extent_erasure(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in I, facts:const OperandFacts in F, sites:const CompletionSites in S,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
-    at:UInt64, operand:UInt64, bytes:UInt64, captured:bool) -> void
+    at:UInt64, operand:UInt64, size32:UInt64, size64:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner I, const owner F, const owner S, owner C, owner P, owner R} {
     lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, operand);
     if (!state.live || plan.diagnostic != 0:UInt8) return;
-    if (captured) {
+    val kind <- facts[operand].kind;
+    val fitted <- kind == fitted_extent();
+    val captured <- kind == typed_raw_target();
+    if (!fitted && size32 == 0:UInt64) {
+        emit(code, plan, word_constant(), slot(at), 0:UInt64);
+        return
+    };
+    val done <- no_node();
+    if (fitted || captured) {
         val present <- new_block(plan);
-        val done <- new_block(plan);
+        done <- new_block(plan);
         emit(code, plan, word_constant(), slot(at), 0:UInt64);
         command(code, plan, branch_equal(), slot(operand), 0:UInt64, done, present);
-        position(code, plan, state, present);
-        val bound <- new_slot(plan);
-        emit(code, plan, word_constant(), bound, bytes);
-        assemble_extent(code, plan, slot(at), slot(operand), bound);
+        position(code, plan, state, present)
+    };
+    val offset <- slot(operand);
+    val length <- no_node();
+    if (fitted) {
+        offset <- descriptor_load(code, plan, slot(operand), extent_offset_word());
+        (length <- descriptor_load(code, plan, slot(operand), extent_bytes_word())):void
+    } else {
+        val controller <- no_node();
+        if (!captured || size32 != size64) {
+            controller <- extent_region_controller(facts, code, plan, state, facts[at].owner);
+            if (plan.diagnostic != 0:UInt8) return
+        };
+        if (!captured) {
+            offset <- new_slot(plan);
+            command(code, plan, region_locator(), offset, controller, slot(operand), 0:UInt64)
+        };
+        val width <- no_node();
+        if (size32 != size64) {
+            width <- new_slot(plan);
+            command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64)
+        };
+        length <- new_slot(plan);
+        choose_graph_word(code, plan, state, length, width, size32, size64)
+    };
+    assemble_extent(code, plan, slot(at), offset, length);
+    if (done != no_node()) {
         finish_block(code, plan, state, done);
-        position(code, plan, state, done);
-        return
+        position(code, plan, state, done)
     };
-    if (bytes == 0:UInt64) {
-        emit(code, plan, word_constant(), slot(at), 0:UInt64);
-        return
-    };
-    val controller <- region_controller(state, facts[at].owner);
-    if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
-    val offset <- new_slot(plan);
-    val length <- new_slot(plan);
-    command(code, plan, region_locator(), offset, controller, slot(operand), 0:UInt64);
-    emit(code, plan, word_constant(), length, bytes);
-    assemble_extent(code, plan, slot(at), offset, length)
 }
 
 func lower_byte_array_erasure(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
@@ -7086,9 +7105,9 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 lower_byte_array_erasure(nodes, names, links, interfaces, facts, sites, code, plan, state, at, operand);
                 return
             };
-            EraseBoundedPlace { val operand <-, val bytes <-, val captured <-, } -> {
+            EraseBoundedPlace { val operand <-, val size32 <-, val size64 <-, } -> {
                 lower_extent_erasure(nodes, names, links, interfaces, facts, sites, code, plan, state,
-                    at, operand, bytes, captured);
+                    at, operand, size32, size64);
                 return
             };
             ProjectBitsField { val receiver <-, val offset <-, val byte_offset <-, } -> {

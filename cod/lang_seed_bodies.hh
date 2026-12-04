@@ -8171,15 +8171,15 @@ class BodyExtraction {
       op.builtin = BuiltinOperation::erase_extent;
       if (source.type == Type::never) return abrupt_place(std::move(op));
       if (source.type.kind == Type::raw_extent) {
-        expect(source.view && !erased_raw_extent(source.type) && source.type.target->kind != Type::array,
+        expect(source.view && !erased_raw_extent(source.type),
                expr.at, "seed needs an exact raw target for bounded erasure");
       } else if (source.type.kind == Type::array) {
         expect(source.view && source.readiness != PayloadReadiness::raw_slot &&
                selected_regional_inline_array(written, source), expr.at,
                "seed bounded array erasure requires an established inline regional backing");
       } else {
-        expect(source.view && declarations().bits_payload(source.type), expr.at,
-               "seed bounded erasure requires a selected fixed-layout bits place");
+        expect(source.view && (declarations().bits_payload(source.type) || inline_aggregate_type(source.type)),
+               expr.at, "seed bounded erasure requires a selected fixed-layout place");
       }
       const auto owner = single_owner(source, expr.at);
       expect(owner == named_owner(expr.owner_name, expr.at), expr.at,
