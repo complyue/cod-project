@@ -1,8 +1,10 @@
 # Reuse implementation and practical validation plan
 
-Plan revision: 15 · Recorded: 2026-12-04 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
+Plan revision: 16 · Recorded: 2026-12-04 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
 
 ## Design authority
+
+R16 assigns the [manager implementation](#extraction-boundary) to ordinary CoD under [P-859](DesignAuthorityRegistry.md#p-859). R15/P-858 and P-808 are **continued** for generic layout queries, upstream algorithm experiments, owner-local metadata and linked vector acceptance. [User decision](../CHANGELOG.md#h-cod-first-implementation-20261204)
 
 R15 applies [P-858](DesignAuthorityRegistry.md#p-858) to the [stage-three manager workload](#3-deliver-the-actual-cod-workload). R14 is **continued** for both owner widths and the hit, miss and publication cases. Check generic sizing before a donor exists and a bounded fit once one is offered. [User decision](../CHANGELOG.md#h-raw-pointer-layout-20261204)
 
@@ -34,11 +36,11 @@ Revision 3 adopts the [project user’s functional acceptance criterion](../CHAN
 
 The value path is the [charter's storage separation and end-to-end delivery](RegionalSemanticPlatformCharter.md#2-统一表示与职责分层), C-65's actual-owner/root-policy access, [D-14 storage reuse](RegionalOwnership.md#fitting-and-reusing-storage), [D-22 construction](ConstructionAndAcquisition.md#initialization-in-reused-storage), and [D-28 owner/locator semantics](RegionalAndLexicalStorageRefactor.md). D-14 r146→147 adds the two manager requirements. P-791–P-796 are **continued** for bounded fit, caller initialization, destructive access, defining-module field selection, entry preparation and traversal diagnostics. Existing whole-region ownership and relocation obligations continue.
 
-Scope: select and extract a reusable inner allocator, establish its same-owner metadata and multi-instance behavior, and deliver the first real CoD consumer through the normal compiler/runtime path. The [stages](#delivery-stages) and [acceptance matrix](#acceptance-matrix) define the evidence to obtain. The private provider protocol, metadata encoding and splitting policy remain implementation choices within the bounded fit contract. This plan does not approve a new ownership model, permanent per-root partitions, a concurrency contract, region-resize details, a general benchmark campaign or a production dependency on an upstream allocator.
+Scope: select and adapt a mature allocation algorithm in CoD, establish its same-owner metadata and multi-instance behavior, and deliver the first real CoD consumer through the normal compiler/runtime path. The [stages](#delivery-stages) and [acceptance matrix](#acceptance-matrix) define the evidence to obtain. The private provider protocol, metadata encoding and splitting policy remain implementation choices within the bounded fit contract. This plan does not approve a new ownership model, permanent per-root partitions, a concurrency contract, region-resize details, a general benchmark campaign or a production dependency on an upstream allocator.
 
 ## Decision and current baseline
 
-Prioritize implementations whose storage supply and internal allocation management are already separable. Reuse the complete inner data structures and allocation/recovery logic where they fit CoD; adapt the boundaries that do not. TLSF is the **first extraction experiment**, because its control storage and pools are caller-supplied and its operations select a concrete instance. The experiment determines whether to retain its block organization, retain only its indexing machinery, or evaluate another core.
+Prioritize implementations whose storage supply and internal allocation management are already separable. Carry the applicable data structures and allocation/recovery algorithms into the CoD manager. Adapt their representation to actual owner-relative storage and bounded external offers. TLSF is the **first extraction experiment**, because its control storage and pools are caller-supplied and its operations select a concrete instance. The experiment determines whether to retain its block organization, retain only its indexing machinery, or evaluate another core.
 
 The inspected CoD baseline is [`70f1499470f8da4c0731603fc98fafe963c1bc84`](https://github.com/complyue/cod-project/commit/70f1499470f8da4c0731603fc98fafe963c1bc84). Rebase implementation work onto current main and identify any changed prerequisites before executing these stages.
 
@@ -70,7 +72,7 @@ The acceptance workload uses a fixed-slot strategy through `nodes` and two indep
 
 - Include control blocks, free-list heads, bitmaps, extent descriptions, auxiliary indexes, persistent counters and metadata allocated during growth. Separate descriptors are allowed when they remain in the same owner. Ordinary temporary execution values retain their existing lexical rules.
 - Bind the actual manager to each container at construction. Grow an existing instance after rebinding the root and a new instance constructed afterward through the same helper. The first uses the original manager and the second uses the newly selected one. Include distinct managers of the same implementation in one owner.
-- Keep metadata references within the ordinary CoD reference/locator model. For any retained native component, inventory persistent addresses, sentinels and base-resolution assumptions explicitly. A caller-supplied payload arena does not by itself account for control storage.
+- Keep metadata references within the ordinary CoD reference/locator model. In the upstream C comparison, identify the persistent addresses, sentinels and base-resolution assumptions the CoD adaptation must account for. A caller-supplied payload arena does not by itself account for control storage.
 - Track each instance's managed extent set without requiring a permanent contiguous partition of the region. A region also contains roots, metadata and live objects; its entire payload is not automatically a free pool.
 - Accept a valid extent in the same owner regardless of which manager supplied it. If it is already available from a source free list, withdraw it before making it available from the destination. This requires exclusive availability and leaves the bookkeeping strategy to the manager.
 
@@ -93,13 +95,15 @@ TLSF's `free` expects an allocation with its own block header and physical-neigh
 
 CoD's fit operation does not itself grant arbitrary subextent construction or union of adjacent allocations. If splitting/merging requires an additional primitive, identify the minimum operation and its authority before implementing it. Common ownership alone does not authorize cross-boundary headers or merging. A non-mutating failed fit preserves the existing object. Writing allocator metadata into that object's storage already begins destructive reuse; subsequent access through its displaced typed view has no prescribed result.
 
-Prefer ordinary CoD code for strategy and metadata structures, with the existing C-native storage/layout support as needed. Keep an upstream C probe separate from the final language boundary. Preserve the BSD-3-Clause notices in the [TLSF header](https://github.com/mattconte/tlsf/blob/deff9ab509341f264addbd3c8ada533678591905/tlsf.h) if source is copied or adapted.
+Implement manager strategy and metadata in CoD for the booter and `e-wrks/cod`. This includes any size classes, bitmap search, free-list updates and splitting policy chosen from the upstream algorithm. Compute layout from the checked type and actual owner, fit a real donor and use direct owner reservation on a miss. The owner’s backing provider handles physical growth. Keep the upstream C probe as a behavioral comparison. The [33-byte field case](../experiments/reuse/representation/README.md#external-offers-and-bounded-construction) exercises a usable donor smaller than the upstream allocator’s minimum pool. Preserve the BSD-3-Clause notices in the [TLSF header](https://github.com/mattconte/tlsf/blob/deff9ab509341f264addbd3c8ada533678591905/tlsf.h) if source is copied or adapted.
 
 ## Delivery stages
 
 Each stage answers a concrete adoption or delivery question. Development mainline chooses routine helpers and patch boundaries within the agreed design. A major algorithm choice, a new source primitive or an unmet contract follows the existing [design review responsibilities](ImplementationArchitecture.md#design-review-and-delivery-responsibilities). Bring the concrete failed case and alternatives; continue independent qualified work.
 
-### 1. Establish the extractable native core
+<a id="1-establish-the-extractable-native-core"></a>
+
+### 1. Evaluate the upstream allocator in C
 
 **Question:** can the upstream core keep all persistent state in caller-supplied storage while supporting independent instances?
 
@@ -129,7 +133,7 @@ Implement the smallest representation that resolves the actual obstacle. Use CoD
 
 Exercise ordinary object and selected-field extents, insufficient space, alignment padding, array header plus capacity, small remainders and metadata exhaustion. Before destructive reuse, failed fit leaves the old object usable. After successful fit, construct and initialize the replacement before reading it. An external field offer must never inspect or overwrite its containing object's other fields.
 
-If native persistent locators are retained, build nontrivial free structures in two manager instances, copy the model image to a distinct admissibly aligned base, stop using the old image, reacquire its roots and continue allocation/return. Check payload, free structures, sentinels and alignment. Record this as **representation-model evidence**. Copying an unmodified raw-pointer TLSF pool does not establish relocatability. An aligned offset alone is insufficient without the allowed base-alignment contract.
+In the native representation experiment, build nontrivial free structures in two manager instances, copy the model image to a distinct admissibly aligned base, stop using the old image, reacquire its roots and continue allocation/return. Check payload, free structures, sentinels and alignment. Record this as **representation-model evidence**. Copying an unmodified raw-pointer TLSF pool does not establish relocatability. An aligned offset alone is insufficient without the allowed base-alignment contract.
 
 **Exit evidence:** the representation and registration protocol, the exact retained upstream components, explicit metadata storage requirements, and the smallest missing compiler/native capability. A required new primitive or a substantial algorithm substitution goes to design review at this point. Include the policy choices the retained code exposes and where a maintainer can adjust them. The final library protocol must account for foreign extents without depending on fabricated upstream headers.
 
