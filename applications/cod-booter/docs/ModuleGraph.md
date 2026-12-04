@@ -1100,6 +1100,8 @@ In an ordinary region, explicit erasure of a typed scalar raw selection supplies
 
 A regional erased offer can fit a builtin scalar with `offer:T`. It captures the aligned target and retains independent prefix and suffix bounds. The fixed target supplies its size and alignment without a count. Its successful selection exposes the same layout queries as a typed raw request.
 
+A present writable builtin scalar fit can use `init fitted(value)`. The initializer checks the operand against the target type and keeps the selected owner and offset while the operand runs. On normal completion it resolves the current address, stores the scalar at its checked width and returns a ready reference. A throwing operand leaves the initializer's store unexecuted. The linked controls force backing movement and check the original slot, an adjacent value and the reservation count. [P-824](../../../design/DesignAuthorityRegistry.md#p-824)
+
 The Reuse workstream still covers local generic calls, general generic query expressions, ordinary named array targets in generic bodies and additional array layouts, lexical aggregate queries, initialization from a selected typed raw place, and other exact target layouts. [Layout query contract](../../../design/RegionalOwnership.md#layout-queries-on-typed-raw-pointers) · [Reuse workload](../workloads/reuse-multiple-roots.cod)
 
 #### Returning a borrowed intrinsic array

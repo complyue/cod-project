@@ -48,7 +48,7 @@ inline bool inline_aggregate_type(const Type &type) { return type.kind == Type::
 enum class BuiltinOperation {
   none, unary, binary, identity, null_test, array_length, array_transfer, reference_swap, bits_swap, print,
   builder_append, text_size, text_byte, text_slice, raw_ref_assertion,
-  erase_extent, fit_extent, init_fitted_array, select_raw_element,
+  erase_extent, fit_extent, init_fitted_array, init_fitted_scalar, select_raw_element,
   layout_bytes, layout_alignment, layout_array_bytes,
   extent_bytes, extent_alignment, extent_prefix, extent_leftover, extent_size,
   dbmr_publish

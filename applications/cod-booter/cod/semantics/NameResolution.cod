@@ -1841,9 +1841,13 @@ func mark_fitted_initializer_arguments(source:const SourceBytes in S, nodes:cons
     ref count = make SequenceEntry { previous <- no_node(); item <- no_node() };
     ref fill = make SequenceEntry { previous <- no_node(); item <- no_node() };
     if (inspect_sequence_entry(nodes, revision, at, arguments, fill) != ArgumentSequence ||
-        inspect_sequence_entry(nodes, revision, at, fill.previous, count) != ArgumentSequence ||
-        count.previous != no_node() || checked_ref_argument(nodes, arguments) ||
-        checked_ref_argument(nodes, fill.previous)) return;
+        checked_ref_argument(nodes, arguments)) return;
+    if (fill.previous == no_node()) {
+        mark_integer_context(nodes, work, fill.item, at, revision, (PeerIntegerContext:IntegerContext));
+        return
+    };
+    if (inspect_sequence_entry(nodes, revision, at, fill.previous, count) != ArgumentSequence ||
+        count.previous != no_node() || checked_ref_argument(nodes, fill.previous)) return;
     mark_integer_context(nodes, work, count.item, at, revision, (PeerIntegerContext:IntegerContext));
     if (is_raw_fill(source, nodes, at, fill.item)) {
         remember(bindings, fill.item, at, raw_array_fill())
