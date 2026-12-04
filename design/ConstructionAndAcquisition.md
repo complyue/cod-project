@@ -1,8 +1,10 @@
 # CoD construction, bits ADTs and region acquisition
 
-Design revision: 96 · Recorded: 2026-12-04 · Status: DBMR design confirmed (modes, publication and image completion); logical result destinations, named return/receiving forms and result-bound owners confirmed; bounded structural-result and receiving source rules selected; remaining conflicts/extensions and full proofs under review; whole-document approval pending; implementation incomplete.
+Design revision: 97 · Recorded: 2026-12-04 · Status: DBMR design confirmed (modes, publication and image completion); logical result destinations, named return/receiving forms and result-bound owners confirmed; bounded structural-result and receiving source rules selected; remaining conflicts/extensions and full proofs under review; whole-document approval pending; implementation incomplete.
 
 ## Design authority
+
+R97 applies [P-858](DesignAuthorityRegistry.md#p-858) to [raw declarations and array shape](#raw-places-and-explicit-readiness-assertions). R96 and P-816/P-824/P-831 are **continued** for binding, readiness and checked construction geometry. Check an empty collection and an actual selected raw element. [User decision](../CHANGELOG.md#h-raw-pointer-layout-20261204)
 
 R96 assigns unchecked `BackingIOError` to [I/O faults during private backing acquisition and growth](#private-backing-io-failures) under [P-857](DesignAuthorityRegistry.md#p-857). R95/P-856 and P-846 are **continued** for readonly opening, space exhaustion and consuming publication. [User decision](../CHANGELOG.md#h-dbmr-backing-io-error-20261204)
 
@@ -382,6 +384,8 @@ Public init writes take effect when executed; exceptions promise neither complet
 `raw` qualifies a typed place. Its type and layout are known, and it may already hold an initialized object. A helper receiving it can leave it untouched on normal return. The ordinary `init` contract can be used to initialize a writable destination and establish its readiness on success. Ordinary reads require readiness.
 
 Selecting an array element or an inline field of a raw place yields a raw place. A derived reference retains that qualification through a local alias, a stored binding, rebinding under its declared contract, and a module interface. A writable projected place can be passed to an appropriate `init` parameter. Selecting a ref or ptr field slot of a raw record permits addressing that slot. Following the reference stored there reads its contents and requires readiness of the slot.
+
+A typed null uses ordinary reference binding, for example `raw ptr request:T in O = null`. It supplies the concrete target type and actual owner to the readonly layout queries. The resulting byte counts can initialize independent `val` bindings. For an inline element, the same queries also work on an uninitialized place selected by a valid index. Selecting that place follows ordinary index evaluation and bounds rules. A query on a typed null can run before an array exists. [Fixed and array request syntax](RegionalOwnership.md#layout-queries-on-typed-raw-pointers)
 
 An established typed raw array view exposes its readonly `.size` as an independent `UInt64`. No-fill construction establishes the count in the initialized header. A successful fit establishes the count from the selected shape even before `init` writes a header. In both cases the element slots remain raw. An uninitialized pointer slot by itself supplies no array view from which to obtain a size. [Fitted storage geometry](RegionalOwnership.md#fitting-and-reusing-storage)
 

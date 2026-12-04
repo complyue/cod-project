@@ -1,8 +1,10 @@
 # Reuse implementation and practical validation plan
 
-Plan revision: 14 · Recorded: 2026-12-03 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
+Plan revision: 15 · Recorded: 2026-12-04 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
 
 ## Design authority
+
+R15 applies [P-858](DesignAuthorityRegistry.md#p-858) to the [stage-three manager workload](#3-deliver-the-actual-cod-workload). R14 is **continued** for both owner widths and the hit, miss and publication cases. Check generic sizing before a donor exists and a bounded fit once one is offered. [User decision](../CHANGELOG.md#h-raw-pointer-layout-20261204)
 
 R14 applies [P-853](DesignAuthorityRegistry.md#p-853) to stored offer and manager fields at both graph widths. R13 is **continued** for manager capture, checked bounds, allocation and release. [Decision](../CHANGELOG.md#h-backed-graph-ptr-bits-20261203)
 
@@ -134,6 +136,8 @@ If native persistent locators are retained, build nontrivial free structures in 
 ### 3. Deliver the actual CoD workload
 
 Run the two-manager vector workload against the [backed graph layout](RegionalAndLexicalStorageRefactor.md#backed-graph-pointer-layout) at both widths. Its fixed manager field and stored offer use positive offsets from the actual owner’s base. The offer retains its exact byte extent and access. Check manager identity after rebinding, exact reuse and a preserving miss with the new field and array layouts. Derive the metadata and payload refusal sizes from those layouts.
+
+Have the generic manager size its first fixed-slot and vector-backing requests from its type parameters and actual owner using [typed null layout queries](RegionalOwnership.md#layout-queries-on-typed-raw-pointers). Run the same reference-bearing target in 32-bit and 64-bit owners. Compare the requested bytes and alignment with ordinary construction, including zero and nonzero array counts. For a present inline element compare the layout with the typed null for its element type. An empty array still rejects an indexed selection. Supply a real donor with alignment padding and check the bounded fit and residuals against its offered extent. The [bundled vector claim](../cod/library/reuse/vector/__modu__.cod) supplies the existing whole-donor comparison for the array path.
 
 **Question:** does the intended program work through the ordinary compiler/runtime path, with the chosen manager and initialization rules?
 

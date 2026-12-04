@@ -1,8 +1,10 @@
 # CoD regional ownership: syntax, semantics and use
 
-Design revision: 165 · Recorded: 2026-12-04 · Status: design draft with scoped confirmed requirements.
+Design revision: 166 · Recorded: 2026-12-04 · Status: design draft with scoped confirmed requirements.
 
 ## Design authority
+
+R166 specifies [layout queries on typed raw pointers](#layout-queries-on-typed-raw-pointers) under [P-858](DesignAuthorityRegistry.md#p-858). R165 and P-824/P-830/P-853 are **continued** for actual owner, bounded offers, fit and graph offsets. A generic reuser can size an allocation before the first donor exists. [User decision](../CHANGELOG.md#h-raw-pointer-layout-20261204)
 
 R165 uses the [intrinsic region argument list](ConstructionAndAcquisition.md#arguments-to-built-in-region-construction) in the owning declaration and factory examples. R164 is **continued** for single-owner delivery, access and release. [P-856](DesignAuthorityRegistry.md#p-856)
 
@@ -859,6 +861,32 @@ The [33-byte model](../experiments/reuse/representation/README.md#external-offer
 A library performing an explicit fit can use ordinary `make` on a miss. That expression follows the current binding of its actual owner. The fallback within a [managed acquisition](ConstructionAndAcquisition.md#managed-backing-construction) reserves directly from the owner. On a hit the caller is responsible for [initialization in the fitted storage](ConstructionAndAcquisition.md#initialization-in-reused-storage). Recording a spare in separate metadata, or checking its fit, leaves the current object in place. Once destructive reuse begins, reading or writing the displaced object through an old typed reference is **author-responsibility undefined behavior**. If a free list overwrites the object header with its own link, that write already repurposes the storage, even if the next allocation comes later. Keeping the reference does not itself perform such an access. CoD requires no per-item owner, generation check or scan for older references.
 
 For example, an old `SourceBytes` loan can observe a later byte write while the same array remains in place. If the library constructs a `Visits` array over that storage, it may expose the initialized `Visits` on success. Access through the displaced `SourceBytes` loan then has undefined behavior. Acceptance checks the failed fit with the old array still usable and the successful placement through the new type. Assign no expected value to a stale read. A container must also honor its public guarantees, including the detached slot returned by deque pop. [Container pointer results](CollectionsAndBuiltinContainers.md#container-pointer-results)
+
+#### Layout queries on typed raw pointers
+
+A reuser that knows the requested type parameter `T` and actual owner `O` can choose a size class before any storage has been offered. For a concrete fixed-layout target, bind a typed null and read its required size and alignment in bytes. Both results are independent `UInt64` values.
+
+```cod
+raw ptr request:T in O = null
+val bytes <- request.layout_nbytes
+val alignment <- request.layout_alignment
+```
+
+The queries use the layout of the concrete member bound to `T` in `O`. A record containing reference fields can therefore give different answers in 32-bit and 64-bit owners in the same invocation. An abstract type alone supplies insufficient evidence for the layout of a concrete implementation. The queries need neither a payload read nor an allocation.
+
+For a whole array the caller supplies the requested element count. The same form applies to a named array such as `VectorCells[E]`.
+
+```cod
+raw ptr request:array[E, I] in O = null
+val bytes <- request.layout_nbytes(n)
+val alignment <- request.layout_alignment
+```
+
+Use the same checked layout calculation as array construction and fit, including the header, padding and element stride for `n` elements. Zero elements still require the empty array’s layout. The operand is a count independent of the index domain `I`. A null pointer has no established array shape. An existing raw array view obtains its `.size` from its established shape. [Raw array construction](ConstructionAndAcquisition.md#raw-places-and-explicit-readiness-assertions)
+
+For just the inline element layout, write `raw ptr request:E in O = null`. This also works on the first allocation of an empty collection. When the actual element is needed, `raw ptr element:E in O = a[i]` selects its place in a present array, evaluating the index and checking the bounds. On successful selection both declarations give the same layout answers for the same fixed-layout `E` and `O`. The selected place retains its bounds and access for erasure or initialization. Following a stored reference requires a ready reference slot. Its encoded width and the layout of its pointee are separate quantities.
+
+On the supply side, `raw ptr offered = manager.donor` receives the manager’s `raw ptr donor:void` field. A present erased offer exposes its available `.nbytes` and its usable starting `.alignment`. The erased type has no target layout to query. After choosing a bin, fit the actual offer with `offered:T` or `offered:VectorCells[E](n)` before withdrawing it. In the 33-byte example above, the fitted target’s 24-byte layout alone cannot recover the original 8-byte prefix or 1-byte suffix. [Stored offsets and bounds](RegionalAndLexicalStorageRefactor.md#backed-graph-pointer-layout)
 
 ### Reuse managers and owner roots
 
