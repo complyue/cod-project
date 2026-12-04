@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Share checked DBMR schema preparation across object sites
+
+<a id="k-dbmr-schema-sharing-20261204"></a>
+**K-DBMR-SCHEMA-SHARING-20261204.** Audit W17 traced the [per-site schema walk](https://github.com/complyue/cod-project/blob/ae4026ef390a2e277ad9179ea447070028f45b1a/applications/cod-booter/cod/object/DbmrObjectPlan.cod#L198), [recipe copies](https://github.com/complyue/cod-project/blob/ae4026ef390a2e277ad9179ea447070028f45b1a/applications/cod-booter/cod/object/ModuleLowering.cod#L5131) and [repeated descriptor emission](https://github.com/complyue/cod-project/blob/ae4026ef390a2e277ad9179ea447070028f45b1a/cod/native/llvm/cod_llvm_commands.c#L1282). Under the [design review delegation](AGENTS.md#design-discussion-and-development-mainline), design cleared one completed recipe for identical schema inputs and shared immutable descriptors per target and width within an emitted module. The [publication retry](#k-checked-dbmr-publish-retry-20261204) retains its own filename preparation and custody at each site. [ModuleGraph r109→110](applications/cod-booter/docs/ModuleGraph.md#sharing-a-dbmr-schema-across-object-sites) continues the existing object and image contracts. Registry r1492→1493. Implementation verification belongs to development mainline.
+
 ## 2026-12-04 — Translate readonly array literals in the seed
 
 <a id="k-seed-static-array-literals-20261204"></a>
