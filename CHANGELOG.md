@@ -5,6 +5,21 @@
 <a id="k-checked-nominal-defaults-20261204"></a>
 **K-CHECKED-NOMINAL-DEFAULTS-20261204.** Local and published record and named-array recipes carry trailing defaults from their defining family. Member completion fills the ordered tuple before selecting an identity or layout. An imported closed receiver accepts the same member with either spelling. The linked controls cover `UInt32` and a distinct `VisitId`, private and dependent defaults, a nested application and an indexed read. Required parameters, later references and an entered default cycle receive located diagnostics. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#generic-named-array-members) · [P-854](design/DesignAuthorityRegistry.md#p-854)
 
+## 2026-12-04 — Separate set interfaces from hash and tree providers
+
+<a id="h-set-families-20261204"></a>
+**H-SET-FAMILIES-20261204.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) selected abstract `set` and `sorted_set`, with concrete `tree_set` and `hash_set`. [P-867](design/DesignAuthorityRegistry.md#p-867) records the conformance relationships and catalog workload at D-30r49. The hash set carries forward the [existing first-seen checklist](https://github.com/complyue/cod-project/blob/daa345e1dd41b9e9c3ed53cac80533363c6ab970/design/CollectionsAndBuiltinContainers.md#insertion-ordered-dict-and-set).
+
+## 2026-12-04 — Name the abstract sorted map and its concrete tree provider
+
+<a id="h-sorted-map-and-tree-map-20261204"></a>
+**H-SORTED-MAP-AND-TREE-MAP-20261204.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) chose “`sorted_map` abs, `tree_map` concrete，一起吧”. [P-866](design/DesignAuthorityRegistry.md#p-866) adds both families to the bundled collection design at D-30r48. The [existing map and dict contract](https://github.com/complyue/cod-project/blob/21f0041039a84e6f0aca6ad46dced72c15e436ef/design/CollectionsAndBuiltinContainers.md#maps-and-dictionaries) continues for lookup, value loans and first-seen traversal through `dict`.
+
+## 2026-12-04 — Separate the abstract map from the insertion-ordered dictionary
+
+<a id="h-map-and-dict-20261204"></a>
+**H-MAP-AND-DICT-20261204.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) proposed `map` as the abstract type family and `dict` as its concrete implementation and confirmed “Guarantee insertion order on `dict` only”. [P-865](design/DesignAuthorityRegistry.md#p-865) revises the [prior keyed collection vocabulary](https://github.com/complyue/cod-project/blob/ddaf244345f099838471e3ccaa49d1a81674ead6/design/CollectionsAndBuiltinContainers.md#public-names). D-30r47 preserves the catalog dictionary’s key and value loans, first-seen order and removal behavior. A conforming key-sorted provider can serve the same abstract lookup.
+
 ## 2026-12-04 — Translate defining-family type defaults in the seed
 
 <a id="k-seed-nominal-defaults-20261204"></a>
