@@ -9,7 +9,7 @@ using "./../syntax/ParserStorage.cod" {
 using "./NameResolution.cod" {
     NameBindings, NameWork, record_type, array_type, ordinary_selection, native_scalar, builtin_string,
     has_exception_parent, lexical_builder_record, builtin_bool, builtin_u8, builtin_u32, builtin_u64, builtin_void, brand_type,
-    builtin_i32, builtin_i64, builtin_f32, builtin_f64,
+    builtin_i32, builtin_i64, builtin_f32, builtin_f64, fixed_raw_field_target,
 };
 using "./../graph/ModuleExports.cod" { SelectedExports, record_export, array_export, enum_export, sum_export, brand_export };
 using "./../graph/ModuleExportStorage.cod" {
@@ -265,7 +265,7 @@ func collect_field_input(nodes:const ExprNodes in N, names:const NameBindings in
         };
         return
     };
-    if (formal.mode == PointerFormal && (kind == builtin_void() || graph_scalar_size(kind) != 0:UInt64) &&
+    if (formal.mode == PointerFormal && (kind == builtin_void() || fixed_raw_field_target(names, at)) &&
         formal_raw_target(nodes, revision, used, field)) {
         if (declarations[schema].kind == (ProductSchema:SchemaKind)) {
             receipt.storage <- NonBitsAggregate;

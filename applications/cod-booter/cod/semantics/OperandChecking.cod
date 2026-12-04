@@ -12330,19 +12330,29 @@ func check_lexical_sum_rebind(facts:OperandFacts in F, at:UInt64, destination:UI
 }
 
 func check_extent_binding(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
-    operand:UInt64, owner_site:UInt64, readonly:bool, target_kind:UInt8) -> UInt8 where {const owner N, owner F} {
+    operand:UInt64, owner_site:UInt64, readonly:bool, target:const DeclaredType in T) -> UInt8
+    where {const owner N, owner F, const owner T} {
     val absent_literal <- facts[operand].kind == null_literal();
-    val erased <- target_kind == builtin_void();
+    val erased <- target.kind == builtin_void();
     val kind <- if (erased) { erased_extent() } else { typed_raw_target() };
-    if (!absent_literal && (facts[operand].kind != kind || (!erased && facts[operand].scalar_backing != target_kind)))
-        return wrong_operand_type();
+    if (!absent_literal) {
+        if (erased) {
+            if (facts[operand].kind != erased_extent()) return wrong_operand_type()
+        } else {
+            if ((facts[operand].kind != typed_raw_target() && facts[operand].kind != fitted_extent()) ||
+                facts[operand].array_scalar != 0:UInt8 || facts[operand].scalar_backing != target.kind ||
+                facts[operand].identity_module != target.defining_module || facts[operand].identity != target.identity)
+                return wrong_operand_type()
+        }
+    };
     val actual_owner <- facts[operand].owner;
     if (actual_owner != owner_site && !(absent_literal && actual_owner == no_node()))
         return owner_conflict(nodes, owner_site, actual_owner);
     if (!absent_literal && !readonly && facts[operand].target_readonly != 0:UInt8)
         return expected_writable_place();
-    set_fact(facts, at, kind, nullable_ptr(), owner_site, 0:UInt64, 0:UInt8);
-    facts[at].scalar_backing <- if (erased) { 0:UInt8 } else { target_kind };
+    set_fact(facts, at, kind, nullable_ptr(), owner_site, if (erased) { 0:UInt64 } else { (target.identity) }, 0:UInt8);
+    facts[at].identity_module <- target.defining_module;
+    facts[at].scalar_backing <- if (erased) { 0:UInt8 } else { (target.kind) };
     facts[at].target_readonly <- if (readonly) { 1:UInt8 } else { 0:UInt8 };
     (facts[at].target_presence <- facts[operand].target_presence):void;
     return 0:UInt8
@@ -12461,7 +12471,7 @@ func check_reference_record(nodes:const ExprNodes in N, facts:OperandFacts in F,
                     return raw_place_use_required();
                 if (nullable) {
                     diagnostic <- if (raw_target) {
-                        check_extent_binding(nodes, facts, item, operand, owner_site, readonly, target.kind)
+                        check_extent_binding(nodes, facts, item, operand, owner_site, readonly, target)
                     } else {
                         check_aggregate_pointer(nodes, facts, item, operand, owner_site,
                             if (readonly) { 1:UInt8 } else { 0:UInt8 }, target)
@@ -15293,15 +15303,16 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 if (formal_owner) { require_owner(facts, owner_site, OwnerPlacement:OwnerRequirement) };
                 return 0:UInt8
             };
-            StoredExtentField { val receiver <-, val owner_site <-, val record <-, val formal_owner <-, val readonly <-, val target_kind <-, } -> {
+            StoredExtentField { val receiver <-, val owner_site <-, val record <-, val formal_owner <-, val readonly <-, val target <-, } -> {
                 if (receiver >= at) return unsupported_product_layout();
                 if (facts[receiver].kind == never_result()) { copy_fact(facts, at, receiver); return 0:UInt8 };
                 if (!checked_stored_reference(facts, receiver, owner_site, record) ||
                     (!formal_owner && region_holder_access(nodes, owner_site) == NotRegionHolder))
                     return unproved_owner();
-                set_fact(facts, at, if (target_kind == builtin_void()) { erased_extent() } else { typed_raw_target() },
-                    nullable_ptr(), owner_site, 0:UInt64, 0:UInt8);
-                facts[at].scalar_backing <- if (target_kind == builtin_void()) { 0:UInt8 } else { target_kind };
+                set_fact(facts, at, if (target.kind == builtin_void()) { erased_extent() } else { typed_raw_target() },
+                    nullable_ptr(), owner_site, if (target.kind == builtin_void()) { 0:UInt64 } else { (target.identity) }, 0:UInt8);
+                facts[at].identity_module <- target.defining_module;
+                facts[at].scalar_backing <- if (target.kind == builtin_void()) { 0:UInt8 } else { (target.kind) };
                 facts[at].target_readonly <- if (readonly) { 1:UInt8 } else { (facts[receiver].target_readonly) };
                 if (formal_owner) {
                     # A present stored span resolves against its actual regional controller.
@@ -15647,13 +15658,13 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     copy_fact(facts, at, destination);
                     return 0:UInt8
                 };
-                StoredExtentField { val receiver <-, val owner_site <-, val fixed <-, val readonly <-, val target_kind <-, } -> {
+                StoredExtentField { val receiver <-, val owner_site <-, val fixed <-, val readonly <-, val target <-, } -> {
                     if (facts[destination].kind == never_result() || facts[assignment.input].kind == never_result()) {
                         set_result(facts, at, never_result());
                         return 0:UInt8
                     };
                     if (fixed || facts[receiver].target_readonly != 0:UInt8) return expected_writable_place();
-                    return check_extent_binding(nodes, facts, at, assignment.input, owner_site, readonly, target_kind)
+                    return check_extent_binding(nodes, facts, at, assignment.input, owner_site, readonly, target)
                 };
                 StoredProductReference { val receiver <-, val target <-, val nullable <-, val fixed <-,
                     val readonly <-, val owner_site <-, } | nullable -> {

@@ -1193,8 +1193,8 @@ class ModuleBinder {
     if (field.raw_target && storage == PlaceKind::pointer) {
       if (schema.source->kind != Form::Kind::data || schema.source->c_data)
         implementation_gap(field.at, "stored raw pointers outside ordinary regional products");
-      if (type != Type::void_type && !scalar_type(type))
-        implementation_gap(field.at, "stored raw pointers currently require a scalar or erased target");
+      if (type != Type::void_type && !scalar_type(type) && !inline_aggregate_type(type))
+        implementation_gap(field.at, "stored raw pointers require a fixed-layout or erased target");
       schema.bits = false;
       schema.fields.push_back({&field, raw_extent_type(std::move(type)), storage});
       return;

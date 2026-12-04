@@ -55,7 +55,7 @@ using "./NameResolution.cod" {
     is_lexical_builder, lexical_builder_record, lexical_builder_type, abstract_type_binding,
     builtin_i64, builtin_u64, builtin_u32, builtin_u8, builtin_bool, builtin_string, builtin_c_string, text_type, owner_binding,
     brand_type, numeric_brand_type, opaque_brand_type,
-    builtin_void,
+    builtin_void, fixed_raw_field_target,
 };
 using "./NameResolution.cod" TypeAssertionSelection { FoldedAssertionOperand, ConstantEnumAssertion, ValueEnumAssertion, ConstantNumericAssertion, UnsignedValueAssertion, FittedArrayHead, FixedAggregateFit };
 using "./../graph/ModuleExports.cod" {
@@ -70,7 +70,7 @@ using "./../graph/ModuleExportStorage.cod" {
         ConstructorField, CheckedExceptionFields, RebindableArrayField, RawArrayField, RawExtentField, RecordReferenceField, FixedValueField, RecipeRequiredRoot },
     AggregateStorage { UnprovedAggregate, CoDBitsAggregate, NonBitsAggregate, CLayoutBitsRecord },
 };
-using "./AggregateSchemas.cod" { AggregateFacts, graph_scalar_size };
+using "./AggregateSchemas.cod" AggregateFacts;
 using "./ExceptionTypes.cod" { selected_exception_parent, exception_payload_width };
 
 export func type_module(names:const NameBindings in B, selected:const SelectedExports in E,
@@ -1040,7 +1040,7 @@ func describe_schema_field(nodes:const ExprNodes in N, names:const NameBindings 
             result.identity <- no_node();
             return true
         };
-        if (raw_target && mode == PointerFormal && graph_scalar_size(kind) == 0:UInt64) return false;
+        if (raw_target && mode == PointerFormal && !fixed_raw_field_target(names, marker)) return false;
         val selection <- names[marker].declaration;
         if (kind == array_type() ||
             (kind == ordinary_selection() && selection < selected.size && selected[selection:AstRow].kind == array_export())) {
@@ -1165,8 +1165,7 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
                 }
             }
         } else {
-            if (formal.mode == PointerFormal && (type.kind == builtin_void() || graph_scalar_size(type.kind) != 0:UInt64) &&
-                formal_raw_target(nodes, revision, used, field)) {
+            if (formal.mode == PointerFormal && formal_raw_target(nodes, revision, used, field)) {
                 (interfaces[next:InterfaceRow].payload <- make RawExtentField {
                     fixed <- formal_binding_is_fixed(nodes, revision, used, field)
                 }):void
@@ -1176,7 +1175,8 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
             formal_binding_is_fixed(nodes, revision, used, field)) {
             (interfaces[next:InterfaceRow].payload <- make FixedValueField {}):void
         };
-        if (!region_schema && type.kind == record_type() && (formal.mode == ReferenceFormal || formal.mode == PointerFormal)) {
+        if (!region_schema && type.kind == record_type() && !formal_raw_target(nodes, revision, used, field) &&
+            (formal.mode == ReferenceFormal || formal.mode == PointerFormal)) {
             (interfaces[next:InterfaceRow].payload <- make RecordReferenceField {
                 fixed <- formal_binding_is_fixed(nodes, revision, used, field)
             }):void

@@ -8,7 +8,7 @@ using "./../semantics/CaseSchemas.cod" { ConstructorCaseFacts, ConstructorCaseFa
 using "./../graph/ModuleExportStorage.cod" {
     ModuleInterfaces, InterfaceRow, find_interface, named_region_interface, enum_type,
     AggregateStorage { CoDBitsAggregate, UnprovedAggregate }, ExceptionSchema { OrdinarySchema },
-    InterfacePayload { RecipeRequiredRoot, RecordReferenceField, FixedValueField }
+    InterfacePayload { RecipeRequiredRoot, RecordReferenceField, FixedValueField, RawExtentField }
 };
 using "./NativeCommands.cod" {
     NativeCommands, NativeCommand, DbmrSchemaIds, dbmr_builtin_name_base,
@@ -172,6 +172,7 @@ proc add_nominal_recipe(ref var rows:NativeCommands in C, recipes:DbmrRecipes in
     val fixed <- false;
     val flags <- 0:UInt64;
     for (member in first .. past) {
+        if (case table[member:InterfaceRow].payload of { RawExtentField -> true; _ -> false }) return false;
         mode <- table[member:InterfaceRow].field_mode;
         storage <- if (mode == ValueFormal || mode == ExplicitValueFormal) { 0:UInt64 }
             else { if (mode == ReferenceFormal) { 1:UInt64 }
