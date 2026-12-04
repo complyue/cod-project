@@ -3031,9 +3031,9 @@ func copy_generic_units(bodies:const GenericObjectBodies in F, staged:const Nati
         methods[published].fields_first <- field_next;
         for (field in bodies[at].method.fields_first .. bodies[at].method.fields_past) {
             case operations[field] of {
-                GenericFormalPlacement { val formal <-, val role <-, val receives_view <-, val checks_fields <-, } -> {
+                GenericFormalPlacement { val formal <-, val role <-, val receives_view <-, val checks_fields <-, val layout_owner <-, } -> {
                     field_operations[field_next] <- make GenericFormalPlacement {
-                        formal <- formal; role <- role; receives_view <- receives_view; checks_fields <- checks_fields
+                        formal <- formal; role <- role; receives_view <- receives_view; checks_fields <- checks_fields; layout_owner <- layout_owner
                     };
                     (field_next <- field_next + 1:UInt64):void
                 };
