@@ -3312,6 +3312,17 @@ func check_array_fit(nodes:const ExprNodes in N, names:const NameBindings in B, 
     return 0:UInt8
 }
 
+func check_fixed_extent_fit(nodes:const ExprNodes in N, facts:OperandFacts in F,
+    at:UInt64, source:UInt64, target_kind:UInt8) -> UInt8 where {const owner N, owner F} {
+    if (graph_scalar_size(target_kind) == 0:UInt64) return unsupported_product_layout();
+    val owner_site <- facts[source].owner;
+    set_fact(facts, at, fitted_extent(), nullable_ptr(), owner_site, 0:UInt64, 0:UInt8);
+    facts[at].scalar_backing <- target_kind;
+    facts[at].target_readonly <- facts[source].target_readonly;
+    if (owner_parameter(nodes, owner_site)) { require_owner(facts, owner_site, OwnerPlacement:OwnerRequirement) };
+    return 0:UInt8
+}
+
 func check_fitted_initializer(nodes:const ExprNodes in N, names:const NameBindings in B,
     facts:OperandFacts in F, at:UInt64, used:UInt64, revision:UInt64,
     init:const ReservationInitializerSites in I) -> UInt8
@@ -3320,6 +3331,7 @@ func check_fitted_initializer(nodes:const ExprNodes in N, names:const NameBindin
     if (facts[destination].kind != fitted_extent() || facts[destination].target_presence != present_target())
         return unproved_nonnull_borrow();
     if (facts[destination].target_readonly != 0:UInt8) return expected_writable_place();
+    if (facts[destination].array_scalar == 0:UInt8) return unsupported_product_layout();
     ref count = make SequenceEntry { previous <- no_node(); item <- no_node() };
     ref fill = make SequenceEntry { previous <- no_node(); item <- no_node() };
     if (inspect_sequence_entry(nodes, revision, used, init.arguments, fill) != ArgumentSequence ||
@@ -3378,7 +3390,8 @@ func check_extent_member(source:const SourceBytes in S, nodes:const ExprNodes in
         source[first + 4:UInt64] == LOWER_E && source[first + 5:UInt64] == LOWER_S) {
         (word <- extent_bytes_word()):void
     };
-    if (kind == fitted_extent() && names[member.field].kind == size_member_spelling()) { (word <- fit_count_word()):void };
+    if (kind == fitted_extent() && facts[receiver].array_scalar != 0:UInt8 &&
+        names[member.field].kind == size_member_spelling()) { (word <- fit_count_word()):void };
     if (past - first == 6:UInt64 && source[first] == LOWER_P &&
         source[first + 1:UInt64] == LOWER_R && source[first + 2:UInt64] == LOWER_E && source[first + 3:UInt64] == LOWER_F &&
         source[first + 4:UInt64] == LOWER_I && source[first + 5:UInt64] == LOWER_X) {
@@ -15784,7 +15797,10 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             at, membership.operand, membership.target, used, revision);
     ref assertion = make AssertionSites { operand <- no_node(); annotation <- no_node(); };
     if (inspect_type_assertion(nodes, revision, used, at, assertion)) {
-        if (names[assertion.annotation].kind == builtin_c_string()) return check_text_assertion(facts, at, assertion.operand);
+        val target_kind <- names[assertion.annotation].kind;
+        if (links[at].type_selection != FittedArrayHead && facts[assertion.operand].kind == erased_extent())
+            return check_fixed_extent_fit(nodes, facts, at, assertion.operand, target_kind);
+        if (target_kind == builtin_c_string()) return check_text_assertion(facts, at, assertion.operand);
         return check_bound_assertion(nodes, links, facts, at, assertion.operand, source_only);
     };
     ref local = make LocalBindingSites { binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false; };
@@ -15806,7 +15822,9 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             (facts[at].operation_checks <- with_operand_flag(facts[at].operation_checks, 262144:UInt64, true)):void;
             return 0:UInt8
         };
-        if (facts[receiver].kind == typed_raw_target())
+        if (facts[receiver].kind == typed_raw_target() ||
+            (facts[receiver].kind == fitted_extent() && facts[receiver].scalar_backing != 0:UInt8 &&
+                (names[field.field].kind == layout_nbytes_spelling() || names[field.field].kind == layout_alignment_spelling())))
             return check_raw_layout_member(nodes, facts, at, receiver, names[field.field].kind);
         if (facts[receiver].kind == fitted_extent() || facts[receiver].kind == erased_extent())
             return check_extent_member(source, nodes, names, facts, at, used, field);

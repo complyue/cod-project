@@ -8113,7 +8113,8 @@ class BodyExtraction {
       if (operand.kind == Kind::field && (operand.text == "prefix" || operand.text == "leftover"))
         return known_raw_extent(*operand.children.front());
       return operand.kind == Kind::typed_expression && (operand.declaration_kind == "raw ptr" ||
-          (operand.children.size() == 2 && known_raw_extent(*operand.children.front())));
+          ((operand.declaration_kind.empty() || operand.children.size() == 2) &&
+           known_raw_extent(*operand.children.front())));
     }
 
     bool selected_regional_inline_array(const Expression &written, const CheckedOperation &source) const {
@@ -8164,35 +8165,41 @@ class BodyExtraction {
       return op;
     }
 
-    CheckedOperation fit_array(const Expression &expr) {
+    CheckedOperation fit_extent(const Expression &expr) {
       CheckedOperation op;
-      op.builtin = BuiltinOperation::fit_array;
+      op.builtin = BuiltinOperation::fit_extent;
       const auto &source = operand(expr, 0);
       if (source.type == Type::never) return abrupt_place(std::move(op));
       expect(source.type.kind == Type::raw_extent && *source.type.target == Type::void_type,
-             expr.at, "array fit requires an erased bounded extent");
+             expr.at, "fit requires an erased bounded extent");
       const auto owner = single_owner(source, expr.at);
       expect(owner_placement(owner) == OwnerPlacement::region, expr.at,
              "seed needs an erased extent in its actual region");
       const auto &written = expr.annotation->target ? *expr.annotation->target : *expr.annotation;
       const auto type = resolve_annotation(written, expr.at);
-      expect(type.kind == Type::array && declarations().bits_payload(declarations().arrays.at(type.identity).element),
-             expr.at, "seed needs the completed array layout for a shaped fit");
+      const bool shaped = expr.children.size() == 2;
+      expect(shaped ? type.kind == Type::array && declarations().bits_payload(declarations().arrays.at(type.identity).element)
+                    : scalar_type(type),
+             expr.at, shaped ? "seed needs the completed array layout for a shaped fit"
+                             : "seed needs a scalar target for a fixed-layout fit");
       op.type = raw_extent_type(type);
       op.operand_type = type;
       op.owners.insert(owner);
       op.view = op.nullable_view = true;
       op.read_only = source.read_only;
       op.targets.insert(null_target);
-      const auto count = bind_array_operand(*expr.children[1], Type::uint64, true, nullptr);
-      if (std::get<OperandCompletion>(count) == OperandCompletion::abrupt) return abrupt_place(std::move(op));
+      if (shaped) {
+        const auto count = bind_array_operand(*expr.children[1], Type::uint64, true, nullptr);
+        if (std::get<OperandCompletion>(count) == OperandCompletion::abrupt) return abrupt_place(std::move(op));
+      }
       return op;
     }
 
     CheckedOperation typed_expression(const Expression &expr) {
       if (expr.declaration_kind == "raw ptr") return erase_extent(expr);
+      if ((expr.declaration_kind.empty() || expr.children.size() == 2) &&
+          known_raw_extent(*expr.children.front())) return fit_extent(expr);
       if (expr.children.size() == 2) {
-        if (known_raw_extent(*expr.children.front())) return fit_array(expr);
         expect(expr.annotation->target && expr.children[1]->kind == Kind::name, expr.at,
                "a shaped array fit requires a bounded raw ptr void operand");
       }
