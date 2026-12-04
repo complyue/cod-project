@@ -5,7 +5,7 @@ using "./../syntax/ParserStorage.cod" {
     ExprNodes, FieldSelectionSites, inspect_field_selection, AssertionSites, inspect_bounded_erasure, BinarySites, inspect_binary, BinarySyntax { ArithmeticBinary },
     ArithmeticOperation { Addition }, ComparisonRelation { Equal }, no_node,
 };
-using "./../semantics/AggregateSchemas.cod" AggregateFacts;
+using "./../semantics/AggregateSchemas.cod" { AggregateFacts, graph_scalar_size };
 using "./../graph/ModuleExportStorage.cod" {
     BackedLayout, InterfaceRow,
     ModuleInterfaces, find_interface, named_region_interface, sum_type, enum_type, checked_sum_constructor,
@@ -24,6 +24,7 @@ using "./../semantics/OperandChecking.cod" { array_bounds_checked, uses_c_record
 using "./../semantics/OperandChecking.cod" {
     OperandFacts, has_value_product, scalar_kind, scalar_u8, never_result, independent_product_bits, independent_sum_bits,
     prepared_product_argument, selected_addition_call, erased_extent, absent_target, source_array_loan,
+    raw_layout_use, raw_layout_alignment, raw_layout_counted,
 };
 using "./../semantics/CaseSchemas.cod" {
     ConstructorCaseFacts, ConstructorCaseFact {
@@ -110,7 +111,8 @@ export data ObjectAggregateOperation =
     CopyCField { offset:UInt64, width:UInt64, } |
     InitializeStoredExtent { operand:UInt64, offset:UInt64, next:UInt64, offset32:UInt64, offset64:UInt64, } |
     ProjectStoredExtent { receiver:UInt64, owner_site:UInt64, offset:UInt64, offset32:UInt64, offset64:UInt64, } |
-    EraseRegionalByteArray { operand:UInt64, };
+    EraseRegionalByteArray { operand:UInt64, } |
+    MeasureRawLayout { receiver:UInt64, size32:UInt64, size64:UInt64, stride:UInt64, };
 export array ObjectAggregateSites[UInt64]:ObjectAggregateOperation;
 
 # The syntax-indexed operations precede the recipes. Recipe offsets use the
@@ -915,6 +917,43 @@ func field_erasure_bytes(cases:const ConstructorCaseFacts in C,
 }
 
 # Consume checked sites and defining geometry, with no body visitor.
+func prepare_raw_layout(facts:const OperandFacts in F, layouts:const AggregateFacts in L,
+    interfaces:const ModuleInterfaces in I, published:UInt64, plans:ObjectAggregateSites in P,
+    at:UInt64, layout_use:UInt64, graph_target:BackedLayout in T) -> bool
+    where {const owner F, const owner L, const owner I, owner P, owner T} {
+    ref query_type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
+    val receiver <- facts[at].word_offset;
+    val element <- facts[receiver].array_scalar;
+    if (element != 0:UInt8) {
+        (plans[at] <- make MeasureRawLayout {
+            receiver <- receiver; size32 <- 8:UInt64; size64 <- 8:UInt64;
+            stride <- if (layout_use == raw_layout_counted()) {
+                if (element == scalar_u8()) { 1:UInt64 } else { 8:UInt64 }
+            } else { 0:UInt64 }
+        }):void
+    } else {
+        query_type.kind <- facts[receiver].scalar_backing;
+        query_type.defining_module <- facts[receiver].identity_module;
+        query_type.identity <- facts[receiver].identity;
+        val scalar_bytes <- graph_scalar_size(query_type.kind);
+        if (scalar_bytes != 0:UInt64) {
+            (plans[at] <- make MeasureRawLayout {
+                receiver <- receiver; size32 <- scalar_bytes; size64 <- scalar_bytes; stride <- 0:UInt64
+            }):void
+        } else {
+            if (!read_record_layout(query_type, layouts, interfaces, published, graph_target)) return false;
+            val align <- layout_use == raw_layout_alignment();
+            (plans[at] <- make MeasureRawLayout {
+                receiver <- receiver;
+                size32 <- if (align) { (graph_target.align32) } else { (graph_target.size32) };
+                size64 <- if (align) { (graph_target.align64) } else { (graph_target.size64) };
+                stride <- 0:UInt64
+            }):void
+        }
+    };
+    return true
+}
+
 export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt64,
     cases:const ConstructorCaseFacts in C, links:const NameWork in N,
     facts:const OperandFacts in F, layouts:const AggregateFacts in L, views:const SuppliedViews in L,
@@ -960,10 +999,14 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
     val right_layout <- no_node();
     val result_words <- 0:UInt64;
     ref erasure = make AssertionSites { operand <- no_node(); annotation <- no_node() };
+    val layout_use <- 0:UInt64;
     for (back in 0:UInt64 .. used) {
         at <- used - back - 1:UInt64;
         if (!prepare_allocation(views, layouts, interfaces, local_types, prefixes, c_layouts, plans,
             at, uses_c_record_storage(facts, at))) return at;
+        layout_use <- raw_layout_use(facts, at);
+        if (layout_use != 0:UInt64 && !prepare_raw_layout(facts, layouts, interfaces, published, plans,
+            at, layout_use, graph_target)) return at;
         if (facts[at].kind == erased_extent() && inspect_bounded_erasure(nodes, revision, used, at, erasure)) {
             if (facts[erasure.operand].kind == source_array_loan()) {
                 (plans[at] <- make EraseRegionalByteArray { operand <- erasure.operand }):void

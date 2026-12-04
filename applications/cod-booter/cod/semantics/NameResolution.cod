@@ -313,7 +313,11 @@ export func raw_element_assertion(work:const NameWork in W, at:UInt64)
 export func permits_raw_element(work:const NameWork in W, at:UInt64)
     -> bool where {const owner W} {
     val use <- work[at].array_use % 8:UInt64;
-    return use == 4:UInt64 || use == 3:UInt64
+    return use == 4:UInt64 || use == 3:UInt64 || use == 5:UInt64
+}
+
+export func raw_pointer_selection(work:const NameWork in W, at:UInt64) -> bool where {const owner W} {
+    return work[at].array_use % 8:UInt64 == 5:UInt64
 }
 
 export func permits_raw_array(work:const NameWork in W, at:UInt64)
@@ -510,6 +514,8 @@ export func dbmr_publish_binding() -> UInt8 { return 67:UInt8 }
 export func static_owner_binding() -> UInt8 { return 68:UInt8 }
 export func intrinsic_array_family() -> UInt8 { return 69:UInt8 }
 export func static_array_literal_binding() -> UInt8 { return 70:UInt8 }
+export func layout_nbytes_spelling() -> UInt8 { return 71:UInt8 }
+export func layout_alignment_spelling() -> UInt8 { return 72:UInt8 }
 export func static_text_owner() -> UInt64 { return no_node() - 1:UInt64 }
 
 export func bound_dbmr_publication(names:const NameBindings in B, at:UInt64) -> bool where {const owner B} {
@@ -843,6 +849,30 @@ func is_size_member(source:const SourceBytes in S, nodes:const ExprNodes in N,
     return first <= past && past <= len(source) && past - first == 4:UInt64 &&
         source[first] == LOWER_S && source[first + 1:UInt64] == LOWER_I &&
         source[first + 2:UInt64] == LOWER_Z && source[first + 3:UInt64] == LOWER_E
+}
+
+func layout_member_spelling(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    used:UInt64, name:UInt64) -> UInt8 where {const owner S, const owner N} {
+    val first <- syntax_first(nodes, used, name);
+    val past <- syntax_past(nodes, used, name);
+    if (first > past || past > len(source)) return 0:UInt8;
+    val length <- past - first;
+    if ((length != 13:UInt64 && length != 16:UInt64) ||
+        source[first] != 108:UInt8 || source[first + 1:UInt64] != 97:UInt8 ||
+        source[first + 2:UInt64] != 121:UInt8 || source[first + 3:UInt64] != 111:UInt8 ||
+        source[first + 4:UInt64] != 117:UInt8 || source[first + 5:UInt64] != 116:UInt8 ||
+        source[first + 6:UInt64] != 95:UInt8) return 0:UInt8;
+    val suffix <- first + 7:UInt64;
+    if (length == 13:UInt64 && source[suffix] == 110:UInt8 && source[suffix + 1:UInt64] == 98:UInt8 &&
+        source[suffix + 2:UInt64] == 121:UInt8 && source[suffix + 3:UInt64] == 116:UInt8 &&
+        source[suffix + 4:UInt64] == 101:UInt8 && source[suffix + 5:UInt64] == 115:UInt8)
+        return layout_nbytes_spelling();
+    if (length == 16:UInt64 && source[suffix] == 97:UInt8 && source[suffix + 1:UInt64] == 108:UInt8 &&
+        source[suffix + 2:UInt64] == 105:UInt8 && source[suffix + 3:UInt64] == 103:UInt8 &&
+        source[suffix + 4:UInt64] == 110:UInt8 && source[suffix + 5:UInt64] == 109:UInt8 &&
+        source[suffix + 6:UInt64] == 101:UInt8 && source[suffix + 7:UInt64] == 110:UInt8 &&
+        source[suffix + 8:UInt64] == 116:UInt8) return layout_alignment_spelling();
+    return 0:UInt8
 }
 
 func is_raw_fill(source:const SourceBytes in S, nodes:const ExprNodes in N,
@@ -1470,7 +1500,7 @@ func resolve_type_annotation(source:const SourceBytes in S, nodes:const ExprNode
         val kind <- bindings[sites.target_type].kind;
         val local_loan <- local_mode == ReferenceLocal || local_mode == PointerLocal || local_mode == RawPointerLocal;
         val placed_reference <- local_loan && (readiness_reference ||
-            (local_mode == PointerLocal && source_call_scalar(kind)) || kind == sum_type() || kind == record_type() ||
+            ((local_mode == PointerLocal || local_mode == RawPointerLocal) && source_call_scalar(kind)) || kind == sum_type() || kind == record_type() ||
             kind == array_type() || text_type(kind) || type_application_binding(kind) ||
             (kind == ordinary_selection() && bindings[bindings[sites.target_type].declaration].imported_kind == array_export()));
         resolve_owner(source, nodes, bindings, work, state, sites.owner_name, owner_past, placed_reference);
@@ -2042,6 +2072,10 @@ func resolve_local(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     };
     if (mode == ValueLocal) { (state.inline_field_input <- initializer.index):void };
     val previous_reference_initializer <- state.lexical_reference_initializer;
+    if (mode == RawPointerLocal) {
+        val input <- ungrouped(nodes, state.syntax_revision, state.syntax_used, initializer.index);
+        (work[input].array_use <- with_raw_operand_use(work[input].array_use, 5:UInt64)):void
+    };
     if (mode == ReferenceLocal) {
         work[initializer.index].array_use <- with_raw_array_binding(work[initializer.index].array_use);
         ref receiver = make BindingSites {
@@ -3913,6 +3947,8 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     if (is_size_member(source, nodes, at, field.index)) {
                         bindings[field.index].kind <- size_member_spelling();
                         (work[target.index].array_use <- with_raw_array_receiver(work[target.index].array_use)):void
+                    } else {
+                        (bindings[field.index].kind <- layout_member_spelling(source, nodes, at, field.index)):void
                     };
                     if (name_syntax(nodes, at, target.index) == OrdinaryName) {
                         bindings[target.index].scope <- state.scope_node;

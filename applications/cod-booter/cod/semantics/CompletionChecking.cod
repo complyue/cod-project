@@ -2,7 +2,7 @@ using "./NameResolution.cod" { owned_region_binding, region_identity, callable_b
 using "./OperandChecking.cod" { region_consumption_link, region_publication_retry };
 using "./OperandChecking.cod" { checks_text_assertion, operand_text_intrinsic };
 using "./OperandChecking.cod" { case_item_status, case_match_kind, case_body_use, case_end_reachability, addition_call_kind };
-using "./OperandChecking.cod" { array_bounds_checked, has_byte_place, has_local_handle_loan, has_scoped_aggregate_loan };
+using "./OperandChecking.cod" { array_bounds_checked, has_byte_place, has_local_handle_loan, has_scoped_aggregate_loan, raw_layout_use, raw_layout_counted };
 using "./OperandChecking.cod" array_slot_loan;
 using "./OperandChecking.cod" bound_host_working_directory;
 using "./OperandChecking.cod" { selected_addition_call, builtin_addition_call };
@@ -2224,6 +2224,9 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     if (array_bounds_checked(facts, at))
         return route_failure(nodes, names, links, facts, sites, at, used, revision,
             index_out_of_bounds_identity(), 0:UInt8, possible_failure());
+    if (operands_complete && raw_layout_use(facts, at) == raw_layout_counted())
+        return route_failure(nodes, names, links, facts, sites, at, used, revision,
+            invalid_capacity_identity(), 0:UInt8, possible_failure());
     if (operands_complete && facts[at].allocation_owner != no_node()) {
         val generic <- at < views.size && (case views[at] of { BoundGenericCall -> true; _ -> false });
         if ((allocated_source_array(facts, at) || generic) && delayed && !synchronous_array_allocation)
@@ -3189,7 +3192,9 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
                 }
             } else {};
             event <- sites[at].event;
-            routed <- (array_summary || (text_allocation_summary && ((operand_text_intrinsic(facts, at) == (builder_append_export():UInt64) || operand_text_intrinsic(facts, at) == (text_slice_export():UInt64)) || facts[at].text_method != no_node()))) &&
+            routed <- (array_summary ||
+                (category == invalid_capacity_identity() && raw_layout_use(facts, at) == raw_layout_counted()) ||
+                (text_allocation_summary && ((operand_text_intrinsic(facts, at) == (builder_append_export():UInt64) || operand_text_intrinsic(facts, at) == (text_slice_export():UInt64)) || facts[at].text_method != no_node()))) &&
                 (event == possible_failure() || event == definite_failure());
             if ((routed || (!text_allocation_summary && !slice_summary && is_failure_statement(nodes, at))) &&
                 sites[at].category_module == 0:UInt64 && sites[at].category == category) {

@@ -6633,8 +6633,27 @@ class BodyExtraction {
       if (expr.declaration_kind == "raw ptr") {
         expect(!expr.receiving && !supplied_body() && expr.children.size() == 1 && expr.binding == "=",
                expr.at, "seed needs an initialized local bounded extent");
-        const auto &source = extract(*expr.children.front());
+        const auto &source = extract(*expr.children.front(), false, false, OperandUse::raw_slot);
         if (source.type == Type::never) return abrupt_place();
+        if (source.type == Type::null_ref || (source.indexed_target && source.type.kind != Type::raw_extent)) {
+          expect(expr.annotation && (!expr.owner_name.empty() || !source.owners.empty()), expr.at,
+                 "a raw target selection requires an explicit target type and actual owner");
+          const auto target = resolve_annotation(*expr.annotation, expr.at);
+          const auto owner = expr.owner_name.empty() ? single_owner(source, expr.at) : named_owner(expr.owner_name, expr.at);
+          expect(source.owners.empty() || single_owner(source, expr.at) == owner, expr.at,
+                 "a raw pointer binding must preserve its actual owner");
+          const bool selected = source.type != Type::null_ref;
+          if (selected)
+            expect(source.view && source.type == target && !source.targets.contains(null_target) &&
+                   (expr.read_only || !source.read_only) && owner_placement(owner) == OwnerPlacement::region,
+                   expr.at, "seed needs a selected inline element of the declared type and access in its region");
+          const auto raw = raw_extent_type(target);
+          const auto local = declare(expr.at, expr.text, raw, false, expr.read_only, true, owner);
+          body_.instance.bindings.at(local.binding).nullable = !selected;
+          auto op = local_declaration(raw, local, false);
+          if (selected) op.builtin = BuiltinOperation::select_raw_element;
+          return op;
+        }
         expect(source.type.kind == Type::raw_extent && source.view, expr.at,
                "raw pointer initialization requires a bounded extent");
         if (expr.annotation)
@@ -8281,8 +8300,36 @@ class BodyExtraction {
       return op;
     }
 
+    CheckedOperation raw_layout(const Expression &expr, const CheckedOperation &source, BuiltinOperation operation) const {
+      const auto &target = *source.type.target;
+      const auto owner = single_owner(source, expr.at);
+      const auto placement = owner_placement(owner);
+      const bool array = target.kind == Type::array;
+      expect(array || scalar_type(target) || target.kind == Type::product || target.kind == Type::sum,
+             expr.at, "a layout query requires a concrete raw target type");
+      expect(operation == BuiltinOperation::layout_alignment ||
+             array == (operation == BuiltinOperation::layout_array_bytes), expr.at,
+             array ? "an array layout size requires an explicit element count"
+                   : "a fixed-layout target takes no element count");
+      if (array)
+        expect(declarations().bits_payload(declarations().arrays.at(target.identity).element), expr.at,
+               "seed needs the represented element layout for a shaped raw query");
+      if (target.kind == Type::product || target.kind == Type::sum)
+        expect(placement == OwnerPlacement::region, expr.at,
+               "seed raw aggregate layout queries require an actual regional placement");
+      CheckedOperation op;
+      op.type = Type::uint64;
+      op.operand_type = target;
+      op.builtin = operation;
+      op.regional_storage = placement == OwnerPlacement::region;
+      return op;
+    }
+
     CheckedOperation field(const Expression &expr, const CheckedOperation &base) {
       if (base.type.kind == Type::raw_extent) {
+        if (expr.text == "layout_nbytes" || expr.text == "layout_alignment")
+          return raw_layout(expr, base, expr.text == "layout_nbytes" ? BuiltinOperation::layout_bytes
+                                                                    : BuiltinOperation::layout_alignment);
         expect(base.view && !base.targets.contains(null_target), expr.at,
                "extent geometry requires a selected present range");
         CheckedOperation op;
@@ -10728,8 +10775,27 @@ class BodyExtraction {
       case Kind::unary: return eager_operator_site(expr) ? call(expr).value() : eager(expr);
       case Kind::call:
         return call(expr, discard_iteration_result ? CallSite::exception_source : CallSite::value).value();
-      case Kind::value_call:
+      case Kind::value_call: {
+        const auto &callee = ungrouped_expression(*expr.children.front());
+        if (callee.kind == Kind::field && callee.text == "layout_nbytes") {
+          const auto &receiver = extract(*callee.children.front());
+          if (receiver.type == Type::never) {
+            CheckedOperation query;
+            query.builtin = BuiltinOperation::layout_array_bytes;
+            return abrupt_place(query);
+          }
+          if (receiver.type.kind == Type::raw_extent) {
+            expect(expr.children.size() == 2 && !expr.has_here_body(), expr.at,
+                   "an array layout query requires one count");
+            auto query = raw_layout(expr, receiver, BuiltinOperation::layout_array_bytes);
+            const auto count = bind_array_operand(*expr.children[1], Type::uint64, true, nullptr);
+            if (std::get<OperandCompletion>(count) == OperandCompletion::abrupt) return abrupt_place(query);
+            record_exception_departure(ExceptionCategory::invalid_capacity);
+            return query;
+          }
+        }
         return call_function_value(expr);
+      }
       case Kind::make_exception:
         expect(discard_iteration_result, expr.at, "seed needs an owning or discarded exception destination");
         return exception_construction(expr);
