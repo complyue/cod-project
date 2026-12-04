@@ -47,6 +47,8 @@ cod_llvm_object_result cod_llvm_emit_object(LLVMModuleRef module);
 bool cod_llvm_measure_abi(LLVMTargetDataRef target, cod_llvm_abi_layout *result);
 /* Requires native target registration. No object module or assembler is needed. */
 bool cod_llvm_measure_native_abi(cod_llvm_abi_layout *result);
+/* Install the same target triple and layout used by object emission. */
+bool cod_llvm_configure_object_target(LLVMModuleRef module);
 /* Publish the complete buffer by replacing the destination on the same filesystem. */
 bool cod_llvm_publish_object(LLVMMemoryBufferRef object, const char *path);
 

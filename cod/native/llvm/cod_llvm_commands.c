@@ -1,4 +1,6 @@
 #include "../../lang_llvm_commands_c.h"
+#include "../../lang_dbmr_llvm_c.h"
+#include "../../lang_llvm_object_c.h"
 #include "../../lang_text_literal.h"
 #include "../../lang_intrinsic_catalog.h"
 #include "../../runtime/cod_lang_runtime.h"
@@ -1172,6 +1174,117 @@ static bool cod_llvm_construct_region(cod_llvm_construction *state, cod_llvm_com
   }
 }
 
+static bool cod_llvm_dbmr_literal(const cod_llvm_command_unit *unit, uint64_t index, cod_llvm_dbmr_text *out) {
+  if (!index || index > unit->literal_count || !unit->literals) return false;
+  const cod_llvm_literal_spelling item = unit->literals[index - 1];
+  if (!item.bytes || !item.size) return false;
+  *out = (cod_llvm_dbmr_text){(const char *)item.bytes, item.size};
+  return true;
+}
+
+static bool cod_llvm_dbmr_shape_records(const cod_llvm_command_unit *unit, size_t *at, size_t end,
+    size_t count, cod_llvm_dbmr_shape *shape, cod_llvm_dbmr_shape *wide,
+    cod_llvm_dbmr_field *fields, cod_llvm_dbmr_field *wide_fields, cod_llvm_dbmr_member *members) {
+  if (end - *at < 2) return false;
+  cod_llvm_command head = cod_llvm_word_record(unit->records, (*at)++);
+  cod_llvm_command geometry = cod_llvm_word_record(unit->records, (*at)++);
+  if (head.opcode != COD_LLVM_DBMR_SHAPE || geometry.opcode != COD_LLVM_DBMR_GEOMETRY ||
+      head.a > CHAR_MAX || head.d > 1 || head.c > end - *at ||
+      !cod_llvm_dbmr_literal(unit, head.b, &shape->name)) return false;
+  shape->kind = (char)head.a;
+  shape->backed = head.d != 0;
+  shape->bytes = geometry.a;
+  shape->alignment = geometry.b;
+  shape->count = (size_t)head.c;
+  const bool record = cod_llvm_dbmr_record(shape->kind);
+  if (record || shape->kind == 'E') {
+    if (*at == end) return false;
+    cod_llvm_command definition = cod_llvm_word_record(unit->records, (*at)++);
+    if (definition.opcode != COD_LLVM_DBMR_DEFINITION || definition.c || definition.d ||
+        !cod_llvm_dbmr_literal(unit, definition.a, &shape->module)) return false;
+    if (shape->kind == 'E') {
+      if (!cod_llvm_dbmr_literal(unit, definition.b, &shape->backing)) return false;
+      shape->members = members;
+    } else {
+      if (definition.b) return false;
+      shape->fields = fields;
+    }
+  } else if (shape->kind != 'S' || shape->count || shape->backed) return false;
+  if (shape->count > end - *at) return false;
+  *wide = *shape;
+  wide->bytes = geometry.c;
+  wide->alignment = geometry.d;
+  if (record) wide->fields = wide_fields;
+  for (size_t i = 0; i < shape->count; ++i) {
+    cod_llvm_command value = cod_llvm_word_record(unit->records, (*at)++);
+    if (record) {
+      if (value.opcode != COD_LLVM_DBMR_FIELD || value.d / 16 >= count || (value.d & 3) == 3 ||
+          !cod_llvm_dbmr_literal(unit, value.a, &fields[i].name)) return false;
+      fields[i].target = (size_t)(value.d / 16);
+      fields[i].storage = "VRP"[value.d & 3];
+      fields[i].access = value.d & 4 ? 'C' : 'M';
+      fields[i].binding = value.d & 8 ? 'F' : 'V';
+      fields[i].offset = value.b;
+      wide_fields[i] = fields[i];
+      wide_fields[i].offset = value.c;
+    } else {
+      if (value.opcode != COD_LLVM_DBMR_MEMBER || value.d ||
+          !cod_llvm_dbmr_literal(unit, value.a, &members[i].name) ||
+          !cod_llvm_dbmr_literal(unit, value.b, &members[i].canonical)) return false;
+      members[i].code = value.c;
+    }
+  }
+  return true;
+}
+
+static bool cod_llvm_dbmr_schema_records(cod_llvm_construction *state, const cod_llvm_command_unit *unit,
+                                        size_t at, cod_llvm_command begin) {
+  LLVMBasicBlockRef current = LLVMGetInsertBlock(state->session->builder);
+  if (!state->current || !current || LLVMGetBasicBlockTerminator(current) || state->argument_count ||
+      unit->slots < 2 || begin.a >= unit->slots - 1 || begin.d || !begin.b ||
+      begin.b > begin.c / 2 || begin.c > unit->count - at ||
+      begin.b > PTRDIFF_MAX / (2 * sizeof(cod_llvm_dbmr_shape)) ||
+      begin.c > PTRDIFF_MAX / (2 * sizeof(cod_llvm_dbmr_field)) ||
+      begin.c > PTRDIFF_MAX / sizeof(cod_llvm_dbmr_member)) return false;
+  const size_t count = (size_t)begin.b, capacity = (size_t)begin.c, end = at + capacity;
+  cod_llvm_dbmr_shape *shapes = calloc(count * 2, sizeof(*shapes));
+  cod_llvm_dbmr_field *fields = calloc(capacity * 2, sizeof(*fields));
+  cod_llvm_dbmr_member *members = calloc(capacity, sizeof(*members));
+  bool ready = false;
+  if (shapes && fields && members) {
+    size_t used = 0;
+    bool parsed = true;
+    for (size_t i = 0; parsed && i < count; ++i) {
+      parsed = cod_llvm_dbmr_shape_records(unit, &at, end, count, &shapes[i], &shapes[i + count],
+          fields + used, fields + capacity + used, members + used);
+      used += shapes[i].count;
+    }
+    if (parsed && at == end && shapes[0].kind == 'R') {
+      LLVMModuleRef module = state->session->module;
+      if ((*LLVMGetTarget(module) && *LLVMGetDataLayoutStr(module)) || cod_llvm_configure_object_target(module)) {
+        LLVMValueRef narrow = cod_llvm_emit_dbmr_schema(module, 32, shapes, count);
+        LLVMValueRef wide = cod_llvm_emit_dbmr_schema(module, 64, shapes + count, count);
+        if (narrow && wide) {
+          cod_llvm_write_word(state, begin.a, LLVMConstPtrToInt(narrow, state->word));
+          cod_llvm_write_word(state, begin.a + 1, LLVMConstPtrToInt(wide, state->word));
+          ready = true;
+        }
+      }
+    }
+  }
+  free(members);
+  free(fields);
+  free(shapes);
+  return ready;
+}
+
+static LLVMValueRef cod_llvm_dbmr_select(cod_llvm_construction *state, uint64_t pair, LLVMValueRef width) {
+  LLVMBuilderRef builder = state->session->builder;
+  LLVMValueRef narrow = cod_llvm_read_address(state, pair), wide = cod_llvm_read_address(state, pair + 1);
+  LLVMValueRef selected = LLVMBuildICmp(builder, LLVMIntEQ, width, cod_llvm_word(state, 32), "");
+  return LLVMBuildSelect(builder, selected, narrow, wide, "");
+}
+
 static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_llvm_command command) {
   LLVMBuilderRef builder = state->session->builder;
   const uint64_t a = command.a, b = command.b, c = command.c, d = command.d;
@@ -1528,6 +1641,34 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
       cod_llvm_write_word(state, a, status);
       LLVMValueRef address = LLVMBuildLoad2(builder, state->pointer, result, "");
       cod_llvm_write_word(state, a + 1, LLVMBuildPtrToInt(builder, address, state->word, ""));
+      return true;
+    }
+    case COD_LLVM_DBMR_OPEN: {
+      if (slots < 2 || a >= slots - 1 || b >= slots || c >= slots || d >= slots - 1) return false;
+      cod_llvm_supply_exception_site(state);
+      LLVMValueRef result = cod_llvm_allocate_words(state, 1);
+      LLVMBuildStore(builder, LLVMConstNull(state->pointer), result);
+      LLVMTypeRef types[] = {state->pointer, state->word, state->pointer, state->pointer};
+      LLVMValueRef width = cod_llvm_read_word(state, c);
+      LLVMValueRef file = cod_llvm_text_bytes(state, cod_llvm_read_address(state, b));
+      LLVMValueRef args[] = {file, width, cod_llvm_dbmr_select(state, d, width), result};
+      LLVMValueRef status = cod_llvm_runtime_call(state, "cod_lang_dbmr_open", state->word, types, args, 4);
+      cod_llvm_write_word(state, a, status);
+      LLVMValueRef owner = LLVMBuildLoad2(builder, state->pointer, result, "");
+      cod_llvm_write_word(state, a + 1, LLVMBuildPtrToInt(builder, owner, state->word, ""));
+      return true;
+    }
+    case COD_LLVM_DBMR_PUBLISH: {
+      if (slots < 2 || a >= slots || b >= slots || c >= slots || d >= slots - 1) return false;
+      cod_llvm_supply_exception_site(state);
+      LLVMValueRef owner = cod_llvm_read_address(state, b);
+      LLVMValueRef width = cod_llvm_runtime_call(state, "cod_lang_graph_region_ptr_bits",
+                                                  state->word, &state->pointer, &owner, 1);
+      LLVMTypeRef types[] = {state->pointer, state->pointer, state->pointer};
+      LLVMValueRef file = cod_llvm_text_bytes(state, cod_llvm_read_address(state, c));
+      LLVMValueRef args[] = {owner, file, cod_llvm_dbmr_select(state, d, width)};
+      cod_llvm_write_word(state, b, cod_llvm_word(state, 0));
+      cod_llvm_write_word(state, a, cod_llvm_runtime_call(state, "cod_lang_dbmr_publish", state->word, types, args, 3));
       return true;
     }
     case COD_LLVM_BUILDER_CREATE: {
@@ -2054,8 +2195,13 @@ static bool cod_llvm_build_unit(cod_llvm_construction *state) {
     if (!function->value || function->unit != state->unit_index) return false;
     state->blocks[command.a] = LLVMAppendBasicBlockInContext(session->context, function->value, "");
   }
-  for (size_t i = 0; i < unit->count; ++i)
-    if (!cod_llvm_construct_command(state, cod_llvm_word_record(unit->records, i))) return false;
+  for (size_t i = 0; i < unit->count; ++i) {
+    const cod_llvm_command command = cod_llvm_word_record(unit->records, i);
+    if (command.opcode == COD_LLVM_DBMR_SCHEMA) {
+      if (!cod_llvm_dbmr_schema_records(state, unit, i + 1, command)) return false;
+      i += (size_t)command.c;
+    } else if (!cod_llvm_construct_command(state, command)) return false;
+  }
   return state->argument_count == 0;
 }
 

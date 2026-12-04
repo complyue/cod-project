@@ -410,6 +410,8 @@ The Linux seed implements consuming `publish(owner, path)` and readonly `make co
 
 The validator checks each reachable target against the retained graph extent before use and handles cycles and sharing by interpretation and offset. Arrays, sums, stored extent offers, text fields and unrepresented nominal layouts retain a located seed limit. Unreachable raw backing remains in the image's retained extent. [Graph completion and validation](../../../design/ConstructionAndAcquisition.md#building-and-maintaining-dbmr-versions)
 
+The seed and the native object command backend use the same LLVM emitter for the schema description and validator. The backend takes prepared geometry and defining names for each reachable shape. Its open command selects the descriptor by the written expected width. Its publish command selects by the consumed owner's actual width. Checked source lowering for these commands and recipe production for imported named roots remain open.
+
 Filename conversion runs before publication takes custody. A collision or other filesystem I/O fault after entry raises `IOException` and consumes the builder. Space and quota failures raise `DiskSpaceExhaustedError`. A rejected image interpretation raises `TypeAssertionFailedError`. When the runtime reaches the graph header, it checks the expected width before reading typed roots. A width mismatch remains a caller precondition under [P-853](../../../design/DesignAuthorityRegistry.md#p-853). [DBMR modes](../../../design/ConstructionAndAcquisition.md#dbmr-modes)
 
 ### Parsing the graph budget declaration
