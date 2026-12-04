@@ -4,6 +4,9 @@
 #include "lang_llvm_commands_c.h"
 #include "lang_llvm_object_c.h"
 
+#include <float.h>
+#include <limits.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -21,6 +24,60 @@ COMMAND_OFFSET(b);
 COMMAND_OFFSET(c);
 COMMAND_OFFSET(d);
 #undef COMMAND_OFFSET
+
+_Static_assert(sizeof(float) == sizeof(uint32_t) && FLT_RADIX == 2 && FLT_MANT_DIG == 24, "expected binary32");
+_Static_assert(sizeof(double) == sizeof(uint64_t) && DBL_MANT_DIG == 53, "expected binary64");
+
+static uint64_t binary32_word(float value) {
+  uint32_t bits;
+  memcpy(&bits, &value, sizeof(bits));
+  return bits;
+}
+
+static uint64_t binary64_word(double value) {
+  uint64_t bits;
+  memcpy(&bits, &value, sizeof(bits));
+  return bits;
+}
+
+cod_native_status cod_native_llvm_decimal_bits_impl(cod_native_llvm_decimal_bits_view0 source,
+    uint64_t first, uint64_t past, uint8_t width, uint64_t *result) {
+  *result = UINT64_MAX;
+  const uint8_t *bytes = cod_native_llvm_decimal_bits_view0_data(source);
+  if (!bytes || first >= past || past > source.count || past > SIZE_MAX || past - first > UINT_MAX ||
+      (width != 32 && width != 64)) return COD_NATIVE_OK;
+
+  /* The CoD lexer has accepted the signed decimal spelling in this span. */
+  LLVMContextRef context = LLVMContextCreate();
+  LLVMTypeRef type = width == 32 ? LLVMFloatTypeInContext(context) : LLVMDoubleTypeInContext(context);
+  LLVMValueRef literal = LLVMConstRealOfStringAndSize(type, (const char *)bytes + first, (unsigned)(past - first));
+  LLVMBool loses_info;
+  const double value = LLVMConstRealGetDouble(literal, &loses_info);
+  if (!loses_info && isfinite(value)) {
+    *result = width == 32 ? binary32_word((float)value) : binary64_word(value);
+  }
+  LLVMContextDispose(context);
+  return COD_NATIVE_OK;
+}
+
+cod_native_status cod_native_llvm_exact_integer_float_impl(uint64_t magnitude, uint8_t negative, uint8_t width,
+    uint64_t *result) {
+  if (width == 32) {
+    const float value = (float)magnitude;
+    *result = binary32_word(negative ? -value : value);
+  } else {
+    const double value = (double)magnitude;
+    *result = binary64_word(negative ? -value : value);
+  }
+  return COD_NATIVE_OK;
+}
+
+cod_native_status cod_native_llvm_widen_binary32_impl(uint32_t bits, uint64_t *result) {
+  float value;
+  memcpy(&value, &bits, sizeof(value));
+  *result = binary64_word((double)value);
+  return COD_NATIVE_OK;
+}
 
 cod_native_status cod_native_lexical_span_host_impl(uint8_t *result) {
 #if defined(__linux__)

@@ -1,3 +1,5 @@
+using "./../NativeLLVM.cod" { llvm_decimal_bits, llvm_exact_integer_float, llvm_widen_binary32 };
+using "./NameResolution.cod" { builtin_f32, builtin_f64 };
 using "./../syntax/ParserStorage.cod" earlier_region_option;
 using "ASCII" ASCII { LOWER_A, LOWER_B, LOWER_G, LOWER_M, LOWER_E, LOWER_F, LOWER_I, LOWER_L, LOWER_N, LOWER_O, LOWER_P, LOWER_R, LOWER_S, LOWER_T, LOWER_V, LOWER_X, LOWER_Y };
 using "./NameResolution.cod" sum_constructor_binding;
@@ -65,7 +67,7 @@ using "./../syntax/ParserStorage.cod" { DirectInvocationSyntax { DirectInvocatio
 using "./../SourceStorage.cod" SourceBytes;
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./../syntax/ParserStorage.cod" ExprPayload {
-    IntegerLiteral, TypedIntegerLiteral, NameReference, Call, EmptyCall, ReturnValue, ReturnVoid, RangeHeader, RangeLoop, Parenthesized,
+    IntegerLiteral, TypedIntegerLiteral, DecimalLiteral, CheckedTypeAssertion, NameReference, Call, EmptyCall, ReturnValue, ReturnVoid, RangeHeader, RangeLoop, Parenthesized,
     BooleanLiteral, TextLiteral, NullLiteral, DiscardedExpression, BreakValue, BreakVoid, CaseFallthrough,
     CaseFailure, RaiseValue, RaisePending, NamedThrow, PredicateAssertion, ReturningCondition,
     ScopedProcedureDefinition, BindSymbolEffect, BlockItem,
@@ -192,7 +194,8 @@ using "./NameResolution.cod" TypeAssertionSelection { FoldedAssertionOperand, Co
 using "./AggregateSchemas.cod" AggregateFacts;
 using "./DeclarationTypes.cod" { type_module, type_identity, DeclaredType, describe_type, describe_record_member, lexical_builder_conforms,
     local_sum_constructor, SumConstructorPosition,
-    selected_brand_kind, brand_backing, positive_integer_fits, numeric_literal_code, integer_literal_fits, integer_literal_bits };
+    selected_brand_kind, brand_backing, positive_integer_fits, numeric_literal_code, floating_literal_range,
+    integer_literal_fits, integer_literal_bits };
 using "./CaseSchemas.cod" {
     ConstructorCaseFacts, prepare_imported_indexed_loan,
     ConstructorCaseFact { IndexedCaseSubject, DirectCaseSubject, ValueCaseSubject, FieldLoanCaseSubject, ReceiptCaseSubject, CaseSumFormal, ConstructedSumLoan, GuardedSumField, ValueProductFormal,
@@ -218,6 +221,7 @@ using "./NativeDeclarations.cod" {
 };
 using "./NativeDeclarations.cod" {
     ArraySlotElement, ArraySlotElement {
+        Float32ArrayElement, Float64ArrayElement,
         ByteArrayElement, SumArrayElement, UInt64ArrayElement, ProductArrayElement, BoolArrayElement,
         EnumArrayElement, BrandedWordArrayElement, UInt32ArrayElement, Int32ArrayElement, Int64ArrayElement, StringArrayElement,
     },
@@ -266,7 +270,7 @@ export data OperandFact {
     array_scalar:UInt8,
     array_index_backing:UInt8,
     array_intrinsic:bool,
-    array_literal_elements:UInt8,
+    array_literal_elements:UInt32,
     target_readonly:UInt8,
     needs_target:UInt8,
     target_presence:UInt8,
@@ -862,6 +866,9 @@ func scalar_i32() -> UInt8 { return 32:UInt8 }
 export func erased_extent() -> UInt8 { return 33:UInt8 }
 export func fitted_extent() -> UInt8 { return 34:UInt8 }
 func unresolved_array_literal() -> UInt8 { return 35:UInt8 }
+export func scalar_f32() -> UInt8 { return 36:UInt8 }
+export func scalar_f64() -> UInt8 { return 37:UInt8 }
+func unresolved_decimal() -> UInt8 { return 38:UInt8 }
 func unproved_generic_body() -> UInt8 { return 167:UInt8 }
 
 func nominal_source_loan(kind:UInt8) -> bool {
@@ -878,8 +885,11 @@ func nul_present() -> UInt8 { return 2:UInt8; }
 # The invocation backs this immutable loan independently of any lexical owner.
 func host_arguments_owner() -> UInt64 { return no_node() - 2:UInt64 }
 export func scalar_kind(kind:UInt8) -> bool {
-    return kind == scalar_bool() || kind == scalar_enum() || brand_type(kind) || fixed_integer_kind(kind)
+    return kind == scalar_bool() || kind == scalar_enum() || brand_type(kind) || fixed_integer_kind(kind) ||
+        floating_scalar(kind)
 }
+
+func floating_scalar(kind:UInt8) -> bool { return kind == scalar_f32() || kind == scalar_f64() }
 
 func signed_integer_kind(kind:UInt8) -> bool {
     return kind == scalar_i64() || kind == scalar_i32()
@@ -1033,7 +1043,7 @@ func set_fact(facts:OperandFacts in F, at:UInt64, kind:UInt8, reception:UInt8,
     facts[at].product_field <- no_node();
     facts[at].array_scalar <- 0:UInt8;
     facts[at].array_intrinsic <- false;
-    facts[at].array_literal_elements <- 0:UInt8;
+    facts[at].array_literal_elements <- 0:UInt32;
     facts[at].array_member <- no_node();
     facts[at].array_element_module <- 0:UInt64;
     facts[at].array_element_identity <- no_node();
@@ -1180,6 +1190,8 @@ export func declared_scalar(binding:UInt8) -> UInt8 {
     if (binding == builtin_u32()) return scalar_u32();
     if (binding == builtin_i64()) return scalar_i64();
     if (binding == builtin_i32()) return scalar_i32();
+    if (binding == builtin_f32()) return scalar_f32();
+    if (binding == builtin_f64()) return scalar_f64();
     if (binding == builtin_bool()) return scalar_bool();
     if (binding == enum_type()) return scalar_enum();
     if (brand_type(binding)) return binding;
@@ -1529,6 +1541,8 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, lin
     if (form != ValueFormal && form != ExplicitValueFormal && form != ReferenceFormal &&
         form != PointerFormal) return unproved_operand();
     val declared <- names[annotation].kind;
+    # Scalar floating formals need decimal applicability before defaulting.
+    if (declared == builtin_f32() || declared == builtin_f64()) return unproved_operand();
     val brand <- selected_brand_kind(names, selected, annotation);
     if (brand != 0:UInt8) {
         if (form != ValueFormal && form != ExplicitValueFormal) return unproved_operand();
@@ -1930,6 +1944,8 @@ func slot_element_kind(element:ArraySlotElement) -> UInt8 {
     if (element == (UInt32ArrayElement:ArraySlotElement)) return scalar_u32();
     if (element == (Int32ArrayElement:ArraySlotElement)) return scalar_i32();
     if (element == (Int64ArrayElement:ArraySlotElement)) return scalar_i64();
+    if (element == (Float32ArrayElement:ArraySlotElement)) return scalar_f32();
+    if (element == (Float64ArrayElement:ArraySlotElement)) return scalar_f64();
     if (element == (StringArrayElement:ArraySlotElement)) return string_kind();
     if (element == (EnumArrayElement:ArraySlotElement)) return scalar_enum();
     if (element == (BrandedWordArrayElement:ArraySlotElement)) return numeric_brand_type();
@@ -8307,6 +8323,8 @@ func interface_scalar(kind:UInt8) -> UInt8 {
     if (kind == scalar_u64()) return builtin_u64();
     if (kind == scalar_i64()) return builtin_i64();
     if (kind == scalar_i32()) return builtin_i32();
+    if (kind == scalar_f32()) return builtin_f32();
+    if (kind == scalar_f64()) return builtin_f64();
     if (kind == scalar_bool()) return builtin_bool();
     return 0:UInt8
 }
@@ -11185,6 +11203,7 @@ func check_comparison(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UI
     where {const owner N, owner F, const owner B} {
     val left <- binary.left_operand;
     val right <- binary.right_operand;
+    if (floating_scalar(facts[left].kind) || floating_scalar(facts[right].kind)) return wrong_operand_type();
     val equality <- binary.relation == Equal || binary.relation == Unequal;
     val literal_issue <- complete_numeric_peer(facts, left, right, equality);
     if (literal_issue != 0:UInt8) return literal_issue;
@@ -13881,13 +13900,31 @@ func check_sum_constructor_use(nodes:const ExprNodes in N, names:const NameBindi
     return invalid_operand_tree()
 }
 
+func integer_fits_binary(magnitude:UInt64, width:UInt8) -> bool {
+    val exact_limit <- if (width == 32:UInt8) { 16777216:UInt64 } else { 9007199254740992:UInt64 };
+    val significant <- magnitude;
+    for (unused in 0:UInt64 .. 64:UInt64) {
+        if (significant <= exact_limit) return true;
+        if (significant % 2:UInt64 != 0:UInt64) return false;
+        (significant <- significant / 2:UInt64):void
+    };
+    return false
+}
+
+func floating_width(kind:UInt8) -> UInt8 {
+    return if (kind == scalar_f32()) { 32:UInt8 } else { 64:UInt8 }
+}
+
 func integer_default_backing(links:const NameWork in L, first:UInt64, magnitude:UInt64, negative:bool) -> UInt8
     where {const owner L} {
     val item <- first;
     val backing <- 0:UInt8;
+    val kind <- 0:UInt8;
     for (unused in 0:UInt64 .. links.size) {
         if (item >= links.size) return 0:UInt8;
         backing <- links[item].scalar_backing;
+        kind <- declared_scalar(backing);
+        if (floating_scalar(kind) && integer_fits_binary(magnitude, floating_width(kind))) return backing;
         if (fixed_integer_kind(declared_scalar(backing)) && integer_literal_fits(magnitude, negative, backing))
             return backing;
         (item <- links[item].next):void
@@ -13920,10 +13957,69 @@ func check_integer_operand(names:const NameBindings in B, links:const NameWork i
         (kind <- declared_scalar(selected)):void
     };
     val backing <- interface_scalar(kind);
+    if (floating_scalar(kind)) {
+        val width <- floating_width(kind);
+        if (!integer_fits_binary(magnitude, width)) return numeric_literal_code();
+        set_result(facts, at, kind);
+        facts[at].value_bits <- llvm_exact_integer_float(magnitude, negative, width);
+        (facts[at].constant_value <- 1:UInt8):void;
+        return 0:UInt8
+    };
     if (!integer_literal_fits(magnitude, negative, backing)) return numeric_literal_code();
     set_result(facts, at, kind);
     facts[at].value_bits <- integer_literal_bits(magnitude, negative, backing);
     facts[at].constant_value <- 1:UInt8;
+    return 0:UInt8
+}
+
+func decimal_default_bits(source:const SourceBytes in S, links:const NameWork in L, defaults:UInt64,
+    first:UInt64, past:UInt64, selected:UInt8 in K) -> UInt64
+    where {const owner S, const owner L, owner K} {
+    val item <- defaults;
+    val typed <- false;
+    val kind <- 0:UInt8;
+    val bits <- no_node();
+    for (unused in 0:UInt64 .. links.size) {
+        if (item == no_node() || item >= links.size) {
+            if (typed) return no_node();
+            selected <- scalar_f64();
+            return llvm_decimal_bits(source, first, past, 64:UInt8)
+        };
+        kind <- declared_scalar(links[item].scalar_backing);
+        if (floating_scalar(kind)) {
+            typed <- true;
+            bits <- llvm_decimal_bits(source, first, past, floating_width(kind));
+            if (bits != no_node()) {
+                selected <- kind;
+                return bits
+            }
+        };
+        item <- links[item].next
+    };
+    return no_node()
+}
+
+func check_decimal_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, links:const NameWork in L,
+    facts:OperandFacts in F, at:UInt64, used:UInt64) -> UInt8
+    where {const owner S, const owner N, const owner L, owner F} {
+    val first <- syntax_first(nodes, used, at);
+    val past <- syntax_past(nodes, used, at);
+    if (links[at].integer_context == ArrayElementIntegerContext) {
+        val narrow <- llvm_decimal_bits(source, first, past, 32:UInt8);
+        val wide <- llvm_decimal_bits(source, first, past, 64:UInt8);
+        if (wide == no_node()) return floating_literal_range();
+        # No nominal identity exists until the width is selected. Keep the
+        # two independently rounded words on this unresolved operand.
+        set_fact(facts, at, unresolved_decimal(), independent_value(), no_node(), narrow, 0:UInt8);
+        (facts[at].value_bits <- wide):void
+    } else {
+        ref kind = make UInt8 { 0:UInt8 };
+        val bits <- decimal_default_bits(source, links, links[at].numeric_defaults, first, past, kind);
+        if (bits == no_node()) return floating_literal_range();
+        set_result(facts, at, kind);
+        facts[at].value_bits <- bits;
+        (facts[at].constant_value <- 1:UInt8):void
+    };
     return 0:UInt8
 }
 
@@ -13934,10 +14030,29 @@ data ArrayLiteralEvidence {
     largest_negative:UInt64,
     has_negative:bool,
     has_numeral:bool,
+    has_decimal:bool,
+    binary32_fits:bool,
+    binary64_fits:bool,
+    decimal32_fits:bool,
 }
 
 func static_array_element_kind(kind:UInt8) -> bool {
-    return fixed_integer_kind(kind) || kind == scalar_bool() || kind == string_kind()
+    return fixed_integer_kind(kind) || floating_scalar(kind) || kind == scalar_bool() || kind == string_kind()
+}
+
+func accepts_array_constant(actual:UInt8, expected:UInt8) -> bool {
+    return actual == expected || widens_unsigned(actual, expected) ||
+        (actual == scalar_u8() && (expected == scalar_i64() || floating_scalar(expected))) ||
+        (actual == scalar_u32() && (expected == scalar_i64() || expected == scalar_f64())) ||
+        (actual == scalar_f32() && expected == scalar_f64())
+}
+
+func common_array_constant(left:UInt8, right:UInt8) -> UInt8 {
+    if (left == 0:UInt8 || accepts_array_constant(left, right)) return right;
+    if (accepts_array_constant(right, left)) return left;
+    if ((left == scalar_f32() && right == scalar_u32()) || (left == scalar_u32() && right == scalar_f32()))
+        return scalar_f64();
+    return 0:UInt8
 }
 
 func integer_syntax_negative(nodes:const ExprNodes in N, at:UInt64) -> bool where {const owner N} {
@@ -13957,75 +14072,84 @@ func collect_array_element(nodes:const ExprNodes in N, facts:const OperandFacts 
     if (kind == unresolved_integer()) {
         evidence.has_numeral <- true;
         val magnitude <- facts[at].value_bits;
+        evidence.binary32_fits <- evidence.binary32_fits && integer_fits_binary(magnitude, 32:UInt8);
+        evidence.binary64_fits <- evidence.binary64_fits && integer_fits_binary(magnitude, 64:UInt8);
         if (integer_syntax_negative(nodes, at)) {
             evidence.has_negative <- true;
             if (magnitude > evidence.largest_negative) { (evidence.largest_negative <- magnitude):void }
         } else {
             if (magnitude > evidence.largest_positive) { (evidence.largest_positive <- magnitude):void }
         }
+    } else { if (kind == unresolved_decimal()) {
+        evidence.has_decimal <- true;
+        (evidence.decimal32_fits <- evidence.decimal32_fits && facts[at].identity != no_node()):void
     } else {
         val constant <- case nodes[at:AstRow] of {
             Occupied { val syntax <- node, } -> case syntax.payload of {
                 BooleanLiteral -> true;
                 TextLiteral -> true;
                 TypedIntegerLiteral -> facts[at].constant_value != 0:UInt8;
+                CheckedTypeAssertion -> facts[at].constant_value != 0:UInt8;
                 _ -> false
             };
             _ -> false
         };
         if (!constant || !static_array_element_kind(kind)) return array_literal_needs_constant();
         if (expected != 0:UInt8) {
-            if (kind != expected && !widens_unsigned(kind, expected)) return wrong_operand_type()
+            if (!accepts_array_constant(kind, expected)) return wrong_operand_type()
         } else {
-            val previous <- evidence.typed;
-            if (previous == 0:UInt8 || widens_unsigned(previous, kind)) {
-                (evidence.typed <- kind):void
-            } else {
-                if (kind != previous && !widens_unsigned(kind, previous)) return wrong_operand_type()
-            }
+            val joined <- common_array_constant(evidence.typed, kind);
+            if (joined == 0:UInt8) return wrong_operand_type();
+            (evidence.typed <- joined):void
         }
-    };
+    } };
     (evidence.count <- evidence.count + 1:UInt64):void;
     return 0:UInt8
 }
 
 func array_numerals_fit(evidence:const ArrayLiteralEvidence in E, backing:UInt8) -> bool where {const owner E} {
-    return integer_literal_fits(evidence.largest_positive, false, backing) &&
-        (!evidence.has_negative || integer_literal_fits(evidence.largest_negative, true, backing))
+    if (backing == builtin_f32()) return evidence.binary32_fits && evidence.decimal32_fits;
+    if (backing == builtin_f64()) return evidence.binary64_fits;
+    if (evidence.has_decimal) return false;
+    return !evidence.has_numeral || (fixed_integer_kind(declared_scalar(backing)) &&
+        integer_literal_fits(evidence.largest_positive, false, backing) &&
+        (!evidence.has_negative || integer_literal_fits(evidence.largest_negative, true, backing)))
 }
 
-func array_element_bit(kind:UInt8) -> UInt8 {
-    if (kind == scalar_u8()) return 1:UInt8;
-    if (kind == scalar_u32()) return 2:UInt8;
-    if (kind == scalar_u64()) return 4:UInt8;
-    if (kind == scalar_i32()) return 8:UInt8;
-    if (kind == scalar_i64()) return 16:UInt8;
-    if (kind == scalar_bool()) return 32:UInt8;
-    if (kind == string_kind()) return 64:UInt8;
-    return 0:UInt8
+func array_element_bit(kind:UInt8) -> UInt32 {
+    if (kind == scalar_u8()) return 1:UInt32;
+    if (kind == scalar_u32()) return 2:UInt32;
+    if (kind == scalar_u64()) return 4:UInt32;
+    if (kind == scalar_i32()) return 8:UInt32;
+    if (kind == scalar_i64()) return 16:UInt32;
+    if (kind == scalar_bool()) return 32:UInt32;
+    if (kind == string_kind()) return 64:UInt32;
+    if (kind == scalar_f32()) return 128:UInt32;
+    if (kind == scalar_f64()) return 256:UInt32;
+    return 0:UInt32
 }
 
-func array_candidate_bit(evidence:const ArrayLiteralEvidence in E, head:UInt8, expected:UInt8) -> UInt8
+func array_candidate_bit(evidence:const ArrayLiteralEvidence in E, head:UInt8, expected:UInt8) -> UInt32
     where {const owner E} {
     if ((head != 0:UInt8 && head != expected) ||
-        (evidence.typed != 0:UInt8 && evidence.typed != expected && !widens_unsigned(evidence.typed, expected)) ||
-        (evidence.has_numeral && (!fixed_integer_kind(expected) || !array_numerals_fit(evidence, interface_scalar(expected)))))
-        return 0:UInt8;
+        (evidence.typed != 0:UInt8 && !accepts_array_constant(evidence.typed, expected)) ||
+        !array_numerals_fit(evidence, interface_scalar(expected))) return 0:UInt32;
     return array_element_bit(expected)
 }
 
-func array_literal_element_types(evidence:const ArrayLiteralEvidence in E, head:UInt8) -> UInt8
+func array_literal_element_types(evidence:const ArrayLiteralEvidence in E, head:UInt8) -> UInt32
     where {const owner E} {
     return array_candidate_bit(evidence, head, scalar_u8()) + array_candidate_bit(evidence, head, scalar_u32()) +
         array_candidate_bit(evidence, head, scalar_u64()) + array_candidate_bit(evidence, head, scalar_i32()) +
         array_candidate_bit(evidence, head, scalar_i64()) + array_candidate_bit(evidence, head, scalar_bool()) +
-        array_candidate_bit(evidence, head, string_kind())
+        array_candidate_bit(evidence, head, string_kind()) + array_candidate_bit(evidence, head, scalar_f32()) +
+        array_candidate_bit(evidence, head, scalar_f64())
 }
 
 func array_literal_argument_problem(facts:const OperandFacts in F, literal:UInt64, element:UInt8, backing:UInt8) -> UInt8
     where {const owner F} {
     val bit <- array_element_bit(element);
-    if (bit == 0:UInt8 || facts[literal].array_literal_elements / bit % 2:UInt8 == 0:UInt8) return wrong_operand_type();
+    if (bit == 0:UInt32 || facts[literal].array_literal_elements / bit % 2:UInt32 == 0:UInt32) return wrong_operand_type();
     val count <- facts[literal].value_bits;
     if (count != 0:UInt64 && !positive_integer_fits(count - 1:UInt64, backing)) return array_literal_index_limit();
     return 0:UInt8
@@ -14040,27 +14164,44 @@ func readonly_intrinsic_array_formal(nodes:const ExprNodes in N, facts:const Ope
 
 func array_default_backing(links:const NameWork in L, first:UInt64, evidence:const ArrayLiteralEvidence in E)
     -> UInt8 where {const owner L, const owner E} {
-    if (first == no_node()) return builtin_i64();
+    val fallback <- if (evidence.has_decimal) { builtin_f64() } else { builtin_i64() };
+    if (first == no_node()) return fallback;
     val item <- first;
+    val chooses_float <- false;
     val backing <- 0:UInt8;
+    val kind <- 0:UInt8;
     for (unused in 0:UInt64 .. links.size) {
-        if (item >= links.size) return 0:UInt8;
-        (backing <- links[item].scalar_backing):void;
-        if (fixed_integer_kind(declared_scalar(backing)) && array_numerals_fit(evidence, backing)) return backing;
-        (item <- links[item].next):void
+        if (item == no_node() || item >= links.size) {
+            return if (evidence.has_decimal && !chooses_float) { fallback } else { 0:UInt8 }
+        };
+        backing <- links[item].scalar_backing;
+        kind <- declared_scalar(backing);
+        chooses_float <- chooses_float || floating_scalar(kind);
+        if ((fixed_integer_kind(kind) || floating_scalar(kind)) && array_numerals_fit(evidence, backing))
+            return backing;
+        item <- links[item].next
     };
     return 0:UInt8
 }
 
 func finish_array_element(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64, kind:UInt8) -> void
     where {const owner N, owner F} {
-    if (facts[at].kind == unresolved_integer()) {
-        val backing <- interface_scalar(kind);
-        val bits <- integer_literal_bits(facts[at].value_bits, integer_syntax_negative(nodes, at), backing);
-        set_result(facts, at, kind);
-        facts[at].value_bits <- bits;
-        (facts[at].constant_value <- 1:UInt8):void
-    }
+    val input <- facts[at].kind;
+    val bits <- facts[at].value_bits;
+    if (input == unresolved_decimal()) {
+        if (kind == scalar_f32()) { (bits <- facts[at].identity):void }
+    } else { if (input == unresolved_integer()) {
+        val negative <- integer_syntax_negative(nodes, at);
+        (bits <- if (floating_scalar(kind)) { llvm_exact_integer_float(bits, negative, floating_width(kind)) }
+            else { integer_literal_bits(bits, negative, interface_scalar(kind)) }):void
+    } else {
+        if (!floating_scalar(kind) || kind == input) return;
+        (bits <- if (input == scalar_f32()) { llvm_widen_binary32(bits:UInt32) }
+            else { llvm_exact_integer_float(bits, false, floating_width(kind)) }):void
+    } };
+    set_result(facts, at, kind);
+    facts[at].value_bits <- bits;
+    (facts[at].constant_value <- 1:UInt8):void
 }
 
 func collect_array_elements(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
@@ -14262,7 +14403,7 @@ func check_static_array(nodes:const ExprNodes in N, names:const NameBindings in 
         return invalid_operand_tree();
     ref evidence = make ArrayLiteralEvidence {
         typed <- 0:UInt8; count <- 0:UInt64; largest_positive <- 0:UInt64; largest_negative <- 0:UInt64; has_negative <- false;
-        has_numeral <- false;
+        has_numeral <- false; has_decimal <- false; binary32_fits <- true; binary64_fits <- true; decimal32_fits <- true;
     };
     if (syntax.single != no_node()) {
         val single_problem <- collect_array_element(nodes, facts, evidence, ungrouped(nodes, revision, at, syntax.single), expected);
@@ -14288,8 +14429,8 @@ func check_static_array(nodes:const ExprNodes in N, names:const NameBindings in 
         }
     };
     val backing <- interface_scalar(expected);
-    if (evidence.has_numeral && (!fixed_integer_kind(expected) || !array_numerals_fit(evidence, backing)))
-        return numeric_literal_code();
+    if (backing == builtin_f32() && !evidence.decimal32_fits) return floating_literal_range();
+    if (!array_numerals_fit(evidence, backing)) return numeric_literal_code();
     if (syntax.single != no_node()) { finish_array_element(nodes, facts, ungrouped(nodes, revision, at, syntax.single), expected) };
     facts[at].array_scalar <- expected;
     facts[at].value_bits <- evidence.count;
@@ -15143,6 +15284,9 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 };
                 EnumInteger { val magnitude <-, val negative <-, } -> {
                     return check_integer_operand(names, links, facts, at, magnitude, negative)
+                };
+                DecimalLiteral -> {
+                    return check_decimal_operand(source, nodes, links, facts, at, used)
                 };
                 PrecedingAddition -> { return 0:UInt8 };
                 PrecedingNamedMethod -> { return 0:UInt8 };

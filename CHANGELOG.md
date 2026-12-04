@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-04 — Check floating elements in static array literals
+
+<a id="k-floating-static-arrays-20261204"></a>
+**K-FLOATING-STATIC-ARRAYS-20261204.** The checked booter links the original mixed numeric manifest. A typed `Float32` contribution widens from its already rounded bits when the list selects `Float64`. Indexed reads preserve signed zero and subnormals. Bare integers must fit exactly in a floating format, and an out-of-range decimal receives a located diagnostic.
+
+The renamed import retains the array shape. A finite decimal equally applicable at both widths gives an ambiguity even under a written default. When only the wide format is finite, the selected call uses `Float64`. [Checked literal coverage](applications/cod-booter/docs/ModuleGraph.md#checking-readonly-static-array-literals) · [P-854](design/DesignAuthorityRegistry.md#p-854)
+
 ## 2026-12-04 — Size a generic Reuse request before selecting storage
 
 <a id="h-raw-pointer-layout-20261204"></a>

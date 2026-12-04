@@ -16,7 +16,7 @@ using "./../syntax/ParserStorage.cod" ArithmeticOperation { Addition };
 using "./../graph/ModuleExportStorage.cod" { addition_family_interface, named_value_family_interface };
 using "./../graph/ModuleExports.cod" { addition_family_shape, named_value_family_shape };
 using "./../syntax/ParserStorage.cod" ExprPayload {
-    IntegerLiteral, TypedIntegerLiteral, NameReference, Call, EmptyCall, PrecedingAddition, PrecedingNamedMethod,
+    IntegerLiteral, TypedIntegerLiteral, DecimalLiteral, NameReference, Call, EmptyCall, PrecedingAddition, PrecedingNamedMethod,
     ReturnValue, ReturnVoid, BlockSyntax, ScopeSyntax,
     SymbolReference, SymbolicInvocation, HereInvocation, HereSupply, NamedArgument, ContinueValue, ContinueVoid, BreakValue, BreakVoid, RangeLoop,
     Parenthesized, Transfer, Rebind, InitializerTransfer, InitializerRebind, NamedConstruction, ManagedConstruction,
@@ -673,7 +673,6 @@ func native_owner_cannot_allocate() -> UInt8 { return 239:UInt8 }
 func native_owner_needs_nominal_parent() -> UInt8 { return 240:UInt8 }
 func writable_region_from_readonly_acquisition() -> UInt8 { return 249:UInt8 }
 func numeric_default_type_required() -> UInt8 { return 250:UInt8 }
-func unrepresented_numeric_default() -> UInt8 { return 251:UInt8 }
 func reserved_static_owner() -> UInt8 { return 252:UInt8 }
 func static_owner_cannot_allocate() -> UInt8 { return 253:UInt8 }
 func expected_generic_product() -> UInt8 { return 154:UInt8; }
@@ -1672,6 +1671,7 @@ export func mark_integer_context(nodes:const ExprNodes in N, work:NameWork in W,
     if (case nodes[literal:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
             IntegerLiteral -> true;
+            DecimalLiteral -> context == (ArrayElementIntegerContext:IntegerContext);
             EnumInteger -> context == (DeclaredIntegerResult:IntegerContext) || context == (ArrayElementIntegerContext:IntegerContext) ||
                 context == (Int32FormalContext:IntegerContext) || context == (AnnotatedIntegerContext:IntegerContext);
             _ -> false
@@ -3967,6 +3967,7 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                 (Disjunction) -> { resolve_logical(source, nodes, bindings, work, state, at); return; };
                 (IntegerLiteral) -> { (work[at].numeric_defaults <- state.numeric_defaults):void; return };
                 (EnumInteger) -> { (work[at].numeric_defaults <- state.numeric_defaults):void; return };
+                (DecimalLiteral) -> { (work[at].numeric_defaults <- state.numeric_defaults):void; return };
                 (RangeLoop) -> {
                     resolve_range(source, nodes, bindings, work, state, at);
                     return;
@@ -6392,11 +6393,8 @@ func bind_numeric_defaults(source:const SourceBytes in S, nodes:const ExprNodes 
         resolve_type_name(source, nodes, bindings, work, state, entry.item);
         if (state.diagnostic != 0:UInt8) return;
         kind <- bindings[entry.item].kind;
-        if (kind == builtin_f32() || kind == builtin_f64()) {
-            reject_name(state, entry.item, unrepresented_numeric_default());
-            return
-        };
-        if (!builtin_integer_type(kind) && kind != numeric_brand_type()) {
+        if (!builtin_integer_type(kind) && kind != builtin_f32() && kind != builtin_f64() &&
+            kind != numeric_brand_type()) {
             reject_name(state, entry.item, numeric_default_type_required());
             return
         };
