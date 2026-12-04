@@ -21,6 +21,11 @@ The renamed import retains the array shape. A finite decimal equally applicable 
 
 [P-858](design/DesignAuthorityRegistry.md#p-858) adds `.layout_nbytes` and `.layout_alignment` for a fixed target and `.layout_nbytes(n)` for a whole array. D-14r166 and D-22r97 preserve actual place selection and the [prior bounded fit](https://github.com/complyue/cod-project/blob/f975f2c79b312d90c2ca06ad6915a6557ba016a2/design/RegionalOwnership.md#fitting-and-reusing-storage). D-28r62 specifies a single offset for an exact fixed-layout target and preserves the independent bound of an erased offer. [Reuse plan r15](design/ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload) applies these queries to the manager’s first allocation and subsequent fit.
 
+## 2026-12-04 — Fit a fixed scalar into a bounded offer
+
+<a id="k-fixed-scalar-fit-20261204"></a>
+**K-FIXED-SCALAR-FIT-20261204.** An erased regional offer can select a fixed builtin scalar target using the target type alone. The seed and checked booter share its alignment and residual calculation with the array fit. In the linked control, an offer starting at alignment one needs seven padding bytes and selects eight bytes for `UInt64`, with 32 bytes left over. A null offer misses, and fitting the shorter prefix misses without changing the original array. [Checked profile](applications/cod-booter/docs/ModuleGraph.md#querying-concrete-raw-layouts) · [P-824](design/DesignAuthorityRegistry.md#p-824)
+
 ## 2026-12-04 — Erase a typed scalar raw selection as a bounded offer
 
 <a id="k-erased-typed-scalar-raw-20261204"></a>

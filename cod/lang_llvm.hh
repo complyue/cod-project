@@ -1056,15 +1056,22 @@ class LLVMEmission {
     return result;
   }
 
-  llvm::Value *emit_array_fit(const Expression &expr, const CheckedOperation &fact, bool discard) {
+  llvm::Value *emit_extent_fit(const Expression &expr, const CheckedOperation &fact, bool discard) {
     auto *erased = emit_expression(*expr.children.front(), Projection::target);
     if (!reachable()) return nullptr;
-    const auto &length = *expr.children[1];
-    auto *written = emit_expression(length);
-    if (!reachable()) return nullptr;
+    std::optional<ArrayStorageLayout> array;
+    llvm::Value *count = nullptr;
+    if (fact.operand_type.kind == Type::array) {
+      const auto &length = *expr.children[1];
+      auto *written = emit_expression(length);
+      if (!reachable()) return nullptr;
+      count = convert(written, StorageFormat{checked_.at(&length).type}.type(), Type::uint64);
+      array = array_storage_layout(program_->arrays.at(fact.operand_type.identity).element, expr.at);
+    }
     if (discard) return empty_scalar();
-    const auto layout = array_storage_layout(program_->arrays.at(fact.operand_type.identity).element, expr.at);
-    auto *count = convert(written, StorageFormat{checked_.at(&length).type}.type(), Type::uint64);
+    const auto &data = module_.getDataLayout();
+    auto *fixed = array ? nullptr : inline_layout(fact.operand_type);
+    const auto alignment = array ? array->alignment : data.getABITypeAlign(fixed).value();
     auto *start = b_.GetInsertBlock(), *present = block("extent.present");
     auto *fitted = block("extent.fitted"), *join = block("extent.fit.result");
     b_.CreateCondBr(b_.CreateIsNull(erased), join, present);
@@ -1073,11 +1080,11 @@ class LLVMEmission {
     auto *available = extent_word(erased, extent_bytes);
     // The regional base preserves max_align_t alignment. Compute padding
     // from the owner-relative locator without materializing the address.
-    auto *padding = b_.CreateAnd(b_.CreateNeg(offset), integer(layout.alignment - 1));
+    auto *padding = b_.CreateAnd(b_.CreateNeg(offset), integer(alignment - 1));
     auto *remaining = b_.CreateSub(available, padding);
-    auto *bytes = array_storage_bytes(count, layout);
-    auto *fits = b_.CreateAnd(array_count_fits(count, layout),
-        b_.CreateAnd(b_.CreateICmpULE(padding, available), b_.CreateICmpULE(bytes, remaining)));
+    auto *bytes = array ? array_storage_bytes(count, *array) : integer(data.getTypeAllocSize(fixed).getFixedValue());
+    auto *fits = b_.CreateAnd(b_.CreateICmpULE(padding, available), b_.CreateICmpULE(bytes, remaining));
+    if (array) fits = b_.CreateAnd(array_count_fits(count, *array), fits);
     b_.CreateCondBr(fits, fitted, join);
     b_.SetInsertPoint(fitted);
     auto *selection = extent_descriptor(b_.CreateAdd(offset, padding), bytes, count, padding,
@@ -5768,7 +5775,7 @@ class LLVMEmission {
     }
     if (fact.installs_handler) return install_scoped_effect(expr, fact);
     if (fact.builtin == BuiltinOperation::erase_extent) return emit_extent_erasure(expr, fact, discard);
-    if (fact.builtin == BuiltinOperation::fit_array) return emit_array_fit(expr, fact, discard);
+    if (fact.builtin == BuiltinOperation::fit_extent) return emit_extent_fit(expr, fact, discard);
     if (fact.builtin == BuiltinOperation::init_fitted_array) return emit_fitted_array_init(expr, fact, discard);
     if (fact.builtin == BuiltinOperation::layout_bytes || fact.builtin == BuiltinOperation::layout_alignment ||
         fact.builtin == BuiltinOperation::layout_array_bytes)

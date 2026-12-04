@@ -1093,6 +1093,8 @@ An exact stored raw pointer to a builtin scalar in an ordinary regional record u
 
 In an ordinary region, explicit erasure of a typed scalar raw selection supplies its existing owner, offset, exact byte bound and access to the bounded fit operation. The offset remains valid after relocation. Null produces an absent offer. A fit miss leaves the offer and its bound available for another attempt.
 
+A regional erased offer can fit a builtin scalar with `offer:T`. It captures the aligned target and retains independent prefix and suffix bounds. The fixed target supplies its size and alignment without a count. Its successful selection exposes the same layout queries as a typed raw request.
+
 The Reuse workstream still covers local generic calls, general generic query expressions and counted generic queries, additional array layouts, lexical aggregate queries, initialization from a selected typed raw place, and other exact target layouts. [Layout query contract](../../../design/RegionalOwnership.md#layout-queries-on-typed-raw-pointers) · [Reuse workload](../workloads/reuse-multiple-roots.cod)
 
 #### Returning a borrowed intrinsic array
