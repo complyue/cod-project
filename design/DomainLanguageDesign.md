@@ -1,12 +1,14 @@
 # Domain language design: discussion and decision tracker
 
-Discussion revision: 262
+Discussion revision: 263
 
 Recorded: 2026-12-03
 
 Phase: coordinated language/SNN design, implementation planning and validation.
 
 ## Design authority
+
+R263 gives [trailing type parameters](#brackets-in-generic-type-heads) a defining-family default for the array and bundled vector index domain under [P-854](DesignAuthorityRegistry.md#p-854). R262 is **continued** for nominal identity, ordered arguments and existing named-array brackets. Check that omitted and explicit `UInt32` denote one member across imports. [User decision](../CHANGELOG.md#h-static-array-literals-20261203)
 
 R262 applies the [backed graph format](RegionalAndLexicalStorageRefactor.md#backed-graph-pointer-layout) under [P-853](DesignAuthorityRegistry.md#p-853). R261 is **continued** for nominal types, numerical iteration, unit semantics and manual CRT storage. [User decision](../CHANGELOG.md#h-backed-graph-ptr-bits-20261203)
 
@@ -499,7 +501,7 @@ data Pair[A, B] { first:A, second:B }
 ref link:Link[UInt64] in r = make Link[UInt64] in r { item <- 7; next = null }
 ```
 
-Here the field and the call site select the same concrete `Link[UInt64]`. The declaration supplies the field modes. `Link[ptr UInt64]` cannot select a different mode for `item`. The same grammar admits `deque[UInt64]`, `map[K,V]` and the [public deque constructor](CollectionsAndBuiltinContainers.md#bootstrap-linked-deque) in `make deque[UInt64]()`. A type application must resolve a generic declaration and supply its declared arity.
+Here the field and the call site select the same concrete `Link[UInt64]`. The declaration supplies the field modes. `Link[ptr UInt64]` cannot select a different mode for `item`. The same grammar admits `deque[UInt64]`, `map[K,V]` and the [public deque constructor](CollectionsAndBuiltinContainers.md#bootstrap-linked-deque) in `make deque[UInt64]()`. A type application resolves a generic declaration and supplies its required type arguments. A trailing parameter can declare a default type in the defining family, as in `vector[E, I = UInt32]`. Omitting that argument supplies its declared default before determining the member's canonical identity. `vector[E]` and `vector[E, UInt32]` denote one member. A required argument without a default must still be supplied. [Array and vector index domains](CollectionsAndBuiltinContainers.md#static-array-literals)
 
 Brackets are delimiters. A value expression such as `q[i]` uses indexing. The existing `where {T, owner R}` method binders keep their meaning. [Value-only generic items](CollectionsAndBuiltinContainers.md#container-pointer-results) · [Operator tokens](SymbolicDynamicScope.md#symbolic-operator-tokens)
 

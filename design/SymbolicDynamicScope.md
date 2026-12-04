@@ -1,8 +1,10 @@
 # CoD symbols, dynamic scope and callable kinds
 
-Design revision: 308 · Recorded: 2026-12-03 · Phase: language/application co-design.
+Design revision: 309 · Recorded: 2026-12-03 · Phase: language/application co-design.
 
 ## Design authority
+
+R309 applies [static array literals](CollectionsAndBuiltinContainers.md#static-array-literals) to the variadic expansion examples. R308 is **continued** for fixed and variadic selection, empty-tail inference, preparation order and borrowed element access. [Collection design review](../CHANGELOG.md#k-collection-literal-alignment-20261203)
 
 R308 updates the [self-reference rule](#graph-self-reference) under [P-853](DesignAuthorityRegistry.md#p-853). R307 is **continued** for symbolic storage, target owners and the native loan boundary. [User decision](../CHANGELOG.md#h-backed-graph-ptr-bits-20261203)
 
@@ -1350,11 +1352,11 @@ For ordinary unexpanded arguments, a fixed method can bind a slot with a supplie
 A written expansion selects the variadic method and requires the expanded elements to fit its tail. Its fixed prefix still requires independent binding. This rule applies to a literal expansion, a runtime-sized array and an already received pack, including an empty expansion. A wrapper forwarding its pack with `...` preserves the pack call. A library can explicitly unpack two elements and make a fixed-arity call when its algorithm calls for that specialization.
 
 ```cod
-func put(row:i64, col:i64) -> i64 { 2 }
-func put(idxs:i64...) -> i64 { 9 }
+func put(row:Int64, col:Int64) -> Int64 { 2 }
+func put(idxs:Int64...) -> Int64 { 9 }
 ```
 
-`put(3, 4)` returns 2. For a pack containing those same indices, `put(axes...)` returns 9, including when its length is known at compile time. `put(3, 4, 5)` also returns 9. These results distinguish the source call forms independently of optimization and declaration order.
+`put(3, 4)` returns 2. `put(Int64[3, 4]...)` expands two values from a static array and returns 9. `put(Int64[3, 4])` supplies one array argument, which neither signature accepts. Forwarding those two indices as `put(axes...)` also returns 9. `put(3, 4, 5)` also returns 9. These results distinguish the source call forms independently of optimization and declaration order.
 
 A matching bodyless declaration and its implementation describe one method. An existing bodyless
 variadic promise can still constrain a fixed implementation under ordinary contract checking.
@@ -1366,19 +1368,19 @@ forwarded pack can supply that tail with `values...`. Its length never fills mis
 or changes the selected method.
 
 ```cod
-func batch_id(id:u64, entries:u64...) -> u64 { id }
+func batch_id(id:UInt64, entries:UInt64...) -> UInt64 { id }
 
-batch_id(7u64, 20u64, 30u64)
-batch_id(7u64, entries...)  # entries is a runtime-sized u64 array.
-batch_id(7u64, []...)       # The formal supplies the empty pack's element type.
+batch_id(7, 20, 30)
+batch_id(7, entries...)  # entries is a runtime-sized UInt64 array.
+batch_id(7, []...)       # The formal supplies the empty tail’s element type.
 ```
 
 Several expanded arrays can supply the same final parameter in one call:
 
 ```cod
-func invoice_total(base:u64, charges:u64...) -> u64;
+func invoice_total(base:UInt64, charges:UInt64...) -> UInt64;
 
-invoice_total(1_000u64, fees..., taxes...)
+invoice_total(1_000:UInt64, fees..., taxes...)
 ```
 
 Prepare each argument expression once in source order. For each expansion, prepare its
@@ -1394,7 +1396,7 @@ and propagate the failure before entering the callee. These are observable argum
 They permit an implementation to avoid allocating a concatenated array when it can preserve
 the same observations.
 
-A typed empty array supplies its element type. An explicit `[]...` needs its element type and
+A typed empty array such as `UInt64[]` supplies its element type. Borrowing an element slot from a nonempty static literal gives readonly access in `static`. A formal requiring writable element slots cannot take that loan. An explicit `[]...` needs its element type and
 any required owner to follow from the signature or other inputs. It cannot infer either from
 absent elements. Ordinary [native coverage](AheadOfTimeExecutionPreparation.md#generic-and-recursive-native-coverage)
 and repeated-type constraints apply.

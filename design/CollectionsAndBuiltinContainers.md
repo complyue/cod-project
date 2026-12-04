@@ -2,9 +2,13 @@
 
 <a id="collections-and-builtin-containers"></a>
 
-Design revision 42 · 2026-12-02 · Source design draft
+Design revision 44 · 2026-12-03 · Source design draft
 
 ## Design authority
+
+R44 applies [P-854](DesignAuthorityRegistry.md#p-854) and [P-855](DesignAuthorityRegistry.md#p-855) to the fulfillment tally, checklist, deque, plotting column and selector examples. R43 is **continued** for the array and vector defaults, key equality, destination ownership, endpoint operations and provider-defined axes. [Collection design review](../CHANGELOG.md#k-collection-literal-alignment-20261203)
+
+R43 defines [image literals and index domains](#static-array-literals) under [P-854](DesignAuthorityRegistry.md#p-854). R42/P-590/P-819 are **continued** for one-dimensional indexing, independent size and vector publication. Check a manifest indexed by shipment row, a second nominal row domain and a borrowed literal returned by a helper. [User decision](../CHANGELOG.md#h-static-array-literals-20261203)
 
 R42 applies either defining-module [field policy](RegionalOwnership.md#intrinsic-field-selection-for-reuse) to the deque. R41 and P-590 are **continued** for detached item lifetime and stability. [User decision](../CHANGELOG.md#h-canonical-reuse-family-20261202)
 
@@ -105,7 +109,9 @@ A catalog reader needs three different answers about A, F, B, F. Traversing the 
 | Two figures reading a column through abstract `series` | `len(column)`, `column[i]` in value context for a logical ordinal, ordered `visit` derived from those reads | For the first numeric consumer the value is an independent sample. An ordinary column and a strided or computed view can serve the same read. The data source supplies row correspondence. See [series](#series-as-a-container-abstraction). |
 | Totals, removal and optional results | `fold(xs, seed) (acc, item) => { … }`; provider-specific `take_at(xs, i)` and `drain(xs)`; bundled `Maybe` for a tagged optional payload | Fold follows visitation order and returns the seed on empty input. Removal requires structural write access. A consuming handoff commits one removal and leaves the suffix on early exit. Select a pointer result for a slot loan, and `Maybe` when absence must be distinguished from a present nullable item. |
 
-The tally operations have different access requirements. In a map owned by `O`, a writable lookup can yield `ptr V in O`, while a readonly lookup yields `ptr const V in O`. The lookup key is read under its own actual owner. Probing grants no write access to it. Creating an entry needs storage in the map owner, and hash equality can require inspecting a complex key before insertion. The set uses the same key rules. Deque pushes likewise need the destination owner's allocation permission. The [existing deque signatures](../applications/cod-booter/src/Deque.cod) admit pop with structural write access and no fresh allocation.
+The tally operations have different access requirements. In a map owned by `O`, a writable lookup can yield `ptr V in O`, while a readonly lookup yields `ptr const V in O`. The lookup key is read under its own actual owner. Probing grants no write access to it. Creating an entry needs storage in the map owner, and a hash match can require comparing the keys before insertion. The set uses the same key rules. Deque pushes likewise need the destination owner's allocation permission. The [existing deque signatures](../applications/cod-booter/cod/Deque/__modu__.cod) admit pop with structural write access and no fresh allocation.
+
+The `UInt32` default applies to the public axis of `array[E]` and `vector[E]`. The tally and checklist take a key of type `K`. Deque callers select the front or back by operation name. A named array declares its own index type, and `len` counts members independently of any key or position type. [Static array literals](#static-array-literals)
 
 The growable vector remains the planned bundled provider for append, logical length and indexed access under its existing element-mode and instance-bound reuser contract. Growth prepares replacement backing and publishes it on success. Neither the catalog nor the plotting API requires a specific backing strategy. A fixed column needs no reuser. [Vector workload and publication](ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload)
 
@@ -113,7 +119,7 @@ Separate list, queue and stack representations would duplicate operations alread
 
 ## Collection vocabulary
 
-A **bundled collection** is an ordinary CoD library implementation distributed with CoD. A **collection interface** describes the operations its callers can rely on. A bundled module, another library or an application can provide an implementation. For example, a linked deque can implement push and pop entirely in CoD using ordinary links, owner-scoped allocation and references. Its name and operations need no deque-specific compiler or runtime intrinsic. The booter already contains a linked deque written in CoD. [Deque source](../applications/cod-booter/src/Deque.cod)
+A **bundled collection** is an ordinary CoD library implementation distributed with CoD. A **collection interface** describes the operations its callers can rely on. A bundled module, another library or an application can provide an implementation. For example, a linked deque can implement push and pop entirely in CoD using ordinary links, owner-scoped allocation and references. Its name and operations need no deque-specific compiler or runtime intrinsic. The booter already contains a linked deque written in CoD. [Deque source](../applications/cod-booter/cod/Deque/__modu__.cod)
 
 Use **builtin** for forms whose semantics CoD defines directly, such as the one-dimensional named array. A bundled collection may use that array or a general language facility such as `raw` storage. Bundling describes how the module is distributed. It implies neither pre-import into a module nor a particular implementation of the underlying storage. [Language-defined forms](#language-defined-forms-used-by-collections)
 
@@ -125,7 +131,7 @@ Design the interfaces alongside their bundled and application-provided implement
 | --- | --- |
 | Ordered occurrences, growable sequence, list | The fulfillment catalog puts foldout F between plates A and B and can include F twice. The packing list must preserve both positions. For an editorial correction, move just the second occurrence. Determine whether editing needs a stable occurrence reference or whether a position and revision suffice before adding a list-specific operation. A growable provider must preserve the published prefix on failed growth. [Catalog workload](../docs/BuildingADatabaseServiceInCoD.md#1-publish-the-catalog-that-both-readers-need) |
 | Set, keyed map, optional lookup | For that edition the distinct-sheet report lists F once, and a packing tally maps F to two copies. Looking up an absent sheet must be distinguishable from a stored count of zero. Releasing the input containing the spelling must leave an inserted map key intact. Use the case to separate membership, enumeration order and key/value access. [Catalog workload](../docs/BuildingADatabaseServiceInCoD.md#1-publish-the-catalog-that-both-readers-need) · [Map keys](#interned-map-keys-and-iteration) |
-| FIFO queue, LIFO stack, deque | A packing station accepts ready orders A then B and takes A first. The booter's declaration walk pushes discovered definitions and pops the most recent first. Check which end each caller needs and retain an already popped item across the next push. These can be different interfaces backed by one deque. [Actual declaration walk](../applications/cod-booter/src/DeclarationDemand.cod) · [Detached pop](#container-pointer-results) |
+| FIFO queue, LIFO stack, deque | A packing station accepts ready orders A then B and takes A first. The booter's declaration walk pushes discovered definitions and pops the most recent first. Check which end each caller needs and retain an already popped item across the next push. These can be different interfaces backed by one deque. [Actual declaration walk](../applications/cod-booter/cod/semantics/DeclarationDemand.cod) · [Detached pop](#container-pointer-results) |
 | Indexed storage, one-dimensional builtin array | Keep catalog availability counts in a named array indexed by sheet row. Reading the last row succeeds. An edition row with the same underlying integer is the wrong domain. A checked out-of-range write leaves the old counts intact. Work out writable access and bounds separately from growth. [Typed subscript requirements](ScalarUnitsAndIndexTypes.md#the-requirement) |
 | Readable `series`, slice/view | Two figures consume the same three logical samples, once through a contiguous column and once through a strided row view. Selecting the first visible point in the filtered figure must identify original row B, value 21, in both. This exercises logical order, index translation and the live owner without requiring contiguous data from every provider. [Linked figures](BUIAndBokehPortability.md#a-julia-view-used-by-two-figures) |
 | Traversal and fold, call-scoped variadic packs | A packing report totals a sequence of sheet occurrences, counts both foldouts and returns its seed for an empty edition. A report writer forwarding zero or several selected column names must preserve argument order and the receiving modes. Decide which read operations a pack can share under its call lifetime. [Fold](#fold-and-array-access) · [Pack forwarding](SymbolicDynamicScope.md#runtime-array-expansion-and-one-variadic-parameter) |
@@ -219,7 +225,7 @@ The public deque uses [make by ctor](ConstructionAndAcquisition.md#make-by-ctor-
 ref queue = make deque[UInt64]() in r
 ```
 
-Omitting `in r` selects the ordinary lexical destination. The ctor establishes the empty endpoints and bookkeeping in the supplied destination. A caller-written `make deque[UInt64] { ... }` requests make by init and is rejected by the public deque contract. The library can declare its ctor as `func deque() -> ref deque[T] in R where {T, owner R}`. The construction head determines `T` even with zero explicit arguments. The result annotation identifies the supplied destination. Popping the newly constructed deque yields null.
+Omitting `in r` selects the ordinary lexical destination. The ctor establishes the empty endpoints and bookkeeping in the supplied destination. A caller-written `make deque[UInt64] { ... }` requests make by init and is rejected by the public deque contract. The library can declare its ctor as `func deque() -> ref deque[T] in R where {T, owner R}`. The construction head determines `T` even with zero explicit arguments. The result annotation identifies the supplied destination. Popping the newly constructed deque yields null. A `deque[SheetRow]` queues row values. A caller can prepare `val row <- 7:SheetRow`, push `row` and later read the same branded value through the detached slot. The deque’s item type cannot give a bare numeral that brand.
 
 ### Optional items and independent snapshots
 
@@ -239,6 +245,8 @@ ref empty:Maybe[val Span] in report = make Nothing in report
 ```
 
 This placed empty member is valid. An independent `-> val Maybe[val Span]` result fails the bits requirement even for `return make Nothing`, since the other alternative contains a reference-bearing `Span`. The same [whole-sum transfer rule](ConstructionAndAcquisition.md#sum-instances-and-independent-bits) applies to reference-mode and nullable-mode members.
+
+A zero-length `UInt64[]` selects a present readonly array in `static`. `Nothing` denotes the absent alternative of `Maybe`. Popping an empty deque or looking up a missing key yields a null pointer to a slot.
 
 ### Container pointer results
 
@@ -265,7 +273,11 @@ A successful first insertion stores the supplied key payload and appends an entr
 
 An equal-key update replaces only the value and keeps the original key payload and position. Deletion removes that position. A later successful insertion appends a new entry using the key supplied then. Iteration always provides const access to the stored key, including through its selected fields. A writable iteration interface may yield writable access to the value alongside that const key. The key continues to compare and hash consistently while stored.
 
-For example, let a key compare ASCII case-insensitively and preserve its input spelling. Insert `"Ada" → 1`, then `"Bob" → 2`. Updating with `"ADA" → 3` from a temporary owner leaves iteration at `"Ada" → 3`, `"Bob" → 2`, including after that owner exits. Delete using `"ada"` and reinsert `"ADA" → 4`. Iteration now yields `"Bob" → 2`, `"ADA" → 4`. A client of writable iteration can update the 4. A write to the stored spelling through the yielded key rejects.
+For the packing slip, let sheet keys compare by spelling. The two `"F"` sites in `["A", "F", "B", "F"]` select distinct static text targets. Visiting the four occurrences gives the tally and checklist three keys in order A, F, B. The F count is two. The tally and checklist each store a new key under their own owner. A lookup may borrow the static key directly. [Static literal identity](RegionalOwnership.md#static-literal-owner) · [Text storage and transfer](Utf8Strings.md#storage-and-transfer-policies)
+
+For a key that compares ASCII case-insensitively, insert the literals `"Ada" → 1` and `"Bob" → 2`. Read a key with spelling ADA from a temporary request, use it to update the tally to 3, then release the request. Iteration yields `"Ada" → 3`, `"Bob" → 2`. Delete with the literal `"ada"` and reinsert `"ADA" → 4`. Iteration now yields `"Bob" → 2`, `"ADA" → 4`. A writable iterator can update the 4 and exposes the stored key as const.
+
+If the tally and checklist are keyed by the numeric brand `SheetRow`, membership queries use `lookup(tally, 7:SheetRow)` or `contains(seen, 7:SheetRow)`. A bare `7` cannot supply either branded key. A tally declared with `UInt32` keys can accept the same bare numeral. Both key types retain the public `UInt64` hash result. [Numeric brands](ScalarUnitsAndIndexTypes.md#numeric-and-opaque-brands)
 
 <a id="builtin-containers-and-related-forms"></a>
 
@@ -288,11 +300,34 @@ A telemetry batch may have sixteen sample slots and three occupied readings. In 
 
 | Form | Element and owner model | Design and source status |
 | --- | --- | --- |
-| Named regional array, e.g. `array Rates[u32(Neuron)]:f32;` | The declaration fixes the index domain and element type. An allocated array has a runtime length and an actual region owner. A view of an addressable element depends on that owner. | The seed fixture exercises the scalar array, length, indexed bits and a borrowed element using its current source spellings. A runtime length alone says nothing about support for insert, removal or growth. [Parser](../cod/lang_syntax.hh) · [Regional array fixture](https://github.com/complyue/cod-project/blob/b7fd6327984f537e2256ca14383bbeedd7e833bd/tests/cod/language/region-arrays.cod) |
-| `UnhandledDeferError.exceptions` | Language-defined ordered exception batch with one independently owning `exception` holder per residual error. The aggregate owns the collection. Each element owns its own region. | D-17 confirms the specialized collection, read-only enumeration and single-member transfer. Generic method spellings and native implementation remain open. [Exception contract](ExceptionControl.md#region-and-members-of-unhandleddefererror) |
+| Named regional array, e.g. `array Rates[UInt32(Neuron)]:Float32` | The declaration fixes the index domain and element type. An allocated array has a runtime length and an actual region owner. A view of an addressable element depends on that owner. | The seed fixture exercises the scalar array, length, indexed bits and a borrowed element using its current source spellings. A runtime length alone says nothing about support for insert, removal or growth. [Parser](../cod/lang_syntax.hh) · [Regional array fixture](https://github.com/complyue/cod-project/blob/b7fd6327984f537e2256ca14383bbeedd7e833bd/tests/cod/language/region-arrays.cod) |
+| `UnhandledDeferError.exceptions` | Language-defined ordered exception batch with one independently owning `exception` holder per residual error. The aggregate owns the collection. Each element owns its own region. | Use `visit`, `take_at` and `drain` as specified for the dedicated exception batch. Each successful removal transfers the selected member’s owner. [Exception contract](ExceptionControl.md#region-and-members-of-unhandleddefererror) |
 | Variadic parameter `rest:T...` | A call supplies one logical pack. The element passing mode and owner constraints come from the parameter. | D-10 owns argument expansion and forwarding. An array can supply the pack through `values...`. Pack indexing or expansion grants no structural mutation of the source. [Runtime-array expansion](SymbolicDynamicScope.md#runtime-array-expansion-and-one-variadic-parameter) |
 
 The [first edition](#first-edition-scope) assigns these operations to bundled and application providers. The implementation can use the general operations available to other CoD libraries. [Regional storage and library policy](RegionalOwnership.md#intrinsic-region-ownership-versus-intra-region-library-policy)
+
+### Static array literals
+
+The intrinsic type `array[E, I]` names a one-dimensional array with element type `E` and index domain `I`. Writing `array[E]` supplies `UInt32` for `I`. Equal canonical arguments identify the same intrinsic member across modules. Independently declared named arrays retain their nominal identities and declared axes. With a zero-based `UInt32` axis there are at most 2³² elements, subject also to the backing's byte limit. The independent `.size` is a `UInt64` even for an empty literal. The index type imposes no graph-pointer width.
+
+A manifest can keep signed adjustments under its own row domain:
+
+```cod
+type SheetRow =: UInt32
+type EditionRow =: UInt32
+default Int32, Int64
+
+const ref adjustments:const array[Int64, SheetRow] in static = [3, -2, 5]
+val adjustment <- adjustments[1:SheetRow]
+```
+
+The indexed read returns `-2`. An `EditionRow` or a bare `1` cannot select that slot. A literal can be written `E[v, …]` with an explicit element type or `[v, …]` with inferred elements. `Int64[3, -2, 5]` supplies `Int64` and uses the receiving intrinsic array’s index domain when independently established, or `UInt32` otherwise. A written type `array[Int64]` has already selected `UInt32`. Two otherwise equally applicable overloads with different branded axes leave a bare literal ambiguous. A typed binding as above supplies the missing choice. Existing type application and value indexing keep their grammar. [Bracket grouping](DomainLanguageDesign.md#brackets-in-generic-type-heads)
+
+Literal elements must be image-constructible constants. Evaluating the expression selects the readonly array in the [static owner](RegionalOwnership.md#static-literal-owner). `[3, read_port()]` cannot perform a runtime call as part of a literal. A foldable runtime operation gains no static lifetime from optimization. Runtime array construction uses its ordinary owner and initialization contract. A source form for a runtime element list in a selected owner is outside this decision. `["draft", "posted"]` can infer `String` elements with text and array in the same static owner. In `E[]` the count is zero and the readonly array is present. Bare `[]` requires independent element-type evidence. The [empty variadic expansion](SymbolicDynamicScope.md#runtime-array-expansion-and-one-variadic-parameter) keeps its contextual call rule.
+
+Infer one element type for the whole list. Use the explicit element type, the selected formal or receiving type, and the constraints supplied by already typed elements. An established type must accept each element under ordinary compatibility, including the [explicit numeric brand rule](ScalarUnitsAndIndexTypes.md#numeric-and-opaque-brands). With `default Int32, Int64` at the written site, `[3, -2, 5]` selects `Int32` and `[3, 2147483648]` selects `Int64` in either element order. `[3, 5:UInt8]` selects `UInt8`. Defaults apply jointly to the remaining unresolved numerals after other inference. They cannot choose between equally applicable overloads or invent an element type for an empty list. [Numeric literal typing](NumericLiterals.md#dispatch-before-literal-typing)
+
+The library family `vector[E, I = UInt32]` uses the same parameter order. `vector[E]` names exactly `vector[E, UInt32]`. With `vector[E, SheetRow]` the index operand of its public indexed operations takes `SheetRow`. Logical counts and private backing indices can use a wider representation. A vector remains a constructed collection with its selected owner and captured reuser. Creating a static array literal does not construct a mutable vector.
 
 ## Fold and array access
 
@@ -318,7 +353,7 @@ For a writable `array Counts[UInt32]:UInt64` in a live owner, the builtin select
 
 For a library or application receiver, `m[1, 2]` makes one indexed read with two typed operands. Ordinary indexing dispatch selects the method that interprets those coordinates. Consider two dense receivers, each with two rows and three columns, whose six backing elements in storage order are 10, 11, 12, 13, 14 and 15. With zero-based axes and row-major layout, `m[1, 2]` reads 15 at element offset 5. With one-based axes and column-major layout, the same expression reads 12 at offset 2. Each method defines its coordinate-to-offset mapping. A borrowed result retains its backing owner and permitted access.
 
-Commas inside brackets separate positional arguments to **one** indexing operation. Scalar indices keep their ordinary argument types. A bounded range is one range value, irrespective of its length. An axis-relative selector preserves its supplied fields and indicates which bound was omitted. The two range forms preserve the endpoint policy, the typed bounds and the step. A library can inspect those values at the call without receiving an enumerated list, byte offsets or fabricated first/last coordinates. No public tuple, allocation or physical selector layout is required.
+After a collection receiver, commas inside brackets separate positional arguments to **one** indexing operation. For a two-axis matrix, `m[r, c]` supplies two arguments. `m[[r, c]]` supplies one array argument when `r` and `c` can form a static literal and a matching overload accepts it. Scalar indices keep their ordinary argument types. A bounded range is one range value, irrespective of its length. An axis-relative selector preserves its supplied fields and indicates which bound was omitted. The two range forms preserve the endpoint policy, the typed bounds and the step. A library can inspect those values at the call without receiving an enumerated list, byte offsets or fabricated first/last coordinates. No public tuple, allocation or physical selector layout is required.
 
 ### Indexing terminology
 
@@ -394,9 +429,9 @@ A visible free one-index method returning 3 leaves A and B at 2. In C, remove th
 
 ### Unitless and unit-bearing axes
 
-Ordinary integer axes accept unitless indices and ranges. A numerical matrix can expose `m[1, 2]` and `m[1 ..= 5 by 2, 2]` directly. A library declaring row and column units can instead provide a method taking `u32(Row)` and `u32(Column)`. For that method `grid[Row(1u32), Column(2u32)]` is valid and reversing the arguments fails. Comparing primitive widths or stripping a unit during overload selection would erase this distinction. Existing same-unit whole-type widening and conversions enabled by the formal parameter keep their established rules. A domain-specific library may separately publish a unitless ordinal overload and specify how an ordinal maps to its axis. The ordinary numerical profile needs no unit annotations at the call site. Bounds and index origin remain properties of the receiving array.
+Builtin integer axes accept representable unitless numerals and ranges. A matrix overload taking the numeric brands `SheetRow` and `EditionRow` accepts `grid[1:SheetRow, 2:EditionRow]`. With that overload alone, `grid[1, 2]` and swapped brands are rejected. With builtin integer axes, `m[1 ..= 5 by 2, 2]` can select a range of rows and one column. A library declaring row and column units can instead provide a method taking `UInt32(Row)` and `UInt32(Column)`. For that method `grid[Row(1:UInt32), Column(2:UInt32)]` is valid and reversing the arguments fails. Comparing primitive widths or stripping a unit during overload selection would erase this distinction. Existing same-unit whole-type widening and conversions enabled by the formal parameter keep their established rules. A domain-specific library may separately publish a unitless ordinal overload and specify how an ordinal maps to its axis. The ordinary numerical profile needs no unit annotations at the call site. Bounds and index origin remain properties of the receiving array.
 
-Range endpoints belong to compatible coordinate domains. The step is an advance, which can have a different representation or type from a coordinate. A discrete row domain can define `by 2` as two row advances. A physical coordinate domain can require a typed displacement. For data sampled every five milliseconds, an overload taking `.. by 2` as every second position visits samples ten milliseconds apart. A step of `ms(2u32)` asks for a two-millisecond advance and needs its own applicable coordinate operation. A dimensionless step does not automatically acquire a physical unit. A range with both bounds supplied keeps the same progression when it is used with another array. For an open selector such as `grid[.. by 2, c]`, a library may interpret the unitless step as every second position on that row axis. A user-defined shift or conversion must respect the original coordinate identity and operand effects. [Scalar units and index domains](ScalarUnitsAndIndexTypes.md#the-requirement)
+Range endpoints belong to compatible coordinate domains. The step is an advance, which can have a different representation or type from a coordinate. A discrete row domain can define `by 2` as two row advances. A physical coordinate domain can require a typed displacement. For data sampled every five milliseconds, an overload taking `.. by 2` as every second position visits samples ten milliseconds apart. A step of `ms(2:UInt32)` asks for a two-millisecond advance and needs its own applicable coordinate operation. A dimensionless step does not automatically acquire a physical unit. A range with both bounds supplied keeps the same progression when it is used with another array. For an open selector such as `grid[.. by 2, c]`, a library may interpret the unitless step as every second position on that row axis. A user-defined shift or conversion must respect the original coordinate identity and operand effects. [Scalar units and index domains](ScalarUnitsAndIndexTypes.md#the-requirement)
 
 Acceptance compares the ordered values observed by user-defined indexed read and indexed value transfer methods for a unitless matrix and a nominal grid. Cover a scalar versus a range, swapped units, open and negative steps, and a selector producer that fails before a later selector or the RHS. A numeric `1 ..= 6 by 2` visits 1, 3 and 5. An inclusive singleton at the largest coordinate visits it exactly once. Check a write observed through a borrowed strided view and an empty selection with no backing dereference.
 
@@ -404,7 +439,7 @@ Acceptance compares the ordered values observed by user-defined indexed read and
 
 ## Traversal and removal
 
-The indexed visit below serves ordered indexed providers. The map and set use the key and value forms in the [edition table](#first-edition-scope). A fixed-size array permits visits without offering deletion. An explicitly consuming traversal can release one item per handoff under its provider's contract.
+The indexed visit below serves ordered indexed providers. For a provider indexed by `SheetRow`, the callback receives that typed position and can pass it directly to the provider’s indexed read. The map and set use the key and value forms in the [edition table](#first-edition-scope). A fixed-size array permits visits without offering deletion. An explicitly consuming traversal can release one item per handoff under its provider's contract.
 
 | Call | Effect on membership | What the caller receives |
 | --- | --- | --- |
@@ -412,10 +447,10 @@ The indexed visit below serves ordered indexed providers. The map and set use th
 | `take_at(xs, i)` | Removes the selected element from a writable collection. | An independent bits result for a bits element, or the original owning holder for an independently owned resource. |
 | `drain(xs)` in a `for` header | Removes the next element at each handoff. Unvisited elements stay in the collection if execution leaves the loop early. | One result per iteration, under the same element-transfer contract as removal. |
 
-For example, assume `samples` is a writable, resizable sequence of `u64` accepting the index `i`:
+For example, assume `samples` is a writable, resizable sequence of `UInt64` accepting the index `i`:
 
 ```cod
-val sample:u64 <- take_at(samples, i);
+val sample:UInt64 <- take_at(samples, i);
 for val remaining <- drain(samples) {
     record_sample(remaining);
 }
@@ -439,11 +474,11 @@ A skipped member stays in the batch. The first member requiring attention is rep
 
 For independent member regions A and B, the same observer can borrow A on its first invocation and B on its second. Each invocation needs its own actual owner proof. Visiting the dedicated batch needs this even if the callback never exits early. Expressing this as a single ref-yield component with owner O would require O to denote both A and B during one generator invocation, which violates the fixed-owner rule.
 
-For a generator-compatible visiting overload on a regional array, suppose each handoff supplies the labels `index` and `item`, with a readonly u64 item in the array’s owner. Both call sites select these labels explicitly. Swapping their order in the declared schema leaves each receiving operation unchanged. The second spelling uses the same spec in its parenthesized header. [Shared receiving header](RangedForAndGenerators.md#one-receiving-header-for-both-call-forms)
+For a generator-compatible visiting overload on a regional array, suppose each handoff supplies the labels `index` and `item`, with a readonly UInt64 item in the array’s owner. Both call sites select these labels explicitly. Swapping their order in the declared schema leaves each receiving operation unchanged. The second spelling uses the same spec in its parenthesized header. [Shared receiving header](RangedForAndGenerators.md#one-receiving-header-for-both-call-forms)
 
 ```cod
-for { val index <-, ref item:const u64 = } := visit(xs) { report(index, item); }
-visit(xs) ({ val index <-, ref item:const u64 = }) => { report(index, item); };
+for { val index <-, ref item:const UInt64 = } := visit(xs) { report(index, item); }
+visit(xs) ({ val index <-, ref item:const UInt64 = }) => { report(index, item); };
 ```
 
 A visit relies on three facts. The collection remains available for traversal, the selected entry retains its release responsibility, and the observer may read the selected target while its actual owner is live. Each callback entry binds the owner of that particular target, including when one compiled callback body visits several regions. An index selects the entry at that step. Compaction can change a surviving element’s index while preserving its owner.
@@ -462,7 +497,7 @@ For a batch containing A, B and C, a body that inspects A and breaks leaves B an
 
 ## First owning instance
 
-`UnhandledDeferError.exceptions` supplies an ordered collection of independently owning `exception` elements of static type `Error`. A visit borrows each selected object under its member owner. Taking one hands off that owner and leaves the other members and the separate `body_exception` in the batch. The proposed owning loop header receives one independent member owner at each handoff. D-17 governs FIFO publication, member identity, wrapper chains and aggregate disposal. [Exception membership and CoD examples](ExceptionControl.md#enumerating-and-taking-deferred-failures)
+`UnhandledDeferError.exceptions` supplies an ordered collection of independently owning `exception` elements of static type `Error`. A visit borrows each selected object under its member owner. Taking one hands off that owner and leaves the other members and the separate `body_exception` in the batch. The owning loop header receives one independent member owner at each handoff. D-17 governs FIFO publication, member identity, wrapper chains and aggregate disposal. [Exception membership and CoD examples](ExceptionControl.md#enumerating-and-taking-deferred-failures)
 
 ## Acceptance boundary
 
@@ -472,7 +507,7 @@ For an empty sequence, visit and drain make zero handoffs. For a three-element i
 
 ## Series as a container abstraction
 
-`series` is a CoD abstract type in the general container-interface vocabulary. It is not a new builtin collection and does not require every collection to conform. A concrete collection conforms explicitly when its semantics provide a typed logical sequence suitable for `series` operations. The first readable numeric profile supplies `len(column) -> UInt64` and an indexed value read for each logical ordinal in the half-open interval from zero to that length. The provider translates this ordinal to its own axis and checks the access. `visit(column)` can use those two operations. A caller requiring an addressable native element or a writable projection must use a provider that explicitly grants it. A view retains its actual backing owner. For computed samples there need be no borrowed sample slot. An independent bulk-upload protocol needs a consumer that these ordinary operations cannot serve.
+`series` is a CoD abstract type in the general container-interface vocabulary. It is not a new builtin collection and does not require every collection to conform. A concrete collection conforms explicitly when its semantics provide a typed logical sequence suitable for `series` operations. The first readable numeric profile supplies `len(column) -> UInt64` and an indexed value read for each logical ordinal in the half-open interval from zero to that length. The provider translates this ordinal to its own axis and checks the access. `visit(column)` can use those two operations. A caller requiring an addressable native element or a writable projection must use a provider that explicitly grants it. For a branded sheet column a `series` view translates the second logical position (ordinal 1) to the corresponding `SheetRow`. A view of the second row of a one-based Julia matrix can translate that same ordinal to column 2. With logical samples 11, 21, 31, both reads yield 21. A caller of the original branded column still supplies its declared index type. A view retains its actual backing owner. For computed samples there need be no borrowed sample slot. An independent bulk-upload protocol needs a consumer that these ordinary operations cannot serve.
 
 The CoD builtin array remains one-dimensional. CoD collection implementations can conform to `series` where appropriate; `julia.cod` can make its arrays and views conform, including a strided view of a matrix row. Matrix and Tensor remain library-level abstractions supplied by `julia.cod`, not CoD builtin collection types. Tuple is not added to the container inventory by this decision.
 

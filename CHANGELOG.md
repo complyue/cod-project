@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-03 — Align collection examples with static owners and explicit domains
+
+<a id="k-collection-literal-alignment-20261203"></a>
+**K-COLLECTION-LITERAL-ALIGNMENT-20261203.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) requested a consistency review of the other collections after the [literal and domain decision](https://github.com/complyue/cod-project/blob/c382a6318a4b817d3aadb9646e3a505a1cbc345d/CHANGELOG.md#h-static-array-literals-20261203). D-30r44 distinguishes text target identity from the tally’s key equality, provider indices from plotting ordinals, and present empty arrays from missing slots. D-10r309, D-29r30 and the idiomatic guide r34 apply the established expansion, selector and numeral rules. D-17r161 carries the [first-edition operations](design/CollectionsAndBuiltinContainers.md#first-edition-scope) into the dedicated exception batch example. Registry r1489→1490. This editorial continuation covers the collection contracts and examples. Compiler and library delivery remain in their existing scopes.
+
+## 2026-12-03 — Bind image literals to static and require explicit numeric brands
+
+<a id="h-static-array-literals-20261203"></a>
+**H-STATIC-ARRAY-LITERALS-20261203.** The project user proposed `static` for shared readonly image data and requested inferred array elements, explicit index domains for intrinsic arrays and library vectors, and the module’s `default Int32, Int64` order. They accepted image-constructible elements and one target per written site and concrete type, then approved the domain/default design and requested “Literal数字必须type assert才能适配 branded numeric type”. [Original discussion and draft authorization](codex://threads/01a23fa1-d1bc-71a0-823f-871ac26415b1)
+
+[P-854](design/DesignAuthorityRegistry.md#p-854) names the owner of [quoted text](design/Utf8Strings.md) and [literal arrays](design/CollectionsAndBuiltinContainers.md#static-array-literals). It refines the [prior image-backing permission](https://github.com/complyue/cod-project/blob/e75838d289bdb4b5946225fbf6788c3708b26f70/design/Utf8Strings.md#source-text) and extends the prior exact-arity grammar with defining-family trailing type defaults. `array[E, I]` and `vector[E, I]` both default the index to `UInt32`. Verify an imported manifest literal, two distinct row domains, site identity across calls, readonly borrowing and destination-owned field transfer. Runtime element-list construction and physical pooling layout are outside the decision.
+
+[P-855](design/DesignAuthorityRegistry.md#p-855) supersedes the [old literal-to-brand overload example](https://github.com/complyue/cod-project/blob/e75838d289bdb4b5946225fbf6788c3708b26f70/design/ScalarUnitsAndIndexTypes.md#numeric-and-opaque-brands). A written numeral enters its brand through explicit postfix typing. Existing brand arithmetic, explicit cross-brand boundaries, enum decoding and the deferred fraction rules continue. The [booter’s current fill profile](https://github.com/complyue/cod-project/blob/e75838d289bdb4b5946225fbf6788c3708b26f70/applications/cod-booter/README.md#fixed-width-scalars-and-transparent-type-synonyms) requires source and compiler migration. Registry r1488→1489.
+
 ## 2026-12-03 — Preserve regional C loans through two suspended callbacks
 
 <a id="k-generated-regional-c-loans-20261203"></a>

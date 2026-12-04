@@ -1,8 +1,10 @@
 # CoD exception control and regional cleanup
 
-Design revision: 160 · Recorded: 2026-12-03 · Status: confirmed bounded exception, lifecycle, scope, defer and return contracts; full-scope control and live lexical input contracts; current implementation availability is recorded in the source capability reference.
+Design revision: 161 · Recorded: 2026-12-03 · Status: confirmed bounded exception, lifecycle, scope, defer and return contracts; full-scope control and live lexical input contracts; current implementation availability is recorded in the source capability reference.
 
 ## Design authority
+
+R161 aligns the [dedicated exception batch](#enumerating-and-taking-deferred-failures) with the [first-edition collection operations](CollectionsAndBuiltinContainers.md#first-edition-scope). R160 and D-17-AGGREGATE-OWNERSHIP are **continued** for FIFO order, per-member borrows and single-owner handoff. [Collection design review](../CHANGELOG.md#k-collection-literal-alignment-20261203)
 
 R160 applies the [total backing limit](ConstructionAndAcquisition.md#arguments-to-built-in-region-construction) and immediate invalid-width failure under [P-853](DesignAuthorityRegistry.md#p-853). R159 is **continued** for refusal, cleanup and disk-space failure. [User decision](../CHANGELOG.md#h-backed-graph-ptr-bits-20261203)
 
@@ -456,7 +458,7 @@ ref log_view:const Exception in e = e;
 
 The initializer of `v` infers the owner named by `e`. A readonly source permits the readonly target view. Both views select the existing object; `e` keeps the region's release obligation. Subsequent uses of a view require its actual owner to remain provably live. Selecting a catch holder this way yields the matched target; `e.tip` explicitly selects its incoming tip.
 
-Read-only enumeration is this operation applied to each member. A readonly batch supports inspection. Taking and draining require writable access to the collection. The following spellings are proposals. Assume a writable batch for this example and an in-range index `i`.
+Read-only enumeration is this operation applied to each member. A readonly batch supports inspection. Taking and draining require writable access to the collection. The first-edition operations below use a writable batch and an in-range position `i`. The callback’s member loan belongs to that member’s owner. The position identifies its current place in FIFO order.
 
 ```cod
 visit(batch.exceptions) (index, v) => {{
@@ -471,7 +473,7 @@ for exception e:Error <- drain(batch.exceptions) {
 }
 ```
 
-The [common collection operations, owner and failure rules](CollectionsAndBuiltinContainers.md#proposed-common-operations) govern these proposed spellings. On this builtin, a visit borrows `ref v:const Error in O` with the selected member’s actual owner for each callback call. Taking one transfers that object, its region, cause chain and original trace. The other members keep their FIFO order. The batch can be forwarded with its remaining members and its separate body exception. Taking the last member leaves the existing batch live with zero members. The initial publication rule applies when the deferred pass constructs the aggregate.
+The [common collection operations, owner and failure rules](CollectionsAndBuiltinContainers.md#proposed-common-operations) govern these calls. On this builtin, a visit borrows `ref v:const Error in O` with the selected member’s actual owner for each callback call. Taking one transfers that object, its region, cause chain and original trace. The other members keep their FIFO order. The batch can be forwarded with its remaining members and its separate body exception. Taking the last member leaves the existing batch live with zero members. The initial publication rule applies when the deferred pass constructs the aggregate.
 
 ##### When a defer pass cannot publish its aggregate
 

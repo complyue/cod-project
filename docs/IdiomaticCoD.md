@@ -13,6 +13,8 @@ dependencies are identified where needed. For a compact reference to the source 
 
 ## Design authority
 
+Guide revision 34 applies [explicit numeric literal branding](../design/ScalarUnitsAndIndexTypes.md#numeric-and-opaque-brands) to the stock ledger and manifest rows. Revision 33 is **continued** for builtin numeric inference and selection of a declared index domain. [Collection design review](../CHANGELOG.md#k-collection-literal-alignment-20261203)
+
 Guide revision 33 uses the default built-in region constructor in the stock example and syntax showcase. Revision 32’s scope is **continued** under [P-839](../design/DesignAuthorityRegistry.md#p-839). [Constructor arguments](../design/ConstructionAndAcquisition.md#arguments-to-built-in-region-construction)
 
 Guide revision 32 uses the [shared family terminology](../CHANGELOG.md#h-family-specializations-20261201) for bracketed type applications. The r31 semantic scope is **continued**.
@@ -407,8 +409,9 @@ stock[1] <- 9
 The first bracket group in the declaration binds the element type parameter. The second declares
 the single index domain. `BinLedger[UInt32]` holds 32-bit counts indexed by `UInt64`. Construction fills
 three slots with zero. The borrowed `bin` now reads 9, and `before` still holds 0. If an
-already-typed integer from a different domain should be rejected at the index, declare a
-[numeric brand](../design/ScalarUnitsAndIndexTypes.md#numeric-and-opaque-brands) for the bin index.
+index must distinguish a bin from another kind of row, declare `type BinRow =: UInt64`
+and use `array BinLedger[T][BinRow]:T`. The same read now takes `stock[1:BinRow]`.
+`stock[1]` and an index branded for a different domain both reject. [Numeric brands](../design/ScalarUnitsAndIndexTypes.md#numeric-and-opaque-brands)
 
 A warehouse grid that distinguishes aisles and shelves can give a library type an indexed read
 taking two typed arguments. `grid[aisle, shelf]` calls that operation once. `grid[aisle][shelf]`
@@ -1628,8 +1631,8 @@ a return remains a text result.
 ### Write numeric literals in context
 
 Write `func marker() -> UInt8 { 255 }` and `grid[7]` when the result or selected index formal
-supplies the type. If otherwise equally applicable methods accept `UInt8` and `UInt64`,
-`send(7)` is ambiguous because 7 fits both. Write `send(7:UInt64)` to select that overload.
+supplies a builtin numeric type. For a manifest indexed by `ManifestRow`, write `grid[7:ManifestRow]`.
+If otherwise equally applicable methods accept `UInt8` and `UInt64`, `send(7)` is ambiguous because 7 fits both. Write `send(7:UInt64)` to select that overload.
 A module can set `default UInt32` for standalone literals such as `val count <- 7`. A default
 applies only after dispatch and other inference, so it cannot settle an ambiguous call.
 [Dispatch before literal typing](../design/NumericLiterals.md#dispatch-before-literal-typing)
