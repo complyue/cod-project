@@ -1,8 +1,10 @@
 # Scalar units, strict brands and array index domains
 
-Discussion revision: 50 · Recorded: 2026-12-03 · Status: alternatives under discussion.
+Discussion revision: 51 · Recorded: 2026-12-04 · Status: alternatives under discussion.
 
 ## Design authority
+
+R51 [qualifies the five eager arithmetic families](#eager-arithmetic-and-fixed-operators) under [P-862](DesignAuthorityRegistry.md#p-862). R50 is **continued** for numeric candidate applicability, including branded operands. The package resolver’s path join exercises library dispatch alongside numeric division. [User decision](../CHANGELOG.md#h-arithmetic-families-20261204)
 
 R50 requires [explicit numeric literal branding](#numeric-and-opaque-brands) under [P-855](DesignAuthorityRegistry.md#p-855). This supersedes r45’s implicit literal-to-brand match. R49/P-116 is **continued** for cross-brand conversion and inherited arithmetic. Check an AST lookup, competing builtin and branded formals, and a branded array fill. [User decision](../CHANGELOG.md#h-static-array-literals-20261203)
 
@@ -266,6 +268,16 @@ H-217 separates lower-priority implicitly selected method names from explicit bi
 Known concrete roots on demanded WPO paths permit static specialization; runtime root alternatives still need an explicit discrimination contract. Real owner arguments must be obtained from operand provenance with declared permissions, not ambient @region lookup. Lexical bits storage is not disguised as region ::RT. Full source examples and acceptance obligations are in [D-14](RegionalOwnership.md#root-policy-dispatch-and-actual-owner-arguments); the compiler supports explicit-conformance abstract parameter matching and unique-most-specific selection, followed by parameter-enabled UoM conversion where needed. Region-specific owner inference, structural roots and graph transfer remain scoped by the current source capability reference; existing abstract scalar/callable coverage does not establish those regional paths. These do not choose runtime root discrimination, general mutable-region covariance or new conversion routes.
 
 ## Parenthesized operator method names
+
+### Eager arithmetic and fixed operators
+
+Each of `+`, `-`, `*`, `/` and `%` names its own ordinary overload family. All five use the same selection rules. The selected vocabulary determines grouping. Within the selected family, arity and operand types determine the applicable methods, including typed builtins. Apply the ordinary unique-best and ambiguity rules, callable permissions, and module rules for extension and override. Infix or prefix notation and the corresponding explicit call evaluate each written operand once in the same order. Inside an overload, `default (/)(left, right)` delegates to the preceding view of the slash family on those actuals. The existing numeric methods retain their result types and failure behavior. The reserved `//` fraction constructor has its own design. [Operator delegation](SymbolicDynamicScope.md#delegating-to-the-preceding-operator-family) · [Fraction construction](FixedWidthFractions.md#purpose-and-type-model)
+
+For the package resolver, `root / relative` and `(/)(root, relative)` select the same path-joining method. An integer byte count divided by an integer element width selects numeric division in the same family. Exercise overload selection for all five spellings, with an effectful operand to observe evaluation order. The booter’s [fixed addition profile](../applications/cod-booter/docs/CompilerPipeline.md#array-size-and-fixed-addition-views) records implementation coverage.
+
+Conjunction (`&&`, `and`) and disjunction (`||`, `or`) have fixed control-flow semantics. The left operand decides whether the right runs and which branch facts hold there. Reference identity (`is`, `is not`) has fixed observation semantics. It compares the selected actual owners and target locators, and a test against null supplies presence information on the appropriate branch. These forms admit no overloads. For example, in `offer is not null && offer.nbytes > 0`, a null offer skips the extent read, and a present offer permits it. [Short-circuit control](SymbolicDynamicScope.md#short-circuit-conjunction-and-disjunction) · [Reference identity](RegionalAndLexicalStorageRefactor.md#reference-identity-and-the-is-operator)
+
+### Declaring and calling operator methods
 
 H-131 requests operators in parentheses as magic-method names, making operator definitions and overloads concise. Pure numeric/index operations use function methods and argument-type dispatch under H-130. H-154/H-155 also permit procedural overloads under the same operation spelling; their bodies may use effects, and a pure caller cannot select them. Parentheses delimit an operation name in a callable declaration, without introducing a CoD symbol, effect binding or separate runtime dispatch mechanism. H-158/H-159 preserve compiler-internal operation representation and current-binding invocation for a selected procedure. Conversion formulas remain pure functions regardless of their spelling.
 
