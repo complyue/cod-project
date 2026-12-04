@@ -87,6 +87,7 @@ export func closed_member_term_interface() -> UInt8 { return 49:UInt8 }
 export func generic_array_interface() -> UInt8 { return 50:UInt8 }
 export func named_region_interface() -> UInt8 { return 51:UInt8 }
 export func named_value_family_interface() -> UInt8 { return 52:UInt8 }
+export func ordinary_value_family_interface() -> UInt8 { return 53:UInt8 }
 
 export data CallableUseProof =
     UnselectedCallable {} |

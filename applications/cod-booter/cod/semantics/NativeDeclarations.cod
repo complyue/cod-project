@@ -1,3 +1,4 @@
+using "./../graph/ModuleExportStorage.cod" ordinary_value_family_interface;
 using "./../graph/ModuleExportStorage.cod" BackedLayout;
 using "./NameResolution.cod" is_array_construction;
 using "./../graph/ModuleExportStorage.cod" ExportRow;
@@ -1823,6 +1824,7 @@ export data SuppliedView =
     CheckedArrayReaderForward { completion:ArrayReadCompletion, } |
     PreparedArrayLengthMethod { type_module:UInt64, type_identity:UInt64, } |
     ImportedArrayLengthCall { first:UInt64, past:UInt64, argument:UInt64, input:UInt64, } |
+    ImportedOrdinaryValueCall { first:UInt64, past:UInt64, arguments:UInt64, } |
     ImportedSourceTextCall { family:UInt64, first:UInt64, past:UInt64, } |
     ImportedTextWriterCall { family:UInt64, past:UInt64, } |
     PreparedTextInstallation { operation:UInt64, name:UInt64, input:UInt64, previous:UInt64, } |
@@ -9023,9 +9025,11 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
                         ThrowsSignatureClause, failure)) return no_node();
                 if (ordinary && has_checked_loan_signatures) {
                     loan_header <- find_interface(contracts, start, defining_module, at);
-                    if (loan_header != (no_node()):InterfaceRow && (case contracts[loan_header].payload of {
-                        CheckedPlacementSignature -> true; CheckedReadonlyProductSignature -> true; _ -> false
-                    })) { (ordinary <- false):void }
+                    if (loan_header != (no_node()):InterfaceRow &&
+                        (contracts[loan_header].interface_kind == ordinary_value_family_interface() ||
+                            (case contracts[loan_header].payload of {
+                                CheckedPlacementSignature -> true; CheckedReadonlyProductSignature -> true; _ -> false
+                            }))) { (ordinary <- false):void }
                 };
                 source_handle <- ordinary &&
                     source_handle_callable(nodes, names, selected, work, at, used, revision);
