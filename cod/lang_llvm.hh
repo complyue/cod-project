@@ -128,6 +128,7 @@ class LLVMEmission {
   std::map<size_t, llvm::StructType *> product_layouts_;
   std::map<std::pair<size_t, bool>, llvm::StructType *> regional_product_layouts_;
   std::map<std::pair<size_t, bool>, llvm::GlobalVariable *> dbmr_schemas_;
+  std::map<const Expression *, llvm::GlobalVariable *> text_literals_;
   std::vector<llvm::Function *> methods_;
   struct DelayedDeferEntry {
     unsigned field;
@@ -1946,6 +1947,12 @@ class LLVMEmission {
     return lexical_allocations_;
   }
   llvm::Value *owner_identity(size_t owner, const Location &at) {
+    if (owner == static_literal_owner) {
+      if (auto *identity = module_.getNamedGlobal("cod.static.owner")) return identity;
+      auto *type = b_.getInt8Ty();
+      return new llvm::GlobalVariable(module_, type, true, llvm::GlobalValue::PrivateLinkage,
+                                      llvm::ConstantInt::get(type, 0), "cod.static.owner");
+    }
     // In a program with owner-directed allocation, the full scope's identity also
     // carries its allocation head to calls with a proved lexical destination.
     if (owner == 0 && owns_lexical_allocations_) return lexical_allocation_owner();
@@ -5738,9 +5745,13 @@ class LLVMEmission {
       return pack(llvm::ConstantInt::get(llvm::cast<llvm::IntegerType>(native_type(fact.type)), fact.integer), fact.type);
     case K::string_literal: {
       if (discard) return empty_scalar();
+      auto [literal, first] = text_literals_.try_emplace(&expr);
+      if (!first) return literal->second;
       auto *bytes = llvm::ConstantDataArray::getString(context_, expr.text);
       auto *text = llvm::ConstantStruct::getAnon({integer(expr.text.size()), bytes});
-      return new llvm::GlobalVariable(module_, text->getType(), true, llvm::GlobalValue::PrivateLinkage, text, "text.literal");
+      literal->second = new llvm::GlobalVariable(module_, text->getType(), true, llvm::GlobalValue::PrivateLinkage,
+                                                 text, "text.literal");
+      return literal->second;
     }
     case K::predicate_assertion: {
       auto *value = emit_expression(*expr.children.front());

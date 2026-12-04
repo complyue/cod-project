@@ -125,14 +125,6 @@ static LLVMValueRef cod_llvm_text_bytes(cod_llvm_construction *state, LLVMValueR
   return LLVMBuildGEP2(state->session->builder, state->word, text, &header, 1, "");
 }
 
-static LLVMValueRef cod_llvm_text_global(cod_llvm_construction *state, LLVMValueRef value) {
-  LLVMValueRef global = LLVMAddGlobal(state->session->module, LLVMTypeOf(value), "text");
-  LLVMSetInitializer(global, value);
-  LLVMSetGlobalConstant(global, true);
-  LLVMSetLinkage(global, LLVMPrivateLinkage);
-  return global;
-}
-
 static LLVMValueRef cod_llvm_text_literal(cod_llvm_construction *state, uint64_t first, uint64_t past, uint64_t id) {
   const cod_llvm_command_unit *unit = &state->units[state->unit_index];
   if (past > unit->source_size || first > past || past - first < 2) return NULL;
@@ -148,18 +140,47 @@ static LLVMValueRef cod_llvm_text_literal(cod_llvm_construction *state, uint64_t
   if (!spelling) return NULL;
   const size_t delimiter = cod_text_literal_delimiter(spelling, extent);
   if (!delimiter || extent < 2 * delimiter || memcmp(spelling, spelling + extent - delimiter, delimiter)) return NULL;
+  // The canonical source and span identify the site across command units.
+  // The spelling table can share spelling bytes between separate sites.
+  const char prefix[] = "cod.text.";
+  char suffix[2 * 20 + sizeof("..")];
+  const int suffix_length = snprintf(suffix, sizeof(suffix), ".%" PRIu64 ".%" PRIu64, first, past);
+  if (suffix_length < 0 || (size_t)suffix_length >= sizeof(suffix)) return NULL;
+  const char *source_name = unit->source_name ? unit->source_name : "";
+  const size_t source_length = strlen(source_name);
+  if (source_length > SIZE_MAX - sizeof(prefix) - (size_t)suffix_length) return NULL;
+  char *name = malloc(sizeof(prefix) + source_length + (size_t)suffix_length);
+  if (!name) return NULL;
+  memcpy(name, prefix, sizeof(prefix) - 1);
+  memcpy(name + sizeof(prefix) - 1, source_name, source_length);
+  memcpy(name + sizeof(prefix) - 1 + source_length, suffix, (size_t)suffix_length + 1);
+  LLVMValueRef global = LLVMGetNamedGlobal(state->session->module, name);
+  if (global) {
+    free(name);
+    return global;
+  }
   const size_t width = extent - 2 * delimiter;
   uint8_t *bytes = malloc(width ? width : 1);
-  if (!bytes) return NULL;
+  if (!bytes) {
+    free(name);
+    return NULL;
+  }
   size_t length;
   if (cod_decode_text_literal(spelling + delimiter, width, delimiter == 3, bytes, &length)) {
     free(bytes);
+    free(name);
     return NULL;
   }
   LLVMValueRef contents = LLVMConstStringInContext2(state->session->context, (const char *)bytes, length, false);
   free(bytes);
   LLVMValueRef fields[] = {cod_llvm_word(state, length), contents};
-  return cod_llvm_text_global(state, LLVMConstStructInContext(state->session->context, fields, 2, false));
+  LLVMValueRef value = LLVMConstStructInContext(state->session->context, fields, 2, false);
+  global = LLVMAddGlobal(state->session->module, LLVMTypeOf(value), name);
+  free(name);
+  LLVMSetInitializer(global, value);
+  LLVMSetGlobalConstant(global, true);
+  LLVMSetLinkage(global, LLVMPrivateLinkage);
+  return global;
 }
 
 static LLVMValueRef cod_llvm_runtime_call(cod_llvm_construction *state, const char *name, LLVMTypeRef result,

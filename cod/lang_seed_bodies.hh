@@ -515,8 +515,8 @@ class BodyExtraction {
     size_t symbols;
 
     bool const_input_owner(size_t owner) const {
-      return owner < null_target && owner >= null_target - inputs.size() &&
-             inputs[null_target - 1 - owner].read_only;
+      return owner == static_literal_owner || (owner < null_target && owner >= null_target - inputs.size() &&
+                                              inputs[null_target - 1 - owner].read_only);
     }
 
     std::optional<size_t> region_controller(size_t owner) const {
@@ -1509,7 +1509,7 @@ class BodyExtraction {
     const auto controller = supplier.frame.region_controllers.find(actual);
     const bool regional = controller != supplier.frame.region_controllers.end();
     const bool saved_loan = supplier.frame.saved_reference_owners.contains(actual);
-    const bool read_only = saved_loan || (regional ? supplier.storage.at(controller->second).read_only :
+    const bool read_only = saved_loan || actual == static_literal_owner || (regional ? supplier.storage.at(controller->second).read_only :
         native_loan ? owner_facts(provider).const_input_owner(actual) :
         actual && owners.at(null_target - 1 - actual).read_only);
     outline.owners.push_back(actual);
@@ -1587,7 +1587,7 @@ class BodyExtraction {
     const bool builder = outlined.source->implicit_scope && declarations_.declarations_.builder_type(source.type);
     const auto placement = supplier_body.input_placements.find(original.owner);
     const bool lexical_text = outlined.source->implicit_scope && text &&
-        (!original.owner || (direct && placement != supplier_body.input_placements.end() &&
+        (!original.owner || original.owner == static_literal_owner || (direct && placement != supplier_body.input_placements.end() &&
                              placement->second == OwnerPlacement::lexical));
     const bool scalar_input = (outlined.here || outlined.source->implicit_scope) && scalar_type(source.type);
     const bool incoming_loan = (handle || text || scalar_input) && original.place && original.owner > first_symbol_owner &&
@@ -1603,7 +1603,7 @@ class BodyExtraction {
     if (outlined.handler && scalar_type(source.type))
       expect(source.read_only || (source.fixed && source.requires_initialized), expr.at,
              "seed needs a readonly scalar or fixed scalar reference capture in a live handler");
-    expect(!original.owner || original.owner > first_symbol_owner || native_lexical_loan ||
+    expect(!original.owner || original.owner == static_literal_owner || original.owner > first_symbol_owner || native_lexical_loan ||
            (local_region && (source.type.kind == Type::array || captured_aggregate || delayed_ref || feedback_loan || receiving_loan || direct_bits)) ||
            (saved_reference && (direct_bits || delayed_ref || feedback_loan || receiving_loan ||
                                (outlined.handler && scalar_type(source.type)))), expr.at,
@@ -2115,6 +2115,10 @@ class BodyExtraction {
 
     size_t named_owner(const std::string &name, const Location &at, bool from_supplier = false,
                        bool allocate = false) {
+      if (name == "static") {
+        expect(!allocate, at, "the 'static' literal owner cannot allocate");
+        return static_literal_owner;
+      }
       if (name == "handle") fail(at, allocate ? "the native 'handle' owner cannot allocate" :
                                               "the native 'handle' owner requires a live loan");
       const bool supplier_context = from_supplier || delayed_supplier_body();
@@ -2151,6 +2155,7 @@ class BodyExtraction {
     }
 
     size_t borrowed_result_owner(const ResultContract &result, const Location &at, bool from_supplier = false) {
+      if (result.owner == "static") return static_literal_owner;
       if (!delayed_supplier_body() && !from_supplier) {
         if (body_.outline && body_.outline->here) {
           if (!body_.outline->here->result_owner) {
@@ -3749,6 +3754,8 @@ class BodyExtraction {
       const auto &role = target.input_owners()[loan.role];
       const bool exception_loan = materialized_exception(argument.type);
       const auto owner = *loan.owner;
+      if (owner == static_literal_owner && !role.read_only)
+        fail(at, "the 'static' literal owner requires a readonly owner parameter");
       if ((argument.type.kind == Type::array || argument.type.kind == Type::product) && facts.native_owner(owner)) {
         expect(role.read_only, at, "the native 'handle' owner cannot supply an allocating owner role");
         loans.placements.emplace(input_owner(loan.role), OwnerPlacement::native);
@@ -4020,6 +4027,11 @@ class BodyExtraction {
       op.owns_exception_result = target.result.owns_exception();
       if (op.owns_exception_result) op.read_only = target.result.read_only;
       if (!target.result.borrowed()) return;
+      if (target.result.owner == "static") {
+        op.owners.insert(static_literal_owner);
+        op.borrowed_result = op.view = op.read_only = true;
+        return;
+      }
       const auto &roles = target.input_owners();
       const auto role = std::ranges::find(roles, target.result.owner, &OwnerParameter::name);
       const auto ordinal = static_cast<size_t>(role - roles.begin());
@@ -10464,7 +10476,7 @@ class BodyExtraction {
       case Kind::string_literal:
         op.type = Type::string;
         op.view = op.read_only = true;
-        op.owners.insert(0);
+        op.owners.insert(static_literal_owner);
         return op;
       case Kind::boolean:
         op.type = Type::boolean;

@@ -156,6 +156,10 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: numeric default requires a numeric type\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 251)
         fputs(": error: floating numeric defaults are outside the checked scalar profile\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 252)
+        fputs(": error: 'static' is reserved for the image literal owner\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 253)
+        fputs(": error: the 'static' literal owner cannot allocate\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 240)
         fputs(": error: 'handle' cannot supply the nominal parent of a dependent handle\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 241)
@@ -164,6 +168,8 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: numeric brand requires an explicit literal type\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 243)
         fputs(": error: literal does not fit an eligible numeric default\n", stderr);
+    else if (diagnostic->stage == 4 && diagnostic->code == 244)
+        fputs(": error: reference does not belong to the declared 'static' literal owner\n", stderr);
     else if (diagnostic->stage == 5 && diagnostic->code == 22)
         fputs(": error: bottom type (`⊥`): never returns normally\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 183)
