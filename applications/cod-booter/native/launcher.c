@@ -154,8 +154,8 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: readonly region acquisition requires a readonly receiver\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 250)
         fputs(": error: numeric default requires a numeric type\n", stderr);
-    else if (diagnostic->stage == 3 && diagnostic->code == 251)
-        fputs(": error: floating numeric defaults are outside the checked scalar profile\n", stderr);
+    else if ((diagnostic->stage == 3 || diagnostic->stage == 4) && diagnostic->code == 251)
+        fputs(": error: floating literal is outside the selected scalar type's range\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 252)
         fputs(": error: 'static' is reserved for the image literal owner\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 253)

@@ -2,6 +2,7 @@ using "./DbmrObjectPlan.cod" { DbmrRecipes, DbmrOperationPlan, DbmrOperationPlan
 using "./NativeCommands.cod" { NativeCommand, DbmrSchemaIds, dbmr_open, dbmr_publish };
 using "./NativeCommands.cod" { array_literal, array_literal_element, array_literal_text };
 using "./../syntax/ParserStorage.cod" { ArrayLiteralSites, inspect_array_brackets, syntax_past };
+using "./../semantics/NameResolution.cod" { builtin_f32, builtin_f64 };
 using "./../semantics/NameResolution.cod" { static_array_literal_binding, static_text_owner };
 using "./../semantics/OperandChecking.cod" { owning_region_argument, region_consumption_link };
 using "./../semantics/OperandChecking.cod" { checks_text_assertion, has_writable_text_place, operand_text_intrinsic };
@@ -56,7 +57,7 @@ using "./../semantics/GenericBodyChecking.cod" {
 };
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFacts;
 using "./../syntax/ParserStorage.cod" ExprPayload {
-    IntegerLiteral, TypedIntegerLiteral, EnumInteger, NameReference, Call, EmptyCall, ReturnValue, ReturnVoid, RangeLoop, Parenthesized, BooleanLiteral,
+    IntegerLiteral, TypedIntegerLiteral, DecimalLiteral, EnumInteger, NameReference, Call, EmptyCall, ReturnValue, ReturnVoid, RangeLoop, Parenthesized, BooleanLiteral,
     ModuleSelection, BulkModuleSelection, DefaultPublicSet, NumericDefaults, CallableDefinition, CEntryDefinition, CProviderDeclaration,
     HandleType, EnumDefinition, TypeSynonym,
     OwningHandleBinding, BorrowedHandleBinding,
@@ -6637,7 +6638,7 @@ func lower_scoped_behave(nodes:const ExprNodes in N, names:const NameBindings in
     (plan.diagnostic <- invalid_native_module()):void
 }
 
-func lower_checked_integer(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P, at:UInt64)
+func lower_literal_bits(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P, at:UInt64)
     -> void where {const owner F, owner C, owner P} {
     if (facts[at].constant_value == 0:UInt8) {
         plan.diagnostic <- invalid_native_module();
@@ -7136,8 +7137,9 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                     emit(code, plan, word_constant(), slot(at), if (truth) { 1:UInt64 } else { 0:UInt64 });
                     return;
                 };
-                (TypedIntegerLiteral) -> { lower_checked_integer(facts, code, plan, at); return; };
-                (EnumInteger) -> { lower_checked_integer(facts, code, plan, at); return; };
+                (TypedIntegerLiteral) -> { lower_literal_bits(facts, code, plan, at); return; };
+                (DecimalLiteral) -> { lower_literal_bits(facts, code, plan, at); return; };
+                (EnumInteger) -> { lower_literal_bits(facts, code, plan, at); return; };
                 (IntegerLiteral { val magnitude <- magnitude, }) -> {
                     emit(code, plan, word_constant(), slot(at), magnitude);
                     return;
@@ -9623,8 +9625,12 @@ func write_entry_bridge(links:const NameWork in W, facts:const OperandFacts in F
     val count <- local_types[head:InterfaceRow].entry_count;
     val owners <- local_types[head:InterfaceRow].owner_count;
     val result <- local_types[head:InterfaceRow].result_kind;
-    val width <- entry_scalar_width(interfaces, published, local_types, local_count, module, result,
-        local_types[head:InterfaceRow].type_module, local_types[head:InterfaceRow].type_identity);
+    val width <- if (result == builtin_f32()) { 4:UInt64 } else {
+        if (result == builtin_f64()) { 8:UInt64 } else {
+            entry_scalar_width(interfaces, published, local_types, local_count, module, result,
+                local_types[head:InterfaceRow].type_module, local_types[head:InterfaceRow].type_identity)
+        }
+    };
     if (count >= local_count - head || owners >= no_node() / 16:UInt64 ||
         width == no_node() || (width == 0:UInt64 && result != builtin_void())) return false;
     command(code, plan, native_entry(), published + head, plan.function_base + definition, count, owners * 16:UInt64 + width);

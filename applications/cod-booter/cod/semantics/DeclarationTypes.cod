@@ -1,3 +1,6 @@
+using "./../NativeLLVM.cod" llvm_decimal_bits;
+using "./../syntax/ParserStorage.cod" ExprPayload { DecimalLiteral };
+using "./NameResolution.cod" { builtin_f32, builtin_f64 };
 using "./../syntax/ParserStorage.cod" DeclarationSyntax {
     NominalRecord, NativeRecord, EnumTypeDeclaration, NominalSum, ArrayTypeDeclaration, NamedRegion,
     NumericBrandDeclaration, OpaqueBrandDeclaration
@@ -679,6 +682,7 @@ export func brand_backing(work:const NameWork in W, interfaces:const ModuleInter
 }
 
 export func numeric_literal_code() -> UInt8 { return 178:UInt8 }
+export func floating_literal_range() -> UInt8 { return 251:UInt8 }
 
 export func positive_integer_fits(magnitude:UInt64, kind:UInt8) -> bool {
     if (kind == builtin_u64()) return true;
@@ -722,6 +726,8 @@ export func prepare_type_uses(source:const SourceBytes in S, nodes:const ExprNod
     val numeric <- false;
     val representation <- 0:UInt8;
     val brand <- 0:UInt8;
+    val decimal <- false;
+    val width <- 0:UInt8;
     for (at in 0:UInt64 .. used) {
         brand <- selected_brand_kind(names, selected, at);
         if (brand != 0:UInt8) {
@@ -749,6 +755,20 @@ export func prepare_type_uses(source:const SourceBytes in S, nodes:const ExprNod
             representation <- if (brand_type(wanted.kind)) {
                 brand_backing(work, interfaces, interface_count, wanted.kind, wanted.defining_module, wanted.identity)
             } else { (wanted.kind) };
+            decimal <- !direct && operand < at && (case nodes[operand:AstRow] of {
+                Occupied { val syntax <- node, } -> case syntax.payload of { DecimalLiteral -> true; _ -> false };
+                _ -> false
+            });
+            if (decimal && wanted.kind == representation && (representation == builtin_f32() || representation == builtin_f64())) {
+                width <- if (representation == builtin_f32()) { 32:UInt8 } else { 64:UInt8 };
+                code <- llvm_decimal_bits(source, syntax_first(nodes, used, operand), syntax_past(nodes, used, operand), width);
+                if (code == no_node()) return declared_expression_failure(report, floating_literal_range(), operand);
+                mark_folded_assertion_operand(nodes, work, operand, used, revision);
+                work[at].type_selection <- ConstantNumericAssertion;
+                work[at].enum_code <- code;
+                work[at].scalar_backing <- representation;
+                remember_type(work, at, wanted)
+            };
             if (integer_scalar(representation)) {
                 if (direct || read_enum_operand(nodes, used, revision, operand, literal)) {
                     if (wanted.kind == opaque_brand_type())

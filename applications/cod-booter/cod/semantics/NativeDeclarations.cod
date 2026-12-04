@@ -93,7 +93,8 @@ using "./NameResolution.cod" { source_call_scalar, source_place_scalar, declares
     ordinary_selection, symbolic_selection, native_symbol_binding, reference_symbol_binding, value_symbol_binding, abstract_type_binding,
     procedure_symbol_binding,
     has_exception_parent, lexical_builder_record, is_lexical_builder, lexical_builder_type, definition_name, native_scalar, builtin_type_kind, builtin_bool,
-    builtin_u8, builtin_u32, builtin_u64, builtin_i64, builtin_i32, builtin_void, builtin_string, builtin_c_string, text_type,
+    builtin_u8, builtin_u32, builtin_u64, builtin_i64, builtin_i32, builtin_f32, builtin_f64, builtin_void,
+    builtin_string, builtin_c_string, text_type,
     variadic_method_formal, unprovided_callable_promise, unsupported_ordinary_construction, unsupported_reference_slot_formal,
     local_sum_value_type,
     generic_type_binding, generic_array_binding, closed_array_binding, array_application_binding, generic_constructor_binding, generic_method_binding,
@@ -1670,6 +1671,7 @@ export data ArrayIndexDomain {
 export enum ArraySlotElement:UInt8 {
     ByteArrayElement, SumArrayElement, UInt64ArrayElement, ProductArrayElement, BoolArrayElement, EnumArrayElement,
     BrandedWordArrayElement, UInt32ArrayElement, Int32ArrayElement, Int64ArrayElement, StringArrayElement,
+    Float32ArrayElement, Float64ArrayElement,
 }
 
 export data ArrayConstructionInputs {
@@ -2349,6 +2351,8 @@ func slot_element(kind:UInt8) -> ArraySlotElement {
     if (kind == builtin_u32()) return (UInt32ArrayElement:ArraySlotElement);
     if (kind == builtin_i32()) return (Int32ArrayElement:ArraySlotElement);
     if (kind == builtin_i64()) return (Int64ArrayElement:ArraySlotElement);
+    if (kind == builtin_f32()) return (Float32ArrayElement:ArraySlotElement);
+    if (kind == builtin_f64()) return (Float64ArrayElement:ArraySlotElement);
     if (kind == builtin_string()) return (StringArrayElement:ArraySlotElement);
     if (kind == record_type()) return (ProductArrayElement:ArraySlotElement);
     if (kind == enum_type()) return (EnumArrayElement:ArraySlotElement);
@@ -2753,7 +2757,8 @@ func seal_named_array_schema(members:const ConcreteMembers in M, aggregate:const
     val intrinsic <- members.arrays[member].module == 0:UInt64;
     val scalars <- category == ScalarType &&
         (kind == builtin_u8() || kind == builtin_u64() || kind == builtin_bool() ||
-         (intrinsic && (kind == builtin_u32() || kind == builtin_i32() || kind == builtin_i64())));
+         (intrinsic && (kind == builtin_u32() || kind == builtin_i32() || kind == builtin_i64() ||
+             kind == builtin_f32() || kind == builtin_f64())));
     val static_strings <- intrinsic && category == NonBitsNominal && kind == builtin_string();
     val nominal <- category == BitsNominal &&
         (kind == sum_type() || kind == record_type() || kind == enum_type() ||
