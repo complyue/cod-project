@@ -1,0 +1,280 @@
+/*===--- lang_dbmr_llvm_c.h - LLVM emission for prepared DBMR shapes -----===*/
+#ifndef COD_LANG_DBMR_LLVM_C_H
+#define COD_LANG_DBMR_LLVM_C_H
+
+#include "lang_llvm_c.h"
+#include "runtime/cod_lang_runtime.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct cod_llvm_dbmr_text {
+  const char *bytes;
+  size_t length;
+} cod_llvm_dbmr_text;
+
+typedef struct cod_llvm_dbmr_field {
+  cod_llvm_dbmr_text name;
+  uint64_t offset;
+  size_t target;
+  char storage, access, binding;
+} cod_llvm_dbmr_field;
+
+typedef struct cod_llvm_dbmr_member {
+  cod_llvm_dbmr_text name, canonical;
+  uint64_t code;
+} cod_llvm_dbmr_member;
+
+/* Both compilers supply completed geometry and defining names. Array indices
+   are root-local ordinals assigned by discovery in declaration field order. */
+typedef struct cod_llvm_dbmr_shape {
+  char kind;                         /* R region root, P product, E enum, S scalar. */
+  bool backed;
+  uint64_t bytes, alignment;
+  cod_llvm_dbmr_text module, name, backing;
+  const cod_llvm_dbmr_field *fields;
+  const cod_llvm_dbmr_member *members; /* Ordered by spelling. */
+  size_t count;
+} cod_llvm_dbmr_shape;
+
+typedef struct cod_llvm_dbmr_encoding {
+  char *bytes;
+  size_t size, capacity;
+  bool failed;
+} cod_llvm_dbmr_encoding;
+
+static inline void cod_llvm_dbmr_append(cod_llvm_dbmr_encoding *out, const void *bytes, size_t length) {
+  if (!length || out->failed) return;
+  if (!bytes || length > PTRDIFF_MAX - out->size) {
+    out->failed = true;
+    return;
+  }
+  const size_t need = out->size + length;
+  if (need > out->capacity) {
+    size_t capacity = out->capacity > PTRDIFF_MAX / 2 ? PTRDIFF_MAX : out->capacity * 2;
+    if (capacity < need) capacity = need;
+    char *storage = (char *)realloc(out->bytes, capacity);
+    if (!storage) {
+      out->failed = true;
+      return;
+    }
+    out->bytes = storage;
+    out->capacity = capacity;
+  }
+  memcpy(out->bytes + out->size, bytes, length);
+  out->size = need;
+}
+
+static inline void cod_llvm_dbmr_word(cod_llvm_dbmr_encoding *out, uint64_t value) {
+  unsigned char bytes[8];
+  for (unsigned i = 0; i < 8; ++i) bytes[i] = (unsigned char)(value >> (8 * i));
+  cod_llvm_dbmr_append(out, bytes, sizeof(bytes));
+}
+
+static inline void cod_llvm_dbmr_string(cod_llvm_dbmr_encoding *out, cod_llvm_dbmr_text text) {
+  cod_llvm_dbmr_word(out, text.length);
+  cod_llvm_dbmr_append(out, text.bytes, text.length);
+}
+
+static inline bool cod_llvm_dbmr_record(char kind) { return kind == 'P' || kind == 'R'; }
+
+static inline bool cod_llvm_dbmr_valid_shapes(const cod_llvm_dbmr_shape *shapes, size_t count, uint64_t width) {
+  if (shapes[0].kind != 'R' || !shapes[0].backed) return false;
+  for (size_t i = 0; i < count; ++i) {
+    const cod_llvm_dbmr_shape *shape = &shapes[i];
+    if (shape->bytes > PTRDIFF_MAX || !shape->alignment ||
+        (shape->alignment & (shape->alignment - 1)) || shape->bytes % shape->alignment) return false;
+    if (cod_llvm_dbmr_record(shape->kind)) {
+      if (shape->count && !shape->fields) return false;
+      for (size_t j = 0; j < shape->count; ++j) {
+        const cod_llvm_dbmr_field *field = &shape->fields[j];
+        if (field->target >= count || field->offset > shape->bytes) return false;
+        if (field->storage != 'V' && field->storage != 'R' && field->storage != 'P') return false;
+        if (field->storage != 'V' && !shape->backed) return false;
+        const uint64_t bytes = field->storage == 'V' ? shapes[field->target].bytes : width / 8;
+        if (bytes > shape->bytes - field->offset) return false;
+      }
+    } else if (shape->kind == 'E') {
+      if (!shape->bytes || shape->bytes > 8 || (shape->bytes & (shape->bytes - 1)) ||
+          (shape->count && !shape->members)) return false;
+    } else if (shape->kind != 'S' || !shape->bytes || shape->count) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static inline void cod_llvm_dbmr_encode(cod_llvm_dbmr_encoding *out, LLVMModuleRef module, uint64_t width,
+                                       const cod_llvm_dbmr_shape *shapes, size_t count) {
+  const char format[] = "CoD DBMR schema 1";
+  const char *triple = LLVMGetTarget(module), *layout = LLVMGetDataLayoutStr(module);
+  const cod_llvm_dbmr_text target[] = {{triple, strlen(triple)}, {layout, strlen(layout)}};
+  cod_llvm_dbmr_append(out, format, sizeof(format) - 1);
+  cod_llvm_dbmr_string(out, target[0]);
+  cod_llvm_dbmr_string(out, target[1]);
+  cod_llvm_dbmr_word(out, width);
+  cod_llvm_dbmr_word(out, count);
+  for (size_t i = 0; i < count; ++i) {
+    const cod_llvm_dbmr_shape *shape = &shapes[i];
+    cod_llvm_dbmr_word(out, shape->bytes);
+    cod_llvm_dbmr_word(out, shape->alignment);
+    cod_llvm_dbmr_append(out, &shape->kind, 1);
+    if (cod_llvm_dbmr_record(shape->kind)) {
+      const char placement = shape->backed ? 'B' : 'I';
+      cod_llvm_dbmr_append(out, &placement, 1);
+      cod_llvm_dbmr_string(out, shape->module);
+      cod_llvm_dbmr_string(out, shape->name);
+      cod_llvm_dbmr_word(out, shape->count);
+      for (size_t j = 0; j < shape->count; ++j) {
+        const cod_llvm_dbmr_field *field = &shape->fields[j];
+        const char flags[] = {field->storage, field->access, field->binding};
+        cod_llvm_dbmr_string(out, field->name);
+        cod_llvm_dbmr_append(out, flags, sizeof(flags));
+        cod_llvm_dbmr_word(out, field->offset);
+        cod_llvm_dbmr_word(out, field->target);
+      }
+    } else if (shape->kind == 'E') {
+      cod_llvm_dbmr_string(out, shape->module);
+      cod_llvm_dbmr_string(out, shape->name);
+      cod_llvm_dbmr_string(out, shape->backing);
+      cod_llvm_dbmr_word(out, shape->count);
+      for (size_t j = 0; j < shape->count; ++j) {
+        const cod_llvm_dbmr_member *member = &shape->members[j];
+        cod_llvm_dbmr_string(out, member->name);
+        cod_llvm_dbmr_word(out, member->code);
+        cod_llvm_dbmr_string(out, member->canonical);
+      }
+    } else {
+      cod_llvm_dbmr_string(out, shape->name);
+    }
+  }
+}
+
+static inline LLVMValueRef cod_llvm_dbmr_function(LLVMModuleRef module, const char *name, LLVMTypeRef type) {
+  LLVMValueRef function = LLVMGetNamedFunction(module, name);
+  return function ? function : LLVMAddFunction(module, name, type);
+}
+
+static inline LLVMValueRef cod_llvm_dbmr_read(LLVMBuilderRef b, LLVMTypeRef type, LLVMValueRef at) {
+  LLVMValueRef read = LLVMBuildLoad2(b, type, at, "");
+  LLVMSetAlignment(read, 1);
+  return read;
+}
+
+static inline void cod_llvm_dbmr_visit_enum(LLVMBuilderRef b, LLVMContextRef context, LLVMValueRef visit,
+                                            const cod_llvm_dbmr_shape *shape) {
+  LLVMTypeRef backing = LLVMIntTypeInContext(context, (unsigned)shape->bytes * 8);
+  LLVMTypeRef word = LLVMInt64TypeInContext(context);
+  LLVMValueRef value = cod_llvm_dbmr_read(b, backing, LLVMGetParam(visit, 1));
+  LLVMValueRef valid = LLVMConstNull(LLVMInt1TypeInContext(context));
+  for (size_t i = 0; i < shape->count; ++i) {
+    LLVMValueRef code = LLVMConstInt(backing, shape->members[i].code, false);
+    LLVMValueRef matches = LLVMBuildICmp(b, LLVMIntEQ, value, code, "");
+    valid = LLVMBuildOr(b, valid, matches, "");
+  }
+  LLVMBuildRet(b, LLVMBuildSelect(b, valid, LLVMConstNull(word),
+      LLVMConstInt(word, COD_RUNTIME_REGION_INVALID, false), ""));
+}
+
+static inline void cod_llvm_dbmr_visit_record(LLVMBuilderRef b, LLVMContextRef context, LLVMValueRef visit,
+    const cod_llvm_dbmr_shape *shape, const cod_llvm_dbmr_shape *shapes, LLVMValueRef *visits,
+    LLVMValueRef check, uint64_t width) {
+  LLVMTypeRef word = LLVMInt64TypeInContext(context);
+  LLVMTypeRef ptr = LLVMPointerTypeInContext(context, 0);
+  LLVMValueRef walk = LLVMGetParam(visit, 0), object = LLVMGetParam(visit, 1), base = LLVMGetParam(visit, 2);
+  for (size_t i = 0; i < shape->count; ++i) {
+    const cod_llvm_dbmr_field *field = &shape->fields[i];
+    const cod_llvm_dbmr_shape *target = &shapes[field->target];
+    LLVMValueRef child = visits[field->target];
+    if (field->storage == 'V' && !child) continue;
+    LLVMValueRef field_offset = LLVMConstInt(word, field->offset, false), target_offset;
+    if (field->storage == 'V') {
+      target_offset = LLVMBuildAdd(b, base, field_offset, "");
+    } else {
+      LLVMValueRef slot = LLVMBuildGEP2(b, LLVMInt8TypeInContext(context), object, &field_offset, 1, "");
+      LLVMTypeRef edge = LLVMIntTypeInContext(context, (unsigned)width);
+      target_offset = cod_llvm_dbmr_read(b, edge, slot);
+      if (width == 32) target_offset = LLVMBuildZExt(b, target_offset, word, "");
+    }
+    LLVMBasicBlockRef next = LLVMAppendBasicBlockInContext(context, visit, "next");
+    if (field->storage == 'P') {
+      LLVMBasicBlockRef present = LLVMAppendBasicBlockInContext(context, visit, "present");
+      LLVMBuildCondBr(b, LLVMBuildIsNull(b, target_offset, ""), next, present);
+      LLVMPositionBuilderAtEnd(b, present);
+    }
+    LLVMValueRef args[] = {walk, target_offset, LLVMConstInt(word, target->bytes, false),
+        LLVMConstInt(word, target->alignment, false), LLVMConstInt(word, field->target, false),
+        child ? child : LLVMConstNull(ptr)};
+    LLVMValueRef status = LLVMBuildCall2(b, LLVMGlobalGetValueType(check), check, args, 6, "");
+    LLVMBasicBlockRef failure = LLVMAppendBasicBlockInContext(context, visit, "failure");
+    LLVMBuildCondBr(b, LLVMBuildIsNull(b, status, ""), next, failure);
+    LLVMPositionBuilderAtEnd(b, failure);
+    LLVMBuildRet(b, status);
+    LLVMPositionBuilderAtEnd(b, next);
+  }
+  LLVMBuildRet(b, LLVMConstNull(word));
+}
+
+static inline LLVMValueRef cod_llvm_emit_dbmr_schema(LLVMModuleRef module, uint64_t width,
+                                               const cod_llvm_dbmr_shape *shapes, size_t count) {
+  if ((width != 32 && width != 64) || !shapes || !count || count > PTRDIFF_MAX / sizeof(LLVMValueRef) ||
+      !cod_llvm_dbmr_valid_shapes(shapes, count, width)) return NULL;
+  cod_llvm_dbmr_encoding encoded = {NULL, 0, 0, false};
+  cod_llvm_dbmr_encode(&encoded, module, width, shapes, count);
+  if (encoded.failed) {
+    free(encoded.bytes);
+    return NULL;
+  }
+  LLVMValueRef *visits = (LLVMValueRef *)calloc(count, sizeof(*visits));
+  if (!visits) {
+    free(encoded.bytes);
+    return NULL;
+  }
+  LLVMContextRef context = LLVMGetModuleContext(module);
+  LLVMBuilderRef b = LLVMCreateBuilderInContext(context);
+  LLVMTypeRef word = LLVMInt64TypeInContext(context), ptr = LLVMPointerTypeInContext(context, 0);
+  LLVMTypeRef visitor_inputs[] = {ptr, ptr, word};
+  LLVMTypeRef visitor_type = LLVMFunctionType(word, visitor_inputs, 3, false);
+  for (size_t i = 0; i < count; ++i) {
+    if (!cod_llvm_dbmr_record(shapes[i].kind) && shapes[i].kind != 'E') continue;
+    visits[i] = LLVMAddFunction(module, "cod.dbmr.visit", visitor_type);
+    LLVMSetLinkage(visits[i], LLVMInternalLinkage);
+  }
+  LLVMTypeRef check_inputs[] = {ptr, word, word, word, word, ptr};
+  LLVMTypeRef visit_check = LLVMFunctionType(word, check_inputs, 6, false);
+  LLVMValueRef check = cod_llvm_dbmr_function(module, "cod_lang_dbmr_check_target", visit_check);
+  for (size_t i = 0; i < count; ++i) {
+    if (!visits[i]) continue;
+    LLVMPositionBuilderAtEnd(b, LLVMAppendBasicBlockInContext(context, visits[i], "entry"));
+    if (shapes[i].kind == 'E') cod_llvm_dbmr_visit_enum(b, context, visits[i], &shapes[i]);
+    else cod_llvm_dbmr_visit_record(b, context, visits[i], &shapes[i], shapes, visits, check, width);
+  }
+  LLVMTypeRef validator_inputs[] = {ptr, word, word, word};
+  LLVMValueRef validate = LLVMAddFunction(module, "cod.dbmr.validate",
+                                         LLVMFunctionType(word, validator_inputs, 4, false));
+  LLVMSetLinkage(validate, LLVMInternalLinkage);
+  LLVMPositionBuilderAtEnd(b, LLVMAppendBasicBlockInContext(context, validate, "entry"));
+  LLVMTypeRef walk_type = LLVMFunctionType(word, check_inputs, 6, false);
+  LLVMValueRef walk = cod_llvm_dbmr_function(module, "cod_lang_dbmr_check_graph", walk_type);
+  LLVMValueRef walk_args[] = {LLVMGetParam(validate, 0), LLVMGetParam(validate, 1), LLVMGetParam(validate, 2),
+      LLVMConstInt(word, shapes[0].bytes, false), LLVMConstInt(word, shapes[0].alignment, false), visits[0]};
+  LLVMBuildRet(b, LLVMBuildCall2(b, walk_type, walk, walk_args, 6, ""));
+  LLVMDisposeBuilder(b);
+  free(visits);
+  LLVMValueRef bytes = LLVMConstStringInContext2(context, encoded.bytes, encoded.size, true);
+  free(encoded.bytes);
+  LLVMValueRef identity = LLVMAddGlobal(module, LLVMTypeOf(bytes), "cod.dbmr.identity");
+  LLVMSetLinkage(identity, LLVMPrivateLinkage);
+  LLVMSetGlobalConstant(identity, true);
+  LLVMSetInitializer(identity, bytes);
+  LLVMValueRef fields[] = {identity, LLVMConstInt(word, encoded.size, false), LLVMConstInt(word, shapes[0].bytes, false),
+                          LLVMConstInt(word, shapes[0].alignment, false), validate};
+  LLVMValueRef initializer = LLVMConstStructInContext(context, fields, 5, false);
+  LLVMValueRef schema = LLVMAddGlobal(module, LLVMTypeOf(initializer), "cod.dbmr.schema");
+  LLVMSetLinkage(schema, LLVMPrivateLinkage);
+  LLVMSetGlobalConstant(schema, true);
+  LLVMSetInitializer(schema, initializer);
+  return schema;
+}
+
+#endif

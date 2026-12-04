@@ -65,22 +65,37 @@ bool cod_llvm_measure_native_abi(cod_llvm_abi_layout *result) {
   return success;
 }
 
+static LLVMTargetMachineRef cod_llvm_object_target(LLVMModuleRef module, char **diagnostic) {
+  char *default_triple = NULL;
+  LLVMTargetMachineRef machine = cod_llvm_target_machine(LLVMGetTarget(module), &default_triple, diagnostic);
+  if (default_triple) {
+    if (machine) LLVMSetTarget(module, default_triple);
+    LLVMDisposeMessage(default_triple);
+  }
+  if (!machine) return NULL;
+
+  LLVMTargetDataRef layout = LLVMCreateTargetDataLayout(machine);
+  LLVMSetModuleDataLayout(module, layout);
+  LLVMDisposeTargetData(layout);
+  return machine;
+}
+
+bool cod_llvm_configure_object_target(LLVMModuleRef module) {
+  char *diagnostic = NULL;
+  LLVMTargetMachineRef machine = cod_llvm_object_target(module, &diagnostic);
+  if (diagnostic) LLVMDisposeMessage(diagnostic);
+  if (!machine) return false;
+  LLVMDisposeTargetMachine(machine);
+  return true;
+}
+
 /* The caller initializes the target and its assembly printer. A module that
    omits its triple uses LLVM's default target. Construct target-sensitive IR
    against a layout compatible with the selected target before calling this. */
 cod_llvm_object_result cod_llvm_emit_object(LLVMModuleRef module) {
   cod_llvm_object_result result = {COD_LLVM_OBJECT_TARGET_UNAVAILABLE, NULL, NULL};
-  char *default_triple = NULL;
-  LLVMTargetMachineRef machine = cod_llvm_target_machine(LLVMGetTarget(module), &default_triple, &result.diagnostic);
-  if (default_triple) {
-    if (machine) LLVMSetTarget(module, default_triple);
-    LLVMDisposeMessage(default_triple);
-  }
+  LLVMTargetMachineRef machine = cod_llvm_object_target(module, &result.diagnostic);
   if (!machine) return result;
-
-  LLVMTargetDataRef layout = LLVMCreateTargetDataLayout(machine);
-  LLVMSetModuleDataLayout(module, layout);
-  LLVMDisposeTargetData(layout);
 
   result.status = COD_LLVM_OBJECT_INVALID_MODULE;
   if (!LLVMVerifyModule(module, LLVMReturnStatusAction, &result.diagnostic)) {

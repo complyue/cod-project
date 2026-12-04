@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-04 — Share typed DBMR schema emission with the object command backend
+
+<a id="k-shared-dbmr-llvm-emission-20261204"></a>
+**K-SHARED-DBMR-LLVM-EMISSION-20261204.** The seed and the checked booter's native object backend share one LLVM emitter for DBMR schema identity and graph validation. It consumes completed shapes and width-specific geometry. The private object commands select the open descriptor by the expected width and the publish descriptor by the live owner's width. Schema emission uses the same target and data layout as object emission.
+
+The seed reproduces the previous catalog images byte for byte at both widths. Objects generated through the new commands open seed images and publish catalogs that the seed can reopen. A wrong defining identity and a malformed shape recipe are rejected. An attempted replacement preserves the existing files. The checked source compiler still needs to produce the recipes for imported named roots and lower typed open and consuming publication. [Typed catalog profile](applications/cod-booter/docs/ModuleGraph.md#seed-publication-and-typed-reopening)
+
 ## 2026-12-04 — Publish and reopen typed DBMR catalogs through the seed
 
 <a id="k-seed-typed-dbmr-images-20261204"></a>
