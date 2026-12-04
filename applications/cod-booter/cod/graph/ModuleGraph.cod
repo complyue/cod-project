@@ -161,8 +161,10 @@ using "./../semantics/GenericLayouts.cod" {
     GenericConstructionForm { NoConstruction, ByInitializer, ByConstructor, ByAdaptedInitializer },
 };
 using "./../semantics/NameResolution.cod" { closed_product_binding, closed_array_binding, lexical_owner, owned_region_binding };
+using "./../semantics/NameResolution.cod" TypeAssertionSelection { FixedAggregateFit };
 using "./../syntax/ParserStorage.cod" { ConstructionSites, inspect_construction, adapted_owner_view,
-    ConstructionSyntax { PositionalConstruction, BracedConstruction } };
+    ConstructionSyntax { PositionalConstruction, BracedConstruction },
+    AssertionSites, inspect_type_assertion };
 using "./../semantics/DeclarationTypes.cod" {
     prepare_native_operand_types, publish_type_interfaces, DeclaredExpressionResult,
         check_declared_expressions, prepare_type_uses, unproved_type_assertion
@@ -2296,16 +2298,22 @@ func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameB
     where {const owner N, const owner B, const owner E, const owner W, const owner A, owner I, const owner G, owner M, owner V, owner R} {
     ref requests = make GenericConstructionRequests(used, make GenericConstructionRequest {
         first <- no_node(); past <- no_node(); site <- no_node(); owner_site <- no_node();
-        form <- NoConstruction; has_arguments <- false
+        form <- NoConstruction; has_arguments <- false; fitted_target <- false
     });
     ref construction = make ConstructionSites {
         requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
         initializer <- no_node(); contents <- no_node()
     };
+    ref assertion = make AssertionSites { operand <- no_node(); annotation <- no_node() };
     val shape <- PositionalConstruction;
     val requested <- no_node();
     val owner_site <- no_node();
     for (at in 0:UInt64 .. used) {
+        if (work[at].type_selection == FixedAggregateFit &&
+            inspect_type_assertion(nodes, revision, used, at, assertion) &&
+            names[assertion.annotation].kind == closed_product_binding()) {
+            (requests[assertion.annotation].fitted_target <- true):void
+        };
         shape <- inspect_construction(nodes, revision, used, at, construction);
         if (shape == PositionalConstruction || shape == BracedConstruction) {
             requested <- construction.requested;
@@ -2491,7 +2499,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     ref member_products = make Products(member_capacity, make Product {
         module <- 0:UInt64; declaration <- no_node(); arguments <- no_node(); arity <- 0:UInt64;
-        complete <- false; bits <- true; constructor <- no_node(); first_field <- no_node(); field_count <- 0:UInt64;
+        complete <- false; bits <- true; constructor <- no_node(); initializer_problem <- 157:UInt8;
+        first_field <- no_node(); field_count <- 0:UInt64;
         object_words <- 0:UInt64; root_schema_module <- 0:UInt64; root_schema <- no_node();
         root_field <- no_node(); root_member <- no_node();
         backed <- make BackedLayout { size32 <- 0:UInt64; align32 <- 0:UInt64; offset32 <- 0:UInt64;

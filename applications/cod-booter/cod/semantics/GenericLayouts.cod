@@ -43,7 +43,7 @@ data RecipeRanges {
 export enum GenericConstructionForm:UInt8 { NoConstruction, ByInitializer, ByConstructor, ByAdaptedInitializer, }
 export data GenericConstructionRequest {
     first:UInt64, past:UInt64, site:UInt64, owner_site:UInt64,
-    form:GenericConstructionForm, has_arguments:bool,
+    form:GenericConstructionForm, has_arguments:bool, fitted_target:bool,
 }
 export array GenericConstructionRequests[UInt64]:GenericConstructionRequest;
 
@@ -637,9 +637,9 @@ func bind_placed_initializer(views:SuppliedViews in V, report:NativeDeclarationR
 
 func apply_constructor_requests(local:const ModuleInterfaces in L, local_count:UInt64,
     imported:const ModuleInterfaces in G, imported_count:UInt64, module:UInt64,
-    members:const ConcreteMembers in M, layouts:const Layouts in W, requests:const GenericConstructionRequests in Q,
+    members:ConcreteMembers in M, layouts:const Layouts in W, requests:const GenericConstructionRequests in Q,
     selected:const RequestMembers in V1, object_layout:bool, views:SuppliedViews in V, report:NativeDeclarationResult in R) -> bool
-    where {const owner L, const owner G, const owner W, const owner Q, const owner M, const owner V1, owner V, owner R} {
+    where {const owner L, const owner G, const owner W, const owner Q, owner M, const owner V1, owner V, owner R} {
     ref writes = make FieldWrites(layouts.field_count, false);
     ref checked = make ConstructorChecks(layouts.product_count, false);
     val product <- no_node();
@@ -648,6 +648,22 @@ func apply_constructor_requests(local:const ModuleInterfaces in L, local_count:U
     val adapted <- false;
     for (at in 0:UInt64 .. requests.size) {
         product <- selected[at];
+        if (product != no_node() && !checked[product] && members.products[product].constructor != no_node() &&
+            members.products[product].root_schema == no_node() &&
+            (requests[at].fitted_target || (requests[at].form == (ByConstructor:GenericConstructionForm) &&
+                construction_problem(requests[at], members.products[product].constructor) == 0:UInt8))) {
+            code <- if (members.products[product].module == module) {
+                check_null_initializer(local, local_count, members, product, writes)
+            } else {
+                check_null_initializer(imported, imported_count, members, product, writes)
+            };
+            if (code == 0:UInt8 && object_layout &&
+                members.products[product].field_count != members.products[product].object_words) {
+                (code <- 164:UInt8):void
+            };
+            members.products[product].initializer_problem <- code;
+            (checked[product] <- true):void
+        };
         if (product != no_node() && requests[at].site != no_node()) {
             site <- requests[at].site;
             adapted <- requests[at].form == (ByAdaptedInitializer:GenericConstructionForm);
@@ -661,18 +677,7 @@ func apply_constructor_requests(local:const ModuleInterfaces in L, local_count:U
                     members.products[product].constructor)) return false
             } else {
                 code <- construction_problem(requests[at], members.products[product].constructor);
-                if (code == 0:UInt8 && !checked[product]) {
-                    code <- if (members.products[product].module == module) {
-                        check_null_initializer(local, local_count, members, product, writes)
-                    } else {
-                        check_null_initializer(imported, imported_count, members, product, writes)
-                    };
-                    if (code == 0:UInt8) { (checked[product] <- true):void }
-                };
-                if (code == 0:UInt8 && object_layout &&
-                    members.products[product].field_count != members.products[product].object_words) {
-                    (code <- 164:UInt8):void
-                };
+                if (code == 0:UInt8) { (code <- members.products[product].initializer_problem):void };
                 if (code != 0:UInt8) {
                     report.diagnostic <- code;
                     (report.node <- if (site == no_node()) { at } else { site }):void;

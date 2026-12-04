@@ -3,6 +3,7 @@ using "./../providers" ABIStorageRows;
 using "./ObjectRecordLayouts.cod" c_record_layout;
 using "./../syntax/ParserStorage.cod" {
     ExprNodes, FieldSelectionSites, inspect_field_selection, AssertionSites, inspect_bounded_erasure, inspect_type_assertion,
+    ReservationInitializerSites, inspect_reservation_initializer,
     BinarySites, inspect_binary, BinarySyntax { ArithmeticBinary },
     ArithmeticOperation { Addition }, ComparisonRelation { Equal }, no_node,
 };
@@ -49,6 +50,7 @@ using "./../semantics/CaseSchemas.cod" {
 export data ObjectAggregateOperation =
     NoObjectAggregateOperation {} |
     ConstructNullFields { count:UInt64, } |
+    InitializeFittedNullFields { count:UInt64, } |
     SumConstructorEntry { words:UInt64, first_field:UInt64, owner_role:UInt64, } |
     SumConstructorField { offset:UInt64, } |
     SumConstructorArgument { operand:UInt64, next_formal:UInt64, } |
@@ -347,6 +349,8 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
                     count * 2:UInt64 + 4:UInt64
                 } else { count * 4:UInt64 + 80:UInt64 })):void
             };
+            InitializeFittedNullFields { val count <-, } ->
+                (commands <- add_commands(commands, count * 4:UInt64 + 24:UInt64)):void;
             ConstructReferenceRecord { val size32 <-, val root <-, } | size32 != 0:UInt64 -> {
                 (commands <- add_commands(commands, if (root == no_node()) { 64:UInt64 } else { 72:UInt64 })):void
             };
@@ -1024,12 +1028,20 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
     val right_layout <- no_node();
     val result_words <- 0:UInt64;
     ref assertion = make AssertionSites { operand <- no_node(); annotation <- no_node() };
+    ref fitted = make ReservationInitializerSites { destination <- no_node(); arguments <- no_node() };
+    val fitted_member <- no_node();
     val layout_use <- 0:UInt64;
     val erase_operand <- no_node();
     for (back in 0:UInt64 .. used) {
         at <- used - back - 1:UInt64;
         if (!prepare_allocation(views, layouts, interfaces, local_types, prefixes, c_layouts, plans,
             at, uses_c_record_storage(facts, at))) return at;
+        if (facts[at].kind == generic_member_loan() &&
+            inspect_reservation_initializer(nodes, revision, used, at, fitted)) {
+            fitted_member <- facts[at].identity;
+            if (fitted_member >= products.size || products[fitted_member].field_count > 1152921504606846975:UInt64) return at;
+            (plans[at] <- make InitializeFittedNullFields { count <- products[fitted_member].field_count }):void
+        };
         layout_use <- raw_layout_use(facts, at);
         if (layout_use != 0:UInt64 && !prepare_raw_layout(facts, layouts, products, interfaces, published, plans,
             at, layout_use, graph_target)) return at;

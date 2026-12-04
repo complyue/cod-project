@@ -5404,6 +5404,16 @@ class BodyExtraction {
       return op;
     }
 
+    void bind_product_initializer(CheckedOperation &op, const Expression &expr, const Type &type,
+                                  size_t initializer, size_t owner, OwnerPlacement placement) {
+      op.callee = extraction_.product_initializer(initializer, type, placement, expr.at);
+      op.owner_arguments.push_back(owner);
+      BoundCall edge{&expr, *op.callee, {}};
+      if (const auto allocator = allocator_for(owner)) edge.owners.emplace(0, *allocator);
+      edge.replay = replay_inputs(expr.at);
+      body_.calls.push_back(std::move(edge));
+    }
+
     CheckedOperation make_initialized_product(const Expression &expr, const Type &type, size_t initializer) {
       expect(expr.constructor_arguments && expr.children.empty(), expr.at,
              "seed needs the niladic initializer for this generic product");
@@ -5412,12 +5422,7 @@ class BodyExtraction {
         implementation_gap(expr.at, "allocating by a product constructor in a named exception owner");
       auto op = aggregate_construction(type, owner, AggregateTarget::object, expr.at);
       const auto placement = op.regional_storage ? OwnerPlacement::region : OwnerPlacement::lexical;
-      op.callee = extraction_.product_initializer(initializer, type, placement, expr.at);
-      op.owner_arguments.push_back(owner);
-      BoundCall edge{&expr, *op.callee, {}};
-      if (const auto allocator = allocator_for(owner)) edge.owners.emplace(0, *allocator);
-      edge.replay = replay_inputs(expr.at);
-      body_.calls.push_back(std::move(edge));
+      bind_product_initializer(op, expr, type, initializer, owner, placement);
       return op;
     }
 
@@ -6183,6 +6188,16 @@ class BodyExtraction {
         const auto &value = contextual ? *contextual : extract(input);
         if (value.type == Type::never) return abrupt_place(std::move(op));
         takes_value(value, type, input.at);
+        return op;
+      }
+      if (type.kind == Type::product) {
+        const auto &schema = declarations().schemas.at(type.identity);
+        const auto initializer = schema.application
+            ? declarations().product_templates.at(schema.application->identity).initializer : std::nullopt;
+        expect(initializer.has_value(), expr.at, "seed needs an initializer for this fitted product");
+        expect(expr.children.size() == 1, expr.at, "seed needs the niladic initializer for this fitted product");
+        op.builtin = BuiltinOperation::init_fitted_product;
+        bind_product_initializer(op, expr, type, *initializer, owner, OwnerPlacement::region);
         return op;
       }
       expect(type.kind == Type::array && expr.children.size() == 3, expr.at,
