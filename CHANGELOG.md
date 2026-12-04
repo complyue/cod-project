@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Keep binding scratch out of recursive dependency visits
+
+<a id="k-module-visit-stack-20261204"></a>
+**K-MODULE-VISIT-STACK-20261204.** The booter binds, checks and publishes a module in a separate call after its dependencies return. The self-built compiler checks, emits providers for and emits an object for the deepest admitted graph on an 8 MiB stack. A linked re-export reads the definition 127 edges away. A new child at depth 128 receives the located depth diagnostic and leaves previous artifacts intact. [Module visits](applications/cod-booter/docs/ModuleGraph.md#reentry-and-completion)
+
 ## 2026-12-04 — Select imported fixed ordinary overloads
 
 <a id="k-imported-fixed-ordinary-overloads-20261204"></a>
