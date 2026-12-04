@@ -905,6 +905,12 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
         inherit_context(sites, at, call.arguments, guard, incoming, replacing);
         return;
     };
+    ref init = make ReservationInitializerSites { destination <- no_node(); arguments <- no_node() };
+    if (inspect_reservation_initializer(nodes, revision, used, at, init)) {
+        inherit_context(sites, at, init.destination, guard, incoming, replacing);
+        inherit_context(sites, at, init.arguments, guard, incoming, replacing);
+        return
+    };
     ref region_holder = make RegionBindingSites {
         name <- no_node(); schema <- no_node(); input <- no_node(); readonly <- false;
     };

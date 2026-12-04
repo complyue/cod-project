@@ -4926,23 +4926,13 @@ func lower_fitted_initializer(nodes:const ExprNodes in N, names:const NameBindin
     at:UInt64, init:const ReservationInitializerSites in A) -> void
     where {const owner N, const owner B, const owner L, const owner I, const owner F, const owner S, owner C, owner P, owner R, const owner A} {
     ref fill = make SequenceEntry { previous <- no_node(); item <- no_node() };
-    ref count = make SequenceEntry { previous <- no_node(); item <- no_node() };
-    if (inspect_sequence_entry(nodes, state.syntax_revision, at, init.arguments, fill) != ArgumentSequence ||
-        inspect_sequence_entry(nodes, state.syntax_revision, at, fill.previous, count) != ArgumentSequence) {
+    if (inspect_sequence_entry(nodes, state.syntax_revision, at, init.arguments, fill) != ArgumentSequence) {
         plan.diagnostic <- invalid_native_module();
         return
     };
     val selected <- init.destination;
     lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, selected);
     if (!state.live || plan.diagnostic != 0:UInt8) return;
-    lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, count.item);
-    if (!state.live || plan.diagnostic != 0:UInt8) return;
-    val fill_value <- no_node();
-    if (names[fill.item].kind != raw_array_fill()) {
-        lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, fill.item);
-        if (!state.live || plan.diagnostic != 0:UInt8) return;
-        (fill_value <- slot(fill.item)):void
-    };
     val owner_site <- facts[selected].owner;
     val controller <- region_controller(state, owner_site);
     if (controller == no_node()) {
@@ -4953,7 +4943,28 @@ func lower_fitted_initializer(nodes:const ExprNodes in N, names:const NameBindin
     val offered <- slot(selected);
     val offset <- descriptor_load(code, plan, offered, extent_offset_word());
     val bytes <- descriptor_load(code, plan, offered, extent_bytes_word());
+    # Preserve the fitted offset and owner through the initializer's effects.
+    if (facts[selected].array_scalar == 0:UInt8) {
+        lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, fill.item);
+        if (!state.live || plan.diagnostic != 0:UInt8) return;
+        command(code, plan, region_address(), slot(at), controller, offset, bytes);
+        emit(code, plan, scalar_store(region_scalar_bytes(facts, at)), slot(at), slot(fill.item));
+        return
+    };
     val shape <- descriptor_load(code, plan, offered, fit_count_word());
+    ref count = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    if (inspect_sequence_entry(nodes, state.syntax_revision, at, fill.previous, count) != ArgumentSequence) {
+        plan.diagnostic <- invalid_native_module();
+        return
+    };
+    lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, count.item);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    val fill_value <- no_node();
+    if (names[fill.item].kind != raw_array_fill()) {
+        lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, fill.item);
+        if (!state.live || plan.diagnostic != 0:UInt8) return;
+        (fill_value <- slot(fill.item)):void
+    };
     val header <- new_slot(plan);
     emit(code, plan, word_constant(), header, 16:UInt64);
     command(code, plan, region_address(), slot(at), controller, offset, bytes);

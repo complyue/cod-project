@@ -1179,6 +1179,21 @@ class LLVMEmission {
     initialize_array_storage(storage, count, array_storage_layout(element, expr.at), element, fill, fill_value);
     return discard ? empty_scalar() : storage;
   }
+
+  llvm::Value *emit_fitted_scalar_init(const Expression &expr, bool read, bool discard) {
+    const auto &candidate = *expr.children.front();
+    auto *selection = emit_expression(candidate, Projection::target);
+    if (!reachable()) return nullptr;
+    auto *owner = selected_owner(candidate);
+    auto *offset = extent_word(selection, extent_offset);
+    auto *bytes = extent_word(selection, extent_bytes);
+    const auto &input = *expr.children[1];
+    auto *value = emit_expression(input);
+    if (!reachable()) return nullptr;
+    auto *storage = region_address(owner, offset, bytes);
+    assign_place(storage, convert_result(expr, input, value), expr);
+    return discard ? empty_scalar() : read ? load_place(storage, expr) : storage;
+  }
   llvm::Value *pack(llvm::IRBuilder<> &builder, llvm::Value *value, const Type &type) {
     if (type.kind == Type::exception) {
       auto *result = builder.CreateInsertValue(empty_scalar(), value, 2);
@@ -5777,6 +5792,7 @@ class LLVMEmission {
     if (fact.builtin == BuiltinOperation::erase_extent) return emit_extent_erasure(expr, fact, discard);
     if (fact.builtin == BuiltinOperation::fit_extent) return emit_extent_fit(expr, fact, discard);
     if (fact.builtin == BuiltinOperation::init_fitted_array) return emit_fitted_array_init(expr, fact, discard);
+    if (fact.builtin == BuiltinOperation::init_fitted_scalar) return emit_fitted_scalar_init(expr, read, discard);
     if (fact.builtin == BuiltinOperation::layout_bytes || fact.builtin == BuiltinOperation::layout_alignment ||
         fact.builtin == BuiltinOperation::layout_array_bytes)
       return emit_raw_layout(expr, fact, discard);

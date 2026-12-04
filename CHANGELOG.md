@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Initialize a fitted scalar in its original region
+
+<a id="k-fitted-scalar-init-20261204"></a>
+**K-FITTED-SCALAR-INIT-20261204.** The seed and checked booter implement `init fitted(value)` for a writable fixed scalar. The operand can move the backing. On success the initializer resolves the original offset, stores at the target width and delivers a ready reference. A throwing operand leaves the original value intact and retains its completed effects. Linked controls observe the slot and its sibling before release and count reservations at both owner widths. Both checked generations emit identical objects and providers for the initializer and existing Reuse controls. [Checked profile](applications/cod-booter/docs/ModuleGraph.md#querying-concrete-raw-layouts) · [P-824](design/DesignAuthorityRegistry.md#p-824)
+
 ## 2026-12-04 — Expose owner-aware C views and preserve simple value arguments
 
 <a id="h-typed-c-views-and-values-20261204"></a>

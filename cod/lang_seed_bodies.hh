@@ -6144,26 +6144,36 @@ class BodyExtraction {
       return completes ? std::move(op) : abrupt_place(std::move(op));
     }
 
-    CheckedOperation init_fitted_array(const Expression &expr) {
+    CheckedOperation init_fitted(const Expression &expr) {
       CheckedOperation op;
       op.builtin = BuiltinOperation::init_fitted_array;
       const auto &candidate = operand(expr, 0);
       if (candidate.type == Type::never) return abrupt_place(std::move(op));
-      expect(expr.children.size() == 3 && candidate.type.kind == Type::raw_extent &&
-             candidate.type.target->kind == Type::array &&
-             !candidate.targets.contains(null_target), expr.at,
-             "seed needs a present fitted array and its two initializer operands");
-      expect(!candidate.read_only, expr.at, "fitted array initialization requires a writable extent");
+      expect(candidate.type.kind == Type::raw_extent && !candidate.targets.contains(null_target), expr.at,
+             "initialization requires a present fitted extent");
+      expect(!candidate.read_only, expr.at, "initialization requires a writable fitted extent");
       const auto owner = single_owner(candidate, expr.at);
       expect(owner_placement(owner) == OwnerPlacement::region, expr.at,
-             "seed needs a fitted array in its actual region");
+             "seed needs a fitted extent in its actual region");
       const auto &type = *candidate.type.target;
-      const auto &array = declarations().arrays.at(type.identity);
-      const auto &fill = *expr.children[2];
-      const bool raw = raw_array_fill(fill);
       op.type = op.operand_type = type;
       op.owners.insert(owner);
       op.view = true;
+      if (scalar_type(type)) {
+        expect(expr.children.size() == 2, expr.at, "a fitted scalar needs one initializer operand");
+        op.builtin = BuiltinOperation::init_fitted_scalar;
+        const auto &input = *expr.children[1];
+        const auto *contextual = contextual_numeric_operand(input, type);
+        const auto &value = contextual ? *contextual : extract(input);
+        if (value.type == Type::never) return abrupt_place(std::move(op));
+        takes_value(value, type, input.at);
+        return op;
+      }
+      expect(type.kind == Type::array && expr.children.size() == 3, expr.at,
+             "seed needs a fitted array and its two initializer operands");
+      const auto &array = declarations().arrays.at(type.identity);
+      const auto &fill = *expr.children[2];
+      const bool raw = raw_array_fill(fill);
       op.discarded_view = true;
       if (raw) op.readiness = PayloadReadiness::raw_elements;
       const auto count = bind_array_operand(*expr.children[1], Type::uint64, true, nullptr);
@@ -10811,7 +10821,7 @@ class BodyExtraction {
         expect(discard_iteration_result, expr.at, "seed needs an owning or discarded exception destination");
         return exception_construction(expr);
       case Kind::make_object: return make(expr);
-      case Kind::init_reserved: return init_fitted_array(expr);
+      case Kind::init_reserved: return init_fitted(expr);
       case Kind::region_binding: return bind_region(expr);
       case Kind::exception_binding: return bind_exception(expr);
       case Kind::native_handle_binding: return bind_native_handle(expr);
