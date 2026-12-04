@@ -1,8 +1,10 @@
 # CoD regional ownership: syntax, semantics and use
 
-Design revision: 163 · Recorded: 2026-12-03 · Status: design draft with scoped confirmed requirements.
+Design revision: 164 · Recorded: 2026-12-03 · Status: design draft with scoped confirmed requirements.
 
 ## Design authority
+
+R164 specifies the [static literal owner](#static-literal-owner) under [P-854](DesignAuthorityRegistry.md#p-854). R163/P-853 is **continued** for stored edges and selected target identity. Compare repeated and distinct literal sites and verify that storing a manifest’s text still requires its own owner. [User decision](../CHANGELOG.md#h-static-array-literals-20261203)
 
 R163 adopts [P-853](DesignAuthorityRegistry.md#p-853) for [same-owner fields](#reference-initialization-and-acceptance), preserving R162’s target identity, lifetime and native ownership. H-146/H-479/H-480’s first-field limitation is superseded. [User decision](../CHANGELOG.md#h-backed-graph-ptr-bits-20261203)
 
@@ -309,6 +311,14 @@ Verify initialized reference targets, rejected nullable sources for required ref
 H-317 confirms RO-Q3: explicit ptr parameters and results forward nullable views without reading their targets. For example, `function find(table:Table in O, key:i64) -> ptr Node in O where {owner O};`. An explicit `ptr node:Node in O` parameter may test node is null without a target dereference; actual target access requires checked NPE unless the compiler proves non-nullness. Ref and default object results promise non-null targets. Forwarded views retain an explicit, live external owner even when null. Null does not erase lifetime, same-owner or access checks; this is separate from optional owned-region carriers.
 
 A nullable edge can close a cycle by rebinding to a ready target. A finite cycle of required refs can instead reserve both destinations in one group and pass each identity through a `not init ref` parameter during construction. Readability depends on completion of the required fields and targets. [In-place construction and failure cases](ConstructionAndAcquisition.md#in-place-construction-in-a-ref-group). The evaluation and ownership rules for pure knot-tying remain a [deferred design topic](ConstFunctionsAndTailCalls.md#knot-tying-as-a-pure-design-goal).
+
+## Static literal owner
+
+`in static` names the intrinsic readonly owner of program-image literals. A helper can return a readonly borrow of a string or array literal that remains live for the program image’s lifetime. A readonly owner formal may borrow it. This owner supplies no writable access, user allocation, reuser, spare operation or user cleanup.
+
+Within one running image, each written literal site has a stable target for each concrete literal type. Two calls evaluating that site at the same type select the same target. Separate literal sites have distinct targets even for equal contents, including empty literals. Importing a definition under another name, inlining it or emitting its body in another unit preserves its defining site. A readonly view or successful `:CString` refinement retains its selected target. A backend may share bytes if it preserves all observable [reference identities](RegionalAndLexicalStorageRefactor.md#reference-identity-and-the-is-operator). No host address or section layout is part of this contract.
+
+A static borrow can outlive a lexical call. A field in a separately owned backed graph still requires a target in its own backing. For a manifest initialized from an image string, the selected [text transfer](Utf8Strings.md#storage-and-transfer-policies) can install or reuse destination-owned immutable text. A dynamic string or readonly DBMR view retains its actual owner. [Array literals](CollectionsAndBuiltinContainers.md#static-array-literals)
 
 ## Unified callable captures and region owners
 

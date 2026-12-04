@@ -2,9 +2,11 @@
 
 <a id="collections-and-builtin-containers"></a>
 
-Design revision 42 · 2026-12-02 · Source design draft
+Design revision 43 · 2026-12-03 · Source design draft
 
 ## Design authority
+
+R43 defines [image literals and index domains](#static-array-literals) under [P-854](DesignAuthorityRegistry.md#p-854). R42/P-590/P-819 are **continued** for one-dimensional indexing, independent size and vector publication. Check a manifest indexed by shipment row, a second nominal row domain and a borrowed literal returned by a helper. [User decision](../CHANGELOG.md#h-static-array-literals-20261203)
 
 R42 applies either defining-module [field policy](RegionalOwnership.md#intrinsic-field-selection-for-reuse) to the deque. R41 and P-590 are **continued** for detached item lifetime and stability. [User decision](../CHANGELOG.md#h-canonical-reuse-family-20261202)
 
@@ -293,6 +295,29 @@ A telemetry batch may have sixteen sample slots and three occupied readings. In 
 | Variadic parameter `rest:T...` | A call supplies one logical pack. The element passing mode and owner constraints come from the parameter. | D-10 owns argument expansion and forwarding. An array can supply the pack through `values...`. Pack indexing or expansion grants no structural mutation of the source. [Runtime-array expansion](SymbolicDynamicScope.md#runtime-array-expansion-and-one-variadic-parameter) |
 
 The [first edition](#first-edition-scope) assigns these operations to bundled and application providers. The implementation can use the general operations available to other CoD libraries. [Regional storage and library policy](RegionalOwnership.md#intrinsic-region-ownership-versus-intra-region-library-policy)
+
+### Static array literals
+
+The intrinsic type `array[E, I]` names a one-dimensional array with element type `E` and index domain `I`. Writing `array[E]` supplies `UInt32` for `I`. Equal canonical arguments identify the same intrinsic member across modules. Independently declared named arrays retain their nominal identities and declared axes. With a zero-based `UInt32` axis there are at most 2³² elements, subject also to the backing's byte limit. The independent `.size` is a `UInt64` even for an empty literal. The index type imposes no graph-pointer width.
+
+A manifest can keep signed adjustments under its own row domain:
+
+```cod
+type SheetRow =: UInt32
+type EditionRow =: UInt32
+default Int32, Int64
+
+const ref adjustments:const array[Int64, SheetRow] in static = [3, -2, 5]
+val adjustment <- adjustments[1:SheetRow]
+```
+
+The indexed read returns `-2`. An `EditionRow` or a bare `1` cannot select that slot. A literal can be written `E[v, …]` with an explicit element type or `[v, …]` with inferred elements. `Int64[3, -2, 5]` supplies `Int64` and uses the receiving intrinsic array’s index domain when independently established, or `UInt32` otherwise. A written type `array[Int64]` has already selected `UInt32`. Two otherwise equally applicable overloads with different branded axes leave a bare literal ambiguous. A typed binding as above supplies the missing choice. Existing type application and value indexing keep their grammar. [Bracket grouping](DomainLanguageDesign.md#brackets-in-generic-type-heads)
+
+Literal elements must be image-constructible constants. Evaluating the expression selects the readonly array in the [static owner](RegionalOwnership.md#static-literal-owner). `[3, read_port()]` cannot perform a runtime call as part of a literal. A foldable runtime operation gains no static lifetime from optimization. Runtime array construction uses its ordinary owner and initialization contract. A source form for a runtime element list in a selected owner is outside this decision. `["draft", "posted"]` can infer `String` elements with text and array in the same static owner. In `E[]` the count is zero and the readonly array is present. Bare `[]` requires independent element-type evidence. The [empty variadic expansion](SymbolicDynamicScope.md#runtime-array-expansion-and-one-variadic-parameter) keeps its contextual call rule.
+
+Infer one element type for the whole list. Use the explicit element type, the selected formal or receiving type, and the constraints supplied by already typed elements. An established type must accept each element under ordinary compatibility, including the [explicit numeric brand rule](ScalarUnitsAndIndexTypes.md#numeric-and-opaque-brands). With `default Int32, Int64` at the written site, `[3, -2, 5]` selects `Int32` and `[3, 2147483648]` selects `Int64` in either element order. `[3, 5:UInt8]` selects `UInt8`. Defaults apply jointly to the remaining unresolved numerals after other inference. They cannot choose between equally applicable overloads or invent an element type for an empty list. [Numeric literal typing](NumericLiterals.md#dispatch-before-literal-typing)
+
+The library family `vector[E, I = UInt32]` uses the same parameter order. `vector[E]` names exactly `vector[E, UInt32]`. With `vector[E, SheetRow]` the index operand of its public indexed operations takes `SheetRow`. Logical counts and private backing indices can use a wider representation. A vector remains a constructed collection with its selected owner and captured reuser. Creating a static array literal does not construct a mutable vector.
 
 ## Fold and array access
 
