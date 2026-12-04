@@ -2441,6 +2441,12 @@ class BodyExtraction {
         body_.instance.frame.inputs.back().regional_loan_owner = owner;
       if (ordinary_loan_transport && scalar_type(type) && !body_.input_placements.empty())
         body_.instance.frame.inputs.back().adaptive_scalar_owner = owner;
+      if (ordinary_borrow && !slot && ordinary_loan_callable(*method_) && type.kind == Type::array &&
+          declarations().arrays.at(type.identity).source != &intrinsic_array_family() &&
+          !body_.instance.frame.inputs.back().regional_loan_owner) {
+        body_.instance.frame.inputs.back().adaptive_array_owner = owner;
+        body_.instance.bindings.at(local.binding).adaptive_array_target = true;
+      }
       if (mode == ArgumentMode::owning_exception) exception_holders_.emplace(*local.place, *local.place);
       if (mode == ArgumentMode::owning_region) body_.instance.frame.region_controllers.emplace(owner, *local.place);
       publish_local(parameter.at, parameter.name, local);
@@ -6408,7 +6414,8 @@ class BodyExtraction {
         op.regional_storage = container.kind == Type::exception || destination.regional_storage;
       } else {
         check_slot(bindings, target, expr.at);
-        if (!bindings.at(*target.binding).regional_case_record) native_slot = target.binding;
+        const auto &binding = bindings.at(*target.binding);
+        if (!binding.regional_case_record && !binding.adaptive_array_target) native_slot = target.binding;
         op.regional_storage = destination.regional_storage;
       }
       return op;
@@ -6780,6 +6787,10 @@ class BodyExtraction {
       binding.regional_inline_array = fixed && inline_regional_array;
       const bool regional_array = type.kind == Type::array && !nullable && owner_placement(owner) == OwnerPlacement::region &&
           (inline_regional_array || declarations().arrays.at(type.identity).source == &intrinsic_array_family());
+      const auto placement = owner_placement(owner);
+      binding.adaptive_array_target = !receiving && !value && !nullable && type.kind == Type::array &&
+          declarations().arrays.at(type.identity).source != &intrinsic_array_family() &&
+          (placement == OwnerPlacement::region || (!placement && body_.instance.frame.owners.contains(owner)));
       if (!receiving && !value && !null && initial->view && !initial->prepared_reference &&
           (regional_array || body_.instance.frame.region_controllers.contains(owner))) {
         const auto &selection = ungrouped_expression(input);
@@ -14008,6 +14019,7 @@ class BodyExtraction {
         if (!body.instance.bindings.at(body.instance.storage.at(input.place).binding).native_reference_slot) continue;
         input.regional_loan_owner.reset();
         input.adaptive_scalar_owner.reset();
+        input.adaptive_array_owner.reset();
       }
       body.instance.complete = true;
       program.methods[body.instance.method].instance = i;

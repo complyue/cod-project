@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Preserve ordinary named-array loans in the seed
+
+<a id="k-seed-named-array-loans-20261204"></a>
+**K-SEED-NAMED-ARRAY-LOANS-20261204.** One seed method accepts ordinary named-array loans from stable lexical and regional backing. The caller preserves the original selection through later arguments, and indexed accesses resolve the current address after movement. A readonly relay to C retains the regional owner. The linked seed runs cover both region widths, actual lexical and regional movement, local aliases and rebinding. The full self-built object and generated compiler providers match the previous release. Relocation support for a binding exposed through a caller slot remains separate. [Named-array transport](applications/cod-booter/docs/ModuleGraph.md#named-array-transport-for-the-first-edge)
+
 ## 2026-12-04 — Initialize a fitted scalar in its original region
 
 <a id="k-fitted-scalar-init-20261204"></a>
