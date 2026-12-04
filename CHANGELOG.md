@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Name the abstract sorted map and its concrete tree provider
+
+<a id="h-sorted-map-and-tree-map-20261204"></a>
+**H-SORTED-MAP-AND-TREE-MAP-20261204.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) chose “`sorted_map` abs, `tree_map` concrete，一起吧”. [P-866](design/DesignAuthorityRegistry.md#p-866) adds both families to the bundled collection design at D-30r48. The [existing map and dict contract](https://github.com/complyue/cod-project/blob/21f0041039a84e6f0aca6ad46dced72c15e436ef/design/CollectionsAndBuiltinContainers.md#maps-and-dictionaries) continues for lookup, value loans and first-seen traversal through `dict`.
+
 ## 2026-12-04 — Separate the abstract map from the insertion-ordered dictionary
 
 <a id="h-map-and-dict-20261204"></a>
