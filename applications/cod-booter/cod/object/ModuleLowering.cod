@@ -22,19 +22,20 @@ using "./../syntax/ParserStorage.cod" { ReservationInitializerSites, inspect_res
 using "./../semantics/NameResolution.cod" TypeAssertionSelection { FittedArrayHead };
 using "./../semantics/NameResolution.cod" raw_array_fill;
 using "./../semantics/OperandChecking.cod" { erased_extent, fitted_extent, typed_raw_target, present_target,
-    extent_offset_word, extent_bytes_word, fit_count_word, fit_prefix_word, fit_suffix_word, observes_extent_alignment };
+    extent_offset_word, extent_bytes_word, fit_count_word, fit_prefix_word, fit_suffix_word, observes_extent_alignment,
+    has_raw_array_layout };
 using "./AggregateObjectPlan.cod" {
     ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity, raw_array_alignment_bytes,
     ObjectAggregateOperation {
         EraseBoundedPlace, EraseRegionalArray, InitializeStoredExtent, ProjectStoredExtent,
-        NoObjectAggregateOperation, ConstructNullFields, InitializeFittedNullFields, ConstructBits, AcquireRegion, WorkspaceRegionLimitValue,
+        NoObjectAggregateOperation, ConstructNullFields, InitializeFittedNullFields, InitializeFittedArray, ConstructBits, AcquireRegion, WorkspaceRegionLimitValue,
         BindRegion, TransferRegion,
         ReceiveRegionParameter, ReturnRegionHolder, ReceiveProtectedRegion, ProjectRegionRoot, InitializeRegionRoot,
         SumConstructorEntry, SumConstructorField, SumConstructorArgument, CallSumConstructor,
         DeliverBitsResult, SnapshotBitsReturn, ReceiveBitsCall, AdditionCopies, SnapshotProductArgument, SnapshotProductLocal,
         ConstructReferenceRecord, ReadProductRootReceiver, RetainRecordLoan, ReceiveBackedProduct, ProjectStoredReference,
         InitializeStoredReference, InitializeBitsField, ReceiveBitsFields, ReceiveBitsField,
-        ProjectBitsField, ProjectRecordField, ConstructArray, ConstructManagedArray, IndexArray, ReplaceBits, GenericOperationCopy, GenericOperationLayout, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField, MeasureRawLayout, FitFixedExtent
+        ProjectBitsField, ProjectRecordField, ConstructArray, ConstructManagedArray, IndexArray, ReplaceBits, GenericOperationCopy, GenericOperationLayout, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField, MeasureRawLayout, FitArrayExtent, FitFixedExtent
     }
 };
 using "./../semantics/OperandChecking.cod" { unsigned_conversion_extent, scalar_representation, unresolved_integer };
@@ -4948,7 +4949,7 @@ func lower_raw_layout(nodes:const ExprNodes in N, names:const NameBindings in B,
 func lower_array_fit(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in I, facts:const OperandFacts in F, sites:const CompletionSites in S,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
-    at:UInt64, callee:UInt64, arguments:UInt64) -> void
+    at:UInt64, callee:UInt64, arguments:UInt64, stride:UInt64, alignment_bytes:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner I, const owner F, const owner S, owner C, owner P, owner R} {
     ref cast = make AssertionSites { operand <- no_node(); annotation <- no_node() };
     ref count = make SequenceEntry { previous <- no_node(); item <- no_node() };
@@ -4961,11 +4962,11 @@ func lower_array_fit(nodes:const ExprNodes in N, names:const NameBindings in B, 
     if (!state.live || plan.diagnostic != 0:UInt8) return;
     lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, count.item);
     if (!state.live || plan.diagnostic != 0:UInt8) return;
-    val stride <- if (facts[at].array_scalar == scalar_u8()) { 1:UInt64 } else { 8:UInt64 };
+    if (stride == 0:UInt64) { plan.diagnostic <- invalid_native_module(); return };
     val header <- new_slot(plan);
     val alignment <- new_slot(plan);
     emit(code, plan, word_constant(), header, 16:UInt64);
-    emit(code, plan, word_constant(), alignment, 8:UInt64);
+    emit(code, plan, word_constant(), alignment, alignment_bytes);
     select_extent_fit(code, plan, state, slot(at), slot(cast.operand), slot(count.item), stride, header, alignment)
 }
 
@@ -5008,11 +5009,19 @@ func lower_fitted_initializer(nodes:const ExprNodes in N, names:const NameBindin
     val offered <- slot(selected);
     val offset <- descriptor_load(code, plan, offered, extent_offset_word());
     val bytes <- descriptor_load(code, plan, offered, extent_bytes_word());
+    val stride <- 0:UInt64;
+    val words <- 0:UInt64;
+    val layout <- no_node();
     case state.aggregates[at] of {
         InitializeFittedNullFields { val count <-, } -> {
             command(code, plan, region_address(), slot(at), controller, offset, bytes);
             lower_fitted_null_fields(code, plan, state, slot(at), controller, count);
             return
+        };
+        InitializeFittedArray { val element_stride <- stride, val element_words <- words, val element_layout <- layout, } -> {
+            stride <- element_stride;
+            words <- element_words;
+            (layout <- element_layout):void
         };
         _ -> {}
     };
@@ -5022,7 +5031,7 @@ func lower_fitted_initializer(nodes:const ExprNodes in N, names:const NameBindin
         return
     };
     # Preserve the fitted offset and owner through the initializer's effects.
-    if (facts[selected].array_scalar == 0:UInt8) {
+    if (!has_raw_array_layout(facts, selected)) {
         lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, fill.item);
         if (!state.live || plan.diagnostic != 0:UInt8) return;
         command(code, plan, region_address(), slot(at), controller, offset, bytes);
@@ -5039,17 +5048,26 @@ func lower_fitted_initializer(nodes:const ExprNodes in N, names:const NameBindin
     if (!state.live || plan.diagnostic != 0:UInt8) return;
     val fill_value <- no_node();
     if (names[fill.item].kind != raw_array_fill()) {
-        lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, fill.item);
+        if (facts[selected].array_element_identity != no_node()) {
+            lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, fill.item)
+        } else {
+            lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, fill.item)
+        };
         if (!state.live || plan.diagnostic != 0:UInt8) return;
-        (fill_value <- slot(fill.item)):void
+        fill_value <- slot(fill.item);
+        if (layout != no_node() && aggregate_copy_needs_snapshot(facts[fill.item].kind)) {
+            fill_value <- new_slot(plan);
+            emit(code, plan, allocate_words(), fill_value, words);
+            copy_bits_from_place(facts, code, plan, state, fill_value, fill.item, layout)
+        }
     };
+    if (stride == 0:UInt64) { plan.diagnostic <- invalid_native_module(); return };
     val header <- new_slot(plan);
     emit(code, plan, word_constant(), header, 16:UInt64);
     command(code, plan, region_address(), slot(at), controller, offset, bytes);
     val packed <- facts[at].array_scalar == scalar_u8();
-    val stride <- if (packed) { 1:UInt64 } else { 8:UInt64 };
     initialize_array_payload(code, plan, state, slot(at), shape, fill_value, header,
-        16:UInt64, stride, no_node(), packed, no_node(), false)
+        16:UInt64, stride, layout, packed, no_node(), layout != no_node())
 }
 
 func lower_array_index(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
@@ -7399,7 +7417,12 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                         plan.diagnostic <- invalid_native_module(); return;
                     };
                     if (links[callee.index].type_selection == FittedArrayHead) {
-                        lower_array_fit(nodes, names, links, interfaces, facts, sites, code, plan, state, at, callee.index, arguments.index);
+                        case state.aggregates[at] of {
+                            FitArrayExtent { val stride <-, val alignment <-, } ->
+                                lower_array_fit(nodes, names, links, interfaces, facts, sites, code, plan, state,
+                                    at, callee.index, arguments.index, stride, alignment);
+                            _ -> { (plan.diagnostic <- invalid_native_module()):void }
+                        };
                         return
                     };
                     lower_call(nodes, names, links, interfaces, facts, sites, code, plan, state, at, arguments.index, syntax.span.first, false);
