@@ -3,7 +3,7 @@
 ## 2026-12-04 — Initialize a fitted concrete generic record
 
 <a id="k-fitted-generic-record-init-20261204"></a>
-**K-FITTED-GENERIC-RECORD-INIT-20261204.** The seed and checked booter use the ordinary niladic pointer initializer on a present writable fitted generic record. The original regional selection supplies the destination and no second destination is reserved. The linked controls cover both owner widths, unchanged donor bytes outside the fit, and return of a ready reference for a member selected through a renamed import. [Checked profile](applications/cod-booter/docs/ModuleGraph.md#querying-concrete-raw-layouts) · [P-824](design/DesignAuthorityRegistry.md#p-824)
+**K-FITTED-GENERIC-RECORD-INIT-20261204.** The seed and checked booter use the ordinary niladic pointer initializer on a present writable fitted generic record. The original regional selection supplies the destination and no second destination is reserved. The linked controls cover both owner widths, a backing move between fit and initialization, unchanged donor bytes outside the fit, and return of a ready reference for a member selected through a renamed import. [Checked profile](applications/cod-booter/docs/ModuleGraph.md#querying-concrete-raw-layouts) · [P-824](design/DesignAuthorityRegistry.md#p-824)
 
 ## 2026-12-04 — Name bundled collections and model filesystem path components
 
