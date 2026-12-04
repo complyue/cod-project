@@ -3,6 +3,7 @@
 
 #include "lang_c_provider.hh"
 #include "lang_checked_program.hh"
+#include "lang_dbmr_llvm.hh"
 #include "lang_exceptions.hh"
 #include "lang_lexical_spans.hh"
 #include "lang_llvm_c.h"
@@ -126,6 +127,7 @@ class LLVMEmission {
   std::vector<Type> callable_types_;
   std::map<size_t, llvm::StructType *> product_layouts_;
   std::map<std::pair<size_t, bool>, llvm::StructType *> regional_product_layouts_;
+  std::map<std::pair<size_t, bool>, llvm::GlobalVariable *> dbmr_schemas_;
   std::vector<llvm::Function *> methods_;
   struct DelayedDeferEntry {
     unsigned field;
@@ -4122,8 +4124,79 @@ class LLVMEmission {
     }
     return text_bytes(b_, text);
   }
+  llvm::GlobalVariable *dbmr_schema(const Type &root, bool narrow, const Location &at) {
+    const auto key = std::pair{root.identity, narrow};
+    if (const auto found = dbmr_schemas_.find(key); found != dbmr_schemas_.end()) return found->second;
+    auto *schema = DbmrSchemaEmission(*program_, module_, narrow, at).emit(root,
+        [&](const Type &type, bool backed) -> llvm::Type * {
+          if (backed) return regional_product_layout(type.identity, narrow);
+          return inline_layout(type);
+        });
+    dbmr_schemas_.emplace(key, schema);
+    return schema;
+  }
+  llvm::Value *dbmr_schema_for_width(const Type &root, llvm::Value *width, const Location &at) {
+    return b_.CreateSelect(b_.CreateICmpEQ(width, integer(32)),
+                           dbmr_schema(root, true, at), dbmr_schema(root, false, at));
+  }
+  void dbmr_completion(llvm::Value *status, const Location &at) {
+    auto *ready = block("dbmr.ready");
+    auto *invalid = block("dbmr.invalid");
+    auto *no_space = block("dbmr.no_space");
+    auto *out_of_memory = block("dbmr.out_of_memory");
+    auto *io = block("dbmr.io");
+    auto *completed = b_.CreateSwitch(status, io, 5);
+    completed->addCase(integer(0), ready);
+    completed->addCase(integer(COD_RUNTIME_REGION_INVALID), invalid);
+    completed->addCase(integer(COD_RUNTIME_DBMR_WIDTH_MISMATCH), invalid);
+    completed->addCase(integer(COD_RUNTIME_REGION_NO_SPACE), no_space);
+    completed->addCase(integer(COD_RUNTIME_REGION_NO_BACKING), out_of_memory);
+    b_.SetInsertPoint(invalid);
+    fail_path(ExceptionCategory::type_assertion_failed, at);
+    b_.SetInsertPoint(no_space);
+    fail_path(ExceptionCategory::disk_space_exhausted, at);
+    b_.SetInsertPoint(out_of_memory);
+    fail_path(ExceptionCategory::out_of_memory, at);
+    b_.SetInsertPoint(io);
+    fail_path(ExceptionCategory::io_exception, at);
+    b_.SetInsertPoint(ready);
+  }
+  llvm::Value *open_dbmr_region(const Expression &make, const CheckedOperation &fact) {
+    const auto path = prepare_dbmr_path(*make.children.front());
+    if (!reachable()) return nullptr;
+    const auto &operand = *make.region_options().front()->children.front();
+    auto *value = emit_expression(operand);
+    if (!reachable()) return nullptr;
+    auto *width = convert(value, checked_.at(&operand).type, Type::uint64);
+    auto *ready = block("dbmr.width.ready"), *invalid = block("dbmr.width.invalid");
+    auto *accepted = b_.CreateOr(b_.CreateICmpEQ(width, integer(32)), b_.CreateICmpEQ(width, integer(64)));
+    b_.CreateCondBr(accepted, ready, invalid);
+    b_.SetInsertPoint(invalid);
+    fail_path(ExceptionCategory::invalid_capacity, operand.at);
+    b_.SetInsertPoint(ready);
+    auto *schema = dbmr_schema_for_width(fact.operand_type, width, make.at);
+    auto *result = slot(b_.getPtrTy(), "dbmr.reader");
+    auto open = runtime("cod_lang_dbmr_open", b_.getInt64Ty(),
+        {b_.getPtrTy(), b_.getInt64Ty(), b_.getPtrTy(), b_.getPtrTy()});
+    auto *status = b_.CreateCall(open, {dbmr_path_bytes(path), width, schema, result});
+    dbmr_completion(status, make.at);
+    return load(result);
+  }
+  llvm::Value *publish_dbmr_region(const Expression &expr, const CheckedOperation &fact) {
+    if (fact.arguments.empty()) return emit_region_source(*expr.children.front());
+    const auto args = prepare_arguments(expr);
+    if (!reachable()) return nullptr;
+    auto *owner = take_pointer(b_, view_address(args[0]));
+    auto width = runtime("cod_lang_graph_region_ptr_bits", b_.getInt64Ty(), {b_.getPtrTy()});
+    auto *schema = dbmr_schema_for_width(fact.operand_type, b_.CreateCall(width, {owner}), expr.at);
+    auto publish = runtime("cod_lang_dbmr_publish", b_.getInt64Ty(), {b_.getPtrTy(), b_.getPtrTy(), b_.getPtrTy()});
+    auto *status = b_.CreateCall(publish, {owner, view_address(args[1]), schema});
+    dbmr_completion(status, expr.at);
+    return empty_scalar();
+  }
   llvm::Value *construct_region(const Expression &make) {
     const auto &fact = checked_.at(&make);
+    if (make.intrinsic_region && !make.initializer_block) return open_dbmr_region(make, fact);
     llvm::Value *hint = integer(0);
     llvm::Value *maximum = integer(COD_RUNTIME_REGION_NO_LIMIT);
     llvm::Value *width = integer(32);
@@ -4785,6 +4858,10 @@ class LLVMEmission {
       if (!reachable()) return nullptr;
       b_.CreateStore(owner, temporary_owner);
       return pack_address(temporary_owner);
+    }
+    if (call.builtin == BuiltinOperation::dbmr_publish) {
+      const auto path = prepare_dbmr_path(child);
+      return reachable() ? pack_address(dbmr_path_bytes(path)) : nullptr;
     }
     if (operand.type.kind == Type::abstract_type) {
       const auto *source = &child;
@@ -5727,6 +5804,7 @@ class LLVMEmission {
       [[fallthrough]];
     }
     case K::value_call: case K::call: case K::behave: case K::perform: case K::pipeline: case K::processor_composition: {
+      if (fact.builtin == BuiltinOperation::dbmr_publish) return publish_dbmr_region(expr, fact);
       if (fact.owns_exception_result) return discard_exception(expr);
       if (fact.invokes_handler) return invoke_scoped_effect(expr, fact);
       if (fact.builtin == BuiltinOperation::text_size || fact.builtin == BuiltinOperation::text_byte ||

@@ -4041,6 +4041,7 @@ class BodyExtraction {
           return std::get<CheckedOperation>(bind_text_operation(expr, *builtin));
         const auto native = names().native_operations.find(expr.text);
         if (native != names().native_operations.end()) return provider_call(expr, native->second, deferred);
+        if (expr.text == "publish" && !family(expr.text)) return publish_region(expr, deferred);
       }
       const auto *lexical = lexical_method();
       const auto *selected = family(expr.text);
@@ -4538,6 +4539,46 @@ class BodyExtraction {
       return capacity_completes(*std::get<const CheckedOperation *>(source), input.at);
     }
 
+    bool check_dbmr_path(const Expression &input) {
+      const auto &path = extract(input);
+      if (path.type == Type::never) return false;
+      expect(text_type(path.type) && path.view && path.read_only && !path.nullable_view,
+             input.at, "a DBMR path requires a readonly, non-null text target");
+      const auto &written = ungrouped_expression(input);
+      if (written.kind == Kind::string_literal)
+        expect(c_string_literal(written), written.at, "a DBMR path cannot contain NUL");
+      else if (path.type == Type::string)
+        record_exception_departure(ExceptionCategory::type_assertion_failed);
+      return true;
+    }
+
+    CheckedOperation publish_region(const Expression &expr, bool deferred) {
+      expect(!deferred && expr.children.size() == 2 && !expr.receiving &&
+             std::ranges::none_of(expr.children, [](const auto &input) {
+               return input->kind == Kind::named_argument || input->spread || input->checked_ref_argument;
+             }), expr.at, "publish requires an owning region and a filename in a synchronous call");
+      const auto &source = *expr.children.front();
+      const auto &owner = region_source(source);
+      CheckedOperation op;
+      op.builtin = BuiltinOperation::dbmr_publish;
+      if (owner.type == Type::never) return abrupt_place(std::move(op));
+      expect(owner.type.kind == Type::region && owner.type.owned && owner.type.target && !owner.read_only,
+             source.at, "publish requires a writable owning region");
+      op.operand_type = *owner.type.target;
+      if (!check_dbmr_path(*expr.children[1])) {
+        // Retain the argument plan so entry is abandoned through ordinary custody cleanup.
+        op.type = Type::never;
+      }
+      const auto &path = body_.instance.operations.at(expr.children[1].get());
+      op.arguments = {{ArgumentMode::owning_region, owner.type}, {ArgumentMode::borrowed_ref, path.type}};
+      if (op.type != Type::never) {
+        record_exception_departure(ExceptionCategory::disk_space_exhausted);
+        record_exception_departure(ExceptionCategory::io_exception);
+        record_exception_departure(ExceptionCategory::type_assertion_failed);
+      }
+      return op;
+    }
+
     CheckedOperation fresh_region(const Expression &expr, const Type *expected_schema,
                                   ConstructionBinding *binding = nullptr) {
       expect(expr.intrinsic_region, expr.at, "use 'make region' for intrinsic region acquisition");
@@ -4545,27 +4586,28 @@ class BodyExtraction {
              "intrinsic region acquisition needs a structural root schema");
       const auto schema = expr.annotation ? resolve_annotation(*expr.annotation, expr.at) : *expected_schema;
       const auto &roots = checked_region_roots(declarations(), schema, expr.at);
-      if (!expr.initializer_block)
-        implementation_gap(expr.at, "seed cannot yet validate a published DBMR against its expected schema");
-      const auto order = region_initializers(roots, expr);
       CheckedOperation op;
       op.type = owned_region_type(schema);
       op.operand_type = schema;
       op.read_only = expr.read_only;
+      if (!expr.initializer_block) {
+        if (!check_dbmr_path(*expr.children.front())) return abrupt_place(std::move(op));
+        const auto &width = *expr.region_options().front()->children.front();
+        std::optional<size_t> pending;
+        if (!bind_capacity(width, binding, pending)) return abrupt_place(std::move(op));
+        if (pending) std::get<PendingFieldWrites>(binding->operands).region_options.emplace_back(&width, *pending);
+        record_exception_departure(ExceptionCategory::invalid_capacity);
+        record_exception_departure(ExceptionCategory::io_exception);
+        record_exception_departure(ExceptionCategory::type_assertion_failed);
+        return op;
+      }
+      const auto order = region_initializers(roots, expr);
 
       bool file_backed = false;
       for (const auto &option : expr.region_options()) {
         const auto *input = option->children.front().get();
         if (option->text == "publish_hint") {
-          const auto &path = extract(*input);
-          if (path.type == Type::never) return abrupt_place(std::move(op));
-          expect(text_type(path.type) && path.view && path.read_only && !path.nullable_view,
-                 input->at, "publish_hint requires a readonly, non-null text target");
-          const auto &written = ungrouped_expression(*input);
-          if (written.kind == Kind::string_literal)
-            expect(c_string_literal(written), written.at, "a DBMR path cannot contain NUL");
-          else if (path.type == Type::string)
-            record_exception_departure(ExceptionCategory::type_assertion_failed);
+          if (!check_dbmr_path(*input)) return abrupt_place(std::move(op));
           file_backed = true;
           continue;
         }
