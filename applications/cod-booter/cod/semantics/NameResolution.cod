@@ -8,7 +8,7 @@ using "./../SourceAccess.cod" { len, same_bytes };
 using "./../syntax/Lexer.cod" { operator_past, bottom_spelling };
 using "ASCII" ASCII {
     UPPER_C, UPPER_F, UPPER_I, UPPER_S, UPPER_U, LOWER_A, LOWER_B, LOWER_D, LOWER_E, LOWER_G, LOWER_I,
-    LOWER_C, LOWER_L, LOWER_N, LOWER_O, LOWER_R, LOWER_S, LOWER_T, LOWER_V, LOWER_W, LOWER_Z,
+    LOWER_C, LOWER_L, LOWER_N, LOWER_O, LOWER_R, LOWER_S, LOWER_T, LOWER_V, LOWER_W, LOWER_Y, LOWER_Z,
     DIGIT_2, DIGIT_3, DIGIT_4, DIGIT_6, DIGIT_8
 };
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
@@ -21,7 +21,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
     SymbolReference, SymbolicInvocation, HereInvocation, HereSupply, NamedArgument, ContinueValue, ContinueVoid, BreakValue, BreakVoid, RangeLoop,
     Parenthesized, Transfer, Rebind, InitializerTransfer, InitializerRebind, NamedConstruction, ManagedConstruction,
     BooleanLiteral, EnumInteger, Negation, Conjunction, Disjunction, ArithmeticExpression, ComparisonExpression, ReferenceIdentity, Concatenation,
-    IndexSelection, FieldSelection, DiscardedExpression, Conditional, ReturningCondition, TextLiteral, InitializeReservation,
+    IndexSelection, BracketSelection, StaticArrayLiteral, FieldSelection, DiscardedExpression, Conditional, ReturningCondition, TextLiteral, InitializeReservation,
     RaisePending, RaiseValue, NamedThrow, NullLiteral, CaseFallthrough, CaseFailure, CaseExpression,
         CaseArm,
     LocalBinding, OwningHandleBinding, BorrowedHandleBinding, OwnHandleConstruction, BorrowHandleConstruction,
@@ -201,6 +201,7 @@ export enum TypeAssertionSelection:UInt8 {
 
 export enum IntegerContext:UInt8 {
     NoIntegerContext, PeerIntegerContext, DeclaredIntegerResult, Int32FormalContext, AnnotatedIntegerContext,
+    ArrayElementIntegerContext,
 }
 
 export data NameWorkSlot {
@@ -215,6 +216,7 @@ export data NameWorkSlot {
     addition_use:bool,
     integer_context:IntegerContext,
     numeric_defaults:UInt64,
+    static_array_context:UInt64,
     branded_formals:bool,
     inline_sum_initializer:bool,
     selected_constructor:bool,
@@ -505,6 +507,8 @@ export func owned_region_actual_binding() -> UInt8 { return 65:UInt8 }
 export func native_handle_owner() -> UInt8 { return 66:UInt8 }
 export func dbmr_publish_binding() -> UInt8 { return 67:UInt8 }
 export func static_owner_binding() -> UInt8 { return 68:UInt8 }
+export func intrinsic_array_family() -> UInt8 { return 69:UInt8 }
+export func static_array_literal_binding() -> UInt8 { return 70:UInt8 }
 export func static_text_owner() -> UInt64 { return no_node() - 1:UInt64 }
 
 export func bound_dbmr_publication(names:const NameBindings in B, at:UInt64) -> bool where {const owner B} {
@@ -519,6 +523,12 @@ export func product_application_binding(kind:UInt8) -> bool {
 
 export func array_application_binding(kind:UInt8) -> bool {
     return kind == applied_array_binding() || kind == closed_array_binding()
+}
+
+export func intrinsic_array_application(names:const NameBindings in B, at:UInt64) -> bool where {const owner B} {
+    if (at >= names.size || !array_application_binding(names[at].kind)) return false;
+    val head <- names[at].declaration;
+    return head < at && names[head].kind == intrinsic_array_family()
 }
 
 export func type_application_binding(kind:UInt8) -> bool {
@@ -590,7 +600,8 @@ export func declares_fixed_loan(nodes:const ExprNodes in N, names:const NameBind
     };
     if (!inspect_type_annotation(nodes, revision, used, result.annotation, target)) return false;
     val kind <- names[target.target_type].kind;
-    return source_place_scalar(kind) || (shape == BorrowedResultClause && result.readonly && text_type(kind) &&
+    return source_place_scalar(kind) || (shape == BorrowedResultClause && result.readonly &&
+        (text_type(kind) || intrinsic_array_application(names, target.target_type)) &&
         target.owner_name < used && names[target.owner_name].kind == static_owner_binding())
 }
 
@@ -1239,6 +1250,14 @@ func scoped_type_parameter(source:const SourceBytes in S, nodes:const ExprNodes 
     return no_node();
 }
 
+func intrinsic_array_spelling(source:const SourceBytes in S, nodes:const ExprNodes in N, name:UInt64)
+    -> bool where {const owner S, const owner N} {
+    val first <- syntax_first(nodes, syntax_len(nodes), name);
+    return syntax_past(nodes, syntax_len(nodes), name) - first == 5:UInt64 &&
+        source[first] == LOWER_A && source[first + 1:UInt64] == LOWER_R && source[first + 2:UInt64] == LOWER_R &&
+        source[first + 3:UInt64] == LOWER_A && source[first + 4:UInt64] == LOWER_Y
+}
+
 func resolve_template_application(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
     work:const NameWork in W, state:NameState in R, at:UInt64, name:UInt64, tail:UInt64) -> void
     where {const owner S, const owner N, owner B, const owner W, owner R} {
@@ -1259,7 +1278,15 @@ func resolve_template_application(source:const SourceBytes in S, nodes:const Exp
     val declaration <- no_node();
     val count <- type_list_count(nodes, tail);
     val array_family <- false;
-    if (found == no_node()) {
+    if (intrinsic_array_spelling(source, nodes, name)) {
+        if (count == 0:UInt64 || count > 2:UInt64) {
+            reject_name(state, at, wrong_type_argument_count());
+            return
+        };
+        declaration <- name;
+        array_family <- true;
+        remember(bindings, name, name, intrinsic_array_family())
+    } else { if (found == no_node()) {
         if (!generic_type_export(work[name].module_kind) ||
             !select_on_lexical_miss(bindings, work, state, name, SelectedGenericType:ModuleNameUse, false)) {
             val code <- if (work[name].module_selection != no_node()) { expected_generic_product() } else { unresolved_name() };
@@ -1302,7 +1329,7 @@ func resolve_template_application(source:const SourceBytes in S, nodes:const Exp
             array_family <- work[declaration].module_kind == generic_array_export();
             remember(bindings, name, declaration, ordinary_selection())
         }
-    };
+    } };
     val nested <- state.inside_type_argument;
     val closed <- !nested && state.generic_method == no_node() &&
         !generic_type_binding(bindings[state.scope_node].kind);
@@ -1642,7 +1669,7 @@ export func mark_integer_context(nodes:const ExprNodes in N, work:NameWork in W,
     if (case nodes[literal:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
             IntegerLiteral -> true;
-            EnumInteger -> context == (DeclaredIntegerResult:IntegerContext) ||
+            EnumInteger -> context == (DeclaredIntegerResult:IntegerContext) || context == (ArrayElementIntegerContext:IntegerContext) ||
                 context == (Int32FormalContext:IntegerContext) || context == (AnnotatedIntegerContext:IntegerContext);
             _ -> false
         };
@@ -1717,7 +1744,7 @@ func remember_null_guard_read(nodes:const ExprNodes in N, bindings:const NameBin
 }
 
 func resolve_list(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
-                   work:NameWork in W, state:NameState in R, tail:UInt64, inline_actuals:bool) -> void
+                   work:NameWork in W, state:NameState in R, tail:UInt64, inline_actuals:bool, literal_elements:bool) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
     if (tail == no_node()) return;
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
@@ -1737,6 +1764,10 @@ func resolve_list(source:const SourceBytes in S, nodes:const ExprNodes in N, bin
             return;
         };
         bindings[item].scope <- state.scope_node;
+        if (literal_elements) {
+            mark_integer_context(nodes, work, entry.item, state.syntax_used, state.syntax_revision,
+                ArrayElementIntegerContext:IntegerContext)
+        };
         if (inline_actuals && kind == ArgumentSequence) {
             if (!state.repeated && !state.loop_arm && !state.here_group && state.delayed == no_node()) {
                 (state.region_actual <- entry.item):void
@@ -1791,7 +1822,7 @@ func resolve_expression_links(source:const SourceBytes in S, nodes:const ExprNod
                 reject_name(state, at, invalid_module_tree());
                 return;
             };
-            resolve_list(source, nodes, bindings, work, state, tail.index, false);
+            resolve_list(source, nodes, bindings, work, state, tail.index, false, false);
         };
     };
 }
@@ -1825,7 +1856,7 @@ func resolve_full_scope(source:const SourceBytes in S, nodes:const ExprNodes in 
     state.case_arm <- attached_arm;
     ref tail = make UInt64 { no_node() };
     if (block_tail(nodes, state.syntax_revision, state.syntax_used, scope, tail)) {
-        resolve_list(source, nodes, bindings, work, state, tail, false);
+        resolve_list(source, nodes, bindings, work, state, tail, false, false);
     } else { reject_name(state, scope, invalid_module_tree()); };
     state.used <- used;
     state.first <- first;
@@ -2008,6 +2039,10 @@ func resolve_local(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
         };
         if (inspect_binding(nodes, state.syntax_revision, state.syntax_used, binding.index, receiver) != InvalidBindingSyntax &&
             receiver.owner_name == no_node()) { (state.lexical_reference_initializer <- initializer.index):void }
+        if (receiver.target_type < state.syntax_used && array_application_binding(bindings[receiver.target_type].kind)) {
+            val array_input <- ungrouped(nodes, state.syntax_revision, state.syntax_used, initializer.index);
+            (work[array_input].static_array_context <- receiver.target_type):void
+        }
     };
     resolve_expression(source, nodes, bindings, work, state, initializer.index);
     state.lexical_reference_initializer <- previous_reference_initializer;
@@ -2106,7 +2141,7 @@ func resolve_handle_construction(source:const SourceBytes in S, nodes:const Expr
         resolve_handle_owner(source, nodes, bindings, work, state, constructor.actual_owner, true);
         if (state.diagnostic != 0:UInt8) return;
     };
-    resolve_list(source, nodes, bindings, work, state, constructor.arguments, false);
+    resolve_list(source, nodes, bindings, work, state, constructor.arguments, false, false);
 }
 
 func resolve_effect_initializer(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
@@ -2572,7 +2607,7 @@ func resolve_sum_construction(source:const SourceBytes in S, nodes:const ExprNod
         resolve_owner(source, nodes, bindings, work, state, construction.placement, state.used, true);
         if (state.diagnostic != 0:UInt8) return true
     };
-    resolve_list(source, nodes, bindings, work, state, construction.contents, false);
+    resolve_list(source, nodes, bindings, work, state, construction.contents, false, false);
     return true
 }
 
@@ -2766,7 +2801,7 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
                 (state.inline_field_input <- fill.item):void
             }
         };
-        resolve_list(source, nodes, bindings, work, state, tail, false);
+        resolve_list(source, nodes, bindings, work, state, tail, false, false);
         state.local_sum_input <- previous_input;
         state.inline_field_input <- previous_inline;
         if (managed && state.diagnostic == 0:UInt8) {
@@ -2948,7 +2983,7 @@ func resolve_case(source:const SourceBytes in S, nodes:const ExprNodes in N, bin
     state.case_target <- at;
     state.case_arm <- no_node();
     state.guard <- at;
-    resolve_list(source, nodes, bindings, work, state, choice.items, false);
+    resolve_list(source, nodes, bindings, work, state, choice.items, false, false);
     state.handoff <- handoff;
     state.case_target <- target;
     state.case_arm <- arm;
@@ -3232,6 +3267,42 @@ func resolve_child_expression(source:const SourceBytes in S, nodes:const ExprNod
         return;
     };
     resolve_expression(source, nodes, bindings, work, state, child.index);
+}
+
+func resolve_array_literal_head(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
+    work:NameWork in W, state:NameState in R, at:UInt64, target:const NodeId in C) -> bool
+    where {const owner S, const owner N, owner B, owner W, owner R, const owner C} {
+    if (!published_syntax_id(nodes, state.syntax_revision, at, target) ||
+        name_syntax(nodes, at, target.index) != OrdinaryName) return false;
+    val name <- target.index;
+    val found <- lookup(source, nodes, work, name, 0:UInt64, state.used);
+    if (found != no_node() && !nominal_type_kind(bindings[found].kind) &&
+        !builtin_type_kind(bindings[found].kind)) return false;
+    if (found == no_node() && builtin_type_name(source, nodes, name) == 0:UInt8 &&
+        work[name].module_scalar == 0:UInt8 &&
+        scoped_type_parameter(source, nodes, bindings, state.scope_node, name, state.syntax_revision, state.syntax_used) == no_node())
+        return false;
+    resolve_type_name(source, nodes, bindings, work, state, name);
+    if (state.diagnostic == 0:UInt8) {
+        remember(bindings, at, name, static_array_literal_binding());
+        (work[at].numeric_defaults <- state.numeric_defaults):void
+    };
+    return true
+}
+
+func resolve_bracket_elements(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
+    work:NameWork in W, state:NameState in R, at:UInt64, elements:const NodeLink in E, literal:bool) -> void
+    where {const owner S, const owner N, owner B, owner W, owner R, const owner E} {
+    case elements of {
+        NoLink -> {};
+        LinkTo { val tail <- node, } -> {
+            if (!published_syntax_id(nodes, state.syntax_revision, at, tail)) {
+                reject_name(state, at, invalid_module_tree());
+                return
+            };
+            resolve_list(source, nodes, bindings, work, state, tail.index, false, literal)
+        }
+    }
 }
 
 func resolve_binary_operands(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
@@ -3519,6 +3590,16 @@ func resolve_return_operand(source:const SourceBytes in S, nodes:const ExprNodes
                 }
             }
         }
+        if (find_signature_clause(nodes, state.syntax_revision, state.syntax_used, callable.signature, BorrowedResultClause, clause) &&
+            inspect_signature(nodes, state.syntax_revision, state.syntax_used, clause, value_clause) == BorrowedResultClause) {
+            ref type = make BindingSites {
+                name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+            };
+            if (inspect_type_annotation(nodes, state.syntax_revision, state.syntax_used, value_clause.annotation, type) &&
+                type.target_type < state.syntax_used && array_application_binding(bindings[type.target_type].kind)) {
+                (work[selected].static_array_context <- type.target_type):void
+            }
+        }
     };
     resolve_expression(source, nodes, bindings, work, state, operand);
     if (state.diagnostic == 0:UInt8 && callable.signature != no_node()) {
@@ -3772,6 +3853,14 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     return;
                 };
                 (IndexSelection { val target <- target, val index <- index, }) -> {
+                    if (resolve_array_literal_head(source, nodes, bindings, work, state, at, target)) {
+                        if (state.diagnostic == 0:UInt8) {
+                            mark_integer_context(nodes, work, index.index, at, state.syntax_revision,
+                                ArrayElementIntegerContext:IntegerContext);
+                            resolve_child_expression(source, nodes, bindings, work, state, at, index)
+                        };
+                        return
+                    };
                     if (published_syntax_id(nodes, state.syntax_revision, at, target)) {
                         work[target.index].array_use <- with_raw_array_receiver(work[target.index].array_use);
                     };
@@ -3786,6 +3875,22 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                         }
                     };
                     return;
+                };
+                (StaticArrayLiteral { val elements <-, }) -> {
+                    remember(bindings, at, no_node(), static_array_literal_binding());
+                    work[at].numeric_defaults <- state.numeric_defaults;
+                    resolve_bracket_elements(source, nodes, bindings, work, state, at, elements, true);
+                    return
+                };
+                (BracketSelection { val target <-, val elements <-, }) -> {
+                    if (!resolve_array_literal_head(source, nodes, bindings, work, state, at, target)) {
+                        resolve_child_expression(source, nodes, bindings, work, state, at, target)
+                    };
+                    if (state.diagnostic == 0:UInt8) {
+                        resolve_bracket_elements(source, nodes, bindings, work, state, at, elements,
+                            bindings[at].kind == static_array_literal_binding())
+                    };
+                    return
                 };
                 (FieldSelection { val target <- target, val field <- field, }) -> {
                     if (!published_syntax_id(nodes, state.syntax_revision, at, field) ||
@@ -3958,7 +4063,7 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     if (state.diagnostic != 0:UInt8) return;
                     if (bindings[callee.index].kind == dbmr_publish_binding()) {
                         remember(bindings, at, callee.index, dbmr_publish_binding());
-                        resolve_list(source, nodes, bindings, work, state, arguments.index, true);
+                        resolve_list(source, nodes, bindings, work, state, arguments.index, true, false);
                         return
                     };
                     {{
@@ -3974,7 +4079,7 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                             addition_name(source, nodes, callee.index) ||
                             named_operator_at(nodes, callee.index) != no_node() ||
                             (bindings[callee.index].kind == ordinary_selection() &&
-                             work[bindings[callee.index].declaration].selected_sum_argument_call != no_node()));
+                             work[bindings[callee.index].declaration].selected_sum_argument_call != no_node()), false);
                     return;
                 };
                 (EmptyCall { val callee <- callee, }) -> {

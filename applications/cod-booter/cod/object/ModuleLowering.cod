@@ -1,5 +1,8 @@
 using "./DbmrObjectPlan.cod" { DbmrRecipes, DbmrOperationPlan, DbmrOperationPlans, first_dbmr_operation, prepare_dbmr_operations };
 using "./NativeCommands.cod" { NativeCommand, dbmr_schema, dbmr_open, dbmr_publish };
+using "./NativeCommands.cod" { array_literal, array_literal_element };
+using "./../syntax/ParserStorage.cod" { ArrayLiteralSites, inspect_array_brackets, syntax_past };
+using "./../semantics/NameResolution.cod" { static_array_literal_binding, static_text_owner };
 using "./../semantics/OperandChecking.cod" { owning_region_argument, region_consumption_link };
 using "./../semantics/OperandChecking.cod" { checks_text_assertion, has_writable_text_place, operand_text_intrinsic };
 using "./../semantics/OperandChecking.cod" { arm_result_mode, case_item_status, case_match_kind, case_guard_behavior, case_resume_mode, case_end_reachability, addition_call_kind, addition_copy_modes };
@@ -1042,7 +1045,7 @@ func prepare_storage_owner_view(nodes:const ExprNodes in N, facts:const OperandF
     val chain <- new_slot(plan);
     if (controller != no_node()) { emit(code, plan, copy_word(), base, controller) }
     else { emit(code, plan, word_constant(), base, 0:UInt64) };
-    if (controller == no_node()) {
+    if (controller == no_node() && owner_site != static_text_owner()) {
         prepare_owner_address(nodes, facts, code, plan, state, owner_site, chain)
     } else { emit(code, plan, word_constant(), chain, 0:UInt64) };
     write_storage_owner_view(code, plan, destination, base, chain)
@@ -6634,6 +6637,55 @@ func lower_checked_integer(facts:const OperandFacts in F, code:NativeCommands in
     emit(code, plan, word_constant(), slot(at), facts[at].value_bits)
 }
 
+func lower_array_literal_element(nodes:const ExprNodes in N, facts:const OperandFacts in F,
+    code:NativeCommands in C, plan:NativePlan in P, operand:UInt64, at:UInt64, revision:UInt64) -> void
+    where {const owner N, const owner F, owner C, owner P} {
+    val element <- ungrouped(nodes, revision, at, operand);
+    if (element >= at) { plan.diagnostic <- invalid_native_module(); return };
+    val bits <- case nodes[element:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            BooleanLiteral { val truth <-, } -> if (truth) { 1:UInt64 } else { 0:UInt64 };
+            _ -> (facts[element].value_bits)
+        };
+        _ -> 0:UInt64
+    };
+    emit(code, plan, array_literal_element(), bits, 0:UInt64)
+}
+
+func lower_static_array(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
+    code:NativeCommands in C, plan:NativePlan in P, at:UInt64, used:UInt64, revision:UInt64) -> void
+    where {const owner N, const owner L, const owner F, owner C, owner P} {
+    ref syntax = make ArrayLiteralSites { head <- no_node(); single <- no_node(); tail <- no_node() };
+    if (!inspect_array_brackets(nodes, revision, used, at, syntax) || facts[at].kind != source_array_loan()) {
+        plan.diagnostic <- invalid_native_module();
+        return
+    };
+    val packed <- if (facts[at].array_scalar == scalar_u8()) { 1:UInt64 } else { 0:UInt64 };
+    command(code, plan, array_literal(), slot(at), syntax_first(nodes, used, at), syntax_past(nodes, used, at),
+        facts[at].value_bits * 2:UInt64 + packed);
+    if (syntax.single != no_node()) {
+        lower_array_literal_element(nodes, facts, code, plan, syntax.single, at, revision);
+        return
+    };
+    if (syntax.tail == no_node()) return;
+    ref cursor = make UInt64 { no_node() };
+    if (!first_sequence_entry(nodes, revision, at, syntax.tail, ArgumentSequence, cursor)) {
+        plan.diagnostic <- invalid_native_module();
+        return
+    };
+    ref item = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    for (unused in 0:UInt64 .. facts[at].value_bits) {
+        if (inspect_sequence_entry(nodes, revision, at, cursor, item) != ArgumentSequence) {
+            plan.diagnostic <- invalid_native_module();
+            return
+        };
+        lower_array_literal_element(nodes, facts, code, plan, item.item, at, revision);
+        if (cursor == syntax.tail || plan.diagnostic != 0:UInt8) return;
+        (cursor <- links[cursor].next):void
+    };
+    (plan.diagnostic <- invalid_native_module()):void
+}
+
 func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
                       facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                       plan:NativePlan in P, state:LoweringState in R, at:UInt64, read_result:bool) -> void
@@ -6641,6 +6693,10 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (!state.live || plan.diagnostic != 0:UInt8) return;
     if (at >= state.syntax_used) { plan.diagnostic <- invalid_native_module(); return; };
     plan.node <- at;
+    if (names[at].kind == static_array_literal_binding()) {
+        lower_static_array(nodes, links, facts, code, plan, at, state.syntax_used, state.syntax_revision);
+        return
+    };
     val path <- observed_host_path(names, links, facts, at, state.syntax_used);
     if (path != 0:UInt64) {
         emit(code, plan, host_path(), slot(at), path);

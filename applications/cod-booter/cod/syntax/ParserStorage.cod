@@ -127,6 +127,8 @@ export data ExprPayload =
     | ReturningCondition { binding:NodeLink, owner_name:NodeLink, mode:ReturningMode, declaration_const:bool, }
     | FieldSelection { target:NodeId, field:NodeId, dot_at:UInt64, }
     | IndexSelection { target:NodeId, index:NodeId, opening:UInt64, }
+    | BracketSelection { target:NodeId, elements:NodeLink, opening:UInt64, }
+    | StaticArrayLiteral { elements:NodeLink, }
     | CheckedTypeAssertion { operand:NodeId, annotation:NodeId, colon:UInt64, }
     | RefReadinessAssertion { operand:NodeId, annotation:NodeId, readonly:bool, }
     | DiscardedExpression { operand:NodeId, colon:UInt64, }
@@ -2927,6 +2929,33 @@ export func inspect_defer(nodes:const ExprNodes in N, revision:UInt64, used:UInt
 }
 
 export data IndexSites { target:UInt64, index:UInt64, }
+export data ArrayLiteralSites { head:UInt64, single:UInt64, tail:UInt64, }
+
+export func inspect_array_brackets(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
+    at:UInt64, sites:ArrayLiteralSites in S) -> bool where {const owner N, owner S} {
+    if (at >= used || at >= nodes.size) return false;
+    sites.head <- no_node();
+    sites.single <- no_node();
+    sites.tail <- no_node();
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            StaticArrayLiteral { val elements <-, } -> optional_syntax_link(nodes, revision, at, elements, sites.tail);
+            BracketSelection { val target <-, val elements <-, } -> {
+                if (!published_syntax_id(nodes, revision, at, target)) return false;
+                sites.head <- target.index;
+                return optional_syntax_link(nodes, revision, at, elements, sites.tail)
+            };
+            IndexSelection { val target <-, val index <-, } -> {
+                if (!published_syntax_id(nodes, revision, at, target) || !published_syntax_id(nodes, revision, at, index)) return false;
+                sites.head <- target.index;
+                (sites.single <- index.index):void;
+                true
+            };
+            _ -> false
+        };
+        _ -> false
+    }
+}
 
 export func inspect_index_selection(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
     at:UInt64, sites:IndexSites in R) -> bool where {const owner N, owner R} {

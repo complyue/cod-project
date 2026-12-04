@@ -17,7 +17,7 @@ using "./NativeDeclarations.cod" {
 using "./GenericTypes.cod" {
     ConcreteMembers, Product, TypeKey, TypeKeys, MemberField,
     TypeCategory { UnknownType, ScalarType, BitsNominal, ConcreteProductType, ConcreteArrayType, NonBitsNominal },
-    matches_member_application, find_member_field,
+    matches_member_application, find_member_field, intrinsic_array_declaration,
 };
 
 array FieldWrites[UInt64]:bool;
@@ -437,6 +437,38 @@ func complete_array(names:const NameBindings in B, schemas:const AggregateFacts 
     return member
 }
 
+func set_array_type_argument(target:TypeKey in T, arguments:const TypeKeys in A, at:UInt64) -> void
+    where {owner T, const owner A} {
+    target.category <- arguments[at].category;
+    target.type_kind <- arguments[at].type_kind;
+    target.module <- arguments[at].module;
+    (target.identity <- arguments[at].identity):void
+}
+
+func complete_intrinsic_array(members:ConcreteMembers in M, layouts:Layouts in W, arguments:UInt64, arity:UInt64)
+    -> UInt64 where {owner M, owner W} {
+    if (arity != 2:UInt64) return no_node();
+    val declaration <- intrinsic_array_declaration();
+    for (candidate in 0:UInt64 .. layouts.array_count) {
+        if (members.arrays[candidate].module == 0:UInt64 && members.arrays[candidate].declaration == declaration &&
+            equal_arguments(members.arguments, members.arrays[candidate].arguments, arguments, arity)) return candidate
+    };
+    val member <- layouts.array_count;
+    if (member >= members.arrays.size) {
+        (layouts.exhausted <- true):void;
+        return no_node()
+    };
+    members.arrays[member].module <- 0:UInt64;
+    members.arrays[member].declaration <- declaration;
+    members.arrays[member].arguments <- arguments;
+    members.arrays[member].arity <- arity;
+    set_array_type_argument(members.arrays[member].element, members.arguments, arguments);
+    set_array_type_argument(members.arrays[member].index, members.arguments, arguments + 1:UInt64);
+    members.arrays[member].complete <- true;
+    layouts.array_count <- member + 1:UInt64;
+    return member
+}
+
 func read_type(names:const NameBindings in B, schemas:const AggregateFacts in A,
     rows:const ModuleInterfaces in I, local:const ModuleInterfaces in L,
     imported:const ModuleInterfaces in G, ranges:const RecipeRanges in C, members:ConcreteMembers in M, layouts:Layouts in W,
@@ -481,6 +513,15 @@ func read_type(names:const NameBindings in B, schemas:const AggregateFacts in A,
             layouts.argument_count <- first + arguments;
             for (ordinal in 0:UInt64 .. arguments) {
                 if (!read_type(names, schemas, rows, local, imported, ranges, members, layouts, cursor, members.arguments[first + ordinal], depth + 1:UInt64)) return false
+            };
+            if (defining_module == 0:UInt64 && declaration == intrinsic_array_declaration()) {
+                member <- complete_intrinsic_array(members, layouts, first, arguments);
+                if (member == no_node()) return false;
+                result.category <- (ConcreteArrayType:TypeCategory);
+                result.type_kind <- array_type();
+                result.module <- ranges.module;
+                (result.identity <- member):void;
+                return true
             };
             local_family <- defining_module == ranges.module;
             header <- if (local_family) {

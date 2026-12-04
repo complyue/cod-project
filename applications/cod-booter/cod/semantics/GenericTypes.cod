@@ -9,6 +9,9 @@ export enum TypeCategory:UInt8 { UnknownType, ScalarType, BitsNominal, ConcreteP
 export data TypeKey { category:TypeCategory, type_kind:UInt8, module:UInt64, identity:UInt64, }
 export array TypeKeys[UInt64]:TypeKey;
 
+# Module zero has no source declarations. This key names the intrinsic array family.
+export func intrinsic_array_declaration() -> UInt64 { return no_node() }
+
 export data GenericMethodKey { interface_row:UInt64, argument:TypeKey, }
 export data GenericMethodEntry {
     key:GenericMethodKey,
