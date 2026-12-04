@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Spell the owner-qualified nullable pointer assertion
+
+<a id="h-nullable-owner-assertion-20261204"></a>
+**H-NULLABLE-OWNER-ASSERTION-20261204.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) asked whether `x:ptr Node in O` is allowed alongside `x:ref Node in O`. D-10r312 makes that spelling explicit under the [existing nullable-target contract](https://github.com/complyue/cod-project/blob/b68b55f747002b16344bf22e5ea50ddc5a75de50/design/SymbolicDynamicScope.md#nonnumeric-assertion-contract). Null stays null. A present target undergoes the type assertion. Both paths preserve owner and access requirements. [P-868](design/DesignAuthorityRegistry.md#p-868)
+
 ## 2026-12-04 — Finish a bare type annotation before collection membership
 
 <a id="h-membership-after-annotation-20261204"></a>
