@@ -1,5 +1,5 @@
-using "./NameResolution.cod" { owned_region_binding, region_identity, callable_binding, dbmr_publish_binding };
-using "./OperandChecking.cod" { region_consumption_link };
+using "./NameResolution.cod" { owned_region_binding, region_identity, callable_binding, bound_dbmr_publication };
+using "./OperandChecking.cod" { region_consumption_link, region_publication_retry };
 using "./OperandChecking.cod" { checks_text_assertion, operand_text_intrinsic };
 using "./OperandChecking.cod" { case_item_status, case_match_kind, case_body_use, case_end_reachability, addition_call_kind };
 using "./OperandChecking.cod" { array_bounds_checked, has_byte_place, has_local_handle_loan, has_scoped_aggregate_loan };
@@ -1829,8 +1829,11 @@ func has_expired_region_loan(nodes:const ExprNodes in N, names:const NameBinding
             region_holder_access(nodes, owner_site) != NotRegionHolder) {
             if (loan_precedes_region_transfer(nodes, names, owner_site, action)) return true;
             call <- region_consumption_link(facts, owner_site);
-            if (call < used && (facts[call].call_definition < used || names[call].kind == dbmr_publish_binding()) &&
-                names[action].scope == names[call].scope) return true
+            if (call < used && (facts[call].call_definition < used || bound_dbmr_publication(names, call))) {
+                if (names[action].scope == names[call].scope) return true;
+                call <- region_publication_retry(names, facts, call);
+                if (call < used && names[action].scope == names[call].scope) return true
+            }
         };
         (argument <- links[argument].next):void
     };
@@ -1838,9 +1841,10 @@ func has_expired_region_loan(nodes:const ExprNodes in N, names:const NameBinding
 }
 
 func entered_region_path_excludes(sites:const CompletionSites in X, call:UInt64,
-    body:UInt64, handler:UInt64) -> bool where {const owner X} {
+    body:UInt64, handler:UInt64, exact_publication:bool) -> bool where {const owner X} {
     for (site in call .. body + 1:UInt64) {
-        if (sites[site].destination == handler || checked_route(sites, site) == (OpenCheckedRoute:CheckedRoute))
+        if (sites[site].destination == handler ||
+            (checked_route(sites, site) == (OpenCheckedRoute:CheckedRoute) && !(site == call && exact_publication)))
             return false
     };
     return true
@@ -2035,10 +2039,10 @@ func unchecked_entered_path_excludes(nodes:const ExprNodes in N, facts:const Ope
 # The handler body follows the protected body in postorder. A checked
 # handler can use the original holder after a proved preparation arrival
 # when the completed guarded body has no entered arrival to that handler.
-func checked_preentry_region_use(nodes:const ExprNodes in N, links:const NameWork in L,
+func checked_preentry_region_use(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     facts:const OperandFacts in F, views:const SuppliedViews in V, sites:const CompletionSites in X,
     call:UInt64, handler:UInt64, used:UInt64, revision:UInt64) -> bool
-    where {const owner N, const owner L, const owner F, const owner V, const owner X} {
+    where {const owner N, const owner B, const owner L, const owner F, const owner V, const owner X} {
     if (handler >= used) return false;
     ref caught = make HandlerSites { binding <- no_node(); body <- no_node() };
     if (!inspect_handler(nodes, revision, used, handler, caught)) return false;
@@ -2050,6 +2054,11 @@ func checked_preentry_region_use(nodes:const ExprNodes in N, links:const NameWor
     ref protected = make ProtectedSites { body <- no_node(); clauses <- no_node(); discarded <- false };
     if (!inspect_protected(nodes, revision, used, guard, protected) ||
         call > protected.body || protected.body >= caught.body || handler >= guard) return false;
+    val publication <- bound_dbmr_publication(names, call);
+    # The normal route row also carries the unchecked rejection. The
+    # publisher's entered checked outcome is exactly IOException.
+    if (publication && checked && matching_handler(nodes, links, facts, sites,
+        call, 0:UInt64, io_exception_identity(), 1:UInt8, used, revision) == handler) return false;
     ref invoked = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
     if (inspect_invocation(nodes, revision, used, call, invoked) != OrdinaryInvocation) return false;
     ref first = make UInt64 { no_node() };
@@ -2062,7 +2071,7 @@ func checked_preentry_region_use(nodes:const ExprNodes in N, links:const NameWor
         input <- ordinary_argument_value(nodes, used, revision, argument);
         if (input < argument) {
             if (checked && (sites[input].destination == handler || sites[argument].destination == handler))
-                return entered_region_path_excludes(sites, call, protected.body, handler);
+                return entered_region_path_excludes(sites, call, protected.body, handler, publication);
             if (!checked && direct_preparation_arrival(nodes, links, facts, sites, input, handler, used, revision))
                 return unchecked_entered_path_excludes(nodes, facts, links, views, sites,
                     call, protected.body, handler, caught.binding, used, revision)
@@ -2078,13 +2087,22 @@ func requires_live_consumed_region(nodes:const ExprNodes in N, names:const NameB
     where {const owner N, const owner B, const owner L, const owner F, const owner V, const owner X} {
     if (owner_site >= used) return false;
     val call <- region_consumption_link(facts, owner_site);
-    if (call >= used || (facts[call].call_definition >= used && names[call].kind != dbmr_publish_binding()) ||
+    if (call >= used || (facts[call].call_definition >= used && !bound_dbmr_publication(names, call)) ||
         region_holder_access(nodes, owner_site) == NotRegionHolder) return false;
+    if (consuming_entry_blocks_use(nodes, names, links, facts, views, sites, at, call, used, revision)) return true;
+    val retry <- region_publication_retry(names, facts, call);
+    return retry < used && consuming_entry_blocks_use(nodes, names, links, facts, views, sites, at, retry, used, revision)
+}
+
+func consuming_entry_blocks_use(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, facts:const OperandFacts in F, views:const SuppliedViews in V,
+    sites:const CompletionSites in X, at:UInt64, call:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner B, const owner L, const owner F, const owner V, const owner X} {
     if (sites[at].delayed_action != no_node() || sites[at].supplied_body != no_node() ||
         enclosing_callable(nodes, names, names[at].scope) != enclosing_callable(nodes, names, names[call].scope))
         return true;
     if (at <= call || !invocation_reached(nodes, sites, call, used, revision)) return false;
-    return !checked_preentry_region_use(nodes, links, facts, views, sites,
+    return !checked_preentry_region_use(nodes, names, links, facts, views, sites,
         call, sites[at].incoming_handler, used, revision)
 }
 
@@ -2128,7 +2146,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     };
     val delayed <- sites[at].registration != no_node() || sites[at].delayed_action != no_node() ||
         sites[at].supplied_body != no_node();
-    if (delayed && (facts[at].call_definition < used || names[at].kind == dbmr_publish_binding()) &&
+    if (delayed && (facts[at].call_definition < used || bound_dbmr_publication(names, at)) &&
         region_consumption_link(facts, at) != no_node())
         return unproved_region_after_entry();
     val managed <- at < views.size && (case views[at] of { PreparedManagedArrayConstruction -> true; _ -> false });
@@ -2157,8 +2175,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         schema <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node(); ptr_bits <- no_node();
         publish_hint <- no_node(); path <- no_node(); initializers <- no_node(); readonly <- false
     };
-    if (names[at].kind == dbmr_publish_binding() &&
-        names[at].declaration < at || (facts[at].kind == owned_region_value() &&
+    if (bound_dbmr_publication(names, at) || (facts[at].kind == owned_region_value() &&
         inspect_region_construction(nodes, revision, used, at, operation) && operation.path != no_node())) {
         if (delayed) return unproved_deferred_error();
         val checked <- check_call_completion(nodes, names, links, facts, sites, at,
