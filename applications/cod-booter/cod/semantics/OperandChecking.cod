@@ -195,7 +195,7 @@ using "./CaseSchemas.cod" {
         StoredArrayElementReference, AssertedArrayElement, BitsPlaceTransfer, BitsValueResult,
         IndexedAggregateLoan, IndexedAggregateDestination, LexicalSumReference, ConstructedProductReference, LexicalSumRebind,
         FreshSumInvocation, AggregateLoanInvocation, FreshSumArgument, BitsConstruction, BitsFieldInitializer,
-        DirectRegionAcquisition, PublishedRegionAcquisition, WorkspaceRegionLimit, RegionLocalAcquisition, RegionLocalTransfer, RegionParameter, RegionFactory, RegionFactoryCallee, RegionRootField, RegionalRootBorrow,
+        DirectRegionAcquisition, PublishedRegionAcquisition, RegionPublication, RegionPublicationCallee, WorkspaceRegionLimit, RegionLocalAcquisition, RegionLocalTransfer, RegionParameter, RegionFactory, RegionFactoryCallee, RegionRootField, RegionalRootBorrow,
         ProtectedRegionInitializer,
         RegionReferenceInitializer, RegionalArrayInitializer,
         ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer,
@@ -3767,6 +3767,11 @@ func check_consuming_region_argument(nodes:const ExprNodes in N, names:const Nam
         facts[operand].identity_module != facts[formal].identity_module || checked_ref_argument(nodes, argument)) return wrong_operand_type();
     if (facts[operand].target_readonly != 0:UInt8 && facts[formal].target_readonly == 0:UInt8)
         return readonly_owner_argument();
+    return record_region_consumption(names, facts, argument, operand, invocation)
+}
+
+func record_region_consumption(names:const NameBindings in B, facts:OperandFacts in F,
+    argument:UInt64, operand:UInt64, invocation:UInt64) -> UInt8 where {const owner B, owner F} {
     val holder <- names[operand].declaration;
     val actual <- facts[operand].owner;
     if (actual > holder || holder >= operand || names[holder].scope != names[invocation].scope ||
@@ -11977,6 +11982,25 @@ func check_region_filename(nodes:const ExprNodes in N, facts:const OperandFacts 
     } else { 0:UInt8 }
 }
 
+func check_region_publication(nodes:const ExprNodes in N, names:const NameBindings in B, facts:OperandFacts in F,
+    at:UInt64, source:UInt64, argument:UInt64, path:UInt64, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner B, owner F} {
+    if (source >= argument || argument >= path || path >= at || facts[source].kind != owned_region_value())
+        return wrong_operand_type();
+    if (is_function(nodes, enclosing_callable(nodes, names, names[at].scope))) return procedure_call_in_function();
+    if (facts[source].target_readonly != 0:UInt8) return readonly_owner_argument();
+    if (facts[path].kind == never_result()) {
+        set_result(facts, at, never_result());
+        return 0:UInt8
+    };
+    val diagnostic <- check_region_filename(nodes, facts, path, used, revision);
+    if (diagnostic != 0:UInt8) return diagnostic;
+    val custody <- record_region_consumption(names, facts, argument, source, at);
+    if (custody != 0:UInt8) return custody;
+    only_void(facts, at);
+    return 0:UInt8
+}
+
 func check_published_region(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
     schema:UInt64, schema_module:UInt64, path:UInt64, ptr_bits:UInt64, used:UInt64, revision:UInt64) -> UInt8
     where {const owner N, owner F} {
@@ -13841,6 +13865,10 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             PublishedRegionAcquisition { val schema <-, val schema_module <-, val path <-, val ptr_bits <-, } -> {
                 return check_published_region(nodes, facts, at, schema, schema_module, path, ptr_bits, used, revision)
             };
+            RegionPublication { val source <-, val argument <-, val path <-, } -> {
+                return check_region_publication(nodes, names, facts, at, source, argument, path, used, revision)
+            };
+            RegionPublicationCallee -> { return 0:UInt8 };
             ProtectedRegionInitializer { val call_site <-, val cleanup <-, } -> {
                 # The sole normal arm carries an owning call result. The
                 # ordinary scalar block join has no region-result category.

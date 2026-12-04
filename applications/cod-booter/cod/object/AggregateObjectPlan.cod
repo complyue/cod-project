@@ -33,7 +33,7 @@ using "./../semantics/CaseSchemas.cod" {
         IndexedAggregateLoan, IndexedAggregateDestination, AggregateLoanInvocation,
         CaseProductField, CaseSumProjection, CaseSumReceipt, ReceiptCaseSubject, IndexedCaseSubject, LexicalSumRebind,
         BitsValueResult, BitsReturnSnapshot, ValueCaseSubject,
-        DirectRegionAcquisition, PublishedRegionAcquisition, WorkspaceRegionLimit, RegionLocalAcquisition, RegionLocalTransfer, RegionParameter, RegionRootField, RegionalRootBorrow,
+        DirectRegionAcquisition, PublishedRegionAcquisition, RegionPublication, RegionPublicationCallee, WorkspaceRegionLimit, RegionLocalAcquisition, RegionLocalTransfer, RegionParameter, RegionRootField, RegionalRootBorrow,
         RegionFactory, RegionFactoryCallee, RegionReturn, ProtectedRegionInitializer,
         RegionReferenceInitializer, RegionalArrayInitializer,
         ArrayFieldRecordFormal, ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer,
@@ -1118,6 +1118,8 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                 (plans[at] <- make BindRegion { input <- input }):void
             };
             PublishedRegionAcquisition -> {};
+            RegionPublication -> {};
+            RegionPublicationCallee -> {};
             WorkspaceRegionLimit { val input <-, } -> {
                 (plans[at] <- make WorkspaceRegionLimitValue { input <- input }):void
             };
