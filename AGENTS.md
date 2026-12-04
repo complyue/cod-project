@@ -2,6 +2,10 @@
 
 Respond in English unless the user explicitly asks otherwise.
 
+## Work priorities through CoD 2.0
+
+Focus development, review and release criteria on correctness and performance. Reserve security analysis, preventive defenses and security-specific testing, including buffer-overflow hardening, for a dedicated effort after CoD 2.0 ships. Fix a buffer overrun that corrupts a supported operation as a correctness defect. Implement the specified behavior for invalid inputs, such as the default bounds exception on an out-of-range array index. [Bounds contract](design/ExceptionControl.md#unchecked-bounds-exceptions-and-optional-checks)
+
 ## Design discussion and development mainline
 
 **Mainline proceeds independently through delivery within an agreed design.** Use the consequence of the decision to determine who owns it.
