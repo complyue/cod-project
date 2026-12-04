@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-03 — Align collection examples with static owners and explicit domains
+
+<a id="k-collection-literal-alignment-20261203"></a>
+**K-COLLECTION-LITERAL-ALIGNMENT-20261203.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) requested a consistency review of the other collections after the [literal and domain decision](https://github.com/complyue/cod-project/blob/c382a6318a4b817d3aadb9646e3a505a1cbc345d/CHANGELOG.md#h-static-array-literals-20261203). D-30r44 distinguishes text target identity from the tally’s key equality, provider indices from plotting ordinals, and present empty arrays from missing slots. D-10r309, D-29r30 and the idiomatic guide r34 apply the established expansion, selector and numeral rules. D-17r161 carries the [first-edition operations](design/CollectionsAndBuiltinContainers.md#first-edition-scope) into the dedicated exception batch example. Registry r1489→1490. This editorial continuation covers the collection contracts and examples. Compiler and library delivery remain in their existing scopes.
+
 ## 2026-12-03 — Bind image literals to static and require explicit numeric brands
 
 <a id="h-static-array-literals-20261203"></a>
