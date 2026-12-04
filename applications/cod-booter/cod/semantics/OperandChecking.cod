@@ -3355,13 +3355,26 @@ func check_fixed_extent_fit(nodes:const ExprNodes in N, facts:OperandFacts in F,
 }
 
 func check_fitted_initializer(nodes:const ExprNodes in N, names:const NameBindings in B,
-    facts:OperandFacts in F, at:UInt64, used:UInt64, revision:UInt64,
+    facts:OperandFacts in F, products:const Products in M, at:UInt64, used:UInt64, revision:UInt64,
     init:const ReservationInitializerSites in I) -> UInt8
-    where {const owner N, const owner B, owner F, const owner I} {
+    where {const owner N, const owner B, owner F, const owner M, const owner I} {
     val destination <- init.destination;
+    if (facts[destination].kind == never_result()) {
+        set_result(facts, at, never_result());
+        return 0:UInt8
+    };
     if (facts[destination].kind != fitted_extent() || facts[destination].target_presence != present_target())
         return unproved_nonnull_borrow();
     if (facts[destination].target_readonly != 0:UInt8) return expected_writable_place();
+    if (facts[destination].scalar_backing == closed_product_binding()) {
+        if (init.arguments != no_node()) return wrong_argument_count();
+        val member <- facts[destination].identity;
+        if (member >= products.size || products[member].initializer_problem != 0:UInt8 ||
+            products[member].field_count == 0:UInt64) return unsupported_product_layout();
+        set_fact(facts, at, generic_member_loan(), borrowed_ref(), facts[destination].owner, member, 0:UInt8);
+        facts[at].selection <- at;
+        return 0:UInt8
+    };
     ref fill = make SequenceEntry { previous <- no_node(); item <- no_node() };
     if (inspect_sequence_entry(nodes, revision, used, init.arguments, fill) != ArgumentSequence ||
         checked_ref_argument(nodes, init.arguments)) return wrong_argument_count();
@@ -10868,7 +10881,7 @@ func check_group(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
     };
     if (kind == void_result() || kind == never_result() || kind == exception_type() || immutable_text_kind(kind) ||
         kind == null_literal() || kind == fitted_extent() ||
-        (kind == source_array_loan() && facts[inner].reception == borrowed_ref()) ||
+        (kind == source_array_loan() && facts[inner].reception == borrowed_ref()) || borrowed_member_result(facts, inner) ||
         facts[inner].reception == nullable_ptr()) {
         copy_fact(facts, at, inner);
         return 0:UInt8;
@@ -11488,7 +11501,8 @@ func check_range_result(nodes:const ExprNodes in N, facts:OperandFacts in F, at:
 
 func check_explicit_discard(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64, operand:UInt64) -> UInt8
     where {const owner N, owner F} {
-    if (facts[operand].kind == source_array_loan() && facts[operand].reception == borrowed_ref()) {
+    if ((facts[operand].kind == source_array_loan() && facts[operand].reception == borrowed_ref()) ||
+        borrowed_member_result(facts, operand)) {
         only_void(facts, at);
         return 0:UInt8
     };
@@ -15849,7 +15863,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
         return check_extent_erasure(nodes, names, links, facts, cases, views, report, at, used, revision, erased);
     ref init = make ReservationInitializerSites { destination <- no_node(); arguments <- no_node() };
     if (inspect_reservation_initializer(nodes, revision, used, at, init))
-        return check_fitted_initializer(nodes, names, facts, at, used, revision, init);
+        return check_fitted_initializer(nodes, names, facts, products, at, used, revision, init);
     ref readiness = make ReadinessAssertionSites { operand <- no_node(); annotation <- no_node(); readonly <- false };
     if (inspect_ref_readiness_assertion(nodes, revision, used, at, readiness))
         return check_ref_readiness_assertion(nodes, names, selected, facts, at, used, revision, readiness);

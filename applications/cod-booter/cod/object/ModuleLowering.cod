@@ -27,7 +27,7 @@ using "./AggregateObjectPlan.cod" {
     ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity, raw_array_alignment_bytes,
     ObjectAggregateOperation {
         EraseBoundedPlace, EraseRegionalByteArray, InitializeStoredExtent, ProjectStoredExtent,
-        NoObjectAggregateOperation, ConstructNullFields, ConstructBits, AcquireRegion, WorkspaceRegionLimitValue,
+        NoObjectAggregateOperation, ConstructNullFields, InitializeFittedNullFields, ConstructBits, AcquireRegion, WorkspaceRegionLimitValue,
         BindRegion, TransferRegion,
         ReceiveRegionParameter, ReturnRegionHolder, ReceiveProtectedRegion, ProjectRegionRoot, InitializeRegionRoot,
         SumConstructorEntry, SumConstructorField, SumConstructorArgument, CallSumConstructor,
@@ -4988,11 +4988,6 @@ func lower_fitted_initializer(nodes:const ExprNodes in N, names:const NameBindin
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
     at:UInt64, init:const ReservationInitializerSites in A) -> void
     where {const owner N, const owner B, const owner L, const owner I, const owner F, const owner S, owner C, owner P, owner R, const owner A} {
-    ref fill = make SequenceEntry { previous <- no_node(); item <- no_node() };
-    if (inspect_sequence_entry(nodes, state.syntax_revision, at, init.arguments, fill) != ArgumentSequence) {
-        plan.diagnostic <- invalid_native_module();
-        return
-    };
     val selected <- init.destination;
     lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, selected);
     if (!state.live || plan.diagnostic != 0:UInt8) return;
@@ -5006,6 +5001,19 @@ func lower_fitted_initializer(nodes:const ExprNodes in N, names:const NameBindin
     val offered <- slot(selected);
     val offset <- descriptor_load(code, plan, offered, extent_offset_word());
     val bytes <- descriptor_load(code, plan, offered, extent_bytes_word());
+    case state.aggregates[at] of {
+        InitializeFittedNullFields { val count <-, } -> {
+            command(code, plan, region_address(), slot(at), controller, offset, bytes);
+            lower_fitted_null_fields(code, plan, state, slot(at), controller, count);
+            return
+        };
+        _ -> {}
+    };
+    ref fill = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    if (inspect_sequence_entry(nodes, state.syntax_revision, at, init.arguments, fill) != ArgumentSequence) {
+        plan.diagnostic <- invalid_native_module();
+        return
+    };
     # Preserve the fitted offset and owner through the initializer's effects.
     if (facts[selected].array_scalar == 0:UInt8) {
         lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, fill.item);
@@ -5745,6 +5753,23 @@ func initialize_null_fields(code:NativeCommands in C, plan:NativePlan in P,
             emit(code, plan, store_target(), field, zero)
         }
     };
+}
+
+func lower_fitted_null_fields(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    destination:UInt64, controller:UInt64, count:UInt64) -> void where {owner C, owner P, owner R} {
+    val width <- new_slot(plan);
+    val narrow <- new_block(plan);
+    val wide <- new_block(plan);
+    val ready <- new_block(plan);
+    command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
+    command(code, plan, branch_equal(), width, 32:UInt64, narrow, wide);
+    position(code, plan, state, narrow);
+    initialize_null_fields(code, plan, destination, count, true);
+    finish_block(code, plan, state, ready);
+    position(code, plan, state, wide);
+    initialize_null_fields(code, plan, destination, count, false);
+    finish_block(code, plan, state, ready);
+    position(code, plan, state, ready)
 }
 
 func lower_null_fields(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,

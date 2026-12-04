@@ -60,6 +60,7 @@ export data Product {
     complete:bool,
     bits:bool,
     constructor:UInt64,
+    initializer_problem:UInt8,
     first_field:UInt64,
     field_count:UInt64,
     object_words:UInt64,
