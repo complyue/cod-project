@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Focus on correctness and performance through CoD 2.0
+
+<a id="h-post-2-0-security-hardening-20261204"></a>
+**H-POST-2-0-SECURITY-HARDENING-20261204.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) assigned security hardening, including preventive work on buffer overflows, to a dedicated effort after CoD 2.0 ships. The [project work rule](AGENTS.md#work-priorities-through-cod-20) applies to development priorities, reviews and release criteria. Implementing specified behavior and correcting defects in supported operations are part of current correctness work.
+
 ## 2026-12-04 — Share typed DBMR schema emission with the object command backend
 
 <a id="k-shared-dbmr-llvm-emission-20261204"></a>
