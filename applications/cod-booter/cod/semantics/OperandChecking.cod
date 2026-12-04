@@ -221,7 +221,7 @@ using "./NativeDeclarations.cod" {
     prepared_here_formal, prepared_native_operation, prepared_array_signature, published_record_array, published_record_array_storage,
 };
 using "./NativeDeclarations.cod" {
-    ArraySlotElement, ArraySlotElement {
+    NamedArraySchema, ArraySlotElement, ArraySlotElement {
         Float32ArrayElement, Float64ArrayElement,
         ByteArrayElement, SumArrayElement, UInt64ArrayElement, ProductArrayElement, BoolArrayElement,
         EnumArrayElement, BrandedWordArrayElement, UInt32ArrayElement, Int32ArrayElement, Int64ArrayElement, StringArrayElement,
@@ -2027,6 +2027,25 @@ func fixed_aggregate_raw_target(kind:UInt8) -> bool {
     return kind == record_type() || kind == sum_type() || kind == closed_product_binding()
 }
 
+export func has_raw_array_layout(facts:const OperandFacts in F, at:UInt64) -> bool where {const owner F} {
+    return facts[at].array_scalar != 0:UInt8 || facts[at].array_member != no_node()
+}
+
+func fitted_array_element(element:ArraySlotElement) -> bool {
+    return element == ByteArrayElement || element == UInt64ArrayElement || element == SumArrayElement
+}
+
+func record_raw_array_shape(facts:OperandFacts in F, at:UInt64, member:UInt64, schema:const NamedArraySchema in A)
+    -> void where {owner F, const owner A} {
+    facts[at].array_member <- member;
+    facts[at].array_scalar <- slot_element_kind(schema.element);
+    facts[at].array_element_module <- schema.element_module;
+    facts[at].array_element_identity <- schema.element_identity;
+    facts[at].array_index_module <- schema.index.defining_module;
+    facts[at].array_index_identity <- schema.index.identity;
+    (facts[at].array_index_backing <- schema.index.backing):void
+}
+
 func check_typed_raw_local(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, facts:OperandFacts in F, views:const SuppliedViews in V,
     at:UInt64, initializer:UInt64, used:UInt64, revision:UInt64, binding:const BindingSites in T) -> UInt8
@@ -2051,12 +2070,16 @@ func check_typed_raw_local(nodes:const ExprNodes in N, names:const NameBindings 
             (element <- if (row.kind == builtin_u8()) { scalar_u8() } else { scalar_u64() }):void
         } else {
             case views[written] of {
-                CheckedArrayMember { val schema <-, } -> {
-                    (element <- slot_element_kind(schema.element)):void
+                CheckedArrayMember { val member <-, val schema <-, } -> {
+                    if (!fitted_array_element(schema.element)) return unsupported_product_layout();
+                    set_fact(facts, at, typed_raw_target(), nullable_ptr(), owner_site, no_node(), 0:UInt8);
+                    record_raw_array_shape(facts, at, member, schema);
+                    facts[at].target_presence <- absent_target();
+                    facts[at].target_readonly <- if (binding.readonly) { 1:UInt8 } else { 0:UInt8 };
+                    return 0:UInt8
                 };
                 _ -> { return unsupported_product_layout() }
-            };
-            if (element != scalar_u8() && element != scalar_u64()) return unsupported_product_layout()
+            }
         }
     } else {
         if (!describe_fixed_raw_target(nodes, names, selected, views, binding.annotation, written, used, revision, target) ||
@@ -3225,6 +3248,7 @@ func check_extent_erasure(nodes:const ExprNodes in N, names:const NameBindings i
 
 func check_fit_count(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64) -> UInt8
     where {const owner N, owner F} {
+    if (facts[at].kind == never_result()) return 0:UInt8;
     if (facts[at].kind == unresolved_integer())
         return complete_integer_operand(facts, at, scalar_u64());
     return require_widening_u64(nodes, facts, at)
@@ -3250,8 +3274,7 @@ func check_raw_layout_member(nodes:const ExprNodes in N, facts:OperandFacts in F
     if (spelling != layout_alignment_spelling() && spelling != layout_nbytes_spelling()) return unknown_product_field();
     val owner_site <- facts[receiver].owner;
     val type_kind <- facts[receiver].scalar_backing;
-    val array <- facts[receiver].array_scalar != 0:UInt8;
-    if (spelling == layout_nbytes_spelling() && array) {
+    if (spelling == layout_nbytes_spelling() && has_raw_array_layout(facts, receiver)) {
         set_result(facts, at, raw_array_layout_head());
         facts[at].word_offset <- receiver;
         return 0:UInt8
@@ -3299,33 +3322,28 @@ func check_array_fit(nodes:const ExprNodes in N, names:const NameBindings in B, 
         return 0:UInt8
     };
     if (facts[source].kind != erased_extent()) return wrong_operand_type();
+    val diagnostic <- check_fit_count(nodes, facts, count.item);
+    if (diagnostic != 0:UInt8) return diagnostic;
+    val owner_site <- facts[source].owner;
     val annotation <- head.annotation;
     val identity <- names[annotation].declaration;
-    val member <- no_node();
-    val element_scalar <- scalar_u64();
+    set_fact(facts, at, fitted_extent(), nullable_ptr(), owner_site, no_node(), 0:UInt8);
     if (array_application_binding(names[annotation].kind)) {
         case views[annotation] of {
-            CheckedArrayMember { val checked_member <- member, val schema <-, } -> {
-                if (schema.element != ByteArrayElement || schema.index.identity != no_node() ||
-                    schema.index.backing != builtin_u64()) return unsupported_product_layout();
-                member <- checked_member;
-                (element_scalar <- scalar_u8()):void
+            CheckedArrayMember { val member <-, val schema <-, } -> {
+                if (!fitted_array_element(schema.element)) return unsupported_product_layout();
+                record_raw_array_shape(facts, at, member, schema)
             };
             _ -> { return unsupported_product_layout() }
         }
     } else {
         ref element = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
         if (!describe_local_u64_array_element(nodes, names, selected, identity, used, revision, element) ||
-            element.kind != builtin_u64()) return unsupported_product_layout()
+            element.kind != builtin_u64()) return unsupported_product_layout();
+        facts[at].identity <- identity;
+        facts[at].array_scalar <- scalar_u64();
+        (facts[at].array_index_backing <- builtin_u64()):void
     };
-    val diagnostic <- check_fit_count(nodes, facts, count.item);
-    if (diagnostic != 0:UInt8) return diagnostic;
-    val owner_site <- facts[source].owner;
-    set_fact(facts, at, fitted_extent(), nullable_ptr(), owner_site,
-        if (member == no_node()) { identity } else { no_node() }, 0:UInt8);
-    facts[at].array_member <- member;
-    facts[at].array_scalar <- element_scalar;
-    facts[at].array_index_backing <- builtin_u64();
     facts[at].target_readonly <- facts[source].target_readonly;
     if (owner_parameter(nodes, owner_site)) { require_owner(facts, owner_site, OwnerPlacement:OwnerRequirement) };
     return 0:UInt8
@@ -3379,7 +3397,7 @@ func check_fitted_initializer(nodes:const ExprNodes in N, names:const NameBindin
     if (inspect_sequence_entry(nodes, revision, used, init.arguments, fill) != ArgumentSequence ||
         checked_ref_argument(nodes, init.arguments)) return wrong_argument_count();
     val element <- facts[destination].array_scalar;
-    if (element == 0:UInt8) {
+    if (!has_raw_array_layout(facts, destination)) {
         if (fill.previous != no_node()) return wrong_argument_count();
         val backing <- facts[destination].scalar_backing;
         val bytes <- graph_scalar_size(backing);
@@ -3410,15 +3428,23 @@ func check_fitted_initializer(nodes:const ExprNodes in N, names:const NameBindin
     if (diagnostic != 0:UInt8) return diagnostic;
     val raw <- names[fill.item].kind == raw_array_fill() && names[fill.item].declaration == at;
     if (!raw) {
-        diagnostic <- if (facts[fill.item].kind == unresolved_integer()) {
-            complete_integer_operand(facts, fill.item, element)
-        } else { require_typed_bits(nodes, facts, fill.item, element) };
+        if (element == 0:UInt8) {
+            ref type = make DeclaredType {
+                kind <- sum_type(); defining_module <- facts[destination].array_element_module;
+                identity <- facts[destination].array_element_identity
+            };
+            diagnostic <- check_bits_field_value(facts, fill.item, type, binds_local_storage(nodes, fill.item))
+        } else {
+            diagnostic <- if (facts[fill.item].kind == unresolved_integer()) {
+                complete_integer_operand(facts, fill.item, element)
+            } else { require_typed_bits(nodes, facts, fill.item, element) }
+        };
         if (diagnostic != 0:UInt8) return diagnostic
     };
-    set_fact(facts, at, source_array_loan(), borrowed_ref(), facts[destination].owner, facts[destination].identity, 0:UInt8);
-    facts[at].array_member <- facts[destination].array_member;
-    facts[at].array_scalar <- element;
-    facts[at].array_index_backing <- facts[destination].array_index_backing;
+    copy_fact(facts, at, destination);
+    facts[at].kind <- source_array_loan();
+    facts[at].reception <- borrowed_ref();
+    facts[at].target_presence <- present_target();
     if (raw) { (facts[at].array_place <- with_array_payload_readiness(0:UInt64, RawArrayElements:PayloadReadiness)):void };
     return 0:UInt8
 }
@@ -3453,7 +3479,7 @@ func check_extent_member(source:const SourceBytes in S, nodes:const ExprNodes in
         source[first + 4:UInt64] == LOWER_E && source[first + 5:UInt64] == LOWER_S) {
         (word <- extent_bytes_word()):void
     };
-    if (kind == fitted_extent() && facts[receiver].array_scalar != 0:UInt8 &&
+    if (kind == fitted_extent() && has_raw_array_layout(facts, receiver) &&
         names[member.field].kind == size_member_spelling()) { (word <- fit_count_word()):void };
     if (past - first == 6:UInt64 && source[first] == LOWER_P &&
         source[first + 1:UInt64] == LOWER_R && source[first + 2:UInt64] == LOWER_E && source[first + 3:UInt64] == LOWER_F &&
@@ -15966,7 +15992,8 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             return 0:UInt8
         };
         if (facts[receiver].kind == typed_raw_target() ||
-            (facts[receiver].kind == fitted_extent() && facts[receiver].scalar_backing != 0:UInt8 &&
+            (facts[receiver].kind == fitted_extent() &&
+                (facts[receiver].scalar_backing != 0:UInt8 || has_raw_array_layout(facts, receiver)) &&
                 (names[field.field].kind == layout_nbytes_spelling() || names[field.field].kind == layout_alignment_spelling())))
             return check_raw_layout_member(nodes, facts, at, receiver, names[field.field].kind);
         if (facts[receiver].kind == fitted_extent() || facts[receiver].kind == erased_extent())

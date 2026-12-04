@@ -20,6 +20,11 @@
 <a id="k-checked-nominal-defaults-20261204"></a>
 **K-CHECKED-NOMINAL-DEFAULTS-20261204.** Local and published record and named-array recipes carry trailing defaults from their defining family. Member completion fills the ordered tuple before selecting an identity or layout. An imported closed receiver accepts the same member with either spelling. The linked controls cover `UInt32` and a distinct `VisitId`, private and dependent defaults, a nested application and an indexed read. Required parameters, later references and an entered default cycle receive located diagnostics. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#generic-named-array-members) · [P-854](design/DesignAuthorityRegistry.md#p-854)
 
+## 2026-12-04 — Size and fit VisitSlot backing
+
+<a id="k-visit-slot-fit-20261204"></a>
+**K-VISIT-SLOT-FIT-20261204.** The checked booter carries the completed named-array member through typed-null layout queries, bounded fit and initialization. The linked `VectorCells[VisitSlot, VisitId]` workload measures empty and populated layouts before acquisition, distinguishes an invalid count query from a fit miss, and preserves the old occupant on a miss. A successful fit initializes the vector's backing and an empty raw array from the suffix at both owner widths under a 512-byte owner budget. [Workload](applications/cod-booter/workloads/visit-slot-fit.cod) · [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#bounded-regional-array-fit)
+
 ## 2026-12-04 — Store VisitSlot arrays in placed vector members
 
 <a id="k-vector-visit-slots-20261204"></a>

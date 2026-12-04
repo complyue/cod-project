@@ -3,7 +3,8 @@ using "./../providers" ABIStorageRows;
 using "./ObjectRecordLayouts.cod" c_record_layout;
 using "./../syntax/ParserStorage.cod" {
     ExprNodes, FieldSelectionSites, inspect_field_selection, AssertionSites, inspect_bounded_erasure, inspect_type_assertion,
-    ReservationInitializerSites, inspect_reservation_initializer,
+    ReservationInitializerSites, inspect_reservation_initializer, DirectCallSites, inspect_invocation,
+    InvocationSyntax { OrdinaryInvocation }, SequenceEntry, inspect_sequence_entry, SequenceSyntax { ArgumentSequence },
     BinarySites, inspect_binary, BinarySyntax { ArithmeticBinary },
     ArithmeticOperation { Addition }, ComparisonRelation { Equal }, no_node,
 };
@@ -17,6 +18,7 @@ using "./../semantics/DeclarationTypes.cod" DeclaredType;
 using "./../semantics/GenericTypes.cod" { Products, TypeCategory { BitsNominal } };
 using "./../semantics/GenericBodyChecking.cod" { GenericBodyOperations, GenericBodyOperation { TransferGenericValue, ReturnGenericLayout } };
 using "./../semantics/NameResolution.cod" { NameWork, record_type, named_region_schema, array_type, builtin_void, closed_product_binding };
+using "./../semantics/NameResolution.cod" TypeAssertionSelection { FittedArrayHead };
 using "./../semantics/NativeDeclarations.cod" {
     SuppliedViews, SuppliedView { PreparedArrayConstruction, PreparedManagedArrayConstruction, PreparedGenericConstruction, ObjectScalarIndex,
         PreparedSumConstructor, PreparedSumConstruction, PreparedSumArgument, PreparedSumField },
@@ -27,7 +29,7 @@ using "./../semantics/OperandChecking.cod" {
     OperandFacts, has_value_product, scalar_kind, scalar_u8, never_result, independent_product_bits, independent_sum_bits,
     prepared_product_argument, selected_addition_call, erased_extent, fitted_extent, absent_target,
     source_array_loan, source_product_loan, source_sum_target, generic_member_loan,
-    raw_layout_use, raw_layout_alignment, raw_layout_counted,
+    raw_layout_use, raw_layout_alignment, raw_layout_counted, has_raw_array_layout, void_result,
 };
 using "./../semantics/CaseSchemas.cod" {
     ConstructorCaseFacts, ConstructorCaseFact {
@@ -51,6 +53,7 @@ export data ObjectAggregateOperation =
     NoObjectAggregateOperation {} |
     ConstructNullFields { count:UInt64, } |
     InitializeFittedNullFields { count:UInt64, } |
+    InitializeFittedArray { stride:UInt64, words:UInt64, layout:UInt64, } |
     SumConstructorEntry { words:UInt64, first_field:UInt64, owner_role:UInt64, } |
     SumConstructorField { offset:UInt64, } |
     SumConstructorArgument { operand:UInt64, next_formal:UInt64, } |
@@ -118,6 +121,7 @@ export data ObjectAggregateOperation =
     ProjectStoredExtent { receiver:UInt64, owner_site:UInt64, offset:UInt64, offset32:UInt64, offset64:UInt64, erased:bool, } |
     EraseRegionalArray { operand:UInt64, stride:UInt64, } |
     MeasureRawLayout { receiver:UInt64, size32:UInt64, size64:UInt64, stride:UInt64, } |
+    FitArrayExtent { stride:UInt64, alignment:UInt64, } |
     FitFixedExtent { operand:UInt64, size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64, };
 export array ObjectAggregateSites[UInt64]:ObjectAggregateOperation;
 
@@ -416,6 +420,10 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
                 }
             };
             ConstructManagedArray -> { (commands <- add_commands(commands, 64:UInt64)):void };
+            InitializeFittedArray { val layout <-, } -> {
+                copy <- copy_command_count(plans, layout);
+                (commands <- add_commands(commands, add_commands(64:UInt64, add_commands(copy, copy)))):void
+            };
             ReplaceBits { val input <-, val layout <-, } -> {
                 copy <- copy_command_count(plans, layout);
                 copy <- add_commands(copy, copy);
@@ -926,6 +934,24 @@ func prepare_generic_aggregates(operations:const GenericBodyOperations in O, use
 
 export func raw_array_alignment_bytes() -> UInt64 { return 8:UInt64 }
 
+func read_array_request_layout(facts:const OperandFacts in F, at:UInt64, layouts:const AggregateFacts in L,
+    interfaces:const ModuleInterfaces in I, published:UInt64, target:BackedLayout in T) -> bool
+    where {const owner F, const owner L, const owner I, owner T} {
+    val element <- facts[at].array_scalar;
+    if (element != 0:UInt8) {
+        target.size32 <- if (element == scalar_u8()) { 1:UInt64 } else { 8:UInt64 };
+        target.align32 <- raw_array_alignment_bytes();
+        return true
+    };
+    const ref type = make DeclaredType {
+        kind <- sum_type(); defining_module <- facts[at].array_element_module; identity <- facts[at].array_element_identity
+    };
+    if (!read_record_layout(type, layouts, interfaces, published, target) ||
+        target.size32 != target.size64 || target.align32 != target.align64) return false;
+    if (target.align32 < raw_array_alignment_bytes()) { (target.align32 <- raw_array_alignment_bytes()):void };
+    return true
+}
+
 func read_fixed_extent_layout(facts:const OperandFacts in F, layouts:const AggregateFacts in L, products:const Products in L,
     interfaces:const ModuleInterfaces in I, published:UInt64, at:UInt64, target:BackedLayout in T) -> bool
     where {const owner F, const owner L, const owner I, owner T} {
@@ -962,13 +988,11 @@ func prepare_raw_layout(facts:const OperandFacts in F, layouts:const AggregateFa
     at:UInt64, layout_use:UInt64, graph_target:BackedLayout in T) -> bool
     where {const owner F, const owner L, const owner I, owner P, owner T} {
     val receiver <- facts[at].word_offset;
-    val element <- facts[receiver].array_scalar;
-    if (element != 0:UInt8) {
+    if (has_raw_array_layout(facts, receiver)) {
+        if (!read_array_request_layout(facts, receiver, layouts, interfaces, published, graph_target)) return false;
         (plans[at] <- make MeasureRawLayout {
-            receiver <- receiver; size32 <- raw_array_alignment_bytes(); size64 <- raw_array_alignment_bytes();
-            stride <- if (layout_use == raw_layout_counted()) {
-                if (element == scalar_u8()) { 1:UInt64 } else { 8:UInt64 }
-            } else { 0:UInt64 }
+            receiver <- receiver; size32 <- graph_target.align32; size64 <- graph_target.align32;
+            stride <- if (layout_use == raw_layout_counted()) { (graph_target.size32) } else { 0:UInt64 }
         }):void
     } else {
         if (!read_fixed_extent_layout(facts, layouts, products, interfaces, published, receiver, graph_target)) return false;
@@ -1029,6 +1053,9 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
     val result_words <- 0:UInt64;
     ref assertion = make AssertionSites { operand <- no_node(); annotation <- no_node() };
     ref fitted = make ReservationInitializerSites { destination <- no_node(); arguments <- no_node() };
+    ref fit_call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    ref fitted_fill = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    ref fitted_type = make DeclaredType { kind <- sum_type(); defining_module <- 0:UInt64; identity <- no_node() };
     val fitted_member <- no_node();
     val layout_use <- 0:UInt64;
     val erase_operand <- no_node();
@@ -1047,6 +1074,30 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
         layout_use <- raw_layout_use(facts, at);
         if (layout_use != 0:UInt64 && !prepare_raw_layout(facts, layouts, products, interfaces, published, plans,
             at, layout_use, graph_target)) return at;
+        if ((facts[at].kind == fitted_extent() || facts[at].kind == never_result()) &&
+            inspect_invocation(nodes, revision, used, at, fit_call) == OrdinaryInvocation &&
+            links[fit_call.callee].type_selection == FittedArrayHead) {
+            if (facts[at].kind == never_result()) {
+                plans[at] <- make FitArrayExtent { stride <- 0:UInt64; alignment <- 0:UInt64 }
+            } else {
+                if (!read_array_request_layout(facts, at, layouts, interfaces, published, graph_target)) return at;
+                plans[at] <- make FitArrayExtent { stride <- graph_target.size32; alignment <- graph_target.align32 }
+            }
+        };
+        if (facts[at].kind == source_array_loan() && inspect_reservation_initializer(nodes, revision, used, at, fitted)) {
+            if (!read_array_request_layout(facts, at, layouts, interfaces, published, graph_target) ||
+                inspect_sequence_entry(nodes, revision, used, fitted.arguments, fitted_fill) != ArgumentSequence) return at;
+            words <- 0:UInt64;
+            recipe <- no_node();
+            if (facts[at].array_scalar == 0:UInt8 && facts[fitted_fill.item].kind != void_result()) {
+                fitted_type.defining_module <- facts[at].array_element_module;
+                fitted_type.identity <- facts[at].array_element_identity;
+                words <- object_extent(fitted_type, layouts, interfaces, published);
+                recipe <- copy_layout(fitted_type, interfaces, local_types, prefixes, plans);
+                if (words == 0:UInt64 || recipe == no_node()) return at
+            };
+            plans[at] <- make InitializeFittedArray { stride <- graph_target.size32; words <- words; layout <- recipe }
+        };
         if (facts[at].kind == fitted_extent() && inspect_type_assertion(nodes, revision, used, at, assertion)) {
             if (!read_fixed_extent_layout(facts, layouts, products, interfaces, published, at, graph_target)) return at;
             (plans[at] <- make FitFixedExtent {
