@@ -5,6 +5,11 @@
 <a id="k-concrete-generic-record-fit-20261204"></a>
 **K-CONCRETE-GENERIC-RECORD-FIT-20261204.** The checked booter uses the completed concrete generic record member for typed-null layout queries, bounded fits and erasure. A renamed import retains the defining family and actual type arguments. The linked controls cover mixed owner widths in one call, precise padding, a preserving fit miss and nested inline layout. Equal geometry leaves distinct concrete member identities intact. [Checked profile](applications/cod-booter/docs/ModuleGraph.md#querying-concrete-raw-layouts) · [P-858](design/DesignAuthorityRegistry.md#p-858)
 
+## 2026-12-04 — Share ordinary overload selection across eager arithmetic
+
+<a id="h-arithmetic-families-20261204"></a>
+**H-ARITHMETIC-FAMILIES-20261204.** The [project user](codex://threads/01a242f1-ed6b-76d0-83cd-56d7783df887) confirmed shared overload support for arithmetic and asked design to qualify the fixed operators. [P-862](design/DesignAuthorityRegistry.md#p-862) applies the [existing operator method contract](https://github.com/complyue/cod-project/blob/42840f91286945c1a3c8c0d5f5558e14759b21e3/design/ScalarUnitsAndIndexTypes.md#parenthesized-operator-method-names) to all five arithmetic families, with numeric division and filesystem path joining as distinct methods. D-11r51 preserves short-circuit branch behavior and intrinsic reference identity.
+
 ## 2026-12-04 — Store exact regional aggregate selections in one offset
 
 <a id="k-stored-aggregate-offsets-20261204"></a>
