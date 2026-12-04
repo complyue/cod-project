@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-04 — Expose owner-aware C views and preserve simple value arguments
+
+<a id="h-typed-c-views-and-values-20261204"></a>
+**H-TYPED-C-VIEWS-AND-VALUES-20261204.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) required C to be able to identify the actual owner kind when interpreting CoD pointers. The user approved typed views for exposed types and requested register/stack placement and simple by-value arguments on a “顺手做，有收益” basis, without a dedicated optimization effort.
+
+[P-860](design/DesignAuthorityRegistry.md#p-860) refines the [prior C loan contract](https://github.com/complyue/cod-project/blob/7dbd734ca5769bd9b3a6187532f89ac4a836fdf4/applications/cod-booter/docs/LLVMInterop.md#passing-a-location-to-c). The provider receives layout and owner information for a borrow, while an independent count can travel as a plain value. D-28r63 retains the lexical placement proof and the backing requirement for intrinsic regional payloads. The [fitted-scalar clarification](design/ConstructionAndAcquisition.md#initialization-in-reused-storage) continues P-824 with `init fitted(value)` and the ordinary scalar initializer rules.
+
 ## 2026-12-04 — Size named generic array layout requests
 
 <a id="k-named-generic-array-layout-20261204"></a>
