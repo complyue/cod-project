@@ -1028,6 +1028,8 @@ class LLVMEmission {
 
   llvm::Value *emit_extent_erasure(const Expression &expr, const CheckedOperation &fact, bool discard) {
     const auto &place = *expr.children.front();
+    if (fact.operand_type.kind == Type::raw_extent)
+      return emit_expression(place, Projection::target, discard);
     const auto selected = prepare_reference(place);
     if (!reachable()) return nullptr;
     if (discard) return empty_scalar();

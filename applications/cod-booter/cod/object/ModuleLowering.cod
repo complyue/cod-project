@@ -26,7 +26,7 @@ using "./../semantics/OperandChecking.cod" { erased_extent, fitted_extent, typed
 using "./AggregateObjectPlan.cod" {
     ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity,
     ObjectAggregateOperation {
-        ErasePlacedField, EraseRegionalByteArray, InitializeStoredExtent, ProjectStoredExtent,
+        EraseBoundedPlace, EraseRegionalByteArray, InitializeStoredExtent, ProjectStoredExtent,
         NoObjectAggregateOperation, ConstructNullFields, ConstructBits, AcquireRegion, WorkspaceRegionLimitValue,
         BindRegion, TransferRegion,
         ReceiveRegionParameter, ReturnRegionHolder, ReceiveProtectedRegion, ProjectRegionRoot, InitializeRegionRoot,
@@ -4741,15 +4741,28 @@ func initialize_array_payload(code:NativeCommands in C, plan:NativePlan in P, st
     emit(code, plan, store_target(), storage, count)
 }
 
-# The checked field projection selects storage in an existing region.
-# Only its offset and exact size survive the projection's evaluation.
+# The checked place supplies a live regional selection and its exact extent.
+# A typed raw selection already holds the offset in that backing.
 func lower_extent_erasure(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in I, facts:const OperandFacts in F, sites:const CompletionSites in S,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
-    at:UInt64, operand:UInt64, bytes:UInt64) -> void
+    at:UInt64, operand:UInt64, bytes:UInt64, captured:bool) -> void
     where {const owner N, const owner B, const owner L, const owner I, const owner F, const owner S, owner C, owner P, owner R} {
     lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, operand);
     if (!state.live || plan.diagnostic != 0:UInt8) return;
+    if (captured) {
+        val present <- new_block(plan);
+        val done <- new_block(plan);
+        emit(code, plan, word_constant(), slot(at), 0:UInt64);
+        command(code, plan, branch_equal(), slot(operand), 0:UInt64, done, present);
+        position(code, plan, state, present);
+        val bound <- new_slot(plan);
+        emit(code, plan, word_constant(), bound, bytes);
+        assemble_extent(code, plan, slot(at), slot(operand), bound);
+        finish_block(code, plan, state, done);
+        position(code, plan, state, done);
+        return
+    };
     if (bytes == 0:UInt64) {
         emit(code, plan, word_constant(), slot(at), 0:UInt64);
         return
@@ -7011,8 +7024,9 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 lower_byte_array_erasure(nodes, names, links, interfaces, facts, sites, code, plan, state, at, operand);
                 return
             };
-            ErasePlacedField { val operand <-, val bytes <-, } -> {
-                lower_extent_erasure(nodes, names, links, interfaces, facts, sites, code, plan, state, at, operand, bytes);
+            EraseBoundedPlace { val operand <-, val bytes <-, val captured <-, } -> {
+                lower_extent_erasure(nodes, names, links, interfaces, facts, sites, code, plan, state,
+                    at, operand, bytes, captured);
                 return
             };
             ProjectBitsField { val receiver <-, val offset <-, val byte_offset <-, } -> {

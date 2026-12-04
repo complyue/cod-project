@@ -21,6 +21,11 @@ The renamed import retains the array shape. A finite decimal equally applicable 
 
 [P-858](design/DesignAuthorityRegistry.md#p-858) adds `.layout_nbytes` and `.layout_alignment` for a fixed target and `.layout_nbytes(n)` for a whole array. D-14r166 and D-22r97 preserve actual place selection and the [prior bounded fit](https://github.com/complyue/cod-project/blob/f975f2c79b312d90c2ca06ad6915a6557ba016a2/design/RegionalOwnership.md#fitting-and-reusing-storage). D-28r62 specifies a single offset for an exact fixed-layout target and preserves the independent bound of an erased offer. [Reuse plan r15](design/ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload) applies these queries to the manager’s first allocation and subsequent fit.
 
+## 2026-12-04 — Erase a typed scalar raw selection as a bounded offer
+
+<a id="k-erased-typed-scalar-raw-20261204"></a>
+**K-ERASED-TYPED-SCALAR-RAW-20261204.** The seed and checked booter erase a typed scalar raw selection into an offer with its actual owner, original offset, exact byte bound and access. Null erases to an absent offer. The linked controls erase a selected element after a forced move at each width and retain its eight-byte bound after an oversized fit misses. A readonly selection supplies a readonly offer. [Checked profile](applications/cod-booter/docs/ModuleGraph.md#querying-concrete-raw-layouts) · [P-858](design/DesignAuthorityRegistry.md#p-858)
+
 ## 2026-12-04 — Store exact scalar raw targets in one graph offset
 
 <a id="k-stored-scalar-raw-targets-20261204"></a>

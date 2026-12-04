@@ -1091,7 +1091,9 @@ The checked compiler covers builtin scalar targets, represented record and sum t
 
 An exact stored raw pointer to a builtin scalar in an ordinary regional record uses one offset in the owner's graph format. Offset zero denotes null. The defining interface preserves the target type and access. Reading the field captures its selected offset, and rebinding prepares the destination before evaluating the right-hand side. Erased offers retain a separate length. The local and imported controls read and rebind a field after the backing moves.
 
-The Reuse workstream still covers local generic calls, general generic query expressions and counted generic queries, additional array layouts, lexical aggregate queries, erasure or initialization from a selected typed raw place, and other stored exact target layouts. [Layout query contract](../../../design/RegionalOwnership.md#layout-queries-on-typed-raw-pointers) · [Reuse workload](../workloads/reuse-multiple-roots.cod)
+In an ordinary region, explicit erasure of a typed scalar raw selection supplies its existing owner, offset, exact byte bound and access to the bounded fit operation. The offset remains valid after relocation. Null produces an absent offer. A fit miss leaves the offer and its bound available for another attempt.
+
+The Reuse workstream still covers local generic calls, general generic query expressions and counted generic queries, additional array layouts, lexical aggregate queries, initialization from a selected typed raw place, and other exact target layouts. [Layout query contract](../../../design/RegionalOwnership.md#layout-queries-on-typed-raw-pointers) · [Reuse workload](../workloads/reuse-multiple-roots.cod)
 
 #### Returning a borrowed intrinsic array
 

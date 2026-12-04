@@ -23,7 +23,7 @@ using "./../semantics/NativeDeclarations.cod" {
 using "./../semantics/OperandChecking.cod" { array_bounds_checked, uses_c_record_storage, storage_locator_operand };
 using "./../semantics/OperandChecking.cod" {
     OperandFacts, has_value_product, scalar_kind, scalar_u8, never_result, independent_product_bits, independent_sum_bits,
-    prepared_product_argument, selected_addition_call, erased_extent, absent_target, source_array_loan,
+    prepared_product_argument, selected_addition_call, erased_extent, typed_raw_target, absent_target, source_array_loan,
     raw_layout_use, raw_layout_alignment, raw_layout_counted,
 };
 using "./../semantics/CaseSchemas.cod" {
@@ -97,7 +97,7 @@ export data ObjectAggregateOperation =
     } |
     ProjectBitsField { receiver:UInt64, offset:UInt64, byte_offset:bool, } |
     ProjectRecordField { receiver:UInt64, offset:UInt64, offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64, } |
-    ErasePlacedField { operand:UInt64, bytes:UInt64, } |
+    EraseBoundedPlace { operand:UInt64, bytes:UInt64, captured:bool, } |
     ConstructArray { length:UInt64, fill:UInt64, words:UInt64, layout:UInt64, packed_byte:bool, c_layout:UInt64, } |
     ConstructManagedArray { length:UInt64, fill:UInt64, reuser:UInt64, claim:UInt64, } |
     IndexArray { array:UInt64, index:UInt64, stride:UInt64, byte_stride:bool, backed_stride:UInt64, } |
@@ -1025,6 +1025,7 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
     val result_words <- 0:UInt64;
     ref erasure = make AssertionSites { operand <- no_node(); annotation <- no_node() };
     val layout_use <- 0:UInt64;
+    val captured_raw <- false;
     for (back in 0:UInt64 .. used) {
         at <- used - back - 1:UInt64;
         if (!prepare_allocation(views, layouts, interfaces, local_types, prefixes, c_layouts, plans,
@@ -1036,12 +1037,20 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             if (facts[erasure.operand].kind == source_array_loan()) {
                 (plans[at] <- make EraseRegionalByteArray { operand <- erasure.operand }):void
             } else {
+                captured_raw <- facts[erasure.operand].kind == typed_raw_target();
                 extent <- 0:UInt64;
-                if (facts[at].target_presence != absent_target()) {
-                    extent <- field_erasure_bytes(cases, facts[erasure.operand].selection, local_types, local, module);
+                if (captured_raw) {
+                    extent <- graph_scalar_size(facts[erasure.operand].scalar_backing);
                     if (extent == 0:UInt64) return at
+                } else {
+                    if (facts[at].target_presence != absent_target()) {
+                        extent <- field_erasure_bytes(cases, facts[erasure.operand].selection, local_types, local, module);
+                        if (extent == 0:UInt64) return at
+                    }
                 };
-                (plans[at] <- make ErasePlacedField { operand <- erasure.operand; bytes <- extent }):void
+                (plans[at] <- make EraseBoundedPlace {
+                    operand <- erasure.operand; bytes <- extent; captured <- captured_raw
+                }):void
             }
         };
         case cases[at] of {

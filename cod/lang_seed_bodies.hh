@@ -8138,7 +8138,10 @@ class BodyExtraction {
       CheckedOperation op;
       op.builtin = BuiltinOperation::erase_extent;
       if (source.type == Type::never) return abrupt_place(std::move(op));
-      if (source.type.kind == Type::array) {
+      if (source.type.kind == Type::raw_extent) {
+        expect(source.view && !erased_raw_extent(source.type) && source.type.target->kind != Type::array,
+               expr.at, "seed needs an exact raw target for bounded erasure");
+      } else if (source.type.kind == Type::array) {
         expect(source.view && source.readiness != PayloadReadiness::raw_slot &&
                selected_regional_inline_array(written, source), expr.at,
                "seed bounded array erasure requires an established inline regional backing");
@@ -8156,7 +8159,7 @@ class BodyExtraction {
       op.owners.insert(owner);
       op.view = true;
       op.nullable_view = source.nullable_view;
-      op.read_only = source.read_only;
+      op.read_only = source.read_only || expr.read_only;
       if (source.targets.contains(null_target)) op.targets.insert(null_target);
       return op;
     }
