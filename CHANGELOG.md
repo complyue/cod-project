@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Share ordinary overload selection across eager arithmetic
+
+<a id="h-arithmetic-families-20261204"></a>
+**H-ARITHMETIC-FAMILIES-20261204.** The [project user](codex://threads/01a242f1-ed6b-76d0-83cd-56d7783df887) confirmed shared overload support for arithmetic and asked design to qualify the fixed operators. [P-862](design/DesignAuthorityRegistry.md#p-862) applies the [existing operator method contract](https://github.com/complyue/cod-project/blob/42840f91286945c1a3c8c0d5f5558e14759b21e3/design/ScalarUnitsAndIndexTypes.md#parenthesized-operator-method-names) to all five arithmetic families, with numeric division and filesystem path joining as distinct methods. D-11r51 preserves short-circuit branch behavior and intrinsic reference identity.
+
 ## 2026-12-04 — Store exact regional aggregate selections in one offset
 
 <a id="k-stored-aggregate-offsets-20261204"></a>
