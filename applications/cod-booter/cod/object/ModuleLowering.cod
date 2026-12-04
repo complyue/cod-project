@@ -2177,6 +2177,15 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
         return
     };
     if (result_area != no_node()) { emit(code, plan, copy_word(), slot(at), result_area) };
+    if (facts[at].kind == source_array_loan()) {
+        val owner_site <- facts[at].owner;
+        if (moving_array_owner(state, owner_site)) {
+            plan.node <- at;
+            plan.diagnostic <- native_unsupported();
+            return
+        };
+        resolve_storage_address(facts, code, plan, state, owner_site, slot(at), 16:UInt64)
+    }
 }
 
 # The private outcome still carries failures from a bottom call.
@@ -5894,6 +5903,21 @@ func finish_region_return(code:NativeCommands in C, plan:NativePlan in P, state:
     position(code, plan, state, done)
 }
 
+func save_return_word(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
+    state:LoweringState in R, result:UInt64, site:UInt64, destination:UInt64, prepared:UInt64) -> void
+    where {const owner F, owner C, owner P, owner R} {
+    emit(code, plan, copy_word(), destination, prepared);
+    if (facts[result].kind == source_array_loan()) {
+        val owner_site <- facts[result].owner;
+        if (moving_array_owner(state, owner_site)) {
+            plan.node <- site;
+            plan.diagnostic <- native_unsupported();
+            return
+        };
+        retain_storage_address(facts, code, plan, state, owner_site, destination)
+    }
+}
+
 func lower_return(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
                   facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                   plan:NativePlan in P, state:LoweringState in R, at:UInt64, value:UInt64) -> void
@@ -5960,7 +5984,7 @@ func lower_return(nodes:const ExprNodes in N, names:const NameBindings in B, lin
             (prepared <- slot(at)):void
         };
         if (state.return_slot != no_node()) {
-            emit(code, plan, copy_word(), state.return_slot, prepared)
+            save_return_word(facts, code, plan, state, names[at].scope, at, state.return_slot, prepared)
         }
     } };
     state.local_return <- true;
@@ -8922,7 +8946,7 @@ func lower_activation(nodes:const ExprNodes in N, tree:const ParseResult in T, n
             return;
         } else {};
         if (has_value_tail(facts, scope, body, callable.function_form)) {
-            emit(code, plan, copy_word(), returned_word(), slot(body));
+            save_return_word(facts, code, plan, state, scope, body, returned_word(), slot(body));
             if (observes_value) { emit(code, plan, word_constant(), return_ready, 1:UInt64) }
         };
         if (retains) { enter_startup_successor(code, plan, successor, foreign, fatal) };

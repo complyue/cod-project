@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-04 — Preserve borrowed array results through cleanup
+
+<a id="k-borrowed-array-results-20261204"></a>
+**K-BORROWED-ARRAY-RESULTS-20261204.** The seed and checked booter preserve the whole-array target selected at an ordinary return. A regional result carries its owner-base locator through cleanup. The caller resolves that locator after cleanup and can retain it through later growth. The linked static and regional relays preserve `SheetRow` through a renamed import.
+
+The self-built booter reproduces the original selections across backing moves, source-slot rebinding, and handled growth refusal. It checks a second move after the call, a replacement return from a deferred catch, and cancellation on escaping cleanup failure. Wrong owners, a different index brand, and writes through readonly results receive located diagnostics and preserve prior artifacts. [Checked array results](applications/cod-booter/docs/ModuleGraph.md#returning-a-borrowed-intrinsic-array)
+
 ## 2026-12-04 — Keep binding scratch out of recursive dependency visits
 
 <a id="k-module-visit-stack-20261204"></a>

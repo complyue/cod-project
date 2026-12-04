@@ -664,6 +664,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
     val scoped_site <- no_node();
     val marker <- no_node();
     val text <- false;
+    val array <- false;
     val static_result <- false;
     val product <- false;
     val annotation <- no_node();
@@ -749,11 +750,12 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
                 return false
             };
             text <- text_type(bindings[marker].kind);
+            array <- intrinsic_array_application(bindings, marker);
             product <- bindings[marker].kind == record_type() || product_application_binding(bindings[marker].kind);
-            static_result <- (text || intrinsic_array_application(bindings, marker)) &&
+            static_result <- (text || array) &&
                 bindings[target.owner_name].kind == static_owner_binding();
             if (!bindings[at].object_body_deferred &&
-                ((!text && !product && !static_result && !source_place_scalar(bindings[marker].kind) &&
+                ((!text && !product && !array && !source_place_scalar(bindings[marker].kind) &&
                   (emit_object || bindings[at].declaration == no_node() ||
                   !is_lexical_builder(nodes, bindings, marker, revision, used))) ||
                  (emit_object && bindings[at].declaration != no_node()))) {
@@ -765,7 +767,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
                 binding_diagnostic(nodes, result, module_binding_failed(), 101:UInt8, at);
                 return false;
             } else {};
-            if (static_result) { (result.requires_operand_checks <- true):void };
+            if (static_result || array) { (result.requires_operand_checks <- true):void };
         } else {};
         if (inspect_catch_binding(nodes, revision, used, at, caught) && caught.annotation != no_node()) {
             annotation <- caught.annotation;
