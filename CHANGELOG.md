@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Separate set interfaces from hash and tree providers
+
+<a id="h-set-families-20261204"></a>
+**H-SET-FAMILIES-20261204.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) selected abstract `set` and `sorted_set`, with concrete `tree_set` and `hash_set`. [P-867](design/DesignAuthorityRegistry.md#p-867) records the conformance relationships and catalog workload at D-30r49. The hash set carries forward the [existing first-seen checklist](https://github.com/complyue/cod-project/blob/daa345e1dd41b9e9c3ed53cac80533363c6ab970/design/CollectionsAndBuiltinContainers.md#insertion-ordered-dict-and-set).
+
 ## 2026-12-04 — Name the abstract sorted map and its concrete tree provider
 
 <a id="h-sorted-map-and-tree-map-20261204"></a>
