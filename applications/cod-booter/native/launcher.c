@@ -152,12 +152,18 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: the native 'handle' owner cannot allocate\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 249)
         fputs(": error: readonly region acquisition requires a readonly receiver\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 250)
+        fputs(": error: numeric default requires a numeric type\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 251)
+        fputs(": error: floating numeric defaults are outside the checked scalar profile\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 240)
         fputs(": error: 'handle' cannot supply the nominal parent of a dependent handle\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 241)
         fputs(": error: 'in handle' requires a live native loan\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 242)
         fputs(": error: numeric brand requires an explicit literal type\n", stderr);
+    else if (diagnostic->stage == 4 && diagnostic->code == 243)
+        fputs(": error: literal does not fit an eligible numeric default\n", stderr);
     else if (diagnostic->stage == 5 && diagnostic->code == 22)
         fputs(": error: bottom type (`⊥`): never returns normally\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 183)

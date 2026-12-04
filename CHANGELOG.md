@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-04 — Apply written-site numeric defaults to scalar literals
+
+<a id="k-module-numeric-defaults-20261204"></a>
+**K-MODULE-NUMERIC-DEFAULTS-20261204.** The seed and checked booter distinguish a module’s ordered numeric `default` directive from its default exports. A standalone inferred numeral uses the first eligible type in effect where it was written, including a transparently aliased type. Fixed builtin parameter and result types supply their own context. Equally applicable builtin overloads remain ambiguous. Numeric defaults confer no brand.
+
+The linked integer probes distinguish directives in successive function bodies, resolve an imported alias and accept a fixed imported caller argument. The seed also checks rounding, exact integer matching for floating defaults and decimal fallback after an integer-only list. The checked scalar profile reports a located limit for floating directives. Whole-list inference and static array images remain part of the manifest work. [Checked compiler coverage](applications/cod-booter/docs/ModuleGraph.md#checking-written-site-numeric-defaults) · [Numeric literal contract](design/NumericLiterals.md#numeric-defaults-in-source-order)
+
 ## 2026-12-04 — Require explicit numeric brands on literals
 
 <a id="k-explicit-numeric-brand-literals-20261204"></a>

@@ -204,7 +204,7 @@ func parse_named_type_at(source:const SourceBytes in S, tokens:const Tokens in T
     return result.diagnostic == 0:UInt8
 }
 
-func append_type_item(nodes:ExprNodes in A, result:ParseResult in R, previous:UInt64, count:UInt64) -> void
+export func append_type_item(nodes:ExprNodes in A, result:ParseResult in R, previous:UInt64, count:UInt64) -> void
     where {owner A, owner R} {
     val item <- result.root;
     ref link = make NoLink {};

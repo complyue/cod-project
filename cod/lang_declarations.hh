@@ -89,6 +89,11 @@ class ModuleBinder {
     std::map<std::string, Resource> exports;
     std::vector<std::string> public_order;
     std::vector<DefaultSelection> defaults;
+    struct NumericDefault {
+      size_t after;
+      std::vector<Type> choices;
+    };
+    std::vector<NumericDefault> numeric_defaults;
     std::optional<size_t> managed_array_claim;
     bool publication_ready = false;
   };
@@ -1764,6 +1769,16 @@ class ModuleBinder {
     std::vector<std::pair<size_t, const Token *>> region_references;
     for (const auto &form : forms) {
       if (source.dependencies.contains(form.get())) continue;
+      if (form->kind == Form::Kind::numeric_defaults) {
+        auto &policy = module_names().numeric_defaults.emplace_back(form->span.past, std::vector<Type>{});
+        for (const auto &name : form->numeric_default_names) {
+          const auto builtin = builtin_numeric_type(name.text);
+          auto type = builtin ? Type{*builtin} : resolve_type(Type{Type::named, name.text});
+          if (!numeric_literal_type(type)) fail(name.at, "numeric default requires a numeric type");
+          policy.choices.push_back(std::move(type));
+        }
+        continue;
+      }
       if (form->c_linkage && !form->body) {
         const auto type = module_names().types.find(form->name);
         if (!form->result_type && type != module_names().types.end() && type->second.kind == Type::c_type_marker)
