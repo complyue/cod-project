@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Translate defining-family type defaults in the seed
+
+<a id="k-seed-nominal-defaults-20261204"></a>
+**K-SEED-NOMINAL-DEFAULTS-20261204.** The seed parses trailing nominal type defaults and completes the ordered arguments from the defining family's bound recipes. A renamed import preserves the default, while an explicit branded axis selects its own member. The linked controls cover omitted and explicit `UInt32`, a private defining-module axis, an earlier type parameter, a named array and a nested field. Checked booter support for declared defaults remains open. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#generic-named-array-members) · [P-854](design/DesignAuthorityRegistry.md#p-854)
+
 ## 2026-12-04 — Publish the bundled vector under its lowercase name
 
 <a id="k-bundled-vector-name-20261204"></a>

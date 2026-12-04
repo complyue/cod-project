@@ -1251,6 +1251,7 @@ class Parser {
   }
   void nominal_type_parameters(Form &form, bool allow_placement = false) {
     std::set<std::string> names;
+    bool defaulted = false;
     do {
       if (allow_placement && is("owner") && is(":", 2)) {
         expect("owner");
@@ -1265,15 +1266,26 @@ class Parser {
       auto parameter = ordinary_name();
       if (!names.insert(parameter.text).second)
         fail(parameter.at, "duplicate type parameter '" + parameter.text + "'");
-      form.type_parameters.push_back({std::move(parameter.text), {}, parameter.at});
+      TypeParameter declaration{std::move(parameter.text), {}, parameter.at};
+      if (take("=")) {
+        declaration.default_type = parse_type();
+        defaulted = true;
+      } else if (defaulted) {
+        fail(parameter.at, "a required type parameter cannot follow a defaulted parameter");
+      }
+      form.type_parameters.push_back(std::move(declaration));
     } while (take(","));
     expect("]");
   }
   bool array_type_parameters() const {
-    for (size_t offset = 0; cursor_ + offset < tokens_.size() &&
-         tokens_[cursor_ + offset].kind == TokenKind::identifier; offset += 2) {
-      if (is("]", offset + 1)) return is("[", offset + 2);
-      if (!is(",", offset + 1)) break;
+    size_t nested = 0;
+    for (size_t offset = 0; cursor_ + offset < tokens_.size(); ++offset) {
+      if (is("[", offset)) ++nested;
+      if (is("]", offset)) {
+        if (nested == 0) return is("[", offset + 1);
+        --nested;
+      }
+      if (is(";", offset) || is("{", offset)) break;
     }
     return false;
   }
