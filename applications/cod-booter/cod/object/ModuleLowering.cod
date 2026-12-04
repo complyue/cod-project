@@ -26,7 +26,7 @@ using "./AggregateObjectPlan.cod" {
         ReceiveRegionParameter, ReturnRegionHolder, ReceiveProtectedRegion, ProjectRegionRoot, InitializeRegionRoot,
         SumConstructorEntry, SumConstructorField, SumConstructorArgument, CallSumConstructor,
         DeliverBitsResult, SnapshotBitsReturn, ReceiveBitsCall, AdditionCopies, SnapshotProductArgument, SnapshotProductLocal,
-        ConstructReferenceRecord, ReadProductRootReceiver, ReceiveOrdinaryRecord, ReceiveBackedProduct, ProjectStoredReference,
+        ConstructReferenceRecord, ReadProductRootReceiver, RetainRecordLoan, ReceiveBackedProduct, ProjectStoredReference,
         InitializeStoredReference, InitializeBitsField, ReceiveBitsFields, ReceiveBitsField,
         ProjectBitsField, ProjectRecordField, ConstructArray, ConstructManagedArray, IndexArray, ReplaceBits, GenericOperationCopy, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField
     }
@@ -2272,15 +2272,15 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
         };
         return
     };
-    val formal <- names[place].declaration;
-    if (rebind && ordinary_record_formal(state, formal)) {
+    val declaration <- names[place].declaration;
+    if (rebind && retained_record_loan(state, declaration)) {
         val captured_record <- captured_place(code, plan, state, place);
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
         if (!state.live || plan.diagnostic != 0:UInt8) return;
         val retained <- new_slot(plan);
         emit(code, plan, copy_word(), retained, slot(input));
-        retain_storage_address(facts, code, plan, state, facts[formal].owner, retained);
-        if (captured_record == no_node()) { emit(code, plan, copy_word(), slot(formal), retained) }
+        retain_storage_address(facts, code, plan, state, facts[declaration].owner, retained);
+        if (captured_record == no_node()) { emit(code, plan, copy_word(), slot(declaration), retained) }
         else { emit(code, plan, store_target(), captured_record, retained) };
         emit(code, plan, copy_word(), slot(at), slot(input));
         return
@@ -2289,7 +2289,6 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
         facts[place].kind == product_kind() ||
         ((facts[place].kind == source_product_loan() || facts[place].kind == generic_member_loan()) &&
          facts[place].reception == nullable_ptr()))) {
-        val declaration <- names[place].declaration;
         if (names[declaration].runtime_state == GuardsInitialization && !prepared_scoped_capture(state, place)) {
             storage_operation(code, plan, use_local(), 0:UInt64, 0:UInt64, declaration, place)
         };
@@ -2798,7 +2797,8 @@ func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, l
     if (selection != no_node()) {
         emit(code, plan, copy_word(), slot(subject), selection);
         if (selected_target_presence(facts, subject) == present_target()) {
-            resolve_storage_address(facts, code, plan, state, facts[subject].owner, slot(subject), 8:UInt64)
+            val bytes <- if (facts[subject].kind == source_sum_target()) { 8:UInt64 } else { 1:UInt64 };
+            resolve_storage_address(facts, code, plan, state, facts[subject].owner, slot(subject), bytes)
         } else {
             nullable_storage_address(facts, code, plan, state, facts[subject].owner, slot(subject), false)
         }
@@ -2834,7 +2834,10 @@ func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, l
         position(code, plan, state, matched);
     } else {};
     if (pattern_kind == ReferenceCaseTarget || pattern_kind == RawExtentCaseTarget) {
-        emit(code, plan, copy_word(), slot(pattern), slot(subject))
+        val target <- if (selection != no_node() && retained_record_loan(state, pattern)) {
+            selection
+        } else { slot(subject) };
+        emit(code, plan, copy_word(), slot(pattern), target)
     } else {
         if (pattern_kind == ValueCaseTarget) {
             if (facts[subject].reception == independent_value()) {
@@ -2951,7 +2954,7 @@ func lower_case(nodes:const ExprNodes in N, names:const NameBindings in B, links
     # A declined guard can move the subject before the next arm.
     val selection <- no_node();
     val owner_site <- facts[subject].owner;
-    if (facts[subject].kind == source_sum_target() &&
+    if ((facts[subject].kind == source_sum_target() || facts[subject].kind == source_product_loan()) &&
         (region_controller(state, owner_site) != no_node() || incoming_storage_view(facts, owner_site) != no_node())) {
         selection <- new_slot(plan);
         emit(code, plan, copy_word(), selection, slot(subject));
@@ -5705,9 +5708,9 @@ func extent_descriptor(kind:UInt8) -> bool {
     return kind == erased_extent() || kind == fitted_extent()
 }
 
-func ordinary_record_formal(state:const LoweringState in R, formal:UInt64) -> bool where {const owner R} {
-    return formal < state.aggregates.size && (case state.aggregates[formal] of {
-        ReceiveOrdinaryRecord -> true;
+func retained_record_loan(state:const LoweringState in R, binding:UInt64) -> bool where {const owner R} {
+    return binding < state.aggregates.size && (case state.aggregates[binding] of {
+        RetainRecordLoan -> true;
         _ -> false
     })
 }
@@ -5742,7 +5745,7 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
     val captured <- captured_place(code, plan, state, at);
     if (declaration < state.aggregates.size) {
         case state.aggregates[declaration] of {
-            ReceiveOrdinaryRecord { val size32 <-, val size64 <-, } -> {
+            RetainRecordLoan { val size32 <-, val size64 <-, } -> {
                 if (captured == no_node()) { emit(code, plan, copy_word(), slot(at), slot(declaration)) }
                 else { emit(code, plan, load_target(), slot(at), captured) };
                 resolve_storage_range(facts, code, plan, state, facts[declaration].owner, slot(at), size32, size64);

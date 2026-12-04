@@ -4823,6 +4823,10 @@ class LLVMEmission {
     const auto &fact = checked_.at(&expr);
     const auto &written = ungrouped_expression(fact.argument(expr, 0));
     const auto &destination = checked_.at(&written);
+    if (expr.kind == Expression::Kind::rebind && written.kind == Expression::Kind::name && destination.binding) {
+      if (const auto &loan = bindings_.at(*destination.binding).regional_loan)
+        return {loan->offset, load(loan->controller)};
+    }
     if (expr.kind == Expression::Kind::transfer && written.kind == Expression::Kind::index &&
         destination.regional_storage) {
       const auto selected = select_indexed_place(written);
@@ -5178,9 +5182,9 @@ class LLVMEmission {
     auto *subject_value = emit_expression(subject, borrowed ? Projection::target : Projection::value);
     if (!reachable()) return nullptr;
     const bool regional = checked_.at(&expr).regional_storage;
-    const bool regional_sum = borrowed && subject_type.kind == Type::sum &&
-        (regional || checked_.at(&subject).regional_storage);
-    auto *owner = regional_sum ? selected_owner(subject) : nullptr;
+    const bool regional_subject = borrowed &&
+        (regional || (subject_type.kind == Type::sum && checked_.at(&subject).regional_storage));
+    auto *owner = regional_subject ? selected_owner(subject) : nullptr;
     auto *offset = owner ? regional_locator(owner, subject_value) : nullptr;
     auto *extent = owner ? graph_size(graph_target_layout(subject_type), owner) : nullptr;
     auto *join = block("case.join");
@@ -5237,6 +5241,9 @@ class LLVMEmission {
         if (binding.place) {
           auto *value = borrowed ? load_place(selected, subject) : selected;
           assign_place(storage_.at(*binding.place), value, receiver);
+        } else if (const auto &loan = bindings_.at(*binding.binding).regional_loan) {
+          b_.CreateStore(owner, loan->controller);
+          b_.CreateStore(offset, loan->offset);
         } else {
           b_.CreateStore(selected, bindings_.at(*binding.binding).reference_slot);
         }
@@ -5622,8 +5629,11 @@ class LLVMEmission {
         release_result_owner(owner, true);
         return empty_scalar();
       }
-      if (projection == Projection::slot)
+      if (projection == Projection::slot) {
+        if (fact.binding && bindings_.at(*fact.binding).regional_loan)
+          implementation_gap(expr.at, "a caller binding slot for a retained regional loan");
         return fact.type.kind == Type::native_handle ? binding_address(*fact.binding, fact.place) : binding_slot(*fact.binding);
+      }
       auto *address = fact.regional_storage && fact.type == Type::string
           ? regional_target(selected_owner(expr), b_.CreateLoad(b_.getInt64Ty(), binding_slot(*fact.binding)), b_.getInt64Ty())
           : binding_address(*fact.binding, fact.place);
@@ -6540,7 +6550,8 @@ class LLVMEmission {
       auto &binding = bindings_[i];
       const auto &declaration = bindings[i];
       if (span_headers_.contains(i) || binding.regional_loan) continue;
-      if (declaration.retained_regional_target && !declaration.native_reference_slot) {
+      if (declaration.regional_case_record ||
+          (declaration.retained_regional_target && !declaration.native_reference_slot)) {
         binding.regional_loan = make_regional_loan(declaration.type);
         continue;
       }

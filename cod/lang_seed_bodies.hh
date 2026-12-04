@@ -6065,7 +6065,7 @@ class BodyExtraction {
         op.regional_storage = container.kind == Type::exception || destination.regional_storage;
       } else {
         check_slot(bindings, target, expr.at);
-        native_slot = target.binding;
+        if (!bindings.at(*target.binding).regional_case_record) native_slot = target.binding;
         op.regional_storage = destination.regional_storage;
       }
       return op;
@@ -6416,7 +6416,8 @@ class BodyExtraction {
           binding.retained_regional_target =
             (selection.kind == Kind::field && selected.product_field && selected.regional_storage) ||
             (selection.kind == Kind::name && selected.binding &&
-             body_.instance.bindings.at(*selected.binding).retained_regional_target);
+             (body_.instance.bindings.at(*selected.binding).retained_regional_target ||
+              body_.instance.bindings.at(*selected.binding).regional_case_record));
         }
       }
       if (initial && initial->readiness != PayloadReadiness::ready) {
@@ -8063,7 +8064,9 @@ class BodyExtraction {
              expr.at, "seed needs a scalar, sum or an admitted borrowed case subject");
       BoundCase input{&expr, {}};
       input.nullable_subject = subject.targets.contains(null_target);
-      input.regional_subject = placement == OwnerPlacement::region;
+      input.regional_subject = placement == OwnerPlacement::region ||
+          (borrowed && subject.type.kind == Type::product && subject.owners.size() == 1 &&
+           owner_placement(*subject.owners.begin()) == OwnerPlacement::region);
       if (expr.case_resumes)
         expect(scalar_type(subject.type) && (!subject.view || (borrowed && !subject.nullable_view)), expr.at,
                "seed case fallthrough needs scalar bits or a live non-null scalar place");
@@ -8262,6 +8265,8 @@ class BodyExtraction {
         }
         const auto local = declare(binding.at, binding.text, scan.subject_type, snapshot, read_only,
                                    binding.fixed_binding, owner);
+        if (!snapshot && scan.subject_type.kind == Type::product && scan.input.regional_subject)
+          body_.instance.bindings.at(local.binding).regional_case_record = true;
         auto operation = place_operand(body_.instance, local);
         if (scan.replay) add_operation(body_.instance, binding, std::move(operation));
         else remember(binding, std::move(operation));

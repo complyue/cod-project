@@ -3217,7 +3217,7 @@ func check_text_installation(nodes:const ExprNodes in N, facts:OperandFacts in F
 }
 
 func check_local_rebind(nodes:const ExprNodes in N, names:const NameBindings in B, facts:OperandFacts in F,
-    at:UInt64, destination:UInt64, input:UInt64, used:UInt64, revision:UInt64) -> UInt8
+    at:UInt64, destination:UInt64, input:UInt64, used:UInt64, revision:UInt64, case_record:bool) -> UInt8
     where {const owner N, const owner B, owner F} {
     if (name_syntax(nodes, used, destination) != OrdinaryName) return expected_writable_place();
     val declaration <- names[destination].declaration;
@@ -3245,9 +3245,9 @@ func check_local_rebind(nodes:const ExprNodes in N, names:const NameBindings in 
             (facts[destination].kind == source_sum_target() || facts[destination].kind == source_product_loan() ||
              facts[destination].kind == generic_member_loan());
         val required_mode <- if (aggregate_pointer) { PointerLocal:LocalMode } else { ReferenceLocal:LocalMode };
-        if ((pointer && !aggregate_pointer) || facts[destination].kind == product_kind() ||
+        if (!case_record && ((pointer && !aggregate_pointer) || facts[destination].kind == product_kind() ||
             !inspect_local_binding(nodes, revision, used, declaration, local) ||
-            local.mode != required_mode || local.declaration_const) return expected_writable_place()
+            local.mode != required_mode || local.declaration_const)) return expected_writable_place()
     } };
     if (facts[input].kind == never_result()) {
         set_result(facts, at, never_result());
@@ -14259,13 +14259,18 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             return check_array_rebind(nodes, facts, at, destination, assignment.input,
                 facts[destination].target_readonly != 0:UInt8)
         };
-        if (scalar_kind(facts[destination].kind) || facts[destination].kind == product_kind() ||
+        val declaration <- names[destination].declaration;
+        val case_record <- declaration < cases.size && (case cases[declaration] of {
+            StoredRecordCaseReceiver -> true;
+            _ -> false
+        });
+        if (case_record || scalar_kind(facts[destination].kind) || facts[destination].kind == product_kind() ||
             (names[destination].kind == formal_binding() && names[destination].declaration < used &&
                 storage_locator_operand(facts, names[destination].declaration)) ||
             ((facts[destination].kind == source_sum_target() || facts[destination].kind == source_product_loan() ||
               facts[destination].kind == generic_member_loan()) &&
              facts[destination].reception == nullable_ptr()))
-            return check_local_rebind(nodes, names, facts, at, destination, assignment.input, used, revision);
+            return check_local_rebind(nodes, names, facts, at, destination, assignment.input, used, revision, case_record);
         return check_text_installation(nodes, facts, at, destination, assignment.input)
     };
     if (mode == PlaceTransfer || mode == FieldTransfer) {

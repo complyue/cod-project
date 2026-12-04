@@ -163,6 +163,8 @@ For an admitted named array of bits products or sums, both compilers use the def
 
 A prepared regional element or field selection survives movement during evaluation of the right operand. An ordinary borrowed bits-record formal receives the actual owner view and the original selection, even when a later argument moves the backing before the call. A sum case resolves the original selected element again after a guard declines and scanning continues. Named root references and separately placed bits records use the same packed field layout as their readers. Narrow fields occupy their declared bytes.
 
+A typed reference case over a stored regional record retains the selected owner and locator through the guard and arm. If a guard grows the owner and clears the original field, later arms still match the original selection. Rebinding the case receiver changes its branch-local binding. The linked catalog exercises movement, handled refusal and stationary backing at each pointer width.
+
 The linked catalog fixture has two adjacent byte fields, a UInt64 and a UInt32. Its three 24-byte elements fit at a total backing limit of 112 bytes. At 111 bytes, allocation takes the capacity handler. Both widths exercise this boundary. The imported sum control copies between different actual owners in both width orders, then receives the nested product from the selected alternative. [Backed graph layout](../../../design/RegionalAndLexicalStorageRefactor.md#backed-graph-pointer-layout)
 
 ### Generic regional product members

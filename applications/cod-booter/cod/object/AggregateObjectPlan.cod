@@ -74,7 +74,7 @@ export data ObjectAggregateOperation =
         size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64,
     } |
     ReadProductRootReceiver { formal:UInt64, } |
-    ReceiveOrdinaryRecord { size32:UInt64, size64:UInt64, } |
+    RetainRecordLoan { size32:UInt64, size64:UInt64, } |
     ReceiveBackedProduct { size32:UInt64, size64:UInt64, } |
     ProjectStoredReference {
         receiver:UInt64, owner_site:UInt64, offset:UInt64, extent:UInt64, nullable:bool,
@@ -153,7 +153,7 @@ func read_record_layout(type:const DeclaredType in T, layouts:const AggregateFac
     return true
 }
 
-func plan_record_formal(type:const DeclaredType in T, layouts:const AggregateFacts in L,
+func plan_record_loan(type:const DeclaredType in T, layouts:const AggregateFacts in L,
     interfaces:const ModuleInterfaces in I, published:UInt64, target:BackedLayout in B,
     plans:ObjectAggregateSites in P, at:UInt64, locator:bool) -> bool
     where {const owner T, const owner L, const owner I, owner B, owner P} {
@@ -163,7 +163,7 @@ func plan_record_formal(type:const DeclaredType in T, layouts:const AggregateFac
         target.size32 <- words * 8:UInt64;
         target.size64 <- words * 8:UInt64;
         read_record_layout(type, layouts, interfaces, published, target):void;
-        plans[at] <- make ReceiveOrdinaryRecord { size32 <- target.size32; size64 <- target.size64 }
+        plans[at] <- make RetainRecordLoan { size32 <- target.size32; size64 <- target.size64 }
     };
     return true
 }
@@ -1048,15 +1048,15 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                 if (object_extent(type, layouts, interfaces, published) == 0:UInt64) return at
             };
             InlineProductFormal { val type <- value_type, } -> {
-                if (!plan_record_formal(type, layouts, interfaces, published, graph_target,
+                if (!plan_record_loan(type, layouts, interfaces, published, graph_target,
                     plans, at, storage_locator_operand(facts, at))) return at
             };
             WritableLocalProductFormal { val type <- value_type, } -> {
-                if (!plan_record_formal(type, layouts, interfaces, published, graph_target,
+                if (!plan_record_loan(type, layouts, interfaces, published, graph_target,
                     plans, at, storage_locator_operand(facts, at))) return at
             };
             ArrayFieldRecordFormal { val type <- value_type, } -> {
-                if (!plan_record_formal(type, layouts, interfaces, published, graph_target, plans, at, true)) return at
+                if (!plan_record_loan(type, layouts, interfaces, published, graph_target, plans, at, true)) return at
             };
             DirectCaseSubject -> {};
             ConstructedSumLoan -> {};
@@ -1231,7 +1231,10 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             };
             StoredProductAlias -> {};
             RegionalRootBorrow -> {};
-            StoredRecordCaseReceiver -> {};
+            StoredRecordCaseReceiver { val target <-, } -> {
+                if (!plan_record_loan(target, layouts, interfaces, published, graph_target,
+                    plans, at, true)) return at
+            };
             RegionFactory -> {};
             RegionFactoryCallee -> {};
             CaseSumReceipt -> {};
