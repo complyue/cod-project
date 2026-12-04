@@ -72,7 +72,7 @@ export data ExprPayload =
     | SumArm { name:NodeId, previous:NodeLink, fields:NodeLink, }
     | RegionDefinition { name:NodeId, fields:NodeLink, }
     | OwningRegionBinding { name:NodeId, schema:NodeId, input:NodeId, readonly:bool, }
-    | RegionConstruction { schema:NodeId, options:NodeLink, initializers:NodeId, }
+    | RegionConstruction { schema:NodeLink, options:NodeLink, path:NodeLink, initializers:NodeLink, readonly:bool, }
     | RegionOption { operand:NodeId, previous:NodeLink, kind:UInt8, }
     | AbstractType { heading:NodeId, }
     | TypeSynonym { name:NodeId, target:NodeId, }
@@ -2246,7 +2246,9 @@ export data RegionConstructionSites {
     max_capacity:UInt64,
     ptr_bits:UInt64,
     publish_hint:UInt64,
+    path:UInt64,
     initializers:UInt64,
+    readonly:bool,
 }
 
 # Operand sites are numbered in written order. The absent site sorts last.
@@ -2265,12 +2267,12 @@ export func inspect_region_construction(nodes:const ExprNodes in N, revision:UIn
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
-                (RegionConstruction { val schema <- schema, val options <- options,
-                                        val initializers <-, }) -> {
-                    if (!published_syntax_id(nodes, revision, at, schema) ||
-                        !published_syntax_id(nodes, revision, at, initializers)) return false;
-                    sites.schema <- schema.index;
-                    sites.initializers <- initializers.index;
+                (RegionConstruction { val schema <-, val options <-, val path <-,
+                                        val initializers <-, val readonly <-, }) -> {
+                    if (!optional_syntax_link(nodes, revision, at, schema, sites.schema) ||
+                        !optional_syntax_link(nodes, revision, at, path, sites.path) ||
+                        !optional_syntax_link(nodes, revision, at, initializers, sites.initializers)) return false;
+                    sites.readonly <- readonly;
                     sites.capacity_hint <- no_node();
                     sites.max_capacity <- no_node();
                     sites.ptr_bits <- no_node();

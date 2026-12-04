@@ -64,6 +64,8 @@ static const char *scratch_error(uint32_t code) {
     case COD_REGION_STORAGE_TOO_LARGE: return "layout is too large";
     case COD_REGION_STORAGE_NO_MEMORY: return "out of memory";
     case COD_REGION_STORAGE_FULL: return "layout exceeds region capacity";
+    case COD_REGION_STORAGE_NO_SPACE: return "filesystem space exhausted";
+    case COD_REGION_STORAGE_IO: return "backing I/O failed";
     default: return "allocation failed";
     }
 }
@@ -110,6 +112,7 @@ static const char *unsupported_source_form(uint32_t code) {
     case 165: return "generic constructor placement";
     case 236: return "file-backed region construction with 'publish_hint'";
     case 237: return "private workspace limit outside the sole region maximum";
+    case 248: return "validating a published DBMR against its expected schema";
     default: return NULL;
     }
 }
@@ -148,6 +151,8 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: 'handle' is reserved for the native C owner\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 239)
         fputs(": error: the native 'handle' owner cannot allocate\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 249)
+        fputs(": error: readonly region acquisition requires a readonly receiver\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 240)
         fputs(": error: 'handle' cannot supply the nominal parent of a dependent handle\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 241)
@@ -246,6 +251,10 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: expected a region option named 'capacity_hint', 'ptr_bits', 'max_backing_size', or 'publish_hint'\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 235)
         fputs(": error: duplicate region construction option\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 246)
+        fputs(": error: put intrinsic region options directly after 'region', before any explicit schema\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 247)
+        fputs(": error: open a DBMR with 'make const region(path, width -> ptr_bits)' and no root initializer block\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 77)
         fputs(": error: catch annotation must name an exception type\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 177)

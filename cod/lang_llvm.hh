@@ -626,7 +626,7 @@ class LLVMEmission {
     data->addIncoming(external, loan);
     return data;
   }
-  llvm::Value *native_array_region_owner(const Expression &operand) {
+  llvm::Value *native_region_owner(const Expression &operand) {
     const auto &owners = checked_.at(&operand).owners;
     if (owners.size() != 1) return null_pointer();
     const auto owner = *owners.begin();
@@ -653,7 +653,7 @@ class LLVMEmission {
     auto *data = array_data(array, element);
     if (intrinsic_handle_owner)
       return native_array_selection(data, array_length(array), selected_owner(operand), integer(0), integer(0));
-    auto *owner = native_array_region_owner(operand);
+    auto *owner = native_region_owner(operand);
     llvm::Value *offset = integer(0);
     llvm::Value *storage = integer(0);
     if (!llvm::isa<llvm::ConstantPointerNull>(owner)) {
@@ -715,15 +715,22 @@ class LLVMEmission {
     return reserve_region_extent(backing, bytes, integer(alignment), at);
   }
   void check_region_backing(llvm::Value *offset, const Location &at) {
-    auto *valid = block("region.extent.valid"), *invalid = block("region.extent.invalid");
-    b_.CreateCondBr(b_.CreateICmpEQ(offset, integer(COD_RUNTIME_REGION_INVALID)), invalid, valid);
+    auto *invalid = block("region.extent.invalid"), *unavailable = block("region.backing.unavailable");
+    auto *no_space = block("region.backing.no_space"), *io_failed = block("region.backing.io_failed");
+    auto *ready = block("region.backing.ready");
+    auto *disposition = b_.CreateSwitch(offset, ready, 4);
+    disposition->addCase(integer(COD_RUNTIME_REGION_INVALID), invalid);
+    disposition->addCase(integer(COD_RUNTIME_REGION_NO_BACKING), unavailable);
+    disposition->addCase(integer(COD_RUNTIME_REGION_NO_SPACE), no_space);
+    disposition->addCase(integer(COD_RUNTIME_REGION_IO), io_failed);
     b_.SetInsertPoint(invalid);
     fail_path(ExceptionCategory::invalid_capacity, at);
-    b_.SetInsertPoint(valid);
-    auto *ready = block("region.backing.ready"), *unavailable = block("region.backing.unavailable");
-    b_.CreateCondBr(b_.CreateICmpEQ(offset, integer(COD_RUNTIME_REGION_NO_BACKING)), unavailable, ready);
     b_.SetInsertPoint(unavailable);
     fail_path(ExceptionCategory::out_of_memory, at);
+    b_.SetInsertPoint(no_space);
+    fail_path(ExceptionCategory::disk_space_exhausted, at);
+    b_.SetInsertPoint(io_failed);
+    fail_path(ExceptionCategory::backing_io, at);
     b_.SetInsertPoint(ready);
   }
   llvm::Value *allocate_lexical_extent(llvm::Value *owner, llvm::Value *bytes, std::uint64_t alignment,
@@ -2120,6 +2127,15 @@ class LLVMEmission {
   }
   static llvm::Value *text_bytes(llvm::IRBuilder<> &builder, llvm::Value *text) {
     return builder.CreateGEP(builder.getInt64Ty(), text, builder.getInt64(1));
+  }
+  void check_c_string(llvm::Value *text, const Location &at) {
+    auto search = runtime("memchr", b_.getPtrTy(), {b_.getPtrTy(), b_.getInt32Ty(), b_.getInt64Ty()});
+    auto *zero = b_.CreateCall(search, {text_bytes(b_, text), b_.getInt32(0), text_size(b_, text)});
+    auto *ready = block("cstring.valid"), *failed = block("cstring.invalid");
+    b_.CreateCondBr(b_.CreateIsNull(zero), ready, failed);
+    b_.SetInsertPoint(failed);
+    fail_path(ExceptionCategory::type_assertion_failed, at);
+    b_.SetInsertPoint(ready);
   }
   llvm::Value *native_text_view(llvm::IRBuilder<> &builder, llvm::Value *text) {
     auto &entry = builder.GetInsertBlock()->getParent()->getEntryBlock();
@@ -4080,13 +4096,41 @@ class LLVMEmission {
     auto *bytes = integer(data.getTypeAllocSize(layout).getFixedValue());
     return allocate_lexical_extent(owner, bytes, data.getABITypeAlign(layout).value(), expr.at);
   }
+  struct PreparedDbmrPath {
+    llvm::Value *text = nullptr, *owner = nullptr, *offset = nullptr, *extent = nullptr;
+  };
+  PreparedDbmrPath prepare_dbmr_path(const Expression &written) {
+    const auto selection = prepare_reference(written);
+    if (!reachable()) return {};
+    const auto &fact = checked_.at(&written);
+    if (fact.type == Type::string && ungrouped_expression(written).kind != Expression::Kind::string_literal)
+      check_c_string(selection.address, written.at);
+    auto *owner = fact.regional_storage ? selection.owner : native_region_owner(written);
+    if (llvm::isa<llvm::ConstantPointerNull>(owner)) return {selection.address};
+    return {selection.address, owner, regional_locator(owner, selection.address),
+            b_.CreateAdd(text_size(b_, selection.address), integer(sizeof(std::uint64_t) + 1))};
+  }
+  llvm::Value *dbmr_path_bytes(const PreparedDbmrPath &path) {
+    auto *text = path.text;
+    if (path.owner) {
+      auto *current = region_address(path.owner, path.offset, path.extent);
+      text = b_.CreateSelect(b_.CreateIsNull(path.owner), text, current);
+    }
+    return text_bytes(b_, text);
+  }
   llvm::Value *construct_region(const Expression &make) {
     const auto &fact = checked_.at(&make);
     llvm::Value *hint = integer(0);
     llvm::Value *maximum = integer(COD_RUNTIME_REGION_NO_LIMIT);
     llvm::Value *width = integer(32);
+    PreparedDbmrPath path;
     for (const auto &option : make.region_options()) {
       const auto &written = *option->children.front();
+      if (option->text == "publish_hint") {
+        path = prepare_dbmr_path(written);
+        if (!reachable()) return nullptr;
+        continue;
+      }
       const auto &input = fact.stable_workspace ? *written.children.front() : written;
       auto *value = emit_expression(input);
       if (!reachable()) return nullptr;
@@ -4114,19 +4158,36 @@ class LLVMEmission {
     auto *alignment = graph_geometry(narrow, target.getABITypeAlign(layout.narrow).value(),
                                       target.getABITypeAlign(layout.wide).value());
     auto *prepared = slot(b_.getPtrTy(), "region.prepared.owner");
-    auto acquire = runtime("cod_lang_graph_region_acquire", b_.getInt64Ty(),
-        {b_.getInt64Ty(), b_.getInt64Ty(), b_.getInt64Ty(), b_.getInt64Ty(),
-         b_.getInt64Ty(), b_.getInt64Ty(), b_.getPtrTy()});
-    auto *status = b_.CreateCall(acquire, {hint, maximum, width, bytes, alignment,
-                                           integer(fact.stable_workspace), prepared});
+    llvm::Value *status;
+    if (path.text) {
+      auto acquire = runtime("cod_lang_dbmr_region_acquire", b_.getInt64Ty(),
+          {b_.getPtrTy(), b_.getInt64Ty(), b_.getInt64Ty(), b_.getInt64Ty(), b_.getInt64Ty(), b_.getInt64Ty(),
+           b_.getPtrTy()});
+      auto *filename = dbmr_path_bytes(path);
+      status = b_.CreateCall(acquire, {filename, hint, maximum, width, bytes, alignment, prepared});
+    } else {
+      auto acquire = runtime("cod_lang_graph_region_acquire", b_.getInt64Ty(),
+          {b_.getInt64Ty(), b_.getInt64Ty(), b_.getInt64Ty(), b_.getInt64Ty(),
+           b_.getInt64Ty(), b_.getInt64Ty(), b_.getPtrTy()});
+      status = b_.CreateCall(acquire, {hint, maximum, width, bytes, alignment, integer(fact.stable_workspace), prepared});
+    }
     auto *invalid = block("region.capacity.invalid");
     auto *ready = block("region.acquired"), *full = block("region.capacity.full");
     auto *unavailable = block("region.unavailable"), *unexpected = block("region.status.invalid");
-    auto *disposition = b_.CreateSwitch(status, unexpected, 4);
+    auto *disposition = b_.CreateSwitch(status, unexpected, path.text ? 6 : 4);
     disposition->addCase(integer(0), ready);
     disposition->addCase(integer(COD_RUNTIME_REGION_FULL), full);
     disposition->addCase(integer(COD_RUNTIME_REGION_INVALID), invalid);
     disposition->addCase(integer(COD_RUNTIME_REGION_NO_BACKING), unavailable);
+    if (path.text) {
+      auto *no_space = block("region.backing.no_space"), *io_failed = block("region.backing.io_failed");
+      disposition->addCase(integer(COD_RUNTIME_REGION_NO_SPACE), no_space);
+      disposition->addCase(integer(COD_RUNTIME_REGION_IO), io_failed);
+      b_.SetInsertPoint(no_space);
+      fail_path(ExceptionCategory::disk_space_exhausted, make.at);
+      b_.SetInsertPoint(io_failed);
+      fail_path(ExceptionCategory::backing_io, make.at);
+    }
     b_.SetInsertPoint(invalid);
     fail_path(ExceptionCategory::invalid_capacity, make.at);
     b_.SetInsertPoint(full);
@@ -5562,21 +5623,8 @@ class LLVMEmission {
       if (fact.type == Type::c_string) {
         auto *view = emit_expression(operand, Projection::target);
         if (!reachable()) return nullptr;
-        {
-          const bool check = checked_.at(&expr).check_c_string;
-          if (check) {
-            auto *bytes = text_bytes(b_, view);
-            auto *size = text_size(b_, view);
-            auto search = runtime("memchr", b_.getPtrTy(), {b_.getPtrTy(), b_.getInt32Ty(), b_.getInt64Ty()});
-            auto *zero = b_.CreateCall(search, {bytes, b_.getInt32(0), size});
-            auto *ready = block("cstring.valid"), *failed = block("cstring.invalid");
-            b_.CreateCondBr(b_.CreateIsNull(zero), ready, failed);
-            b_.SetInsertPoint(failed);
-            fail_path(ExceptionCategory::type_assertion_failed, expr.at);
-            b_.SetInsertPoint(ready);
-          }
-          return discard ? empty_scalar() : view;
-        }
+        if (fact.check_c_string) check_c_string(view, expr.at);
+        return discard ? empty_scalar() : view;
       }
       {
         const auto &input = ungrouped_expression(operand);

@@ -456,6 +456,7 @@ struct Expression {
   std::vector<std::unique_ptr<Expression>> case_bindings;
   std::unique_ptr<PipelineEndpoints> endpoints = {};
   bool initializer_block = false;
+  bool intrinsic_region = false;
   InitializerSyntax initializer_syntax = InitializerSyntax::single_or_empty;
   SourceSpan span = {};
   bool constructor_arguments = false;
@@ -464,7 +465,7 @@ struct Expression {
   // Explicit exception and native handle placement follows initializer operands in children.
   ExceptionPlacement exception_placement = ExceptionPlacement::default_region;
   const Expression *construction_initializer() const {
-    if (kind == Kind::make_region && annotation)
+    if (intrinsic_region)
       return initializer_block && !children.empty() && children.back()->kind == Kind::block
           ? children.back().get() : nullptr;
     const auto index = construction_type_query ? 1u : 0u;
@@ -472,14 +473,16 @@ struct Expression {
         ? children[index].get() : nullptr;
   }
   std::span<const std::unique_ptr<Expression>> region_options() const {
-    if (kind != Kind::make_region || !annotation || !construction_initializer()) return {};
-    return std::span(children).first(children.size() - 1);
+    if (!intrinsic_region) return {};
+    const size_t first = initializer_block ? 0 : 1;
+    const size_t end = children.size() - (initializer_block ? 1 : 0);
+    return std::span(children).subspan(first, end - first);
   }
   std::span<const std::unique_ptr<Expression>> initializer_items() const {
     if (kind == Kind::make_exception &&
         (exception_placement == ExceptionPlacement::capacity || exception_placement == ExceptionPlacement::cause))
       return std::span(children).first(children.size() - 1);
-    if (kind != Kind::make_object && (kind != Kind::make_region || !annotation)) return children;
+    if (kind != Kind::make_object && !intrinsic_region) return children;
     if (kind == Kind::make_object && constructor_arguments) return children;
     const auto *block = construction_initializer();
     if (!block) return {};
@@ -2023,17 +2026,25 @@ class Parser {
     return finish_exception_construction(std::move(expr));
   }
 
-  Expr region_construction(const Token &token) {
+  Expr region_construction(const Token &token, bool read_only) {
     auto result = make(Expression::Kind::make_region, token);
-    const auto name = ordinary_name();
-    if (take(":")) {
-      result->owner_name = name.text;
-      result->annotation = parse_type();
-    } else result->annotation = Type{Type::named, name.text};
+    result->intrinsic_region = true;
+    result->read_only = read_only;
+    bool opens_image = false;
     if (is("(")) {
       arguments(*result, false);
+      opens_image = !result->children.empty() &&
+          result->children.front()->kind != Expression::Kind::named_argument &&
+          !result->children.front()->syntax_error;
+      if (opens_image) {
+        if (!read_only || result->children.size() != 2 ||
+            result->children.back()->kind != Expression::Kind::named_argument ||
+            result->children.back()->text != "ptr_bits" || result->children.front()->spread)
+          fail(token.at, "open a DBMR with 'make const region(path, width -> ptr_bits)'");
+        if (is("{")) fail(peek().at, "opening a DBMR takes no root initializers");
+      }
       std::set<std::string_view> options;
-      for (const auto &argument : result->children) {
+      for (const auto &argument : std::span(result->children).subspan(opens_image ? 1 : 0)) {
         if (argument->syntax_error) continue;
         if (argument->kind != Expression::Kind::named_argument || argument->children.size() != 1 ||
             argument->children.front()->spread)
@@ -2044,6 +2055,15 @@ class Parser {
         if (!options.insert(label).second)
           fail(argument->at, "duplicate built-in region option '" + label + "'");
       }
+    }
+    if (opens_image) return result;
+    if (peek().kind == TokenKind::identifier) {
+      const auto name = ordinary_name();
+      if (take(":")) {
+        result->owner_name = name.text;
+        result->annotation = parse_type();
+      } else result->annotation = Type{Type::named, name.text};
+      if (is("(")) fail(peek().at, "put intrinsic region options directly after 'region'");
     }
     result->initializer_block = true;
     result->children.push_back(block(true));
@@ -2379,9 +2399,14 @@ class Parser {
       return expr;
     }
     if (take("make")) {
-      if (is("region") && tokens_[cursor_ + 1].kind == TokenKind::identifier && !is("in", 1)) {
+      if (is("const") && is("region", 1)) {
+        expect("const");
         expect("region");
-        return region_construction(token);
+        return region_construction(token, true);
+      }
+      if (is("region") && !is("in", 1)) {
+        expect("region");
+        return region_construction(token, false);
       }
       if (is("exception") && tokens_[cursor_ + 1].kind == TokenKind::identifier && !is("in", 1)) {
         expect("exception");

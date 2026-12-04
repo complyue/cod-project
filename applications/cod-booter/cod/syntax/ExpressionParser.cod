@@ -122,6 +122,8 @@ func expected_region_option() -> UInt8 { return 115:UInt8; }
 func retired_region_capacity() -> UInt8 { return 233:UInt8; }
 func unknown_region_option() -> UInt8 { return 234:UInt8; }
 func duplicate_region_option() -> UInt8 { return 235:UInt8; }
+func misplaced_region_options() -> UInt8 { return 246:UInt8; }
+func expected_dbmr_open_inputs() -> UInt8 { return 247:UInt8; }
 func expected_assertion_message() -> UInt8 { return 51:UInt8; }
 func unsupported_case_pattern() -> UInt8 { return 48:UInt8; }
 func invalid_throwing_case_arm() -> UInt8 { return 49:UInt8; }
@@ -2427,7 +2429,7 @@ func append_region_option(nodes:ExprNodes in A, result:ParseResult in R, operand
 }
 
 func parse_region_options(source:const SourceBytes in S, tokens:const Tokens in T,
-                          nodes:ExprNodes in A, result:ParseResult in R, past:UInt64) -> UInt64
+                          nodes:ExprNodes in A, result:ParseResult in R, past:UInt64, opening:bool) -> UInt64
     where {const owner S, const owner T, owner A, owner R} {
     val previous <- no_node();
     val hint_seen <- false;
@@ -2443,12 +2445,10 @@ func parse_region_options(source:const SourceBytes in S, tokens:const Tokens in 
     val kind <- 0:UInt8;
     val separator <- 0:UInt8;
     for (unused in result.next .. past) {
-        parse_expression_at(source, tokens, nodes, result, past, 1:UInt8);
-        if (result.diagnostic != 0:UInt8) return no_node();
         operand <- result.root;
         arrow <- result.next;
         if (!punct_pair_at(source, tokens, arrow, past, MINUS, GREATER_THAN) || arrow + 1:UInt64 >= past) {
-            result.diagnostic <- expected_region_option();
+            result.diagnostic <- if (opening) { expected_dbmr_open_inputs() } else { expected_region_option() };
             return no_node()
         };
         result.next <- arrow + 1:UInt64;
@@ -2457,6 +2457,10 @@ func parse_region_options(source:const SourceBytes in S, tokens:const Tokens in 
         is_limit <- max_capacity_word(source, tokens[result.next]);
         is_width <- ptr_bits_word(source, tokens[result.next]);
         is_publication <- publish_hint_word(source, tokens[result.next]);
+        if (opening && !is_width) {
+            result.diagnostic <- expected_dbmr_open_inputs();
+            return no_node()
+        };
         if (!is_hint && !is_limit && !is_width && !is_publication) {
             result.diagnostic <- unknown_region_option();
             return no_node()
@@ -2481,24 +2485,43 @@ func parse_region_options(source:const SourceBytes in S, tokens:const Tokens in 
         result.next <- result.next + 1:UInt64;
         separator <- punct_at(source, tokens, result.next, past);
         if (separator == RIGHT_PAREN) return previous;
+        if (opening) { result.diagnostic <- expected_dbmr_open_inputs(); return no_node() };
         if (separator != COMMA) { result.diagnostic <- expected_argument_separator(); return no_node() };
-        result.next <- result.next + 1:UInt64
+        result.next <- result.next + 1:UInt64;
+        parse_expression_at(source, tokens, nodes, result, past, 1:UInt8);
+        if (result.diagnostic != 0:UInt8) return no_node()
     };
     result.diagnostic <- expected_argument_separator();
     return no_node()
 }
 
 func parse_region_construction(source:const SourceBytes in S, tokens:const Tokens in T,
-                               nodes:ExprNodes in A, result:ParseResult in R, past:UInt64, first:UInt64) -> void
+                               nodes:ExprNodes in A, result:ParseResult in R, past:UInt64, first:UInt64,
+                               readonly:bool) -> void
     where {const owner S, const owner T, owner A, owner R} {
     result.next <- result.next + 1:UInt64;
-    if (!parse_identifier(source, tokens, nodes, result, past, expected_type())) return;
-    val schema <- result.root;
+    ref schema = make NoLink {};
+    ref path = make NoLink {};
     ref options = make NoLink {};
+    ref initializers = make NoLink {};
+    val opening <- false;
     if (punct_at(source, tokens, result.next, past) == LEFT_PAREN) {
         result.next <- result.next + 1:UInt64;
         if (punct_at(source, tokens, result.next, past) != RIGHT_PAREN) {
-            val last <- parse_region_options(source, tokens, nodes, result, past);
+            parse_expression_at(source, tokens, nodes, result, past, 1:UInt8);
+            if (result.diagnostic != 0:UInt8) return;
+            opening <- !punct_pair_at(source, tokens, result.next, past, MINUS, GREATER_THAN);
+            if (opening) {
+                if (!readonly || punct_at(source, tokens, result.next, past) != COMMA) {
+                    result.diagnostic <- expected_dbmr_open_inputs();
+                    return
+                };
+                path = make LinkTo { node <- make NodeId { revision <- result.revision; index <- result.root } };
+                result.next <- result.next + 1:UInt64;
+                parse_expression_at(source, tokens, nodes, result, past, 1:UInt8);
+                if (result.diagnostic != 0:UInt8) return
+            };
+            val last <- parse_region_options(source, tokens, nodes, result, past, opening);
             if (result.diagnostic != 0:UInt8) return;
             options = make LinkTo { node <- make NodeId { revision <- result.revision; index <- last } };
             {}
@@ -2509,13 +2532,31 @@ func parse_region_construction(source:const SourceBytes in S, tokens:const Token
         };
         result.next <- result.next + 1:UInt64
     };
-    parse_braced_items(source, tokens, nodes, result, past, (ConstructorInitializerItem:BlockItemMode));
-    if (result.diagnostic != 0:UInt8) return;
-    val initializers <- result.root;
-    append_syntax_node(nodes, result, first, syntax_past(nodes, result.used, initializers), make RegionConstruction {
-        schema <- make NodeId { revision <- result.revision; index <- schema; };
+    if (opening) {
+        if (punct_at(source, tokens, result.next, past) == LEFT_BRACE) {
+            result.diagnostic <- expected_dbmr_open_inputs();
+            return
+        }
+    } else {
+        if (result.next < past && tokens[result.next].kind == identifier()) {
+            if (!parse_identifier(source, tokens, nodes, result, past, expected_type())) return;
+            schema = make LinkTo { node <- make NodeId { revision <- result.revision; index <- result.root } };
+            if (punct_at(source, tokens, result.next, past) == LEFT_PAREN) {
+                result.diagnostic <- misplaced_region_options();
+                return
+            }
+        };
+        parse_braced_items(source, tokens, nodes, result, past, (ConstructorInitializerItem:BlockItemMode));
+        if (result.diagnostic != 0:UInt8) return;
+        initializers = make LinkTo { node <- make NodeId { revision <- result.revision; index <- result.root } };
+        {}
+    };
+    append_syntax_node(nodes, result, first, tokens[result.next - 1:UInt64].past, make RegionConstruction {
+        schema <- schema;
         options <- options;
-        initializers <- make NodeId { revision <- result.revision; index <- initializers; };
+        path <- path;
+        initializers <- initializers;
+        readonly <- readonly;
     });
 }
 
@@ -2600,8 +2641,14 @@ func parse_construction(source:const SourceBytes in S, tokens:const Tokens in T,
     val first <- tokens[result.next].first;
     result.next <- result.next + 1:UInt64;
     val at <- result.next;
-    if (at + 1:UInt64 < past && region_word(source, tokens[at]) && tokens[at + 1:UInt64].kind == identifier()) {
-        parse_region_construction(source, tokens, nodes, result, past, first);
+    val readonly_region <- at + 1:UInt64 < past && const_word(source, tokens[at]) && region_word(source, tokens[at + 1:UInt64]);
+    if (readonly_region) {
+        result.next <- at + 1:UInt64;
+        parse_region_construction(source, tokens, nodes, result, past, first, true);
+        return
+    };
+    if (at + 1:UInt64 < past && region_word(source, tokens[at]) && !in_word(source, tokens[at + 1:UInt64])) {
+        parse_region_construction(source, tokens, nodes, result, past, first, false);
         return;
     };
     val owning_handle <- at + 1:UInt64 < past && own_word(source, tokens[at]) && handle_word(source, tokens[at + 1:UInt64]);

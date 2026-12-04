@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-04 — Acquire private DBMR backing and migrate intrinsic region construction
+
+<a id="k-intrinsic-dbmr-native-and-construction-20261204"></a>
+**K-INTRINSIC-DBMR-NATIVE-AND-CONSTRUCTION-20261204.** The Linux runtime acquires and grows an unnamed private builder and can publish from either RAM or file backing. Native publication retains the graph, writes a bounded completion trailer and links the completed inode without replacing an existing file. Readonly open checks the same opened inode against the supplied schema identity and validator before granting access. The linked controls cover both widths, the 4 GiB graph boundary, interrupted publication, competing installation, an older reader surviving publication, and refusal and cleanup. [Private backing](https://github.com/complyue/cod-project/commit/ff83234a3e22a21b40e44d401cf2da56489d37cb) · [Image completion and validation](https://github.com/complyue/cod-project/commit/808d3bc4285714fc0f421b748ea0bacc34bc385b)
+
+The seed translates `publish_hint` and retains the selected path across movement during a later option. Its linked catalog distinguishes an explicit budget refusal, space or quota exhaustion, and unchecked `BackingIOError` at private acquisition and growth. Both compilers bind a fresh region from the receiving schema. The workspace factory and multiple-root Reuse workload use the new spelling. The latter passes at the exact recorded budgets, with refusal one byte below them, in both pointer widths. Both readers recognize the readonly DBMR open grammar. Checked `publish_hint`, compiler-generated image identities and validators, and source publication and open execution remain in development. [P-856](design/DesignAuthorityRegistry.md#p-856) · [P-857](design/DesignAuthorityRegistry.md#p-857) · [Compiler parsing](applications/cod-booter/docs/ModuleGraph.md#parsing-the-graph-region)
+
 ## 2026-12-04 — Classify I/O faults acquiring or growing private DBMR backing
 
 <a id="h-dbmr-backing-io-error-20261204"></a>
