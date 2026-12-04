@@ -2,9 +2,11 @@
 
 <a id="collections-and-builtin-containers"></a>
 
-Design revision 46 · 2026-12-04 · Source design draft
+Design revision 47 · 2026-12-04 · Source design draft
 
 ## Design authority
+
+R47 records the [abstract map and bundled dictionary](#maps-and-dictionaries) under [P-865](DesignAuthorityRegistry.md#p-865). R46/P-863 is **refined** for the public keyed collection. P-797 is **continued** for the concrete dictionary’s key storage, value loans and iteration order. Check the same catalog lookup through two providers and first-seen order through the dictionary. [User decision](../CHANGELOG.md#h-map-and-dict-20261204)
 
 R46 **continues** [R45](https://github.com/complyue/cod-project/blob/fde0303eaed7ce22ee914ce1398ad782f0c8969f/design/CollectionsAndBuiltinContainers.md#public-names) and [P-863](DesignAuthorityRegistry.md#p-863) for the public names. The implementation note follows the bundled prototype’s lowercase export. The two spellings retain distinct type identities and the existing index, placement and Reuse contracts continue. [Delivery and acceptance](../CHANGELOG.md#k-bundled-vector-name-20261204)
 
@@ -106,14 +108,14 @@ A catalog reader needs three different answers about A, F, B, F. Traversing the 
 | Caller and provider | First-edition calls | Item, access and outcome |
 | --- | --- | --- |
 | Packing slip or editor reading a pinned sequence of sheet keys | `len(xs)`, `visit(xs) (index, item) => { … }`, `xs[i]` for an indexed provider | The index is in the provider's declared domain. Visit all occurrences in order, including duplicates. A read in bits context returns the value. A borrow requires an addressable element and follows the provider's actual owner and access. An editor constructs the next revision in the chosen order. |
-| Stock reservation with bundled `map[K,V]` | `lookup(tally, key)`, `put(tally, key, value)`, `remove(tally, key)`, `len(tally)`, `visit(tally) (key, value) => { … }` | Lookup yields a nullable loan of the stored V, readonly through a readonly map. Put returns void on successful insertion or update. Remove returns a Boolean indicating whether a member was removed. Visit yields const K and, for a writable receiver, writable V. Enumeration follows insertion order. |
-| First-seen sheet checklist with bundled `set[K]` | `contains(seen, key)`, `add(seen, key)`, `remove(seen, key)`, `len(seen)`, `visit(seen) (key) => { … }` | Add and remove return true on a membership change. Equal keys share one position. Insertion stores K under the same equality, hash, transfer and const-access rules as a map key. A readonly set permits membership and traversal. Failed key preparation or growth preserves the previous members and order. |
+| Stock reservation through `map[K,V]`, with a bundled `dict[K,V]` tally | `lookup(tally, key)`, `put(tally, key, value)`, `remove(tally, key)`, `len(tally)`, `visit(tally) (key, value) => { … }` | Lookup yields a nullable loan of the stored V, readonly through a readonly map. Put returns void on successful insertion or update. Remove returns a Boolean indicating whether a member was removed. Visit yields const K and, for a writable receiver, writable V. The dictionary enumerates in insertion order. |
+| First-seen sheet checklist with bundled `set[K]` | `contains(seen, key)`, `add(seen, key)`, `remove(seen, key)`, `len(seen)`, `visit(seen) (key) => { … }` | Add and remove return true on a membership change. Equal keys share one position. Insertion stores K under the same equality, hash, transfer and const-access rules as a dictionary key. A readonly set permits membership and traversal. Failed key preparation or growth preserves the previous members and order. |
 | FIFO packing station and LIFO declaration walk with bundled `deque[T]` | `push_back(q, item)` with `pop_front(q)` for FIFO. `push_back(s, item)` with `pop_back(s)` for LIFO. The deque also provides `push_front`. | A push prepares the value in the deque owner before linking the node. Failure leaves both endpoints intact. Pop on a writable deque yields a nullable pointer to a detached item slot, including for the last item. A later push cannot recycle that slot. |
 | Availability bins backed by a builtin named array | `bins.size`, `bins[row]`, `bins[row] <- count` | One fixed declared index domain. Reading and writing the last row succeeds. A same-width index of a different strict domain rejects. A checked out-of-range destination fails before evaluating the RHS. |
 | Two figures reading a column through abstract `series` | `len(column)`, `column[i]` in value context for a logical ordinal, ordered `visit` derived from those reads | For the first numeric consumer the value is an independent sample. An ordinary column and a strided or computed view can serve the same read. The data source supplies row correspondence. See [series](#series-as-a-container-abstraction). |
 | Totals, removal and optional results | `fold(xs, seed) (acc, item) => { … }`; provider-specific `take_at(xs, i)` and `drain(xs)`; bundled `Maybe` for a tagged optional payload | Fold follows visitation order and returns the seed on empty input. Removal requires structural write access. A consuming handoff commits one removal and leaves the suffix on early exit. Select a pointer result for a slot loan, and `Maybe` when absence must be distinguished from a present nullable item. |
 
-The tally operations have different access requirements. In a map owned by `O`, a writable lookup can yield `ptr V in O`, while a readonly lookup yields `ptr const V in O`. The lookup key is read under its own actual owner. Probing grants no write access to it. Creating an entry needs storage in the map owner, and a hash match can require comparing the keys before insertion. The set uses the same key rules. Deque pushes likewise need the destination owner's allocation permission. The [existing deque signatures](../applications/cod-booter/cod/Deque/__modu__.cod) admit pop with structural write access and no fresh allocation.
+The tally operations have different access requirements. In a map owned by `O`, a writable lookup can yield `ptr V in O`, while a readonly lookup yields `ptr const V in O`. The lookup key is read under its own actual owner. Probing grants no write access to it. Creating an entry needs storage in the map owner, and the bundled dictionary compares keys when hashes collide. The set uses the same key rules. Deque pushes likewise need the destination owner's allocation permission. The [existing deque signatures](../applications/cod-booter/cod/Deque/__modu__.cod) admit pop with structural write access and no fresh allocation.
 
 The `UInt32` default applies to the public axis of `array[E]` and `vector[E]`. The tally and checklist take a key of type `K`. Deque callers select the front or back by operation name. A named array declares its own index type, and `len` counts members independently of any key or position type. [Static array literals](#static-array-literals)
 
@@ -129,7 +131,7 @@ Use **builtin** for forms whose semantics CoD defines directly, such as the one-
 
 ### Public names
 
-Choose the vocabulary a caller recognizes at the point of use. The bundled sequence, deque, associative table, membership set and plotting interface are `vector`, `deque`, `map`, `set` and `series`. A caller can select the CoD `vector` and a Julia-facing `Vector` in the same module. The [bundled Reuse prototype](../cod/library/reuse/vector/__modu__.cod) exports `vector`. The tagged optional follows its familiar constructor vocabulary, `Maybe`, `Just` and `Nothing`. Select the native array as `CArray`, the Julia array as `Array`, and use the intrinsic `array` for a CoD array. FIFO and LIFO callers use the two ends of `deque`. Matrix and tensor vocabulary belongs to the providing library. [Array vocabulary](JuliaPackagePortability.md#library-defined-arrays-and-the-native-c-boundary) · [Collection inventory](#first-edition-scope)
+Choose the vocabulary a caller recognizes at the point of use. Use `vector`, `deque` and `set` for the bundled containers. The keyed interface is `map`, its bundled dictionary is `dict`, and the plotting interface is `series`. A caller can select the CoD `vector` and a Julia-facing `Vector` in the same module. The [bundled Reuse prototype](../cod/library/reuse/vector/__modu__.cod) exports `vector`. The tagged optional follows its familiar constructor vocabulary, `Maybe`, `Just` and `Nothing`. Select the native array as `CArray`, the Julia array as `Array`, and use the intrinsic `array` for a CoD array. FIFO and LIFO callers use the two ends of `deque`. Matrix and tensor vocabulary belongs to the providing library. [Array vocabulary](JuliaPackagePortability.md#library-defined-arrays-and-the-native-c-boundary) · [Collection inventory](#first-edition-scope)
 
 ### Filesystem paths
 
@@ -176,7 +178,7 @@ Take edition E42 with sheet occurrences A, F, B, F in packing order. Fulfillment
 | --- | --- | --- |
 | Packing slip | Traverse occurrences in order. | Emit A, F, B, F. The same sheet key can occur at two positions. |
 | Stock reservation | Look up and update a count for each key in writable scratch. | The tally is A → 1, F → 2, B → 1. A lookup for absent K yields null. A stored zero is a present value. |
-| Distinct-sheet report | Where the tally exists, enumerate its keys. An editorial reader preparing the first-seen sheet checklist without quantities can build an insertion-ordered set directly. | Both emit A, F, B, in order of first appearance. |
+| Distinct-sheet report | Where a `dict` tally exists, enumerate its keys. An editorial reader preparing the first-seen sheet checklist without quantities can build an insertion-ordered set directly. | Both emit A, F, B, in order of first appearance. |
 | Editor | Address the occurrence by its position in the pinned revision. | Moving the last F to the front gives F, A, F, B. Identifying it only by sheet key would also match the earlier F. |
 
 For the two read-only openings, resolve an occurrence through its own catalog owner. Count by sheet key across openings. A pointer to a sheet in the fulfillment opening cannot stand in for a pointer in the editorial opening. The tally stores its key under the existing [map key contract](#interned-map-keys-and-iteration). Enumeration lends a const key even where the count is writable.
@@ -196,13 +198,21 @@ visit(slip) (position, sheet) => {
 visit(tally) (sheet, count) => { write_quantity(sheet, count) }
 ```
 
-Preparing a new map entry completes the key transfer, value initialization and any growth needed before publishing membership or an order position. Failure leaves earlier entries, their order and successful caller effects intact. Updating an existing entry keeps its selected value slot. Removing an absent key returns false. Removing a present key ends membership. Existing loans keep their ordinary owner, type and access rules. A client needing the count it saw before an update copies it. The same prepare-before-publication rule applies to set insertion.
+Preparing a new dictionary entry completes the key transfer, value initialization and any growth needed before publishing membership or an order position. Failure leaves earlier entries, their order and successful caller effects intact. Updating an existing entry keeps its selected value slot. Removing an absent key returns false. Removing a present key ends membership. Existing loans keep their ordinary owner, type and access rules. A client needing the count it saw before an update copies it. The same prepare-before-publication rule applies to set insertion.
 
-### Insertion-ordered map and set
+### Maps and dictionaries
 
-The [bundled map](#interned-map-keys-and-iteration) already specifies insertion order. The bundled set provides the same iteration order. A successful insertion of a new key or member appends it. Updating an equal map key or adding an equal set member again preserves its first position. Deletion removes that position. Reinsertion appends at the end. Rehashing preserves the visible order. A membership query consumes only equality and hashing.
+`map[K,V]` is a nominal abstract type family. The bundled data type family `dict[K,V]` explicitly conforms to it. A stock reservation can take any provider satisfying `M <: map[K,V]` and ask for a quantity by key. It uses the ordinary `lookup`, `put`, `remove`, `len` and `visit` operations under the actual owner and access permissions. A miss yields null. A hit borrows the stored value under the provider’s owner, and iteration lends a const key for each entry. The abstract contract leaves the traversal order to the provider. [Explicit nominal conformance](DomainLanguageDesign.md#type-families-and-member-types)
 
-For the catalog, add A, F, B, F. Both the map’s keys and the set iterate A, F, B. The tally for F is two. Remove F, then insert F again: both iterate A, B, F. Exercise distinct keys with identical hashes and a growth that rebuilds the index between insertions. A failed insertion must preserve every previously published member and its position. The editorial checklist can store keys alone. The packing report can enumerate its existing tally.
+The packing report needs first-seen order and can build its tally in a `dict`. With A, F, B, F, the same abstract lookup returns two for F from that dictionary and from a conforming key-sorted provider. A traversal of the dictionary yields A, F, B. A provider ordered by ascending spelling can yield A, B, F. Passing the dictionary through a `map` view preserves its actual traversal behavior. Code promising first-seen order needs that guarantee from the provider it accepts.
+
+<a id="insertion-ordered-map-and-set"></a>
+
+### Insertion-ordered dict and set
+
+The [bundled dictionary](#interned-map-keys-and-iteration) and bundled set guarantee insertion order. A successful insertion of a new key or member appends it. Updating an equal map key or adding an equal set member again preserves its first position. Deletion removes that position. Reinsertion appends at the end. Rehashing preserves the visible order. A membership query consumes only equality and hashing.
+
+For the catalog, add A, F, B, F. Both the dictionary’s keys and the set iterate A, F, B. The tally for F is two. Remove F, then insert F again: both iterate A, B, F. Exercise distinct keys with identical hashes and a growth that rebuilds the index between insertions. A failed insertion must preserve every previously published member and its position. The editorial checklist can store keys alone. The packing report can enumerate its existing tally.
 
 **What Python established.** Python 3.7 guaranteed insertion order for `dict`. Its builtin `set` remains unordered. CPython 3.6 separately reported that its compact dict used 20–25% less memory than the 3.5 implementation. The 2017 discussion also compared a prototype `OrderedDict` built on the compact dict with the existing `OrderedDict`: the prototype used about half the memory and iterated about twice as fast. Construction improved, while `move_to_end` and comparison were slower. These figures have different baselines. [Python 3.7 decision](https://docs.python.org/3/whatsnew/3.7.html#summary-release-highlights) · [Python set contract](https://docs.python.org/3/library/stdtypes.html#set-types-set-frozenset) · [CPython 3.6 memory result](https://docs.python.org/3/whatsnew/3.6.html#new-dict-implementation) · [Prototype results and decision](https://mail.python.org/pipermail/python-dev/2017-December/151283.html)
 
@@ -278,7 +288,7 @@ A zero-length `UInt64[]` selects a present readonly array in `static`. `Nothing`
 
 ### Container pointer results
 
-The generic deque and map store value items. Their ordinary type-only parameters take types, and each field declaration chooses its storage mode. A family can expressly [declare the modes of an element parameter](DomainLanguageDesign.md#element-modes-and-placement-in-a-family-head). Using a type argument grants only the [construction and transfer operations](ConstructionAndAcquisition.md#storage-eligibility-and-payload-transfer) available for that type. A finite-bits sum such as the booter’s `PackageResolution` transfers its tag and active payload.
+The bundled deque and dictionary store value items. Their ordinary type-only parameters take types, and each field declaration chooses its storage mode. A family can expressly [declare the modes of an element parameter](DomainLanguageDesign.md#element-modes-and-placement-in-a-family-head). Using a type argument grants only the [construction and transfer operations](ConstructionAndAcquisition.md#storage-eligibility-and-payload-transfer) available for that type. A finite-bits sum such as the booter’s `PackageResolution` transfers its tag and active payload.
 
 Deque pop and map lookup return a nullable pointer to **item storage**. Empty or missing gives null. On success the caller receives the item slot with its actual owner and permitted access and may match the result once in a [case](DomainLanguageDesign.md#case-expressions-and-branch-local-variables).
 
@@ -291,13 +301,13 @@ The [defining type’s reuse policy](RegionalOwnership.md#intrinsic-field-select
 
 ## Public hash result
 
-A key type’s public `hash` overload returns `UInt64` on every target. A map may use fewer bits for its bucket index or cached fingerprint. Colliding hashes require key equality to distinguish entries. The width decision leaves the hash algorithm and any cross-version persistence guarantee to their own contracts.
+A key type’s public `hash` overload returns `UInt64` on every target. A hash-based provider may use fewer bits for its bucket index or cached fingerprint. Colliding hashes require key equality to distinguish entries. The width decision leaves the hash algorithm and any cross-version persistence guarantee to their own contracts.
 
 ## Interned map keys and iteration
 
-A `map[K,V]` interns each distinct key in its own storage. The key type supplies equality across actual owners and an owner-independent `UInt64` hash. Equal keys must have equal hashes. An optional ordering operation on `K` is independent of lookup and iteration.
+The bundled `dict[K,V]` interns each distinct key in its own storage. The key type supplies equality across actual owners and an owner-independent `UInt64` hash. Equal keys must have equal hashes. An optional ordering operation on `K` is independent of lookup and iteration.
 
-A successful first insertion stores the supplied key payload and appends an entry. Pure bits keys use ordinary bits transfer. For a key containing references, the applicable graph transfer constructs the stored key and its required data under the map's owner. Lookup and update can probe with a temporary key from another owner. Once insertion succeeds, ending the input loan or changing the caller’s original data leaves the stored key intact. A failed key transfer publishes no new entry or iteration position. [Bits and graph transfer](CallableViewsAndCaptures.md#copying-moving-and-graph-transfer)
+A successful first insertion stores the supplied key payload and appends an entry. Pure bits keys use ordinary bits transfer. For a key containing references, the applicable graph transfer constructs the stored key and its required data under the dictionary’s owner. Lookup and update can probe with a temporary key from another owner. Once insertion succeeds, ending the input loan or changing the caller’s original data leaves the stored key intact. A failed key transfer publishes no new entry or iteration position. [Bits and graph transfer](CallableViewsAndCaptures.md#copying-moving-and-graph-transfer)
 
 An equal-key update replaces only the value and keeps the original key payload and position. Deletion removes that position. A later successful insertion appends a new entry using the key supplied then. Iteration always provides const access to the stored key, including through its selected fields. A writable iteration interface may yield writable access to the value alongside that const key. The key continues to compare and hash consistently while stored.
 
