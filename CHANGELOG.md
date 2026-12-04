@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-04 — Preserve named-region layout after nominal declarations
+
+<a id="k-named-region-layout-order-20261204"></a>
+**K-NAMED-REGION-LAYOUT-ORDER-20261204.** The checked booter derives a named region’s backing layout from its declaration kind. A preceding nominal declaration with a parent previously left inspection data that suppressed the region’s object layout. The defect depended on declaration order and affected construction and projection even outside a catch.
+
+The original nominal catch reads a direct scalar root and releases the region once at both widths. The scalar-root catalog initializes and reads Boolean, UInt32 and UInt64 roots through first publication, guarded retry, name collision and typed reopening. [DBMR source and object delivery](applications/cod-booter/docs/ModuleGraph.md#seed-publication-and-typed-reopening)
+
 ## 2026-12-04 — Retry DBMR publication after a proved preparation failure
 
 <a id="k-checked-dbmr-publish-retry-20261204"></a>
