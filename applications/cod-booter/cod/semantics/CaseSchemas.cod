@@ -2831,7 +2831,7 @@ func prepare_region_roots(nodes:const ExprNodes in N, names:const NameBindings i
     -> bool where {const owner N, const owner B, const owner E, const owner W, const owner A, owner F, owner R} {
     ref acquisition = make RegionConstructionSites {
         schema <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node(); ptr_bits <- no_node();
-        publish_hint <- no_node(); initializers <- no_node();
+        publish_hint <- no_node(); path <- no_node(); initializers <- no_node(); readonly <- false;
     };
     ref declaration = make DeclarationSites {
         name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
@@ -2839,11 +2839,13 @@ func prepare_region_roots(nodes:const ExprNodes in N, names:const NameBindings i
     };
     if (schema >= used ||
         !inspect_region_construction(nodes, revision, used, input, acquisition) ||
-        names[acquisition.schema].kind != named_region_schema() ||
-        names[acquisition.schema].declaration != schema ||
+        (acquisition.schema != no_node() &&
+            (names[acquisition.schema].kind != named_region_schema() || names[acquisition.schema].declaration != schema)) ||
         inspect_declaration(nodes, revision, used, schema, declaration) != NamedRegion ||
         aggregate[schema].storage == UnprovedAggregate)
         return case_problem(report, input, unsupported_bits_construction());
+    if (acquisition.path != no_node())
+        return case_problem(report, input, 248:UInt8);
     if (acquisition.publish_hint != no_node())
         return case_problem(report, acquisition.publish_hint, 236:UInt8);
     val maximum <- acquisition.max_capacity;

@@ -914,9 +914,17 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
     ref acquisition_site = make RegionConstructionSites {
         schema <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node(); ptr_bits <- no_node();
-        publish_hint <- no_node(); initializers <- no_node();
+        publish_hint <- no_node(); path <- no_node(); initializers <- no_node(); readonly <- false;
     };
     if (inspect_region_construction(nodes, revision, used, at, acquisition_site)) {
+        if (acquisition_site.path != no_node()) {
+            inherit_context(sites, at, acquisition_site.path, guard, incoming, replacing);
+            inherit_context(sites, at, acquisition_site.ptr_bits, guard, incoming, replacing);
+            if (facts[acquisition_site.path].kind == never_result()) {
+                (sites[acquisition_site.ptr_bits].event <- skipped_operand()):void
+            };
+            return
+        };
         val previous <- no_node();
         val option <- no_node();
         val numeric <- no_node();
@@ -1491,10 +1499,10 @@ func operands_can_complete(nodes:const ExprNodes in N, sites:const CompletionSit
     };
     ref acquisition_site = make RegionConstructionSites {
         schema <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node(); ptr_bits <- no_node();
-        publish_hint <- no_node(); initializers <- no_node();
+        publish_hint <- no_node(); path <- no_node(); initializers <- no_node(); readonly <- false;
     };
     if (inspect_region_construction(nodes, revision, used, at, acquisition_site))
-        return can_continue(sites, acquisition_site.capacity_hint) && can_continue(sites, acquisition_site.max_capacity) &&
+        return can_continue(sites, acquisition_site.path) && can_continue(sites, acquisition_site.capacity_hint) && can_continue(sites, acquisition_site.max_capacity) &&
             can_continue(sites, acquisition_site.ptr_bits) && can_continue(sites, acquisition_site.publish_hint) && can_continue(sites, acquisition_site.initializers);
     ref holder = make RegionBindingSites {
         name <- no_node(); schema <- no_node(); input <- no_node(); readonly <- false;
@@ -2191,7 +2199,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         val owner_site <- facts[at].allocation_owner;
         ref acquisition = make RegionConstructionSites {
             schema <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node(); ptr_bits <- no_node();
-            publish_hint <- no_node(); initializers <- no_node()
+            publish_hint <- no_node(); path <- no_node(); initializers <- no_node(); readonly <- false
         };
         val regional <- managed || region_holder_access(nodes, owner_site) != NotRegionHolder ||
             inspect_region_construction(nodes, revision, used, owner_site, acquisition);
@@ -3124,7 +3132,7 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
     val backing_failure <- false;
     ref region_site = make RegionConstructionSites {
         schema <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node(); ptr_bits <- no_node();
-        publish_hint <- no_node(); initializers <- no_node();
+        publish_hint <- no_node(); path <- no_node(); initializers <- no_node(); readonly <- false;
     };
     val broad_rethrow <- false;
     val replacement <- false;

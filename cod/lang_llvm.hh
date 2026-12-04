@@ -730,7 +730,7 @@ class LLVMEmission {
     b_.SetInsertPoint(no_space);
     fail_path(ExceptionCategory::disk_space_exhausted, at);
     b_.SetInsertPoint(io_failed);
-    fail_path(ExceptionCategory::io_exception, at);
+    fail_path(ExceptionCategory::backing_io, at);
     b_.SetInsertPoint(ready);
   }
   llvm::Value *allocate_lexical_extent(llvm::Value *owner, llvm::Value *bytes, std::uint64_t alignment,
@@ -4186,7 +4186,7 @@ class LLVMEmission {
       b_.SetInsertPoint(no_space);
       fail_path(ExceptionCategory::disk_space_exhausted, make.at);
       b_.SetInsertPoint(io_failed);
-      fail_path(ExceptionCategory::io_exception, make.at);
+      fail_path(ExceptionCategory::backing_io, make.at);
     }
     b_.SetInsertPoint(invalid);
     fail_path(ExceptionCategory::invalid_capacity, make.at);

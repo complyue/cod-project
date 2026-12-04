@@ -42,7 +42,8 @@
   ENTRY(rethrown_error, RethrownError, 15, 0) \
   ENTRY(inexact, InexactError, 16, 0) \
   ENTRY(io_exception, IOException, 17, 1) \
-  ENTRY(disk_space_exhausted, DiskSpaceExhaustedError, 18, 0)
+  ENTRY(disk_space_exhausted, DiskSpaceExhaustedError, 18, 0) \
+  ENTRY(backing_io, BackingIOError, 19, 0)
 
 /* An identity is read with its kind. These records describe publications
    during checking, independently of a compiler's runtime symbol table. */
