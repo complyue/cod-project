@@ -1460,7 +1460,11 @@ class BodyExtraction {
            at, "seed has no lexical shadow of an owner name");
   }
 
-  static Local add_input(BoundBody &body, const Parameter &parameter, const Type &type,
+  static bool named_array(const CheckedProgram &program, const Type &type) {
+    return type.kind == Type::array && program.arrays.at(type.identity).source != &intrinsic_array_family();
+  }
+
+  static Local add_input(const CheckedProgram &program, BoundBody &body, const Parameter &parameter, const Type &type,
                          ArgumentMode mode, size_t owner, bool initializer = false) {
     const bool value = mode != ArgumentMode::borrowed_ref && mode != ArgumentMode::borrowed_ptr &&
                        mode != ArgumentMode::borrowed_handle;
@@ -1478,6 +1482,7 @@ class BodyExtraction {
     binding.nullable = (mode == ArgumentMode::borrowed_ptr && !text_place) ||
         (parameter.selects_caller_ref_slot() && parameter.declaration_kind == "ptr") || initializer;
     binding.direct_text_place = text_place;
+    binding.array_selection_slot = parameter.selects_caller_ref_slot() && named_array(program, type);
     frame.inputs.push_back({*local.place, mode, parameter.selects_caller_place()});
     return local;
   }
@@ -1498,6 +1503,12 @@ class BodyExtraction {
             mode == ArgumentMode::borrowed_ptr) &&
            (type.kind == Type::array || scalar_type(type) ||
             (inline_aggregate_type(type) && program.bits_payload(type)));
+  }
+
+  static void expose_reference_slot(const CheckedProgram &program, CheckedBinding &binding) {
+    if (named_array(program, binding.type))
+      binding.array_selection_slot = true;
+    else binding.native_reference_slot = true;
   }
 
   size_t capture_owner(BoundBody &body, size_t actual, const Location &at, bool native_loan = false) {
@@ -1626,7 +1637,7 @@ class BodyExtraction {
     const bool live_handle_slot = native_lexical_loan && !source.fixed;
     if (live_handle_slot || ((live_view || delayed_ref || live_aggregate_slot) && !source.value_binding)) {
       parameter.caller_place = Parameter::CallerPlace::reference_slot;
-      source.native_reference_slot = true;
+      expose_reference_slot(declarations_.declarations_, source);
       if (live_handle_slot || outlined.delayed_defer || outlined.handler || feedback_loan || receiving_loan || direct ||
           (outlined.here && source.type.kind == Type::array))
         parameter.fixed_binding = source.fixed;
@@ -1635,7 +1646,7 @@ class BodyExtraction {
     const auto mode = argument_mode(parameter);
     expect(handle || captured_aggregate || ordinary_loan(declarations_.declarations_, parameter, mode, parameter.type),
            expr.at, "seed needs an admitted lexical capture input");
-    auto received = add_input(body, parameter, parameter.type, mode, input_owner(role));
+    auto received = add_input(declarations_.declarations_, body, parameter, parameter.type, mode, input_owner(role));
     received.native_attachment_owner = native_attachment_owner;
     outlined.captures.push_back({&expr, original, std::move(parameter), received});
     return received;
@@ -2401,7 +2412,7 @@ class BodyExtraction {
 
     void check_slot(const CheckedOperation &operation, const Location &at) const {
       check_slot(body_.instance.bindings, operation, at);
-      body_.instance.bindings.at(*operation.binding).native_reference_slot = true;
+      expose_reference_slot(declarations(), body_.instance.bindings.at(*operation.binding));
     }
 
     void bind_input(const Parameter &parameter, const Type &type) {
@@ -2431,7 +2442,7 @@ class BodyExtraction {
              parameter.at, "seed needs an admitted scalar, array, product, text or native handle formal");
       expect(std::ranges::find(owners(), parameter.name, &OwnerParameter::name) == owners().end(),
              parameter.at, "seed has no lexical shadow of an owner name");
-      const auto local = add_input(body_, parameter, type, mode, owner, method_ && method_->product_initializer);
+      const auto local = add_input(declarations(), body_, parameter, type, mode, owner, method_ && method_->product_initializer);
       const bool ordinary_borrow = method_ && !parameter.owner.empty() &&
           (mode == ArgumentMode::borrowed_read || mode == ArgumentMode::borrowed_ref);
       const bool ordinary_loan_transport = ordinary_borrow && transports_ordinary_loan(*method_);
@@ -2441,8 +2452,7 @@ class BodyExtraction {
         body_.instance.frame.inputs.back().regional_loan_owner = owner;
       if (ordinary_loan_transport && scalar_type(type) && !body_.input_placements.empty())
         body_.instance.frame.inputs.back().adaptive_scalar_owner = owner;
-      if (ordinary_borrow && !slot && ordinary_loan_callable(*method_) && type.kind == Type::array &&
-          declarations().arrays.at(type.identity).source != &intrinsic_array_family() &&
+      if (ordinary_borrow && !slot && ordinary_loan_callable(*method_) && named_array(declarations(), type) &&
           !body_.instance.frame.inputs.back().regional_loan_owner) {
         body_.instance.frame.inputs.back().adaptive_array_owner = owner;
         body_.instance.bindings.at(local.binding).adaptive_array_target = true;
@@ -6788,8 +6798,7 @@ class BodyExtraction {
       const bool regional_array = type.kind == Type::array && !nullable && owner_placement(owner) == OwnerPlacement::region &&
           (inline_regional_array || declarations().arrays.at(type.identity).source == &intrinsic_array_family());
       const auto placement = owner_placement(owner);
-      binding.adaptive_array_target = !receiving && !value && !nullable && type.kind == Type::array &&
-          declarations().arrays.at(type.identity).source != &intrinsic_array_family() &&
+      binding.adaptive_array_target = !receiving && !value && !nullable && named_array(declarations(), type) &&
           (placement == OwnerPlacement::region || (!placement && body_.instance.frame.owners.contains(owner)));
       if (!receiving && !value && !null && initial->view && !initial->prepared_reference &&
           (regional_array || body_.instance.frame.region_controllers.contains(owner))) {
@@ -14016,7 +14025,8 @@ class BodyExtraction {
       }
       body.instance.allocator_roles = completed[i].allocations;
       for (auto &input : body.instance.frame.inputs) {
-        if (!body.instance.bindings.at(body.instance.storage.at(input.place).binding).native_reference_slot) continue;
+        const auto &binding = body.instance.bindings.at(body.instance.storage.at(input.place).binding);
+        if (!binding.native_reference_slot || binding.array_selection_slot) continue;
         input.regional_loan_owner.reset();
         input.adaptive_scalar_owner.reset();
         input.adaptive_array_owner.reset();

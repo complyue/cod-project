@@ -65,6 +65,9 @@ class LLVMEmission {
   enum class ArrayBacking { inline_elements, foreign_loan };
   llvm::StructType *array_header_ =
       llvm::StructType::create(context_, {b_.getInt64Ty(), b_.getInt8Ty()}, "cod.array.header");
+  enum ArraySelectionField { array_selection_owner, array_selection_position };
+  llvm::StructType *array_selection_ =
+      llvm::StructType::create(context_, {b_.getPtrTy(), b_.getInt64Ty()}, "cod.array.selection");
   enum ExtentField { extent_offset, extent_bytes, extent_count, extent_before, extent_after };
   llvm::StructType *raw_extent_ = llvm::StructType::get(context_, std::vector<llvm::Type *>(5, b_.getInt64Ty()));
   // A regional offer stores a displacement from its own field slot and its exact byte length.
@@ -158,10 +161,11 @@ class LLVMEmission {
   std::vector<llvm::AllocaInst *> storage_;
   std::vector<StorageFormat> storage_formats_;
   struct RegionalLoan {
-    llvm::AllocaInst *controller;
-    llvm::AllocaInst *offset;
+    llvm::Value *controller;
+    llvm::Value *offset;
     Type type;
     bool may_be_direct = false;
+    llvm::Value *shared_slot = nullptr;
   };
   struct ArrayPlace {
     llvm::Value *position;
@@ -307,9 +311,14 @@ class LLVMEmission {
   llvm::Value *load(llvm::AllocaInst *place) { return b_.CreateLoad(place->getAllocatedType(), place); }
   llvm::Value *binding_slot(size_t id) {
     const auto &binding = bindings_.at(id);
-    if (binding.regional_loan) throw std::logic_error("regional loan has no native reference slot");
+    if (const auto &loan = binding.regional_loan) {
+      if (loan->shared_slot) return loan->shared_slot;
+      throw std::logic_error("regional loan has no native reference slot");
+    }
     return binding.reference_slot;
   }
+  llvm::Value *loan_controller(const RegionalLoan &loan) { return b_.CreateLoad(b_.getPtrTy(), loan.controller); }
+  llvm::Value *loan_position(const RegionalLoan &loan) { return b_.CreateLoad(b_.getInt64Ty(), loan.offset); }
   llvm::Value *resolve_selection(llvm::Value *owner, llvm::Value *position, llvm::Value *bytes, bool may_be_direct) {
     if (!may_be_direct) return region_address(owner, position, bytes);
     auto *prior = b_.GetInsertBlock();
@@ -328,8 +337,8 @@ class LLVMEmission {
   llvm::Value *binding_address(size_t id, std::optional<size_t> place) {
     const auto &binding = bindings_.at(id);
     if (const auto &loan = binding.regional_loan) {
-      auto *owner = load(loan->controller);
-      auto *offset = load(loan->offset);
+      auto *owner = loan_controller(*loan);
+      auto *offset = loan_position(*loan);
       const auto layout = graph_target_layout(loan->type);
       return resolve_selection(owner, offset, graph_size(layout, owner), loan->may_be_direct);
     }
@@ -646,7 +655,7 @@ class LLVMEmission {
     return data;
   }
   llvm::Value *native_region_owner(const Expression &operand) {
-    if (const auto *loan = bound_array_loan(operand)) return load(loan->controller);
+    if (const auto *loan = bound_array_loan(operand)) return loan_controller(*loan);
     const auto &owners = checked_.at(&operand).owners;
     if (owners.size() != 1) return null_pointer();
     const auto owner = *owners.begin();
@@ -2114,7 +2123,7 @@ class LLVMEmission {
     const auto &selection = ungrouped_expression(expr);
     if (selection.kind == Expression::Kind::name && fact.binding) {
       if (const auto &loan = bindings_.at(*fact.binding).regional_loan) {
-        auto *owner = load(loan->controller);
+        auto *owner = loan_controller(*loan);
         if (!loan->may_be_direct) return owner;
         return b_.CreateSelect(b_.CreateIsNull(owner), owner_identity(*fact.owners.begin(), expr.at), owner);
       }
@@ -4890,9 +4899,12 @@ class LLVMEmission {
   }
   ArrayPlace capture_array_place(const Expression &source, bool known_regional = false) {
     if (const auto *loan = bound_array_loan(source))
-      return {load(loan->offset), load(loan->controller), loan->may_be_direct, selected_owner(source)};
+      return {loan_position(*loan), loan_controller(*loan), loan->may_be_direct, selected_owner(source)};
     const auto selected = prepare_reference(source);
     if (!reachable()) return {};
+    return retain_array_place(source, selected, known_regional);
+  }
+  ArrayPlace retain_array_place(const Expression &source, const SelectedPlace &selected, bool known_regional = false) {
     const auto &fact = checked_.at(&source);
     if (known_regional || fact.regional_storage || fact.regional_array_result)
       return {regional_locator(selected.owner, selected.address), selected.owner, false, selected.owner};
@@ -4913,6 +4925,14 @@ class LLVMEmission {
     position->addIncoming(offset, backed);
     return {position, owner, true, selected.owner};
   }
+  llvm::Value *resolve_array_place(const ArrayPlace &place, uint64_t bytes) {
+    return place.region ? resolve_selection(place.region, place.position, integer(bytes), place.may_be_direct)
+                        : b_.CreateIntToPtr(place.position, b_.getPtrTy());
+  }
+  void store_array_place(const RegionalLoan &loan, const ArrayPlace &place) {
+    b_.CreateStore(place.region ? place.region : null_pointer(), loan.controller);
+    b_.CreateStore(place.position, loan.offset);
+  }
   llvm::Value *pack_array_place(const ArrayPlace &place, const Type &type) {
     auto *word = b_.CreateInsertValue(empty_scalar(), place.position, 0);
     auto *direct = b_.getInt32(tag(type));
@@ -4927,11 +4947,11 @@ class LLVMEmission {
     if (fact.owners.size() != 1) return direct;
     if (ungrouped_expression(source).kind == Expression::Kind::name && fact.binding) {
       if (const auto &loan = bindings_.at(*fact.binding).regional_loan) {
-        auto *owner = load(loan->controller);
+        auto *owner = loan_controller(*loan);
         if (!loan->may_be_direct)
           return b_.CreateInsertValue(empty_scalar(), regional_locator(owner, address), 0);
         // The selection word is already in the transport's representation.
-        auto *locator = b_.CreateInsertValue(empty_scalar(), load(loan->offset), 0);
+        auto *locator = b_.CreateInsertValue(empty_scalar(), loan_position(*loan), 0);
         return b_.CreateSelect(b_.CreateIsNull(owner), direct, locator);
       }
     }
@@ -4972,9 +4992,7 @@ class LLVMEmission {
       if (!reachable()) return nullptr;
       if (argument.reference == Preparation::checked) {
         const auto bytes = module_.getDataLayout().getTypeAllocSize(array_header_).getFixedValue();
-        auto *address = place.region ? resolve_selection(place.region, place.position, integer(bytes), place.may_be_direct)
-                                    : b_.CreateIntToPtr(place.position, b_.getPtrTy());
-        check_selected_target(address);
+        check_selected_target(resolve_array_place(place, bytes));
       }
       if (current_owners) {
         if (current_owners->empty()) current_owners->resize(call.argument_count(expr));
@@ -5173,9 +5191,9 @@ class LLVMEmission {
     const auto &destination = checked_.at(&written);
     if (expr.kind == Expression::Kind::rebind && written.kind == Expression::Kind::name && destination.binding) {
       if (const auto &loan = bindings_.at(*destination.binding).regional_loan) {
-        if (loan->type.kind == Type::array && loan->may_be_direct)
-          return {loan->offset, selected_owner(written), false, nullptr, nullptr, {}, &*loan};
-        return {loan->offset, load(loan->controller)};
+        if (loan->type.kind == Type::array && (loan->may_be_direct || loan->shared_slot))
+          return {loan->offset, nullptr, false, nullptr, nullptr, {}, &*loan};
+        return {loan->offset, loan_controller(*loan)};
       }
     }
     if (expr.kind == Expression::Kind::transfer && written.kind == Expression::Kind::index) {
@@ -5212,7 +5230,10 @@ class LLVMEmission {
     const auto &assignment = checked_.at(&expr);
     if (prepared.array_slot) {
       const auto source = capture_array_place(assignment.argument(expr, 1));
-      return reachable() ? pack_array_place(source, prepared.array_slot->type) : nullptr;
+      if (!reachable()) return nullptr;
+      auto *selection = b_.CreateInsertValue(llvm::PoisonValue::get(array_selection_),
+          source.region ? source.region : null_pointer(), array_selection_owner);
+      return b_.CreateInsertValue(selection, source.position, array_selection_position);
     }
     if (expr.kind != Expression::Kind::transfer || !inline_aggregate_type(assignment.operand_type))
       return prepare_argument(expr, 1);
@@ -5221,13 +5242,11 @@ class LLVMEmission {
   }
   llvm::Value *assign_prepared(const Expression &expr, AssignmentDestination prepared, llvm::Value *source) {
     if (const auto *loan = prepared.array_slot) {
-      auto *position = b_.CreateExtractValue(source, 0);
-      auto *regional = b_.CreateIsNull(b_.CreateExtractValue(source, 1));
-      auto *owner = b_.CreateSelect(regional, prepared.regional_owner, null_pointer());
-      b_.CreateStore(position, loan->offset);
-      b_.CreateStore(owner, loan->controller);
+      const ArrayPlace place{b_.CreateExtractValue(source, array_selection_position),
+                             b_.CreateExtractValue(source, array_selection_owner), true};
+      store_array_place(*loan, place);
       const auto bytes = module_.getDataLayout().getTypeAllocSize(array_header_).getFixedValue();
-      return resolve_selection(owner, position, integer(bytes), true);
+      return resolve_array_place(place, bytes);
     }
     auto *destination = prepared.element ? resolve_indexed(*prepared.element) : prepared.regional_offset
         ? region_address(prepared.regional_owner, prepared.regional_offset, prepared.regional_extent)
@@ -5309,11 +5328,10 @@ class LLVMEmission {
     if (binding.type == Type::never)
       return emit_expression(*declaration.children.front(), Projection::value, true);
     if (const auto &loan = bindings_.at(*binding.binding).regional_loan) {
-      if (loan->type.kind == Type::array && loan->may_be_direct) {
+      if (loan->type.kind == Type::array && (loan->may_be_direct || loan->shared_slot)) {
         const auto selected = capture_array_place(*declaration.children.front());
         if (!reachable()) return nullptr;
-        b_.CreateStore(selected.region ? selected.region : null_pointer(), loan->controller);
-        b_.CreateStore(selected.position, loan->offset);
+        store_array_place(*loan, selected);
         return empty_scalar();
       }
       const auto selected = prepare_reference(*declaration.children.front());
@@ -5557,13 +5575,15 @@ class LLVMEmission {
     const bool select_place = result_view && projection == Projection::target && !discard;
     if (select_place && checked_.at(&expr).case_place_requires_read)
       implementation_gap(expr.at, "the selected case place has no proved lifetime beyond its arm");
-    auto *subject_value = emit_expression(subject, borrowed ? Projection::target : Projection::value);
+    const auto array_place = borrowed && subject_type.kind == Type::array
+        ? std::optional{capture_array_place(subject)} : std::nullopt;
+    auto *subject_value = array_place ? nullptr : emit_expression(subject, borrowed ? Projection::target : Projection::value);
     if (!reachable()) return nullptr;
     const bool regional = checked_.at(&expr).regional_storage;
     const bool regional_subject = borrowed &&
         (regional || (subject_type.kind == Type::sum && checked_.at(&subject).regional_storage));
-    auto *owner = lexical_graph_owner(subject);
-    if (!owner && regional_subject) owner = selected_owner(subject);
+    auto *owner = array_place ? nullptr : lexical_graph_owner(subject);
+    if (!array_place && !owner && regional_subject) owner = selected_owner(subject);
     auto *offset = owner ? regional_locator(owner, subject_value) : nullptr;
     auto *extent = owner ? graph_size(graph_target_layout(subject_type), owner) : nullptr;
     auto *join = block("case.join");
@@ -5579,7 +5599,9 @@ class LLVMEmission {
         continue;
       }
 
-      auto *selected = owner ? region_address(owner, offset, extent) : subject_value;
+      const auto header_bytes = module_.getDataLayout().getTypeAllocSize(array_header_).getFixedValue();
+      auto *selected = array_place ? resolve_array_place(*array_place, header_bytes)
+                                   : owner ? region_address(owner, offset, extent) : subject_value;
       auto *selected_arm = block("case.matched"), *next = block("case.next");
       const auto &checked = checked_.at(&item);
       const auto pattern = checked.case_pattern;
@@ -5621,8 +5643,11 @@ class LLVMEmission {
           auto *value = borrowed ? load_place(selected, subject) : selected;
           assign_place(storage_.at(*binding.place), value, receiver);
         } else if (const auto &loan = bindings_.at(*binding.binding).regional_loan) {
-          b_.CreateStore(owner, loan->controller);
-          b_.CreateStore(offset, loan->offset);
+          if (array_place) store_array_place(*loan, *array_place);
+          else {
+            b_.CreateStore(owner, loan->controller);
+            b_.CreateStore(offset, loan->offset);
+          }
         } else {
           b_.CreateStore(selected, bindings_.at(*binding.binding).reference_slot);
         }
@@ -5636,7 +5661,11 @@ class LLVMEmission {
         auto *field = sum_field_address(selected, constructor, ordinal, owner);
         if (binding.view) {
           auto *target = member.stores_target() ? sum_field_target(subject, member, field, regional) : field;
-          b_.CreateStore(target, bindings_.at(*binding.binding).reference_slot);
+          const auto &bound = bindings_.at(*binding.binding);
+          if (const auto &loan = bound.regional_loan; loan && loan->shared_slot) {
+            auto *position = owner ? regional_locator(owner, target) : b_.CreatePtrToInt(target, b_.getInt64Ty());
+            store_array_place(*loan, {position, owner});
+          } else b_.CreateStore(target, bound.reference_slot);
           continue;
         }
         if (inline_aggregate_type(binding.operand_type)) {
@@ -5999,7 +6028,8 @@ class LLVMEmission {
         return empty_scalar();
       }
       if (projection == Projection::slot) {
-        if (fact.binding && bindings_.at(*fact.binding).regional_loan)
+        const auto &loan = bindings_.at(*fact.binding).regional_loan;
+        if (loan && !loan->shared_slot)
           implementation_gap(expr.at, "a caller binding slot for a retained regional loan");
         return fact.type.kind == Type::native_handle ? binding_address(*fact.binding, fact.place) : binding_slot(*fact.binding);
       }
@@ -6197,7 +6227,10 @@ class LLVMEmission {
         }
         if (declaration->kind == K::bare_ref_slot) {
           const auto id = checked_.at(declaration.get()).binding.value();
-          if (auto *slot = bindings_.at(id).reference_slot) b_.CreateStore(null_pointer(), slot);
+          const auto &binding = bindings_.at(id);
+          if (const auto &loan = binding.regional_loan; loan && loan->shared_slot)
+            store_array_place(*loan, {integer(0), nullptr});
+          else if (binding.reference_slot) b_.CreateStore(null_pointer(), binding.reference_slot);
           continue;
         }
         declare_local(*declaration);
@@ -6907,21 +6940,33 @@ class LLVMEmission {
     }
     bindings_.clear();
     for (const auto &binding : bindings) bindings_.push_back({binding.value_binding});
-    const auto make_regional_loan = [&](const Type &type) {
-      return RegionalLoan{slot(b_.getPtrTy(), "region.loan.owner"), slot(b_.getInt64Ty(), "region.loan.offset"), type};
+    const auto array_slot_loan = [&](const Type &type, llvm::Value *address) {
+      return RegionalLoan{b_.CreateStructGEP(array_selection_, address, array_selection_owner),
+                          b_.CreateStructGEP(array_selection_, address, array_selection_position),
+                          type, true, address};
+    };
+    const auto make_regional_loan = [&](const CheckedBinding &binding) {
+      if (binding.array_selection_slot)
+        return array_slot_loan(binding.type, slot(array_selection_, "array.binding"));
+      return RegionalLoan{slot(b_.getPtrTy(), "region.loan.owner"), slot(b_.getInt64Ty(), "region.loan.offset"), binding.type};
     };
     for (size_t i = 0; i < frame.inputs.size(); ++i) {
       const auto &input = frame.inputs[i];
       const auto &place = storage.at(input.place);
       if (span_headers_.contains(place.binding)) continue;
+      const auto &declaration = bindings[place.binding];
       auto &binding = bindings_.at(place.binding);
+      if (input.binding_slot && declaration.array_selection_slot) {
+        binding.regional_loan = array_slot_loan(place.type, view_address(arguments_[i]));
+        continue;
+      }
       if (input.regional_loan_owner) {
-        auto loan = make_regional_loan(place.type);
+        auto loan = make_regional_loan(declaration);
         b_.CreateStore(owner_identities_.at(*input.regional_loan_owner), loan.controller);
         b_.CreateStore(b_.CreateExtractValue(arguments_[i], 0), loan.offset);
         binding.regional_loan = loan;
       } else if (const auto owner_role = input.adaptive_scalar_owner ? input.adaptive_scalar_owner : input.adaptive_array_owner) {
-        auto loan = make_regional_loan(place.type);
+        auto loan = make_regional_loan(declaration);
         loan.may_be_direct = true;
         // A zero tag identifies an owner-base locator in this private loan.
         auto *locator = b_.CreateIsNull(b_.CreateExtractValue(arguments_[i], 1));
@@ -6940,15 +6985,15 @@ class LLVMEmission {
       auto &binding = bindings_[i];
       const auto &declaration = bindings[i];
       if (span_headers_.contains(i) || binding.regional_loan) continue;
-      if (declaration.adaptive_array_target && !declaration.native_reference_slot) {
-        auto loan = make_regional_loan(declaration.type);
+      if (declaration.array_selection_slot || (declaration.adaptive_array_target && !declaration.native_reference_slot)) {
+        auto loan = make_regional_loan(declaration);
         loan.may_be_direct = true;
         binding.regional_loan = loan;
         continue;
       }
       if ((span_frame && span_frame->record_bindings.contains(i)) || declaration.regional_case_record ||
           (declaration.retained_regional_target && !declaration.native_reference_slot)) {
-        binding.regional_loan = make_regional_loan(declaration.type);
+        binding.regional_loan = make_regional_loan(declaration);
         continue;
       }
       if (!binding.reference_slot && !binding.direct_place && !declaration.value_binding)
@@ -6989,7 +7034,9 @@ class LLVMEmission {
       if (input.mode != ArgumentMode::value) {
         auto *address = view_address(arguments_[i]);
         auto &bound = bindings_.at(binding);
-        if (bound.value_binding) bound.direct_place = address;
+        if (const auto &loan = bound.regional_loan; loan && loan->shared_slot)
+          store_array_place(*loan, {b_.CreatePtrToInt(address, b_.getInt64Ty()), nullptr});
+        else if (bound.value_binding) bound.direct_place = address;
         else b_.CreateStore(address, bound.reference_slot);
         continue;
       }

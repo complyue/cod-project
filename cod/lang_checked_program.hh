@@ -441,6 +441,7 @@ struct CheckedBinding {
   bool regional_case_record = false;
   // Rebinding or an exposed binding slot can still require the native slot.
   bool native_reference_slot = false;
+  bool array_selection_slot = false;
 };
 
 enum class ResultMode { value, borrowed_ref, borrowed_ptr, borrowed_handle, owned_region, owned_exception };

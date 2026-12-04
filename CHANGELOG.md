@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Keep named-array caller slots live through backing movement
+
+<a id="k-seed-named-array-slots-20261204"></a>
+**K-SEED-NAMED-ARRAY-SLOTS-20261204.** The seed forwards one private selection slot for a named-array `ref var` binding and for captures of that slot. The target can move while the slot stays in its supplying activation. A rebind reaches other aliases at the assignment, including when a later exception leaves the callee. An ordinary loan retains its earlier target. The linked controls distinguish the local and shared rebinds, exercise stable lexical backing and both regional widths, and preserve the native callback results for movement and refusal. The full self-built booter object and generated compiler providers match the prior revision. [Named-array transport](applications/cod-booter/docs/ModuleGraph.md#named-array-transport-for-the-first-edge)
+
 ## 2026-12-04 — Preserve ordinary named-array loans in the seed
 
 <a id="k-seed-named-array-loans-20261204"></a>
