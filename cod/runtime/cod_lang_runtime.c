@@ -413,8 +413,8 @@ static cod_region_storage_status grow_file_region(cod_region_storage *storage, s
 
 static void close_file_region(cod_region_storage *storage) {
     struct cod_file_region *builder = (struct cod_file_region *)storage;
-    close_host_region(storage);
-    close(builder->file);
+    if (storage->bytes) close_host_region(storage);
+    if (builder->file >= 0) close(builder->file);
 }
 
 static uint64_t growable_region_result(cod_region_storage_status status) {
@@ -444,11 +444,29 @@ static uint64_t reserve_growable_region(cod_region_storage *storage, uint64_t by
     return extent.offset;
 }
 
+static uint64_t open_dbmr_parent(const char *path, int *parent, const char **name) {
+    if (!path || !*path) return COD_RUNTIME_REGION_INVALID;
+    const char *slash = strrchr(path, '/');
+    if (slash && !slash[1]) return COD_RUNTIME_REGION_INVALID;
+    char *prefix = NULL;
+    const char *directory = ".";
+    if (slash == path) directory = "/";
+    else if (slash) {
+        prefix = strndup(path, (size_t)(slash - path));
+        if (!prefix) return COD_RUNTIME_REGION_NO_BACKING;
+        directory = prefix;
+    }
+    const int descriptor = open(directory, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    const int open_error = errno;
+    free(prefix);
+    if (descriptor < 0) return growable_region_result(file_region_error(open_error));
+    *parent = descriptor;
+    *name = slash ? slash + 1 : path;
+    return 0;
+}
+
 static uint64_t acquire_file_region(const char *hint, uint64_t capacity_hint, size_t limit,
                                     size_t initial_extent, void **result) {
-    if (!hint || !*hint) return COD_RUNTIME_REGION_INVALID;
-    const char *slash = strrchr(hint, '/');
-    if (slash && !slash[1]) return COD_RUNTIME_REGION_INVALID;
     const long host_page_size = sysconf(_SC_PAGESIZE);
     if (host_page_size <= 0 || (size_t)host_page_size % _Alignof(max_align_t) != 0)
         return COD_RUNTIME_REGION_NO_BACKING;
@@ -456,18 +474,10 @@ static uint64_t acquire_file_region(const char *hint, uint64_t capacity_hint, si
     const size_t minimum = region_mapping_size(initial_extent, page_size);
     if (!minimum) return COD_RUNTIME_REGION_INVALID;
 
-    char *prefix = NULL;
-    const char *directory = ".";
-    if (slash == hint) directory = "/";
-    else if (slash) {
-        prefix = strndup(hint, (size_t)(slash - hint));
-        if (!prefix) return COD_RUNTIME_REGION_NO_BACKING;
-        directory = prefix;
-    }
-    const int parent = open(directory, O_PATH | O_DIRECTORY | O_CLOEXEC);
-    const int open_error = errno;
-    free(prefix);
-    if (parent < 0) return growable_region_result(file_region_error(open_error));
+    const char *unused_name;
+    int parent;
+    const uint64_t parent_status = open_dbmr_parent(hint, &parent, &unused_name);
+    if (parent_status) return parent_status;
     const int file = openat(parent, ".", O_TMPFILE | O_RDWR | O_CLOEXEC, 0666);
     const int stage_error = errno;
     close(parent);
@@ -597,6 +607,7 @@ struct cod_graph_header {
     uint8_t ptr_bits;
     uint64_t root_offset;
 };
+static const unsigned char cod_graph_magic[] = {'C', 'o', 'D', 'G', 'P', 'H', 1};
 
 _Static_assert(sizeof(struct cod_graph_header) == 16, "graph prefix size");
 _Static_assert(sizeof(cod_lang_lexical_span) <= COD_RUNTIME_LEXICAL_SPAN_WORDS * sizeof(uint64_t),
@@ -609,9 +620,8 @@ static size_t graph_backing_limit(uint64_t ptr_bits, uint64_t max_backing_size) 
 }
 
 static void write_graph_header(void *base, uint8_t ptr_bits, uint64_t root_offset) {
-    const struct cod_graph_header header = {
-        {'C', 'o', 'D', 'G', 'P', 'H', 1}, ptr_bits, root_offset
-    };
+    struct cod_graph_header header = {.ptr_bits = ptr_bits, .root_offset = root_offset};
+    memcpy(header.magic, cod_graph_magic, sizeof(cod_graph_magic));
     memcpy(base, &header, sizeof(header));
 }
 
@@ -726,6 +736,236 @@ uint64_t cod_lang_dbmr_region_acquire(const char *publish_hint, uint64_t capacit
 #endif
 }
 
+#if defined(__linux__) && defined(MAP_ANONYMOUS)
+/* V1 stores the unchanged graph, the canonical identity bytes, then this
+   fixed trailer. Only the graph participates in owner-relative addressing. */
+enum {
+    dbmr_extent_word = 8,
+    dbmr_identity_word = 16,
+    dbmr_checksum_word = 24,
+    dbmr_trailer_size = 32,
+};
+static const unsigned char dbmr_magic[] = {'C', 'o', 'D', 'D', 'B', 'M', 'R', 1};
+
+_Static_assert(sizeof(off_t) >= sizeof(ptrdiff_t), "DBMR file offsets must cover the addressable image");
+
+struct cod_dbmr_reader {
+    cod_region_storage storage;
+    size_t file_bytes;
+};
+
+static void close_dbmr_reader(cod_region_storage *storage) {
+    const struct cod_dbmr_reader *reader = (const struct cod_dbmr_reader *)storage;
+    munmap(storage->bytes, reader->file_bytes);
+}
+
+static void dbmr_write_word(unsigned char *bytes, uint64_t value) {
+    for (unsigned i = 0; i < 8; ++i) {
+        bytes[i] = (unsigned char)value;
+        value >>= 8;
+    }
+}
+
+static uint64_t dbmr_read_word(const unsigned char *bytes) {
+    uint64_t result = 0;
+    for (unsigned i = 0; i < 8; ++i) result |= (uint64_t)bytes[i] << (8 * i);
+    return result;
+}
+
+static uint64_t dbmr_checksum_bytes(uint64_t checksum, const unsigned char *bytes, size_t length) {
+    for (size_t i = 0; i < length; ++i)
+        checksum = (checksum ^ bytes[i]) * UINT64_C(1099511628211);
+    return checksum;
+}
+
+static uint64_t dbmr_checksum(const unsigned char *graph, size_t extent, const void *identity,
+                              size_t identity_bytes, const unsigned char *trailer) {
+    uint64_t checksum = dbmr_checksum_bytes(UINT64_C(14695981039346656037), graph, extent);
+    checksum = dbmr_checksum_bytes(checksum, identity, identity_bytes);
+    return dbmr_checksum_bytes(checksum, trailer, dbmr_checksum_word);
+}
+
+static uint64_t dbmr_expected_layout(const cod_lang_dbmr_schema *schema, uint64_t ptr_bits,
+                                     struct cod_graph_layout *layout) {
+    if (!schema || !schema->identity || !schema->identity_bytes ||
+        schema->identity_bytes > PTRDIFF_MAX - dbmr_trailer_size || !schema->validate)
+        return COD_RUNTIME_REGION_INVALID;
+    return graph_region_layout(COD_RUNTIME_REGION_NO_LIMIT, ptr_bits, schema->root_bytes,
+                               schema->root_alignment, layout);
+}
+
+static uint64_t dbmr_check_graph(const unsigned char *graph, size_t extent, uint64_t ptr_bits,
+                                 const struct cod_graph_layout *layout) {
+    if (extent < sizeof(struct cod_graph_header) || memcmp(graph, cod_graph_magic, sizeof(cod_graph_magic)))
+        return COD_RUNTIME_REGION_INVALID;
+    if (graph[offsetof(struct cod_graph_header, ptr_bits)] != ptr_bits) return COD_RUNTIME_DBMR_WIDTH_MISMATCH;
+    uint64_t root_offset;
+    memcpy(&root_offset, graph + offsetof(struct cod_graph_header, root_offset), sizeof(root_offset));
+    if (extent < layout->initial_extent || extent > layout->limit || root_offset != layout->root_offset)
+        return COD_RUNTIME_REGION_INVALID;
+    return 0;
+}
+
+static uint64_t write_dbmr_bytes(int file, const void *bytes, size_t length, size_t offset) {
+    const unsigned char *cursor = bytes;
+    while (length) {
+        const ssize_t written = pwrite(file, cursor, length, (off_t)offset);
+        if (written < 0 && errno == EINTR) continue;
+        if (written < 0) return growable_region_result(file_region_error(errno));
+        if (!written) return COD_RUNTIME_REGION_IO;
+        cursor += (size_t)written;
+        length -= (size_t)written;
+        offset += (size_t)written;
+    }
+    return 0;
+}
+
+static uint64_t install_dbmr(int file, int parent, const char *name) {
+    if (linkat(file, "", parent, name, AT_EMPTY_PATH) == 0) return 0;
+    int error = errno;
+    if (error == EPERM || error == ENOENT || error == EINVAL) {
+        char descriptor[sizeof("/proc/self/fd/") + 3 * sizeof(file)];
+        const int size = snprintf(descriptor, sizeof(descriptor), "/proc/self/fd/%d", file);
+        if (size < 0 || (size_t)size >= sizeof(descriptor)) return COD_RUNTIME_REGION_IO;
+        if (linkat(AT_FDCWD, descriptor, parent, name, AT_SYMLINK_FOLLOW) == 0) return 0;
+        error = errno;
+    }
+    if (error == EEXIST) return COD_RUNTIME_DBMR_EXISTS;
+    if (error == EXDEV) return COD_RUNTIME_DBMR_CROSS_FILESYSTEM;
+    return growable_region_result(file_region_error(error));
+}
+
+static uint64_t publish_dbmr(cod_region_storage *storage, const char *filename,
+                             const cod_lang_dbmr_schema *schema) {
+    if (storage->activate != grow_file_region && storage->activate != grow_region_pages &&
+        storage->activate != activate_region_pages) return COD_RUNTIME_REGION_INVALID;
+    const uint64_t width = storage->graph_ptr_bits;
+    struct cod_graph_layout layout;
+    uint64_t status = dbmr_expected_layout(schema, width, &layout);
+    if (status) return status;
+    const size_t extent = storage->used;
+    const size_t identity_bytes = (size_t)schema->identity_bytes;
+    if (extent > (size_t)PTRDIFF_MAX - dbmr_trailer_size - identity_bytes) return COD_RUNTIME_REGION_INVALID;
+    status = dbmr_check_graph(storage->bytes, extent, width, &layout);
+    if (status) return status;
+    status = schema->validate(storage->bytes, extent, layout.root_offset, width);
+    if (status) return status;
+
+    const char *name;
+    int parent;
+    status = open_dbmr_parent(filename, &parent, &name);
+    if (status) return status;
+    unsigned char trailer[dbmr_trailer_size];
+    memcpy(trailer, dbmr_magic, sizeof(dbmr_magic));
+    dbmr_write_word(trailer + dbmr_extent_word, extent);
+    dbmr_write_word(trailer + dbmr_identity_word, identity_bytes);
+    dbmr_write_word(trailer + dbmr_checksum_word,
+                    dbmr_checksum(storage->bytes, extent, schema->identity, identity_bytes, trailer));
+
+    int file = -1;
+    if (storage->activate == grow_file_region) {
+        if (munmap(storage->bytes, storage->capacity) != 0) {
+            status = growable_region_result(file_region_error(errno));
+        } else {
+            struct cod_file_region *builder = (struct cod_file_region *)storage;
+            storage->bytes = NULL;
+            file = builder->file;
+            builder->file = -1;
+        }
+    } else {
+        file = openat(parent, ".", O_TMPFILE | O_RDWR | O_CLOEXEC, 0666);
+        status = file < 0 ? growable_region_result(file_region_error(errno))
+                          : write_dbmr_bytes(file, storage->bytes, extent, 0);
+    }
+    if (!status) status = write_dbmr_bytes(file, schema->identity, identity_bytes, extent);
+    if (!status) status = write_dbmr_bytes(file, trailer, sizeof(trailer), extent + identity_bytes);
+    if (!status && ftruncate(file, (off_t)(extent + identity_bytes + sizeof(trailer))) != 0)
+        status = growable_region_result(file_region_error(errno));
+    /* Linux fsync flushes dirty shared-mapping pages as well as the trailer. */
+    if (!status && fsync(file) != 0) status = growable_region_result(file_region_error(errno));
+    if (!status) status = install_dbmr(file, parent, name);
+    if (file >= 0) close(file);
+    close(parent);
+    return status;
+}
+
+static uint64_t read_dbmr(const char *filename, uint64_t ptr_bits, const cod_lang_dbmr_schema *schema,
+                          const struct cod_graph_layout *layout, void **result) {
+    const int file = open(filename, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (file < 0) return growable_region_result(file_region_error(errno));
+    struct stat info;
+    uint64_t status = 0;
+    unsigned char *graph = MAP_FAILED;
+    size_t file_bytes = 0;
+    const size_t identity_bytes = (size_t)schema->identity_bytes;
+    if (fstat(file, &info) != 0) {
+        status = growable_region_result(file_region_error(errno));
+    } else if (!S_ISREG(info.st_mode) || info.st_nlink == 0 || info.st_size < 0 ||
+               (uintmax_t)info.st_size > PTRDIFF_MAX ||
+               (uintmax_t)info.st_size < dbmr_trailer_size + identity_bytes + sizeof(struct cod_graph_header)) {
+        status = COD_RUNTIME_REGION_INVALID;
+    } else {
+        file_bytes = (size_t)info.st_size;
+        graph = mmap(NULL, file_bytes, PROT_READ, MAP_SHARED, file, 0);
+        if (graph == MAP_FAILED)
+            status = errno == ENOMEM ? COD_RUNTIME_REGION_NO_BACKING : growable_region_result(file_region_error(errno));
+    }
+    close(file);
+    if (status) return status;
+
+    const unsigned char *trailer = graph + file_bytes - dbmr_trailer_size;
+    const size_t extent = file_bytes - dbmr_trailer_size - identity_bytes;
+    status = dbmr_check_graph(graph, extent, ptr_bits, layout);
+    if (!status && (memcmp(trailer, dbmr_magic, sizeof(dbmr_magic)) ||
+                    dbmr_read_word(trailer + dbmr_extent_word) != extent ||
+                    dbmr_read_word(trailer + dbmr_identity_word) != identity_bytes ||
+                    memcmp(graph + extent, schema->identity, identity_bytes) ||
+                    dbmr_read_word(trailer + dbmr_checksum_word) !=
+                        dbmr_checksum(graph, extent, graph + extent, identity_bytes, trailer)))
+        status = COD_RUNTIME_REGION_INVALID;
+    if (!status) status = schema->validate(graph, extent, layout->root_offset, ptr_bits);
+    if (!status) {
+        struct cod_dbmr_reader *reader = malloc(sizeof(*reader));
+        if (reader) {
+            reader->storage = (cod_region_storage){graph, extent, extent, NULL, close_dbmr_reader, (uint8_t)ptr_bits};
+            reader->file_bytes = file_bytes;
+            *result = &reader->storage;
+            return 0;
+        }
+        status = COD_RUNTIME_REGION_NO_BACKING;
+    }
+    munmap(graph, file_bytes);
+    return status;
+}
+#endif
+
+uint64_t cod_lang_dbmr_publish(void *owner, const char *filename, const cod_lang_dbmr_schema *schema) {
+    if (!owner) return COD_RUNTIME_REGION_INVALID;
+#if defined(__linux__) && defined(MAP_ANONYMOUS)
+    const uint64_t status = publish_dbmr(owner, filename, schema);
+#else
+    (void)filename;
+    (void)schema;
+    const uint64_t status = COD_RUNTIME_REGION_IO;
+#endif
+    cod_lang_region_release(owner);
+    return status;
+}
+
+uint64_t cod_lang_dbmr_open(const char *filename, uint64_t ptr_bits, const cod_lang_dbmr_schema *schema,
+                            void **result) {
+    if (!filename || !*filename || !result) return COD_RUNTIME_REGION_INVALID;
+#if defined(__linux__) && defined(MAP_ANONYMOUS)
+    struct cod_graph_layout layout;
+    const uint64_t status = dbmr_expected_layout(schema, ptr_bits, &layout);
+    return status ? status : read_dbmr(filename, ptr_bits, schema, &layout, result);
+#else
+    (void)ptr_bits;
+    (void)schema;
+    return COD_RUNTIME_REGION_IO;
+#endif
+}
+
 uint64_t cod_lang_graph_region_ptr_bits(const void *owner) {
     const cod_region_storage *storage = owner;
     return storage->graph_ptr_bits;
@@ -744,6 +984,7 @@ uint64_t cod_lang_region_reserve(void *owner, uint64_t bytes, uint64_t alignment
     cod_region_storage *storage = owner;
     if (storage->activate == grow_region_pages || storage->activate == grow_file_region)
         return reserve_growable_region(storage, bytes, alignment);
+    if (storage->close == close_dbmr_reader) return COD_RUNTIME_REGION_INVALID;
     if (storage->activate == grow_lexical_pages) {
         const uint64_t offset = cod_lang_lexical_span_reserve((cod_lang_lexical_span *)storage, bytes, alignment);
         return offset == COD_RUNTIME_REGION_FULL ? COD_RUNTIME_REGION_NO_BACKING : offset;

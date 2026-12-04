@@ -36,6 +36,9 @@ void *cod_lang_region_acquire(uint64_t capacity);
 #define COD_RUNTIME_REGION_INVALID (UINT64_MAX - UINT64_C(2))
 #define COD_RUNTIME_REGION_NO_SPACE (UINT64_MAX - UINT64_C(3))
 #define COD_RUNTIME_REGION_IO (UINT64_MAX - UINT64_C(4))
+#define COD_RUNTIME_DBMR_EXISTS (UINT64_MAX - UINT64_C(5))
+#define COD_RUNTIME_DBMR_CROSS_FILESYSTEM (UINT64_MAX - UINT64_C(6))
+#define COD_RUNTIME_DBMR_WIDTH_MISMATCH (UINT64_MAX - UINT64_C(7))
 #define COD_RUNTIME_REGION_NO_LIMIT UINT64_MAX
 /* Private Linux acquisition. Initial extent is the checked end of the first
    allocation. NO_LIMIT omits the hard budget. Returns zero and publishes the
@@ -56,6 +59,26 @@ uint64_t cod_lang_graph_region_acquire(uint64_t capacity_hint, uint64_t max_back
 uint64_t cod_lang_dbmr_region_acquire(const char *publish_hint, uint64_t capacity_hint,
                                      uint64_t max_backing_size, uint64_t ptr_bits,
                                      uint64_t root_bytes, uint64_t root_alignment, void **result);
+/* The compiler supplies canonical bytes describing the defining root, its
+   reachable interpretation and target ABI. The validator checks that
+   interpretation against the bounded, immutable graph bytes and returns
+   a region status (zero on success). */
+typedef uint64_t (*cod_lang_dbmr_validator)(const unsigned char *graph, uint64_t extent,
+                                           uint64_t root_offset, uint64_t ptr_bits);
+typedef struct cod_lang_dbmr_schema {
+    const void *identity;
+    uint64_t identity_bytes;
+    uint64_t root_bytes;
+    uint64_t root_alignment;
+    cod_lang_dbmr_validator validate;
+} cod_lang_dbmr_schema;
+/* Publish consumes the live private region at entry, also on failure. */
+uint64_t cod_lang_dbmr_publish(void *owner, const char *filename, const cod_lang_dbmr_schema *schema);
+/* The caller supplies the expected width before opening. A successful
+   result is a readonly owner with the graph extent as its capacity.
+   Failure leaves the receiving word untouched. */
+uint64_t cod_lang_dbmr_open(const char *filename, uint64_t ptr_bits, const cod_lang_dbmr_schema *schema,
+                            void **result);
 /* Ordinary native work storage has width zero. */
 uint64_t cod_lang_graph_region_ptr_bits(const void *owner);
 /* The owner must be a live graph backing. The root offset is always positive. */
