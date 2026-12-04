@@ -323,7 +323,7 @@ func collect_field_input(nodes:const ExprNodes in N, names:const NameBindings in
     receipt.storage <- storage;
     if (object_layout && !reference) {
         selected_value_geometry(work, interfaces, interface_used, selected, kind, target, receipt);
-        if (kind == builtin_u8() || kind == builtin_u64() || kind == builtin_bool() || kind == enum_type())
+        if (kind == builtin_u8() || kind == builtin_u32() || kind == builtin_u64() || kind == builtin_bool() || kind == enum_type())
             { (receipt.words <- 1:UInt64):void };
         if (kind == ordinary_selection())
             { (receipt.words <- imported_word_extent(interfaces, interface_used, selected, target)):void }

@@ -48,7 +48,8 @@ using "./../syntax/ParserStorage.cod" {
 };
 using "./NameResolution.cod" {
     named_region_schema, owned_region_binding, owned_region_actual_binding, region_identity,
-    NameBindings, NameWork, builtin_bool, builtin_u8, builtin_u64, builtin_void, record_type, find_named_field, locate_named_field, locate_record_field, array_type, formal_binding, ordinary_selection,
+    NameBindings, NameWork, builtin_bool, builtin_u8, builtin_u32, builtin_u64, builtin_void, record_type,
+    find_named_field, locate_named_field, locate_record_field, array_type, formal_binding, ordinary_selection,
     owner_binding, local_binding, callable_binding, here_receiver_binding, native_scalar, record_initializer_label, enclosing_callable,
     readonly_sum_loan_parameter, sum_constructor_binding, unsupported_structural_owner, same_name
 };
@@ -257,10 +258,6 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const 
         requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
         initializer <- no_node(); contents <- no_node()
     };
-    ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
-    val imported_record_formal <- false;
-    val call_selection <- no_node();
-    val call_header <- (no_node()):InterfaceRow;
     val requested <- no_node();
     for (at in 0:UInt64 .. used) {
         if (inspect_local_binding(nodes, revision, used, at, local) &&
@@ -298,11 +295,9 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const 
         if (inspect_formal(nodes, revision, used, at, formal) == OrdinaryFormal &&
             inspect_binding(nodes, revision, used, formal.binding, binding) == TypedBinding) {
             if (formal.mode == ReferenceFormal && binding.owner_name < used &&
-                names[binding.owner_name].kind == owner_binding() && binding.target_type < used &&
-                names[binding.target_type].kind == ordinary_selection() &&
-                selected[names[binding.target_type].declaration:AstRow].kind == record_export()) {
-                (imported_record_formal <- true):void
-            };
+                names[binding.owner_name].kind == owner_binding() &&
+                product_value_type(names, selected, binding.target_type, used))
+                return true;
             if (value_product_annotation(names, selected, formal.mode, binding, used) ||
                 readonly_nullable_sum_parameter(names, selected, formal.mode, binding, used)) return true;
             if (names[at].scope == no_node() && formal.mode == ReferenceFormal &&
@@ -312,17 +307,6 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const 
                  (names[binding.target_type].kind == ordinary_selection() &&
                   names[binding.target_type].declaration < used &&
                   selected[(names[binding.target_type].declaration):AstRow].kind == record_export()))) return true
-        };
-        if (imported_record_formal && direct_invocation(nodes, revision, used, at, call) == DirectInvocationReady &&
-            names[call.callee].kind == ordinary_selection()) {
-            call_selection <- names[call.callee].declaration;
-            if (call_selection < used && selected[call_selection:AstRow].kind == callable_export()) {
-                call_header <- find_interface(interfaces, published,
-                    selected[call_selection:AstRow].origin_module, selected[call_selection:AstRow].identity);
-                if (call_header != (no_node()):InterfaceRow && (case interfaces[call_header].payload of {
-                    CheckedPlacementSignature -> true; _ -> false
-                })) return true
-            }
         };
     };
     return false
@@ -735,7 +719,7 @@ func read_workspace_scalar_field(nodes:const ExprNodes in N, names:const NameBin
     type:DeclaredType in R, readonly:bool in R) -> bool
     where {const owner N, const owner B, const owner E, owner R} {
     return read_inline_field_type(nodes, names, selected, field, used, revision, type, readonly) &&
-        (type.kind == builtin_u64() || type.kind == builtin_bool() || type.kind == builtin_u8())
+        (type.kind == builtin_u64() || type.kind == builtin_u32() || type.kind == builtin_bool() || type.kind == builtin_u8())
 }
 
 enum ReferenceRecordSchema:UInt8 { UnrepresentedReferenceRecord, OrdinaryReferenceRecord, RegionalOfferRecord }
@@ -3355,7 +3339,7 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
                 mode <- interfaces[field:InterfaceRow].field_mode;
                 (kind <- interfaces[field:InterfaceRow].value_kind):void;
                 if ((mode != ValueFormal && mode != ExplicitValueFormal) ||
-                    (kind != builtin_u64() && kind != builtin_u8() && kind != builtin_bool()) ||
+                    (kind != builtin_u64() && kind != builtin_u32() && kind != builtin_u8() && kind != builtin_bool()) ||
                     interfaces[field:InterfaceRow].target_readonly > 1:UInt8)
                     return case_problem(report, assignment.destination, unsupported_bits_construction());
                 target.kind <- kind;

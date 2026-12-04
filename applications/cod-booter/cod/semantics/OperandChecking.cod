@@ -1365,8 +1365,7 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, lin
                     binding.owner_name >= used || names[binding.owner_name].declaration != owner_site ||
                     owner_constraint_syntax(nodes, owner_site) != WritableOwnerConstraint) return unproved_owner();
                 if (type.defining_module != 0:UInt64 || type.identity >= used) return invalid_operand_tree();
-                # Preserve the flat word layout when available. A nested
-                # product carries its completed schema as a source loan.
+                # The completed schema remains available for nested product loans.
                 if (!has_bits_product(facts, type.identity) || facts[type.identity].product_words == 0:UInt64) {
                     set_fact(facts, formal, source_product_loan(), borrowed_ref(), owner_site, type.identity, 0:UInt8);
                     return 0:UInt8
@@ -1544,6 +1543,14 @@ func check_formals(nodes:const ExprNodes in N, names:const NameBindings in B, li
             mark_storage_locator_operand(facts, formal);
             if (has_slot_array(facts, formal)) { (report.array_placement <- true):void };
             if (!source_only) { require_owner(facts, owner_site, OwnerPlacement:OwnerRequirement) }
+        };
+        if (!source_only && formal < cases.size && (case cases[formal] of {
+            InlineProductFormal { val c_storage <-, } -> !c_storage;
+            WritableLocalProductFormal -> true;
+            _ -> false
+        })) {
+            require_owner(facts, owner_site, OwnerPlacement:OwnerRequirement);
+            mark_storage_locator_operand(facts, formal)
         };
         if (owner_parameter(nodes, owner_site) && facts[owner_site].passes_owner == 0:UInt8) {
             facts[owner_site].passes_owner <- 1:UInt8;
@@ -3613,6 +3620,7 @@ func check_receipt_argument(nodes:const ExprNodes in N, names:const NameBindings
     facts[argument].case_receipt <- receipt;
     facts[argument].target_readonly <- 1:UInt8;
     set_loans_scoped_aggregate(facts, argument, true);
+    if (storage_locator_operand(facts, formal)) { mark_storage_locator_operand(facts, argument) };
     return record_owner_argument(nodes, facts, owners, formal, facts[actual].owner, argument, invocation)
 }
 
@@ -3940,6 +3948,7 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
         copy_fact(facts, argument, operand);
         facts[argument].target_readonly <- facts[formal].target_readonly;
         set_loans_scoped_aggregate(facts, argument, source_only);
+        if (storage_locator_operand(facts, formal)) { mark_storage_locator_operand(facts, argument) };
         return record_owner_argument(nodes, facts, owners, formal, facts[operand].owner, argument, invocation)
     };
     if (kind == source_array_loan() || kind == source_handle_loan() || kind == source_sum_target()) {
@@ -4012,6 +4021,7 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
                                              facts[formal].identity, facts[formal].identity_module,
                                              facts[formal].target_readonly, used, revision);
     if (diagnostic != 0:UInt8 || wanted == local_place()) return diagnostic;
+    if (storage_locator_operand(facts, formal)) { mark_storage_locator_operand(facts, argument) };
     return record_owner_argument(nodes, facts, owners, formal, facts[argument].owner, argument, invocation);
 }
 
@@ -7105,7 +7115,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
             matches_object_call(views, loan_use, revision, selection, loan_selection, publisher, origin_module, loan_definition, loan_entry) &&
                 contains_checked_object_function(visits, visit_count, origin_module, loan_definition, loan_entry)
         };
-        if (obligation || publisher != origin_module || !loan_match ||
+        if (obligation || !loan_match || (readonly_product && publisher != origin_module) ||
             !direct_source_using(nodes, selection, used, revision) ||
             loan_count >= interface_count - header_index ||
             !contains_checked_interface(visits, visit_count, origin_module, header_index, interface_count) ||
@@ -7125,6 +7135,9 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         if (!bind_imported_call(nodes, links, contracts, interface_count, products, arrays, type_keys,
             at, header_index, call.arguments, used, revision, false, false))
             return operand_problem(report, at, wrong_argument_count());
+        if (!prepare_imported_aggregate_loans(nodes, names, selected, links, contracts, interface_count,
+            aggregate, cases, call.arguments, header_index + 1:UInt64, header_index + 1:UInt64 + loan_count,
+            used, revision, false)) return operand_problem(report, at, invalid_operand_tree());
         remember_imported_call(links, contracts, at, header, false);
         supplied[at] <- make ImportedProductLoanCall { readonly_product <- readonly_product };
         if (required == no_node()) { (required <- at):void };
@@ -8473,7 +8486,7 @@ func callable_has_placement_signature(nodes:const ExprNodes in N, links:const Na
         has_array <- has_array || (kind == source_array_loan() && storage_locator_operand(facts, formal));
         value_input <- reception == local_place() && native_scalar(kind);
         record_signature <- record_signature && (value_input ||
-            (reception == borrowed_ref() && (kind == source_product_loan() || kind == generic_member_loan())));
+            (reception == borrowed_ref() && (kind == product_kind() || kind == source_product_loan() || kind == generic_member_loan())));
         array_signature <- array_signature && (value_input ||
             (reception == borrowed_ref() && has_slot_array(facts, formal) && !array_slot_alias(facts, formal)));
         (formal <- links[formal].next):void
@@ -11481,7 +11494,10 @@ func check_inline_product_field(nodes:const ExprNodes in N, facts:OperandFacts i
     } else {
         set_fact(facts, at, field_kind, independent_value(), no_node(), result.identity, 0:UInt8)
     };
-    set_byte_place(facts, at, uses_c_record_storage(facts, receiver) && (field_kind == scalar_u8() || field_kind == scalar_bool()));
+    if (uses_c_record_storage(facts, receiver)) {
+        set_byte_place(facts, at, field_kind == scalar_u8() || field_kind == scalar_bool());
+        if (field_kind == scalar_u32()) { set_region_scalar_bytes(facts, at, 4:UInt64) }
+    };
     facts[at].identity_module <- result.defining_module;
     return 0:UInt8
 }
