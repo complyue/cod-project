@@ -437,6 +437,7 @@ struct CheckedBinding {
   // A fixed binding retains the inline backing of a checked regional array allocation.
   bool regional_inline_array = false;
   bool retained_regional_target = false;
+  bool adaptive_array_target = false;
   bool regional_case_record = false;
   // Rebinding or an exposed binding slot can still require the native slot.
   bool native_reference_slot = false;
@@ -466,6 +467,8 @@ struct CheckedInput {
   std::optional<size_t> regional_loan_owner = {};
   // A scalar view may be direct or may carry a locator for this owner role.
   std::optional<size_t> adaptive_scalar_owner = {};
+  // Named array loans use one body across stable and regional backing.
+  std::optional<size_t> adaptive_array_owner = {};
   bool operator==(const CheckedInput &) const = default;
 };
 struct CheckedFrame {
