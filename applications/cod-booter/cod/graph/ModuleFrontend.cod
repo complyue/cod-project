@@ -1,4 +1,4 @@
-using "./../semantics/GenericTypes.cod" { ConcreteMembers, GenericMethodEntries };
+using "./../semantics/GenericTypes.cod" { ConcreteMembers, GenericMethodEntries, TypeKeys };
 using "./../semantics/GenericBodyChecking.cod" { GenericObjectBodies, GenericBodyOperations, GenericObjectCounts };
 using "./../syntax/ParserStorage.cod" NodeLink { NoLink };
 using "./../semantics/NameResolution.cod" {
@@ -810,8 +810,10 @@ export proc analyze_bound_operands(source:const SourceBytes in S, nodes:const Ex
                                    module:UInt64, facts:OperandFacts in F,
                                    owners:CallOwners in O, views:const SuppliedViews in H,
                                    cases:const ConstructorCaseFacts in H, members:const ConcreteMembers in M,
-                                   entries:const GenericMethodEntries in G, method_count:UInt64, published_fields:const GenericBodyOperations in G,
+                                   entries:const GenericMethodEntries in G, method_count:UInt64, published_arguments:const TypeKeys in G,
+                                   published_fields:const GenericBodyOperations in G,
                                    ref var bodies:GenericObjectBodies in P, ref var operations:GenericBodyOperations in P,
+                                   ref var staged_arguments:TypeKeys in P,
                                    counts:GenericObjectCounts in P, method_base:UInt64,
                                    ref var omitted_void:OmittedVoidNeeds in U,
                                    result:ModuleBindingResult in R) -> bool
@@ -839,7 +841,7 @@ export proc analyze_bound_operands(source:const SourceBytes in S, nodes:const Ex
     if (!check_module_operands(source, nodes, result.frontend.tree, bindings, work, selected, module,
         facts, interfaces, interface_count, spellings, spelling_used, owners, fields, views,
         members.products, members.arrays, members.arguments, members.fields, cases, executable,
-        entries, method_count, published_fields, bodies, operations, counts, method_base, omitted_void, operands, recovery)) {
+        entries, method_count, published_arguments, published_fields, bodies, operations, staged_arguments, counts, method_base, omitted_void, operands, recovery)) {
         binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic, operands.node);
         return false;
     } else {};

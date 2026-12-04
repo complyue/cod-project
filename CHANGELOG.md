@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Publish ordered generic method type tuples
+
+<a id="k-generic-method-tuples-20261204"></a>
+**K-GENERIC-METHOD-TUPLES-20261204.** Object publication retains the defining method interface and its complete ordered tuple of scalar and canonical nominal arguments. Independent module visits reuse the same object entry for a repeated tuple. Distinct branded axes receive distinct entries even when they have equal layout. Both checked generations emit matching objects and C providers for two- and three-argument counted layouts at both owner widths. A nested visit-local type key receives a located object diagnostic and leaves prior output intact. [Checked profile](applications/cod-booter/docs/ModuleGraph.md#querying-concrete-raw-layouts) · [P-858](design/DesignAuthorityRegistry.md#p-858)
+
 ## 2026-12-04 — Return counted layouts from imported generic helpers
 
 <a id="k-counted-generic-layout-20261204"></a>

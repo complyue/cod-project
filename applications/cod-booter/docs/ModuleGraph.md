@@ -1090,7 +1090,9 @@ For supported named and intrinsic arrays of `UInt8` or `UInt64`, `layout_nbytes(
 
 The checked compiler covers builtin scalar targets, represented record and sum targets in regional backing, and those scalar array layouts. A directly imported generic helper can declare a typed-null request from its type parameter and return its fixed-layout size or alignment. The defining recipe retains the type term and owner role. The concrete method reads its resolved layout and the indicated owner view. The same prepared method can serve 32-bit and 64-bit owners. A different formal may supply the type argument.
 
-An imported one-parameter generic helper can return `request.layout_nbytes(count)` for an intrinsic array with a concrete `UInt8` or `UInt64` element. The represented count is an independent `UInt64` formal. The body recipe uses the selected element geometry and the checked index type, including the default index. The returned size and unchecked invalid-count result use the same calculation as a concrete request. No donor or owner reservation is needed.
+An imported generic helper can return `request.layout_nbytes(count)` for an intrinsic array with a concrete `UInt8` or `UInt64` element. The represented count is an independent `UInt64` formal. The body recipe uses the selected element geometry and the checked index type, including the default index. The returned size and unchecked invalid-count result use the same calculation as a concrete request. No donor or owner reservation is needed.
+
+Object publication identifies a prepared method by its defining interface and the full ordered tuple of canonical type arguments. A visit stages the tuple with its method and publishes their ranges together. Later visits reuse its object entry and formal placement contract for the same tuple. Distinct branded axes retain distinct entries even when their counted sizes agree. The published key profile covers scalar and represented nominal identities. Nested concrete product and array arguments receive a located profile diagnostic when they require a visit-local member identity.
 
 An exact stored raw pointer to a builtin scalar in an ordinary regional record uses one offset in the owner's graph format. Offset zero denotes null. The defining interface preserves the target type and access. Reading the field captures its selected offset, and rebinding prepares the destination before evaluating the right-hand side. Erased offers retain a separate length. The local and imported controls read and rebind a field after the backing moves.
 
@@ -1098,7 +1100,7 @@ In an ordinary region, explicit erasure of a typed scalar raw selection supplies
 
 A regional erased offer can fit a builtin scalar with `offer:T`. It captures the aligned target and retains independent prefix and suffix bounds. The fixed target supplies its size and alignment without a count. Its successful selection exposes the same layout queries as a typed raw request.
 
-The Reuse workstream still covers local generic calls, general generic query expressions, multiple generic type arguments in object publication, counted generic named arrays and additional array layouts, lexical aggregate queries, initialization from a selected typed raw place, and other exact target layouts. [Layout query contract](../../../design/RegionalOwnership.md#layout-queries-on-typed-raw-pointers) · [Reuse workload](../workloads/reuse-multiple-roots.cod)
+The Reuse workstream still covers local generic calls, general generic query expressions, counted generic named arrays and additional array layouts, lexical aggregate queries, initialization from a selected typed raw place, and other exact target layouts. [Layout query contract](../../../design/RegionalOwnership.md#layout-queries-on-typed-raw-pointers) · [Reuse workload](../workloads/reuse-multiple-roots.cod)
 
 #### Returning a borrowed intrinsic array
 

@@ -15,7 +15,7 @@ using "./NativeDeclarations.cod" {
 };
 
 using "./GenericTypes.cod" {
-    ConcreteMembers, Product, TypeKey, TypeKeys, MemberField,
+    ConcreteMembers, Product, TypeKey, TypeKeys, MemberField, same_type,
     TypeCategory { UnknownType, ScalarType, BitsNominal, ConcreteProductType, ConcreteArrayType, NonBitsNominal },
     matches_member_application, find_member_field, intrinsic_array_declaration,
 };
@@ -46,11 +46,6 @@ export data GenericConstructionRequest {
     form:GenericConstructionForm, has_arguments:bool,
 }
 export array GenericConstructionRequests[UInt64]:GenericConstructionRequest;
-
-func same_type(left:const TypeKey in L, right:const TypeKey in R) -> bool
-    where {const owner L, const owner R} {
-    return left.category == right.category && left.type_kind == right.type_kind && left.module == right.module && left.identity == right.identity
-}
 
 func read_nominal(names:const NameBindings in B, schemas:const AggregateFacts in A,
     imported:const ModuleInterfaces in G, ranges:const RecipeRanges in C, module:UInt64, declaration:UInt64,

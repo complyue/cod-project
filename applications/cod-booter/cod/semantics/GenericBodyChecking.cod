@@ -680,6 +680,7 @@ export data GenericObjectCounts {
     count:UInt64,
     used:UInt64,
     field_used:UInt64,
+    argument_used:UInt64,
 }
 
 # Read bound interface and member rows after selection. An object consumer
