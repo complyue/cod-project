@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-04 — Prepare objects for imported scalar region roots
+
+<a id="k-imported-scalar-region-20261204"></a>
+**K-IMPORTED-SCALAR-REGION-20261204.** The checked booter schedules regional object preparation from the owning binding. A client that imports a named region with a single scalar root can acquire it, use the root and perform typed publication and reopening through the same layout and cleanup paths as a local schema.
+
+The linked client returns 17 at 32 and 64 bits. Independently compiled seed and checked writers and readers exchange the scalar catalog at both widths. A missing image and a collision report the checked I/O failure, and the collision preserves the existing image. [Named region acquisition](applications/cod-booter/docs/ModuleGraph.md#checking-a-direct-named-region-acquisition)
+
 ## 2026-12-04 — Preserve named-region layout after nominal declarations
 
 <a id="k-named-region-layout-order-20261204"></a>

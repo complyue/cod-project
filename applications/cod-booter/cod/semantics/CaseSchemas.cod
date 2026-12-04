@@ -17,7 +17,7 @@ using "./../syntax/ParserStorage.cod" { ReadinessAssertionSites, inspect_ref_rea
 using "./../SourceStorage.cod" SourceBytes;
 using "./../SourceAccess.cod" same_bytes;
 using "./../syntax/ParserStorage.cod" {
-    AstRow, AstSlot { Occupied }, ExprPayload { Formal, RegionDefinition, DiscardedExpression },
+    AstRow, AstSlot { Occupied }, ExprPayload { Formal, RegionDefinition, OwningRegionBinding, DiscardedExpression },
     ExprNodes, no_node, checked_ref_argument, block_tail, ungrouped, binds_local_storage, syntax_first, syntax_past, DeclarationSites, inspect_declaration,
     SumArmSites, inspect_sum_arm, first_sequence_entry, FormalSites, inspect_formal, formal_binding_is_fixed, formal_raw_target,
     BindingSites, inspect_binding, DeclarationSyntax { ArrayTypeDeclaration, NativeRecord, NominalRecord, NominalSum, NamedRegion },
@@ -293,6 +293,7 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const 
         if (case nodes[at:AstRow] of {
             Occupied { val syntax <- node, } -> case syntax.payload of {
                 RegionDefinition -> true;
+                OwningRegionBinding -> true;
                 Formal { val mode <-, } -> mode == ReferenceSlotFormal;
                 _ -> false
             };
