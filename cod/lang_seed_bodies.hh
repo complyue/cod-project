@@ -4544,9 +4544,22 @@ class BodyExtraction {
       op.type = owned_region_type(schema);
       op.operand_type = schema;
 
+      bool file_backed = false;
       for (const auto &option : expr.region_options()) {
-        if (option->text == "publish_hint") implementation_gap(option->at, "private DBMR builder acquisition");
         const auto *input = option->children.front().get();
+        if (option->text == "publish_hint") {
+          const auto &path = extract(*input);
+          if (path.type == Type::never) return abrupt_place(std::move(op));
+          expect(text_type(path.type) && path.view && path.read_only && !path.nullable_view,
+                 input->at, "publish_hint requires a readonly, non-null text target");
+          const auto &written = ungrouped_expression(*input);
+          if (written.kind == Kind::string_literal)
+            expect(c_string_literal(written), written.at, "a DBMR path cannot contain NUL");
+          else if (path.type == Type::string)
+            record_exception_departure(ExceptionCategory::type_assertion_failed);
+          file_backed = true;
+          continue;
+        }
         if (input->kind == Kind::call && names().workspace_limit_selections.contains(input->text) &&
             !visible_local(input->text) && !visible_here_formal(input->text)) {
           expect(option->text == "max_backing_size" && expr.region_options().size() == 1 && input->children.size() == 1 &&
@@ -4559,6 +4572,10 @@ class BodyExtraction {
         if (!bind_capacity(*input, binding, pending)) return abrupt_place(std::move(op));
         if (option->text == "ptr_bits") record_exception_departure(ExceptionCategory::invalid_capacity);
         if (pending) std::get<PendingFieldWrites>(binding->operands).region_options.emplace_back(input, *pending);
+      }
+      if (file_backed) {
+        record_exception_departure(ExceptionCategory::disk_space_exhausted);
+        record_exception_departure(ExceptionCategory::io_exception);
       }
       const auto items = expr.initializer_items();
       for (size_t i = 0; i < order.size(); ++i) {
