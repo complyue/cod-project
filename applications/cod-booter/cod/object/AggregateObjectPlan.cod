@@ -60,7 +60,7 @@ export data ObjectAggregateOperation =
     SnapshotProductArgument { words:UInt64, layout:UInt64, } |
     SnapshotProductLocal { words:UInt64, layout:UInt64, } |
     AcquireRegion {
-        capacity_hint:UInt64, max_capacity:UInt64, ptr_bits:UInt64,
+        capacity_hint:UInt64, max_capacity:UInt64, ptr_bits:UInt64, publish_hint:UInt64,
         size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64, first:UInt64, workspace:bool,
     } |
     WorkspaceRegionLimitValue { input:UInt64, } |
@@ -502,9 +502,9 @@ func prepare_construction(cases:const ConstructorCaseFacts in C, links:const Nam
     for (unused in 0:UInt64 .. at + 1:UInt64) {
         if (site == no_node()) {
             case cases[at] of {
-                DirectRegionAcquisition { val capacity_hint <-, val max_capacity <-, val ptr_bits <-, } -> {
+                DirectRegionAcquisition { val capacity_hint <-, val max_capacity <-, val ptr_bits <-, val publish_hint <-, } -> {
                     (plans[at] <- make AcquireRegion { capacity_hint <- capacity_hint; max_capacity <- max_capacity;
-                        ptr_bits <- ptr_bits;
+                        ptr_bits <- ptr_bits; publish_hint <- publish_hint;
                         size32 <- layouts[type.identity].backed.size32; align32 <- layouts[type.identity].backed.align32;
                         size64 <- layouts[type.identity].backed.size64; align64 <- layouts[type.identity].backed.align64;
                         first <- first; workspace <- max_capacity < at &&

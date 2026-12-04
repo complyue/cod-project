@@ -126,7 +126,7 @@ export data ConstructorCaseFact =
         first_initializer:UInt64, last_initializer:UInt64,
     } |
     DirectRegionAcquisition {
-        schema:UInt64, capacity_hint:UInt64, max_capacity:UInt64, ptr_bits:UInt64, fields:UInt64,
+        schema:UInt64, capacity_hint:UInt64, max_capacity:UInt64, ptr_bits:UInt64, publish_hint:UInt64, fields:UInt64,
         field_count:UInt64, first_initializer:UInt64, last_initializer:UInt64,
     } |
     WorkspaceRegionLimit { input:UInt64, } |
@@ -2846,15 +2846,13 @@ func prepare_region_roots(nodes:const ExprNodes in N, names:const NameBindings i
         return case_problem(report, input, unsupported_bits_construction());
     if (acquisition.path != no_node())
         return case_problem(report, input, 248:UInt8);
-    if (acquisition.publish_hint != no_node())
-        return case_problem(report, acquisition.publish_hint, 236:UInt8);
     val maximum <- acquisition.max_capacity;
     ref selector = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
     ref argument = make SequenceEntry { previous <- no_node(); item <- no_node() };
     if (maximum != no_node() && direct_invocation(nodes, revision, used, maximum, selector) == DirectInvocationReady &&
         names[selector.callee].kind == ordinary_selection() &&
         selected[names[selector.callee].declaration:AstRow].kind == workspace_limit_export()) {
-        if (acquisition.capacity_hint != no_node() || acquisition.ptr_bits != no_node() ||
+        if (acquisition.capacity_hint != no_node() || acquisition.ptr_bits != no_node() || acquisition.publish_hint != no_node() ||
             selector.arguments == no_node() ||
             inspect_sequence_entry(nodes, revision, used, selector.arguments, argument) != ArgumentSequence ||
             argument.previous != no_node() || checked_ref_argument(nodes, selector.arguments))
@@ -2870,7 +2868,7 @@ func prepare_region_roots(nodes:const ExprNodes in N, names:const NameBindings i
         return case_problem(report, input, unsupported_bits_construction());
     facts[input] <- make DirectRegionAcquisition {
         schema <- schema; capacity_hint <- acquisition.capacity_hint; max_capacity <- acquisition.max_capacity;
-        ptr_bits <- acquisition.ptr_bits; fields <- fields;
+        ptr_bits <- acquisition.ptr_bits; publish_hint <- acquisition.publish_hint; fields <- fields;
         field_count <- count; first_initializer <- first; last_initializer <- last
     };
     return true

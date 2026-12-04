@@ -826,7 +826,7 @@ export func never_result() -> UInt8 { return 5:UInt8; }
 export func scalar_bool() -> UInt8 { return 6:UInt8; }
 func scalar_enum() -> UInt8 { return 7:UInt8; }
 export func product_kind() -> UInt8 { return 8:UInt8; }
-func string_kind() -> UInt8 { return 9:UInt8; }
+export func string_kind() -> UInt8 { return 9:UInt8; }
 func c_string_kind() -> UInt8 { return 10:UInt8; }
 export func scalar_u8() -> UInt8 { return 11:UInt8; }
 export func source_array_loan() -> UInt8 { return 12:UInt8 }
@@ -2215,7 +2215,11 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
     facts[at].reservation <- facts[initializer].reservation;
     set_byte_place(facts, at, has_byte_place(facts, initializer));
     set_region_scalar_bytes(facts, at, region_scalar_bytes(facts, initializer));
-    set_operand_text_nul(facts, at, operand_text_nul(facts, initializer));
+    if (immutable_text_kind(kind) && !local.declaration_const && region_holder_access(nodes, owner_site) != NotRegionHolder) {
+        set_operand_text_nul(facts, at, 0:UInt64)
+    } else {
+        set_operand_text_nul(facts, at, operand_text_nul(facts, initializer))
+    };
     if (pointer) {
         facts[at].target_presence <- facts[initializer].target_presence;
         val selection <- facts[initializer].selection;
@@ -2433,13 +2437,22 @@ func check_text_construction(nodes:const ExprNodes in N, names:const NameBinding
     val owner_site <- facts[at].allocation_owner;
     if (placement != no_node()) { (owner_site <- names[placement].declaration):void; };
     if (owner_site == no_node()) { (owner_site <- names[at].scope):void; };
+    val regional <- placement != no_node() && names[placement].kind == owned_region_binding();
+    if (regional && region_holder_access(nodes, owner_site) != WritableRegionHolder)
+        return readonly_owner_argument();
     if (owner_constraint_syntax(nodes, owner_site) == ReadonlyOwnerConstraint)
         return readonly_owner_argument();
     facts[at].allocation_owner <- owner_site;
-    require_owner(facts, owner_site, (LexicalAllocator:OwnerRequirement));
+    if (!regional) { require_owner(facts, owner_site, (LexicalAllocator:OwnerRequirement)) };
     if (facts[source].kind == never_result()) { set_result(facts, at, never_result()); return 0:UInt8; };
-    if (!immutable_text_kind(facts[source].kind) && facts[source].kind != source_builder_loan())
-        return string_operand_required();
+    if (regional) {
+        if (!immutable_text_kind(facts[source].kind)) return string_operand_required();
+        val diagnostic <- readable_text_piece(facts, source);
+        if (diagnostic != 0:UInt8) return diagnostic
+    } else {
+        if (!immutable_text_kind(facts[source].kind) && facts[source].kind != source_builder_loan())
+            return string_operand_required()
+    };
     set_fact(facts, at, string_kind(), borrowed_ref(), owner_site, 0:UInt64, 0:UInt8);
     facts[at].target_readonly <- 1:UInt8;
     set_operand_text_nul(facts, at, operand_text_nul(facts, source));
@@ -3477,6 +3490,8 @@ func check_argument_operand(nodes:const ExprNodes in N, facts:OperandFacts in F,
         facts[actual].kind == 0:UInt8 || facts[actual].kind == null_literal()) return unproved_operand();
     if (immutable_text_kind(kind)) {
         if (!immutable_text_kind(facts[actual].kind)) return string_operand_required();
+        if (region_holder_access(nodes, facts[actual].owner) != NotRegionHolder)
+            return unsupported_text_operation();
         if (kind == c_string_kind() && facts[actual].kind != c_string_kind() &&
             !(text_literal_syntax(nodes, used, ungrouped(nodes, revision, used, actual)) == NulFreeLiteral && operand_text_nul(facts, actual) == (nul_absent():UInt64)))
             return c_string_operand_required();
@@ -4177,6 +4192,7 @@ func check_prepared_here_call(nodes:const ExprNodes in N, links:const NameWork i
 
 func check_prepared_native_text(nodes:const ExprNodes in N, facts:const OperandFacts in F,
     input:UInt64, expected:UInt8, used:UInt64, revision:UInt64) -> UInt8 where {const owner N, const owner F} {
+    if (region_holder_access(nodes, facts[input].owner) != NotRegionHolder) return unsupported_text_operation();
     if (expected == builtin_string()) {
         if (!text_conforms(facts[input].kind, string_kind())) return string_operand_required()
     } else {
@@ -11949,23 +11965,34 @@ func check_bits_construction(facts:OperandFacts in F, links:const NameWork in L,
 
 func check_region_initialization(nodes:const ExprNodes in N, facts:OperandFacts in F,
     links:const NameWork in L, cases:const ConstructorCaseFacts in C, at:UInt64, used:UInt64,
-    schema:UInt64, hint:UInt64, maximum:UInt64, width:UInt64, count:UInt64, begin:UInt64, last:UInt64) -> UInt8
+    schema:UInt64, hint:UInt64, maximum:UInt64, width:UInt64, publication:UInt64,
+    count:UInt64, begin:UInt64, last:UInt64, revision:UInt64) -> UInt8
     where {const owner N, owner F, const owner L, const owner C} {
     val previous <- no_node();
     val pair <- no_node();
     val option <- no_node();
     val diagnostic <- 0:UInt8;
-    for (unused in 0:UInt64 .. 3:UInt64) {
+    for (unused in 0:UInt64 .. 4:UInt64) {
         pair <- earlier_region_option(hint, maximum, previous, no_node());
-        option <- earlier_region_option(pair, width, previous, no_node());
+        pair <- earlier_region_option(pair, width, previous, no_node());
+        option <- earlier_region_option(pair, publication, previous, no_node());
         if (option != no_node()) {
             if (option >= at) return invalid_operand_tree();
             if (facts[option].kind == never_result()) {
                 set_result(facts, at, never_result());
                 return 0:UInt8
             };
-            diagnostic <- require_widening_u64(nodes, facts, option);
-            if (diagnostic != 0:UInt8) return diagnostic;
+            if (option == publication) {
+                if (!immutable_text_kind(facts[option].kind)) return string_operand_required();
+                diagnostic <- readable_text_piece(facts, option);
+                if (diagnostic != 0:UInt8) return diagnostic;
+                if (facts[option].target_readonly == 0:UInt8) return unproved_owner();
+                if (text_literal_syntax(nodes, used, ungrouped(nodes, revision, used, option)) == InteriorNulLiteral)
+                    return interior_literal_nul()
+            } else {
+                diagnostic <- require_widening_u64(nodes, facts, option);
+                if (diagnostic != 0:UInt8) return diagnostic
+            };
             previous <- option
         };
     };
@@ -13745,9 +13772,10 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             };
             DirectRegionAcquisition {
                 val schema <-, val hint <- capacity_hint, val maximum <- max_capacity, val width <- ptr_bits, val count <- field_count,
-                val begin <- first_initializer, val last <- last_initializer,
+                val publication <- publish_hint, val begin <- first_initializer, val last <- last_initializer,
             } -> {
-                return check_region_initialization(nodes, facts, links, cases, at, used, schema, hint, maximum, width, count, begin, last)
+                return check_region_initialization(nodes, facts, links, cases, at, used, schema, hint, maximum,
+                    width, publication, count, begin, last, revision)
             };
             ProtectedRegionInitializer { val call_site <-, val cleanup <-, } -> {
                 # The sole normal arm carries an owning call result. The
@@ -14265,6 +14293,8 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             _ -> false
         });
         if (case_record || scalar_kind(facts[destination].kind) || facts[destination].kind == product_kind() ||
+            (immutable_text_kind(facts[destination].kind) &&
+                region_holder_access(nodes, facts[destination].owner) != NotRegionHolder) ||
             (names[destination].kind == formal_binding() && names[destination].declaration < used &&
                 storage_locator_operand(facts, names[destination].declaration)) ||
             ((facts[destination].kind == source_sum_target() || facts[destination].kind == source_product_loan() ||

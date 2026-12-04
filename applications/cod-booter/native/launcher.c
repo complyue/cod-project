@@ -110,7 +110,6 @@ static const char *unsupported_source_form(uint32_t code) {
     case 159: return "concrete generic layout";
     case 161: return "checking a generic constructor body";
     case 165: return "generic constructor placement";
-    case 236: return "file-backed region construction with 'publish_hint'";
     case 237: return "private workspace limit outside the sole region maximum";
     case 248: return "validating a published DBMR against its expected schema";
     default: return NULL;

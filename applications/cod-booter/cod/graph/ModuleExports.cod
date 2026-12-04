@@ -356,6 +356,8 @@ export func unexpected_case_identity() -> UInt64 { return 9:UInt64; }
 export func unhandled_defer_identity() -> UInt64 { return 12:UInt64 }
 export func inexact_identity() -> UInt64 { return 16:UInt64 }
 export func io_exception_identity() -> UInt64 { return 17:UInt64 }
+export func disk_space_exhausted_identity() -> UInt64 { return 18:UInt64 }
+export func backing_io_identity() -> UInt64 { return 19:UInt64 }
 export func type_assertion_failed_identity() -> UInt64 { return 10:UInt64; }
 export func assertion_failed_identity() -> UInt64 { return 13:UInt64; }
 

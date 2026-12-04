@@ -1109,6 +1109,25 @@ void *cod_lang_lexical_text_create(void **allocations, const void *input) {
     return lexical_text(allocations, source->bytes, source->size);
 }
 
+uint64_t cod_lang_region_text_create(void *owner, const void *input, const void *source_owner, void **result) {
+    *result = NULL;
+    const struct cod_text *source = input;
+    const uint64_t size = source->size;
+    if (size > PTRDIFF_MAX - sizeof(*source) - 1) return COD_RUNTIME_REGION_INVALID;
+    const uint64_t extent = sizeof(*source) + size + 1;
+    const bool same_owner = owner == source_owner;
+    uint64_t source_offset = 0;
+    if (same_owner)
+        source_offset = (uintptr_t)source - (uintptr_t)cod_lang_region_address(owner, 0, 0);
+    const uint64_t offset = cod_lang_region_reserve(owner, extent, _Alignof(struct cod_text));
+    if (offset >= COD_RUNTIME_REGION_IO) return offset;
+    if (same_owner) source = cod_lang_region_address(owner, source_offset, extent);
+    struct cod_text *text = cod_lang_region_address(owner, offset, extent);
+    initialize_text(text, source->bytes, size);
+    *result = text;
+    return 0;
+}
+
 void *cod_lang_native_text_snapshot(const void *input, int c_string) {
     const struct cod_native_text *source = input;
     if (!source || !source->bytes || source->size > source->extent || source->extent > PTRDIFF_MAX ||

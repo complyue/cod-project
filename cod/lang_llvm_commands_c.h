@@ -44,10 +44,12 @@ typedef enum cod_llvm_command_kind {
   COD_LLVM_HOST_PATH, COD_LLVM_HOST_WORKING_DIRECTORY, COD_LLVM_ACTOR_COMPLETION,
   COD_LLVM_REGION_ACQUIRE_GROWABLE, COD_LLVM_REGION_ACQUIRE_WORKSPACE,
   COD_LLVM_GRAPH_ACQUIRE, COD_LLVM_GRAPH_WIDTH, COD_LLVM_GRAPH_ROOT,
-  COD_LLVM_LOAD_U32, COD_LLVM_STORE_U32
+  COD_LLVM_LOAD_U32, COD_LLVM_STORE_U32, COD_LLVM_REGION_TEXT_CREATE
 } cod_llvm_command_kind;
 
 /* TEXT_ALLOCATE.d selects the input layout (0 for String, 1 for builder).
+   REGION_TEXT_CREATE.a receives the status and a+1 the new text address.
+   b/c hold the owner and text. A nonzero d selects source owner slot d-1.
    BUILDER_CREATE.a receives the builder and b holds the allocation head address.
    BUILDER_APPEND.a receives success, b/c hold the builder and piece,
    and d selects the piece layout as in TEXT_ALLOCATE.
@@ -76,6 +78,7 @@ typedef enum cod_llvm_command_kind {
 
 /* GRAPH_ACQUIRE reads five consecutive words starting at b: hint, limit,
    width, root size, root alignment. c selects the stable workspace allocator.
+   A nonzero d selects publication-hint text slot d-1 and requires c to be zero.
    It writes status in a and controller in a+1. GRAPH_WIDTH and GRAPH_ROOT
    write the format and root byte offset of controller b into a.
    LOAD_U32 reads only four bytes and zero-extends into a command slot.

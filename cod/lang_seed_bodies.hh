@@ -6437,7 +6437,7 @@ class BodyExtraction {
           body_.instance.frame.region_controllers.contains(owner)) {
         const auto &selection = ungrouped_expression(input);
         const auto &selected = body_.instance.operations.at(&selection);
-        if (inline_regional_array ||
+        if (text_type(type) || inline_regional_array ||
             (selection.kind == Kind::make_object && type.kind == Type::product && selected.regional_storage) ||
             (nullable && scalar_type(type) && selection.kind == Kind::call && selected.callee)) {
           binding.retained_regional_target = true;
