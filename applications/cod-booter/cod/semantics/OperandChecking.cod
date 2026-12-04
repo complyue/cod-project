@@ -15,12 +15,12 @@ using "./GenericBodyChecking.cod" {
     plan_generic_field_body, GenericObjectCounts, GenericObjectBodies, GenericObjectBody, GenericBodyPlan,
     GenericBodyOperations, GenericBodyOperation { NoGenericOperation, GenericFormalPlacement },
 };
-using "./GenericTypes.cod" { GenericMethodKey, GenericMethodEntry, GenericMethodEntries, equal_generic_methods, find_generic_method, intrinsic_array_declaration, type_argument_ordinal };
+using "./GenericTypes.cod" { GenericMethodKey, GenericMethodEntry, GenericMethodEntries, equal_generic_methods, find_generic_method, intrinsic_array_declaration, type_argument_ordinal, same_type };
 using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow,
-    generic_callable_interface, closed_member_term_interface, GenericMethodExit, GenericMethodExit { UnprovedMethodBody, EmptyMethodBody, NullMethodResult, FieldOperationsBody },
+    generic_callable_interface, generic_recipe_arity, closed_member_term_interface, GenericMethodExit, GenericMethodExit { UnprovedMethodBody, EmptyMethodBody, NullMethodResult, FieldOperationsBody },
     RecipeResultMode { ValueRecipe, PointerRecipe },
-    InterfacePayload { GenericCallable, RecipeApplication, RecipeParameter, RecipeTypeParameter, RecipeBuiltin, RecipeNominal,
+    InterfacePayload { GenericCallable, GenericProduct, GenericArray, RecipeApplication, RecipeParameter, RecipeTypeParameter, RecipeBuiltin, RecipeNominal,
         RecipeOwner, RecipeFormal, RecipeResult, RecipeReturnNull,
         RecipeBodyMake, RecipeBodyRawTarget, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyEnd },
 };
@@ -9321,10 +9321,48 @@ export func append_callable_interfaces(nodes:const ExprNodes in N, names:const N
     return count;
 }
 
+data ClosedTypeScope { published:UInt64, parameters:UInt64, arguments:UInt64, arity:UInt64, }
+
+func compare_closed_defaults(rows:const ModuleInterfaces in I, published:UInt64,
+    products:const Products in M, arrays:const ArrayMembers in M, type_keys:const TypeKeys in M,
+    module:UInt64, declaration:UInt64, argument:UInt64, written:UInt64, arity:UInt64, depth:UInt64) -> bool
+    where {const owner I, const owner M} {
+    val header <- (find_interface(rows, published, module, declaration)):UInt64;
+    ref required = make UInt64 { 0:UInt64 };
+    if (generic_recipe_arity(rows, published, header, required) != arity || written < required) return false;
+    val terms <- case rows[header:InterfaceRow].payload of {
+        GenericProduct { val defaults <-, } -> defaults;
+        GenericArray { val defaults <-, } -> defaults;
+        _ -> 0:UInt64
+    };
+    val parameters <- header + 1:UInt64;
+    val first <- parameters + arity;
+    val past <- first + terms;
+    val count <- 0:UInt64;
+    ref fallback = make ClosedTypeScope {
+        published <- published; parameters <- parameters; arguments <- argument; arity <- 0:UInt64
+    };
+    for (ordinal in 0:UInt64 .. arity) {
+        count <- case rows[(parameters + ordinal):InterfaceRow].payload of {
+            RecipeParameter { val default_terms <-, } -> default_terms;
+            _ -> no_node()
+        };
+        if (count > past - first) return false;
+        if (ordinal >= written) {
+            fallback.arity <- ordinal;
+            if (count == 0:UInt64 ||
+                compare_closed_type(rows, first + count, products, arrays, type_keys,
+                    type_keys[argument + ordinal], first, depth + 1:UInt64, fallback) != first + count) return false
+        };
+        (first <- first + count):void
+    };
+    return first == past
+}
+
 func compare_closed_type(rows:const ModuleInterfaces in I, past:UInt64,
     products:const Products in M, arrays:const ArrayMembers in M, type_keys:const TypeKeys in M,
-    type:const TypeKey in T, first:UInt64, depth:UInt64) -> UInt64
-    where {const owner I, const owner M, const owner T} {
+    type:const TypeKey in T, first:UInt64, depth:UInt64, scope:const ClosedTypeScope in S) -> UInt64
+    where {const owner I, const owner M, const owner T, const owner S} {
     if (first >= past || depth >= 128:UInt64) return no_node();
     val module <- 0:UInt64;
     val declaration <- no_node();
@@ -9346,20 +9384,29 @@ func compare_closed_type(rows:const ModuleInterfaces in I, past:UInt64,
         }
     };
     val next <- first + 1:UInt64;
+    val bound <- no_node();
     return case rows[first:InterfaceRow].payload of {
         RecipeBuiltin { val kind <-, } |
             type.category == (ScalarType:TypeCategory) && type.type_kind == kind -> next;
         RecipeNominal { val defining_module <-, val origin <- declaration, } |
             (type.category == (BitsNominal:TypeCategory) || type.category == (NonBitsNominal:TypeCategory)) &&
             type.module == defining_module && type.identity == origin -> next;
+        RecipeTypeParameter { val binder <-, } -> {
+            if (scope.arity == 0:UInt64) return no_node();
+            bound <- type_argument_ordinal(rows, scope.parameters, scope.parameters + scope.arity, binder);
+            if (bound == no_node() || !same_type(type, type_keys[scope.arguments + bound])) return no_node();
+            next
+        };
         RecipeApplication { val defining_module <-, val origin <- declaration, val arguments <-, } -> {
-            if (argument == no_node() || module != defining_module || declaration != origin || arity != arguments ||
+            if (argument == no_node() || module != defining_module || declaration != origin || arity < arguments ||
                 argument > type_keys.size || arity > type_keys.size - argument) return no_node();
-            for (ordinal in 0:UInt64 .. arity) {
+            for (ordinal in 0:UInt64 .. arguments) {
                 next <- compare_closed_type(rows, past, products, arrays, type_keys,
-                    type_keys[argument + ordinal], next, depth + 1:UInt64);
+                    type_keys[argument + ordinal], next, depth + 1:UInt64, scope);
                 if (next == no_node()) return no_node()
             };
+            if (arguments < arity && !compare_closed_defaults(rows, scope.published, products, arrays, type_keys,
+                module, declaration, argument, arguments, arity, depth)) return no_node();
             next
         };
         _ -> no_node()
@@ -9387,11 +9434,14 @@ func find_closed_member_parameter(rows:const ModuleInterfaces in I, published:UI
         category <- if (product) { ConcreteProductType:TypeCategory } else { ConcreteArrayType:TypeCategory };
         type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
     };
+    const ref scope = make ClosedTypeScope {
+        published <- published; parameters <- no_node(); arguments <- no_node(); arity <- 0:UInt64
+    };
     val count <- if (product) { products.size } else { arrays.size };
     for (member in 0:UInt64 .. count) {
         if (!(if (product) { products[member].complete } else { arrays[member].complete })) return no_node();
         type.identity <- member;
-        if (compare_closed_type(rows, past, products, arrays, type_keys, type, first, 0:UInt64) == past) return member
+        if (compare_closed_type(rows, past, products, arrays, type_keys, type, first, 0:UInt64, scope) == past) return member
     };
     return no_node()
 }

@@ -198,6 +198,12 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: expected ',' or ']' in the type list\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 56)
         fputs(": error: type application nesting exceeds the parser limit\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 74)
+        fputs(": error: a required type parameter cannot follow a defaulted parameter\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 254)
+        fputs(": error: a type default can use only earlier type parameters\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 255)
+        fputs(": error: cyclic nominal type defaults\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 42)
         fputs(": error: expected ']' after the subscript expression\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 43)

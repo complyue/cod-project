@@ -133,7 +133,7 @@ export func array_recipe_past(rows:const ModuleInterfaces in I, published:UInt64
     val count <- rows[header:InterfaceRow].entry_count;
     if (count > published - header - 1:UInt64 || arity > count) return no_node();
     if (!(case rows[header:InterfaceRow].payload of {
-        GenericArray { val parameters <-, } -> parameters == arity;
+        GenericArray { val parameters <-, val defaults <-, } -> parameters == arity && defaults <= count - arity;
         _ -> false
     })) return no_node();
     val first <- header + 1:UInt64;
@@ -142,6 +142,14 @@ export func array_recipe_past(rows:const ModuleInterfaces in I, published:UInt64
             return no_node();
     };
     return first + count
+}
+
+export func array_recipe_body(rows:const ModuleInterfaces in I, header:UInt64, arity:UInt64)
+    -> UInt64 where {const owner I} {
+    return case rows[header:InterfaceRow].payload of {
+        GenericArray { val defaults <-, } -> header + 1:UInt64 + arity + defaults;
+        _ -> no_node()
+    }
 }
 
 export func matches_member_application(rows:const ModuleInterfaces in I, first:UInt64, past:UInt64,

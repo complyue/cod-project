@@ -4,6 +4,7 @@ using "./../syntax/ParserStorage.cod" {
     AstRow, ExprNodes, no_node, block_tail, ungrouped, published_syntax_id, completion_operand, completion_syntax,
     CompletionSyntax { ReturnCompletion }, syntax_first, syntax_past, SequenceEntry, inspect_sequence_entry, first_sequence_entry,
     GenericProductSites, inspect_generic_product, TypeApplicationSites, inspect_type_application, type_list_count,
+    type_parameter_default, required_type_argument_count,
     DeclarationSites, inspect_declaration, DeclarationSyntax { GenericArrayDeclaration, NamedRegion },
     StructuralOwnerSites, inspect_structural_owner,
     BindingSites, inspect_binding, inspect_type_annotation, FormalSites, inspect_formal, formal_binding_is_fixed, formal_raw_target,
@@ -65,7 +66,7 @@ func append_recipe(interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, s
 func append_parameter(nodes:const ExprNodes in N, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W,
     site:UInt64, name:UInt64) -> bool where {const owner N, owner I, owner W} {
     return append_recipe(interfaces, writer, site, syntax_first(nodes, writer.used, name),
-        syntax_past(nodes, writer.used, name), make RecipeParameter {})
+        syntax_past(nodes, writer.used, name), make RecipeParameter { default_terms <- 0:UInt64 })
 }
 
 func append_owner(nodes:const ExprNodes in N, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W,
@@ -157,18 +158,37 @@ func append_members(nodes:const ExprNodes in N, names:const NameBindings in B, s
     return false
 }
 
-func append_type_parameters(nodes:const ExprNodes in N, work:const NameWork in L, interfaces:ModuleInterfaces in I,
-    writer:RecipeWriter in W, site:UInt64, parameters:UInt64, count:UInt64) -> bool
-    where {const owner N, const owner L, owner I, owner W} {
+func append_type_parameters(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
+    work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W,
+    site:UInt64, parameters:UInt64, count:UInt64, required:UInt64) -> bool
+    where {const owner N, const owner B, const owner E, const owner L, owner I, owner W} {
     val parameter <- no_node();
     if (!first_sequence_entry(nodes, writer.revision, site, parameters, TypeSequence, parameter)) return false;
+    val first <- parameter;
+    val rows <- writer.next;
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
     for (ordinal in 0:UInt64 .. count) {
         if (inspect_sequence_entry(nodes, writer.revision, site, parameter, entry) != TypeSequence ||
             !append_parameter(nodes, interfaces, writer, parameter, entry.item)) return false;
         parameter <- work[parameter].next
     };
-    return parameter == no_node()
+    if (parameter != no_node()) return false;
+    if (required == count) return true;
+    parameter <- first;
+    val fallback <- no_node();
+    val start <- no_node();
+    for (ordinal in 0:UInt64 .. count) {
+        if (ordinal >= required) {
+            fallback <- type_parameter_default(nodes, writer.revision, parameter);
+            start <- writer.next;
+            if (!append_type_recipe(nodes, names, selected, work, interfaces, writer, fallback)) return false;
+            (interfaces[(rows + ordinal):InterfaceRow].payload <- make RecipeParameter {
+                default_terms <- writer.next - start
+            }):void
+        };
+        (parameter <- work[parameter].next):void
+    };
+    return true
 }
 
 func append_required_root(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
@@ -236,7 +256,10 @@ func stage_product_recipe(source:const SourceBytes in S, nodes:const ExprNodes i
         parameters <- no_node(); name <- no_node(); schema <- no_node(); readonly <- false
     };
     val count <- type_list_count(nodes, product.parameters);
-    if (!append_type_parameters(nodes, work, interfaces, writer, site, product.parameters, count)) return false;
+    val required <- required_type_argument_count(nodes, product.parameters);
+    if (!append_type_parameters(nodes, names, selected, work, interfaces, writer, site, product.parameters, count, required))
+        return false;
+    val defaults <- writer.next - start - 1:UInt64 - count;
     val local_root <- no_node();
     val imported_root <- no_node();
     if (product.owner_constraint != no_node()) {
@@ -275,7 +298,8 @@ func stage_product_recipe(source:const SourceBytes in S, nodes:const ExprNodes i
     };
     write_payload_row(interfaces, start, writer.module, site, generic_product_interface(), writer.next - start - 1:UInt64,
         syntax_first(nodes, site, product.name), syntax_past(nodes, site, product.name),
-        make GenericProduct { parameters <- count; constructor <- work[site].next_method; placement_member <- placement_member });
+        make GenericProduct { parameters <- count; required <- required; defaults <- defaults;
+            constructor <- work[site].next_method; placement_member <- placement_member });
     return true
 }
 
@@ -289,12 +313,16 @@ func stage_array_recipe(nodes:const ExprNodes in N, names:const NameBindings in 
     if (inspect_declaration(nodes, writer.revision, writer.used, site, array) != GenericArrayDeclaration) return false;
     val start <- writer.next;
     val count <- type_list_count(nodes, array.entries);
+    val required <- required_type_argument_count(nodes, array.entries);
     if (!append_recipe(interfaces, writer, site, 0:UInt64, 0:UInt64, make NoInterfacePayload {}) ||
-        !append_type_parameters(nodes, work, interfaces, writer, site, array.entries, count) ||
-        !append_type_recipe(nodes, names, selected, work, interfaces, writer, array.index_type) ||
+        !append_type_parameters(nodes, names, selected, work, interfaces, writer, site, array.entries, count, required))
+        return false;
+    val defaults <- writer.next - start - 1:UInt64 - count;
+    if (!append_type_recipe(nodes, names, selected, work, interfaces, writer, array.index_type) ||
         !append_type_recipe(nodes, names, selected, work, interfaces, writer, array.value_type)) return false;
     write_payload_row(interfaces, start, writer.module, site, generic_array_interface(), writer.next - start - 1:UInt64,
-        syntax_first(nodes, site, array.name), syntax_past(nodes, site, array.name), make GenericArray { parameters <- count });
+        syntax_first(nodes, site, array.name), syntax_past(nodes, site, array.name),
+        make GenericArray { parameters <- count; required <- required; defaults <- defaults });
     return true
 }
 
