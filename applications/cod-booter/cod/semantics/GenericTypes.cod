@@ -12,7 +12,7 @@ export array TypeKeys[UInt64]:TypeKey;
 # Module zero has no source declarations. This key names the intrinsic array family.
 export func intrinsic_array_declaration() -> UInt64 { return no_node() }
 
-export data GenericMethodKey { interface_row:UInt64, argument:TypeKey, }
+export data GenericMethodKey { interface_row:UInt64, argument_first:UInt64, argument_past:UInt64, }
 export data GenericMethodEntry {
     key:GenericMethodKey,
     ordinal:UInt64,
@@ -22,19 +22,32 @@ export data GenericMethodEntry {
 }
 export array GenericMethodEntries[UInt64]:GenericMethodEntry;
 
-func equal_generic_methods(left:const GenericMethodKey in L, right:const GenericMethodKey in R)
-    -> bool where {const owner L, const owner R} {
-    return left.interface_row == right.interface_row &&
-        left.argument.category == right.argument.category &&
-        left.argument.type_kind == right.argument.type_kind &&
-        left.argument.module == right.argument.module &&
-        left.argument.identity == right.argument.identity
+export func same_type(left:const TypeKey in L, right:const TypeKey in R) -> bool
+    where {const owner L, const owner R} {
+    return left.category == right.category && left.type_kind == right.type_kind &&
+        left.module == right.module && left.identity == right.identity
 }
 
-export func find_generic_method(entries:const GenericMethodEntries in E, used:UInt64, key:const GenericMethodKey in K)
-    -> UInt64 where {const owner E, const owner K} {
+export func equal_generic_methods(left:const GenericMethodKey in L, left_arguments:const TypeKeys in A,
+    right:const GenericMethodKey in R, right_arguments:const TypeKeys in B) -> bool
+    where {const owner L, const owner A, const owner R, const owner B} {
+    if (left.interface_row != right.interface_row || left.argument_first > left.argument_past ||
+        right.argument_first > right.argument_past || left.argument_past > left_arguments.size ||
+        right.argument_past > right_arguments.size) return false;
+    val count <- left.argument_past - left.argument_first;
+    if (count != right.argument_past - right.argument_first) return false;
+    for (ordinal in 0:UInt64 .. count) {
+        if (!same_type(left_arguments[left.argument_first + ordinal], right_arguments[right.argument_first + ordinal]))
+            return false;
+    };
+    return true
+}
+
+export func find_generic_method(entries:const GenericMethodEntries in E, published_arguments:const TypeKeys in E,
+    used:UInt64, key:const GenericMethodKey in K, arguments:const TypeKeys in A) -> UInt64
+    where {const owner E, const owner K, const owner A} {
     for (row in 0:UInt64 .. used) {
-        if (equal_generic_methods(entries[row].key, key)) return row;
+        if (equal_generic_methods(entries[row].key, published_arguments, key, arguments)) return row;
     };
     return no_node()
 }

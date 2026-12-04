@@ -232,6 +232,7 @@ export data ObjectPublications {
     ref literals:NativeLiteralRanges,
     ref methods:GenericMethodEntries,
     ref method_fields:GenericBodyOperations,
+    ref method_arguments:TypeKeys,
     ref initializers:NativeInitializers,
     ref dbmr_schemas:DbmrSchemaIds,
     dbmr_schema_used:UInt64,
@@ -242,6 +243,7 @@ export data ObjectPublications {
     initializer_used:UInt64,
     method_used:UInt64,
     method_fields_used:UInt64,
+    method_arguments_used:UInt64,
     host_launch_paths:UInt64,
     hosted_project_first:UInt64,
     hosted_project_past:UInt64,
@@ -1441,8 +1443,8 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
                         cases:const ConstructorCaseFacts in H, aggregate:const AggregateFacts in H,
                         constructions:const ExceptionConstructionFacts in H, fields:const CaughtFieldUses in H,
                         local_types:const ModuleInterfaces in L, type_prefix:UInt64,
-                        members:const ConcreteMembers in H, entries:const GenericMethodEntries in G, method_count:UInt64, published_fields:const GenericBodyOperations in G,
-                        ref var generic_bodies:GenericObjectBodies in W, ref var generic_operations:GenericBodyOperations in W,
+                        members:const ConcreteMembers in H, entries:const GenericMethodEntries in G, method_count:UInt64, published_arguments:const TypeKeys in G, published_fields:const GenericBodyOperations in G,
+                        ref var generic_bodies:GenericObjectBodies in W, ref var generic_operations:GenericBodyOperations in W, ref var generic_arguments:TypeKeys in W,
                         generic_counts:GenericObjectCounts in W, ref var generic_units:NativeUnitRows in W, target:ABITypeLayouts in G,
                         result:ModuleBindingResult in R, keys:const SourceBytes in G,
                             key_first:UInt64, key_past:UInt64, run:DiagnosticRuns in G) -> CompilerStatus
@@ -1487,8 +1489,8 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
             child_return <- no_node(); action <- no_node(); action_body <- no_node(); normal_test <- no_node()
         });
         checked <- analyze_bound_operands(source, nodes, selected, names, work, interfaces, interface_count,
-            spellings, spelling_used, progress[0:UInt64].identity, facts, owners, views, cases, members, entries, method_count, published_fields,
-            generic_bodies, generic_operations, generic_counts, progress[0:UInt64].function_base + used, omitted_void, result);
+            spellings, spelling_used, progress[0:UInt64].identity, facts, owners, views, cases, members, entries, method_count, published_arguments, published_fields,
+            generic_bodies, generic_operations, generic_arguments, generic_counts, progress[0:UInt64].function_base + used, omitted_void, result);
         if (checked && text.size != 0:UInt64) { collect_text_outcomes(interfaces, facts, text, used) };
         checked <- checked && analyze_bound_declaration_completion(
             nodes, names, work, facts, views, demand, text, constructions, sites, result);
@@ -1863,8 +1865,8 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
                                 first_imported_text:UInt64, executable:bool, ambient_handles:bool,
                                 plans:ExceptionConstructionFacts in H, fields:CaughtFieldUses in H,
                                 facts:OperandFacts in W, owners:CallOwners in W,
-                                    sites:CompletionSites in W, entries:const GenericMethodEntries in G, method_count:UInt64, published_fields:const GenericBodyOperations in G,
-                                    ref var generic_bodies:GenericObjectBodies in W, ref var generic_operations:GenericBodyOperations in W,
+                                    sites:CompletionSites in W, entries:const GenericMethodEntries in G, method_count:UInt64, published_arguments:const TypeKeys in G, published_fields:const GenericBodyOperations in G,
+                                    ref var generic_bodies:GenericObjectBodies in W, ref var generic_operations:GenericBodyOperations in W, ref var generic_arguments:TypeKeys in W,
                                     generic_counts:GenericObjectCounts in W, method_base:UInt64,
                                 operands:OperandCheckResult in H, returns:ReturnRecovery in H,
                                 ref var recovery:CompletionRecoverySites in H, state:CompletionRecovery in H,
@@ -1904,8 +1906,8 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
     });
     val operands_ready <- check_module_operands(source, nodes, result.frontend.tree, names, work, selected, module,
         facts, interfaces, interface_count, spellings, spelling_used, owners, fields, views,
-        members.products, members.arrays, members.arguments, members.fields, cases, demand, entries, method_count, published_fields, generic_bodies,
-        generic_operations, generic_counts, method_base, omitted_void, operands, returns);
+        members.products, members.arrays, members.arguments, members.fields, cases, demand, entries, method_count, published_arguments, published_fields, generic_bodies,
+        generic_operations, generic_arguments, generic_counts, method_base, omitted_void, operands, returns);
     if (!operands_ready) {
         if (returns.rejected == 0:UInt64 || operands.diagnostic != 0:UInt8) {
             binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic, operands.node)
@@ -2352,9 +2354,9 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
                        workspace:ModuleBindingWorkspace in W,
                        ref var commands:NativeCommands in W, ordinary_capacity:UInt64,
                        ref var staged_interfaces:ModuleInterfaces in W,
-                       ref var generic_bodies:GenericObjectBodies in W, ref var generic_operations:GenericBodyOperations in W,
+                       ref var generic_bodies:GenericObjectBodies in W, ref var generic_operations:GenericBodyOperations in W, ref var generic_arguments:TypeKeys in W,
                        generic_counts:GenericObjectCounts in W, ref var generic_units:NativeUnitRows in W,
-                       entries:const GenericMethodEntries in G, method_count:UInt64, published_fields:const GenericBodyOperations in G,
+                       entries:const GenericMethodEntries in G, method_count:UInt64, published_arguments:const TypeKeys in G, published_fields:const GenericBodyOperations in G,
                        catalog_spellings:const SourceBytes in B, catalog_exports:const ModuleExports in B,
                        spellings:const SourceBytes in G, published:const ModuleExports in G, spelling_size:UInt64, export_count:UInt64,
                        visits:const Visits in G, visit_count:UInt64, units:const NativeUnitRows in G,
@@ -2696,8 +2698,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             (exception_checked <- check_graph_exception_body(source, nodes, selected, names, work, spellings,
                 spelling_size, published_interfaces, interface_count, aggregate_facts, views, routines, text,
                 members, cases, progress[0:UInt64].identity, constructed, caught_field, first_imported_text, native, ambient_handles,
-                constructions, fields, facts, owners, sites, entries, method_count, published_fields,
-                generic_bodies, generic_operations, generic_counts,
+                constructions, fields, facts, owners, sites, entries, method_count, published_arguments, published_fields,
+                generic_bodies, generic_operations, generic_arguments, generic_counts,
                 if (native) { progress[0:UInt64].function_base + used } else { no_node() },
                 operands, returns, completion_rows, completion, result)):void
         } catch (error:const OutOfMemoryError) {
@@ -2744,8 +2746,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             spellings, spelling_size,
             progress, facts, owners, sites, commands, ordinary_capacity,
             views, routines, text, ambient_handles, cases, aggregate_facts,
-            constructions, fields, staged_interfaces, native_prefix, members, entries, method_count, published_fields,
-            generic_bodies, generic_operations, generic_counts, generic_units, target, result, keys, key_first, key_past, run);
+            constructions, fields, staged_interfaces, native_prefix, members, entries, method_count, published_arguments, published_fields,
+            generic_bodies, generic_operations, generic_arguments, generic_counts, generic_units, target, result, keys, key_first, key_past, run);
         if (checked_unit != Complete) return checked_unit;
         operands.regional_roles <- operands.regional_roles || result.has_regional_roles;
         operands.array_placement <- operands.array_placement || result.has_array_placement;
@@ -2988,10 +2990,7 @@ proc reserve_generic_entries(objects:ObjectPublications in G, needed:UInt64) -> 
     if (capacity >= needed) return;
     ref empty = make GenericMethodEntry {
         key <- make GenericMethodKey {
-            interface_row <- no_node();
-            argument <- make TypeKey {
-                category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
-            }
+            interface_row <- no_node(); argument_first <- 0:UInt64; argument_past <- 0:UInt64
         };
         ordinal <- no_node(); allocation <- no_node(); fields_first <- 0:UInt64; fields_past <- 0:UInt64
     };
@@ -3008,11 +3007,25 @@ proc reserve_generic_field_formals(objects:ObjectPublications in G, needed:UInt6
     objects.method_fields = next
 }
 
+proc reserve_generic_method_arguments(objects:ObjectPublications in G, needed:UInt64) -> void where {owner G} {
+    const ref arguments = objects.method_arguments;
+    if (arguments.size >= needed) return;
+    ref next = make TypeKeys(growth_capacity(arguments.size, needed), make TypeKey {
+        category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
+    }) in G;
+    for (at in 0:UInt64 .. objects.method_arguments_used) { (next[at] <- arguments[at]):void };
+    objects.method_arguments = next
+}
+
 func copy_generic_units(bodies:const GenericObjectBodies in F, staged:const NativeUnitRows in F,
     count:UInt64, command_first:UInt64, literal_past:UInt64,
     units:NativeUnitRows in G, unit_first:UInt64, methods:GenericMethodEntries in G, method_first:UInt64,
     operations:const GenericBodyOperations in F, field_operations:GenericBodyOperations in G,
-    fields_first:UInt64) -> bool where {const owner F, owner G} {
+    fields_first:UInt64, staged_arguments:const TypeKeys in F, argument_count:UInt64,
+    arguments:TypeKeys in G, argument_first:UInt64) -> bool where {const owner F, owner G} {
+    for (argument in 0:UInt64 .. argument_count) {
+        (arguments[argument_first + argument] <- staged_arguments[argument]):void
+    };
     val published <- 0:UInt64;
     val field_next <- fields_first;
     for (at in 0:UInt64 .. count) {
@@ -3022,10 +3035,8 @@ func copy_generic_units(bodies:const GenericObjectBodies in F, staged:const Nati
             staged[at].source_size, staged[at].labels, staged[at].slots);
         published <- method_first + at;
         methods[published].key.interface_row <- bodies[at].method.key.interface_row;
-        methods[published].key.argument.category <- bodies[at].method.key.argument.category;
-        methods[published].key.argument.type_kind <- bodies[at].method.key.argument.type_kind;
-        methods[published].key.argument.module <- bodies[at].method.key.argument.module;
-        methods[published].key.argument.identity <- bodies[at].method.key.argument.identity;
+        methods[published].key.argument_first <- argument_first + bodies[at].method.key.argument_first;
+        methods[published].key.argument_past <- argument_first + bodies[at].method.key.argument_past;
         methods[published].ordinal <- bodies[at].method.ordinal;
         methods[published].allocation <- bodies[at].method.allocation;
         methods[published].fields_first <- field_next;
@@ -3051,7 +3062,7 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
                    staged_interfaces:const ModuleInterfaces in F,
                    staged_commands:const NativeCommands in F, generic_bodies:const GenericObjectBodies in F,
                    generic_units:const NativeUnitRows in F, generic_operations:const GenericBodyOperations in F,
-                   generic:const GenericObjectCounts in F,
+                   generic_arguments:const TypeKeys in F, generic:const GenericObjectCounts in F,
                    strings:StringTable in G, index:ModuleIndex in G,
                    published:ModulePublications in G, objects:ObjectPublications in G,
                    id:VisitId, const val key_first:UInt64, const val key_past:UInt64)
@@ -3108,6 +3119,9 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     val next_method <- add_span(objects.method_used, 0:UInt64, generic.count, no_node());
     val fields_first <- objects.method_fields_used;
     val next_fields <- add_span(fields_first, 0:UInt64, generic.field_used, no_node());
+    val argument_first <- objects.method_arguments_used;
+    val argument_past <- add_span(argument_first, 0:UInt64, generic.argument_used, no_node());
+
     val initializer <- progress[0:UInt64].initializer;
     val next_initializer <- if (initializer == no_node()) { (objects.initializer_used) }
         else { add_span(objects.initializer_used, 0:UInt64, 1:UInt64, no_node()) };
@@ -3115,7 +3129,7 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
         interface_past == no_node() ||
         command_past == no_node() || literal_past == no_node() || unit_past == no_node() ||
         function_past == no_node() || next_function == no_node() || function_end == no_node() || next_method == no_node() || next_fields == no_node() ||
-        next_initializer == no_node() || (initializer != no_node() &&
+        argument_past == no_node() || next_initializer == no_node() || (initializer != no_node() &&
             (!has_commands || initializer < progress[0:UInt64].function_base || initializer >= function_past)) ||
         ordinary_past == no_node() || module == 0:UInt64) return ScratchFailed;
     reserve_exports(published, named_past);
@@ -3131,6 +3145,7 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     reserve_units(objects, unit_past);
     reserve_generic_entries(objects, next_method);
     reserve_generic_field_formals(objects, next_fields);
+    reserve_generic_method_arguments(objects, argument_past);
     reserve_initializers(objects, next_initializer);
     if (has_commands && staged_commands[0:UInt64].opcode == dbmr_schema()) {
         reserve_dbmr_schemas(objects, interface_past)
@@ -3158,7 +3173,8 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
                        sizes[0:UInt64].source_bytes, progress[0:UInt64].labels, progress[0:UInt64].slots);
     };
     if (!copy_generic_units(generic_bodies, generic_units, generic.count, command_first, literal_past,
-        units, private_first, objects.methods, objects.method_used, generic_operations, objects.method_fields, fields_first))
+        units, private_first, objects.methods, objects.method_used, generic_operations, objects.method_fields, fields_first,
+        generic_arguments, generic.argument_used, objects.method_arguments, argument_first))
         return ScratchFailed;
     ref selections = make ModuleSelectionRanges {
         exports_first <- export_first; exports_past <- export_past; private_past <- named_past;
@@ -3189,6 +3205,7 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     objects.literal_used <- literal_past;
     objects.function_used <- function_end;
     objects.method_fields_used <- next_fields;
+    objects.method_arguments_used <- argument_past;
     objects.method_used <- next_method;
     objects.host_launch_paths <- sizes[0:UInt64].host_launch_paths;
     publish_dbmr_schemas(staged_commands, command_count, objects);
@@ -3539,10 +3556,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
         ref generic_bodies = make GenericObjectBodies(0:UInt64, make GenericObjectBody {
                 method <- make GenericMethodEntry {
                     key <- make GenericMethodKey {
-                        interface_row <- no_node();
-                        argument <- make TypeKey {
-                            category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
-                        }
+                        interface_row <- no_node(); argument_first <- 0:UInt64; argument_past <- 0:UInt64
                     };
                     ordinal <- no_node(); allocation <- no_node(); fields_first <- 0:UInt64; fields_past <- 0:UInt64
                 };
@@ -3557,7 +3571,12 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             command_first <- 0:UInt64; command_past <- 0:UInt64; literal_first <- 0:UInt64; literal_past <- 0:UInt64;
             name_first <- 0:UInt64; name_past <- 0:UInt64; source_size <- 0:UInt64; labels <- 0:UInt64; slots <- 0:UInt64
         });
-        const ref generic_counts = make GenericObjectCounts { count <- 0:UInt64; used <- 0:UInt64; field_used <- 0:UInt64 };
+        ref generic_arguments = make TypeKeys(0:UInt64, make TypeKey {
+            category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
+        });
+        const ref generic_counts = make GenericObjectCounts {
+            count <- 0:UInt64; used <- 0:UInt64; field_used <- 0:UInt64; argument_used <- 0:UInt64
+        };
         const val binding_finding <- run[0:UInt64].retained;
         const ref binding_workspace = make ModuleBindingWorkspace {
             names = names; work = work;
@@ -3570,6 +3589,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
         const ref checked_methods = objects.methods;
         const val method_count <- objects.method_used;
         const ref published_fields = objects.method_fields;
+        const ref published_arguments = objects.method_arguments;
         const ref initializers = objects.initializers;
         const val initializer_used <- objects.initializer_used;
         const ref dbmr_schemas = objects.dbmr_schemas;
@@ -3577,7 +3597,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
         const ref target_layouts = target;
         val bound <- with_source(opened) (source, lines) => {
             continue bind_graph_module(source, lines, diagnostic, nodes, selected, progress, binding_workspace, staged_commands, command_allowance,
-                staged_interfaces, generic_bodies, generic_operations, generic_counts, generic_units, checked_methods, method_count, published_fields,
+                staged_interfaces, generic_bodies, generic_operations, generic_arguments, generic_counts, generic_units, checked_methods, method_count, published_arguments, published_fields,
                 builtin_spellings, builtins, graph_bytes, exports, spelling_size, export_count,
                 visits, visit_count, units, initializers, initializer_used, dbmr_schemas, dbmr_schema_used,
                 defaults, default_count, interfaces, interface_count,
@@ -3597,7 +3617,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
         if (runtime_module && !stage_runtime_exports(strings, progress, staged, export_names, staged_interfaces))
             return ScratchFailed;
         return publish_visit(opened, progress, staged, export_names, staged_defaults, staged_interfaces,
-            staged_commands, generic_bodies, generic_units, generic_operations, generic_counts,
+            staged_commands, generic_bodies, generic_units, generic_operations, generic_arguments, generic_counts,
             strings, index, published, objects, id, key_first, key_past)
     } catch (error:const OutOfMemoryError) {
         if (!allocating) { throw; };
