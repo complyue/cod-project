@@ -23,6 +23,7 @@ data BodyValue {
     identity:UInt64,
     mode:FormalMode,
     role:UInt64,
+    owner_formal:UInt64,
     readonly:bool,
     can_rebind:bool,
     field_place:bool,
@@ -37,6 +38,8 @@ array InitializedFields[UInt64]:bool;
 export data GenericPlace {
     slot:UInt64,
     offset:UInt64,
+    offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64,
+    owner_formal:UInt64,
     indirect:bool,
     address:bool,
     nullable_field:bool,
@@ -44,12 +47,15 @@ export data GenericPlace {
 
 export data GenericBodyOperation =
     NoGenericOperation {} |
-    AllocateGenericProduct { slot:UInt64, words:UInt64, owner_role:UInt64, source_offset:UInt64, } |
+    AllocateGenericProduct {
+        slot:UInt64, words:UInt64, owner_role:UInt64, source_offset:UInt64,
+        size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64,
+    } |
     BindGenericPointer { destination:GenericPlace, input:GenericPlace, } |
     TransferGenericValue { destination:GenericPlace, input:GenericPlace, type:TypeKey, words:UInt64, } |
     SelectGenericPointer { subject:GenericPlace, reception:UInt64, present:UInt64, past:UInt64, } |
     ReturnGenericPointer { input:GenericPlace, } |
-    RequireGenericField { formal:UInt64, storage_role:UInt64, };
+    GenericFormalPlacement { formal:UInt64, role:UInt64, receives_view:bool, checks_fields:bool, };
 export array GenericBodyOperations[UInt64]:GenericBodyOperation;
 
 data BodyCursor {
@@ -58,6 +64,7 @@ data BodyCursor {
     past:UInt64,
     anchor:UInt64,
     values:UInt64,
+    formals:UInt64,
     allocation:UInt64,
     normal:bool,
     emit_operations:bool,
@@ -138,6 +145,7 @@ func copy_body_value(source:const BodyValue in S, output:BodyValue in R) -> void
     output.identity <- source.identity;
     output.mode <- source.mode;
     output.role <- source.role;
+    output.owner_formal <- source.owner_formal;
     output.origin <- source.origin;
     output.readonly <- source.readonly;
     output.can_rebind <- source.can_rebind;
@@ -163,6 +171,15 @@ func project_body_field(field:const MemberField in F, value:BodyValue in V) -> b
     value.readonly <- value.readonly || field.readonly;
     value.can_rebind <- value.can_rebind && !field.fixed;
     return true
+}
+
+func owner_formal(values:const BodyValues in V, count:UInt64, role:UInt64) -> UInt64
+    where {const owner V} {
+    if (role == no_node()) return no_node();
+    for (formal in 0:UInt64 .. count) {
+        if (values[formal].role == role) return formal
+    };
+    return no_node()
 }
 
 func read_body_place(products:const Products in M, fields:const MemberFields in M,
@@ -204,6 +221,7 @@ func read_body_operand(rows:const ModuleInterfaces in I, products:const Products
             };
             result.category <- UnknownType;
             result.role <- owner_role;
+            result.owner_formal <- no_node();
             result.mode <- PointerFormal;
             result.field_place <- false;
             result.slot <- no_node();
@@ -234,6 +252,10 @@ func record_generic_place(fields:const MemberFields in F, value:const BodyValue 
     val field <- value.field;
     prepared.slot <- value.slot;
     prepared.offset <- no_node();
+    prepared.offset32 <- no_node();
+    prepared.offset64 <- no_node();
+    prepared.owner_formal <- value.owner_formal;
+    prepared.scalar_bytes <- 8:UInt64;
     prepared.indirect <- false;
     prepared.address <- false;
     prepared.nullable_field <- field != no_node() && value.mode == PointerFormal;
@@ -241,6 +263,11 @@ func record_generic_place(fields:const MemberFields in F, value:const BodyValue 
     if (field != no_node()) {
         if (field >= fields.size || fields[field].object_offset == no_node()) return false;
         prepared.offset <- fields[field].object_offset;
+        if (fields[field].backed.align32 != 0:UInt64) {
+            prepared.offset32 <- fields[field].backed.offset32;
+            prepared.offset64 <- fields[field].backed.offset64;
+            (prepared.scalar_bytes <- fields[field].backed.size32):void
+        };
         (prepared.indirect <- !destination && (value.mode == ReferenceFormal || value.mode == PointerFormal)):void
     };
     (prepared.address <- field != no_node() || value.mode == ReferenceFormal || value.mode == PointerFormal):void;
@@ -252,8 +279,12 @@ func record_generic_store(fields:const MemberFields in F, destination:const Body
     -> bool where {const owner F, const owner D, const owner V, owner P, owner C} {
     if (!cursor.emit_operations) return true;
     if (cursor.operations >= operations.size) return false;
-    ref target = make GenericPlace { slot <- no_node(); offset <- no_node(); indirect <- false; address <- false; nullable_field <- false };
-    ref operand = make GenericPlace { slot <- no_node(); offset <- no_node(); indirect <- false; address <- false; nullable_field <- false };
+    ref target = make GenericPlace { slot <- no_node(); offset <- no_node();
+        offset32 <- no_node(); offset64 <- no_node(); scalar_bytes <- 0:UInt64;
+        owner_formal <- no_node(); indirect <- false; address <- false; nullable_field <- false };
+    ref operand = make GenericPlace { slot <- no_node(); offset <- no_node();
+        offset32 <- no_node(); offset64 <- no_node(); scalar_bytes <- 0:UInt64;
+        owner_formal <- no_node(); indirect <- false; address <- false; nullable_field <- false };
     if (!record_generic_place(fields, destination, target, true) || !record_generic_place(fields, input, operand, false))
         return false;
     if (transfer) {
@@ -279,7 +310,9 @@ func record_generic_return(fields:const MemberFields in F, input:const BodyValue
     where {const owner F, const owner V, owner P, owner C} {
     if (!cursor.emit_operations) return true;
     if (cursor.operations >= operations.size) return false;
-    ref operand = make GenericPlace { slot <- no_node(); offset <- no_node(); indirect <- false; address <- false; nullable_field <- false };
+    ref operand = make GenericPlace { slot <- no_node(); offset <- no_node();
+        offset32 <- no_node(); offset64 <- no_node(); scalar_bytes <- 0:UInt64;
+        owner_formal <- no_node(); indirect <- false; address <- false; nullable_field <- false };
     if (!record_generic_place(fields, input, operand, false)) return false;
     operations[cursor.operations] <- make ReturnGenericPointer { input <- operand };
     (cursor.operations <- cursor.operations + 1:UInt64):void;
@@ -326,7 +359,9 @@ func finish_body_make(rows:const ModuleInterfaces in I, products:const Products 
         val words <- products[member].object_words;
         if (words == 0:UInt64 || words == no_node() || cursor.operations >= operations.size) return false;
         (operations[cursor.operations] <- make AllocateGenericProduct {
-            slot <- output; words <- words; owner_role <- role; source_offset <- source_offset
+            slot <- output; words <- words; owner_role <- role; source_offset <- source_offset;
+            size32 <- products[member].backed.size32; align32 <- products[member].backed.align32;
+            size64 <- products[member].backed.size64; align64 <- products[member].backed.align64
         }):void;
         (cursor.operations <- cursor.operations + 1:UInt64):void
     };
@@ -334,12 +369,12 @@ func finish_body_make(rows:const ModuleInterfaces in I, products:const Products 
     ref initialized = make InitializedFields(field_count, false);
     ref destination = make BodyValue {
         binding <- no_node(); category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node();
-        mode <- ValueFormal; role <- role; readonly <- false; can_rebind <- true; field_place <- false;
+        mode <- ValueFormal; role <- role; owner_formal <- owner_formal(values, cursor.formals, role); readonly <- false; can_rebind <- true; field_place <- false;
         slot <- no_node(); field <- no_node(); origin <- no_node(); lexical_fields <- false
     };
     ref input = make BodyValue {
         binding <- no_node(); category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node();
-        mode <- ValueFormal; role <- no_node(); readonly <- false; can_rebind <- false; field_place <- false;
+        mode <- ValueFormal; role <- no_node(); owner_formal <- no_node(); readonly <- false; can_rebind <- false; field_place <- false;
         slot <- no_node(); field <- no_node(); origin <- no_node(); lexical_fields <- false
     };
     cursor.next <- end;
@@ -358,6 +393,7 @@ func finish_body_make(rows:const ModuleInterfaces in I, products:const Products 
                 values[output].binding <- binding;
                 values[output].mode <- ReferenceFormal;
                 values[output].role <- role;
+                values[output].owner_formal <- destination.owner_formal;
                 values[output].origin <- no_node();
                 values[output].readonly <- false;
                 values[output].can_rebind <- false;
@@ -403,7 +439,7 @@ func finish_body_case(rows:const ModuleInterfaces in I, products:const Products 
     where {const owner I, const owner M, owner V, owner C, owner P, const owner R} {
     ref subject = make BodyValue {
         binding <- no_node(); category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node();
-        mode <- ValueFormal; role <- no_node(); readonly <- false; can_rebind <- false; field_place <- false;
+        mode <- ValueFormal; role <- no_node(); owner_formal <- no_node(); readonly <- false; can_rebind <- false; field_place <- false;
         slot <- no_node(); field <- no_node(); origin <- no_node(); lexical_fields <- false
     };
     if (!read_body_operand(rows, products, fields, values, cursor, subject) ||
@@ -411,7 +447,9 @@ func finish_body_case(rows:const ModuleInterfaces in I, products:const Products 
     val incoming <- cursor.values;
     val branch <- cursor.operations;
     val records <- cursor.emit_operations;
-    ref selected = make GenericPlace { slot <- no_node(); offset <- no_node(); indirect <- false; address <- false; nullable_field <- false };
+    ref selected = make GenericPlace { slot <- no_node(); offset <- no_node();
+        offset32 <- no_node(); offset64 <- no_node(); scalar_bytes <- 0:UInt64;
+        owner_formal <- no_node(); indirect <- false; address <- false; nullable_field <- false };
     if (records) {
         if (branch >= operations.size || !record_generic_place(fields, subject, selected, false)) return false;
         (cursor.operations <- branch + 1:UInt64):void
@@ -430,6 +468,7 @@ func finish_body_case(rows:const ModuleInterfaces in I, products:const Products 
             if (subject.role != owner_role || (subject.readonly && !readonly)) return false;
             values[incoming].binding <- binding;
             values[incoming].role <- owner_role;
+            values[incoming].owner_formal <- subject.owner_formal;
             values[incoming].origin <- subject.origin;
             (values[incoming].readonly <- readonly):void
         };
@@ -470,12 +509,12 @@ func finish_body_block(rows:const ModuleInterfaces in I, products:const Products
     if (depth >= 128:UInt64) return false;
     ref destination = make BodyValue {
         binding <- no_node(); category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node();
-        mode <- ValueFormal; role <- no_node(); readonly <- false; can_rebind <- false; field_place <- false;
+        mode <- ValueFormal; role <- no_node(); owner_formal <- no_node(); readonly <- false; can_rebind <- false; field_place <- false;
         slot <- no_node(); field <- no_node(); origin <- no_node(); lexical_fields <- false
     };
     ref input = make BodyValue {
         binding <- no_node(); category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node();
-        mode <- ValueFormal; role <- no_node(); readonly <- false; can_rebind <- false; field_place <- false;
+        mode <- ValueFormal; role <- no_node(); owner_formal <- no_node(); readonly <- false; can_rebind <- false; field_place <- false;
         slot <- no_node(); field <- no_node(); origin <- no_node(); lexical_fields <- false
     };
     val row <- no_node();
@@ -518,6 +557,7 @@ export data GenericBodyPlan {
     past_operation:UInt64,
     formals:UInt64,
     slots:UInt64,
+    placements:UInt64,
     fields_past:UInt64,
     storage_role:UInt64,
     emit_operations:bool,
@@ -546,17 +586,17 @@ export func plan_generic_field_body(rows:const ModuleInterfaces in I, published:
     if (first > body || body >= past || past > published || operation_start > operations.size) return false;
     ref values = make BodyValues(past - first, make BodyValue {
         binding <- no_node(); category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node();
-        mode <- ValueFormal; role <- no_node(); readonly <- false; can_rebind <- false; field_place <- false;
+        mode <- ValueFormal; role <- no_node(); owner_formal <- no_node(); readonly <- false; can_rebind <- false; field_place <- false;
         slot <- no_node(); field <- no_node(); origin <- no_node(); lexical_fields <- false
     });
     ref cursor = make BodyCursor {
-        first <- first; next <- body; past <- past; anchor <- anchor; values <- 0:UInt64; allocation <- no_node();
+        first <- first; next <- body; past <- past; anchor <- anchor; values <- 0:UInt64; formals <- 0:UInt64; allocation <- no_node();
         normal <- true; emit_operations <- plan.emit_operations; operations <- operation_start; slots <- 0:UInt64;
         storage_role <- no_node()
     };
     ref result = make BodyValue {
         binding <- no_node(); category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node();
-        mode <- ValueFormal; role <- no_node(); readonly <- false; can_rebind <- false; field_place <- false;
+        mode <- ValueFormal; role <- no_node(); owner_formal <- no_node(); readonly <- false; can_rebind <- false; field_place <- false;
         slot <- no_node(); field <- no_node(); origin <- no_node(); lexical_fields <- false
     };
     val slot <- 0:UInt64;
@@ -581,6 +621,7 @@ export func plan_generic_field_body(rows:const ModuleInterfaces in I, published:
                 values[slot].mode <- if (mode == ValueFormal && owner_role != no_node()) { ReferenceFormal } else { mode };
                 values[slot].binding <- rows[row:InterfaceRow].declaration;
                 values[slot].role <- owner_role;
+                values[slot].owner_formal <- owner_formal(values, slot + 1:UInt64, owner_role);
                 values[slot].origin <- slot;
                 values[slot].readonly <- readonly;
                 (slot <- slot + 1:UInt64):void
@@ -589,6 +630,7 @@ export func plan_generic_field_body(rows:const ModuleInterfaces in I, published:
         }
     };
     cursor.values <- slot;
+    cursor.formals <- slot;
     cursor.slots <- slot;
     if (slot != 0:UInt64 && products[anchor].arity == 1:UInt64 &&
         values[0:UInt64].mode == ReferenceFormal && values[0:UInt64].category == ConcreteProductType &&
@@ -604,16 +646,23 @@ export func plan_generic_field_body(rows:const ModuleInterfaces in I, published:
         (cursor.storage_role)
     } else { no_node() };
     val fields_past <- cursor.operations;
+    val placements <- 0:UInt64;
+    val formal_role <- no_node();
+    val receives_view <- false;
     for (formal in 0:UInt64 .. slot) {
-        if (values[formal].lexical_fields) {
+        formal_role <- if (storage_role == no_node()) { no_node() } else { (values[formal].role) };
+        receives_view <- formal_role != no_node() && values[formal].owner_formal == formal;
+        if (values[formal].lexical_fields || formal_role != no_node()) {
             if (fields_past >= operations.size) return false;
-            operations[fields_past] <- make RequireGenericField {
-                formal <- formal;
-                storage_role <- if (formal == 0:UInt64) { storage_role } else { no_node() }
+            operations[fields_past] <- make GenericFormalPlacement {
+                formal <- formal; role <- formal_role;
+                receives_view <- receives_view; checks_fields <- values[formal].lexical_fields
             };
-            (fields_past <- fields_past + 1:UInt64):void
+            fields_past <- fields_past + 1:UInt64;
+            if (receives_view) { (placements <- placements + 1:UInt64):void }
         }
     };
+    plan.placements <- placements;
     plan.fields_past <- fields_past;
     plan.storage_role <- storage_role;
     plan.allocation <- cursor.allocation;

@@ -145,7 +145,7 @@ using "./ModuleExportStorage.cod" published_region_root;
 using "./ModuleExports.cod" region_schema_export;
 using "./../semantics/GenericBodyChecking.cod" {
     GenericObjectCounts, GenericObjectBodies, GenericObjectBody, GenericBodyPlan,
-    GenericBodyOperations, GenericBodyOperation { NoGenericOperation, RequireGenericField },
+    GenericBodyOperations, GenericBodyOperation { NoGenericOperation, GenericFormalPlacement },
 };
 using "./../semantics/GenericTypes.cod" { GenericMethodEntries, GenericMethodEntry, GenericMethodKey };
 using "./ModuleExportStorage.cod" InterfacePayload { GenericCallable };
@@ -2953,9 +2953,9 @@ func copy_generic_units(bodies:const GenericObjectBodies in F, staged:const Nati
         methods[published].fields_first <- field_next;
         for (field in bodies[at].method.fields_first .. bodies[at].method.fields_past) {
             case operations[field] of {
-                RequireGenericField { val formal <-, val storage_role <-, } -> {
-                    field_operations[field_next] <- make RequireGenericField {
-                        formal <- formal; storage_role <- storage_role
+                GenericFormalPlacement { val formal <-, val role <-, val receives_view <-, val checks_fields <-, } -> {
+                    field_operations[field_next] <- make GenericFormalPlacement {
+                        formal <- formal; role <- role; receives_view <- receives_view; checks_fields <- checks_fields
                     };
                     (field_next <- field_next + 1:UInt64):void
                 };
@@ -3580,7 +3580,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
                 };
                 body <- make GenericBodyPlan {
                     allocation <- no_node(); first_operation <- 0:UInt64; past_operation <- 0:UInt64;
-                    formals <- 0:UInt64; slots <- 0:UInt64; fields_past <- 0:UInt64; storage_role <- no_node(); emit_operations <- true
+                    formals <- 0:UInt64; slots <- 0:UInt64; placements <- 0:UInt64; fields_past <- 0:UInt64; storage_role <- no_node(); emit_operations <- true
                 };
                 valid <- false
             });

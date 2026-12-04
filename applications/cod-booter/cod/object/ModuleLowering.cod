@@ -46,7 +46,7 @@ using "./LexicalSpanPlan.cod" { LexicalSpanPlan, prepare_lexical_span };
 using "./../semantics/AggregateSchemas.cod" AggregateFacts;
 using "./../semantics/GenericBodyChecking.cod" {
     GenericPlace, GenericObjectBodies, GenericBodyOperations, GenericBodyOperation {
-        AllocateGenericProduct, BindGenericPointer, TransferGenericValue, SelectGenericPointer, ReturnGenericPointer,
+        AllocateGenericProduct, BindGenericPointer, TransferGenericValue, SelectGenericPointer, ReturnGenericPointer, GenericFormalPlacement,
     },
 };
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFacts;
@@ -86,7 +86,7 @@ using "./../syntax/ParserStorage.cod" ArithmeticOperation {
 };
 using "./../syntax/ParserStorage.cod" ComparisonRelation { Equal, Unequal, Less, AtMost, Greater, AtLeast };
 using "./../syntax/ParserStorage.cod" NameSyntax { OrdinaryName, SymbolicName };
-using "./../syntax/ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, ExceptionLocal };
+using "./../syntax/ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, PointerLocal, ExceptionLocal };
 using "./../syntax/ParserStorage.cod" GuardClauseSyntax { HandlerClause, CleanupClause };
 using "./../syntax/ParserStorage.cod" { direct_case_receiver, CasePatternSyntax { NullCaseTarget, ReferenceCaseTarget, ValueCaseTarget, RawExtentCaseTarget } };
 using "./../syntax/ParserStorage.cod" SignatureSyntax { OwnerSignatureClause };
@@ -1183,7 +1183,12 @@ func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
     if (facts[argument].generic_operand == GenericTemporary) {
         lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, actual);
-        if (state.live) { emit(code, plan, place_address(), slot(argument), slot(actual)) };
+        if (state.live) {
+            emit(code, plan, place_address(), slot(argument), slot(actual));
+            if (facts[argument].owner_chain != no_node()) {
+                prepare_call_owner(nodes, facts, code, plan, state, argument)
+            }
+        };
         return
     };
     if ((has_byte_place(facts, actual) || region_scalar_bytes(facts, actual) == 4:UInt64) &&
@@ -1283,6 +1288,19 @@ func resolve_storage_address(facts:const OperandFacts in F, code:NativeCommands 
     state:LoweringState in R, owner_site:UInt64, address:UInt64, bytes:UInt64) -> void
     where {const owner F, owner C, owner P, owner R} {
     resolve_storage_range(facts, code, plan, state, owner_site, address, bytes, bytes)
+}
+
+func nullable_storage_address(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
+    state:LoweringState in R, owner_site:UInt64, address:UInt64, retain:bool) -> void
+    where {const owner F, owner C, owner P, owner R} {
+    val present <- new_block(plan);
+    val ready <- new_block(plan);
+    command(code, plan, branch_equal(), address, 0:UInt64, ready, present);
+    position(code, plan, state, present);
+    if (retain) { retain_storage_address(facts, code, plan, state, owner_site, address) }
+    else { resolve_storage_address(facts, code, plan, state, owner_site, address, 1:UInt64) };
+    finish_block(code, plan, state, ready);
+    position(code, plan, state, ready)
 }
 
 func new_destination(code:NativeCommands in C, plan:NativePlan in P) -> UInt64 where {owner C, owner P} {
@@ -2078,20 +2096,10 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
         return;
     };
     val allocator <- no_node();
-    if (facts[at].generic_operand == GenericStorageInvocation) {
-        allocator <- new_slot(plan);
-        val owner_site <- facts[first_argument].owner;
-        if (facts[at].allocation_owner != no_node() || region_holder_access(nodes, owner_site) != NotRegionHolder) {
-            prepare_storage_owner_view(nodes, facts, code, plan, state, owner_site, allocator)
-        } else {
-            val zero <- new_slot(plan);
-            emit(code, plan, word_constant(), zero, 0:UInt64);
-            write_storage_owner_view(code, plan, allocator, zero, zero)
-        }
-    } else { if (facts[at].generic_operand == GenericInvocation && facts[at].allocation_owner != no_node()) {
+    if (facts[at].generic_operand == GenericInvocation && facts[at].allocation_owner != no_node()) {
         allocator <- new_slot(plan);
         prepare_owner_address(nodes, facts, code, plan, state, facts[at].allocation_owner, allocator)
-    } };
+    };
     val fitted_result <- facts[at].kind == fitted_extent();
     val result_words <- if (fitted_result) { fitted_descriptor_words() } else { bits_call_words(state, at) };
     val result_area <- invoke(nodes, links, facts, code, plan, state, at, first_argument, symbolic, allocator, result_words);
@@ -2290,7 +2298,19 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
         if (state.live) {
             if (captured != no_node()) {
                 emit(code, plan, store_target(), captured, slot(input))
-            } else { emit(code, plan, copy_word(), slot(declaration), slot(input)) };
+            } else {
+                emit(code, plan, copy_word(), slot(declaration), slot(input));
+                if (facts[declaration].reception == nullable_ptr() && facts[declaration].owner != no_node()) {
+                    ref local = make LocalBindingSites {
+                        binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false
+                    };
+                    if (inspect_local_binding(nodes, state.syntax_revision, state.syntax_used, declaration, local) &&
+                        returned_generic_pointer(nodes, facts, state, local) &&
+                        (declaration >= state.here.size || !state.here[declaration].captured_slot)) {
+                        nullable_storage_address(facts, code, plan, state, facts[declaration].owner, slot(declaration), true)
+                    }
+                }
+            };
             emit(code, plan, copy_word(), slot(at), slot(input))
         };
         return
@@ -3462,10 +3482,23 @@ func regional_here_slot(state:const LoweringState in R, binding:UInt64) -> bool 
     return binding < state.here.size && state.here[binding].regional_array_slot
 }
 
+func returned_generic_pointer(nodes:const ExprNodes in N, facts:const OperandFacts in F, state:const LoweringState in R,
+    binding:const LocalBindingSites in I) -> bool where {const owner N, const owner F, const owner R, const owner I} {
+    if (binding.mode != PointerLocal) return false;
+    val input <- ungrouped(nodes, state.syntax_revision, state.syntax_used, binding.initializer);
+    if (input >= facts.size || facts[input].reception != nullable_ptr() ||
+        region_controller(state, facts[input].owner) == no_node()) return false;
+    val origin <- facts[input].selection;
+    return facts[input].generic_operand == GenericStorageInvocation ||
+        (origin < facts.size && facts[origin].generic_operand == GenericStorageInvocation)
+}
+
 func retained_region_extent(nodes:const ExprNodes in N, facts:const OperandFacts in F, state:const LoweringState in R,
     at:UInt64, binding:const LocalBindingSites in I) -> UInt64
     where {const owner N, const owner F, const owner R, const owner I} {
     val owner_site <- facts[at].owner;
+    if (returned_generic_pointer(nodes, facts, state, binding) &&
+        (at >= state.here.size || !state.here[at].captured_slot)) return 1:UInt64;
     if (binding.mode != ReferenceLocal || facts[at].reception != borrowed_ref() ||
         facts[binding.initializer].owner != owner_site) return 0:UInt64;
     if (facts[at].kind == source_array_loan() && facts[binding.initializer].kind == source_array_loan()) {
@@ -3495,7 +3528,8 @@ func retained_region_extent(nodes:const ExprNodes in N, facts:const OperandFacts
         }
     };
     val kind <- facts[at].kind;
-    if (kind != source_product_loan() && kind != generic_member_loan()) return 0:UInt64;
+    if (kind == generic_member_loan()) return 1:UInt64;
+    if (kind != source_product_loan()) return 0:UInt64;
     return case state.aggregates[input] of {
         ConstructReferenceRecord { val owner <- owner_site, val words <-, val size32 <-, } | owner == owner_site ->
             if (size32 != 0:UInt64) { size32 } else { words * 8:UInt64 };
@@ -3517,7 +3551,9 @@ func lower_binding(nodes:const ExprNodes in N, names:const NameBindings in B, li
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, initializer);
         if (state.live && plan.diagnostic == 0:UInt8) {
             emit(code, plan, copy_word(), slot(at), slot(initializer));
-            retain_storage_address(facts, code, plan, state, facts[at].owner, slot(at))
+            if (binding.mode == PointerLocal) {
+                nullable_storage_address(facts, code, plan, state, facts[at].owner, slot(at), true)
+            } else { retain_storage_address(facts, code, plan, state, facts[at].owner, slot(at)) }
         };
         return
     };
@@ -4862,26 +4898,37 @@ func lower_region_acquisition(nodes:const ExprNodes in N, names:const NameBindin
     if (complete != no_node()) { position(code, plan, state, complete) }
 }
 
-data GenericFrame { base:UInt64, allocation_role:UInt64, allocator:UInt64, controller:UInt64, copy_first:UInt64, }
+data GenericFrame {
+    base:UInt64, owners:UInt64, allocation_role:UInt64,
+    allocator:UInt64, copy_first:UInt64,
+}
 
-func access_generic_link(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
-    frame:const GenericFrame in F, cell:UInt64, target:UInt64) -> void
-    where {owner C, owner P, owner R, const owner F} {
-    if (frame.controller == no_node()) {
-        access_selected_reference_field(code, plan, state, cell, target, no_node(), 0:UInt64, true);
-        return
-    };
-    val lexical <- new_block(plan);
-    val regional <- new_block(plan);
+func generic_controller(frame:const GenericFrame in F, owner_formal:UInt64) -> UInt64 where {const owner F} {
+    if (frame.owners == no_node() || owner_formal == no_node()) return no_node();
+    return frame.owners + owner_formal
+}
+
+# A present nongraph reference is a full-width locator in a region and a
+# direct address in the represented lexical profile.
+func generic_reference(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    word:UInt64, controller:UInt64, retain:bool) -> UInt64 where {owner C, owner P, owner R} {
+    if (controller == no_node()) return word;
+    val selected <- new_slot(plan);
+    val backed <- new_block(plan);
     val ready <- new_block(plan);
-    command(code, plan, branch_equal(), frame.controller, 0:UInt64, lexical, regional);
-    position(code, plan, state, regional);
-    access_selected_reference_field(code, plan, state, cell, target, frame.controller, 0:UInt64, true);
+    emit(code, plan, copy_word(), selected, word);
+    command(code, plan, branch_equal(), controller, 0:UInt64, ready, backed);
+    position(code, plan, state, backed);
+    if (retain) {
+        command(code, plan, region_locator(), selected, controller, word, 0:UInt64)
+    } else {
+        val extent <- new_slot(plan);
+        emit(code, plan, word_constant(), extent, 1:UInt64);
+        command(code, plan, region_address(), selected, controller, word, extent)
+    };
     finish_block(code, plan, state, ready);
-    position(code, plan, state, lexical);
-    access_selected_reference_field(code, plan, state, cell, target, no_node(), 0:UInt64, true);
-    finish_block(code, plan, state, ready);
-    position(code, plan, state, ready)
+    position(code, plan, state, ready);
+    return selected
 }
 
 func lower_generic_place(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
@@ -4892,38 +4939,50 @@ func lower_generic_place(code:NativeCommands in C, plan:NativePlan in P, state:L
         emit(code, plan, word_constant(), value, 0:UInt64);
         return value
     };
+    val controller <- generic_controller(frame, place.owner_formal);
     val binding <- frame.base + place.slot;
-    if (place.offset == no_node()) return binding;
+    val base <- if (place.address) { (generic_reference(code, plan, state, binding, controller, false)):UInt64 } else { binding };
+    if (place.offset == no_node()) return base;
     val field <- new_slot(plan);
-    command(code, plan, offset_address(), field, binding, place.offset, 0:UInt64);
-    if (place.indirect) {
-        if (place.nullable_field) { access_generic_link(code, plan, state, frame, field, no_node()) }
-        else { emit(code, plan, load_target(), field, field) }
+    if (place.indirect && place.nullable_field) {
+        access_record_reference(code, plan, state, base, field, no_node(), controller,
+            place.offset, place.offset32, place.offset64, 1:UInt64, 1:UInt64, 1:UInt64, true);
+        return field
     };
+    record_field_address(code, plan, state, field, base, controller, place.offset, place.offset32, place.offset64);
+    if (place.indirect) { emit(code, plan, load_target(), field, field) };
     return field
 }
 
 func lower_generic_allocation(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
-    frame:const GenericFrame in F, binding:UInt64, words:UInt64, role:UInt64, source_offset:UInt64)
+    frame:const GenericFrame in F, binding:UInt64, words:UInt64, role:UInt64, source_offset:UInt64,
+    size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64)
     -> void where {owner C, owner P, owner R, const owner F} {
     if (frame.allocation_role != role || frame.allocator == no_node()) {
         plan.diagnostic <- invalid_native_module();
         return
     };
-    val extent <- new_slot(plan);
-    emit(code, plan, word_constant(), extent, words * 8:UInt64);
     val target <- frame.base + binding;
+    val controller <- frame.owners;
     val ready <- no_node();
-    if (frame.controller != no_node()) {
+    if (controller != no_node()) {
+        if (align32 == 0:UInt64 || align64 == 0:UInt64) {
+            plan.diagnostic <- native_unsupported();
+            return
+        };
         val lexical <- new_block(plan);
         val regional <- new_block(plan);
         ready <- new_block(plan);
-        command(code, plan, branch_equal(), frame.controller, 0:UInt64, lexical, regional);
+        command(code, plan, branch_equal(), controller, 0:UInt64, lexical, regional);
         position(code, plan, state, regional);
-        reserve_regional_extent(code, plan, state, target, frame.controller, extent, 8:UInt64, source_offset);
+        reserve_backed_record(code, plan, state, target, controller,
+            size32, align32, size64, align64, source_offset):void;
+        command(code, plan, region_locator(), target, controller, target, 0:UInt64);
         finish_block(code, plan, state, ready);
         position(code, plan, state, lexical)
     };
+    val extent <- new_slot(plan);
+    emit(code, plan, word_constant(), extent, words * 8:UInt64);
     command(code, plan, lexical_extent(), target, extent, frame.allocator, 8:UInt64);
     guard_word(code, plan, state, target, true, out_of_memory_identity(), source_offset);
     if (ready != no_node()) {
@@ -4932,22 +4991,74 @@ func lower_generic_allocation(code:NativeCommands in C, plan:NativePlan in P, st
     }
 }
 
+func lower_generic_pointer_store(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    frame:const GenericFrame in F, destination:const GenericPlace in A, input:const GenericPlace in A)
+    -> void where {owner C, owner P, owner R, const owner F, const owner A} {
+    val operand <- lower_generic_place(code, plan, state, frame, input);
+    if (destination.nullable_field) {
+        val controller <- generic_controller(frame, destination.owner_formal);
+        val base <- generic_reference(code, plan, state, frame.base + destination.slot, controller, false);
+        val field <- new_slot(plan);
+        access_record_reference(code, plan, state, base, field, operand, controller,
+            destination.offset, destination.offset32, destination.offset64, 0:UInt64, 0:UInt64, 0:UInt64, true);
+        return
+    };
+    val target <- lower_generic_place(code, plan, state, frame, destination);
+    emit(code, plan, store_target(), target, operand)
+}
+
+func copy_generic_bits_to_field(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    target:UInt64, source:UInt64, layout:UInt64, controller:UInt64, source_backed:bool)
+    -> void where {owner C, owner P, owner R} {
+    if (controller == no_node()) {
+        copy_bits_layout(code, plan, state, target, source, layout, false, source_backed);
+        return
+    };
+    val direct <- new_block(plan);
+    val backed <- new_block(plan);
+    val done <- new_block(plan);
+    command(code, plan, branch_equal(), controller, 0:UInt64, direct, backed);
+    position(code, plan, state, direct);
+    copy_bits_layout(code, plan, state, target, source, layout, false, source_backed);
+    finish_block(code, plan, state, done);
+    position(code, plan, state, backed);
+    copy_bits_layout(code, plan, state, target, source, layout, true, source_backed);
+    finish_block(code, plan, state, done);
+    position(code, plan, state, done)
+}
+
 func lower_generic_transfer(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
     frame:const GenericFrame in F, destination:const GenericPlace in A, input:const GenericPlace in A,
     words:UInt64, recipe:UInt64) -> void where {owner C, owner P, owner R, const owner F, const owner A} {
     val target <- lower_generic_place(code, plan, state, frame, destination);
     val operand <- lower_generic_place(code, plan, state, frame, input);
+    val controller <- generic_controller(frame, destination.owner_formal);
+    val input_controller <- generic_controller(frame, input.owner_formal);
     if (recipe != no_node()) {
-        copy_active_bits(code, plan, state, target, operand, recipe);
+        if (input_controller == no_node()) {
+            copy_generic_bits_to_field(code, plan, state, target, operand, recipe, controller, false);
+            return
+        };
+        val lexical <- new_block(plan);
+        val backed <- new_block(plan);
+        val ready <- new_block(plan);
+        command(code, plan, branch_equal(), input_controller, 0:UInt64, lexical, backed);
+        position(code, plan, state, lexical);
+        copy_generic_bits_to_field(code, plan, state, target, operand, recipe, controller, false);
+        finish_block(code, plan, state, ready);
+        position(code, plan, state, backed);
+        copy_generic_bits_to_field(code, plan, state, target, operand, recipe, controller, true);
+        finish_block(code, plan, state, ready);
+        position(code, plan, state, ready);
         return
     };
     if (words != 1:UInt64) { plan.diagnostic <- invalid_native_module(); return };
     val value <- operand;
     if (input.address) {
         value <- new_slot(plan);
-        emit(code, plan, load_target(), value, operand)
+        transfer_record_scalar(code, plan, state, operand, value, input_controller, input.scalar_bytes, false)
     };
-    emit(code, plan, store_target(), target, value)
+    transfer_record_scalar(code, plan, state, target, value, controller, destination.scalar_bytes, true)
 }
 
 func lower_generic_selection(operations:const GenericBodyOperations in O,
@@ -4964,7 +5075,8 @@ func lower_generic_selection(operations:const GenericBodyOperations in O,
     val missing_continues <- state.live;
     if (state.live) { finish_block(code, plan, state, join) };
     position(code, plan, state, found);
-    emit(code, plan, copy_word(), frame.base + reception, target);
+    val retained <- generic_reference(code, plan, state, target, generic_controller(frame, subject.owner_formal), true);
+    emit(code, plan, copy_word(), frame.base + reception, retained);
     lower_generic_operations(operations, code, plan, state, frame, present, past);
     val found_continues <- state.live;
     if (state.live) { finish_block(code, plan, state, join) };
@@ -4983,14 +5095,12 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
         if (at == past || !state.live || plan.diagnostic != 0:UInt8) return;
         next <- at + 1:UInt64;
         case operations[at] of {
-            AllocateGenericProduct { val slot <-, val words <-, val owner_role <-, val source_offset <-, } ->
-                lower_generic_allocation(code, plan, state, frame, slot, words, owner_role, source_offset);
-            BindGenericPointer { val destination <-, val input <-, } -> {
-                target <- lower_generic_place(code, plan, state, frame, destination);
-                operand <- lower_generic_place(code, plan, state, frame, input);
-                if (destination.nullable_field) { access_generic_link(code, plan, state, frame, target, operand) }
-                else { emit(code, plan, store_target(), target, operand) }
-            };
+            AllocateGenericProduct { val slot <-, val words <-, val owner_role <-, val source_offset <-,
+                val size32 <-, val align32 <-, val size64 <-, val align64 <-, } ->
+                lower_generic_allocation(code, plan, state, frame, slot, words, owner_role, source_offset,
+                    size32, align32, size64, align64);
+            BindGenericPointer { val destination <-, val input <-, } ->
+                lower_generic_pointer_store(code, plan, state, frame, destination, input);
             TransferGenericValue { val destination <-, val input <-, val words <-, } -> {
                 recipe <- case state.aggregates[frame.copy_first + at] of {
                     GenericOperationCopy { val layout <-, } -> layout;
@@ -5014,25 +5124,56 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
     }
 }
 
-func lower_null_fields(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
-    destination:UInt64, count:UInt64, owner_site:UInt64, source_offset:UInt64)
-    -> void where {owner C, owner P, owner R} {
-    val words <- if (count == 0:UInt64) { 1:UInt64 } else { count };
-    if (owner_site == no_node()) { emit(code, plan, allocate_words(), destination, words) }
-    else {
-        val controller <- region_controller(state, owner_site);
-        if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
-        val extent <- new_slot(plan);
-        emit(code, plan, word_constant(), extent, words * 8:UInt64);
-        reserve_regional_extent(code, plan, state, destination, controller, extent, 8:UInt64, source_offset)
-    };
+func initialize_null_fields(code:NativeCommands in C, plan:NativePlan in P,
+    destination:UInt64, count:UInt64, narrow:bool) -> void where {owner C, owner P} {
     val zero <- new_slot(plan);
     val field <- new_slot(plan);
     emit(code, plan, word_constant(), zero, 0:UInt64);
     for (offset in 0:UInt64 .. count) {
-        command(code, plan, offset_address(), field, destination, offset, 0:UInt64);
-        emit(code, plan, store_target(), field, zero)
-    }
+        if (narrow) {
+            command(code, plan, offset_address(), field, destination, offset * 4:UInt64, 1:UInt64);
+            emit(code, plan, store_u32(), field, zero)
+        } else {
+            command(code, plan, offset_address(), field, destination, offset, 0:UInt64);
+            emit(code, plan, store_target(), field, zero)
+        }
+    };
+}
+
+func lower_null_fields(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    destination:UInt64, count:UInt64, owner_site:UInt64, source_offset:UInt64)
+    -> void where {owner C, owner P, owner R} {
+    if (owner_site == no_node()) {
+        emit(code, plan, allocate_words(), destination, if (count == 0:UInt64) { 1:UInt64 } else { count });
+        initialize_null_fields(code, plan, destination, count, false);
+        return
+    };
+    val controller <- region_controller(state, owner_site);
+    if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+    if (count == 0:UInt64) {
+        val empty_extent <- new_slot(plan);
+        emit(code, plan, word_constant(), empty_extent, 1:UInt64);
+        reserve_regional_extent(code, plan, state, destination, controller, empty_extent, 1:UInt64, source_offset);
+        return
+    };
+    val width <- new_slot(plan);
+    val extent <- new_slot(plan);
+    val narrow <- new_block(plan);
+    val wide <- new_block(plan);
+    val ready <- new_block(plan);
+    command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
+    command(code, plan, branch_equal(), width, 32:UInt64, narrow, wide);
+    position(code, plan, state, narrow);
+    emit(code, plan, word_constant(), extent, count * 4:UInt64);
+    reserve_regional_extent(code, plan, state, destination, controller, extent, 4:UInt64, source_offset);
+    initialize_null_fields(code, plan, destination, count, true);
+    finish_block(code, plan, state, ready);
+    position(code, plan, state, wide);
+    emit(code, plan, word_constant(), extent, count * 8:UInt64);
+    reserve_regional_extent(code, plan, state, destination, controller, extent, 8:UInt64, source_offset);
+    initialize_null_fields(code, plan, destination, count, false);
+    finish_block(code, plan, state, ready);
+    position(code, plan, state, ready)
 }
 
 func reserve_backed_record(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
@@ -5538,7 +5679,9 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
             val width <- retained_region_extent(nodes, facts, state, declaration, binding);
             if (width != 0:UInt64) {
                 emit(code, plan, copy_word(), slot(at), slot(declaration));
-                resolve_storage_address(facts, code, plan, state, facts[declaration].owner, slot(at), width);
+                if (binding.mode == PointerLocal) {
+                    nullable_storage_address(facts, code, plan, state, facts[declaration].owner, slot(at), false)
+                } else { resolve_storage_address(facts, code, plan, state, facts[declaration].owner, slot(at), width) };
                 return
             }
         }
@@ -7665,30 +7808,55 @@ func lower_generic_method(operations:const GenericBodyOperations in O,
         return
     };
     val base <- plan.slots;
-    plan.slots <- base + slots;
     val allocates <- bodies[selected].body.allocation != no_node();
-    val uses_view <- bodies[selected].body.storage_role != no_node();
-    val view <- if (uses_view) { new_slot(plan) } else { no_node() };
-    val controller <- if (uses_view) { new_slot(plan) } else { no_node() };
+    val placements <- bodies[selected].body.placements;
+    val owner_base <- no_node();
+    plan.slots <- base + slots;
+    if (placements != 0:UInt64) {
+        if (formals > no_node() - plan.slots) {
+            plan.diagnostic <- invalid_native_module();
+            return
+        };
+        owner_base <- plan.slots;
+        (plan.slots <- plan.slots + formals):void
+    };
+    val view <- if (placements != 0:UInt64) { new_slot(plan) } else { no_node() };
     val allocator <- if (allocates) { new_slot(plan) } else { no_node() };
     const ref frame = make GenericFrame {
-        base <- base; allocation_role <- bodies[selected].body.allocation;
-        allocator <- allocator; controller <- controller; copy_first <- copy_first
+        base <- base; owners <- owner_base; allocation_role <- bodies[selected].body.allocation;
+        allocator <- allocator; copy_first <- copy_first
     };
+    val extra_allocator <- allocates && placements == 0:UInt64;
     command(code, plan, declare_function(), ordinal,
-        formals + (if (allocates || uses_view) { 1:UInt64 } else { 0:UInt64 }), 0:UInt64, 0:UInt64);
+        formals + placements + (if (extra_allocator) { 1:UInt64 } else { 0:UInt64 }), 0:UInt64, 0:UInt64);
     val entry <- new_block(plan);
     val exited <- new_block(plan);
     reset_activation(state, 0:UInt64, exited, exited, returned_word(), no_node());
     start_activation(code, plan, state, entry);
+    val argument <- 0:UInt64;
+    val placement <- bodies[selected].body.past_operation;
+    val fields_past <- bodies[selected].method.fields_past;
     for (formal in 0:UInt64 .. formals) {
-        emit(code, plan, receive_parameter(), base + formal, formal)
+        emit(code, plan, receive_parameter(), base + formal, argument);
+        argument <- argument + 1:UInt64;
+        if (placements != 0:UInt64 && placement < fields_past) {
+            case operations[placement] of {
+                GenericFormalPlacement { val position <- formal, val role <-, val receives_view <-, } | position == formal -> {
+                    placement <- placement + 1:UInt64;
+                    if (receives_view) {
+                        emit(code, plan, receive_parameter(), view, argument);
+                        emit(code, plan, load_target(), owner_base + formal, view);
+                        if (allocates && role == frame.allocation_role) {
+                            emit(code, plan, load_target(), allocator, descriptor_word(code, plan, view, 1:UInt64))
+                        };
+                        (argument <- argument + 1:UInt64):void
+                    }
+                };
+                _ -> {}
+            }
+        }
     };
-    if (uses_view) {
-        emit(code, plan, receive_parameter(), view, formals);
-        emit(code, plan, load_target(), controller, view);
-        if (allocates) { emit(code, plan, load_target(), allocator, descriptor_word(code, plan, view, 1:UInt64)) }
-    } else { if (allocates) { emit(code, plan, receive_parameter(), allocator, formals) } };
+    if (extra_allocator) { emit(code, plan, receive_parameter(), allocator, argument) };
     lower_generic_operations(operations, code, plan, state, frame, bodies[selected].body.first_operation, bodies[selected].body.past_operation);
     if (state.live) { finish_block(code, plan, state, exited) };
     position(code, plan, state, exited);

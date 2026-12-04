@@ -328,8 +328,9 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
             SumConstructorArgument -> { (commands <- add_commands(commands, 1:UInt64)):void };
             SumConstructorField -> { (commands <- add_commands(commands, 1:UInt64)):void };
             ConstructNullFields { val count <-, } -> {
-                (commands <- add_commands(commands, count * 2:UInt64 +
-                    if (facts[at].allocation_owner == no_node()) { 2:UInt64 } else { 32:UInt64 })):void
+                (commands <- add_commands(commands, if (facts[at].allocation_owner == no_node()) {
+                    count * 2:UInt64 + 4:UInt64
+                } else { count * 4:UInt64 + 80:UInt64 })):void
             };
             ConstructReferenceRecord { val size32 <-, val root <-, } | size32 != 0:UInt64 -> {
                 (commands <- add_commands(commands, if (root == no_node()) { 48:UInt64 } else { 72:UInt64 })):void
@@ -399,10 +400,12 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
         }
     };
     for (at in generic_first .. generic_first + generic_count) {
-        commands <- add_commands(commands, 12:UInt64);
+        commands <- add_commands(commands, 96:UInt64);
         case plans[at] of {
             GenericOperationCopy { val layout <-, } -> {
-                (commands <- add_commands(commands, copy_command_count(plans, layout))):void
+                copy <- copy_command_count(plans, layout);
+                copy <- add_commands(copy, copy);
+                (commands <- add_commands(commands, add_commands(copy, copy))):void
             };
             _ -> {}
         }
