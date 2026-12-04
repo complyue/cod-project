@@ -816,6 +816,10 @@ class LLVMEmission {
     return b_.CreateAdd(integer(layout.prefix), b_.CreateMul(count, integer(layout.stride)));
   }
 
+  llvm::Value *array_count_fits(llvm::Value *count, const ArrayStorageLayout &layout) {
+    return b_.CreateICmpULE(count, integer(layout.largest_count));
+  }
+
   void initialize_array_storage(llvm::Value *storage, llvm::Value *count, const ArrayStorageLayout &layout,
                                 const Type &element, const Expression &fill, llvm::Value *fill_value) {
     if (fill_value) {
@@ -848,7 +852,7 @@ class LLVMEmission {
   void check_array_size(llvm::Value *count, llvm::Value *capability, const ArrayStorageLayout &layout,
                         const Location &at) {
     auto *fits = block("array.size.valid"), *overflow = block("array.size.overflow");
-    b_.CreateCondBr(b_.CreateICmpULE(count, integer(layout.largest_count)), fits, overflow);
+    b_.CreateCondBr(array_count_fits(count, layout), fits, overflow);
     b_.SetInsertPoint(overflow);
     auto *invalid = block("array.region.unrepresentable"), *unavailable = block("array.lexical.unrepresentable");
     b_.CreateCondBr(b_.CreateExtractValue(capability, 0), invalid, unavailable);
@@ -1062,7 +1066,7 @@ class LLVMEmission {
     auto *padding = b_.CreateAnd(b_.CreateNeg(offset), integer(layout.alignment - 1));
     auto *remaining = b_.CreateSub(available, padding);
     auto *bytes = array_storage_bytes(count, layout);
-    auto *fits = b_.CreateAnd(b_.CreateICmpULE(count, integer(layout.largest_count)),
+    auto *fits = b_.CreateAnd(array_count_fits(count, layout),
         b_.CreateAnd(b_.CreateICmpULE(padding, available), b_.CreateICmpULE(bytes, remaining)));
     b_.CreateCondBr(fits, fitted, join);
     b_.SetInsertPoint(fitted);
@@ -1097,6 +1101,41 @@ class LLVMEmission {
     }
     auto *past = b_.CreateAdd(offset, extent_word(selection, extent_bytes));
     return extent_descriptor(past, extent_word(selection, extent_after));
+  }
+
+  llvm::Value *emit_raw_layout(const Expression &expr, const CheckedOperation &fact, bool discard) {
+    const bool counted = fact.builtin == BuiltinOperation::layout_array_bytes;
+    const bool alignment = fact.builtin == BuiltinOperation::layout_alignment;
+    const auto &receiver = counted ? *ungrouped_expression(*expr.children.front()).children.front()
+                                   : *expr.children.front();
+    emit_expression(receiver, Projection::target, true);
+    if (!reachable()) return nullptr;
+    const auto &type = fact.operand_type;
+    if (type.kind == Type::array) {
+      const auto layout = array_storage_layout(program_->arrays.at(type.identity).element, expr.at);
+      if (!counted) return discard ? empty_scalar() : pack(integer(layout.alignment), Type::uint64);
+      const auto &count_expression = *expr.children[1];
+      auto *written = emit_expression(count_expression);
+      if (!reachable()) return nullptr;
+      auto *count = convert(written, checked_.at(&count_expression).type, Type::uint64);
+      auto *ready = block("array.layout.ready"), *overflow = block("array.layout.overflow");
+      b_.CreateCondBr(array_count_fits(count, layout), ready, overflow);
+      b_.SetInsertPoint(overflow);
+      fail_path(ExceptionCategory::invalid_capacity, expr.at);
+      b_.SetInsertPoint(ready);
+      return discard ? empty_scalar() : pack(array_storage_bytes(count, layout), Type::uint64);
+    }
+    if (discard) return empty_scalar();
+    const auto &data = module_.getDataLayout();
+    const auto measure = [&](llvm::Type *shape) -> uint64_t {
+      return alignment ? data.getABITypeAlign(shape).value() : data.getTypeAllocSize(shape).getFixedValue();
+    };
+    if (!fact.regional_storage)
+      return pack(integer(measure(inline_layout(type))), Type::uint64);
+    const auto graph = graph_target_layout(type);
+    const auto small = measure(graph.narrow), large = measure(graph.wide);
+    auto *word = small == large ? integer(small) : graph_geometry(graph_is_narrow(selected_owner(receiver)), small, large);
+    return pack(word, Type::uint64);
   }
 
   llvm::Value *emit_fitted_array_init(const Expression &expr, const CheckedOperation &fact, bool discard) {
@@ -5122,6 +5161,14 @@ class LLVMEmission {
   }
   llvm::Value *declare_local(const Expression &declaration) {
     const auto &binding = checked_.at(&declaration);
+    if (binding.builtin == BuiltinOperation::select_raw_element) {
+      const auto &element = ungrouped_expression(*declaration.children.front());
+      const auto selected = select_indexed_place(element);
+      if (!reachable()) return nullptr;
+      auto *descriptor = extent_descriptor(selected.position, integer(selected.bytes));
+      b_.CreateStore(descriptor, binding_slot(*binding.binding));
+      return empty_scalar();
+    }
     if (auto *header = span_header(declaration)) {
       auto *offset = emit_expression(*declaration.children.front(), Projection::target);
       if (!reachable()) return nullptr;
@@ -5713,6 +5760,9 @@ class LLVMEmission {
     if (fact.builtin == BuiltinOperation::erase_extent) return emit_extent_erasure(expr, fact, discard);
     if (fact.builtin == BuiltinOperation::fit_array) return emit_array_fit(expr, fact, discard);
     if (fact.builtin == BuiltinOperation::init_fitted_array) return emit_fitted_array_init(expr, fact, discard);
+    if (fact.builtin == BuiltinOperation::layout_bytes || fact.builtin == BuiltinOperation::layout_alignment ||
+        fact.builtin == BuiltinOperation::layout_array_bytes)
+      return emit_raw_layout(expr, fact, discard);
     if (fact.builtin == BuiltinOperation::extent_bytes || fact.builtin == BuiltinOperation::extent_alignment ||
         fact.builtin == BuiltinOperation::extent_prefix || fact.builtin == BuiltinOperation::extent_leftover ||
         fact.builtin == BuiltinOperation::extent_size)

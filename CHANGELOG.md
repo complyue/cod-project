@@ -21,6 +21,13 @@ The renamed import retains the array shape. A finite decimal equally applicable 
 
 [P-858](design/DesignAuthorityRegistry.md#p-858) adds `.layout_nbytes` and `.layout_alignment` for a fixed target and `.layout_nbytes(n)` for a whole array. D-14r166 and D-22r97 preserve actual place selection and the [prior bounded fit](https://github.com/complyue/cod-project/blob/f975f2c79b312d90c2ca06ad6915a6557ba016a2/design/RegionalOwnership.md#fitting-and-reusing-storage). D-28r62 specifies a single offset for an exact fixed-layout target and preserves the independent bound of an erased offer. [Reuse plan r15](design/ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload) applies these queries to the manager’s first allocation and subsequent fit.
 
+## 2026-12-04 — Query concrete raw layouts for managed Reuse
+
+<a id="k-concrete-raw-layouts-20261204"></a>
+**K-CONCRETE-RAW-LAYOUTS-20261204.** The seed and checked booter handle typed-null layout requests for concrete regional targets. A single checked call can size the same graph record in two owner widths. Counted queries for supported scalar arrays share checked shape arithmetic with allocation and fit. A query returns the size of a representable shape regardless of the remaining backing budget and raises unchecked `InvalidCapacityError` for an unrepresentable shape.
+
+The multiple-root workload sizes its first fixed-node request before offering a donor. It uses that size on both fits and retains its exact backing budgets and refusal behavior. Linked controls cover empty and nonempty named and intrinsic arrays, a branded index domain, a present inline element, count evaluation failure and padding within a larger donor at both widths. [Checked coverage](applications/cod-booter/docs/ModuleGraph.md#querying-concrete-raw-layouts) · [P-858](design/DesignAuthorityRegistry.md#p-858)
+
 ## 2026-12-04 — Preserve borrowed array results through cleanup
 
 <a id="k-borrowed-array-results-20261204"></a>
