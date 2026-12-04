@@ -2,9 +2,11 @@
 
 <a id="collections-and-builtin-containers"></a>
 
-Design revision 47 · 2026-12-04 · Source design draft
+Design revision 48 · 2026-12-04 · Source design draft
 
 ## Design authority
+
+R48 records [key-sorted maps](#key-sorted-maps) under [P-866](DesignAuthorityRegistry.md#p-866). R47/P-865 is **continued** for order-independent keyed access and insertion-ordered `dict`. The catalog report can now request key order through `sorted_map` and construct the bundled `tree_map` to supply it. [User decision](../CHANGELOG.md#h-sorted-map-and-tree-map-20261204)
 
 R47 records the [abstract map and bundled dictionary](#maps-and-dictionaries) under [P-865](DesignAuthorityRegistry.md#p-865). R46/P-863 is **refined** for the public keyed collection. P-797 is **continued** for the concrete dictionary’s key storage, value loans and iteration order. Check the same catalog lookup through two providers and first-seen order through the dictionary. [User decision](../CHANGELOG.md#h-map-and-dict-20261204)
 
@@ -109,6 +111,7 @@ A catalog reader needs three different answers about A, F, B, F. Traversing the 
 | --- | --- | --- |
 | Packing slip or editor reading a pinned sequence of sheet keys | `len(xs)`, `visit(xs) (index, item) => { … }`, `xs[i]` for an indexed provider | The index is in the provider's declared domain. Visit all occurrences in order, including duplicates. A read in bits context returns the value. A borrow requires an addressable element and follows the provider's actual owner and access. An editor constructs the next revision in the chosen order. |
 | Stock reservation through `map[K,V]`, with a bundled `dict[K,V]` tally | `lookup(tally, key)`, `put(tally, key, value)`, `remove(tally, key)`, `len(tally)`, `visit(tally) (key, value) => { … }` | Lookup yields a nullable loan of the stored V, readonly through a readonly map. Put returns void on successful insertion or update. Remove returns a Boolean indicating whether a member was removed. Visit yields const K and, for a writable receiver, writable V. The dictionary enumerates in insertion order. |
+| Sheet-key report through `sorted_map[K,V]`, with a bundled `tree_map[K,V]` tally | The same map operations, including `visit(tally) (key, value) => { … }` | Visit each entry in key order. With ascending spelling, a tally built from A, F, B, F visits A, B, F and reports two for F. |
 | First-seen sheet checklist with bundled `set[K]` | `contains(seen, key)`, `add(seen, key)`, `remove(seen, key)`, `len(seen)`, `visit(seen) (key) => { … }` | Add and remove return true on a membership change. Equal keys share one position. Insertion stores K under the same equality, hash, transfer and const-access rules as a dictionary key. A readonly set permits membership and traversal. Failed key preparation or growth preserves the previous members and order. |
 | FIFO packing station and LIFO declaration walk with bundled `deque[T]` | `push_back(q, item)` with `pop_front(q)` for FIFO. `push_back(s, item)` with `pop_back(s)` for LIFO. The deque also provides `push_front`. | A push prepares the value in the deque owner before linking the node. Failure leaves both endpoints intact. Pop on a writable deque yields a nullable pointer to a detached item slot, including for the last item. A later push cannot recycle that slot. |
 | Availability bins backed by a builtin named array | `bins.size`, `bins[row]`, `bins[row] <- count` | One fixed declared index domain. Reading and writing the last row succeeds. A same-width index of a different strict domain rejects. A checked out-of-range destination fails before evaluating the RHS. |
@@ -131,7 +134,7 @@ Use **builtin** for forms whose semantics CoD defines directly, such as the one-
 
 ### Public names
 
-Choose the vocabulary a caller recognizes at the point of use. Use `vector`, `deque` and `set` for the bundled containers. The keyed interface is `map`, its bundled dictionary is `dict`, and the plotting interface is `series`. A caller can select the CoD `vector` and a Julia-facing `Vector` in the same module. The [bundled Reuse prototype](../cod/library/reuse/vector/__modu__.cod) exports `vector`. The tagged optional follows its familiar constructor vocabulary, `Maybe`, `Just` and `Nothing`. Select the native array as `CArray`, the Julia array as `Array`, and use the intrinsic `array` for a CoD array. FIFO and LIFO callers use the two ends of `deque`. Matrix and tensor vocabulary belongs to the providing library. [Array vocabulary](JuliaPackagePortability.md#library-defined-arrays-and-the-native-c-boundary) · [Collection inventory](#first-edition-scope)
+Choose the vocabulary a caller recognizes at the point of use. Use `vector`, `deque` and `set` for the bundled containers. The keyed interfaces are `map` and `sorted_map`. The bundled providers are the insertion-ordered `dict` and the key-sorted `tree_map`. The plotting interface is `series`. A caller can select the CoD `vector` and a Julia-facing `Vector` in the same module. The [bundled Reuse prototype](../cod/library/reuse/vector/__modu__.cod) exports `vector`. The tagged optional follows its familiar constructor vocabulary, `Maybe`, `Just` and `Nothing`. Select the native array as `CArray`, the Julia array as `Array`, and use the intrinsic `array` for a CoD array. FIFO and LIFO callers use the two ends of `deque`. Matrix and tensor vocabulary belongs to the providing library. [Array vocabulary](JuliaPackagePortability.md#library-defined-arrays-and-the-native-c-boundary) · [Collection inventory](#first-edition-scope)
 
 ### Filesystem paths
 
@@ -204,7 +207,13 @@ Preparing a new dictionary entry completes the key transfer, value initializatio
 
 `map[K,V]` is a nominal abstract type family. The bundled data type family `dict[K,V]` explicitly conforms to it. A stock reservation can take any provider satisfying `M <: map[K,V]` and ask for a quantity by key. It uses the ordinary `lookup`, `put`, `remove`, `len` and `visit` operations under the actual owner and access permissions. A miss yields null. A hit borrows the stored value under the provider’s owner, and iteration lends a const key for each entry. The abstract contract leaves the traversal order to the provider. [Explicit nominal conformance](DomainLanguageDesign.md#type-families-and-member-types)
 
-The packing report needs first-seen order and can build its tally in a `dict`. With A, F, B, F, the same abstract lookup returns two for F from that dictionary and from a conforming key-sorted provider. A traversal of the dictionary yields A, F, B. A provider ordered by ascending spelling can yield A, B, F. Passing the dictionary through a `map` view preserves its actual traversal behavior. Code promising first-seen order needs that guarantee from the provider it accepts.
+The packing report builds its first-seen tally in a `dict`. A stock reservation taking a `map` view of that dictionary can borrow a quantity by key. Passing the provider through the abstract view preserves its actual iteration order.
+
+### Key-sorted maps
+
+`type sorted_map[K,V] <: map[K,V]` declares the nominal abstract family for callers that require key-ordered visits. The bundled concrete `tree_map[K,V]` stores entries in a search tree and explicitly conforms to `sorted_map[K,V]`. A report accepting the abstraction can use any conforming provider. Both views retain the ordinary map rules for lookup, membership, value-slot loans and access. The key order must distinguish the same keys as map equality so that updating an equal key still updates one entry. [Abstract types and data declarations](DomainLanguageDesign.md#abstract-types-and-data-declarations)
+
+Insert the catalog keys A, F, B, F, counting each occurrence. Through a `map` view, both providers return two for F. The `dict` visits A, F, B. With ascending spelling, a `sorted_map` view of the `tree_map` visits A, B, F. After removing and reinserting A, the dictionary visits F, B, A and the tree visits A, B, F. This distinguishes first insertion from key order even after a membership change.
 
 <a id="insertion-ordered-map-and-set"></a>
 
