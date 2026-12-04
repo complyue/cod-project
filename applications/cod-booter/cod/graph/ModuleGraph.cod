@@ -3543,7 +3543,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             sum_loan_formals <- false; value_product_signature <- false; published_extent_function <- false;
             addition_method <- false; addition_use <- false; preceding_addition <- (no_node()):InterfaceRow;
             array_use <- 0:UInt64; integer_context <- NoIntegerContext; branded_formals <- false;
-            numeric_defaults <- no_node(); static_array_context <- no_node();
+            numeric_defaults <- no_node(); static_array_context <- no_node(); static_array_argument <- false;
             inline_sum_initializer <- false;
             selected_constructor <- false; selected_sum_argument_call <- no_node();
             product_type_diagnostic <- 0:UInt8; product_type_site <- no_node();
@@ -3567,7 +3567,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             kind <- 0:UInt8; reception <- 0:UInt8; checked_exception <- 0:UInt8; identity_module <- 0:UInt64;
                 target_readonly <- 0:UInt8; needs_target <- 0:UInt8;
             array_place <- 0:UInt64; array_scalar <- 0:UInt8; array_element_module <- 0:UInt64; array_element_identity <- no_node();
-            array_member <- no_node();
+            array_member <- no_node(); array_intrinsic <- false; array_literal_elements <- 0:UInt8;
             array_index_module <- 0:UInt64; array_index_identity <- no_node(); array_index_backing <- 0:UInt8;
             array_slot <- no_node();
             case_receipt <- no_node();

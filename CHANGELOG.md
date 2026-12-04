@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Type static array arguments from the selected formal
+
+<a id="k-contextual-static-array-calls-20261204"></a>
+**K-CONTEXTUAL-STATIC-ARRAY-CALLS-20261204.** The checked booter uses the selected readonly intrinsic array formal to type a literal argument. The local manifest distinguishes a selected overload, an explicit element type and a present empty list. An imported fixed formal retains the branded index through a re-export and reads the original literal at `1:SheetRow`. Equal branded-axis overloads report ambiguity even with a written numeric default. [Checked compiler coverage](applications/cod-booter/docs/ModuleGraph.md#checking-readonly-static-array-literals) · [P-854](design/DesignAuthorityRegistry.md#p-854)
+
 ## 2026-12-04 — Reuse checked DBMR schema descriptors
 
 <a id="k-dbmr-schema-sharing-20261204"></a>
