@@ -421,7 +421,7 @@ struct Expression {
                     here_body, named_argument, break_value, continue_value, typed_expression, membership, return_tail,
                     processor_composition, pipeline, here_binding, make_object, native_handle_binding, make_owned_handle, make_borrowed_handle,
                     exception_binding, make_exception, rethrow, case_expression, case_arm, string_literal,
-                    case_break, case_fallthrough, case_failure, empty_pack, syntax_error };
+                    case_break, case_fallthrough, case_failure, empty_pack, array_literal, syntax_error };
   enum class ExceptionPlacement { default_region, capacity, cause, catch_tip };
   enum class InitializerSyntax { single_or_empty, statements, comma_list };
   Kind kind;
@@ -561,7 +561,7 @@ struct ReceivingHeader {
   std::vector<ReceivingItem> items;
   bool from_for = false;
 };
-struct TypeParameter { std::string name; std::optional<Type> bound; Location at; };
+struct TypeParameter { std::string name; std::optional<Type> bound; Location at; std::optional<Type> default_type = {}; };
 struct OwnerParameter {
   std::string name;
   std::optional<Type> root;
@@ -2321,9 +2321,21 @@ class Parser {
     return result;
   }
 
+  void bracket_operands(Expression &expr) {
+    if (take("]")) return;
+    do { expr.children.push_back(argument_operand(false, false, false)); }
+    while (take(",") && !is("]"));
+    expect("]");
+  }
+
   Expr primary(HereAttachment attachment, bool owner_projection) {
     const bool pipeline_operand = attachment == HereAttachment::pipeline_body;
     auto token = peek();
+    if (take("[")) {
+      auto array = make(Expression::Kind::array_literal, token);
+      bracket_operands(*array);
+      return array;
+    }
     if (token.kind == TokenKind::string || token.kind == TokenKind::multiline_string) {
       ++cursor_;
       auto literal = make(Expression::Kind::string_literal, token);
@@ -2870,8 +2882,7 @@ class Parser {
       } else if (is("[")) {
         auto index = make(Expression::Kind::index, expect("["));
         index->children.push_back(std::move(left));
-        index->children.push_back(expression());
-        expect("]");
+        bracket_operands(*index);
         left = finish(std::move(index));
       } else break;
     }

@@ -580,6 +580,10 @@ class BodyExtraction {
   };
   using CallNumeral = std::variant<IntegerNumeral, const Expression *>;
   using CallNumerals = std::map<size_t, CallNumeral>;
+  struct StaticArrayInputs {
+    std::optional<Type> head;
+    std::vector<std::variant<Type, CallNumeral>> elements;
+  };
   struct OperandMethodFamily {
     const CheckedFamily *family;
     std::vector<size_t> candidates;
@@ -2945,8 +2949,9 @@ class BodyExtraction {
       return op;
     }
 
-    const CheckedOperation &ordinary_operand(const Expression &source, OperandUse use = OperandUse::expression) {
-      if (source.kind != Kind::symbol) return extract(source, false, false, use);
+    const CheckedOperation &ordinary_operand(const Expression &source, OperandUse use = OperandUse::expression,
+                                             const Type *context = nullptr) {
+      if (source.kind != Kind::symbol) return extract(source, false, false, use, context);
       require_executable_expression(source, use);
       const auto id = selected_symbol(source);
       const auto &symbol = declarations().symbols.at(id);
@@ -3362,8 +3367,10 @@ class BodyExtraction {
 
     static bool matches_fixed_inputs(const CheckedProgram &program, const CheckedMethod &method,
                                      std::span<const Type> types, bool widening, const Expression *call = nullptr,
-                                     const CallNumerals *numerals = nullptr) {
+                                     const CallNumerals *numerals = nullptr,
+                                     const std::map<size_t, StaticArrayInputs> *arrays = nullptr) {
       for (size_t i = 0; i < types.size(); ++i) {
+        if (arrays && arrays->contains(i)) continue;
         const auto mode = argument_mode(method.input_parameters()[i]);
         const auto &formal = method.parameters[i];
         if (numerals) {
@@ -3455,10 +3462,26 @@ class BodyExtraction {
       // candidate. Select from the types of the ordered, already extracted operands.
       std::vector<Type> types;
       CallNumerals numerals;
+      std::map<size_t, StaticArrayInputs> literal_arrays;
       types.reserve(expr.children.size());
       operands.reserve(expr.children.size());
       for (size_t i = 0; i < expr.children.size(); ++i) {
         const auto &source = *expr.children[i];
+        const auto &site = ungrouped_expression(source);
+        const auto head = static_array_element_head(site);
+        if (static_array_site(site, head)) {
+          auto input = prepare_static_array(site, head);
+          std::erase_if(candidates, [&](size_t id) {
+            const auto &definition = extraction_.method(id);
+            const auto &formal = definition.parameters[i];
+            return formal.kind != Type::array || !definition.input_parameters()[i].read_only ||
+                   !fits_static_array(input, declarations().arrays.at(formal.identity));
+          });
+          literal_arrays.emplace(i, std::move(input));
+          operands.push_back(nullptr);
+          types.emplace_back();
+          continue;
+        }
         if (const auto numeral = argument_numeral(extraction_.declarations_, source, candidates, i)) {
           numerals.emplace(i, *numeral);
           operands.push_back(nullptr);
@@ -3470,23 +3493,27 @@ class BodyExtraction {
         types.push_back(arg.type);
       }
       const auto selected = rank_overload(extraction_.declarations_, expr, family.methods.front(), std::move(candidates),
-                                          types, numerals.empty() ? nullptr : &numerals);
+                                          types, numerals.empty() ? nullptr : &numerals,
+                                          literal_arrays.empty() ? nullptr : &literal_arrays);
       const auto &method = extraction_.method(selected);
       for (const auto &[i, numeral] : numerals)
         operands[i] = &remember(*expr.children[i], prepared_numeral(*expr.children[i], numeral, method.parameters[i]));
+      for (const auto &[i, input] : literal_arrays)
+        operands[i] = &remember_static_array(*expr.children[i], input, method.parameters[i]);
       return selected;
     }
 
     static size_t rank_overload(const Declarations &declarations, const Expression &expr, size_t first_in_family,
                                 std::vector<size_t> candidates, std::span<const Type> types,
-                                const CallNumerals *numerals = nullptr) {
+                                const CallNumerals *numerals = nullptr,
+                                const std::map<size_t, StaticArrayInputs> *arrays = nullptr) {
       const auto definition = [&](size_t id) -> const CheckedMethod & { return declarations.method(id); };
       const auto call_name = [&] { return overload_name(expr, definition(first_in_family)); };
       const auto &program = declarations.declarations_;
       // A type-incompatible signature cannot change operand preparation.
       // Keep possible lossless conversions until the ordinary ranking phase.
       std::erase_if(candidates, [&](size_t id) {
-        return !matches_fixed_inputs(program, definition(id), types, true, &expr, numerals);
+        return !matches_fixed_inputs(program, definition(id), types, true, &expr, numerals, arrays);
       });
       if (candidates.empty()) fail(expr.at, "no applicable method for " + call_name());
       const auto &first = definition(candidates.front());
@@ -3500,15 +3527,15 @@ class BodyExtraction {
       for (const bool widening : {false, true}) {
         std::vector<size_t> applicable;
         for (const auto id : candidates)
-          if (matches_fixed_inputs(program, definition(id), types, widening, &expr, numerals)) applicable.push_back(id);
+          if (matches_fixed_inputs(program, definition(id), types, widening, &expr, numerals, arrays)) applicable.push_back(id);
         if (applicable.empty()) continue;
         std::optional<size_t> best;
         for (const auto id : applicable) {
           const auto &method = definition(id);
           const bool dominated = std::ranges::any_of(applicable, [&](size_t other) {
             const auto &alternative = definition(other);
-            return matches_fixed_inputs(program, method, alternative.parameters, widening, nullptr, numerals) &&
-                   !matches_fixed_inputs(program, alternative, method.parameters, widening, nullptr, numerals);
+            return matches_fixed_inputs(program, method, alternative.parameters, widening, nullptr, numerals, arrays) &&
+                   !matches_fixed_inputs(program, alternative, method.parameters, widening, nullptr, numerals, arrays);
           });
           if (dominated) continue;
           if (best)
@@ -3774,7 +3801,9 @@ class BodyExtraction {
         fail(at, "const owner cannot supply a writable builder owner");
       const bool array_result_owner = target.result.type &&
           (target.result.type->kind == Type::array || target.result.fitted_extent()) && target.result.owner == role.name;
-      if (argument.type.kind == Type::raw_extent || array_result_owner) {
+      const bool static_array_result = owner == static_literal_owner && array_result_owner &&
+          target.result.type->kind == Type::array && target.result.read_only;
+      if (argument.type.kind == Type::raw_extent || (array_result_owner && !static_array_result)) {
         expect(!deferred && !target.source->c_linkage && target.here.empty() &&
                facts.owner_placement(owner) == OwnerPlacement::region, at,
                "seed needs a synchronous bounded extent or array result in a selected region");
@@ -4225,7 +4254,8 @@ class BodyExtraction {
         const auto &arg = !operands.empty() ? *operands[i]
             : literal ? *literal
             : mode == ArgumentMode::owning_region ? region_source(source, target.parameters[i].target.get())
-            : ordinary_operand(source, OperandUse::ordinary_argument);
+            : ordinary_operand(source, OperandUse::ordinary_argument,
+                               target.parameters[i].kind == Type::array ? &target.parameters[i] : nullptr);
         if (arg.type == Type::never) {
           ordinary_reference(parameters[i], source, arg);
           CheckedOperation prefix;
@@ -4265,8 +4295,7 @@ class BodyExtraction {
       return op;
     }
 
-    Type resolve_annotation(const Type &annotation, const Location &at) const {
-      if (annotation.kind != Type::named) return annotation;
+    std::optional<Type> specialized_annotation(const Type &annotation) const {
       const auto *lexical = &body_;
       while (lexical->outline) lexical = &extraction_.bodies_.at(lexical->outline->supplier);
       if (const auto found = extraction_.specializations_.find(lexical->instance.method);
@@ -4276,16 +4305,23 @@ class BodyExtraction {
         auto type = Declarations::apply_direct_types(definition, annotation, concrete.arguments);
         if (type.kind != Type::named) return type;
       }
+      return {};
+    }
+
+    Type resolve_annotation(const Type &annotation, const Location &at) const {
+      if (annotation.kind != Type::named) return annotation;
+      if (auto type = specialized_annotation(annotation)) return *type;
       const auto found = names().types.find(annotation.name);
       if (found == names().types.end()) fail(at, "unknown type '" + annotation.name + "'");
       auto selected = found->second;
       if (nominal_template(selected)) {
         const auto &form = declarations().type_family(selected);
-        if (annotation.parameters.size() != form.type_parameters.size())
-          fail(at, "wrong number of type arguments for '" + annotation.name + "' (canonical " +
-                   form.at.filename() + "::" + form.name + ")");
         selected.kind = application_kind(selected.kind);
         for (const auto &argument : annotation.parameters) selected.parameters.push_back(resolve_annotation(argument, at));
+        supply_nominal_defaults(selected, form);
+        if (selected.parameters.size() != form.type_parameters.size())
+          fail(at, "wrong number of type arguments for '" + annotation.name + "' (canonical " +
+                   form.at.filename() + "::" + form.name + ")");
       } else if (!annotation.parameters.empty()) fail(at, "type '" + annotation.name + "' does not take type arguments");
       return extraction_.nominal_layouts_.resolve(selected, at);
     }
@@ -5352,6 +5388,150 @@ class BodyExtraction {
       return defaulted_numeric_literal(expr, std::prev(next)->choices);
     }
 
+    std::optional<Type> static_array_element_head(const Expression &expr) const {
+      if (expr.kind != Kind::index) return {};
+      const auto &head = *expr.children.front();
+      if (head.kind != Kind::name || find(head.text) || family(head.text) || names().values.contains(head.text))
+        return {};
+      if (const auto builtin = builtin_numeric_type(head.text)) return *builtin;
+      if (head.text == "String") return Type::string;
+      if (head.text == "CString") return Type::c_string;
+      if (head.text == "bool") return Type::boolean;
+      if (auto type = specialized_annotation({Type::named, head.text})) return type;
+      if (const auto found = names().types.find(head.text); found != names().types.end()) return found->second;
+      return {};
+    }
+
+    static bool static_array_site(const Expression &expr, const std::optional<Type> &head) {
+      return expr.kind == Kind::array_literal || head.has_value();
+    }
+
+    static bool constant_array_element(const Expression &expr) {
+      const auto &site = ungrouped_expression(expr);
+      if (site.kind == Kind::boolean || site.kind == Kind::string_literal) return true;
+      if (site.kind != Kind::typed_expression || !site.declaration_kind.empty()) return false;
+      const auto &input = ungrouped_expression(*site.children.front());
+      return input.kind == Kind::integer || input.kind == Kind::real || input.kind == Kind::string_literal;
+    }
+
+    static bool fits_array_numeral(const CallNumeral &numeral, const Type &element) {
+      if (const auto *integer = std::get_if<IntegerNumeral>(&numeral))
+        return contextual_integer_match(*integer, element).has_value();
+      return floating(element) && floating_literal_bits(*std::get<const Expression *>(numeral), element).has_value();
+    }
+
+    Type array_numeric_default(const Expression &expr, std::span<const CallNumeral> numerals) const {
+      const bool real = std::ranges::any_of(numerals, [](const auto &numeral) {
+        return std::holds_alternative<const Expression *>(numeral);
+      });
+      const auto fits = [&](const Type &type) {
+        return std::ranges::all_of(numerals, [&](const auto &numeral) { return fits_array_numeral(numeral, type); });
+      };
+      const auto &policies = names().numeric_defaults;
+      const auto next = std::ranges::upper_bound(policies, expr.at.span.first, {},
+                                                [](const auto &policy) { return policy.after; });
+      if (next != policies.begin()) {
+        const auto &choices = std::prev(next)->choices;
+        if (const auto chosen = std::ranges::find_if(choices, fits); chosen != choices.end()) return *chosen;
+        if (!real || std::ranges::any_of(choices, floating))
+          fail(expr.at, "array elements do not fit one eligible numeric default");
+      }
+      const Type fallback = real ? Type::float64 : Type::integer;
+      expect(fits(fallback), expr.at, "array elements do not fit one default numeric type");
+      return fallback;
+    }
+
+    static bool accepts_array_element(const Type &from, const Type &to) {
+      return transfers_value(from, to) || widens_text(from, to);
+    }
+
+    static bool fits_static_array(const StaticArrayInputs &input, const CheckedArray &array) {
+      if (array.source != &intrinsic_array_family() || (input.head && *input.head != array.element)) return false;
+      return std::ranges::all_of(input.elements, [&](const auto &item) {
+        if (const auto *type = std::get_if<Type>(&item)) return accepts_array_element(*type, array.element);
+        return fits_array_numeral(std::get<CallNumeral>(item), array.element);
+      });
+    }
+
+    StaticArrayInputs prepare_static_array(const Expression &expr, std::optional<Type> head) {
+      StaticArrayInputs input{std::move(head), {}};
+      const auto elements = std::span(expr.children).subspan(input.head ? 1 : 0);
+      input.elements.reserve(elements.size());
+      for (const auto &source : elements) {
+        expect(!source->spread, source->at, "array literal does not expand a runtime array");
+        if (const auto numeral = bare_numeral(*source)) input.elements.emplace_back(*numeral);
+        else {
+          expect(constant_array_element(*source), source->at, "array literal needs an image-constructible constant");
+          extract(*source);
+          const auto &fact = body_.instance.operations.at(&ungrouped_expression(*source));
+          expect(fact.scalar_literal || fact.type == Type::boolean || text_type(fact.type), source->at,
+                 "array literal needs an image-constructible constant");
+          input.elements.emplace_back(fact.type);
+        }
+      }
+      return input;
+    }
+
+    CheckedOperation static_array(const Expression &expr, const StaticArrayInputs &input, const Type *context) {
+      const auto elements = std::span(expr.children).subspan(input.head ? 1 : 0);
+      const CheckedArray *receiving = context && context->kind == Type::array
+          ? &declarations().arrays.at(context->identity) : nullptr;
+      if (receiving && receiving->source != &intrinsic_array_family())
+        fail(expr.at, "array literal requires an intrinsic array type");
+      if (input.head && receiving && *input.head != receiving->element)
+        fail(expr.at, "explicit array element type differs from the receiving element type");
+      auto element = input.head ? input.head : receiving ? std::optional{receiving->element} : std::nullopt;
+      const auto index = receiving ? receiving->index : Type{Type::uint32};
+      if (!element) {
+        std::vector<CallNumeral> numerals;
+        std::vector<Type> typed;
+        std::set<std::pair<Type::Kind, size_t>> seen;
+        for (const auto &item : input.elements) {
+          if (const auto *type = std::get_if<Type>(&item)) {
+            if (seen.emplace(type->kind, type->identity).second) typed.push_back(*type);
+          } else numerals.push_back(std::get<CallNumeral>(item));
+        }
+        if (!typed.empty()) {
+          if (std::ranges::all_of(typed, text_type))
+            element = std::ranges::find(typed, Type{Type::string}) != typed.end() ? Type::string : Type::c_string;
+          else element = common_value_type(typed);
+          expect(element.has_value(), expr.at, "array literal has no common element type");
+        } else {
+          expect(!numerals.empty(), expr.at, "empty array literal requires an element type");
+          element = array_numeric_default(expr, numerals);
+        }
+      }
+      if (!scalar_type(*element) && !text_type(*element))
+        implementation_gap(expr.at, "array literal element '" + type_name(*element) + "'");
+      for (size_t i = 0; i < elements.size(); ++i) {
+        const auto &source = elements[i];
+        const auto &item = input.elements[i];
+        if (const auto *numeral = std::get_if<CallNumeral>(&item)) {
+          expect(element->kind != Type::numeric_brand, source->at, "numeric brand requires an explicit literal type");
+          expect(fits_array_numeral(*numeral, *element), source->at, "numeral does not fit the array element type");
+          remember(*source, prepared_numeral(*source, *numeral, *element));
+        } else if (!accepts_array_element(std::get<Type>(item), *element))
+          fail(source->at, "array literal element does not match '" + type_name(*element) + "'");
+      }
+      if (!elements.empty())
+        expect(integer_literal_bits({elements.size() - 1, false}, brand_backing(index)).has_value(), expr.at,
+               "array literal has too many elements for its index domain");
+      auto family = names().types.at("array");
+      family.kind = Type::array_application;
+      family.parameters = {*element, index};
+      CheckedOperation op;
+      op.type = extraction_.nominal_layouts_.resolve(family, expr.at);
+      op.static_array_literal = op.view = op.read_only = true;
+      op.owners.insert(static_literal_owner);
+      return op;
+    }
+
+    const CheckedOperation &remember_static_array(const Expression &expr, const StaticArrayInputs &input, const Type &type) {
+      if (expr.kind == Kind::grouped)
+        return remember(expr, grouped_result(remember_static_array(*expr.children.front(), input, type)));
+      return remember(expr, static_array(expr, input, &type));
+    }
+
     const CheckedOperation *contextual_numeric_operand(const Expression &expr, const Type &destination) {
       const auto &literal = ungrouped_expression(expr);
       if (!numeric_literal_type(destination) || (literal.kind != Kind::integer && literal.kind != Kind::real))
@@ -6009,6 +6189,7 @@ class BodyExtraction {
 
     IndexedPlace bind_indexed_place(const Expression &expr, std::vector<OperandRecipe> *recipes = nullptr) {
       const bool writing = expr.kind == Kind::call;
+      expect(expr.children.size() == (writing ? 3u : 2u), expr.at, "builtin array indexing requires one index");
       confirm_intrinsic(expr, writing ? expr.text : "[]");
       const auto &array = extract(*expr.children.front(), false, false, OperandUse::array_view);
       CheckedOperation op;
@@ -6056,6 +6237,8 @@ class BodyExtraction {
     }
 
     BoundOperand bind_indexed_read(const Expression &expr, std::vector<OperandRecipe> &recipes, OperandUse use) {
+      if (const auto head = static_array_element_head(expr))
+        return &remember(expr, static_array(expr, prepare_static_array(expr, head), nullptr), false, use);
       auto place = bind_indexed_place(expr, &recipes);
       if (!place.selector) return &remember(expr, std::move(place.operation), false, use);
       require_readiness(place.operation, use, expr.at);
@@ -6342,7 +6525,7 @@ class BodyExtraction {
         require_executable_expression(expr, use);
         return remember(expr, make(expr, AggregateTarget::object, nullptr, owner, destination), false, use);
       }
-      return extract(expr, false, false, use);
+      return extract(expr, false, false, use, destination);
     }
 
     const CheckedOperation &function_value_source(const Expression &expr, const Type &expected) {
@@ -6381,6 +6564,8 @@ class BodyExtraction {
       if (result.type && result.mode == ResultMode::value)
         if (const auto *literal = contextual_numeric_operand(value, *result.type)) return *literal;
       if (result.type == Type::int32 && result.mode == ResultMode::value)
+        return extract(value, false, false, OperandUse::expression, &*result.type);
+      if (result.type && result.type->kind == Type::array && result.mode == ResultMode::borrowed_ref)
         return extract(value, false, false, OperandUse::expression, &*result.type);
       const auto *constructor = visible_constructor(ungrouped_expression(value));
       if (constructor && constructor->generic && result.type && result.mode == ResultMode::value)
@@ -6449,7 +6634,11 @@ class BodyExtraction {
       const auto *initial = initializer;
       const auto declared = value && !destination && expr.annotation
           ? std::optional{resolve_annotation(*expr.annotation, expr.at)} : std::nullopt;
-      const auto inferred = !value && !initial && !destination ? sum_destination(expr, input) : std::nullopt;
+      const auto &written = ungrouped_expression(input);
+      auto inferred = !value && !initial && !destination ? sum_destination(expr, input) : std::nullopt;
+      if (!value && !initial && !destination && !inferred && expr.annotation &&
+          static_array_site(written, static_array_element_head(written)))
+        inferred = resolve_annotation(*expr.annotation, expr.at);
       if (inferred) destination = &*inferred;
       if (!initial && value && (destination || declared))
         initial = contextual_numeric_operand(input, destination ? *destination : *declared);
@@ -9345,6 +9534,14 @@ class BodyExtraction {
           continue;
         }
         if (!operation) {
+          const Type *array_context = nullptr;
+          const auto &site = ungrouped_expression(argument);
+          if (static_array_site(site, static_array_element_head(site))) {
+            if (methods->candidates.size() != 1)
+              implementation_gap(site.at, "array literal dispatch in a delayed operand call");
+            const auto &formal = extraction_.method(methods->candidates.front()).parameters[i];
+            if (formal.kind == Type::array) array_context = &formal;
+          }
           if (const auto numeral = argument_numeral(extraction_.declarations_, argument, methods->candidates, i)) {
             methods->numeric_actuals.emplace(i, *numeral);
             // Fixed-call completion will select the type before materializing the argument.
@@ -9360,13 +9557,13 @@ class BodyExtraction {
               call.arguments[written] = bind_region_operand(argument, recipes,
                   methods->candidates.size() == 1 ? exemplar->parameters[i].target.get() : nullptr);
             else
-              call.arguments[written] = loan_recipe_site(argument)
+              call.arguments[written] = !array_context && loan_recipe_site(argument)
                   ? bind_scalar_value(argument, recipes, OperandUse::ordinary_argument)
-                  : BoundOperand{&ordinary_operand(argument, OperandUse::ordinary_argument)};
+                  : BoundOperand{&ordinary_operand(argument, OperandUse::ordinary_argument, array_context)};
           } else if (prepared && argument_mode(exemplar->input_parameters()[i]) != ArgumentMode::value) {
             const auto &actual = argument_mode(exemplar->input_parameters()[i]) == ArgumentMode::owning_region
                 ? region_source(argument, methods->candidates.size() == 1 ? exemplar->parameters[i].target.get() : nullptr)
-                : ordinary_operand(argument, OperandUse::ordinary_argument);
+                : ordinary_operand(argument, OperandUse::ordinary_argument, array_context);
             call.arguments[written] = &actual;
             if (actual.type == Type::never) ordinary_reference(exemplar->input_parameters()[i], argument, actual);
             else {
@@ -10520,7 +10717,10 @@ class BodyExtraction {
       case Kind::effect_group: return install_effect_group(expr);
       case Kind::procedure_effect: return install_handler(expr);
       case Kind::behave: case Kind::perform: return invoke_handler(expr);
-      case Kind::index: return bind_indexed_place(expr).operation;
+      case Kind::array_literal: return static_array(expr, prepare_static_array(expr, {}), result_context);
+      case Kind::index:
+        if (const auto head = static_array_element_head(expr)) return static_array(expr, prepare_static_array(expr, head), result_context);
+        return bind_indexed_place(expr).operation;
       case Kind::field:
         if (auto root = instance_root(expr)) return std::move(*root);
         return field(expr, extract(*expr.children.front(), false, false,
@@ -10938,6 +11138,7 @@ class BodyExtraction {
       };
       switch (expr.kind) {
       case Kind::integer: case Kind::real: case Kind::boolean: case Kind::string_literal: case Kind::null_ref:
+      case Kind::array_literal:
       case Kind::block: case Kind::grouped: case Kind::conditional: case Kind::return_test:
       case Kind::try_scope: case Kind::range_for:
       case Kind::case_expression:

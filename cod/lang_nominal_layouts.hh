@@ -321,7 +321,7 @@ private:
     for (auto &argument : type.parameters) {
       argument = expand_type(std::move(argument), arguments, draft, at, depth + 1);
       if (!scalar_type(argument) && argument.kind != Type::product && argument.kind != Type::sum &&
-          argument.kind != Type::array)
+          argument.kind != Type::array && !(&source == &intrinsic_array_family() && text_type(argument)))
         implementation_gap(at, "generic data needs a concrete scalar or nominal type argument");
       key.second.emplace_back(argument.kind, argument.identity);
     }
@@ -340,21 +340,22 @@ private:
     const auto id = kind == Type::array ? program_.arrays.size() + draft.arrays.size() :
         kind == Type::sum ? program_.sums.size() + draft.sums.size() : program_.schemas.size() + draft.schemas.size();
     draft.identities.emplace(std::move(key), id);
-    if (kind == Type::array) expand_array(type, draft, depth);
+    if (kind == Type::array) expand_array(type, draft, depth, at);
     else if (kind == Type::sum) expand_sum(type, draft, depth);
     else expand_product(type, draft, depth);
     draft.active_templates.erase(family);
     return {kind, name, id};
   }
 
-  void expand_array(const Type &type, Expansion &draft, size_t depth) {
+  void expand_array(const Type &type, Expansion &draft, size_t depth, const Location &use) {
     const auto &declaration = program_.array_templates.at(type.identity);
-    const auto &at = declaration.source->at;
+    const bool intrinsic = declaration.source == &intrinsic_array_family();
+    const auto &at = intrinsic ? use : declaration.source->at;
     auto &array = draft.arrays.emplace_back(CheckedArray{declaration.source, {}, {}, type});
     array.index = expand_type(declaration.index, type.parameters, draft, at, depth + 1);
     check_array_index(array.index, at);
     array.element = expand_type(declaration.element, type.parameters, draft, at, depth + 1);
-    check_array_element_type(array.element, at);
+    if (!intrinsic || !text_type(array.element)) check_array_element_type(array.element, at);
   }
 
   void expand_fields(const Type &type, Expansion &draft, size_t depth,

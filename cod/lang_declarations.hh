@@ -210,6 +210,7 @@ class ModuleBinder {
           application.kind = application_kind(application.kind);
           for (auto &argument : type.parameters)
             application.parameters.push_back(resolve_type(std::move(argument), method));
+          supply_nominal_defaults(application, program_.type_family(found->second));
           return application;
         }
       }
@@ -244,8 +245,11 @@ class ModuleBinder {
       implementation_gap(at, "owned exception arguments and results require an owner-aware signature");
     }
     if (bits_type(type) || binder(method, type) || (result && (type == Type::void_type || type == Type::never))) return;
-    if (borrowed_target && !method.source->c_linkage &&
-        (type.kind == Type::raw_extent || (result && type.kind == Type::array))) return;
+    if (borrowed_target && !method.source->c_linkage) {
+      if (type.kind == Type::raw_extent || (result && type.kind == Type::array)) return;
+      if (result && type.kind == Type::array_application && method.result.owner == "static" &&
+          &program_.type_family(type) == &intrinsic_array_family()) return;
+    }
     if (borrowed_target && (type.kind == Type::product ||
                             (nominal_application(type) && (!result || type.kind != Type::array_application)) || text_type(type) ||
                             (!result && (type.kind == Type::array || type.kind == Type::sum ||
@@ -1262,6 +1266,7 @@ class ModuleBinder {
       return selected;
     }
     const auto &target = program_.type_family(selected);
+    supply_nominal_defaults(type, target);
     if (type.parameters.size() != target.type_parameters.size()) {
       const auto canonical = target.at.filename() + "::" + target.name;
       fail(at, "wrong number of type arguments for '" + type.name + "' (canonical " + canonical + ")");
@@ -2020,8 +2025,10 @@ class ModuleBinder {
           (!prepared.result.read_only || prepared.result.mode != ResultMode::borrowed_ref))
         fail(form->at, "the static owner supplies readonly literal references");
       if (prepared.result.owner == "static" &&
-          (!prepared.result.type || !text_type(*prepared.result.type) || form->c_linkage || form->symbolic || here))
-        implementation_gap(form->at, "static result outside an ordinary text reference");
+          (!prepared.result.type || (!text_type(*prepared.result.type) && prepared.result.type->kind != Type::array &&
+                                     prepared.result.type->kind != Type::array_application) ||
+           form->c_linkage || form->symbolic || here))
+        implementation_gap(form->at, "static result outside an ordinary text or array reference");
       if (form->result_kind == "raw ptr") {
         if (form->c_linkage || form->exporting || form->symbolic || form->implicit_scope || constructor || here ||
             !operation.empty() || !form->type_parameters.empty() || form->result_const ||
@@ -2401,6 +2408,10 @@ class ModuleBinder {
 
   bool register_source_modules(const SourceProgram &source, CompilationDiagnostics &diagnostics) {
     modules_.resize(source.modules.size());
+    const auto &array = intrinsic_array_family();
+    const Type array_family{Type::array_template, array.name, program_.array_templates.size()};
+    program_.array_templates.push_back({&array, {Type::parameter, "I", 1}, {Type::parameter, "E", 0}});
+    for (auto &names : modules_) names.types.emplace(array.name, array_family);
     std::optional<size_t> print_symbol;
     size_t reported_warnings = 0;
     bool registered = source.ready_for_checking();

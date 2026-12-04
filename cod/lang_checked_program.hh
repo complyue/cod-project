@@ -211,6 +211,7 @@ struct CheckedOperation {
   bool nullable_view = false;
   std::uint64_t integer = 0;
   bool scalar_literal = false;
+  bool static_array_literal = false;
   bool numeric_conversion = false;
   bool enum_literal = false;
   bool enum_assertion = false;
@@ -373,6 +374,26 @@ struct ArrayTemplate {
   Type index;
   Type element;
 };
+
+inline const Form &intrinsic_array_family() {
+  static const Form definition = [] {
+    Form form{};
+    form.kind = Form::Kind::array;
+    form.at = {"<intrinsic>"};
+    form.name = "array";
+    form.type_parameters = {{"E", {}, form.at}, {"I", {}, form.at, Type::uint32}};
+    return form;
+  }();
+  return definition;
+}
+
+inline void supply_nominal_defaults(Type &type, const Form &family) {
+  for (size_t i = type.parameters.size(); i < family.type_parameters.size(); ++i) {
+    const auto &fallback = family.type_parameters[i].default_type;
+    if (!fallback) break;
+    type.parameters.push_back(*fallback);
+  }
+}
 
 struct CheckedNativeInput {
   Type type;
