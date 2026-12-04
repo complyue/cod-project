@@ -217,6 +217,7 @@ export data NameWorkSlot {
     integer_context:IntegerContext,
     numeric_defaults:UInt64,
     static_array_context:UInt64,
+    static_array_argument:bool,
     branded_formals:bool,
     inline_sum_initializer:bool,
     selected_constructor:bool,
@@ -1744,7 +1745,8 @@ func remember_null_guard_read(nodes:const ExprNodes in N, bindings:const NameBin
 }
 
 func resolve_list(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
-                   work:NameWork in W, state:NameState in R, tail:UInt64, inline_actuals:bool, literal_elements:bool) -> void
+                   work:NameWork in W, state:NameState in R, tail:UInt64, inline_actuals:bool, literal_elements:bool,
+                   call_actuals:bool) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
     if (tail == no_node()) return;
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
@@ -1758,6 +1760,7 @@ func resolve_list(source:const SourceBytes in S, nodes:const ExprNodes in N, bin
     val saved_inline <- state.inline_field_input;
     val saved_region_actual <- state.region_actual;
     val preceding <- no_node();
+    val actual <- no_node();
     for (unused in 0:UInt64 .. syntax_len(nodes)) {
         if (inspect_sequence_entry(nodes, state.syntax_revision, state.syntax_used, item, entry) != kind) {
             reject_name(state, tail, invalid_module_tree());
@@ -1781,6 +1784,12 @@ func resolve_list(source:const SourceBytes in S, nodes:const ExprNodes in N, bin
         state.inline_field_input <- saved_inline;
         state.region_actual <- saved_region_actual;
         if (state.diagnostic != 0:UInt8) return;
+        if (call_actuals && !checked_ref_argument(nodes, item)) {
+            actual <- ungrouped(nodes, state.syntax_revision, state.syntax_used, entry.item);
+            if (actual < state.syntax_used && bindings[actual].kind == static_array_literal_binding()) {
+                (work[actual].static_array_argument <- true):void
+            }
+        };
         if (kind == BlockSequence) {
             remember_null_guard_read(nodes, bindings, work, preceding, entry.item, state.syntax_used, state.syntax_revision);
             (preceding <- entry.item):void
@@ -1822,7 +1831,7 @@ func resolve_expression_links(source:const SourceBytes in S, nodes:const ExprNod
                 reject_name(state, at, invalid_module_tree());
                 return;
             };
-            resolve_list(source, nodes, bindings, work, state, tail.index, false, false);
+            resolve_list(source, nodes, bindings, work, state, tail.index, false, false, false);
         };
     };
 }
@@ -1856,7 +1865,7 @@ func resolve_full_scope(source:const SourceBytes in S, nodes:const ExprNodes in 
     state.case_arm <- attached_arm;
     ref tail = make UInt64 { no_node() };
     if (block_tail(nodes, state.syntax_revision, state.syntax_used, scope, tail)) {
-        resolve_list(source, nodes, bindings, work, state, tail, false, false);
+        resolve_list(source, nodes, bindings, work, state, tail, false, false, false);
     } else { reject_name(state, scope, invalid_module_tree()); };
     state.used <- used;
     state.first <- first;
@@ -2141,7 +2150,7 @@ func resolve_handle_construction(source:const SourceBytes in S, nodes:const Expr
         resolve_handle_owner(source, nodes, bindings, work, state, constructor.actual_owner, true);
         if (state.diagnostic != 0:UInt8) return;
     };
-    resolve_list(source, nodes, bindings, work, state, constructor.arguments, false, false);
+    resolve_list(source, nodes, bindings, work, state, constructor.arguments, false, false, false);
 }
 
 func resolve_effect_initializer(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
@@ -2607,7 +2616,7 @@ func resolve_sum_construction(source:const SourceBytes in S, nodes:const ExprNod
         resolve_owner(source, nodes, bindings, work, state, construction.placement, state.used, true);
         if (state.diagnostic != 0:UInt8) return true
     };
-    resolve_list(source, nodes, bindings, work, state, construction.contents, false, false);
+    resolve_list(source, nodes, bindings, work, state, construction.contents, false, false, false);
     return true
 }
 
@@ -2801,7 +2810,7 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
                 (state.inline_field_input <- fill.item):void
             }
         };
-        resolve_list(source, nodes, bindings, work, state, tail, false, false);
+        resolve_list(source, nodes, bindings, work, state, tail, false, false, false);
         state.local_sum_input <- previous_input;
         state.inline_field_input <- previous_inline;
         if (managed && state.diagnostic == 0:UInt8) {
@@ -2983,7 +2992,7 @@ func resolve_case(source:const SourceBytes in S, nodes:const ExprNodes in N, bin
     state.case_target <- at;
     state.case_arm <- no_node();
     state.guard <- at;
-    resolve_list(source, nodes, bindings, work, state, choice.items, false, false);
+    resolve_list(source, nodes, bindings, work, state, choice.items, false, false, false);
     state.handoff <- handoff;
     state.case_target <- target;
     state.case_arm <- arm;
@@ -3300,7 +3309,7 @@ func resolve_bracket_elements(source:const SourceBytes in S, nodes:const ExprNod
                 reject_name(state, at, invalid_module_tree());
                 return
             };
-            resolve_list(source, nodes, bindings, work, state, tail.index, false, literal)
+            resolve_list(source, nodes, bindings, work, state, tail.index, false, literal, false)
         }
     }
 }
@@ -4063,7 +4072,7 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     if (state.diagnostic != 0:UInt8) return;
                     if (bindings[callee.index].kind == dbmr_publish_binding()) {
                         remember(bindings, at, callee.index, dbmr_publish_binding());
-                        resolve_list(source, nodes, bindings, work, state, arguments.index, true, false);
+                        resolve_list(source, nodes, bindings, work, state, arguments.index, true, false, false);
                         return
                     };
                     {{
@@ -4079,7 +4088,8 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                             addition_name(source, nodes, callee.index) ||
                             named_operator_at(nodes, callee.index) != no_node() ||
                             (bindings[callee.index].kind == ordinary_selection() &&
-                             work[bindings[callee.index].declaration].selected_sum_argument_call != no_node()), false);
+                             work[bindings[callee.index].declaration].selected_sum_argument_call != no_node()), false,
+                        bindings[callee.index].kind == callable_binding());
                     return;
                 };
                 (EmptyCall { val callee <- callee, }) -> {

@@ -1679,6 +1679,7 @@ export data NamedArraySchema {
     element:ArraySlotElement,
     element_module:UInt64,
     element_identity:UInt64,
+    intrinsic:bool,
     c_record:bool,
     index:ArrayIndexDomain,
 }
@@ -2770,6 +2771,7 @@ func seal_named_array_schema(members:const ConcreteMembers in M, aggregate:const
             element <- slot_element(kind);
             element_module <- if (nominal) { module } else { 0:UInt64 };
             element_identity <- if (nominal) { identity } else { no_node() };
+            intrinsic <- intrinsic;
             c_record <- kind == record_type() && declared_c_layout(aggregate, contracts, published, module, identity);
             index <- index
         }
