@@ -50,6 +50,7 @@ using "./../semantics/OperandChecking.cod" GenericOperand { GenericInvocation, G
 using "./NativeCommands.cod" { NativeUnitRow, NativeUnitRows };
 using "./LexicalSpanPlan.cod" { LexicalSpanPlan, prepare_lexical_span, place_lexical_records };
 using "./../semantics/AggregateSchemas.cod" AggregateFacts;
+using "./../semantics/GenericTypes.cod" Products;
 using "./../semantics/GenericBodyChecking.cod" {
     GenericPlace, GenericObjectBodies, GenericBodyOperations, GenericBodyOperation {
         AllocateGenericProduct, BindGenericPointer, TransferGenericValue, SelectGenericPointer, ReturnGenericPointer, ReturnGenericLayout, ReturnGenericCountedLayout, ReturnGenericArrayAlignment, GenericFormalPlacement,
@@ -9480,7 +9481,7 @@ func stage_reference_sites(names:const NameBindings in B, views:const SuppliedVi
 export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResult in T, names:const NameBindings in B,
                                 links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
                                 views:const SuppliedViews in V, cases:const ConstructorCaseFacts in V,
-                                layouts:const AggregateFacts in V, c_layouts:const ABIStorageRows in Q,
+                                layouts:const AggregateFacts in V, products:const Products in V, c_layouts:const ABIStorageRows in Q,
                                 constructions:const ExceptionConstructionFacts in E, fields:const CaughtFieldUses in E,
                                 published:UInt64, local_types:const ModuleInterfaces in K,
                                 type_prefix:UInt64, module:UInt64, first_scoped:UInt64,
@@ -9573,7 +9574,7 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         return false
     };
     ref aggregates = make ObjectAggregateSites(generic_first + operation_count, make NoObjectAggregateOperation {});
-    val unsupported_aggregate <- prepare_object_aggregates(nodes, tree.revision, cases, links, facts, layouts, views,
+    val unsupported_aggregate <- prepare_object_aggregates(nodes, tree.revision, cases, links, facts, layouts, views, products,
         interfaces, published, local_types, type_prefix, module, c_layouts,
         operations, operation_count, generic_first, aggregates);
     if (unsupported_aggregate != no_node()) {

@@ -13,9 +13,9 @@ using "./../graph/ModuleExportStorage.cod" {
     InterfacePayload { ConstructorField }, AggregateStorage { NonBitsAggregate }
 };
 using "./../semantics/DeclarationTypes.cod" DeclaredType;
-using "./../semantics/GenericTypes.cod" TypeCategory { BitsNominal };
+using "./../semantics/GenericTypes.cod" { Products, TypeCategory { BitsNominal } };
 using "./../semantics/GenericBodyChecking.cod" { GenericBodyOperations, GenericBodyOperation { TransferGenericValue, ReturnGenericLayout } };
-using "./../semantics/NameResolution.cod" { NameWork, record_type, named_region_schema, array_type, builtin_void };
+using "./../semantics/NameResolution.cod" { NameWork, record_type, named_region_schema, array_type, builtin_void, closed_product_binding };
 using "./../semantics/NativeDeclarations.cod" {
     SuppliedViews, SuppliedView { PreparedArrayConstruction, PreparedManagedArrayConstruction, PreparedGenericConstruction, ObjectScalarIndex,
         PreparedSumConstructor, PreparedSumConstruction, PreparedSumArgument, PreparedSumField },
@@ -25,7 +25,7 @@ using "./../semantics/OperandChecking.cod" { array_bounds_checked, uses_c_record
 using "./../semantics/OperandChecking.cod" {
     OperandFacts, has_value_product, scalar_kind, scalar_u8, never_result, independent_product_bits, independent_sum_bits,
     prepared_product_argument, selected_addition_call, erased_extent, fitted_extent, absent_target,
-    source_array_loan, source_product_loan, source_sum_target,
+    source_array_loan, source_product_loan, source_sum_target, generic_member_loan,
     raw_layout_use, raw_layout_alignment, raw_layout_counted,
 };
 using "./../semantics/CaseSchemas.cod" {
@@ -922,11 +922,22 @@ func prepare_generic_aggregates(operations:const GenericBodyOperations in O, use
 
 export func raw_array_alignment_bytes() -> UInt64 { return 8:UInt64 }
 
-func read_fixed_extent_layout(facts:const OperandFacts in F, layouts:const AggregateFacts in L,
+func read_fixed_extent_layout(facts:const OperandFacts in F, layouts:const AggregateFacts in L, products:const Products in L,
     interfaces:const ModuleInterfaces in I, published:UInt64, at:UInt64, target:BackedLayout in T) -> bool
     where {const owner F, const owner L, const owner I, owner T} {
-    val kind <- if (facts[at].kind == source_product_loan()) { record_type() }
-        else { if (facts[at].kind == source_sum_target()) { sum_type() } else { (facts[at].scalar_backing) } };
+    val source <- facts[at].kind;
+    if (source == generic_member_loan() || facts[at].scalar_backing == closed_product_binding()) {
+        val member <- facts[at].identity;
+        if (member >= products.size || !products[member].complete ||
+            products[member].backed.align32 == 0:UInt64 || products[member].backed.align64 == 0:UInt64) return false;
+        target.size32 <- products[member].backed.size32;
+        target.align32 <- products[member].backed.align32;
+        target.size64 <- products[member].backed.size64;
+        target.align64 <- products[member].backed.align64;
+        return true
+    };
+    val kind <- if (source == source_product_loan()) { record_type() }
+        else { if (source == source_sum_target()) { sum_type() } else { (facts[at].scalar_backing) } };
     val scalar_bytes <- graph_scalar_size(kind);
     if (scalar_bytes != 0:UInt64) {
         target.size32 <- scalar_bytes;
@@ -942,7 +953,7 @@ func read_fixed_extent_layout(facts:const OperandFacts in F, layouts:const Aggre
 }
 
 # Consume checked sites and defining geometry, with no body visitor.
-func prepare_raw_layout(facts:const OperandFacts in F, layouts:const AggregateFacts in L,
+func prepare_raw_layout(facts:const OperandFacts in F, layouts:const AggregateFacts in L, products:const Products in L,
     interfaces:const ModuleInterfaces in I, published:UInt64, plans:ObjectAggregateSites in P,
     at:UInt64, layout_use:UInt64, graph_target:BackedLayout in T) -> bool
     where {const owner F, const owner L, const owner I, owner P, owner T} {
@@ -956,7 +967,7 @@ func prepare_raw_layout(facts:const OperandFacts in F, layouts:const AggregateFa
             } else { 0:UInt64 }
         }):void
     } else {
-        if (!read_fixed_extent_layout(facts, layouts, interfaces, published, receiver, graph_target)) return false;
+        if (!read_fixed_extent_layout(facts, layouts, products, interfaces, published, receiver, graph_target)) return false;
         val align <- layout_use == raw_layout_alignment();
         (plans[at] <- make MeasureRawLayout {
             receiver <- receiver;
@@ -970,7 +981,7 @@ func prepare_raw_layout(facts:const OperandFacts in F, layouts:const AggregateFa
 
 export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt64,
     cases:const ConstructorCaseFacts in C, links:const NameWork in N,
-    facts:const OperandFacts in F, layouts:const AggregateFacts in L, views:const SuppliedViews in L,
+    facts:const OperandFacts in F, layouts:const AggregateFacts in L, views:const SuppliedViews in L, products:const Products in L,
     interfaces:const ModuleInterfaces in I, published:UInt64, local_types:const ModuleInterfaces in K,
     local:UInt64, module:UInt64, c_layouts:const ABIStorageRows in A,
     operations:const GenericBodyOperations in O, operation_count:UInt64, generic_first:UInt64,
@@ -1020,25 +1031,27 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
         if (!prepare_allocation(views, layouts, interfaces, local_types, prefixes, c_layouts, plans,
             at, uses_c_record_storage(facts, at))) return at;
         layout_use <- raw_layout_use(facts, at);
-        if (layout_use != 0:UInt64 && !prepare_raw_layout(facts, layouts, interfaces, published, plans,
+        if (layout_use != 0:UInt64 && !prepare_raw_layout(facts, layouts, products, interfaces, published, plans,
             at, layout_use, graph_target)) return at;
         if (facts[at].kind == fitted_extent() && inspect_type_assertion(nodes, revision, used, at, assertion)) {
-            if (!read_fixed_extent_layout(facts, layouts, interfaces, published, at, graph_target)) return at;
+            if (!read_fixed_extent_layout(facts, layouts, products, interfaces, published, at, graph_target)) return at;
             (plans[at] <- make FitFixedExtent {
                 operand <- assertion.operand; size32 <- graph_target.size32; align32 <- graph_target.align32;
                 size64 <- graph_target.size64; align64 <- graph_target.align64
             }):void
         };
-        if (facts[at].kind == erased_extent() && inspect_bounded_erasure(nodes, revision, used, at, assertion)) {
+        if ((facts[at].kind == erased_extent() || facts[at].kind == never_result()) &&
+            inspect_bounded_erasure(nodes, revision, used, at, assertion)) {
             erase_operand <- assertion.operand;
             if (facts[erase_operand].kind == source_array_loan()) {
                 (plans[at] <- make EraseRegionalByteArray { operand <- erase_operand }):void
             } else {
-                if (facts[erase_operand].kind == fitted_extent() || facts[at].target_presence == absent_target()) {
+                if (facts[at].kind == never_result() || facts[erase_operand].kind == fitted_extent() ||
+                    facts[at].target_presence == absent_target()) {
                     graph_target.size32 <- 0:UInt64;
                     (graph_target.size64 <- 0:UInt64):void
                 } else {
-                    if (!read_fixed_extent_layout(facts, layouts, interfaces, published, erase_operand, graph_target)) return at
+                    if (!read_fixed_extent_layout(facts, layouts, products, interfaces, published, erase_operand, graph_target)) return at
                 };
                 (plans[at] <- make EraseBoundedPlace {
                     operand <- erase_operand; size32 <- graph_target.size32; size64 <- graph_target.size64

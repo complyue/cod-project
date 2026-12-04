@@ -178,7 +178,7 @@ using "./../graph/ModuleExportStorage.cod" ordinary_value_family_interface;
 using "./NameResolution.cod" addition_name;
 using "./NameResolution.cod" {
     raw_array_fill, raw_element_assertion, raw_pointer_selection, permits_raw_element, permits_raw_array,
-    rebinds_local_selection, needs_regional_array_initializer
+    rebinds_local_selection, needs_regional_array_initializer, closed_product_binding
 };
 using "./../syntax/ParserStorage.cod" { ReadinessAssertionSites, inspect_ref_readiness_assertion };
 using "./../syntax/ParserStorage.cod" ExprPayload { PrecedingAddition, PrecedingNamedMethod };
@@ -1966,7 +1966,9 @@ func valid_array_slot_element(element:ArraySlotElement, identity:UInt64, module:
 func matches_element_type(facts:const OperandFacts in F, at:UInt64, type:const DeclaredType in T) -> bool
     where {const owner F, const owner T} {
     val kind <- if (type.kind == record_type()) { source_product_loan() } else {
-        if (type.kind == sum_type()) { source_sum_target() } else { declared_scalar(type.kind) }
+        if (type.kind == sum_type()) { source_sum_target() } else {
+            if (type.kind == closed_product_binding()) { generic_member_loan() } else { declared_scalar(type.kind) }
+        }
     };
     return kind != 0:UInt8 && facts[at].kind == kind &&
         facts[at].identity == type.identity && facts[at].identity_module == type.defining_module
@@ -2003,6 +2005,28 @@ func check_ref_readiness_assertion(nodes:const ExprNodes in N, names:const NameB
     return 0:UInt8
 }
 
+func describe_fixed_raw_target(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
+    views:const SuppliedViews in V, annotation:UInt64, marker:UInt64, used:UInt64, revision:UInt64,
+    target:DeclaredType in T) -> bool
+    where {const owner N, const owner B, const owner E, const owner V, owner T} {
+    if (marker < views.size) {
+        case views[marker] of {
+            CompletedProductMember { val member <-, } -> {
+                target.kind <- closed_product_binding();
+                target.defining_module <- 0:UInt64;
+                target.identity <- member;
+                return true
+            };
+            _ -> {}
+        }
+    };
+    return describe_type(nodes, names, selected, annotation, 0:UInt64, revision, used, target)
+}
+
+func fixed_aggregate_raw_target(kind:UInt8) -> bool {
+    return kind == record_type() || kind == sum_type() || kind == closed_product_binding()
+}
+
 func check_typed_raw_local(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, facts:OperandFacts in F, views:const SuppliedViews in V,
     at:UInt64, initializer:UInt64, used:UInt64, revision:UInt64, binding:const BindingSites in T) -> UInt8
@@ -2035,8 +2059,8 @@ func check_typed_raw_local(nodes:const ExprNodes in N, names:const NameBindings 
             if (element != scalar_u8() && element != scalar_u64()) return unsupported_product_layout()
         }
     } else {
-        if (!describe_type(nodes, names, selected, binding.annotation, 0:UInt64, revision, used, target) ||
-            (graph_scalar_size(target.kind) == 0:UInt64 && target.kind != record_type() && target.kind != sum_type()))
+        if (!describe_fixed_raw_target(nodes, names, selected, views, binding.annotation, written, used, revision, target) ||
+            (graph_scalar_size(target.kind) == 0:UInt64 && !fixed_aggregate_raw_target(target.kind)))
             return unsupported_product_layout();
         if (present) {
             if (facts[initializer].owner != owner_site) return owner_conflict(nodes, facts[initializer].owner, owner_site);
@@ -2081,7 +2105,7 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
             if (type_name != no_node()) {
                 if (!binding.readonly && facts[initializer].target_readonly != 0:UInt8) return expected_writable_place();
                 ref expected = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
-                if (!describe_type(nodes, names, selected, binding.annotation, 0:UInt64, revision, used, expected) ||
+                if (!describe_fixed_raw_target(nodes, names, selected, views, binding.annotation, type_name, used, revision, expected) ||
                     expected.kind != facts[initializer].scalar_backing ||
                     expected.defining_module != facts[initializer].identity_module ||
                     expected.identity != facts[initializer].identity) return wrong_operand_type()
@@ -3153,7 +3177,7 @@ func check_extent_erasure(nodes:const ExprNodes in N, names:const NameBindings i
     val region_access <- region_holder_access(nodes, owner_site);
     val input_kind <- facts[operand].kind;
     val captured <- input_kind == typed_raw_target() || input_kind == fitted_extent();
-    val aggregate <- input_kind == source_product_loan() || input_kind == source_sum_target();
+    val aggregate <- input_kind == source_product_loan() || input_kind == source_sum_target() || input_kind == generic_member_loan();
     val needs_region <- false;
     if (region_access == NotRegionHolder) {
         if (captured || aggregate) {
@@ -3232,7 +3256,7 @@ func check_raw_layout_member(nodes:const ExprNodes in N, facts:OperandFacts in F
         facts[at].word_offset <- receiver;
         return 0:UInt8
     };
-    if (type_kind == record_type() || type_kind == sum_type()) {
+    if (fixed_aggregate_raw_target(type_kind)) {
         if (owner_parameter(nodes, owner_site)) {
             require_owner(facts, owner_site, OwnerPlacement:OwnerRequirement);
             require_regional_owner(facts, owner_site)
@@ -3309,8 +3333,12 @@ func check_array_fit(nodes:const ExprNodes in N, names:const NameBindings in B, 
 
 func check_fixed_extent_fit(nodes:const ExprNodes in N, facts:OperandFacts in F,
     at:UInt64, source:UInt64, target:const DeclaredType in T) -> UInt8 where {const owner N, owner F, const owner T} {
+    if (facts[source].kind == never_result()) {
+        set_result(facts, at, never_result());
+        return 0:UInt8
+    };
     if (facts[source].kind != erased_extent()) return wrong_operand_type();
-    val aggregate <- target.kind == record_type() || target.kind == sum_type();
+    val aggregate <- fixed_aggregate_raw_target(target.kind);
     if (!aggregate && graph_scalar_size(target.kind) == 0:UInt64) return unsupported_product_layout();
     val owner_site <- facts[source].owner;
     if (owner_parameter(nodes, owner_site)) {
@@ -15835,8 +15863,8 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
         val aggregate_fit <- links[at].type_selection == FixedAggregateFit;
         if (aggregate_fit || facts[assertion.operand].kind == erased_extent()) {
             ref fit_type = make DeclaredType { kind <- target_kind; defining_module <- 0:UInt64; identity <- 0:UInt64 };
-            if (aggregate_fit && !describe_type(nodes, names, selected, assertion.annotation,
-                0:UInt64, revision, used, fit_type)) return unsupported_product_layout();
+            if (aggregate_fit && !describe_fixed_raw_target(nodes, names, selected, views, assertion.annotation,
+                assertion.annotation, used, revision, fit_type)) return unsupported_product_layout();
             return check_fixed_extent_fit(nodes, facts, at, assertion.operand, fit_type)
         };
         if (target_kind == builtin_c_string()) return check_text_assertion(facts, at, assertion.operand);

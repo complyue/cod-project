@@ -1564,7 +1564,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         };
     };
     if (!checked || !write_bound_commands(nodes, names, work, interfaces, interface_count, facts, sites,
-        constructions, fields, commands, ordinary_capacity, views, cases, aggregate, local_types, type_prefix,
+        constructions, fields, commands, ordinary_capacity, views, cases, aggregate, members.products, local_types, type_prefix,
         target, storage, progress[0:UInt64].identity, generic_bodies, generic_operations,
         generic_counts.count, generic_counts.used, generic_units, plan, result,
         progress[0:UInt64].function_base, program, startup, initializers,

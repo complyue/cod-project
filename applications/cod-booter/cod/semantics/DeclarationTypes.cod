@@ -55,7 +55,7 @@ using "./NameResolution.cod" {
     is_lexical_builder, lexical_builder_record, lexical_builder_type, abstract_type_binding,
     builtin_i64, builtin_u64, builtin_u32, builtin_u8, builtin_bool, builtin_string, builtin_c_string, text_type, owner_binding,
     brand_type, numeric_brand_type, opaque_brand_type,
-    builtin_void, fixed_raw_field_target,
+    builtin_void, fixed_raw_field_target, closed_product_binding,
 };
 using "./NameResolution.cod" TypeAssertionSelection { FoldedAssertionOperand, ConstantEnumAssertion, ValueEnumAssertion, ConstantNumericAssertion, UnsignedValueAssertion, FittedArrayHead, FixedAggregateFit };
 using "./../graph/ModuleExports.cod" {
@@ -747,7 +747,10 @@ export func prepare_type_uses(source:const SourceBytes in S, nodes:const ExprNod
         } else {
             if (inspect_type_assertion(nodes, revision, used, at, assertion)) {
                 marker <- assertion.annotation;
-                (operand <- assertion.operand):void
+                operand <- assertion.operand;
+                if (names[marker].kind == closed_product_binding()) {
+                    (work[at].type_selection <- FixedAggregateFit):void
+                }
             }
         };
         if (marker != no_node() &&
