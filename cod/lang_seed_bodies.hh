@@ -2276,6 +2276,13 @@ class BodyExtraction {
              at, "seed needs an admitted value transfer");
     }
 
+    static bool transports_ordinary_loan(const CheckedMethod &method) {
+      return !method.source->c_linkage && !method.source->symbolic && !method.scope_inputs &&
+          !method.product_initializer && !method.sum_initializer && !method.exception_initializer &&
+          method.operation.empty() && method.here.empty() && method.result.mode == ResultMode::value &&
+          method.result.type && (scalar_type(*method.result.type) || *method.result.type == Type::void_type);
+    }
+
     static bool reference_aggregate_loan(const CheckedProgram &program, const Parameter &parameter,
                                          ArgumentMode mode, const Type &type) {
       return reference_aggregate(program, type) && !parameter.selects_caller_place() &&
@@ -2403,11 +2410,8 @@ class BodyExtraction {
       const auto local = add_input(body_, parameter, type, mode, owner, method_ && method_->product_initializer);
       const bool ordinary_loan_transport = method_ && !parameter.owner.empty() &&
           (mode == ArgumentMode::borrowed_read || mode == ArgumentMode::borrowed_ref) &&
-          !method_->source->c_linkage && !method_->source->symbolic && !method_->scope_inputs &&
-          !method_->product_initializer && !method_->sum_initializer && !method_->exception_initializer &&
-          method_->operation.empty() && method_->here.empty() && method_->result.mode == ResultMode::value &&
-          method_->result.type && (scalar_type(*method_->result.type) || *method_->result.type == Type::void_type);
-      if (ordinary_loan_transport && aggregate_loan && extraction_.reference_product(type) &&
+          transports_ordinary_loan(*method_);
+      if (ordinary_loan_transport && type.kind == Type::product &&
           owner_placement(owner) == OwnerPlacement::region)
         body_.instance.frame.inputs.back().regional_record_owner = owner;
       if (ordinary_loan_transport && scalar_type(type) && !body_.input_placements.empty())
@@ -3747,6 +3751,10 @@ class BodyExtraction {
         if (!role.read_only && !facts.product_allocation_permitted(owner))
           fail(at, "const owner cannot supply a writable aggregate owner");
         loans.placements.emplace(input_owner(loan.role), *placement);
+      } else if (!deferred && argument.type.kind == Type::product && program.bits_payload(argument.type) &&
+                 (argument.mode == ArgumentMode::borrowed_read || argument.mode == ArgumentMode::borrowed_ref) &&
+                 transports_ordinary_loan(target) && facts.owner_placement(owner) == OwnerPlacement::region) {
+        loans.placements.emplace(input_owner(loan.role), OwnerPlacement::region);
       } else if (target.result.type && text_type(*target.result.type) &&
                  target.result.owner == role.name && !role.read_only) {
         if (const auto placement = facts.owner_placement(owner))
@@ -6393,13 +6401,14 @@ class BodyExtraction {
                                  value ? fixed : expr.read_only || initial->read_only, fixed, owner);
       auto &binding = body_.instance.bindings.at(local.binding);
       binding.nullable = nullable;
-      if (fixed && !receiving && initial && type.kind == Type::array)
-        binding.regional_inline_array = selected_regional_inline_array(input, *initial);
+      const bool inline_regional_array = !receiving && initial && type.kind == Type::array &&
+          selected_regional_inline_array(input, *initial);
+      binding.regional_inline_array = fixed && inline_regional_array;
       if (!receiving && !value && !null && initial->view && !initial->prepared_reference &&
           body_.instance.frame.region_controllers.contains(owner)) {
         const auto &selection = ungrouped_expression(input);
         const auto &selected = body_.instance.operations.at(&selection);
-        if (binding.regional_inline_array ||
+        if (inline_regional_array ||
             (selection.kind == Kind::make_object && type.kind == Type::product && selected.regional_storage) ||
             (nullable && scalar_type(type) && selection.kind == Kind::call && selected.callee)) {
           binding.retained_regional_target = true;

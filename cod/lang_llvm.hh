@@ -5175,9 +5175,14 @@ class LLVMEmission {
     const bool select_place = result_view && projection == Projection::target && !discard;
     if (select_place && checked_.at(&expr).case_place_requires_read)
       implementation_gap(expr.at, "the selected case place has no proved lifetime beyond its arm");
-    auto *selected = emit_expression(subject, borrowed ? Projection::target : Projection::value);
+    auto *subject_value = emit_expression(subject, borrowed ? Projection::target : Projection::value);
     if (!reachable()) return nullptr;
     const bool regional = checked_.at(&expr).regional_storage;
+    const bool regional_sum = borrowed && subject_type.kind == Type::sum &&
+        (regional || checked_.at(&subject).regional_storage);
+    auto *owner = regional_sum ? selected_owner(subject) : nullptr;
+    auto *offset = owner ? regional_locator(owner, subject_value) : nullptr;
+    auto *extent = owner ? graph_size(graph_target_layout(subject_type), owner) : nullptr;
     auto *join = block("case.join");
     auto *breaking = expr.case_breaks ? block("case.break") : nullptr;
     std::vector<std::pair<llvm::Value *, llvm::BasicBlock *>> incoming;
@@ -5191,6 +5196,7 @@ class LLVMEmission {
         continue;
       }
 
+      auto *selected = owner ? region_address(owner, offset, extent) : subject_value;
       auto *selected_arm = block("case.matched"), *next = block("case.next");
       const auto &checked = checked_.at(&item);
       const auto pattern = checked.case_pattern;
@@ -5241,7 +5247,7 @@ class LLVMEmission {
         const auto constructor = *pattern.constructor;
         const auto ordinal = checked.case_payload_fields[i];
         const auto &member = program_->sums.at(constructor.sum).alternatives.at(constructor.alternative).fields.at(ordinal);
-        auto *field = sum_field_address(selected, constructor, ordinal, regional ? selected_owner(subject) : nullptr);
+        auto *field = sum_field_address(selected, constructor, ordinal, owner);
         if (binding.view) {
           auto *target = member.stores_target() ? sum_field_target(subject, member, field, regional) : field;
           b_.CreateStore(target, bindings_.at(*binding.binding).reference_slot);
