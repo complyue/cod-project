@@ -601,8 +601,10 @@ export func declares_fixed_loan(nodes:const ExprNodes in N, names:const NameBind
     };
     if (!inspect_type_annotation(nodes, revision, used, result.annotation, target)) return false;
     val kind <- names[target.target_type].kind;
+    if (shape == BorrowedResultClause && intrinsic_array_application(names, target.target_type))
+        return target.owner_name < used;
     return source_place_scalar(kind) || (shape == BorrowedResultClause && result.readonly &&
-        (text_type(kind) || intrinsic_array_application(names, target.target_type)) &&
+        text_type(kind) &&
         target.owner_name < used && names[target.owner_name].kind == static_owner_binding())
 }
 

@@ -572,6 +572,7 @@ class BodyExtraction {
     // A role can use the actual owner prepared with a specific input instead.
     std::map<size_t, size_t> prepared_owners;
     OwnerPlacements placements;
+    bool regional_array_result = false;
   };
   struct PreparedMethodLoans {
     std::vector<std::optional<CheckedArgument>> arguments;
@@ -2290,11 +2291,15 @@ class BodyExtraction {
              at, "seed needs an admitted value transfer");
     }
 
-    static bool transports_ordinary_loan(const CheckedMethod &method) {
+    static bool ordinary_loan_callable(const CheckedMethod &method) {
       return !method.source->c_linkage && !method.source->symbolic && !method.scope_inputs &&
           !method.product_initializer && !method.sum_initializer && !method.exception_initializer &&
-          method.operation.empty() && method.here.empty() && method.result.mode == ResultMode::value &&
-          method.result.type && (scalar_type(*method.result.type) || *method.result.type == Type::void_type);
+          method.operation.empty() && method.here.empty();
+    }
+
+    static bool transports_ordinary_loan(const CheckedMethod &method) {
+      return ordinary_loan_callable(method) && method.result.mode == ResultMode::value && method.result.type &&
+          (scalar_type(*method.result.type) || *method.result.type == Type::void_type);
     }
 
     static bool reference_aggregate_loan(const CheckedProgram &program, const Parameter &parameter,
@@ -2348,7 +2353,11 @@ class BodyExtraction {
         return;
       }
       if (!contract.borrowed()) return takes_complete_value(expr, value, *contract.type);
-      check_borrowed_result(contract, borrowed_result_owner(contract, expr.at), value, expr.at);
+      const auto owner = borrowed_result_owner(contract, expr.at);
+      check_borrowed_result(contract, owner, value, expr.at);
+      exit.regional_array_result = method_ && ordinary_loan_callable(*method_) &&
+          contract.mode == ResultMode::borrowed_ref && contract.type->kind == Type::array &&
+          owner_placement(owner) == OwnerPlacement::region;
     }
 
     static void check_borrowed_result(const ResultContract &contract, size_t owner,
@@ -2422,12 +2431,13 @@ class BodyExtraction {
       expect(std::ranges::find(owners(), parameter.name, &OwnerParameter::name) == owners().end(),
              parameter.at, "seed has no lexical shadow of an owner name");
       const auto local = add_input(body_, parameter, type, mode, owner, method_ && method_->product_initializer);
-      const bool ordinary_loan_transport = method_ && !parameter.owner.empty() &&
-          (mode == ArgumentMode::borrowed_read || mode == ArgumentMode::borrowed_ref) &&
-          transports_ordinary_loan(*method_);
-      if (ordinary_loan_transport && type.kind == Type::product &&
+      const bool ordinary_borrow = method_ && !parameter.owner.empty() &&
+          (mode == ArgumentMode::borrowed_read || mode == ArgumentMode::borrowed_ref);
+      const bool ordinary_loan_transport = ordinary_borrow && transports_ordinary_loan(*method_);
+      if (((ordinary_loan_transport && type.kind == Type::product) ||
+           (ordinary_borrow && !slot && type.kind == Type::array && ordinary_loan_callable(*method_))) &&
           owner_placement(owner) == OwnerPlacement::region)
-        body_.instance.frame.inputs.back().regional_record_owner = owner;
+        body_.instance.frame.inputs.back().regional_loan_owner = owner;
       if (ordinary_loan_transport && scalar_type(type) && !body_.input_placements.empty())
         body_.instance.frame.inputs.back().adaptive_scalar_owner = owner;
       if (mode == ArgumentMode::owning_exception) exception_holders_.emplace(*local.place, *local.place);
@@ -3799,15 +3809,29 @@ class BodyExtraction {
         fail(at, "const owner cannot supply a writable native handle owner");
       if (program.builder_type(argument.type) && !role.read_only && facts.const_input_owner(owner))
         fail(at, "const owner cannot supply a writable builder owner");
-      const bool array_result_owner = target.result.type &&
-          (target.result.type->kind == Type::array || target.result.fitted_extent()) && target.result.owner == role.name;
-      const bool static_array_result = owner == static_literal_owner && array_result_owner &&
-          target.result.type->kind == Type::array && target.result.read_only;
-      if (argument.type.kind == Type::raw_extent || (array_result_owner && !static_array_result)) {
+      const bool result_owner = target.result.owner == role.name;
+      const bool array_result = result_owner && target.result.mode == ResultMode::borrowed_ref &&
+          target.result.type && target.result.type->kind == Type::array;
+      const bool static_array_result = array_result && owner == static_literal_owner && target.result.read_only;
+      if (argument.type.kind == Type::raw_extent || (result_owner && target.result.fitted_extent()) ||
+          (array_result && !static_array_result)) {
         expect(!deferred && !target.source->c_linkage && target.here.empty() &&
                facts.owner_placement(owner) == OwnerPlacement::region, at,
                "seed needs a synchronous bounded extent or array result in a selected region");
         loans.placements.emplace(input_owner(loan.role), OwnerPlacement::region);
+        if (array_result) {
+          expect(ordinary_loan_callable(target), at, "seed needs an ordinary call for a regional array result");
+          loans.regional_array_result = true;
+        }
+      }
+      if (argument.type.kind == Type::array &&
+          program.arrays.at(argument.type.identity).source == &intrinsic_array_family() &&
+          !argument.binding_slot && ordinary_loan_callable(target) &&
+          (argument.mode == ArgumentMode::borrowed_read || argument.mode == ArgumentMode::borrowed_ref)) {
+        if (owner == static_literal_owner)
+          loans.placements.emplace(input_owner(loan.role), OwnerPlacement::lexical);
+        else if (const auto placement = facts.owner_placement(owner))
+          loans.placements.emplace(input_owner(loan.role), *placement);
       }
       if (loan.aggregate || exception_loan) {
         const auto placement = exception_loan ? std::optional{OwnerPlacement::region} : facts.owner_placement(owner);
@@ -4075,6 +4099,7 @@ class BodyExtraction {
         op.owners.insert(actual->second);
       }
       op.borrowed_result = op.view = true;
+      op.regional_array_result = loans.regional_array_result;
       op.read_only = target.result.read_only;
       op.nullable_view = target.result.nullable();
       if (op.nullable_view) op.targets.insert(null_target);
@@ -6723,11 +6748,13 @@ class BodyExtraction {
       const bool inline_regional_array = !receiving && initial && type.kind == Type::array &&
           selected_regional_inline_array(input, *initial);
       binding.regional_inline_array = fixed && inline_regional_array;
+      const bool regional_array = type.kind == Type::array && !nullable && owner_placement(owner) == OwnerPlacement::region &&
+          (inline_regional_array || declarations().arrays.at(type.identity).source == &intrinsic_array_family());
       if (!receiving && !value && !null && initial->view && !initial->prepared_reference &&
-          body_.instance.frame.region_controllers.contains(owner)) {
+          (regional_array || body_.instance.frame.region_controllers.contains(owner))) {
         const auto &selection = ungrouped_expression(input);
         const auto &selected = body_.instance.operations.at(&selection);
-        if (text_type(type) || inline_regional_array ||
+        if (text_type(type) || regional_array ||
             (selection.kind == Kind::make_object && type.kind == Type::product && selected.regional_storage) ||
             (nullable && scalar_type(type) && selection.kind == Kind::call && selected.callee)) {
           binding.retained_regional_target = true;
@@ -13892,7 +13919,7 @@ class BodyExtraction {
       body.instance.allocator_roles = completed[i].allocations;
       for (auto &input : body.instance.frame.inputs) {
         if (!body.instance.bindings.at(body.instance.storage.at(input.place).binding).native_reference_slot) continue;
-        input.regional_record_owner.reset();
+        input.regional_loan_owner.reset();
         input.adaptive_scalar_owner.reset();
       }
       body.instance.complete = true;

@@ -2348,11 +2348,11 @@ class LLVMEmission {
     for (const auto &[owner, input] : instance.frame.owners) {
       const auto role = null_target - 1 - owner;
       const auto &inputs = instance.frame.inputs;
-      const auto regional = std::ranges::find(inputs, std::optional{owner}, &CheckedInput::regional_record_owner);
+      const auto regional = std::ranges::find(inputs, std::optional{owner}, &CheckedInput::regional_loan_owner);
       if (regional != inputs.end()) {
         const auto operand = static_cast<size_t>(regional - inputs.begin());
         if (current_owners.empty() || !current_owners[operand])
-          throw std::logic_error("regional record input lacks its prepared controller");
+          throw std::logic_error("regional loan input lacks its prepared controller");
         prepared.push_back(current_owners[operand]);
       } else if (constructor_region && role == 0) {
         prepared.push_back(constructor_region);
@@ -4719,7 +4719,7 @@ class LLVMEmission {
     auto *argument = arguments_.at(root.receiver);
     const auto &input = frame_->inputs.at(root.receiver);
     const auto schema = fact.operand_type.identity;
-    auto *receiver = input.regional_record_owner
+    auto *receiver = input.regional_loan_owner
         ? region_address(owner, b_.CreateExtractValue(argument, 0), graph_size(graph_product_layout(schema), owner))
         : view_address(argument);
     auto *slot = instance_root_slot(schema, receiver, owner);
@@ -4828,8 +4828,8 @@ class LLVMEmission {
           ? checked_address(target, true, child.checked_ref_argument.value()) : target;
     };
     const auto *formal = call.callee ? &program_->instances.at(*call.callee).frame.inputs.at(index) : nullptr;
-    if (formal && formal->regional_record_owner) {
-      if (!current_owners) throw std::logic_error("regional record argument lacks owner preparation");
+    if (formal && formal->regional_loan_owner) {
+      if (!current_owners) throw std::logic_error("regional loan argument lacks owner preparation");
       const auto selected = prepare_reference(child);
       if (!reachable()) return nullptr;
       auto *target = check_selected_target(selected.address);
@@ -5873,7 +5873,10 @@ class LLVMEmission {
       if (!reachable()) return nullptr;
       if (!fact.view && inline_aggregate_type(fact.type)) return view_address(value);
       if (!fact.borrowed_result) return value;
-      auto *address = view_address(value);
+      auto *address = fact.regional_array_result
+          ? region_address(selected_owner(expr), b_.CreateExtractValue(value, 0),
+                           integer(module_.getDataLayout().getTypeAllocSize(array_header_).getFixedValue()))
+          : view_address(value);
       return !read ? address : discard ? empty_scalar() : load_place(checked_address(address, expr, expr.at), expr);
     }
     case K::case_expression: {
@@ -6083,7 +6086,10 @@ class LLVMEmission {
           }
           if (fact.operand_type.kind == Type::raw_extent)
             value = snapshot_fitted_return(value);
-          value = pack_view(value, expr, true);
+          if (fact.regional_array_result) {
+            auto *owner = selected_owner(*expr.children.front());
+            value = b_.CreateInsertValue(empty_scalar(), regional_locator(owner, value), 0);
+          } else value = pack_view(value, expr, true);
         } else value = convert_result(expr, *expr.children.front(), value);
       }
       if (fact.here_exit) {
@@ -6720,9 +6726,9 @@ class LLVMEmission {
       const auto &input = frame.inputs[i];
       const auto &place = storage.at(input.place);
       auto &binding = bindings_.at(place.binding);
-      if (input.regional_record_owner) {
+      if (input.regional_loan_owner) {
         auto loan = make_regional_loan(place.type);
-        b_.CreateStore(owner_identities_.at(*input.regional_record_owner), loan.controller);
+        b_.CreateStore(owner_identities_.at(*input.regional_loan_owner), loan.controller);
         b_.CreateStore(b_.CreateExtractValue(arguments_[i], 0), loan.offset);
         binding.regional_loan = loan;
       } else if (input.adaptive_scalar_owner) {
@@ -6756,7 +6762,7 @@ class LLVMEmission {
     for (size_t i = 0; i < arguments_.size(); ++i) {
       const auto &input = frame.inputs[i];
       const auto place = input.place, binding = storage.at(place).binding;
-      if (input.binding_slot || input.regional_record_owner || input.adaptive_scalar_owner) continue;
+      if (input.binding_slot || input.regional_loan_owner || input.adaptive_scalar_owner) continue;
       if (const auto header = span_headers_.find(binding); header != span_headers_.end()) {
         b_.CreateStore(b_.CreateExtractValue(arguments_[i], 0), header->second);
         continue;

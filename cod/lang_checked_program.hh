@@ -246,6 +246,8 @@ struct CheckedOperation {
   bool mixed_view = false;
   bool scalar_value_join = false;
   bool borrowed_result = false;
+  // This private return word is an owner-base locator for a whole array.
+  bool regional_array_result = false;
   // The selected result contract supplies this layout even if preparation exits.
   bool independent_bits_result = false;
   bool aggregate_value() const { return independent_bits_result && inline_aggregate_type(operand_type); }
@@ -454,8 +456,8 @@ struct CheckedInput {
   size_t place;
   ArgumentMode mode;
   bool binding_slot = false;
-  // An ordinary record input carries an offset paired with this owner input.
-  std::optional<size_t> regional_record_owner = {};
+  // An ordinary regional loan carries an offset paired with this owner input.
+  std::optional<size_t> regional_loan_owner = {};
   // A scalar view may be direct or may carry a locator for this owner role.
   std::optional<size_t> adaptive_scalar_owner = {};
   bool operator==(const CheckedInput &) const = default;
