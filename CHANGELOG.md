@@ -20,6 +20,11 @@
 <a id="k-checked-nominal-defaults-20261204"></a>
 **K-CHECKED-NOMINAL-DEFAULTS-20261204.** Local and published record and named-array recipes carry trailing defaults from their defining family. Member completion fills the ordered tuple before selecting an identity or layout. An imported closed receiver accepts the same member with either spelling. The linked controls cover `UInt32` and a distinct `VisitId`, private and dependent defaults, a nested application and an indexed read. Required parameters, later references and an entered default cycle receive located diagnostics. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#generic-named-array-members) · [P-854](design/DesignAuthorityRegistry.md#p-854)
 
+## 2026-12-04 — Size VisitSlot backing from a generic manager
+
+<a id="k-generic-visit-layout-20261204"></a>
+**K-GENERIC-VISIT-LAYOUT-20261204.** A checked generic helper carries the concrete element identity into object planning for counted typed-null array queries. Named requests complete the defining family's atomic defaults before selecting the index and element. The linked workload instantiates the helper with the actual `VisitSlot` and `VisitId`, compares named and intrinsic layouts at both owner widths, and checks the omitted axis and the invalid-count exception. Generic managed acquisition and ordinary vector bracket dispatch remain open. [Workload](applications/cod-booter/workloads/generic-visit-layout.cod) · [P-858](design/DesignAuthorityRegistry.md#p-858)
+
 ## 2026-12-04 — Size and fit VisitSlot backing
 
 <a id="k-visit-slot-fit-20261204"></a>

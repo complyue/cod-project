@@ -8,7 +8,8 @@ using "./GenericTypes.cod" {
 };
 using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow,
-    ModuleInterfaces, sum_type, find_interface, generic_array_interface,
+    ModuleInterfaces, sum_type, find_interface, generic_array_interface, generic_recipe_arity,
+    AggregateStorage { CoDBitsAggregate },
     RecipeResultMode { ValueRecipe, PointerRecipe },
     InterfacePayload { RecipeParameter, RecipeApplication, RecipeTypeParameter, RecipeBuiltin, RecipeNominal,
         RecipeFormal, RecipeOwner, RecipeResult, RecipeBodyOperand, RecipeBodyRawTarget, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyMake, RecipeBodyInitialize, RecipeBodyStore,
@@ -60,8 +61,7 @@ export data GenericBodyOperation =
     SelectGenericPointer { subject:GenericPlace, reception:UInt64, present:UInt64, past:UInt64, } |
     ReturnGenericPointer { input:GenericPlace, } |
     ReturnGenericLayout { type:TypeKey, owner_formal:UInt64, alignment:bool, } |
-    ReturnGenericArrayAlignment {} |
-    ReturnGenericCountedLayout { count:UInt64, element_bytes:UInt64, source_offset:UInt64, } |
+    ReturnGenericArrayLayout { element:TypeKey, count:UInt64, source_offset:UInt64, } |
     GenericFormalPlacement { formal:UInt64, role:UInt64, receives_view:bool, checks_fields:bool, layout_owner:bool, };
 export array GenericBodyOperations[UInt64]:GenericBodyOperation;
 
@@ -504,46 +504,77 @@ func finish_body_case(rows:const ModuleInterfaces in I, products:const Products 
     return true
 }
 
-func read_named_array_index(rows:const ModuleInterfaces in I, published:UInt64, first:UInt64, term:UInt64,
-    arguments:const TypeKeys in A, value:BodyValue in R) -> bool
+func read_array_type_atom(rows:const ModuleInterfaces in I, published:UInt64, first:UInt64, parameters_past:UInt64,
+    term:UInt64, arguments:const TypeKeys in A, arity:UInt64, value:BodyValue in R) -> bool
     where {const owner I, const owner A, owner R} {
-    if (read_bound_type_atom(rows, first, term, arguments, 0:UInt64, arguments.size, term, value)) {
-        return (value.category == ScalarType && value.type_kind == builtin_u64()) ||
-            (value.category == BitsNominal && value.type_kind == numeric_brand_type())
-    };
-    val index <- no_node();
+    if (read_bound_type_atom(rows, first, parameters_past, arguments, 0:UInt64, arity, term, value)) return true;
+    val head <- no_node();
+    val kind <- 0:UInt8;
     return case rows[term:InterfaceRow].payload of {
         RecipeNominal { val defining_module <-, val declaration <-, } -> {
-            index <- (find_interface(rows, published, defining_module, declaration)):UInt64;
-            index < published && rows[index:InterfaceRow].interface_kind == numeric_brand_type()
+            head <- (find_interface(rows, published, defining_module, declaration)):UInt64;
+            if (head >= published) return false;
+            kind <- rows[head:InterfaceRow].interface_kind;
+            if (kind != numeric_brand_type() &&
+                (kind != sum_type() || rows[head:InterfaceRow].aggregate_storage != CoDBitsAggregate)) return false;
+            value.category <- BitsNominal;
+            value.type_kind <- kind;
+            value.module <- defining_module;
+            (value.identity <- declaration):void;
+            true
         };
         _ -> false
     }
 }
 
+func counted_array_index(value:const BodyValue in V) -> bool where {const owner V} {
+    return (value.category == ScalarType && (value.type_kind == builtin_u32() || value.type_kind == builtin_u64())) ||
+        (value.category == BitsNominal && value.type_kind == numeric_brand_type())
+}
+
 func read_named_array_request(rows:const ModuleInterfaces in I, products:const Products in M,
-    arguments:const TypeKeys in M, cursor:const BodyCursor in C, header:UInt64, arity:UInt64, element:BodyValue in V) -> UInt64
+    arguments:const TypeKeys in M, cursor:const BodyCursor in C, header:UInt64, written:UInt64, element:BodyValue in V) -> UInt64
     where {const owner I, const owner M, const owner C, owner V} {
+    ref required = make UInt64 { no_node() };
+    val arity <- generic_recipe_arity(rows, cursor.published, header, required);
+    if (arity == no_node() || written < required || written > arity || written >= cursor.past - cursor.next) return no_node();
     val past <- array_recipe_past(rows, cursor.published, header, arity);
-    if (past == no_node() || arity >= cursor.past - cursor.next) return no_node();
+    if (past == no_node()) return no_node();
     val first <- header + 1:UInt64;
+    val parameters_past <- first + arity;
     val index <- array_recipe_body(rows, header, arity);
-    # A raw scalar array needs one index term and one element term.
+    # These requests have an atomic index and element after substitution.
     if (past - index != 2:UInt64) return no_node();
     ref concrete = make TypeKeys(arity, make TypeKey {
         category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
     });
     val next <- cursor.next + 1:UInt64;
+    val fallback <- parameters_past;
+    val terms <- 0:UInt64;
     for (ordinal in 0:UInt64 .. arity) {
-        next <- read_body_type(rows, products, arguments, cursor.first, cursor.past, cursor.anchor, next, element);
-        if (next == no_node()) return no_node();
+        terms <- case rows[(first + ordinal):InterfaceRow].payload of {
+            RecipeParameter { val default_terms <-, } -> default_terms;
+            _ -> no_node()
+        };
+        if (terms > index - fallback) return no_node();
+        if (ordinal < written) {
+            next <- read_body_type(rows, products, arguments, cursor.first, cursor.past, cursor.anchor, next, element);
+            if (next == no_node()) return no_node()
+        } else {
+            if (terms != 1:UInt64 ||
+                !read_array_type_atom(rows, cursor.published, first, parameters_past, fallback, concrete, ordinal, element))
+                return no_node()
+        };
+        fallback <- fallback + terms;
         concrete[ordinal].category <- element.category;
         concrete[ordinal].type_kind <- element.type_kind;
         concrete[ordinal].module <- element.module;
         (concrete[ordinal].identity <- element.identity):void
     };
-    if (!read_named_array_index(rows, cursor.published, first, index, concrete, element) ||
-        !read_bound_type_atom(rows, first, index, concrete, 0:UInt64, arity, index + 1:UInt64, element))
+    if (fallback != index ||
+        !read_array_type_atom(rows, cursor.published, first, parameters_past, index, concrete, arity, element) ||
+        !counted_array_index(element) ||
+        !read_array_type_atom(rows, cursor.published, first, parameters_past, index + 1:UInt64, concrete, arity, element))
         return no_node();
     return next
 }
@@ -589,15 +620,32 @@ func register_raw_request(rows:const ModuleInterfaces in I, products:const Produ
             raw_request <- (NoLayoutRequest:LayoutRequestKind); layout_owner <- false
         };
         end <- read_body_type(rows, products, arguments, cursor.first, cursor.past, cursor.anchor, end, index);
-        if (end == no_node() || !((index.category == ScalarType &&
-            (index.type_kind == builtin_u32() || index.type_kind == builtin_u64())) ||
-            (index.category == BitsNominal && index.type_kind == numeric_brand_type()))) return false;
+        if (end == no_node() || !counted_array_index(index)) return false;
     };
     values[output].binding <- binding;
     values[output].raw_request <- if (array) { (ArrayLayoutRequest:LayoutRequestKind) } else { (FixedLayoutRequest:LayoutRequestKind) };
     values[output].owner_formal <- controller;
     cursor.next <- end;
     (cursor.values <- output + 1:UInt64):void;
+    return true
+}
+
+func record_array_layout_return(value:const BodyValue in V, cursor:BodyCursor in C,
+    operations:GenericBodyOperations in P, count:UInt64, source_offset:UInt64)
+    -> bool where {const owner V, owner C, owner P} {
+    val kind <- value.type_kind;
+    if (value.raw_request != (ArrayLayoutRequest:LayoutRequestKind) ||
+        !((value.category == ScalarType && (kind == builtin_u8() || kind == builtin_u64())) ||
+          (value.category == BitsNominal && kind == sum_type()))) return false;
+    if (cursor.emit_operations) {
+        if (cursor.operations >= operations.size) return false;
+        (operations[cursor.operations] <- make ReturnGenericArrayLayout {
+            element <- make TypeKey { category <- value.category; type_kind <- kind; module <- value.module; identity <- value.identity };
+            count <- count; source_offset <- source_offset
+        }):void;
+        (cursor.operations <- cursor.operations + 1:UInt64):void
+    };
+    (cursor.normal <- false):void;
     return true
 }
 
@@ -610,14 +658,7 @@ func finish_layout_return(values:BodyValues in V, cursor:BodyCursor in C,
     val category <- values[slot].category;
     val kind <- values[slot].type_kind;
     if (values[slot].raw_request == (ArrayLayoutRequest:LayoutRequestKind)) {
-        if (!alignment || category != ScalarType || (kind != builtin_u8() && kind != builtin_u64())) return false;
-        if (cursor.emit_operations) {
-            if (cursor.operations >= operations.size) return false;
-            (operations[cursor.operations] <- make ReturnGenericArrayAlignment {}):void;
-            (cursor.operations <- cursor.operations + 1:UInt64):void
-        };
-        (cursor.normal <- false):void;
-        return true
+        return alignment && record_array_layout_return(values[slot], cursor, operations, no_node(), 0:UInt64)
     };
     if (values[slot].raw_request != (FixedLayoutRequest:LayoutRequestKind)) return false;
     val scalar_layout <- category == ScalarType && (source_call_scalar(kind) || kind == builtin_f32() || kind == builtin_f64());
@@ -643,23 +684,11 @@ func finish_counted_layout_return(values:const BodyValues in V, cursor:BodyCurso
     where {const owner V, owner C, owner P, const owner R, const owner A} {
     if (result.mode != ValueFormal || result.category != ScalarType || result.type_kind != builtin_u64()) return false;
     val slot <- body_binding(values, cursor.values, binding);
-    if (slot == no_node() || values[slot].raw_request != (ArrayLayoutRequest:LayoutRequestKind) || values[slot].category != ScalarType)
-        return false;
-    val element <- values[slot].type_kind;
-    if ((element != builtin_u8() && element != builtin_u64()) ||
+    if (slot == no_node() ||
         (count.mode != ValueFormal && count.mode != ExplicitValueFormal) || count.role != no_node() ||
         count.field != no_node() || count.slot >= cursor.formals || count.category != ScalarType ||
         count.type_kind != builtin_u64()) return false;
-    if (cursor.emit_operations) {
-        if (cursor.operations >= operations.size) return false;
-        (operations[cursor.operations] <- make ReturnGenericCountedLayout {
-            count <- count.slot; element_bytes <- if (element == builtin_u8()) { 1:UInt64 } else { 8:UInt64 };
-            source_offset <- source_offset
-        }):void;
-        (cursor.operations <- cursor.operations + 1:UInt64):void
-    };
-    (cursor.normal <- false):void;
-    return true
+    return record_array_layout_return(values[slot], cursor, operations, count.slot, source_offset)
 }
 
 func legal_body_return(result:const BodyValue in R, input:const BodyValue in I) -> bool
