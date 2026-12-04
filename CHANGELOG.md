@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Select imported fixed ordinary overloads
+
+<a id="k-imported-fixed-ordinary-overloads-20261204"></a>
+**K-IMPORTED-FIXED-ORDINARY-OVERLOADS-20261204.** The checked booter selects from completed ordinary method signatures before assigning context to the written literals. The linked manifest reads both branded axes through imported overloads, including a renamed re-export. The equally applicable axes diagnose ambiguity under a written default. A mixed scalar family distinguishes the bare builtin numeral from an explicitly typed brand. The self-built booter repeats the linked checks. [Checked compiler coverage](applications/cod-booter/docs/ModuleGraph.md#checking-imported-fixed-ordinary-overloads) · [P-854](design/DesignAuthorityRegistry.md#p-854) · [P-855](design/DesignAuthorityRegistry.md#p-855)
+
 ## 2026-12-04 — Type static array arguments from the selected formal
 
 <a id="k-contextual-static-array-calls-20261204"></a>
