@@ -4089,6 +4089,24 @@ func lower_stored_extent_read(nodes:const ExprNodes in N, names:const NameBindin
     }
 }
 
+func stored_exact_locator(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
+    state:LoweringState in R, input:UInt64) -> UInt64 where {const owner F, owner C, owner P, owner R} {
+    val selection <- slot(input);
+    if (facts[input].kind != fitted_extent()) return selection;
+    if (facts[input].target_presence == present_target())
+        return descriptor_load(code, plan, selection, extent_offset_word());
+    val locator <- new_slot(plan);
+    val present <- new_block(plan);
+    val ready <- new_block(plan);
+    emit(code, plan, word_constant(), locator, 0:UInt64);
+    command(code, plan, branch_equal(), selection, 0:UInt64, ready, present);
+    position(code, plan, state, present);
+    emit(code, plan, copy_word(), locator, descriptor_load(code, plan, selection, extent_offset_word()));
+    finish_block(code, plan, state, ready);
+    position(code, plan, state, ready);
+    return locator
+}
+
 func lower_stored_extent_rebind(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in I, facts:const OperandFacts in F, sites:const CompletionSites in S,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
@@ -4116,8 +4134,9 @@ func lower_stored_extent_rebind(nodes:const ExprNodes in N, names:const NameBind
     if (erased) {
         store_regional_extent(code, plan, state, cell, width, slot(input), slot(at))
     } else {
-        access_graph_edge(code, plan, state, width, cell, slot(input), true);
-        emit(code, plan, copy_word(), slot(at), slot(input))
+        val selected <- stored_exact_locator(facts, code, plan, state, input);
+        access_graph_edge(code, plan, state, width, cell, selected, true);
+        emit(code, plan, copy_word(), slot(at), selected)
     }
 }
 
@@ -5220,7 +5239,8 @@ func initialize_aggregate_fields(nodes:const ExprNodes in N, names:const NameBin
                 if (erased) {
                     store_regional_extent(code, plan, state, address, width, slot(operand), no_node())
                 } else {
-                    access_graph_edge(code, plan, state, width, address, slot(operand), true)
+                    access_graph_edge(code, plan, state, width, address,
+                        stored_exact_locator(facts, code, plan, state, operand), true)
                 };
                 (item <- next):void
             };

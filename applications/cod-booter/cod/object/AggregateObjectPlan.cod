@@ -1298,13 +1298,13 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                     extent32 <- 16:UInt64; extent64 <- 16:UInt64
                 }):void
             };
-            StoredExtentField { val receiver <-, val owner_site <-, val record <-, val field <-, val target_kind <-, } -> {
-                offset <- stored_extent_offset(layouts, interfaces, published, field, record.defining_module, target_kind == builtin_void());
+            StoredExtentField { val receiver <-, val owner_site <-, val record <-, val field <-, val target <-, } -> {
+                offset <- stored_extent_offset(layouts, interfaces, published, field, record.defining_module, target.kind == builtin_void());
                 if (offset == no_node() || !read_backed_field(record.defining_module, field, layouts, interfaces, published, graph_field))
                     return at;
                 (plans[at] <- make ProjectStoredExtent {
                     receiver <- receiver; owner_site <- owner_site; offset <- offset;
-                    offset32 <- graph_field.offset32; offset64 <- graph_field.offset64; erased <- target_kind == builtin_void()
+                    offset32 <- graph_field.offset32; offset64 <- graph_field.offset64; erased <- target.kind == builtin_void()
                 }):void
             };
             StoredProductReference { val receiver <-, val owner_site <-, val record <-, val field <-, val target <-, val nullable <-, } -> {

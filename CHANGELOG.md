@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Store exact regional aggregate selections in one offset
+
+<a id="k-stored-aggregate-offsets-20261204"></a>
+**K-STORED-AGGREGATE-OFFSETS-20261204.** The seed and checked booter store exact raw record and sum targets using one owner-width offset each. An initializer or assignment can take a matching fitted selection, and a fit miss stores zero. Renamed imports retain the defining target identities and access. The linked local and imported controls preserve adjacent offsets and read exact byte bounds after backing movement. Wrong types, owners and access receive located diagnostics. [Checked profile](applications/cod-booter/docs/ModuleGraph.md#querying-concrete-raw-layouts) · [P-858](design/DesignAuthorityRegistry.md#p-858)
+
 ## 2026-12-04 — Erase regional aggregates into exact bounded offers
 
 <a id="k-regional-aggregate-erasure-20261204"></a>

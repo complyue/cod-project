@@ -578,6 +578,15 @@ export func native_scalar(kind:UInt8) -> bool {
         (kind >= builtin_u8() && kind <= builtin_f64())
 }
 
+export func fixed_raw_field_target(names:const NameBindings in B, marker:UInt64) -> bool where {const owner B} {
+    val kind <- names[marker].kind;
+    if (kind == ordinary_selection()) {
+        val selected <- names[names[marker].declaration].imported_kind;
+        return selected == record_export() || selected == sum_export()
+    };
+    return native_scalar(kind) || kind == record_type() || kind == sum_type()
+}
+
 export func source_call_scalar(kind:UInt8) -> bool {
     return kind == builtin_u64() || kind == builtin_u32() || kind == builtin_u8() ||
         kind == builtin_i64() || kind == builtin_i32() || kind == builtin_bool()
@@ -5312,7 +5321,7 @@ func resolve_ordinary_formal(source:const SourceBytes in S, nodes:const ExprNode
     val raw_array_field <- field && formal.mode == ReferenceFormal &&
         (target_kind == array_type() || (generic_field && array_application_binding(target_kind)));
     val exact_raw_field <- field && !generic_field && formal.mode == PointerFormal &&
-        native_scalar(target_kind) && binding.owner_name == no_node();
+        fixed_raw_field_target(bindings, binding.target_type) && binding.owner_name == no_node();
     if (formal_raw_target(nodes, state.syntax_revision, state.syntax_used, parameter) &&
         !(raw_extent || raw_array_field || exact_raw_field)) {
         reject_name(state, parameter, unsupported_ordinary_construction());
