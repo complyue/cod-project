@@ -3076,9 +3076,9 @@ func check_caught_field(nodes:const ExprNodes in N, names:const NameBindings in 
     }
 }
 
-# A ready UInt8 header is enough to determine geometry only when the
-# selected backing is the ordinary contiguous allocation in this region.
-func contiguous_regional_bytes(nodes:const ExprNodes in N, names:const NameBindings in B,
+# Only an ordinary contiguous allocation in this region supplies the
+# whole backing extent described by the header and element layout.
+func contiguous_regional_array(nodes:const ExprNodes in N, names:const NameBindings in B,
     facts:const OperandFacts in F, views:const SuppliedViews in V, input:UInt64, owner_site:UInt64,
     used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B, const owner F, const owner V} {
     val selected <- ungrouped(nodes, revision, used, input);
@@ -3090,7 +3090,7 @@ func contiguous_regional_bytes(nodes:const ExprNodes in N, names:const NameBindi
         if (selected > input || selected >= views.size) return false;
         if (case views[selected] of {
             PreparedArrayConstruction { val placement <-, val owner <- owner_site, val element <-, } ->
-                placement != no_node() && owner == owner_site && element == ByteArrayElement &&
+                placement != no_node() && owner == owner_site && (element == ByteArrayElement || element == SumArrayElement) &&
                 facts[selected].allocation_owner == owner_site;
             PreparedManagedArrayConstruction -> facts[selected].allocation_owner == owner_site;
             _ -> false
@@ -3201,8 +3201,8 @@ func check_extent_erasure(nodes:const ExprNodes in N, names:const NameBindings i
         if (uses_c_record_storage(facts, operand) || facts[operand].target_presence != present_target())
             return unsupported_product_layout();
         if (input_kind == source_array_loan()) {
-            if (facts[operand].reception != borrowed_ref() || facts[operand].array_scalar != scalar_u8() ||
-                !contiguous_regional_bytes(nodes, names, facts, views, operand, owner_site, used, revision))
+            if (facts[operand].reception != borrowed_ref() ||
+                !contiguous_regional_array(nodes, names, facts, views, operand, owner_site, used, revision))
                 return unsupported_product_layout()
         } else {
             if (!aggregate || facts[operand].reception != borrowed_ref()) return unsupported_product_layout()
@@ -11947,7 +11947,7 @@ func require_branded_array_index(facts:OperandFacts in F, array:UInt64, index:UI
 
 func check_indexed_case_subject(nodes:const ExprNodes in N, facts:OperandFacts in F,
     at:UInt64, expression:UInt64, array_site:UInt64, index:UInt64, owner_site:UInt64, array_module:UInt64,
-    declared_array:UInt64,
+    declared_array:UInt64, array_member:UInt64,
     schema:const DeclaredType in T) -> UInt8 where {const owner N, owner F, const owner T} {
     if (expression != at || array_site >= at || index >= at) return invalid_operand_tree();
     if (facts[array_site].kind == never_result() || facts[index].kind == never_result()) {
@@ -11956,8 +11956,10 @@ func check_indexed_case_subject(nodes:const ExprNodes in N, facts:OperandFacts i
     };
     if (facts[array_site].kind != source_array_loan() || facts[array_site].reception != borrowed_ref() ||
         facts[array_site].owner != owner_site || facts[array_site].identity_module != array_module ||
-        facts[array_site].identity != declared_array || facts[array_site].target_presence != present_target())
+        facts[array_site].identity != declared_array || facts[array_site].target_presence != present_target() ||
+        (array_member != no_node() && facts[array_site].array_member != array_member))
         return unsupported_case_subject();
+    if (array_payload_readiness(facts, array_site) != (ReadyPayload:PayloadReadiness)) return raw_place_use_required();
     if (binds_local_storage(nodes, index)) return unproved_operand();
     val literal_problem <- complete_array_index_literal(facts, array_site, index);
     if (literal_problem != 0:UInt8) return literal_problem;
@@ -12326,7 +12328,7 @@ func check_bits_field_value(facts:OperandFacts in F, input:UInt64, type:const De
 }
 
 func check_indexed_aggregate_element(facts:OperandFacts in F, at:UInt64, array:UInt64, index:UInt64,
-    owner_site:UInt64, array_module:UInt64, array_type:UInt64, element:const DeclaredType in T,
+    owner_site:UInt64, array_module:UInt64, array_type:UInt64, array_member:UInt64, element:const DeclaredType in T,
     index_binds_storage:bool, writable:bool)
     -> UInt8 where {owner F, const owner T} {
     if (array >= at || index >= at) return invalid_operand_tree();
@@ -12337,7 +12339,8 @@ func check_indexed_aggregate_element(facts:OperandFacts in F, at:UInt64, array:U
     };
     if (facts[array].kind != source_array_loan() || facts[array].reception != borrowed_ref() ||
         facts[array].identity_module != array_module || facts[array].identity != array_type ||
-        facts[array].owner != owner_site || facts[array].target_presence != present_target())
+        facts[array].owner != owner_site || facts[array].target_presence != present_target() ||
+        (array_member != no_node() && facts[array].array_member != array_member))
         return unproved_nonnull_borrow();
     if (writable && facts[array].target_readonly != 0:UInt8) return expected_writable_place();
     if (index_binds_storage) return unproved_operand();
@@ -12778,6 +12781,7 @@ func check_indexed_bits_transfer(names:const NameBindings in B, facts:OperandFac
         completed_lexical_bits_target(facts, input, names[declaration].scope);
     val indexed_aggregate <- facts[input].kind == target_kind &&
         facts[input].reception == borrowed_ref() && facts[input].target_presence == present_target() &&
+        array_payload_readiness(facts, input) == (ReadyPayload:PayloadReadiness) &&
         facts[input].selection == input && array_bounds_checked(facts, input) &&
         (case cases[input] of {
             IndexedAggregateLoan { val consumer <-, val writable <-, } -> consumer == at && !writable;
@@ -15187,16 +15191,16 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
         case cases[at] of {
             IndexedAggregateLoan {
                 val array <-, val index <-, val owner_site <-, val array_module <-, val declared_array <- array_type,
-                val index_binds_storage <-, val writable <-, val element <-,
+                val array_member <-, val index_binds_storage <-, val writable <-, val element <-,
             } -> {
-                return check_indexed_aggregate_element(facts, at, array, index, owner_site, array_module, declared_array,
+                return check_indexed_aggregate_element(facts, at, array, index, owner_site, array_module, declared_array, array_member,
                     element, index_binds_storage, writable)
             };
             IndexedAggregateDestination {
                 val array <-, val index <-, val owner_site <-, val array_module <-, val declared_array <- array_type,
-                val element <-, val index_binds_storage <-,
+                val array_member <-, val element <-, val index_binds_storage <-,
             } -> {
-                return check_indexed_aggregate_element(facts, at, array, index, owner_site, array_module, declared_array,
+                return check_indexed_aggregate_element(facts, at, array, index, owner_site, array_module, declared_array, array_member,
                     element, index_binds_storage, true)
             };
             LexicalSumReference { val construction <-, val owner_site <-, val readonly <-, } -> {
@@ -15309,9 +15313,10 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             RegionFactoryCallee -> { return 0:UInt8 };
             IndexedCaseSubject {
                 val expression <- expression, val array_site <- array_site, val index <- index,
-                val owner_site <- owner_site, val array_module <-, val declared_array <- array_type, val schema <- value_type,
+                val owner_site <- owner_site, val array_module <-, val declared_array <- array_type,
+                val array_member <-, val schema <- value_type,
             } -> { return check_indexed_case_subject(nodes, facts, at, expression, array_site,
-                index, owner_site, array_module, declared_array, schema) };
+                index, owner_site, array_module, declared_array, array_member, schema) };
             CaseFieldReceipt { val header <- arm, val pattern <- pattern, val schema <- value_type, } ->
                 { return check_case_receipt(nodes, names, facts, at, used, revision, header, pattern, schema) };
             CaseSumReceipt { val receipt <- receipt, val arm <- arm, val schema <- value_type, } -> {
@@ -15355,7 +15360,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 return 0:UInt8
             };
             ProductMemberField { val receiver <-, val member <-, val owner_site <-, val kind <-, val array_member <-, val index <-,
-                val readonly <-, val fixed <-, val formal_owner <-, val raw_target <-, } -> {
+                val element <-, val readonly <-, val fixed <-, val formal_owner <-, val raw_target <-, } -> {
                 if (receiver >= at) return unsupported_product_layout();
                 if (facts[receiver].kind == never_result()) { copy_fact(facts, at, receiver); return 0:UInt8 };
                 if (facts[receiver].kind != generic_member_loan() || facts[receiver].reception != borrowed_ref() ||
@@ -15372,7 +15377,12 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 };
                 set_fact(facts, at, source_array_loan(), borrowed_ref(), owner_site, no_node(), 0:UInt8);
                 facts[at].array_member <- array_member;
-                facts[at].array_scalar <- scalar_u8();
+                if (element.kind == sum_type()) {
+                    facts[at].array_element_identity <- element.identity;
+                    (facts[at].array_element_module <- element.defining_module):void
+                } else {
+                    (facts[at].array_scalar <- declared_scalar(element.kind)):void
+                };
                 facts[at].array_index_module <- index.defining_module;
                 facts[at].array_index_identity <- index.identity;
                 facts[at].array_index_backing <- index.backing;

@@ -20,6 +20,11 @@
 <a id="k-checked-nominal-defaults-20261204"></a>
 **K-CHECKED-NOMINAL-DEFAULTS-20261204.** Local and published record and named-array recipes carry trailing defaults from their defining family. Member completion fills the ordered tuple before selecting an identity or layout. An imported closed receiver accepts the same member with either spelling. The linked controls cover `UInt32` and a distinct `VisitId`, private and dependent defaults, a nested application and an indexed read. Required parameters, later references and an entered default cycle receive located diagnostics. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#generic-named-array-members) · [P-854](design/DesignAuthorityRegistry.md#p-854)
 
+## 2026-12-04 — Store VisitSlot arrays in placed vector members
+
+<a id="k-vector-visit-slots-20261204"></a>
+**K-VECTOR-VISIT-SLOTS-20261204.** A placed `vector[VisitSlot, VisitId]` retains its completed sum-array member. The checked booter initializes and copies selected `Visiting` rows and matches them through the stored array or a retained alias. The linked workload distinguishes the copied and original payloads after backing movement and field rebinding at both owner widths. Whole-array erasure records the exact contiguous extent, including an empty array's header. Generic managed growth and ordinary vector bracket dispatch remain open. [Workload](applications/cod-booter/workloads/vector-index-storage.cod) · [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#generic-regional-product-members)
+
 ## 2026-12-04 — Preserve the bundled byte vector's index domain
 
 <a id="k-vector-index-storage-20261204"></a>

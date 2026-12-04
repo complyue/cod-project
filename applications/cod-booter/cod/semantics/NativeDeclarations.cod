@@ -2778,7 +2778,7 @@ func seal_named_array_schema(members:const ConcreteMembers in M, aggregate:const
         member <- member;
         schema <- make NamedArraySchema {
             element <- slot_element(kind);
-            element_module <- if (nominal) { module } else { 0:UInt64 };
+            element_module <- if (nominal && (kind != sum_type() || module != visit_module)) { module } else { 0:UInt64 };
             element_identity <- if (nominal) { identity } else { no_node() };
             intrinsic <- intrinsic;
             c_record <- kind == record_type() && declared_c_layout(aggregate, contracts, published, module, identity);

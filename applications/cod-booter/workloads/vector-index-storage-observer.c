@@ -26,12 +26,17 @@ void __wrap_cod_lang_region_release(void *owner) {
     __real_cod_lang_region_release(owner);
 }
 
+static void observe(cod_native_status (*entry)(uint64_t, uint64_t *), uint64_t width) {
+    moves = releases = 0;
+    uint64_t result = 0;
+    assert(entry(width, &result) == COD_NATIVE_OK);
+    assert(result == 1729 && moves == 1 && releases == 1);
+}
+
 int main(void) {
     for (uint64_t width = 32; width <= 64; width += 32) {
-        moves = releases = 0;
-        uint64_t result = 0;
-        assert(cod_native_observe_visit_vector_entry(width, &result) == COD_NATIVE_OK);
-        assert(result == 1729 && moves == 1 && releases == 1);
+        observe(cod_native_observe_visit_vector_entry, width);
+        observe(cod_native_observe_visit_slots_entry, width);
     }
-    puts("Both owner widths preserve the VisitId and UInt32 vectors after a backing move.");
+    puts("Both owner widths preserve the byte vectors and the original and copied VisitSlots after a backing move.");
 }
