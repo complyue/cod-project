@@ -664,21 +664,19 @@ The booter also checks and places the admitted imported closed generic products.
 
 A matching declared `const ref reuser` field receives its manager from placement before the written initializers. The fixed binding retains that manager after the region root changes. Separate readonly and writable receiving views govern access through the field. A written initializer or later rebind of that field is rejected. The declared-field path supports the admitted named-regional and imported-family forms. The bundled byte-vector growth and append helpers use `make … in O by destination.reuser`. They initialize fitted storage on an exact whole-donor hit and reserve fresh on a miss. The same captured manager receives the outgoing backing. Lexical managed construction, other `by` manager and array shapes, and manager residual registration remain separate. [Managed backing construction](../../design/ConstructionAndAcquisition.md#managed-backing-construction)
 
-The [mixed-root workload](workloads/reuse-multiple-roots.cod) interleaves two vector managers and an ordinary fixed-slot manager in one region. The [native observer](workloads/reuse-multiple-roots-observer.c) verifies the selected managers, the original fixed cell and its neighbors, and one region release. Both modes exercise the written vector `by` form. The second vector uses fresh backing in mode 0 and its own donor in mode 1. On Linux, set `REUSE_BOOTER`, `REUSE_CLANG` and `REUSE_RUNTIME_ARCHIVE` to the matching tools and archive and use an existing `REUSE_WORK` output directory.
+The [mixed-root workload](workloads/reuse-multiple-roots.cod) interleaves two vector managers and an ordinary fixed-slot manager in one region. The [native observer](workloads/reuse-multiple-roots-observer.c) checks both pointer widths, the captured managers after root rebinding, the original fixed cell and its neighbors, and one release per call. The second vector uses fresh backing in mode 0 and its own donor in mode 1. Each mode runs at its exact backing budget and one byte below it. On Linux, set `REUSE_SEED`, `REUSE_CLANG` and `REUSE_RUNTIME_ARCHIVE` to the matching tools and archive and use an existing `REUSE_WORK` output directory.
 
 ```sh
 source=applications/cod-booter/workloads/reuse-multiple-roots.cod
 observer=applications/cod-booter/workloads/reuse-multiple-roots-observer.c
-"$REUSE_BOOTER" --check-declarations "$source" &&
-"$REUSE_BOOTER" --emit-c-provider "$source" "$REUSE_WORK" &&
-"$REUSE_BOOTER" "$source" "$REUSE_WORK/reuse-multiple-roots.o" &&
+"$REUSE_SEED" --translate "$source" --emit-llvm "$REUSE_WORK/reuse-multiple-roots.ll" --emit-c-provider "$REUSE_WORK" &&
+"$REUSE_CLANG" -c "$REUSE_WORK/reuse-multiple-roots.ll" -o "$REUSE_WORK/reuse-multiple-roots.o" &&
 "$REUSE_CLANG" -I "$REUSE_WORK" -I cod/runtime \
   "$REUSE_WORK/reuse-multiple-roots.o" "$REUSE_WORK/cod_providers.c" \
   "$observer" "$REUSE_RUNTIME_ARCHIVE" \
   -Wl,--wrap=cod_lang_region_reserve,--wrap=cod_lang_region_release \
   -o "$REUSE_WORK/reuse-multiple-roots" &&
-"$REUSE_WORK/reuse-multiple-roots" 0 &&
-"$REUSE_WORK/reuse-multiple-roots" 1
+"$REUSE_WORK/reuse-multiple-roots"
 ```
 
 A product made in a live regional holder can bind a same-owner named array field such as `SourceBytePool.spare`. The field stores a locator relative to that holder. Each read resolves the current locator, and a saved loan continues to select its earlier array. A later reference binding publishes the new locator only after successful preparation. The linked control keeps two live owners distinct and resolves their locators after copying the managed bytes to a different base. An ordinary fixed call receives the actual placement for a reached field use. A placed array construction also receives the allocation capability for that owner. The same emitted growth routine can reserve in a lexical scope or in an explicit region.
@@ -843,7 +841,7 @@ Both source commands check the imported `report_graph_rejection` call in the sou
 
 The checked array-slot interface for `compile_graph` carries the exact nominal `GraphPurpose` value in its declared position. This by-value argument adds no owner role. Both source commands check the full signature through a renamed direct import of `compile_graph`. The rename retains the defining enum identity. The writable array slots keep their own places and actual owner substitutions through argument preparation and entry.
 
-The source commands check local named region schemas with finite-bits roots or admitted same-owner product reference roots. The booter’s `GraphRoot` uses the product reference form. A direct owning local resolves the same schema at the declaration and the acquisition. The checker prepares each written RAM option as a `UInt64`, in written order. `capacity_hint` is advisory, and `max_capacity` sets the exact byte budget. Omit both for default RAM backing. The old built-in `capacity` label diagnoses both replacements. A completing acquisition requires every root to be initialized. Writable roots may be written again. A readonly root allows its initial write.
+The source commands check local named region schemas with finite-bits roots or admitted same-owner product reference roots. The booter’s `GraphRoot` uses the product reference form. A direct owning local resolves the same schema at the declaration and the acquisition. The checker prepares each written RAM option as a `UInt64`, in written order. `capacity_hint` is advisory. `max_backing_size` limits the complete backing. `ptr_bits` selects the graph format and defaults to 32. The booter's object command uses the selected format for scalar root cells and required root reference fields. An invalid width fails at its option before evaluating any subsequent option. A completing acquisition requires every root to be initialized. Writable roots may be written again. A readonly root allows its initial write. Inline aggregate roots and backing layouts of the referent records and arrays remain part of the object emitter migration.
 
 The private compiler workspace selects stable backing explicitly and activates its reserved pages as needed. The linked Linux RAM checks cover root initialization, fixed array and record borrows, and ordinary readonly record arguments. An indexed element or inline scalar field selected before an allocating right operand still receives the write at the original place, even if the backing moves or a source slot is rebound. A refused grow leaves earlier contents and borrows usable. Generated C loans across reentry and movable deque receiver and item loans remain implementation work. The reader records `publish_hint`. File-backed construction and publication remain open.
 

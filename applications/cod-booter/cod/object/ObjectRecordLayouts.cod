@@ -8,7 +8,7 @@ using "./../semantics/NativeDeclarations.cod" {
 using "./../semantics/OperandChecking.cod" { array_bounds_checked, uses_c_record_storage };
 using "./../semantics/OperandChecking.cod" { OperandFacts, source_array_loan };
 using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, find_interface, AggregateStorage { CLayoutBitsRecord } };
-using "./../semantics/NameResolution.cod" { record_type, builtin_bool, builtin_u8, builtin_u64 };
+using "./../semantics/NameResolution.cod" { record_type, builtin_bool, builtin_u8, builtin_u32, builtin_u64 };
 
 func demands_c_storage(views:const SuppliedViews in V, facts:const OperandFacts in F, at:UInt64) -> bool
     where {const owner V, const owner F} {
@@ -46,7 +46,8 @@ func complete_record(target:const ABITypeLayouts in T, table:const ModuleInterfa
     val field_kind <- 0:UInt8;
     for (i in 0:UInt64 .. fields) {
         field_kind <- table[(head + 1:UInt64 + i):InterfaceRow].value_kind;
-        if ((field_kind != builtin_bool() && field_kind != builtin_u8() && field_kind != builtin_u64()) ||
+        if ((field_kind != builtin_bool() && field_kind != builtin_u8() &&
+            field_kind != builtin_u32() && field_kind != builtin_u64()) ||
             table[(head + 1:UInt64 + i):InterfaceRow].object_offset != i ||
             table[(head + 1:UInt64 + i):InterfaceRow].object_words != 1:UInt64) return false
     };

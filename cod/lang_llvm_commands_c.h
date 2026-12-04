@@ -42,7 +42,9 @@ typedef enum cod_llvm_command_kind {
   COD_LLVM_REGION_EXTENT_ALIGNMENT, COD_LLVM_HOST_ARGUMENTS,
   COD_LLVM_HOST_ARGUMENT_COUNT, COD_LLVM_HOST_ARGUMENT_AT, COD_LLVM_HOST_PROCESS_EXIT,
   COD_LLVM_HOST_PATH, COD_LLVM_HOST_WORKING_DIRECTORY, COD_LLVM_ACTOR_COMPLETION,
-  COD_LLVM_REGION_ACQUIRE_GROWABLE, COD_LLVM_REGION_ACQUIRE_WORKSPACE
+  COD_LLVM_REGION_ACQUIRE_GROWABLE, COD_LLVM_REGION_ACQUIRE_WORKSPACE,
+  COD_LLVM_GRAPH_ACQUIRE, COD_LLVM_GRAPH_WIDTH, COD_LLVM_GRAPH_ROOT,
+  COD_LLVM_LOAD_U32, COD_LLVM_STORE_U32
 } cod_llvm_command_kind;
 
 /* TEXT_ALLOCATE.d selects the input layout (0 for String, 1 for builder).
@@ -71,6 +73,13 @@ typedef enum cod_llvm_command_kind {
    displacement base. Otherwise the base is the beginning of the region.
    REGION_EXTENT_ALIGNMENT writes the guaranteed alignment in a for the
    regional offset in b. It needs no resolved address. */
+
+/* GRAPH_ACQUIRE reads five consecutive words starting at b: hint, limit,
+   width, root size, root alignment. c selects the stable workspace allocator.
+   It writes status in a and controller in a+1. GRAPH_WIDTH and GRAPH_ROOT
+   write the format and root byte offset of controller b into a.
+   LOAD_U32 reads only four bytes and zero-extends into a command slot.
+   STORE_U32 writes only four bytes. Their operands match LOAD/STORE_BYTE. */
 
 /* LEXICAL_SPAN_RESERVE and LEXICAL_SPAN_ADDRESS have the corresponding
    region command operands, with a lexical anchor instead of a controller.

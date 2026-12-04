@@ -2238,11 +2238,13 @@ export func region_holder_access(nodes:const ExprNodes in N, at:UInt64) -> Regio
 export func capacity_hint_option() -> UInt8 { return 1:UInt8 }
 export func max_capacity_option() -> UInt8 { return 2:UInt8 }
 export func publish_hint_option() -> UInt8 { return 3:UInt8 }
+export func ptr_bits_option() -> UInt8 { return 4:UInt8 }
 
 export data RegionConstructionSites {
     schema:UInt64,
     capacity_hint:UInt64,
     max_capacity:UInt64,
+    ptr_bits:UInt64,
     publish_hint:UInt64,
     initializers:UInt64,
 }
@@ -2271,9 +2273,10 @@ export func inspect_region_construction(nodes:const ExprNodes in N, revision:UIn
                     sites.initializers <- initializers.index;
                     sites.capacity_hint <- no_node();
                     sites.max_capacity <- no_node();
+                    sites.ptr_bits <- no_node();
                     sites.publish_hint <- no_node();
                     if (!optional_syntax_link(nodes, revision, at, options, next)) return false;
-                    for (unused in 0:UInt64 .. 3:UInt64) {
+                    for (unused in 0:UInt64 .. 4:UInt64) {
                         option <- next;
                         if (option == no_node()) return true;
                         case nodes[option:AstRow] of {
@@ -2290,7 +2293,10 @@ export func inspect_region_construction(nodes:const ExprNodes in N, revision:UIn
                                     } else { if (kind == publish_hint_option()) {
                                         if (sites.publish_hint != no_node()) return false;
                                         (sites.publish_hint <- operand.index):void
-                                    } else { return false } } }
+                                    } else { if (kind == ptr_bits_option()) {
+                                        if (sites.ptr_bits != no_node()) return false;
+                                        (sites.ptr_bits <- operand.index):void
+                                    } else { return false } } } }
                                 };
                                 _ -> { return false }
                             };

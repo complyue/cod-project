@@ -1,6 +1,6 @@
 using "./../syntax/ParserStorage.cod" { no_node, FormalMode };
 using "./../graph/ModuleExportStorage.cod" {
-    InterfaceRow, ModuleInterfaces,
+    BackedLayout, InterfaceRow, ModuleInterfaces,
     InterfacePayload { RecipeApplication, RecipeParameter, RecipeTypeParameter },
 };
 
@@ -47,6 +47,7 @@ export data Product {
     first_field:UInt64,
     field_count:UInt64,
     object_words:UInt64,
+    backed:BackedLayout,
     root_schema_module:UInt64,
     root_schema:UInt64,
     root_field:UInt64,
@@ -64,6 +65,7 @@ export data MemberField {
     ordinal:UInt64,
     object_offset:UInt64,
     object_words:UInt64,
+    backed:BackedLayout,
 }
 export array MemberFields[UInt64]:MemberField;
 export data ArrayMember {

@@ -231,7 +231,7 @@ static inline cod_source_revision *cod_source_open_readonly(const char *path, co
   }
   cod_source_view empty = {NULL, 0, NULL, 0};
   source->view = empty;
-  cod_region_storage empty_storage = {NULL, 0, 0, NULL, NULL};
+  cod_region_storage empty_storage = {NULL, 0, 0, NULL, NULL, 0};
   source->line_storage = empty_storage;
   error->status = cod_source_read_file(source, path, &error->system_error);
   if (error->status == COD_SOURCE_OK) error->status = cod_source_index_lines(source);

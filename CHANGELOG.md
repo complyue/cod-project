@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-04 — Use owner-base pointers in private RAM graphs and checked lexical spans
+
+<a id="k-backed-ram-and-lexical-catalog-20261204"></a>
+**K-BACKED-RAM-AND-LEXICAL-CATALOG-20261204.** The seed, checked booter and shared runtime use prefixed backing with unsigned, actual-owner-relative offsets for admitted private RAM graphs. The `ptr_bits` option selects either width. The `max_backing_size` budget includes the header and aligned root, including the compiler workspace. Linked controls cover both width orders in one catalog helper, the exact 4 GiB exclusive end, packed arrays and records, deque refusal, captured Reuse managers and stored offer lengths, and two suspended C loans across movement and cleanup. [P-853](design/DesignAuthorityRegistry.md#p-853) · [Seed and runtime](https://github.com/complyue/cod-project/commit/4d23e3633093cbb2896e80c0facf1ca48a69aaeb) · [Booter packed records and arrays](https://github.com/complyue/cod-project/commit/3a9f629397d97677250b0e9b8d8ca7649ae0f1e3)
+
+For the checked paired lexical array-call profile, both compilers place a default 32-bit self-linked catalog in the span used by the forwarded allocator. The fixture observes positive self-links, a null edge, the borrowed scalar fill, source-field rebinding and a prepared field write after relocation. Handled refusal preserves the original record and releases the owner once. Wider lexical formats, additional lexical placement forms and DBMR images remain development work. [Seed lexical placement](https://github.com/complyue/cod-project/commit/db1a268bae7674789f749879bbc0bcbc6b8395b6) · [Booter lexical placement](https://github.com/complyue/cod-project/commit/b716eba7e0be741394b275d868551efd92c24aef) · [Compiler coverage](applications/cod-booter/docs/CompilerPipeline.md#self-linked-records-in-a-lexical-span)
+
 ## 2026-12-03 — Align collection examples with static owners and explicit domains
 
 <a id="k-collection-literal-alignment-20261203"></a>

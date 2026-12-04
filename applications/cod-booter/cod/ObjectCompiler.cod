@@ -1,3 +1,4 @@
+using "./graph/ModuleExportStorage.cod" BackedLayout;
 using "./NativeProviderLayout.cod" { ProviderLayout, ProviderLayoutException };
 using "./graph/ModuleExportStorage.cod" SourceWriter { NoSourceWriter };
 using "./graph/ModuleExportStorage.cod" ByteArrayFailures;
@@ -150,7 +151,7 @@ proc write_providers(visits:const Visits in G, keys:const SourceBytes in G, spel
 }
 
 func fresh_graph(graph_budget:UInt64, string_limit:UInt64) -> own region :GraphRoot {
-    return make region GraphRoot(workspace_limit(graph_budget) -> max_capacity) {
+    return make region GraphRoot(workspace_limit(graph_budget) -> max_backing_size) {
         strings = make StringTable {
             bytes = make SourceBytes(0:UInt64, 0:UInt8);
             entries = make StringEntries(0:UInt64, raw);
@@ -188,6 +189,8 @@ func fresh_graph(graph_budget:UInt64, string_limit:UInt64) -> own region :GraphR
             });
             interfaces = make ModuleInterfaces(0:UInt64, make ModuleInterfaceRow {
                 object_words <- 0:UInt64; object_offset <- 0:UInt64; declared_c <- false;
+                backed <- make BackedLayout { size32 <- 0:UInt64; align32 <- 0:UInt64; offset32 <- 0:UInt64;
+                    size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64 };
                 defining_module <- 0:UInt64; declaration <- 0:UInt64; entry_count <- 0:UInt64; owner_count <- 0:UInt64;
                 interface_kind <- 0:UInt8; result_kind <- 0:UInt8; element_kind <- 0:UInt8; array_index_kind <- 0:UInt8; value_kind <- 0:UInt8;
                 type_module <- 0:UInt64; type_identity <- 0:UInt64; owner_role <- no_node();
@@ -201,7 +204,7 @@ func fresh_graph(graph_budget:UInt64, string_limit:UInt64) -> own region :GraphR
                 exception_schema <- OrdinarySchema; field_mode <- ValueFormal;
                 scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- NoArrayRead; source_numeric_fault <- false; source_writer <- NoSourceWriter; object_view <- make NoCallableObjectView {};
                 array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
-                closed_member_parameter <- false; regional_owner_required <- false; record_locator <- false; no_user_nominal_exit <- false;
+                closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; no_user_nominal_exit <- false;
                 array_slot_failures <- make ByteArrayFailures {
                     bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
                 }

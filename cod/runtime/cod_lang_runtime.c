@@ -16,7 +16,6 @@
 #include "cod_lang_deferred_layout.h"
 #include "cod_lang_host_launch.h"
 
-#include "../../include/cod_region_storage.h"
 #include "../../include/cod_utf8.h"
 #include "../lang_intrinsic_catalog.h"
 
@@ -420,7 +419,7 @@ void *cod_lang_region_acquire(uint64_t capacity) {
         free(region);
         return NULL;
     }
-    region->storage = (cod_region_storage){bytes, (size_t)capacity, 0, activate_region_pages, close_host_region};
+    region->storage = (cod_region_storage){bytes, (size_t)capacity, 0, activate_region_pages, close_host_region, 0};
     region->page_size = (size_t)page_size;
     return &region->storage;
 #else
@@ -466,7 +465,7 @@ uint64_t cod_lang_region_acquire_growable(uint64_t capacity_hint, uint64_t max_c
     if (prefault) (void)madvise(base, prefault, MADV_POPULATE_WRITE);
 #endif
     region->backing.storage = (cod_region_storage){
-        base, length, 0, grow_region_pages, close_host_region
+        base, length, 0, grow_region_pages, close_host_region, 0
     };
     region->backing.page_size = page_size;
     region->limit = max_capacity == COD_RUNTIME_REGION_NO_LIMIT ? (size_t)PTRDIFF_MAX : (size_t)max_capacity;
@@ -488,11 +487,123 @@ uint64_t cod_lang_region_acquire_workspace(uint64_t max_capacity, uint64_t initi
     return 0;
 }
 
+struct cod_graph_header {
+    unsigned char magic[7];
+    uint8_t ptr_bits;
+    uint64_t root_offset;
+};
+
+_Static_assert(sizeof(struct cod_graph_header) == 16, "graph prefix size");
+_Static_assert(sizeof(cod_lang_lexical_span) <= COD_RUNTIME_LEXICAL_SPAN_WORDS * sizeof(uint64_t),
+               "lexical span must fit the emitted anchor");
+
+static size_t graph_backing_limit(uint64_t ptr_bits, uint64_t max_backing_size) {
+    uint64_t limit = PTRDIFF_MAX;
+    if (ptr_bits == 32 && limit > UINT64_C(0x100000000)) limit = UINT64_C(0x100000000);
+    return (size_t)(max_backing_size < limit ? max_backing_size : limit);
+}
+
+static void write_graph_header(void *base, uint8_t ptr_bits, uint64_t root_offset) {
+    const struct cod_graph_header header = {
+        {'C', 'o', 'D', 'G', 'P', 'H', 1}, ptr_bits, root_offset
+    };
+    memcpy(base, &header, sizeof(header));
+}
+
+#if defined(__linux__)
+static cod_region_storage_status grow_lexical_pages(cod_region_storage *storage, size_t required) {
+    if (required <= storage->capacity) return COD_REGION_STORAGE_OK;
+    cod_lang_lexical_span *span = (cod_lang_lexical_span *)storage;
+    size_t page = span->page;
+    if (!storage->bytes) {
+        const long query = sysconf(_SC_PAGESIZE);
+        if (query <= 0) return COD_REGION_STORAGE_NO_MEMORY;
+        page = (size_t)query;
+        if (page % _Alignof(max_align_t)) return COD_REGION_STORAGE_INVALID;
+    }
+    const size_t minimum = region_mapping_size(required, page);
+    if (!minimum) return COD_REGION_STORAGE_FULL;
+    size_t capacity = minimum;
+    void *base;
+    const uint8_t ptr_bits = storage->graph_ptr_bits ? storage->graph_ptr_bits : 32;
+    if (storage->bytes) {
+        const size_t limit = graph_backing_limit(ptr_bits, COD_RUNTIME_REGION_NO_LIMIT);
+        const size_t whole_pages = limit / page * page;
+        const size_t ceiling = minimum > whole_pages ? minimum : whole_pages;
+        capacity = storage->capacity;
+        while (capacity < minimum)
+            capacity = capacity > ceiling / 2 ? ceiling : capacity * 2;
+        base = mremap(storage->bytes, storage->capacity, capacity, MREMAP_MAYMOVE);
+    } else {
+        base = mmap(NULL, capacity, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    }
+    if (base == MAP_FAILED) return COD_REGION_STORAGE_NO_MEMORY;
+    if (!storage->bytes) write_graph_header(base, ptr_bits, 0);
+    storage->bytes = base;
+    storage->capacity = capacity;
+    storage->graph_ptr_bits = ptr_bits;
+    storage->activate = grow_lexical_pages;
+    storage->close = close_host_region;
+    span->page = page;
+    return COD_REGION_STORAGE_OK;
+}
+#endif
+
+uint64_t cod_lang_graph_region_acquire(uint64_t capacity_hint, uint64_t max_backing_size,
+                                      uint64_t ptr_bits, uint64_t root_bytes, uint64_t root_alignment,
+                                      uint64_t workspace, void **result) {
+    if (!result || (ptr_bits != 32 && ptr_bits != 64) || root_bytes > PTRDIFF_MAX ||
+        root_alignment > SIZE_MAX || workspace > 1)
+        return COD_RUNTIME_REGION_INVALID;
+
+    const size_t limit = graph_backing_limit(ptr_bits, max_backing_size);
+    size_t initial_extent = sizeof(struct cod_graph_header);
+    cod_region_extent root;
+    const size_t bytes = root_bytes ? (size_t)root_bytes : 1;
+    const cod_region_storage_status layout = cod_region_layout_reserve(
+        &initial_extent, PTRDIFF_MAX, bytes, 1, (size_t)root_alignment, &root);
+    if (layout != COD_REGION_STORAGE_OK) return COD_RUNTIME_REGION_INVALID;
+    if (initial_extent > limit) return COD_RUNTIME_REGION_FULL;
+
+    void *owner;
+    const uint64_t status = workspace
+        ? cod_lang_region_acquire_workspace(limit, initial_extent, &owner)
+        : cod_lang_region_acquire_growable(capacity_hint, limit, initial_extent, &owner);
+    if (status) return status;
+
+    const uint64_t reserved = cod_lang_region_reserve(owner, initial_extent, 1);
+    if (reserved != 0) {
+        cod_lang_region_release(owner);
+        return reserved == COD_RUNTIME_REGION_NO_BACKING ? reserved : COD_RUNTIME_REGION_INVALID;
+    }
+    write_graph_header(cod_lang_region_address(owner, 0, sizeof(struct cod_graph_header)),
+                       (uint8_t)ptr_bits, root.offset);
+    ((cod_region_storage *)owner)->graph_ptr_bits = (uint8_t)ptr_bits;
+    *result = owner;
+    return 0;
+}
+
+uint64_t cod_lang_graph_region_ptr_bits(const void *owner) {
+    const cod_region_storage *storage = owner;
+    return storage->graph_ptr_bits;
+}
+
+uint64_t cod_lang_graph_region_root_offset(const void *owner) {
+    const cod_region_storage *storage = owner;
+    uint64_t offset;
+    memcpy(&offset, storage->bytes + offsetof(struct cod_graph_header, root_offset), sizeof(offset));
+    return offset;
+}
+
 uint64_t cod_lang_region_reserve(void *owner, uint64_t bytes, uint64_t alignment) {
     if (!owner) return COD_RUNTIME_REGION_FULL;
 #if defined(__linux__) && defined(MAP_ANONYMOUS)
     cod_region_storage *storage = owner;
     if (storage->activate == grow_region_pages) return reserve_growable_region(storage, bytes, alignment);
+    if (storage->activate == grow_lexical_pages) {
+        const uint64_t offset = cod_lang_lexical_span_reserve((cod_lang_lexical_span *)storage, bytes, alignment);
+        return offset == COD_RUNTIME_REGION_FULL ? COD_RUNTIME_REGION_NO_BACKING : offset;
+    }
 #endif
     if (bytes > PTRDIFF_MAX || alignment > _Alignof(max_align_t)) return COD_RUNTIME_REGION_FULL;
     cod_region_extent extent;
@@ -503,9 +614,13 @@ uint64_t cod_lang_region_reserve(void *owner, uint64_t bytes, uint64_t alignment
     }
 }
 
-void *cod_lang_region_address(void *owner, uint64_t offset, uint64_t bytes) {
+static void *resolve_region_storage(const cod_region_storage *owner, uint64_t offset, uint64_t bytes) {
     if (!owner || offset > PTRDIFF_MAX || bytes > PTRDIFF_MAX) return NULL;
     return cod_region_storage_address(owner, (cod_region_extent){(size_t)offset, (size_t)bytes});
+}
+
+void *cod_lang_region_address(void *owner, uint64_t offset, uint64_t bytes) {
+    return resolve_region_storage(owner, offset, bytes);
 }
 
 uint64_t cod_lang_region_remaining(const void *owner) {
@@ -546,37 +661,22 @@ uint64_t cod_lang_lexical_span_reserve(cod_lang_lexical_span *span, uint64_t byt
 #if defined(__linux__)
     if (!span || !bytes || bytes > PTRDIFF_MAX || alignment > SIZE_MAX)
         return COD_RUNTIME_REGION_FULL;
-    size_t required = (size_t)span->used;
+    cod_region_storage *storage = &span->storage;
+    const uint8_t ptr_bits = storage->graph_ptr_bits ? storage->graph_ptr_bits : 32;
+    const size_t limit = graph_backing_limit(ptr_bits, COD_RUNTIME_REGION_NO_LIMIT);
+    size_t required = storage->bytes ? storage->used : sizeof(struct cod_graph_header);
     cod_region_extent extent;
-    if (cod_region_layout_reserve(&required, PTRDIFF_MAX, 1, (size_t)bytes,
+    if (cod_region_layout_reserve(&required, limit, 1, (size_t)bytes,
                                   (size_t)alignment, &extent) != COD_REGION_STORAGE_OK)
         return COD_RUNTIME_REGION_FULL;
-    if (required <= span->capacity) {
-        span->used = required;
-        return extent.offset;
-    }
 
-    size_t capacity = (size_t)span->capacity;
-    size_t page = (size_t)span->page;
-    void *base;
-    if (span->base) {
-        do {
-            if (capacity > PTRDIFF_MAX / 2) return COD_RUNTIME_REGION_FULL;
-            capacity *= 2;
-        } while (capacity < required);
-        base = mremap(span->base, (size_t)span->capacity, capacity, MREMAP_MAYMOVE);
-    } else {
-        const long page_query = sysconf(_SC_PAGESIZE);
-        if (page_query <= 0) return COD_RUNTIME_REGION_NO_BACKING;
-        page = (size_t)page_query;
-        if (page % alignment) return COD_RUNTIME_REGION_FULL;
-        capacity = region_mapping_size(required, page);
-        if (!capacity) return COD_RUNTIME_REGION_FULL;
-        base = mmap(NULL, capacity, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    switch (grow_lexical_pages(storage, required)) {
+    case COD_REGION_STORAGE_OK:
+        storage->used = required;
+        return extent.offset;
+    case COD_REGION_STORAGE_NO_MEMORY: return COD_RUNTIME_REGION_NO_BACKING;
+    default: return COD_RUNTIME_REGION_FULL;
     }
-    if (base == MAP_FAILED) return COD_RUNTIME_REGION_NO_BACKING;
-    *span = (cod_lang_lexical_span){base, capacity, required, page};
-    return extent.offset;
 #else
     (void)span;
     (void)bytes;
@@ -586,20 +686,14 @@ uint64_t cod_lang_lexical_span_reserve(cod_lang_lexical_span *span, uint64_t byt
 }
 
 void *cod_lang_lexical_span_address(const cod_lang_lexical_span *span, uint64_t offset, uint64_t bytes) {
-    if (!span || !span->base || offset > span->used || bytes > span->used - offset)
-        return NULL;
-    return (unsigned char *)span->base + (size_t)offset;
+    return span ? resolve_region_storage(&span->storage, offset, bytes) : NULL;
 }
 
 void cod_lang_lexical_span_release(cod_lang_lexical_span *span) {
-#if defined(__linux__)
-    if (span && span->base) {
-        munmap(span->base, (size_t)span->capacity);
-        *span = (cod_lang_lexical_span){0};
+    if (span && span->storage.bytes) {
+        cod_region_storage_release(&span->storage);
+        span->page = 0;
     }
-#else
-    (void)span;
-#endif
 }
 
 static void initialize_text(struct cod_text *text, const uint8_t *bytes, uint64_t size) {

@@ -50,7 +50,7 @@ using "./ParserStorage.cod" ExprPayload {
     MisplacedCaseItem, DeclaredPlaceAlias,
 };
 using "./ParserStorage.cod" { LocalMode, ReturningMode, ArithmeticOperation, ComparisonRelation, BinaryOperands, SourceSpan,
-    capacity_hint_option, max_capacity_option, publish_hint_option,
+    capacity_hint_option, max_capacity_option, ptr_bits_option, publish_hint_option,
 };
 using "./ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, PointerLocal, ExceptionLocal, RawPointerLocal };
 using "./ParserStorage.cod" ReturningMode { InferredReturnMode, ValueReturnMode, ReferenceReturnMode, PointerReturnMode };
@@ -65,7 +65,7 @@ using "./ParserStorage.cod" BindingSyntax { TypedBinding };
 using "./Lexer.cod" {
     exception_word, own_word, handle_word, ref_word, make_word, typeof_word, from_word,
     rethrow_word, reserved_value_name, reserved_lexical_binder, reserved_module_name, proc_word,
-    func_word, region_word, capacity_word, capacity_hint_word, max_capacity_word, publish_hint_word,
+    func_word, region_word, capacity_word, capacity_hint_word, max_capacity_word, ptr_bits_word, publish_hint_word,
     identifier, integer_literal, real_literal, defer_word,
     catch_word, finally_word, try_word, const_word, behave_word, throw_word, symbol_name, in_word, by_word,
     ptr_word, raw_word, val_word, null_word, return_word, void_word, if_word, returning_word, for_word, continue_word,
@@ -2432,11 +2432,13 @@ func parse_region_options(source:const SourceBytes in S, tokens:const Tokens in 
     val previous <- no_node();
     val hint_seen <- false;
     val limit_seen <- false;
+    val width_seen <- false;
     val publication_seen <- false;
     val operand <- no_node();
     val arrow <- no_node();
     val is_hint <- false;
     val is_limit <- false;
+    val is_width <- false;
     val is_publication <- false;
     val kind <- 0:UInt8;
     val separator <- 0:UInt8;
@@ -2453,20 +2455,25 @@ func parse_region_options(source:const SourceBytes in S, tokens:const Tokens in 
         if (capacity_word(source, tokens[result.next])) { result.diagnostic <- retired_region_capacity(); return no_node() };
         is_hint <- capacity_hint_word(source, tokens[result.next]);
         is_limit <- max_capacity_word(source, tokens[result.next]);
+        is_width <- ptr_bits_word(source, tokens[result.next]);
         is_publication <- publish_hint_word(source, tokens[result.next]);
-        if (!is_hint && !is_limit && !is_publication) {
+        if (!is_hint && !is_limit && !is_width && !is_publication) {
             result.diagnostic <- unknown_region_option();
             return no_node()
         };
-        if ((is_hint && hint_seen) || (is_limit && limit_seen) || (is_publication && publication_seen)) {
+        if ((is_hint && hint_seen) || (is_limit && limit_seen) || (is_width && width_seen) ||
+            (is_publication && publication_seen)) {
             result.diagnostic <- duplicate_region_option();
             return no_node()
         };
         hint_seen <- hint_seen || is_hint;
         limit_seen <- limit_seen || is_limit;
+        width_seen <- width_seen || is_width;
         publication_seen <- publication_seen || is_publication;
         kind <- if (is_hint) { capacity_hint_option() } else {
-            if (is_limit) { max_capacity_option() } else { publish_hint_option() }
+            if (is_limit) { max_capacity_option() } else {
+                if (is_width) { ptr_bits_option() } else { publish_hint_option() }
+            }
         };
         append_region_option(nodes, result, operand, previous, kind, tokens[result.next].past);
         if (result.diagnostic != 0:UInt8) return no_node();

@@ -26,6 +26,8 @@ typedef struct cod_region_storage {
   size_t used;
   cod_region_storage_status (*activate)(struct cod_region_storage *, size_t past);
   void (*close)(struct cod_region_storage *);
+  /* Ordinary native work storage has no graph format. */
+  uint8_t graph_ptr_bits;
 } cod_region_storage;
 
 typedef struct cod_region_extent {
@@ -60,6 +62,7 @@ static inline void cod_region_storage_release(cod_region_storage *region) {
   region->used = 0;
   region->activate = NULL;
   region->close = NULL;
+  region->graph_ptr_bits = 0;
 }
 
 /* Reserve an aligned byte extent without allocating backing. Failure leaves
@@ -110,7 +113,7 @@ static inline cod_region_storage_status cod_region_storage_reserve(cod_region_st
 
 /* Resolve an extent while its owner is live. This checks the byte range.
    The caller supplies the extent's provenance, type and initialization. */
-static inline void *cod_region_storage_address(cod_region_storage *region, cod_region_extent extent) {
+static inline void *cod_region_storage_address(const cod_region_storage *region, cod_region_extent extent) {
   if (!region->bytes || extent.offset > region->used || extent.size > region->used - extent.offset) return NULL;
   return region->bytes + extent.offset;
 }

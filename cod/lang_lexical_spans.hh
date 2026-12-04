@@ -1,4 +1,4 @@
-//===--- lang_lexical_spans.hh - Private lexical array placements ----===//
+//===--- lang_lexical_spans.hh - Private lexical span placements -----===//
 #pragma once
 
 #include "lang_checked_program.hh"
@@ -12,11 +12,15 @@ struct LexicalSpanFrame {
   std::optional<size_t> incoming_owner;
   std::map<size_t, size_t> array_bindings;
   std::map<const Expression *, size_t> allocations;
+  std::set<size_t> record_types;
+  std::set<size_t> record_bindings;
+  const Expression *unrepresented_record_use = nullptr;
 };
 
 class LexicalSpanLayout {
   using Kind = Expression::Kind;
   using Allocator = CheckedOperation::OwnerAllocator;
+  using Parents = std::map<const Expression *, const Expression *>;
   std::map<size_t, LexicalSpanFrame> frames_;
 
   static bool ordinary_scalar_procedure(const CheckedProgram &program, const CheckedInstance &instance) {
@@ -36,6 +40,11 @@ class LexicalSpanLayout {
     if (transfer) return false;
     if (use.kind == Kind::return_value || operation.builtin == BuiltinOperation::unary ||
         operation.builtin == BuiltinOperation::binary) return true;
+    // Admitted span arrays have scalar elements. Ordinary construction
+    // reads both operands before reserving storage in their owner's span.
+    if (use.kind == Kind::make_object && operation.type.kind == Type::array &&
+        !use.construction_reuser && use.children.size() == 2)
+      return use.children.front().get() == &element || use.children.back().get() == &element;
     if (operation.native_call || operation.callee) {
       for (size_t i = 0; i < operation.arguments.size(); ++i)
         if (&operation.argument(use, i) == &element)
@@ -58,7 +67,7 @@ class LexicalSpanLayout {
 
   static bool complete_frame(const CheckedProgram &program, const CheckedInstance &body,
                              LexicalSpanFrame &frame, const Expression *forwarded_array) {
-    std::map<const Expression *, const Expression *> parents;
+    Parents parents;
     for (const auto &[expression, operation] : body.operations) {
       if (!operation.here_arguments.empty() || !operation.scope_here.empty() || operation.delayed_supplier_defer ||
           operation.invokes_handler || (operation.callee &&
@@ -117,7 +126,80 @@ class LexicalSpanLayout {
       if (!consumer || !body.operations.contains(consumer) ||
           !consumes_element(*consumer, body.operations.at(consumer), *element, transfer)) return false;
     }
+    if (frame.owns_span) prepare_graph_records(program, body, parents, frame);
     return true;
+  }
+
+  static bool local_record(const CheckedOperation &operation) {
+    return operation.type.kind == Type::product && operation.view &&
+        operation.owners.size() == 1 && *operation.owners.begin() == 0;
+  }
+
+  static void prepare_graph_records(const CheckedProgram &program, const CheckedInstance &body,
+                                    const Parents &parents, LexicalSpanFrame &frame) {
+    for (const auto &[expression, operation] : body.operations) {
+      if (expression->kind != Kind::make_object || !local_record(operation)) continue;
+      const auto &schema = program.schemas.at(operation.type.identity);
+      // A self-linked schema closes the set of targets using the checked
+      // nominal field identities. Every construction of that type in this
+      // owner needs backing, including targets initially made with null edges.
+      if (schema.bits || schema.owner_root_schema || schema.application ||
+          !std::ranges::all_of(schema.fields, [&](const auto &field) {
+            return field.stores_target() ? field.type == operation.type : scalar_type(field.type);
+          })) continue;
+      frame.record_types.insert(operation.type.identity);
+    }
+    if (frame.record_types.empty()) return;
+    const auto selected = [&](const CheckedOperation &operation) {
+      return local_record(operation) && frame.record_types.contains(operation.type.identity);
+    };
+    const auto parent = [&](const Expression *expression) -> const Expression * {
+      const auto found = parents.find(expression);
+      return found == parents.end() ? nullptr : found->second;
+    };
+    for (const auto &[expression, operation] : body.operations) {
+      if (selected(operation)) {
+        if (operation.binding) frame.record_bindings.insert(*operation.binding);
+        switch (expression->kind) {
+        case Kind::make_object: case Kind::pointer: case Kind::name:
+        case Kind::field: case Kind::grouped: case Kind::rebind:
+          break;
+        default:
+          frame.unrepresented_record_use = expression;
+          return;
+        }
+        for (auto *use = parent(expression); use; use = parent(use)) {
+          if (use->kind != Kind::deferred) continue;
+          frame.unrepresented_record_use = expression;
+          return;
+        }
+      }
+      if (expression->kind != Kind::field || !operation.product_field || !operation.view || !scalar_type(operation.type) ||
+          !selected(body.operations.at(expression->children.front().get()))) continue;
+      // The existing scalar consumers load before any subsequent allocation.
+      // A builtin transfer can instead retain its destination in the backing.
+      auto *operand = expression;
+      auto *use = parent(operand);
+      while (use) {
+        if (use->kind == Kind::case_arm && use->children.back().get() == operand) {
+          operand = parent(use);
+          if (!operand || operand->kind != Kind::case_expression) break;
+          use = parent(operand);
+          continue;
+        }
+        if (use->kind != Kind::grouped && (use->kind != Kind::block || use->children.back().get() != operand)) break;
+        operand = use;
+        use = parent(use);
+      }
+      if (operand && use && body.operations.contains(use)) {
+        const auto &consumer = body.operations.at(use);
+        if (consumes_element(*use, consumer, *operand, false) ||
+            (use->kind == Kind::transfer && !consumer.callee &&
+             (use->children.back().get() == operand || &ungrouped_expression(*operand) == expression))) continue;
+      }
+      frame.unrepresented_record_use = expression;
+      return;
+    }
   }
 
 public:

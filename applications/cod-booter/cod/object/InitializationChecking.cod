@@ -24,12 +24,11 @@ func prove_initialization(code:const NativeCommands in C, plan:const NativePlan 
     -> bool where {const owner C, const owner P, owner R} {
     val used <- plan.used;
     val extent <- if (used >= plan.labels) { (used) } else { (plan.labels) };
+    # Control has its own scratch arrays. Allow one state per emitted
+    # operation and keep the larger planned allowance for distinct histories.
     val spare <- code.size - used;
-    if (extent >= spare) {
-        result.diagnostic <- initialization_storage_exhausted();
-        return false
-    };
-    val capacity <- spare - extent;
+    val planned <- if (spare > extent) { spare - extent } else { 0:UInt64 };
+    val capacity <- if (planned > used) { planned } else { used };
     ref operations = make InitializationOperations(used, make InitializationOperation {
         activation <- no_node(); first <- no_node(); second <- no_node(); labels <- false; pending_guard <- false;
         access <- NoAccess; tag <- 0:UInt64; site <- no_node();

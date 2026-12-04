@@ -1,3 +1,4 @@
+using "./../graph/ModuleExportStorage.cod" BackedLayout;
 using "./NameResolution.cod" is_array_construction;
 using "./../graph/ModuleExportStorage.cod" ExportRow;
 using "./NameResolution.cod" TypeAssertionSelection { ConstantNumericAssertion };
@@ -1186,6 +1187,8 @@ func check_constructor_arguments(nodes:const ExprNodes in N, names:const NameBin
     ref loan = make HandleLoan { marker <- no_node(); owner <- no_node(); readonly <- false; };
     ref parameter = make ModuleInterfaceRow {
         object_words <- 0:UInt64; object_offset <- 0:UInt64; declared_c <- false;
+        backed <- make BackedLayout { size32 <- 0:UInt64; align32 <- 0:UInt64; offset32 <- 0:UInt64;
+            size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64 };
         defining_module <- 0:UInt64; declaration <- 0:UInt64; entry_count <- 0:UInt64; owner_count <- 0:UInt64;
         interface_kind <- 0:UInt8; result_kind <- 0:UInt8; element_kind <- 0:UInt8; array_index_kind <- 0:UInt8; value_kind <- 0:UInt8;
         type_module <- 0:UInt64; type_identity <- 0:UInt64; owner_role <- no_node(); target_readonly <- 0:UInt8; owner_readonly <- 0:UInt8;
@@ -1197,7 +1200,7 @@ func check_constructor_arguments(nodes:const ExprNodes in N, names:const NameBin
         aggregate_storage <- UnprovedAggregate; exception_schema <- OrdinarySchema; field_mode <- ValueFormal;
         scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- NoArrayRead; source_numeric_fault <- false; source_writer <- NoSourceWriter; object_view <- make NoCallableObjectView {};
         array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
-        closed_member_parameter <- false; regional_owner_required <- false; record_locator <- false; no_user_nominal_exit <- false;
+        closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; no_user_nominal_exit <- false;
         array_slot_failures <- make ByteArrayFailures {
             bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
         }
@@ -4639,7 +4642,7 @@ export func finish_byte_function(views:SuppliedViews in V, at:UInt64, completion
     }
 }
 
-func published_array_read_completion(views:const SuppliedViews in V, at:UInt64)
+export func published_array_read_completion(views:const SuppliedViews in V, at:UInt64)
     -> ArrayReadCompletion where {const owner V} {
     if (at >= views.size) return NoArrayRead;
     return case views[at] of {
@@ -5053,6 +5056,8 @@ func check_local_here(nodes:const ExprNodes in N, names:const NameBindings in B,
     ref loan = make HandleLoan { marker <- no_node(); owner <- no_node(); readonly <- false; };
     ref parameter = make ModuleInterfaceRow {
         object_words <- 0:UInt64; object_offset <- 0:UInt64; declared_c <- false;
+        backed <- make BackedLayout { size32 <- 0:UInt64; align32 <- 0:UInt64; offset32 <- 0:UInt64;
+            size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64 };
         defining_module <- 0:UInt64; declaration <- 0:UInt64; entry_count <- 0:UInt64; owner_count <- 0:UInt64;
         interface_kind <- 0:UInt8; result_kind <- 0:UInt8; element_kind <- 0:UInt8; array_index_kind <- 0:UInt8; value_kind <- 0:UInt8;
         type_module <- 0:UInt64; type_identity <- 0:UInt64; owner_role <- no_node(); target_readonly <- 0:UInt8; owner_readonly <- 0:UInt8;
@@ -5064,7 +5069,7 @@ func check_local_here(nodes:const ExprNodes in N, names:const NameBindings in B,
         aggregate_storage <- UnprovedAggregate; exception_schema <- OrdinarySchema; field_mode <- ValueFormal;
         scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- NoArrayRead; source_numeric_fault <- false; source_writer <- NoSourceWriter; object_view <- make NoCallableObjectView {};
         array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
-        closed_member_parameter <- false; regional_owner_required <- false; record_locator <- false; no_user_nominal_exit <- false;
+        closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; no_user_nominal_exit <- false;
         array_slot_failures <- make ByteArrayFailures {
             bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
         }
@@ -7029,6 +7034,8 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
         };
         ref row = make ModuleInterfaceRow {
             object_words <- 0:UInt64; object_offset <- 0:UInt64; declared_c <- false;
+            backed <- make BackedLayout { size32 <- 0:UInt64; align32 <- 0:UInt64; offset32 <- 0:UInt64;
+                size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64 };
             defining_module <- 0:UInt64; declaration <- 0:UInt64; entry_count <- 0:UInt64; owner_count <- 0:UInt64;
             interface_kind <- 0:UInt8; result_kind <- 0:UInt8; element_kind <- 0:UInt8; array_index_kind <- 0:UInt8; value_kind <- 0:UInt8;
             type_module <- 0:UInt64; type_identity <- 0:UInt64; owner_role <- no_node();
@@ -7043,7 +7050,7 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
             exception_schema <- OrdinarySchema; field_mode <- ValueFormal;
             scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- NoArrayRead; source_numeric_fault <- false; source_writer <- NoSourceWriter; object_view <- make NoCallableObjectView {};
             array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
-            closed_member_parameter <- false; regional_owner_required <- false; record_locator <- false; no_user_nominal_exit <- false;
+            closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; no_user_nominal_exit <- false;
             array_slot_failures <- make ByteArrayFailures {
                 bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
             }

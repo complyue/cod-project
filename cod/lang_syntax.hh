@@ -2039,9 +2039,7 @@ class Parser {
             argument->children.front()->spread)
           fail(argument->at, "a built-in region option requires one operand and a label");
         const auto &label = argument->text;
-        if (label == "capacity")
-          fail(argument->at, "built-in region option 'capacity' was replaced by 'capacity_hint' and 'max_capacity'");
-        if (label != "capacity_hint" && label != "max_capacity" && label != "publish_hint")
+        if (label != "capacity_hint" && label != "ptr_bits" && label != "max_backing_size" && label != "publish_hint")
           fail(argument->at, "unknown built-in region option '" + label + "'");
         if (!options.insert(label).second)
           fail(argument->at, "duplicate built-in region option '" + label + "'");

@@ -68,6 +68,7 @@ class LLVMEmission {
   llvm::StructType *raw_extent_ = llvm::StructType::get(context_, std::vector<llvm::Type *>(5, b_.getInt64Ty()));
   // A regional offer stores a displacement from its own field slot and its exact byte length.
   llvm::StructType *stored_extent_ = llvm::StructType::get(context_, {b_.getInt64Ty(), b_.getInt64Ty()});
+  llvm::StructType *stored_extent32_ = llvm::StructType::get(context_, {b_.getInt32Ty(), b_.getInt64Ty()});
   llvm::StructType *borrowed_array_ =
       llvm::StructType::create(context_, {array_header_, b_.getPtrTy()}, "cod.array.borrowed");
   llvm::StructType *native_array_view_ =
@@ -79,8 +80,7 @@ class LLVMEmission {
       {b_.getPtrTy(), b_.getInt64Ty(), b_.getPtrTy(), b_.getInt64Ty(), b_.getInt64Ty()}, "cod.native.array.selection");
   llvm::StructType *allocation_capability_ =
       llvm::StructType::create(context_, {b_.getInt1Ty(), b_.getPtrTy()}, "cod.owner.allocation");
-  llvm::StructType *lexical_span_layout_ =
-      llvm::StructType::get(context_, {b_.getPtrTy(), b_.getInt64Ty(), b_.getInt64Ty(), b_.getInt64Ty()});
+  llvm::ArrayType *lexical_span_layout_ = llvm::ArrayType::get(b_.getInt64Ty(), COD_RUNTIME_LEXICAL_SPAN_WORDS);
   llvm::StructType *lexical_owner_layout_ =
       llvm::StructType::get(context_, {b_.getPtrTy(), lexical_span_layout_});
   LexicalSpanLayout lexical_span_layouts_;
@@ -125,7 +125,7 @@ class LLVMEmission {
   bool bounds_checks_ = true;
   std::vector<Type> callable_types_;
   std::map<size_t, llvm::StructType *> product_layouts_;
-  std::map<size_t, llvm::StructType *> regional_product_layouts_;
+  std::map<std::pair<size_t, bool>, llvm::StructType *> regional_product_layouts_;
   std::vector<llvm::Function *> methods_;
   struct DelayedDeferEntry {
     unsigned field;
@@ -156,7 +156,8 @@ class LLVMEmission {
   struct RegionalLoan {
     llvm::AllocaInst *controller;
     llvm::AllocaInst *offset;
-    std::uint64_t bytes;
+    Type type;
+    bool may_be_direct = false;
   };
   // A checked place role and its native slots describe one lexical binding.
   // Each payload place has its own index, independently of bindings.
@@ -294,8 +295,25 @@ class LLVMEmission {
   }
   llvm::Value *binding_address(size_t id, std::optional<size_t> place) {
     const auto &binding = bindings_.at(id);
-    if (const auto &loan = binding.regional_loan)
-      return region_address(load(loan->controller), load(loan->offset), integer(loan->bytes));
+    if (const auto &loan = binding.regional_loan) {
+      auto *owner = load(loan->controller);
+      auto *offset = load(loan->offset);
+      const auto layout = graph_target_layout(loan->type);
+      if (!loan->may_be_direct) return region_address(owner, offset, graph_size(layout, owner));
+      auto *prior = b_.GetInsertBlock();
+      auto *backed = block("scalar.loan.backed"), *ready = block("scalar.loan.ready");
+      auto *direct = b_.CreateIntToPtr(offset, b_.getPtrTy());
+      b_.CreateCondBr(b_.CreateIsNull(owner), ready, backed);
+      b_.SetInsertPoint(backed);
+      auto *resolved = region_address(owner, offset, graph_size(layout, owner));
+      auto *resolved_from = b_.GetInsertBlock();
+      b_.CreateBr(ready);
+      b_.SetInsertPoint(ready);
+      auto *address = b_.CreatePHI(b_.getPtrTy(), 2);
+      address->addIncoming(direct, prior);
+      address->addIncoming(resolved, resolved_from);
+      return address;
+    }
     if (binding.reference_slot) return b_.CreateLoad(b_.getPtrTy(), binding.reference_slot);
     if (binding.direct_place) return binding.direct_place;
     return storage_.at(*place);
@@ -310,6 +328,15 @@ class LLVMEmission {
   llvm::Value *span_for_array(const Expression &expr) {
     const auto owner = lexical_span_frame_->array_bindings.at(checked_.at(&expr).binding.value());
     return lexical_span(owner_identity(owner, expr.at));
+  }
+  bool lexical_graph_record(const CheckedOperation &fact) const {
+    return lexical_span_frame_ && lexical_span_frame_->owns_span && fact.type.kind == Type::product &&
+        fact.view && fact.owners.size() == 1 && *fact.owners.begin() == 0 &&
+        lexical_span_frame_->record_types.contains(fact.type.identity);
+  }
+  llvm::Value *lexical_graph_owner(const Expression &expr) {
+    if (!lexical_graph_record(checked_.at(&expr))) return nullptr;
+    return lexical_span(lexical_allocation_owner());
   }
   llvm::Value *convert_value(llvm::Value *value, const Type &from, const Type &to) {
     return to.kind == Type::procedure ? value : pack(convert(value, from, to), to);
@@ -363,7 +390,8 @@ class LLVMEmission {
     llvm::StructType *storage;
     std::vector<Alternative> alternatives;
   };
-  std::map<size_t, SumLayout> sum_layouts_, regional_sum_layouts_;
+  std::map<size_t, SumLayout> sum_layouts_;
+  std::map<std::pair<size_t, bool>, SumLayout> regional_sum_layouts_;
   llvm::Type *known_inline_layout(const Type &type) {
     if (type.kind == Type::product) return product_layouts_.at(type.identity);
     if (type.kind == Type::sum) return sum_layouts_.at(type.identity).storage;
@@ -377,7 +405,7 @@ class LLVMEmission {
     if (fields.empty()) fields.push_back(b_.getInt8Ty());
     product_layouts_.emplace(id, llvm::StructType::get(context_, fields));
   }
-  SumLayout build_sum_layout(size_t id, bool regional) {
+  SumLayout build_sum_layout(size_t id, bool regional, bool narrow = false) {
     const auto &data = module_.getDataLayout();
     std::vector<SumLayout::Alternative> alternatives;
     llvm::Type *alignment_type = b_.getInt8Ty();
@@ -386,7 +414,7 @@ class LLVMEmission {
       std::vector<llvm::Type *> fields;
       for (const auto &field : alternative.fields) {
         if (field.stores_target())
-          fields.push_back(regional ? static_cast<llvm::Type *>(b_.getInt64Ty()) : b_.getPtrTy());
+          fields.push_back(regional ? static_cast<llvm::Type *>(graph_edge_type(narrow)) : b_.getPtrTy());
         else fields.push_back(known_inline_layout(field.type));
       }
       auto *payload = llvm::StructType::get(context_, fields);
@@ -427,37 +455,82 @@ class LLVMEmission {
     ensure_inline_layout(Type{Type::product, {}, id});
     return product_layouts_.at(id);
   }
-  llvm::StructType *regional_product_layout(size_t id) {
-    auto [position, inserted] = regional_product_layouts_.try_emplace(id);
+  llvm::StructType *regional_product_layout(size_t id, bool narrow = false) {
+    auto [position, inserted] = regional_product_layouts_.try_emplace({id, narrow});
     if (inserted) {
       const auto &schema = program_->schemas.at(id);
       std::vector<llvm::Type *> fields;
       for (const auto &field : schema.fields) {
-        if (field.type.kind == Type::raw_extent) fields.push_back(stored_extent_);
-        else fields.push_back(field.stores_target() ? b_.getInt64Ty() : inline_layout(field.type));
+        if (field.type.kind == Type::raw_extent) fields.push_back(narrow ? stored_extent32_ : stored_extent_);
+        else fields.push_back(field.stores_target() ? graph_edge_type(narrow) : inline_layout(field.type));
       }
-      if (schema.owner_root_schema && !schema.placement_root_field) fields.push_back(b_.getInt64Ty());
+      if (schema.owner_root_schema && !schema.placement_root_field) fields.push_back(graph_edge_type(narrow));
       if (fields.empty()) fields.push_back(b_.getInt8Ty());
       position->second = llvm::StructType::get(context_, fields);
     }
     return position->second;
   }
-  const SumLayout &sum_layout(size_t id, bool regional = false) {
+  struct GraphLayout {
+    llvm::Type *narrow;
+    llvm::Type *wide;
+  };
+  llvm::IntegerType *graph_edge_type(bool narrow) { return narrow ? b_.getInt32Ty() : b_.getInt64Ty(); }
+  GraphLayout graph_product_layout(size_t id) {
+    return {regional_product_layout(id, true), regional_product_layout(id, false)};
+  }
+  llvm::Value *graph_is_narrow(llvm::Value *owner) {
+    auto bits = runtime("cod_lang_graph_region_ptr_bits", b_.getInt64Ty(), {b_.getPtrTy()});
+    return b_.CreateICmpEQ(b_.CreateCall(bits, {owner}), integer(32));
+  }
+  llvm::Value *graph_geometry(llvm::Value *narrow, uint64_t small, uint64_t large) {
+    if (small == large) return integer(small);
+    return b_.CreateSelect(narrow, integer(small), integer(large));
+  }
+  llvm::Value *graph_size(GraphLayout layout, llvm::Value *owner) {
+    const auto &target = module_.getDataLayout();
+    const auto small = target.getTypeAllocSize(layout.narrow).getFixedValue();
+    const auto large = target.getTypeAllocSize(layout.wide).getFixedValue();
+    return small == large ? integer(small) : graph_geometry(graph_is_narrow(owner), small, large);
+  }
+  llvm::Value *graph_field_address(GraphLayout layout, llvm::Value *row, size_t field, llvm::Value *owner) {
+    const auto &target = module_.getDataLayout();
+    const auto small = target.getStructLayout(llvm::cast<llvm::StructType>(layout.narrow))->getElementOffset(field);
+    const auto large = target.getStructLayout(llvm::cast<llvm::StructType>(layout.wide))->getElementOffset(field);
+    auto *offset = small == large ? integer(small) : graph_geometry(graph_is_narrow(owner), small, large);
+    return b_.CreateGEP(b_.getInt8Ty(), row, offset);
+  }
+  const SumLayout &sum_layout(size_t id, bool regional = false, bool narrow = false) {
     ensure_inline_layout(Type{Type::sum, {}, id});
     if (regional && program_->sums.at(id).placement_sensitive()) {
-      auto position = regional_sum_layouts_.find(id);
+      const auto key = std::pair{id, narrow};
+      auto position = regional_sum_layouts_.find(key);
       if (position == regional_sum_layouts_.end())
-        position = regional_sum_layouts_.emplace(id, build_sum_layout(id, true)).first;
+        position = regional_sum_layouts_.emplace(key, build_sum_layout(id, true, narrow)).first;
       return position->second;
     }
     return sum_layouts_.at(id);
+  }
+  GraphLayout graph_sum_layout(size_t id) {
+    return {sum_layout(id, true, true).storage, sum_layout(id, true, false).storage};
   }
   llvm::Type *inline_layout(const Type &type) {
     ensure_inline_layout(type);
     return known_inline_layout(type);
   }
-  llvm::Value *sum_field_address(llvm::Value *storage, SumConstructor constructor, size_t field, bool regional = false) {
-    const auto &layout = sum_layout(constructor.sum, regional);
+  llvm::Value *sum_field_address(llvm::Value *storage, SumConstructor constructor, size_t field,
+                                 llvm::Value *owner = nullptr) {
+    if (owner) {
+      const auto &target = module_.getDataLayout();
+      const auto offset = [&](bool narrow) {
+        const auto &layout = sum_layout(constructor.sum, true, narrow);
+        return target.getStructLayout(layout.storage)->getElementOffset(1) +
+            target.getStructLayout(layout.alternatives.at(constructor.alternative).payload)->getElementOffset(field);
+      };
+      const auto small = offset(true), large = offset(false);
+      auto *position = small == large ? integer(small) : graph_geometry(graph_is_narrow(owner), small, large);
+      return b_.CreateGEP(b_.getInt8Ty(), storage, position);
+    }
+    const auto &layout = sum_layout(constructor.sum);
     auto *payload = b_.CreateStructGEP(layout.storage, storage, 1);
     return b_.CreateStructGEP(layout.alternatives.at(constructor.alternative).payload, payload, field);
   }
@@ -620,11 +693,11 @@ class LLVMEmission {
     auto *backing = region ? load(storage_.at(allocator.place)) : lexical_allocation_owner();
     return pack_allocation_capability(region, backing);
   }
-  llvm::Value *reserve_region_extent(llvm::Value *backing, llvm::Value *bytes, std::uint64_t alignment,
+  llvm::Value *reserve_region_extent(llvm::Value *backing, llvm::Value *bytes, llvm::Value *alignment,
                                      const Location &at) {
     auto reserve = runtime("cod_lang_region_reserve", b_.getInt64Ty(),
         {b_.getPtrTy(), b_.getInt64Ty(), b_.getInt64Ty()});
-    auto *offset = b_.CreateCall(reserve, {backing, bytes, integer(alignment)});
+    auto *offset = b_.CreateCall(reserve, {backing, bytes, alignment});
     check_region_backing(offset, at);
     auto *reserved = block("region.extent.reserved"), *full = block("region.extent.full");
     b_.CreateCondBr(b_.CreateICmpNE(offset, integer(COD_RUNTIME_REGION_FULL)), reserved, full);
@@ -636,6 +709,10 @@ class LLVMEmission {
     b_.CreateBr(control_->exit);
     b_.SetInsertPoint(reserved);
     return offset;
+  }
+  llvm::Value *reserve_region_extent(llvm::Value *backing, llvm::Value *bytes, std::uint64_t alignment,
+                                     const Location &at) {
+    return reserve_region_extent(backing, bytes, integer(alignment), at);
   }
   void check_region_backing(llvm::Value *offset, const Location &at) {
     auto *valid = block("region.extent.valid"), *invalid = block("region.extent.invalid");
@@ -876,41 +953,50 @@ class LLVMEmission {
   }
 
   llvm::Value *load_stored_extent(llvm::Value *field, llvm::Value *owner) {
-    auto *displacement = b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(stored_extent_, field, 0));
+    auto *offset = load_graph_edge(field, owner);
     auto *start = b_.GetInsertBlock();
     auto *present = block("offer.present"), *join = block("offer.selection");
-    b_.CreateCondBr(b_.CreateICmpEQ(displacement, integer(0)), join, present);
+    b_.CreateCondBr(b_.CreateICmpEQ(offset, integer(0)), join, present);
     b_.SetInsertPoint(present);
-    auto *bytes = b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(stored_extent_, field, 1));
-    auto *offset = b_.CreateAdd(regional_locator(owner, field), displacement);
+    const GraphLayout layout{stored_extent32_, stored_extent_};
+    auto *length = graph_field_address(layout, field, 1, owner);
+    auto *bytes = b_.CreateLoad(b_.getInt64Ty(), length);
     auto *descriptor = extent_descriptor(offset, bytes);
+    auto *selected = b_.GetInsertBlock();
     b_.CreateBr(join);
     b_.SetInsertPoint(join);
-    auto *selected = b_.CreatePHI(b_.getPtrTy(), 2);
-    selected->addIncoming(null_pointer(), start);
-    selected->addIncoming(descriptor, present);
-    return selected;
+    auto *result = b_.CreatePHI(b_.getPtrTy(), 2);
+    result->addIncoming(null_pointer(), start);
+    result->addIncoming(descriptor, selected);
+    return result;
   }
 
-  llvm::Value *store_extent(llvm::Value *field, llvm::Value *owner, llvm::Value *descriptor) {
+  llvm::Value *store_extent(llvm::Value *field, llvm::Value *owner, llvm::Value *descriptor,
+                             bool graph_storage = true) {
     auto *start = b_.GetInsertBlock();
     auto *present = block("offer.store.present"), *join = block("offer.store");
     b_.CreateCondBr(b_.CreateIsNull(descriptor), join, present);
     b_.SetInsertPoint(present);
-    auto *relative = b_.CreateSub(extent_word(descriptor, extent_offset), regional_locator(owner, field));
-    auto *length = b_.CreateSelect(b_.CreateICmpEQ(relative, integer(0)), integer(0),
+    auto *target = extent_word(descriptor, extent_offset);
+    if (!graph_storage) target = b_.CreateSub(target, regional_locator(owner, field));
+    auto *length = b_.CreateSelect(b_.CreateICmpEQ(target, integer(0)), integer(0),
                                    extent_word(descriptor, extent_bytes));
     b_.CreateBr(join);
     b_.SetInsertPoint(join);
-    auto *displacement = b_.CreatePHI(b_.getInt64Ty(), 2);
-    displacement->addIncoming(integer(0), start);
-    displacement->addIncoming(relative, present);
+    auto *offset = b_.CreatePHI(b_.getInt64Ty(), 2);
+    offset->addIncoming(integer(0), start);
+    offset->addIncoming(target, present);
     auto *bytes = b_.CreatePHI(b_.getInt64Ty(), 2);
     bytes->addIncoming(integer(0), start);
     bytes->addIncoming(length, present);
-    b_.CreateStore(displacement, b_.CreateStructGEP(stored_extent_, field, 0));
-    b_.CreateStore(bytes, b_.CreateStructGEP(stored_extent_, field, 1));
-    return b_.CreateSelect(b_.CreateICmpEQ(displacement, integer(0)), null_pointer(), descriptor);
+    if (graph_storage) {
+      store_graph_edge(field, owner, offset);
+      b_.CreateStore(bytes, graph_field_address({stored_extent32_, stored_extent_}, field, 1, owner));
+    } else {
+      b_.CreateStore(offset, b_.CreateStructGEP(stored_extent_, field, 0));
+      b_.CreateStore(bytes, b_.CreateStructGEP(stored_extent_, field, 1));
+    }
+    return b_.CreateSelect(b_.CreateICmpEQ(offset, integer(0)), null_pointer(), descriptor);
   }
 
   llvm::Value *emit_extent_erasure(const Expression &expr, const CheckedOperation &fact, bool discard) {
@@ -1881,9 +1967,13 @@ class LLVMEmission {
     const auto &fact = checked_.at(&expr);
     if (fact.owners.size() != 1) throw std::logic_error("unchecked reference owner reached native transport");
     const auto &selection = ungrouped_expression(expr);
-    if (selection.kind == Expression::Kind::name && fact.binding)
-      if (const auto &loan = bindings_.at(*fact.binding).regional_loan)
-        return load(loan->controller);
+    if (selection.kind == Expression::Kind::name && fact.binding) {
+      if (const auto &loan = bindings_.at(*fact.binding).regional_loan) {
+        auto *owner = load(loan->controller);
+        if (!loan->may_be_direct) return owner;
+        return b_.CreateSelect(b_.CreateIsNull(owner), owner_identity(*fact.owners.begin(), expr.at), owner);
+      }
+    }
     return owner_identity(*fact.owners.begin(), expr.at);
   }
   static bool uses_here_activation(const CheckedOperation::SuppliedHere &body, const HereEntry &entry) {
@@ -3880,18 +3970,39 @@ class LLVMEmission {
         {b_.getPtrTy(), b_.getInt64Ty(), b_.getInt64Ty()});
     return b_.CreateCall(address, {owner, offset, size});
   }
-  llvm::Value *regional_locator(llvm::Value *owner, llvm::Value *address) {
+  llvm::Value *regional_locator(llvm::Value *owner, llvm::Value *address, uint64_t absent = UINT64_MAX) {
     auto *base = region_address(owner, integer(0), integer(0));
     auto *offset = b_.CreateSub(b_.CreatePtrToInt(address, b_.getInt64Ty()),
                                b_.CreatePtrToInt(base, b_.getInt64Ty()));
-    return b_.CreateSelect(b_.CreateIsNull(address), integer(UINT64_MAX), offset);
+    return b_.CreateSelect(b_.CreateIsNull(address), integer(absent), offset);
   }
-  llvm::Value *regional_field_word(llvm::Value *owner, llvm::Value *slot, llvm::Value *target,
-                                   bool nullable) {
-    if (!nullable) return regional_locator(owner, target);
-    auto *displacement = b_.CreateSub(b_.CreatePtrToInt(target, b_.getInt64Ty()),
-                                     b_.CreatePtrToInt(slot, b_.getInt64Ty()));
-    return b_.CreateSelect(b_.CreateIsNull(target), integer(0), displacement);
+  llvm::Value *load_graph_edge(llvm::Value *field, llvm::Value *owner) {
+    auto *short_edge = block("graph.edge.i32"), *long_edge = block("graph.edge.i64");
+    auto *ready = block("graph.edge.loaded");
+    b_.CreateCondBr(graph_is_narrow(owner), short_edge, long_edge);
+    b_.SetInsertPoint(short_edge);
+    auto *small = b_.CreateZExt(b_.CreateLoad(b_.getInt32Ty(), field), b_.getInt64Ty());
+    b_.CreateBr(ready);
+    b_.SetInsertPoint(long_edge);
+    auto *large = b_.CreateLoad(b_.getInt64Ty(), field);
+    b_.CreateBr(ready);
+    b_.SetInsertPoint(ready);
+    auto *offset = b_.CreatePHI(b_.getInt64Ty(), 2);
+    offset->addIncoming(small, short_edge);
+    offset->addIncoming(large, long_edge);
+    return offset;
+  }
+  void store_graph_edge(llvm::Value *field, llvm::Value *owner, llvm::Value *offset) {
+    auto *short_edge = block("graph.edge.i32"), *long_edge = block("graph.edge.i64");
+    auto *ready = block("graph.edge.stored");
+    b_.CreateCondBr(graph_is_narrow(owner), short_edge, long_edge);
+    b_.SetInsertPoint(short_edge);
+    b_.CreateStore(b_.CreateTrunc(offset, b_.getInt32Ty()), field);
+    b_.CreateBr(ready);
+    b_.SetInsertPoint(long_edge);
+    b_.CreateStore(offset, field);
+    b_.CreateBr(ready);
+    b_.SetInsertPoint(ready);
   }
   llvm::Type *regional_field_target_layout(const Type &type) {
     if (text_type(type)) return b_.getInt64Ty();
@@ -3899,6 +4010,30 @@ class LLVMEmission {
     if (type.kind == Type::array) return array_header_;
     if (type.kind == Type::sum) return sum_layout(type.identity, true).storage;
     return inline_layout(type);
+  }
+  GraphLayout graph_target_layout(const Type &type) {
+    if (type.kind == Type::product) return graph_product_layout(type.identity);
+    if (type.kind == Type::sum) return graph_sum_layout(type.identity);
+    auto *layout = regional_field_target_layout(type);
+    return {layout, layout};
+  }
+  llvm::Value *graph_target(llvm::Value *owner, llvm::Value *offset, const Type &type) {
+    auto *entry = b_.GetInsertBlock();
+    auto *present = block("graph.edge.present"), *joined = block("graph.edge.target");
+    b_.CreateCondBr(b_.CreateICmpNE(offset, integer(0)), present, joined);
+    b_.SetInsertPoint(present);
+    auto *address = region_address(owner, offset, graph_size(graph_target_layout(type), owner));
+    auto *resolved = b_.GetInsertBlock();
+    b_.CreateBr(joined);
+    b_.SetInsertPoint(joined);
+    auto *target = b_.CreatePHI(b_.getPtrTy(), 2);
+    target->addIncoming(null_pointer(), entry);
+    target->addIncoming(address, resolved);
+    return target;
+  }
+  llvm::Value *graph_root_address(llvm::Value *owner, GraphLayout layout) {
+    auto root = runtime("cod_lang_graph_region_root_offset", b_.getInt64Ty(), {b_.getPtrTy()});
+    return region_address(owner, b_.CreateCall(root, {owner}), graph_size(layout, owner));
   }
   llvm::Value *regional_target(llvm::Value *owner, llvm::Value *offset, llvm::Type *layout,
                                llvm::Value *relative_to = nullptr) {
@@ -3918,15 +4053,22 @@ class LLVMEmission {
     return target;
   }
   llvm::Value *load_regional_field(llvm::Value *owner, llvm::Value *slot, const CheckedSchema::Field &field) {
-    auto *word = b_.CreateLoad(b_.getInt64Ty(), slot);
-    return regional_target(owner, word, regional_field_target_layout(field.type),
-                           field.storage == PlaceKind::pointer ? slot : nullptr);
+    return graph_target(owner, load_graph_edge(slot, owner), field.type);
   }
   llvm::Value *reserve_regional_row(llvm::Value *owner, llvm::Type *layout, const Location &at) {
     const auto &target = module_.getDataLayout();
     const auto bytes = target.getTypeAllocSize(layout).getFixedValue();
     auto *offset = reserve_region_extent(owner, integer(bytes), target.getABITypeAlign(layout).value(), at);
     return region_address(owner, offset, integer(bytes));
+  }
+  llvm::Value *reserve_graph_row(llvm::Value *owner, GraphLayout layout, const Location &at) {
+    const auto &target = module_.getDataLayout();
+    const auto small_align = target.getABITypeAlign(layout.narrow).value();
+    const auto large_align = target.getABITypeAlign(layout.wide).value();
+    auto *alignment = small_align == large_align ? integer(small_align)
+        : graph_geometry(graph_is_narrow(owner), small_align, large_align);
+    auto *bytes = graph_size(layout, owner);
+    return region_address(owner, reserve_region_extent(owner, bytes, alignment, at), bytes);
   }
   llvm::Value *allocate_aggregate(const Expression &expr, llvm::Type *layout, llvm::Value *region = nullptr) {
     if (region) return reserve_regional_row(region, layout, expr.at);
@@ -3942,46 +4084,42 @@ class LLVMEmission {
     const auto &fact = checked_.at(&make);
     llvm::Value *hint = integer(0);
     llvm::Value *maximum = integer(COD_RUNTIME_REGION_NO_LIMIT);
-    bool has_maximum = false;
+    llvm::Value *width = integer(32);
     for (const auto &option : make.region_options()) {
       const auto &written = *option->children.front();
       const auto &input = fact.stable_workspace ? *written.children.front() : written;
       auto *value = emit_expression(input);
       if (!reachable()) return nullptr;
-      auto *bytes = convert(value, checked_.at(&input).type, Type::uint64);
-      if (option->text == "capacity_hint") hint = bytes;
-      else if (option->text == "max_capacity") {
-        maximum = bytes;
-        has_maximum = true;
+      auto *option_value = convert(value, checked_.at(&input).type, Type::uint64);
+      if (option->text == "capacity_hint") hint = option_value;
+      else if (option->text == "max_backing_size") maximum = option_value;
+      else if (option->text == "ptr_bits") {
+        auto *valid = block("region.width.valid"), *invalid = block("region.width.invalid");
+        auto *supported = b_.CreateOr(b_.CreateICmpEQ(option_value, integer(32)),
+                                      b_.CreateICmpEQ(option_value, integer(64)));
+        b_.CreateCondBr(supported, valid, invalid);
+        b_.SetInsertPoint(invalid);
+        fail_path(ExceptionCategory::invalid_capacity, option->at);
+        b_.SetInsertPoint(valid);
+        width = option_value;
       } else throw std::logic_error("unchecked region option reached native acquisition");
     }
-    const auto schema_id = fact.operand_type.identity;
-    auto *layout = regional_product_layout(schema_id);
-    const auto &roots = program_->schemas.at(schema_id).fields;
-    const auto &target = module_.getDataLayout();
-    const auto bytes = roots.empty() ? 0 : target.getTypeAllocSize(layout).getFixedValue();
-    const auto alignment = target.getABITypeAlign(layout).value();
-    constexpr auto limit = std::uint64_t{std::numeric_limits<std::ptrdiff_t>::max()};
-    if (bytes > limit || alignment > alignof(std::max_align_t))
-      implementation_gap(make.at, "target layout for region roots");
 
-    auto *invalid = block("region.capacity.invalid");
-    if (has_maximum) {
-      auto *valid = block("region.capacity.valid");
-      b_.CreateCondBr(b_.CreateICmpULE(maximum, integer(limit)), valid, invalid);
-      b_.SetInsertPoint(valid);
-    }
+    const auto schema_id = fact.operand_type.identity;
+    const auto layout = graph_product_layout(schema_id);
+    const auto &target = module_.getDataLayout();
+    auto *narrow = b_.CreateICmpEQ(width, integer(32));
+    auto *bytes = graph_geometry(narrow, target.getTypeAllocSize(layout.narrow).getFixedValue(),
+                                 target.getTypeAllocSize(layout.wide).getFixedValue());
+    auto *alignment = graph_geometry(narrow, target.getABITypeAlign(layout.narrow).value(),
+                                      target.getABITypeAlign(layout.wide).value());
     auto *prepared = slot(b_.getPtrTy(), "region.prepared.owner");
-    llvm::Value *status;
-    if (fact.stable_workspace) {
-      auto acquire = runtime("cod_lang_region_acquire_workspace", b_.getInt64Ty(),
-          {b_.getInt64Ty(), b_.getInt64Ty(), b_.getPtrTy()});
-      status = b_.CreateCall(acquire, {maximum, integer(bytes), prepared});
-    } else {
-      auto acquire = runtime("cod_lang_region_acquire_growable", b_.getInt64Ty(),
-          {b_.getInt64Ty(), b_.getInt64Ty(), b_.getInt64Ty(), b_.getPtrTy()});
-      status = b_.CreateCall(acquire, {hint, maximum, integer(bytes), prepared});
-    }
+    auto acquire = runtime("cod_lang_graph_region_acquire", b_.getInt64Ty(),
+        {b_.getInt64Ty(), b_.getInt64Ty(), b_.getInt64Ty(), b_.getInt64Ty(),
+         b_.getInt64Ty(), b_.getInt64Ty(), b_.getPtrTy()});
+    auto *status = b_.CreateCall(acquire, {hint, maximum, width, bytes, alignment,
+                                           integer(fact.stable_workspace), prepared});
+    auto *invalid = block("region.capacity.invalid");
     auto *ready = block("region.acquired"), *full = block("region.capacity.full");
     auto *unavailable = block("region.unavailable"), *unexpected = block("region.status.invalid");
     auto *disposition = b_.CreateSwitch(status, unexpected, 4);
@@ -3993,7 +4131,7 @@ class LLVMEmission {
     fail_path(ExceptionCategory::invalid_capacity, make.at);
     b_.SetInsertPoint(full);
     save_abrupt(outcome(empty_scalar(), integer(exception_id(ExceptionCategory::region_capacity_exceeded)),
-                        integer(site(make.at)), null_pointer(), integer(bytes), maximum));
+                        integer(site(make.at)), null_pointer(), bytes, maximum));
     b_.CreateBr(control_->exit);
     b_.SetInsertPoint(unavailable);
     fail_path(ExceptionCategory::out_of_memory, make.at);
@@ -4004,18 +4142,9 @@ class LLVMEmission {
 
     Control construction{control_, block("region.abandoned")};
     control_ = &construction;
-    auto reserve = runtime("cod_lang_region_reserve", b_.getInt64Ty(),
-        {b_.getPtrTy(), b_.getInt64Ty(), b_.getInt64Ty()});
-    auto *offset = b_.CreateCall(reserve, {owner, integer(bytes), integer(alignment)}, "region.root.offset");
-    check_region_backing(offset, make.at);
-    auto *reserved = block("region.root.reserved"), *failed = block("region.root.failed");
-    b_.CreateCondBr(b_.CreateICmpEQ(offset, integer(0)), reserved, failed);
-    b_.SetInsertPoint(failed);
-    fail_path(ExceptionCategory::unsound_runtime_typing, make.at);
-    b_.SetInsertPoint(reserved);
     if (!make.initializer_items().empty()) {
-      auto *root = region_address(owner, offset, integer(bytes));
-      emit_product_fields(make, schema_id, layout, root, owner);
+      auto *root = graph_root_address(owner, layout);
+      emit_product_initializers(make, root, owner);
     }
     control_ = construction.parent;
     auto *completed = reachable() ? block("region.initialized") : nullptr;
@@ -4385,58 +4514,59 @@ class LLVMEmission {
   struct SelectedPlace {
     llvm::Value *address, *owner;
   };
-  llvm::Value *instance_root_slot(size_t schema, llvm::Value *address) {
+  llvm::Value *instance_root_slot(size_t schema, llvm::Value *address, llvm::Value *owner) {
     const auto &product = program_->schemas.at(schema);
-    return b_.CreateStructGEP(regional_product_layout(schema), address,
-                             product.placement_root_field.value_or(product.fields.size()));
+    return graph_field_address(graph_product_layout(schema), address,
+                               product.placement_root_field.value_or(product.fields.size()), owner);
   }
   void capture_placement_root(const CheckedOperation::PlacementRoot &root, size_t schema,
                               llvm::Value *address, llvm::Value *owner) {
-    auto *root_layout = regional_product_layout(root.schema);
-    auto *base = region_address(owner, integer(0), llvm::ConstantExpr::getSizeOf(root_layout));
-    auto *selected = b_.CreateStructGEP(root_layout, base, root.field);
-    auto *target = b_.CreateLoad(b_.getInt64Ty(), selected);
-    auto *slot = instance_root_slot(schema, address);
-    b_.CreateStore(b_.CreateSub(target, regional_locator(owner, slot)), slot);
+    const auto layout = graph_product_layout(root.schema);
+    auto *base = graph_root_address(owner, layout);
+    auto *selected = graph_field_address(layout, base, root.field, owner);
+    auto *target = load_graph_edge(selected, owner);
+    store_graph_edge(instance_root_slot(schema, address, owner), owner, target);
   }
   llvm::Value *load_instance_root(llvm::Value *slot, llvm::Value *owner, const Type &type) {
-    auto *relative = b_.CreateLoad(b_.getInt64Ty(), slot);
-    auto *offset = b_.CreateAdd(regional_locator(owner, slot), relative);
-    const auto bytes = module_.getDataLayout().getTypeAllocSize(regional_field_target_layout(type)).getFixedValue();
-    return region_address(owner, offset, integer(bytes));
+    return graph_target(owner, load_graph_edge(slot, owner), type);
   }
   llvm::Value *emit_instance_root(const Expression &expr, const CheckedOperation::InstanceRoot &root) {
     const auto &fact = checked_.at(&expr);
     auto *owner = selected_owner(expr);
     auto *argument = arguments_.at(root.receiver);
     const auto &input = frame_->inputs.at(root.receiver);
+    const auto schema = fact.operand_type.identity;
     auto *receiver = input.regional_record_owner
-        ? region_address(owner, b_.CreateExtractValue(argument, 0),
-                         llvm::ConstantExpr::getSizeOf(regional_product_layout(fact.operand_type.identity)))
+        ? region_address(owner, b_.CreateExtractValue(argument, 0), graph_size(graph_product_layout(schema), owner))
         : view_address(argument);
-    auto *slot = instance_root_slot(fact.operand_type.identity, receiver);
+    auto *slot = instance_root_slot(schema, receiver, owner);
     return load_instance_root(slot, owner, fact.type);
   }
   SelectedPlace select_region_root(const Expression &written, Projection projection = Projection::target) {
     const auto &expr = ungrouped_expression(written);
     const auto &fact = checked_.at(&expr);
     const auto schema = fact.operand_type.identity;
-    auto *layout = regional_product_layout(schema);
+    const auto layout = graph_product_layout(schema);
     auto *owner = fact.region_holder ? load(storage_.at(*fact.region_holder))
                                     : emit_expression(*expr.children.front(), Projection::target);
     if (!reachable()) return {};
-    auto *base = region_address(owner, integer(0), llvm::ConstantExpr::getSizeOf(layout));
-    auto *member = b_.CreateStructGEP(layout, base, *fact.product_field);
+    auto *base = graph_root_address(owner, layout);
+    auto *member = graph_field_address(layout, base, *fact.product_field, owner);
     const auto &field = program_->schemas.at(schema).fields.at(*fact.product_field);
     if (projection != Projection::slot && field.stores_target())
-      member = load_regional_field(owner, member, field);
+      member = field.type.kind == Type::raw_extent ? load_stored_extent(member, owner)
+                                                  : load_regional_field(owner, member, field);
     return {member, owner};
   }
   SelectedPlace prepare_reference(const Expression &source) {
     if (!checked_.at(&source).prepared_reference) {
       auto *target = emit_expression(source, Projection::target);
-      return reachable() ? SelectedPlace{target, selected_owner(source)} : SelectedPlace{};
+      if (!reachable()) return {};
+      auto *owner = lexical_graph_owner(source);
+      return {target, owner ? owner : selected_owner(source)};
     }
+    if (lexical_graph_record(checked_.at(&source)))
+      implementation_gap(source.at, "a prepared lexical graph record returned by a call");
     const auto &expr = ungrouped_expression(source);
     const auto &fact = checked_.at(&expr);
     if (const auto *call = std::get_if<CheckedOperation::BorrowedCallOwner>(&fact.prepared_reference.value())) {
@@ -4456,7 +4586,8 @@ class LLVMEmission {
       if (!reachable()) return {};
       auto *base = checked_address(selected.address, parent, parent.at);
       if (fact.sum_constructor)
-        return {sum_field_address(base, *fact.sum_constructor, *fact.product_field), selected.owner};
+        return {sum_field_address(base, *fact.sum_constructor, *fact.product_field,
+                                  fact.regional_storage ? selected.owner : nullptr), selected.owner};
       auto *layout = product_layout(fact.operand_type.identity);
       return {b_.CreateStructGEP(layout, base, *fact.product_field), selected.owner};
     }
@@ -4477,6 +4608,26 @@ class LLVMEmission {
     if (!reachable()) return nullptr;
     return view ? checked_address(input, expr, expr.at) : input;
   }
+  llvm::Value *pack_scalar_loan(llvm::Value *address, const Expression &source) {
+    const auto &fact = checked_.at(&source);
+    auto *direct = pack_view(address, source);
+    if (fact.owners.size() != 1) return direct;
+    if (ungrouped_expression(source).kind == Expression::Kind::name && fact.binding) {
+      if (const auto &loan = bindings_.at(*fact.binding).regional_loan) {
+        auto *owner = load(loan->controller);
+        if (!loan->may_be_direct)
+          return b_.CreateInsertValue(empty_scalar(), regional_locator(owner, address), 0);
+        // The selection word is already in the transport's representation.
+        auto *locator = b_.CreateInsertValue(empty_scalar(), load(loan->offset), 0);
+        return b_.CreateSelect(b_.CreateIsNull(owner), direct, locator);
+      }
+    }
+    const auto owner = *fact.owners.begin();
+    if (fact.regional_storage || (region_controllers_ && region_controllers_->contains(owner)))
+      return b_.CreateInsertValue(empty_scalar(), regional_locator(selected_owner(source), address), 0);
+    return direct;
+  }
+
   llvm::Value *prepare_argument(const Expression &expr, size_t index,
                                 std::vector<llvm::Value *> *current_owners = nullptr, bool save_selection = false,
                                 llvm::AllocaInst *temporary_owner = nullptr) {
@@ -4485,13 +4636,16 @@ class LLVMEmission {
     const auto &argument = call.arguments.at(index);
     if (argument.literal_bits) return emit_scalar_literal(*argument.literal_bits, argument.type);
     const auto &operand = checked_.at(&child);
+    if ((call.callee || call.native_call) && lexical_graph_record(operand))
+      implementation_gap(child.at, "passing a lexical graph record to a callable");
     if (span_header(child)) return b_.CreateInsertValue(empty_scalar(), load(span_header(child)), 0);
     using Preparation = CheckedArgument::ReferencePreparation;
     const auto check_selected_target = [&](llvm::Value *target) {
       return argument.reference == Preparation::checked
           ? checked_address(target, true, child.checked_ref_argument.value()) : target;
     };
-    if (call.callee && program_->instances.at(*call.callee).frame.inputs.at(index).regional_record_owner) {
+    const auto *formal = call.callee ? &program_->instances.at(*call.callee).frame.inputs.at(index) : nullptr;
+    if (formal && formal->regional_record_owner) {
       if (!current_owners) throw std::logic_error("regional record argument lacks owner preparation");
       const auto selected = prepare_reference(child);
       if (!reachable()) return nullptr;
@@ -4584,6 +4738,7 @@ class LLVMEmission {
       value = checked_address(value, child, child.at);
     if (save_selection && argument.mode == ArgumentMode::borrowed_handle) value = snapshot_native_handle(value);
     if (text_type(argument.type)) return pack_view(check_selected_target(value), argument.type);
+    if (formal && formal->adaptive_scalar_owner) return pack_scalar_loan(check_selected_target(value), child);
     return pack_view(check_selected_target(value), child);
   }
   std::vector<llvm::Value *> prepare_arguments(const Expression &expr, llvm::Value *first_place = nullptr,
@@ -4674,42 +4829,47 @@ class LLVMEmission {
   struct AssignmentDestination {
     llvm::Value *slot = nullptr;
     llvm::Value *regional_owner = nullptr;
-    bool regional_nullable_field = false;
+    bool graph_field = false;
     llvm::Value *regional_offset = nullptr;
-    std::uint64_t regional_extent = 0;
+    llvm::Value *regional_extent = nullptr;
   };
   AssignmentDestination prepare_assignment_destination(const Expression &expr) {
     const auto &fact = checked_.at(&expr);
     const auto &written = ungrouped_expression(fact.argument(expr, 0));
     const auto &destination = checked_.at(&written);
+    if (expr.kind == Expression::Kind::rebind && written.kind == Expression::Kind::name && destination.binding) {
+      if (const auto &loan = bindings_.at(*destination.binding).regional_loan)
+        return {loan->offset, load(loan->controller)};
+    }
     if (expr.kind == Expression::Kind::transfer && written.kind == Expression::Kind::index &&
         destination.regional_storage) {
       const auto selected = select_indexed_place(written);
-      return {nullptr, selected.region, false, selected.position, selected.bytes};
+      return {nullptr, selected.region, false, selected.position, integer(selected.bytes)};
     }
     auto *prepared = prepare_argument(expr, 0);
     if (!reachable()) return {};
     auto *address = view_address(prepared);
+    auto *lexical = written.kind == Expression::Kind::field && destination.product_field
+        ? lexical_graph_owner(*written.children.front()) : nullptr;
     // Inline bits fields can live in a region without using its stored-reference encoding.
     if (expr.kind == Expression::Kind::transfer && written.kind == Expression::Kind::field &&
         destination.product_field && program_->bits_payload(destination.type) && destination.owners.size() == 1 &&
-        region_controllers_ && region_controllers_->contains(*destination.owners.begin())) {
-      auto *owner = selected_owner(written);
+        (lexical || (region_controllers_ && region_controllers_->contains(*destination.owners.begin())))) {
+      auto *owner = lexical ? lexical : selected_owner(written);
       const auto bytes = module_.getDataLayout().getTypeAllocSize(inline_layout(destination.type)).getFixedValue();
-      return {nullptr, owner, false, regional_locator(owner, address), bytes};
+      return {nullptr, owner, false, regional_locator(owner, address), integer(bytes)};
     }
-    auto *owner = expr.kind == Expression::Kind::rebind && fact.regional_storage ? selected_owner(expr) : nullptr;
+    auto *owner = expr.kind != Expression::Kind::rebind ? nullptr
+        : lexical ? lexical : fact.regional_storage ? selected_owner(expr) : nullptr;
     if (!owner) return {address, nullptr};
-    const bool nullable_field = destination.product_field &&
-        destination.operand_type.kind != Type::exception && fact.nullable_view;
     if (written.kind == Expression::Kind::field && destination.product_field &&
-        (destination.operand_type.kind == Type::product || destination.operand_type.kind == Type::region_schema)) {
-      auto *layout = regional_product_layout(destination.operand_type.identity);
-      auto *cell = layout->getElementType(*destination.product_field);
-      const auto bytes = module_.getDataLayout().getTypeAllocSize(cell).getFixedValue();
-      return {address, owner, nullable_field, regional_locator(owner, address), bytes};
+        destination.operand_type.kind != Type::exception) {
+      auto *bytes = checked_.at(&expr).operand_type.kind == Type::raw_extent
+          ? graph_size({stored_extent32_, stored_extent_}, owner)
+          : graph_geometry(graph_is_narrow(owner), 4, 8);
+      return {address, owner, true, regional_locator(owner, address), bytes};
     }
-    return {address, owner, nullable_field};
+    return {address, owner};
   }
   llvm::Value *prepare_assignment_source(const Expression &expr) {
     const auto &assignment = checked_.at(&expr);
@@ -4720,7 +4880,7 @@ class LLVMEmission {
   }
   llvm::Value *assign_prepared(const Expression &expr, AssignmentDestination prepared, llvm::Value *source) {
     auto *destination = prepared.regional_offset
-        ? region_address(prepared.regional_owner, prepared.regional_offset, integer(prepared.regional_extent))
+        ? region_address(prepared.regional_owner, prepared.regional_offset, prepared.regional_extent)
         : prepared.slot;
     if (expr.kind == Expression::Kind::transfer) {
       const auto &type = checked_.at(&expr).operand_type;
@@ -4731,10 +4891,11 @@ class LLVMEmission {
     }
     auto *target = view_address(source);
     if (checked_.at(&expr).operand_type.kind == Type::raw_extent)
-      return store_extent(destination, prepared.regional_owner, target);
-    if (prepared.regional_owner)
-      b_.CreateStore(regional_field_word(prepared.regional_owner, destination, target,
-                                       prepared.regional_nullable_field), destination);
+      return store_extent(destination, prepared.regional_owner, target, prepared.graph_field);
+    if (prepared.graph_field)
+      store_graph_edge(destination, prepared.regional_owner, regional_locator(prepared.regional_owner, target, 0));
+    else if (prepared.regional_owner)
+      b_.CreateStore(regional_locator(prepared.regional_owner, target), destination);
     else b_.CreateStore(target, destination);
     return target;
   }
@@ -5035,9 +5196,15 @@ class LLVMEmission {
     const bool select_place = result_view && projection == Projection::target && !discard;
     if (select_place && checked_.at(&expr).case_place_requires_read)
       implementation_gap(expr.at, "the selected case place has no proved lifetime beyond its arm");
-    auto *selected = emit_expression(subject, borrowed ? Projection::target : Projection::value);
+    auto *subject_value = emit_expression(subject, borrowed ? Projection::target : Projection::value);
     if (!reachable()) return nullptr;
     const bool regional = checked_.at(&expr).regional_storage;
+    const bool regional_subject = borrowed &&
+        (regional || (subject_type.kind == Type::sum && checked_.at(&subject).regional_storage));
+    auto *owner = lexical_graph_owner(subject);
+    if (!owner && regional_subject) owner = selected_owner(subject);
+    auto *offset = owner ? regional_locator(owner, subject_value) : nullptr;
+    auto *extent = owner ? graph_size(graph_target_layout(subject_type), owner) : nullptr;
     auto *join = block("case.join");
     auto *breaking = expr.case_breaks ? block("case.break") : nullptr;
     std::vector<std::pair<llvm::Value *, llvm::BasicBlock *>> incoming;
@@ -5051,6 +5218,7 @@ class LLVMEmission {
         continue;
       }
 
+      auto *selected = owner ? region_address(owner, offset, extent) : subject_value;
       auto *selected_arm = block("case.matched"), *next = block("case.next");
       const auto &checked = checked_.at(&item);
       const auto pattern = checked.case_pattern;
@@ -5091,6 +5259,9 @@ class LLVMEmission {
         if (binding.place) {
           auto *value = borrowed ? load_place(selected, subject) : selected;
           assign_place(storage_.at(*binding.place), value, receiver);
+        } else if (const auto &loan = bindings_.at(*binding.binding).regional_loan) {
+          b_.CreateStore(owner, loan->controller);
+          b_.CreateStore(offset, loan->offset);
         } else {
           b_.CreateStore(selected, bindings_.at(*binding.binding).reference_slot);
         }
@@ -5101,7 +5272,7 @@ class LLVMEmission {
         const auto constructor = *pattern.constructor;
         const auto ordinal = checked.case_payload_fields[i];
         const auto &member = program_->sums.at(constructor.sum).alternatives.at(constructor.alternative).fields.at(ordinal);
-        auto *field = sum_field_address(selected, constructor, ordinal, regional);
+        auto *field = sum_field_address(selected, constructor, ordinal, owner);
         if (binding.view) {
           auto *target = member.stores_target() ? sum_field_target(subject, member, field, regional) : field;
           b_.CreateStore(target, bindings_.at(*binding.binding).reference_slot);
@@ -5251,7 +5422,7 @@ class LLVMEmission {
     const auto constructor = *fact.sum_constructor;
     const auto &alternative = program_->sums.at(constructor.sum).alternatives.at(constructor.alternative);
     for (size_t index = 0; index < alternative.fields.size(); ++index) {
-      auto *field = sum_field_address(destination, constructor, index, fact.regional_storage);
+      auto *field = sum_field_address(destination, constructor, index, region);
       arguments.push_back(pack_view(field, alternative.fields[index].type));
     }
     const auto method = program_->instances.at(fact.callee.value()).method;
@@ -5270,15 +5441,18 @@ class LLVMEmission {
       arguments.push_back(b_.CreateInsertValue(carrier, b_.getInt32(tag(field.type)), 1));
     }
     const auto method = program_->instances.at(*fact.callee).method;
+    const auto graph = region ? graph_product_layout(fact.type.identity) : GraphLayout{layout, layout};
+    auto *offset = region ? regional_locator(region, destination) : nullptr;
     propagate(native_call(expr, methods_.at(method), method, std::move(arguments)));
+    if (!reachable()) return;
+    if (region) destination = region_address(region, offset, graph_size(graph, region));
     for (size_t i = 0; i < slots.size(); ++i) {
       auto *target = load(slots[i]);
-      if (region && fields[i].storage == PlaceKind::pointer) {
-        auto *field = b_.CreateStructGEP(layout, destination, i);
-        b_.CreateStore(regional_field_word(region, field, target, true), field);
+      if (region) {
+        auto *field = graph_field_address(graph, destination, i, region);
+        store_graph_edge(field, region, regional_locator(region, target, 0));
       } else {
-        auto *value = region ? regional_locator(region, target) : target;
-        b_.CreateStore(value, b_.CreateStructGEP(layout, destination, i));
+        b_.CreateStore(target, b_.CreateStructGEP(layout, destination, i));
       }
     }
   }
@@ -5473,8 +5647,11 @@ class LLVMEmission {
         release_result_owner(owner, true);
         return empty_scalar();
       }
-      if (projection == Projection::slot)
+      if (projection == Projection::slot) {
+        if (fact.binding && bindings_.at(*fact.binding).regional_loan)
+          implementation_gap(expr.at, "a caller binding slot for a retained regional loan");
         return fact.type.kind == Type::native_handle ? binding_address(*fact.binding, fact.place) : binding_slot(*fact.binding);
+      }
       auto *address = fact.regional_storage && fact.type == Type::string
           ? regional_target(selected_owner(expr), b_.CreateLoad(b_.getInt64Ty(), binding_slot(*fact.binding)), b_.getInt64Ty())
           : binding_address(*fact.binding, fact.place);
@@ -5810,7 +5987,8 @@ class LLVMEmission {
         auto *address = emit_expression(parent, Projection::target);
         if (!reachable()) return nullptr;
         address = checked_address(address, parent, expr.at);
-        auto *field = sum_field_address(address, *fact.sum_constructor, *fact.product_field, fact.regional_storage);
+        auto *field = sum_field_address(address, *fact.sum_constructor, *fact.product_field,
+                                        fact.regional_storage ? selected_owner(parent) : nullptr);
         const auto &member = program_->sums.at(fact.sum_constructor->sum).alternatives.at(
             fact.sum_constructor->alternative).fields.at(*fact.product_field);
         if (projection != Projection::slot && member.stores_target())
@@ -5826,13 +6004,13 @@ class LLVMEmission {
         address = checked_address(address, parent, expr.at);
         const auto schema = fact.operand_type.identity;
         const auto number = *fact.product_field;
-        auto *layout = fact.regional_storage ? regional_product_layout(schema) : product_layout(schema);
-        auto *slot = b_.CreateStructGEP(layout, address, number);
+        auto *owner = fact.regional_storage ? selected_owner(expr) : lexical_graph_owner(parent);
+        auto *slot = owner ? graph_field_address(graph_product_layout(schema), address, number, owner)
+                           : b_.CreateStructGEP(product_layout(schema), address, number);
         const auto &description = program_->schemas[schema].fields[number];
         llvm::Value *field = slot;
         if (projection != Projection::slot && description.stores_target()) {
-          if (fact.regional_storage) {
-            auto *owner = selected_owner(expr);
+          if (owner) {
             if (description.type.kind == Type::raw_extent) field = load_stored_extent(slot, owner);
             else if (program_->schemas[schema].placement_root_field == number)
               field = load_instance_root(slot, owner, description.type);
@@ -5883,11 +6061,16 @@ class LLVMEmission {
         const auto constructor = *fact.sum_constructor;
         const auto &layout = sum_layout(constructor.sum, fact.regional_storage);
         auto *owner = fact.regional_storage ? selected_owner(expr) : nullptr;
-        auto *address = allocate_aggregate(expr, layout.storage, owner);
+        const auto graph = owner ? graph_sum_layout(constructor.sum) : GraphLayout{layout.storage, layout.storage};
+        auto *address = owner ? reserve_graph_row(owner, graph, expr.at) : allocate_aggregate(expr, layout.storage);
+        auto *offset = owner ? regional_locator(owner, address) : nullptr;
+        const auto current = [&] {
+          return owner ? region_address(owner, offset, graph_size(graph, owner)) : address;
+        };
         if (expr.constructor_arguments) {
           auto arguments = prepare_arguments(expr);
           if (!reachable()) return nullptr;
-          emit_sum_initializer(expr, address, owner, std::move(arguments));
+          emit_sum_initializer(expr, current(), owner, std::move(arguments));
           if (!reachable()) return nullptr;
         } else {
           const auto items = expr.initializer_items();
@@ -5899,22 +6082,24 @@ class LLVMEmission {
             const auto index = fact.sum_initializers[i];
             const auto &member = alternative.fields.at(index);
             const auto &type = member.type;
-            auto *field = sum_field_address(address, constructor, index, fact.regional_storage);
+            const auto field_address = [&] { return sum_field_address(current(), constructor, index, owner); };
             if (member.direct_text_place()) {
-              emit_text_transfer(item, field);
+              emit_text_transfer(item, field_address());
               if (!reachable()) return nullptr;
               continue;
             }
             if (member.stores_target()) {
               auto *target = emit_expression(input, Projection::target);
               if (!reachable()) return nullptr;
-              auto *value = owner ? regional_field_word(owner, field, target, member.storage == PlaceKind::pointer) : target;
-              b_.CreateStore(value, field);
+              auto *field = field_address();
+              if (owner) store_graph_edge(field, owner, regional_locator(owner, target, 0));
+              else b_.CreateStore(target, field);
               continue;
             }
             const bool aggregate = inline_aggregate_type(type);
             auto *value = aggregate ? emit_aggregate_source(input) : emit_expression(input);
             if (!reachable()) return nullptr;
+            auto *field = field_address();
             if (aggregate) b_.CreateCall(bits_transfer(type), {field, value});
             else {
               const auto &source = checked_.at(&input).type;
@@ -5924,7 +6109,8 @@ class LLVMEmission {
           }
         }
         const auto tag = layout.alternatives.at(constructor.alternative).tag;
-        b_.CreateStore(integer(tag), b_.CreateStructGEP(layout.storage, address, 0));
+        address = current();
+        b_.CreateStore(integer(tag), address);
         return discard ? empty_scalar() : address;
       }
       if (fact.text_allocation) {
@@ -5961,17 +6147,26 @@ class LLVMEmission {
       }
       if (fact.operand_type.kind == Type::product) {
         const auto schema = fact.operand_type.identity;
-        auto *owner = fact.regional_storage ? selected_owner(expr) : nullptr;
+        auto *lexical = lexical_graph_owner(expr);
+        auto *owner = fact.regional_storage ? selected_owner(expr) : lexical;
         auto *layout = owner ? regional_product_layout(schema) : product_layout(schema);
-        auto *address = allocate_aggregate(expr, layout, owner);
+        const auto graph = owner ? graph_product_layout(schema) : GraphLayout{layout, layout};
+        llvm::Value *address;
+        if (lexical) {
+          if (fact.callee) implementation_gap(expr.at, "a lexical graph record constructed by an initializer call");
+          const auto &data = module_.getDataLayout();
+          auto *bytes = integer(data.getTypeAllocSize(graph.narrow).getFixedValue());
+          auto *offset = reserve_span(lexical, bytes, data.getABITypeAlign(graph.narrow).value(), expr.at);
+          address = region_address(lexical, offset, bytes);
+        } else address = owner ? reserve_graph_row(owner, graph, expr.at) : allocate_aggregate(expr, layout);
         // A field initializer can grow the backing before the product is published.
-        auto *offset = owner && !fact.callee && !discard ? regional_locator(owner, address) : nullptr;
+        auto *offset = owner && !discard ? regional_locator(owner, address) : nullptr;
         if (const auto *root = std::get_if<CheckedOperation::PlacementRoot>(&fact.selected_root))
           capture_placement_root(*root, schema, address, owner);
         if (fact.callee) emit_product_initializer(expr, address, layout, owner);
         else emit_product_initializers(expr, address, owner);
         if (!reachable()) return nullptr;
-        if (offset) address = region_address(owner, offset, llvm::ConstantExpr::getSizeOf(layout));
+        if (offset) address = region_address(owner, offset, graph_size(graph, owner));
         return discard ? empty_scalar() : address;
       }
       llvm::Value *address;
@@ -6055,14 +6250,17 @@ class LLVMEmission {
   }
 
   void emit_product_fields(const Expression &expr, size_t schema_id, llvm::StructType *layout,
-                           llvm::Value *address, llvm::Value *regional_owner, bool slot_relative_nullable = true) {
+                           llvm::Value *address, llvm::Value *regional_owner, bool graph_storage = true) {
     const auto &schema = program_->schemas.at(schema_id);
     const auto &data = module_.getDataLayout();
+    const bool backed = regional_owner && graph_storage;
+    const auto graph = backed ? graph_product_layout(schema_id) : GraphLayout{layout, layout};
     auto *row_offset = regional_owner ? regional_locator(regional_owner, address) : nullptr;
+    auto *bytes = graph_size(graph, regional_owner);
     const auto field_address = [&](size_t index) {
-      auto *row = row_offset ? region_address(regional_owner, row_offset,
-          integer(data.getTypeAllocSize(layout).getFixedValue())) : address;
-      return b_.CreateStructGEP(layout, row, index);
+      auto *row = row_offset ? region_address(regional_owner, row_offset, bytes) : address;
+      return backed ? graph_field_address(graph, row, index, regional_owner)
+                    : b_.CreateStructGEP(layout, row, index);
     };
     for (const auto &initializer : expr.initializer_items()) {
       const auto &input = *initializer->children.back();
@@ -6074,19 +6272,17 @@ class LLVMEmission {
         if (member.type.kind == Type::raw_extent) {
           auto *descriptor = emit_expression(input, Projection::target);
           if (!reachable()) return;
-          store_extent(field_address(index), regional_owner, descriptor);
+          store_extent(field_address(index), regional_owner, descriptor, backed);
           continue;
         }
-        const bool nullable = slot_relative_nullable && member.storage == PlaceKind::pointer;
         llvm::Value *target;
         if (write.initialize_nested_product) {
-          auto *target_layout = regional_product_layout(member.type.identity);
-          target = reserve_regional_row(regional_owner, target_layout, input.at);
+          const auto target_graph = graph_product_layout(member.type.identity);
+          target = reserve_graph_row(regional_owner, target_graph, input.at);
           auto *target_offset = regional_locator(regional_owner, target);
           emit_product_initializers(input, target, regional_owner);
           if (!reachable()) return;
-          target = region_address(regional_owner, target_offset,
-              integer(data.getTypeAllocSize(target_layout).getFixedValue()));
+          target = region_address(regional_owner, target_offset, graph_size(target_graph, regional_owner));
         } else if (write.initialize_nested_array) {
           target = emit_array_construction(input, false, regional_owner);
           if (!reachable()) return;
@@ -6103,11 +6299,14 @@ class LLVMEmission {
           if (!reachable()) return;
         }
         auto *slot = field_address(index);
-        b_.CreateStore(regional_field_word(regional_owner, slot, target, nullable), slot);
+        if (backed) store_graph_edge(slot, regional_owner, regional_locator(regional_owner, target, 0));
+        else b_.CreateStore(regional_locator(regional_owner, target), slot);
       } else if (member.direct_text_place()) {
         emit_text_transfer(*initializer, field_address(index));
       } else if (write.initialize_nested_product) {
-        emit_product_initializers(input, field_address(index), regional_owner);
+        auto *nested_layout = regional_owner ? regional_product_layout(member.type.identity)
+                                              : product_layout(member.type.identity);
+        emit_product_fields(input, member.type.identity, nested_layout, field_address(index), regional_owner, backed);
       } else if (direct && inline_aggregate_type(member.type)) {
         auto *value = emit_aggregate_source(input);
         if (!reachable()) return;
@@ -6303,6 +6502,8 @@ class LLVMEmission {
     allocation_capabilities_.clear();
     lexical_allocations_ = nullptr;
     lexical_span_frame_ = span_frame;
+    if (span_frame && span_frame->unrepresented_record_use)
+      implementation_gap(span_frame->unrepresented_record_use->at, "this use of a movable lexical graph place");
     span_headers_.clear();
     if (span_frame)
       for (const auto &binding : span_frame->array_bindings)
@@ -6346,9 +6547,7 @@ class LLVMEmission {
     bindings_.clear();
     for (const auto &binding : bindings) bindings_.push_back({binding.value_binding});
     const auto make_regional_loan = [&](const Type &type) {
-      const auto bytes =
-          module_.getDataLayout().getTypeAllocSize(regional_field_target_layout(type)).getFixedValue();
-      return RegionalLoan{slot(b_.getPtrTy(), "region.loan.owner"), slot(b_.getInt64Ty(), "region.loan.offset"), bytes};
+      return RegionalLoan{slot(b_.getPtrTy(), "region.loan.owner"), slot(b_.getInt64Ty(), "region.loan.offset"), type};
     };
     for (size_t i = 0; i < frame.inputs.size(); ++i) {
       const auto &input = frame.inputs[i];
@@ -6357,6 +6556,15 @@ class LLVMEmission {
       if (input.regional_record_owner) {
         auto loan = make_regional_loan(place.type);
         b_.CreateStore(owner_identities_.at(*input.regional_record_owner), loan.controller);
+        b_.CreateStore(b_.CreateExtractValue(arguments_[i], 0), loan.offset);
+        binding.regional_loan = loan;
+      } else if (input.adaptive_scalar_owner) {
+        auto loan = make_regional_loan(place.type);
+        loan.may_be_direct = true;
+        // These private scalar formals use a zero tag for the selected locator.
+        auto *locator = b_.CreateIsNull(b_.CreateExtractValue(arguments_[i], 1));
+        auto *owner = owner_identities_.at(*input.adaptive_scalar_owner);
+        b_.CreateStore(b_.CreateSelect(locator, owner, null_pointer()), loan.controller);
         b_.CreateStore(b_.CreateExtractValue(arguments_[i], 0), loan.offset);
         binding.regional_loan = loan;
       }
@@ -6370,7 +6578,8 @@ class LLVMEmission {
       auto &binding = bindings_[i];
       const auto &declaration = bindings[i];
       if (span_headers_.contains(i) || binding.regional_loan) continue;
-      if (declaration.retained_regional_target && !declaration.native_reference_slot) {
+      if ((span_frame && span_frame->record_bindings.contains(i)) || declaration.regional_case_record ||
+          (declaration.retained_regional_target && !declaration.native_reference_slot)) {
         binding.regional_loan = make_regional_loan(declaration.type);
         continue;
       }
@@ -6380,7 +6589,7 @@ class LLVMEmission {
     for (size_t i = 0; i < arguments_.size(); ++i) {
       const auto &input = frame.inputs[i];
       const auto place = input.place, binding = storage.at(place).binding;
-      if (input.binding_slot || input.regional_record_owner) continue;
+      if (input.binding_slot || input.regional_record_owner || input.adaptive_scalar_owner) continue;
       if (const auto header = span_headers_.find(binding); header != span_headers_.end()) {
         b_.CreateStore(b_.CreateExtractValue(arguments_[i], 0), header->second);
         continue;

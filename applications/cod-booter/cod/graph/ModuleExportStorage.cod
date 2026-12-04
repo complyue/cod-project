@@ -39,6 +39,14 @@ export func sum_type() -> UInt8 { return 39:UInt8; }
 export func constructor_type() -> UInt8 { return 40:UInt8; }
 
 export enum AggregateStorage:UInt8 { UnprovedAggregate, CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate, }
+
+# A completed header gives the allocation geometry. A field row also gives
+# its byte position in that header's layout. A zero size is unavailable.
+export data BackedLayout {
+    size32:UInt64, align32:UInt64, offset32:UInt64,
+    size64:UInt64, align64:UInt64, offset64:UInt64,
+}
+
 export enum InterfaceCallableKind:UInt8 { NoCallableKind, CheckedFunction, CheckedProcedure, }
 export enum SourceWriter:UInt8 { NoSourceWriter, ProductWriter, AggregateWriter, ParserWriter, ArrayInspector, WorkspaceWriter, }
 export enum ArrayReadCompletion:UInt8 { NoArrayRead, CheckedArrayRead, ArrayReadMayFailBounds, }
@@ -251,6 +259,7 @@ export data ModuleInterfaceRow {
     # makes its field offsets available.
     object_words:UInt64,
     object_offset:UInt64,
+    backed:BackedLayout,
     exception_schema:ExceptionSchema,
     field_mode:FormalMode,
     scalar_object_body:bool,
@@ -267,7 +276,7 @@ export data ModuleInterfaceRow {
     # A closed array formal's type identity selects its published type term.
     closed_member_parameter:bool,
     regional_owner_required:bool,
-    record_locator:bool,
+    storage_locator:bool,
     no_user_nominal_exit:bool,
 }
 export type InterfaceRow =: UInt64
@@ -314,6 +323,12 @@ export func write_interface_header(row:ModuleInterfaceRow in R, defining_module:
     row.declared_c <- false;
     row.object_words <- 0:UInt64;
     row.object_offset <- 0:UInt64;
+    row.backed.size32 <- 0:UInt64;
+    row.backed.align32 <- 0:UInt64;
+    row.backed.offset32 <- 0:UInt64;
+    row.backed.size64 <- 0:UInt64;
+    row.backed.align64 <- 0:UInt64;
+    row.backed.offset64 <- 0:UInt64;
     row.exception_schema <- (OrdinarySchema:ExceptionSchema);
     row.field_mode <- ValueFormal;
     row.scalar_object_body <- false;
@@ -330,7 +345,7 @@ export func write_interface_header(row:ModuleInterfaceRow in R, defining_module:
     row.source_allocates <- false;
     row.closed_member_parameter <- false;
     row.regional_owner_required <- false;
-    row.record_locator <- false;
+    row.storage_locator <- false;
     row.no_user_nominal_exit <- false;
     return;
 }
@@ -364,6 +379,8 @@ export func write_payload_row(interfaces:ModuleInterfaces in I, row:UInt64, modu
     where {owner I, const owner P} {
     interfaces[row:InterfaceRow] <- make ModuleInterfaceRow {
         object_words <- 0:UInt64; object_offset <- 0:UInt64; declared_c <- false;
+        backed <- make BackedLayout { size32 <- 0:UInt64; align32 <- 0:UInt64; offset32 <- 0:UInt64;
+            size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64 };
         defining_module <- module; declaration <- declaration; entry_count <- entries; owner_count <- 0:UInt64;
         interface_kind <- kind; result_kind <- 0:UInt8; element_kind <- 0:UInt8; array_index_kind <- 0:UInt8;
         value_kind <- if (kind == 0:UInt8) { constructor_type() } else { 0:UInt8 };
@@ -378,7 +395,7 @@ export func write_payload_row(interfaces:ModuleInterfaces in I, row:UInt64, modu
         exception_schema <- (OrdinarySchema:ExceptionSchema); field_mode <- ValueFormal;
         scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- (NoArrayRead:ArrayReadCompletion); source_numeric_fault <- false; source_writer <- (NoSourceWriter:SourceWriter); object_view <- make NoCallableObjectView {};
         array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
-        closed_member_parameter <- false; regional_owner_required <- false; record_locator <- false; no_user_nominal_exit <- false;
+        closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; no_user_nominal_exit <- false;
         array_slot_failures <- make ByteArrayFailures {
             bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
         }
@@ -390,6 +407,8 @@ export func write_object_view(interfaces:ModuleInterfaces in I, at:UInt64, publi
     view:const CallableObjectView in V) -> void where {owner I, const owner V} {
     interfaces[at:InterfaceRow] <- make ModuleInterfaceRow {
         object_words <- 0:UInt64; object_offset <- 0:UInt64; declared_c <- false;
+        backed <- make BackedLayout { size32 <- 0:UInt64; align32 <- 0:UInt64; offset32 <- 0:UInt64;
+            size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64 };
         defining_module <- publisher; declaration <- no_node(); entry_count <- 0:UInt64; owner_count <- 0:UInt64;
         interface_kind <- callable_view_interface(); result_kind <- 0:UInt8; element_kind <- 0:UInt8; array_index_kind <- 0:UInt8; value_kind <- 0:UInt8;
         type_module <- 0:UInt64; type_identity <- 0:UInt64; owner_role <- no_node();
@@ -403,7 +422,7 @@ export func write_object_view(interfaces:ModuleInterfaces in I, at:UInt64, publi
         scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- (NoArrayRead:ArrayReadCompletion); source_numeric_fault <- false; source_writer <- (NoSourceWriter:SourceWriter);
         object_view <- view;
         array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
-        closed_member_parameter <- false; regional_owner_required <- false; record_locator <- false; no_user_nominal_exit <- false;
+        closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; no_user_nominal_exit <- false;
         array_slot_failures <- make ByteArrayFailures {
             bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
         }
