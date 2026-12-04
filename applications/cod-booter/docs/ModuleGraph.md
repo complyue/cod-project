@@ -2,6 +2,8 @@
 
 ## Design authority
 
+R109 places the workspace budget on the [intrinsic region acquisition](../../../design/ConstructionAndAcquisition.md#arguments-to-built-in-region-construction). R108 is **continued** for the fixed workspace, total byte limit and factory cleanup. The object driver and both readers migrate together. [P-856](../../../design/DesignAuthorityRegistry.md#p-856)
+
 R108 applies [P-853](../../../design/DesignAuthorityRegistry.md#p-853) to the graph workspace constructor and its byte accounting. R107 is **continued** for canonical lookup, graph-local identity and admission on failure. [Decision](../../../CHANGELOG.md#h-backed-graph-ptr-bits-20261203)
 
 R107 **continues** r106 and P-680/P-681. The [module index](#module-index-and-visit-policy) can reuse a completed canonical-path lookup through source opening. Exact string identity, graph-local visits, capacity checks and failure ordering govern insertion. [Review record](../../../CHANGELOG.md#k-canonical-path-miss-20261203)
@@ -376,17 +378,17 @@ Verify the original function through declaration checking and provider generatio
 
 ### Parsing the graph region
 
-The real object driver declares a structural root schema and later acquires one instance. The CoD parser distinguishes the named schema, the owning local declaration and its RHS expression. For example, this smaller driver has the same forms:
+The object driver declares a structural root schema and later acquires one instance. With the intrinsic argument list, the smaller driver below gets its schema from the owning declaration. Migrate the [graph factory](../cod/ObjectCompiler.cod) when both readers accept this form.
 
 ```cod
 region GraphRoot { used:UInt64, next_revision:UInt64 }
-own region graph:GraphRoot <- make region GraphRoot(budget -> max_backing_size) {
+own region graph:GraphRoot <- make region(budget -> max_backing_size) {
     used <- 0u64;
     next_revision <- 1u64;
 };
 ```
 
-In the module parser recognize the `region Name {` heading. Reuse the field reader for the shared root syntax, retaining each field’s name, type, qualifiers and source order under the schema. In the expression parser preserve the local holder name, ownership, annotation and transfer operand. Represent acquisition separately with the named schema, allocator option labels and expressions in written order, and an ordered initializer block. If the construction-local binder spelling is parsed, keep its declaration and span distinct from the receiving holder. The block uses ordinary ordered syntax, including repeated writes. Keep revision-bound links and spans through the closing brace. Existing native handle construction, exception capacity placement, product declarations and `make T in graph` retain their own syntax roles. [Region construction and named root initializers](../../../design/ConstructionAndAcquisition.md#region-construction-and-named-root-initializers)
+In the module parser recognize the `region Name {` heading. Reuse the field reader for the shared root syntax, retaining each field’s name, type, qualifiers and source order under the schema. In the expression parser preserve the local holder name, ownership, annotation and transfer operand. Keep the acquisition options and their expressions in written order, along with the ordered root initializer block. Bind the schema supplied by the receiving context or explicitly written on the construction. If the construction-local binder spelling is parsed, keep its declaration and span distinct from the receiving holder. The block uses ordinary ordered syntax, including repeated writes. Keep revision-bound links and spans through the closing brace. Existing native handle construction, exception capacity placement, product declarations and `make T in graph` retain their own syntax roles. [Region construction and named root initializers](../../../design/ConstructionAndAcquisition.md#region-construction-and-named-root-initializers)
 
 Inspect all fields of the actual `GraphRoot` in `ObjectCompiler.cod`, the holder and its acquisition, and the runtime capacity operand. Check empty braces, a missing arrow or allocator label, a missing closing brace and the wrong binding operator for an owning holder. Distinguish a malformed construct from well-formed syntax with a mismatched schema or an uninitialized root. Schema resolution, readiness, ownership transfer and execution belong to the checker and backend. Until supported there, reject at the recognized source before publishing or emitting anything. Passing the original line 17 heading establishes parser progress only.
 
@@ -1202,7 +1204,7 @@ using "std:compiler-workspace" workspace_limit;
 
 func fresh_graph() -> own region :GraphRoot {
     const val graph_budget <- 64u64 * 1024u64 * 1024u64;
-    return make region GraphRoot(workspace_limit(graph_budget) -> max_backing_size) {
+    return make region(workspace_limit(graph_budget) -> max_backing_size) {
         used <- 0u64; key_used <- 0u64; next_revision <- 1u64;
         export_used <- 0u64; interface_used <- 0u64; spelling_used <- 0u64;
         command_used <- 0u64; unit_used <- 0u64; literal_used <- 0u64; function_used <- 0u64;

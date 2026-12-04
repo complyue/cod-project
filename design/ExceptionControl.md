@@ -1,8 +1,10 @@
 # CoD exception control and regional cleanup
 
-Design revision: 161 · Recorded: 2026-12-03 · Status: confirmed bounded exception, lifecycle, scope, defer and return contracts; full-scope control and live lexical input contracts; current implementation availability is recorded in the source capability reference.
+Design revision: 162 · Recorded: 2026-12-04 · Status: confirmed bounded exception, lifecycle, scope, defer and return contracts; full-scope control and live lexical input contracts; current implementation availability is recorded in the source capability reference.
 
 ## Design authority
+
+R162 applies the [intrinsic region argument list](ConstructionAndAcquisition.md#arguments-to-built-in-region-construction) to the protected packet construction. R161 is **continued** for failure at acquisition and cleanup before the handler. [P-856](DesignAuthorityRegistry.md#p-856)
 
 R161 aligns the [dedicated exception batch](#enumerating-and-taking-deferred-failures) with the [first-edition collection operations](CollectionsAndBuiltinContainers.md#first-edition-scope). R160 and D-17-AGGREGATE-OWNERSHIP are **continued** for FIFO order, per-member borrows and single-owner handoff. [Collection design review](../CHANGELOG.md#k-collection-literal-alignment-20261203)
 
@@ -1390,7 +1392,7 @@ The exception identities are explicitly selected into the module before use:
 ```text
 try {
   own region packet:Packet <-
-    make region Packet(bytes -> capacity_hint) { sequence <- initial };
+    make region(bytes -> capacity_hint) { sequence <- initial };
   process_packet(packet)
 } catch (error : const OutOfMemoryError) {
   handle_allocation_failure(error)
