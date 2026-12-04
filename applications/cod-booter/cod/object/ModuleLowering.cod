@@ -52,7 +52,7 @@ using "./LexicalSpanPlan.cod" { LexicalSpanPlan, prepare_lexical_span, place_lex
 using "./../semantics/AggregateSchemas.cod" { AggregateFacts, graph_scalar_size };
 using "./../semantics/GenericBodyChecking.cod" {
     GenericPlace, GenericObjectBodies, GenericBodyOperations, GenericBodyOperation {
-        AllocateGenericProduct, BindGenericPointer, TransferGenericValue, SelectGenericPointer, ReturnGenericPointer, ReturnGenericLayout, GenericFormalPlacement,
+        AllocateGenericProduct, BindGenericPointer, TransferGenericValue, SelectGenericPointer, ReturnGenericPointer, ReturnGenericLayout, ReturnGenericCountedLayout, GenericFormalPlacement,
     },
 };
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFacts;
@@ -4857,6 +4857,17 @@ func select_extent_fit(code:NativeCommands in C, plan:NativePlan in P, state:Low
     position(code, plan, state, done)
 }
 
+func measure_counted_layout(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    result:UInt64, count:UInt64, stride:UInt64, source_at:UInt64) -> void where {owner C, owner P, owner R} {
+    val factor <- new_slot(plan);
+    val header <- new_slot(plan);
+    emit(code, plan, word_constant(), factor, stride);
+    emit(code, plan, word_constant(), header, 16:UInt64);
+    val fits <- array_count_fits(code, plan, count, stride, 16:UInt64);
+    guard_word(code, plan, state, fits, true, invalid_capacity_identity(), source_at);
+    measure_array_extent(code, plan, result, count, factor, header)
+}
+
 func lower_raw_layout(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in I, facts:const OperandFacts in F, sites:const CompletionSites in S,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
@@ -4885,13 +4896,8 @@ func lower_raw_layout(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
     lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, count.item);
     if (!state.live || plan.diagnostic != 0:UInt8) return;
-    val factor <- new_slot(plan);
-    val header <- new_slot(plan);
-    emit(code, plan, word_constant(), factor, element_stride);
-    emit(code, plan, word_constant(), header, 16:UInt64);
-    val fits <- array_count_fits(code, plan, slot(count.item), element_stride, 16:UInt64);
-    guard_word(code, plan, state, fits, true, invalid_capacity_identity(), syntax_first(nodes, state.syntax_used, at));
-    measure_array_extent(code, plan, slot(at), slot(count.item), factor, header)
+    measure_counted_layout(code, plan, state, slot(at), slot(count.item), element_stride,
+        syntax_first(nodes, state.syntax_used, at))
 }
 
 func lower_array_fit(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
@@ -5630,6 +5636,10 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
                     };
                     _ -> { plan.diagnostic <- invalid_native_module(); return }
                 }
+            };
+            ReturnGenericCountedLayout { val count <-, val element_bytes <-, val source_offset <-, } -> {
+                measure_counted_layout(code, plan, state, returned_word(), frame.base + count, element_bytes, source_offset);
+                finish_block(code, plan, state, state.return_target)
             };
             ReturnGenericPointer { val input <-, } -> {
                 operand <- lower_generic_place(code, plan, state, frame, input);
@@ -9676,12 +9686,10 @@ func generic_command_capacity(bodies:const GenericObjectBodies in G, count:UInt6
         formals <- bodies[at].body.formals;
         if (formals >= no_node() - 16:UInt64 || formals + 16:UInt64 >= no_node() - total) return no_node();
         total <- total + 16:UInt64 + formals;
-        if (bodies[at].body.storage_role != no_node() || bodies[at].body.placements != 0:UInt64) {
-            # A link binding can decode its source and then encode its destination.
-            operations <- bodies[at].body.past_operation - bodies[at].body.first_operation;
-            if (operations >= (no_node() - total) / 48:UInt64) return no_node();
-            (total <- total + operations * 48:UInt64):void
-        }
+        # An operation can emit both a failure path and its normal path.
+        operations <- bodies[at].body.past_operation - bodies[at].body.first_operation;
+        if (operations >= (no_node() - total) / 48:UInt64) return no_node();
+        (total <- total + operations * 48:UInt64):void
     };
     return total
 }

@@ -1,4 +1,4 @@
-using "./NameResolution.cod" { builtin_u64, builtin_void, builtin_f32, builtin_f64, record_type, source_call_scalar };
+using "./NameResolution.cod" { builtin_u8, builtin_u32, builtin_u64, numeric_brand_type, builtin_void, builtin_f32, builtin_f64, record_type, source_call_scalar };
 using "./../syntax/ParserStorage.cod" { no_node, FormalMode, FormalMode { ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal } };
 using "./GenericTypes.cod" {
     Products, TypeKeys, TypeKey, MemberFields, MemberField, TypeCategory,
@@ -11,9 +11,11 @@ using "./../graph/ModuleExportStorage.cod" {
     ModuleInterfaces, sum_type,
     RecipeResultMode { ValueRecipe, PointerRecipe },
     InterfacePayload { RecipeParameter, RecipeApplication, RecipeTypeParameter, RecipeBuiltin,
-        RecipeFormal, RecipeOwner, RecipeResult, RecipeBodyOperand, RecipeBodyRawTarget, RecipeBodyLayoutReturn, RecipeBodyMake, RecipeBodyInitialize, RecipeBodyStore,
+        RecipeFormal, RecipeOwner, RecipeResult, RecipeBodyOperand, RecipeBodyRawTarget, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyMake, RecipeBodyInitialize, RecipeBodyStore,
         RecipeBodyCase, RecipeBodyReturn, RecipeBodyRefArm, RecipeBodyEnd },
 };
+
+enum LayoutRequestKind:UInt8 { NoLayoutRequest, FixedLayoutRequest, ArrayLayoutRequest, }
 
 data BodyValue {
     binding:UInt64,
@@ -31,7 +33,7 @@ data BodyValue {
     field:UInt64,
     origin:UInt64,
     lexical_fields:bool,
-    raw_request:bool,
+    raw_request:LayoutRequestKind,
     layout_owner:bool,
 }
 array BodyValues[UInt64]:BodyValue;
@@ -58,6 +60,7 @@ export data GenericBodyOperation =
     SelectGenericPointer { subject:GenericPlace, reception:UInt64, present:UInt64, past:UInt64, } |
     ReturnGenericPointer { input:GenericPlace, } |
     ReturnGenericLayout { type:TypeKey, owner_formal:UInt64, alignment:bool, } |
+    ReturnGenericCountedLayout { count:UInt64, element_bytes:UInt64, source_offset:UInt64, } |
     GenericFormalPlacement { formal:UInt64, role:UInt64, receives_view:bool, checks_fields:bool, layout_owner:bool, };
 export array GenericBodyOperations[UInt64]:GenericBodyOperation;
 
@@ -190,7 +193,7 @@ func read_body_place(products:const Products in M, fields:const MemberFields in 
     binding:UInt64, field:UInt64, result:BodyValue in R) -> bool
     where {const owner M, owner V, owner R} {
     val slot <- body_binding(values, count, binding);
-    if (slot == no_node() || values[slot].raw_request) return false;
+    if (slot == no_node() || values[slot].raw_request != (NoLayoutRequest:LayoutRequestKind)) return false;
     copy_body_value(values[slot], result);
     result.slot <- slot;
     result.field <- no_node();
@@ -373,12 +376,12 @@ func finish_body_make(rows:const ModuleInterfaces in I, products:const Products 
     ref destination = make BodyValue {
         binding <- no_node(); category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node();
         mode <- ValueFormal; role <- role; owner_formal <- owner_formal(values, cursor.formals, role); readonly <- false; can_rebind <- true; field_place <- false;
-        slot <- no_node(); field <- no_node(); origin <- no_node(); lexical_fields <- false; raw_request <- false; layout_owner <- false
+        slot <- no_node(); field <- no_node(); origin <- no_node(); lexical_fields <- false; raw_request <- (NoLayoutRequest:LayoutRequestKind); layout_owner <- false
     };
     ref input = make BodyValue {
         binding <- no_node(); category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node();
         mode <- ValueFormal; role <- no_node(); owner_formal <- no_node(); readonly <- false; can_rebind <- false; field_place <- false;
-        slot <- no_node(); field <- no_node(); origin <- no_node(); lexical_fields <- false; raw_request <- false; layout_owner <- false
+        slot <- no_node(); field <- no_node(); origin <- no_node(); lexical_fields <- false; raw_request <- (NoLayoutRequest:LayoutRequestKind); layout_owner <- false
     };
     cursor.next <- end;
     val row <- no_node();
@@ -401,7 +404,7 @@ func finish_body_make(rows:const ModuleInterfaces in I, products:const Products 
                 values[output].readonly <- false;
                 values[output].can_rebind <- false;
                 values[output].field_place <- false;
-                values[output].raw_request <- false;
+                values[output].raw_request <- (NoLayoutRequest:LayoutRequestKind);
                 cursor.values <- output + 1:UInt64;
                 if (cursor.values > cursor.slots) { (cursor.slots <- cursor.values):void };
                 (cursor.allocation <- role):void;
@@ -444,7 +447,7 @@ func finish_body_case(rows:const ModuleInterfaces in I, products:const Products 
     ref subject = make BodyValue {
         binding <- no_node(); category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node();
         mode <- ValueFormal; role <- no_node(); owner_formal <- no_node(); readonly <- false; can_rebind <- false; field_place <- false;
-        slot <- no_node(); field <- no_node(); origin <- no_node(); lexical_fields <- false; raw_request <- false; layout_owner <- false
+        slot <- no_node(); field <- no_node(); origin <- no_node(); lexical_fields <- false; raw_request <- (NoLayoutRequest:LayoutRequestKind); layout_owner <- false
     };
     if (!read_body_operand(rows, products, fields, values, cursor, subject) ||
         subject.category != ConcreteProductType || subject.mode != PointerFormal) return false;
@@ -481,7 +484,7 @@ func finish_body_case(rows:const ModuleInterfaces in I, products:const Products 
     values[incoming].mode <- ReferenceFormal;
     values[incoming].can_rebind <- false;
     values[incoming].field_place <- false;
-    values[incoming].raw_request <- false;
+    values[incoming].raw_request <- (NoLayoutRequest:LayoutRequestKind);
     cursor.values <- incoming + 1:UInt64;
     if (cursor.values > cursor.slots) { (cursor.slots <- cursor.values):void };
     cursor.next <- end;
@@ -502,10 +505,31 @@ func register_raw_request(rows:const ModuleInterfaces in I, products:const Produ
     val output <- cursor.values;
     val controller <- owner_formal(values, cursor.formals, role);
     if (output >= values.size || controller == no_node()) return false;
-    val end <- read_body_type(rows, products, arguments, cursor.first, cursor.past, cursor.anchor, cursor.next, values[output]);
+    if (cursor.next >= cursor.past) return false;
+    val term <- cursor.next;
+    # The intrinsic array recipe uses an absent source declaration in module zero.
+    val array <- case rows[term:InterfaceRow].payload of {
+        RecipeApplication { val defining_module <-, val declaration <-, val arity <- arguments, } ->
+            defining_module == 0:UInt64 && declaration == no_node() && arity == 2:UInt64;
+        _ -> false
+    };
+    val target <- if (array) { term + 1:UInt64 } else { term };
+    val end <- read_body_type(rows, products, arguments, cursor.first, cursor.past, cursor.anchor, target, values[output]);
     if (end == no_node()) return false;
+    if (array) {
+        ref index = make BodyValue {
+            binding <- no_node(); category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node();
+            mode <- ValueFormal; role <- no_node(); owner_formal <- no_node(); readonly <- false; can_rebind <- false;
+            field_place <- false; slot <- no_node(); field <- no_node(); origin <- no_node(); lexical_fields <- false;
+            raw_request <- (NoLayoutRequest:LayoutRequestKind); layout_owner <- false
+        };
+        end <- read_body_type(rows, products, arguments, cursor.first, cursor.past, cursor.anchor, end, index);
+        if (end == no_node() || !((index.category == ScalarType &&
+            (index.type_kind == builtin_u32() || index.type_kind == builtin_u64())) ||
+            (index.category == BitsNominal && index.type_kind == numeric_brand_type()))) return false;
+    };
     values[output].binding <- binding;
-    values[output].raw_request <- true;
+    values[output].raw_request <- if (array) { (ArrayLayoutRequest:LayoutRequestKind) } else { (FixedLayoutRequest:LayoutRequestKind) };
     values[output].owner_formal <- controller;
     cursor.next <- end;
     (cursor.values <- output + 1:UInt64):void;
@@ -517,7 +541,7 @@ func finish_layout_return(values:BodyValues in V, cursor:BodyCursor in C,
     -> bool where {owner V, owner C, owner P, const owner R} {
     if (result.mode != ValueFormal || result.category != ScalarType || result.type_kind != builtin_u64()) return false;
     val slot <- body_binding(values, cursor.values, binding);
-    if (slot == no_node() || !values[slot].raw_request) return false;
+    if (slot == no_node() || values[slot].raw_request != (FixedLayoutRequest:LayoutRequestKind)) return false;
     val category <- values[slot].category;
     val kind <- values[slot].type_kind;
     val scalar_layout <- category == ScalarType && (source_call_scalar(kind) || kind == builtin_f32() || kind == builtin_f64());
@@ -530,6 +554,31 @@ func finish_layout_return(values:BodyValues in V, cursor:BodyCursor in C,
         (operations[cursor.operations] <- make ReturnGenericLayout {
             type <- make TypeKey { category <- category; type_kind <- kind; module <- values[slot].module; identity <- values[slot].identity };
             owner_formal <- formal; alignment <- alignment
+        }):void;
+        (cursor.operations <- cursor.operations + 1:UInt64):void
+    };
+    (cursor.normal <- false):void;
+    return true
+}
+
+func finish_counted_layout_return(values:const BodyValues in V, cursor:BodyCursor in C,
+    operations:GenericBodyOperations in P, result:const BodyValue in R, binding:UInt64,
+    count:const BodyValue in A, source_offset:UInt64) -> bool
+    where {const owner V, owner C, owner P, const owner R, const owner A} {
+    if (result.mode != ValueFormal || result.category != ScalarType || result.type_kind != builtin_u64()) return false;
+    val slot <- body_binding(values, cursor.values, binding);
+    if (slot == no_node() || values[slot].raw_request != (ArrayLayoutRequest:LayoutRequestKind) || values[slot].category != ScalarType)
+        return false;
+    val element <- values[slot].type_kind;
+    if ((element != builtin_u8() && element != builtin_u64()) ||
+        (count.mode != ValueFormal && count.mode != ExplicitValueFormal) || count.role != no_node() ||
+        count.field != no_node() || count.slot >= cursor.formals || count.category != ScalarType ||
+        count.type_kind != builtin_u64()) return false;
+    if (cursor.emit_operations) {
+        if (cursor.operations >= operations.size) return false;
+        (operations[cursor.operations] <- make ReturnGenericCountedLayout {
+            count <- count.slot; element_bytes <- if (element == builtin_u8()) { 1:UInt64 } else { 8:UInt64 };
+            source_offset <- source_offset
         }):void;
         (cursor.operations <- cursor.operations + 1:UInt64):void
     };
@@ -556,12 +605,12 @@ func finish_body_block(rows:const ModuleInterfaces in I, products:const Products
     ref destination = make BodyValue {
         binding <- no_node(); category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node();
         mode <- ValueFormal; role <- no_node(); owner_formal <- no_node(); readonly <- false; can_rebind <- false; field_place <- false;
-        slot <- no_node(); field <- no_node(); origin <- no_node(); lexical_fields <- false; raw_request <- false; layout_owner <- false
+        slot <- no_node(); field <- no_node(); origin <- no_node(); lexical_fields <- false; raw_request <- (NoLayoutRequest:LayoutRequestKind); layout_owner <- false
     };
     ref input = make BodyValue {
         binding <- no_node(); category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node();
         mode <- ValueFormal; role <- no_node(); owner_formal <- no_node(); readonly <- false; can_rebind <- false; field_place <- false;
-        slot <- no_node(); field <- no_node(); origin <- no_node(); lexical_fields <- false; raw_request <- false; layout_owner <- false
+        slot <- no_node(); field <- no_node(); origin <- no_node(); lexical_fields <- false; raw_request <- (NoLayoutRequest:LayoutRequestKind); layout_owner <- false
     };
     val row <- no_node();
     for (step in cursor.next .. cursor.past) {
@@ -583,6 +632,11 @@ func finish_body_block(rows:const ModuleInterfaces in I, products:const Products
             };
             RecipeBodyLayoutReturn { val binding <-, val alignment <-, } -> {
                 if (!finish_layout_return(values, cursor, operations, result, binding, alignment)) return false
+            };
+            RecipeBodyCountedLayoutReturn { val binding <-, val source_offset <-, } -> {
+                if (!read_body_operand(rows, products, fields, values, cursor, input) ||
+                    !finish_counted_layout_return(values, cursor, operations, result, binding, input, source_offset))
+                    return false
             };
             RecipeBodyReturn -> {
                 if (!read_body_operand(rows, products, fields, values, cursor, input) ||
@@ -639,7 +693,7 @@ export func plan_generic_field_body(rows:const ModuleInterfaces in I, published:
     ref values = make BodyValues(past - first, make BodyValue {
         binding <- no_node(); category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node();
         mode <- ValueFormal; role <- no_node(); owner_formal <- no_node(); readonly <- false; can_rebind <- false; field_place <- false;
-        slot <- no_node(); field <- no_node(); origin <- no_node(); lexical_fields <- false; raw_request <- false; layout_owner <- false
+        slot <- no_node(); field <- no_node(); origin <- no_node(); lexical_fields <- false; raw_request <- (NoLayoutRequest:LayoutRequestKind); layout_owner <- false
     });
     ref cursor = make BodyCursor {
         first <- first; next <- body; past <- past; anchor <- anchor; values <- 0:UInt64; formals <- 0:UInt64; allocation <- no_node();
@@ -649,7 +703,7 @@ export func plan_generic_field_body(rows:const ModuleInterfaces in I, published:
     ref result = make BodyValue {
         binding <- no_node(); category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node();
         mode <- ValueFormal; role <- no_node(); owner_formal <- no_node(); readonly <- false; can_rebind <- false; field_place <- false;
-        slot <- no_node(); field <- no_node(); origin <- no_node(); lexical_fields <- false; raw_request <- false; layout_owner <- false
+        slot <- no_node(); field <- no_node(); origin <- no_node(); lexical_fields <- false; raw_request <- (NoLayoutRequest:LayoutRequestKind); layout_owner <- false
     };
     val slot <- 0:UInt64;
     for (row in first .. body) {
