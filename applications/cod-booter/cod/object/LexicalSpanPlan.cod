@@ -110,7 +110,7 @@ func represented_span_uses(nodes:const ExprNodes in N, tree:const ParseResult in
     val scope <- no_node();
     val owner <- no_node();
     val binding <- no_node();
-    extra <- 16:UInt64;
+    extra <- 22:UInt64;
     for (at in 0:UInt64 .. tree.used) {
         if (exposed_span_definition(nodes, at, call.receiver) ||
             (at != call.site && facts[at].call_definition == call.receiver)) return false;

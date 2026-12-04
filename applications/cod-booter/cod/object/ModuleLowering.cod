@@ -176,7 +176,7 @@ using "./NativeCommands.cod" {
     text_literal, text_size, text_byte, text_slice, text_contains_nul, text_allocate, text_release,
     create_builder, append_builder_piece,
     lexical_extent, advance_words, reference_symbol_address, borrow_word_slot, array_data,
-    lexical_span_reserve, lexical_span_address, lexical_span_release,
+    lexical_span_reserve, lexical_span_address, lexical_span_release, lexical_span_anchor_words,
     graph_acquire, graph_root, graph_width, load_u32, store_u32,
     region_reserve, region_address, region_release, region_locator, region_extent_alignment,
     require_initialized_place, copy_completion, source_site, here_entry, invoke_here, pending_target, call_target,
@@ -7718,9 +7718,9 @@ func begin_lexical_owner(facts:const OperandFacts in F, code:NativeCommands in C
         if (scope == state.span_owner) {
             # The head and span record are outside the movable backing.
             val zero <- new_slot(plan);
-            emit(code, plan, allocate_words(), slot(chain), 5:UInt64);
+            emit(code, plan, allocate_words(), slot(chain), lexical_span_anchor_words());
             emit(code, plan, word_constant(), zero, 0:UInt64);
-            for (word in 0:UInt64 .. 5:UInt64) {
+            for (word in 0:UInt64 .. lexical_span_anchor_words()) {
                 emit(code, plan, store_target(), descriptor_word(code, plan, slot(chain), word), zero)
             }
         } else { emit(code, plan, word_constant(), slot(chain), 0:UInt64) }

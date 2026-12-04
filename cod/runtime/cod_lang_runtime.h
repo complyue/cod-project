@@ -3,6 +3,7 @@
 #define COD_LANG_RUNTIME_H
 
 #include <stdint.h>
+#include "../../include/cod_region_storage.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -131,9 +132,11 @@ void *cod_lang_lexical_extent_allocate(void **allocations, uint64_t bytes, uint6
    its span. The default graph prefix precedes every payload reservation.
    Existing stable allocations remain on the separate list. */
 typedef struct cod_lang_lexical_span {
-    void *base;
-    uint64_t capacity, used, page;
+    /* The graph resolver can borrow this controller without taking custody. */
+    cod_region_storage storage;
+    size_t page;
 } cod_lang_lexical_span;
+#define COD_RUNTIME_LEXICAL_SPAN_WORDS 7
 uint64_t cod_lang_lexical_span_reserve(cod_lang_lexical_span *span, uint64_t bytes, uint64_t alignment);
 void *cod_lang_lexical_span_address(const cod_lang_lexical_span *span, uint64_t offset, uint64_t bytes);
 void cod_lang_lexical_span_release(cod_lang_lexical_span *span);

@@ -80,8 +80,7 @@ class LLVMEmission {
       {b_.getPtrTy(), b_.getInt64Ty(), b_.getPtrTy(), b_.getInt64Ty(), b_.getInt64Ty()}, "cod.native.array.selection");
   llvm::StructType *allocation_capability_ =
       llvm::StructType::create(context_, {b_.getInt1Ty(), b_.getPtrTy()}, "cod.owner.allocation");
-  llvm::StructType *lexical_span_layout_ =
-      llvm::StructType::get(context_, {b_.getPtrTy(), b_.getInt64Ty(), b_.getInt64Ty(), b_.getInt64Ty()});
+  llvm::ArrayType *lexical_span_layout_ = llvm::ArrayType::get(b_.getInt64Ty(), COD_RUNTIME_LEXICAL_SPAN_WORDS);
   llvm::StructType *lexical_owner_layout_ =
       llvm::StructType::get(context_, {b_.getPtrTy(), lexical_span_layout_});
   LexicalSpanLayout lexical_span_layouts_;
@@ -329,6 +328,15 @@ class LLVMEmission {
   llvm::Value *span_for_array(const Expression &expr) {
     const auto owner = lexical_span_frame_->array_bindings.at(checked_.at(&expr).binding.value());
     return lexical_span(owner_identity(owner, expr.at));
+  }
+  bool lexical_graph_record(const CheckedOperation &fact) const {
+    return lexical_span_frame_ && lexical_span_frame_->owns_span && fact.type.kind == Type::product &&
+        fact.view && fact.owners.size() == 1 && *fact.owners.begin() == 0 &&
+        lexical_span_frame_->record_types.contains(fact.type.identity);
+  }
+  llvm::Value *lexical_graph_owner(const Expression &expr) {
+    if (!lexical_graph_record(checked_.at(&expr))) return nullptr;
+    return lexical_span(lexical_allocation_owner());
   }
   llvm::Value *convert_value(llvm::Value *value, const Type &from, const Type &to) {
     return to.kind == Type::procedure ? value : pack(convert(value, from, to), to);
@@ -4553,8 +4561,12 @@ class LLVMEmission {
   SelectedPlace prepare_reference(const Expression &source) {
     if (!checked_.at(&source).prepared_reference) {
       auto *target = emit_expression(source, Projection::target);
-      return reachable() ? SelectedPlace{target, selected_owner(source)} : SelectedPlace{};
+      if (!reachable()) return {};
+      auto *owner = lexical_graph_owner(source);
+      return {target, owner ? owner : selected_owner(source)};
     }
+    if (lexical_graph_record(checked_.at(&source)))
+      implementation_gap(source.at, "a prepared lexical graph record returned by a call");
     const auto &expr = ungrouped_expression(source);
     const auto &fact = checked_.at(&expr);
     if (const auto *call = std::get_if<CheckedOperation::BorrowedCallOwner>(&fact.prepared_reference.value())) {
@@ -4624,6 +4636,8 @@ class LLVMEmission {
     const auto &argument = call.arguments.at(index);
     if (argument.literal_bits) return emit_scalar_literal(*argument.literal_bits, argument.type);
     const auto &operand = checked_.at(&child);
+    if ((call.callee || call.native_call) && lexical_graph_record(operand))
+      implementation_gap(child.at, "passing a lexical graph record to a callable");
     if (span_header(child)) return b_.CreateInsertValue(empty_scalar(), load(span_header(child)), 0);
     using Preparation = CheckedArgument::ReferencePreparation;
     const auto check_selected_target = [&](llvm::Value *target) {
@@ -4835,15 +4849,18 @@ class LLVMEmission {
     auto *prepared = prepare_argument(expr, 0);
     if (!reachable()) return {};
     auto *address = view_address(prepared);
+    auto *lexical = written.kind == Expression::Kind::field && destination.product_field
+        ? lexical_graph_owner(*written.children.front()) : nullptr;
     // Inline bits fields can live in a region without using its stored-reference encoding.
     if (expr.kind == Expression::Kind::transfer && written.kind == Expression::Kind::field &&
         destination.product_field && program_->bits_payload(destination.type) && destination.owners.size() == 1 &&
-        region_controllers_ && region_controllers_->contains(*destination.owners.begin())) {
-      auto *owner = selected_owner(written);
+        (lexical || (region_controllers_ && region_controllers_->contains(*destination.owners.begin())))) {
+      auto *owner = lexical ? lexical : selected_owner(written);
       const auto bytes = module_.getDataLayout().getTypeAllocSize(inline_layout(destination.type)).getFixedValue();
       return {nullptr, owner, false, regional_locator(owner, address), integer(bytes)};
     }
-    auto *owner = expr.kind == Expression::Kind::rebind && fact.regional_storage ? selected_owner(expr) : nullptr;
+    auto *owner = expr.kind != Expression::Kind::rebind ? nullptr
+        : lexical ? lexical : fact.regional_storage ? selected_owner(expr) : nullptr;
     if (!owner) return {address, nullptr};
     if (written.kind == Expression::Kind::field && destination.product_field &&
         destination.operand_type.kind != Type::exception) {
@@ -5184,7 +5201,8 @@ class LLVMEmission {
     const bool regional = checked_.at(&expr).regional_storage;
     const bool regional_subject = borrowed &&
         (regional || (subject_type.kind == Type::sum && checked_.at(&subject).regional_storage));
-    auto *owner = regional_subject ? selected_owner(subject) : nullptr;
+    auto *owner = lexical_graph_owner(subject);
+    if (!owner && regional_subject) owner = selected_owner(subject);
     auto *offset = owner ? regional_locator(owner, subject_value) : nullptr;
     auto *extent = owner ? graph_size(graph_target_layout(subject_type), owner) : nullptr;
     auto *join = block("case.join");
@@ -5986,7 +6004,7 @@ class LLVMEmission {
         address = checked_address(address, parent, expr.at);
         const auto schema = fact.operand_type.identity;
         const auto number = *fact.product_field;
-        auto *owner = fact.regional_storage ? selected_owner(expr) : nullptr;
+        auto *owner = fact.regional_storage ? selected_owner(expr) : lexical_graph_owner(parent);
         auto *slot = owner ? graph_field_address(graph_product_layout(schema), address, number, owner)
                            : b_.CreateStructGEP(product_layout(schema), address, number);
         const auto &description = program_->schemas[schema].fields[number];
@@ -6129,10 +6147,18 @@ class LLVMEmission {
       }
       if (fact.operand_type.kind == Type::product) {
         const auto schema = fact.operand_type.identity;
-        auto *owner = fact.regional_storage ? selected_owner(expr) : nullptr;
+        auto *lexical = lexical_graph_owner(expr);
+        auto *owner = fact.regional_storage ? selected_owner(expr) : lexical;
         auto *layout = owner ? regional_product_layout(schema) : product_layout(schema);
         const auto graph = owner ? graph_product_layout(schema) : GraphLayout{layout, layout};
-        auto *address = owner ? reserve_graph_row(owner, graph, expr.at) : allocate_aggregate(expr, layout);
+        llvm::Value *address;
+        if (lexical) {
+          if (fact.callee) implementation_gap(expr.at, "a lexical graph record constructed by an initializer call");
+          const auto &data = module_.getDataLayout();
+          auto *bytes = integer(data.getTypeAllocSize(graph.narrow).getFixedValue());
+          auto *offset = reserve_span(lexical, bytes, data.getABITypeAlign(graph.narrow).value(), expr.at);
+          address = region_address(lexical, offset, bytes);
+        } else address = owner ? reserve_graph_row(owner, graph, expr.at) : allocate_aggregate(expr, layout);
         // A field initializer can grow the backing before the product is published.
         auto *offset = owner && !discard ? regional_locator(owner, address) : nullptr;
         if (const auto *root = std::get_if<CheckedOperation::PlacementRoot>(&fact.selected_root))
@@ -6476,6 +6502,8 @@ class LLVMEmission {
     allocation_capabilities_.clear();
     lexical_allocations_ = nullptr;
     lexical_span_frame_ = span_frame;
+    if (span_frame && span_frame->unrepresented_record_use)
+      implementation_gap(span_frame->unrepresented_record_use->at, "this use of a movable lexical graph place");
     span_headers_.clear();
     if (span_frame)
       for (const auto &binding : span_frame->array_bindings)
@@ -6550,7 +6578,7 @@ class LLVMEmission {
       auto &binding = bindings_[i];
       const auto &declaration = bindings[i];
       if (span_headers_.contains(i) || binding.regional_loan) continue;
-      if (declaration.regional_case_record ||
+      if ((span_frame && span_frame->record_bindings.contains(i)) || declaration.regional_case_record ||
           (declaration.retained_regional_target && !declaration.native_reference_slot)) {
         binding.regional_loan = make_regional_loan(declaration.type);
         continue;

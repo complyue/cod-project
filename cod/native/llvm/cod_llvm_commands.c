@@ -1027,7 +1027,8 @@ static bool cod_llvm_invoke_native_here(cod_llvm_construction *state, cod_llvm_c
 
 /* The CoD command planner stores the stable chain head in word zero. */
 static LLVMValueRef cod_llvm_span(cod_llvm_construction *state, uint64_t anchor) {
-  _Static_assert(sizeof(cod_lang_lexical_span) == 4 * sizeof(uint64_t), "lexical span must fit the anchor");
+  _Static_assert(sizeof(cod_lang_lexical_span) <= COD_RUNTIME_LEXICAL_SPAN_WORDS * sizeof(uint64_t),
+                 "lexical span must fit the anchor");
   _Static_assert(_Alignof(cod_lang_lexical_span) <= _Alignof(uint64_t), "lexical span exceeds word alignment");
   LLVMValueRef offset = cod_llvm_word(state, 1);
   return LLVMBuildGEP2(state->session->builder, state->word, cod_llvm_read_address(state, anchor),

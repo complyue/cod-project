@@ -113,7 +113,7 @@ static inline cod_region_storage_status cod_region_storage_reserve(cod_region_st
 
 /* Resolve an extent while its owner is live. This checks the byte range.
    The caller supplies the extent's provenance, type and initialization. */
-static inline void *cod_region_storage_address(cod_region_storage *region, cod_region_extent extent) {
+static inline void *cod_region_storage_address(const cod_region_storage *region, cod_region_extent extent) {
   if (!region->bytes || extent.offset > region->used || extent.size > region->used - extent.offset) return NULL;
   return region->bytes + extent.offset;
 }
