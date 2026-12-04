@@ -195,7 +195,7 @@ using "./CaseSchemas.cod" {
         StoredArrayElementReference, AssertedArrayElement, BitsPlaceTransfer, BitsValueResult,
         IndexedAggregateLoan, IndexedAggregateDestination, LexicalSumReference, ConstructedProductReference, LexicalSumRebind,
         FreshSumInvocation, AggregateLoanInvocation, FreshSumArgument, BitsConstruction, BitsFieldInitializer,
-        DirectRegionAcquisition, WorkspaceRegionLimit, RegionLocalAcquisition, RegionLocalTransfer, RegionParameter, RegionFactory, RegionFactoryCallee, RegionRootField, RegionalRootBorrow,
+        DirectRegionAcquisition, PublishedRegionAcquisition, WorkspaceRegionLimit, RegionLocalAcquisition, RegionLocalTransfer, RegionParameter, RegionFactory, RegionFactoryCallee, RegionRootField, RegionalRootBorrow,
         ProtectedRegionInitializer,
         RegionReferenceInitializer, RegionalArrayInitializer,
         ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer,
@@ -11966,6 +11966,39 @@ func check_bits_construction(facts:OperandFacts in F, links:const NameWork in L,
     return invalid_operand_tree()
 }
 
+func check_region_filename(nodes:const ExprNodes in N, facts:const OperandFacts in F,
+    filename:UInt64, used:UInt64, revision:UInt64) -> UInt8 where {const owner N, const owner F} {
+    if (!immutable_text_kind(facts[filename].kind)) return string_operand_required();
+    val diagnostic <- readable_text_piece(facts, filename);
+    if (diagnostic != 0:UInt8) return diagnostic;
+    if (facts[filename].target_readonly == 0:UInt8) return unproved_owner();
+    return if (text_literal_syntax(nodes, used, ungrouped(nodes, revision, used, filename)) == InteriorNulLiteral) {
+        interior_literal_nul()
+    } else { 0:UInt8 }
+}
+
+func check_published_region(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
+    schema:UInt64, schema_module:UInt64, path:UInt64, ptr_bits:UInt64, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, owner F} {
+    if (path >= ptr_bits || ptr_bits >= at) return invalid_operand_tree();
+    if (facts[path].kind == never_result()) {
+        set_result(facts, at, never_result());
+        return 0:UInt8
+    };
+    val diagnostic <- check_region_filename(nodes, facts, path, used, revision);
+    if (diagnostic != 0:UInt8) return diagnostic;
+    if (facts[ptr_bits].kind == never_result()) {
+        set_result(facts, at, never_result());
+        return 0:UInt8
+    };
+    val width_issue <- require_widening_u64(nodes, facts, ptr_bits);
+    if (width_issue != 0:UInt8) return width_issue;
+    set_fact(facts, at, owned_region_value(), 0:UInt8, no_node(), schema, 0:UInt8);
+    facts[at].identity_module <- schema_module;
+    facts[at].target_readonly <- 1:UInt8;
+    return 0:UInt8
+}
+
 func check_region_initialization(nodes:const ExprNodes in N, facts:OperandFacts in F,
     links:const NameWork in L, cases:const ConstructorCaseFacts in C, at:UInt64, used:UInt64,
     schema:UInt64, schema_module:UInt64, hint:UInt64, maximum:UInt64, width:UInt64, publication:UInt64,
@@ -11986,12 +12019,8 @@ func check_region_initialization(nodes:const ExprNodes in N, facts:OperandFacts 
                 return 0:UInt8
             };
             if (option == publication) {
-                if (!immutable_text_kind(facts[option].kind)) return string_operand_required();
-                diagnostic <- readable_text_piece(facts, option);
-                if (diagnostic != 0:UInt8) return diagnostic;
-                if (facts[option].target_readonly == 0:UInt8) return unproved_owner();
-                if (text_literal_syntax(nodes, used, ungrouped(nodes, revision, used, option)) == InteriorNulLiteral)
-                    return interior_literal_nul()
+                diagnostic <- check_region_filename(nodes, facts, option, used, revision);
+                if (diagnostic != 0:UInt8) return diagnostic
             } else {
                 diagnostic <- require_widening_u64(nodes, facts, option);
                 if (diagnostic != 0:UInt8) return diagnostic
@@ -13808,6 +13837,9 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             } -> {
                 return check_region_initialization(nodes, facts, links, cases, at, used, schema, schema_module, hint, maximum,
                     width, publication, count, begin, last, revision)
+            };
+            PublishedRegionAcquisition { val schema <-, val schema_module <-, val path <-, val ptr_bits <-, } -> {
+                return check_published_region(nodes, facts, at, schema, schema_module, path, ptr_bits, used, revision)
             };
             ProtectedRegionInitializer { val call_site <-, val cleanup <-, } -> {
                 # The sole normal arm carries an owning call result. The

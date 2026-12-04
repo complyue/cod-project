@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-04 — Reopen typed DBMR catalogs in the checked booter
+
+<a id="k-checked-dbmr-open-20261204"></a>
+**K-CHECKED-DBMR-OPEN-20261204.** The checked booter opens typed readonly catalogs from local and imported named roots. It prepares the reachable record and enum descriptors from completed declaration and layout interfaces, and shares identity encoding and graph validation with the seed. It validates the path before width evaluation and resolves the original byte selection after any movement. `IOException` is checked, incompatible image interpretations raise `TypeAssertionFailedError`, and a successful holder releases its readonly mapping.
+
+Both catalog widths reopen seed-published files, including a separately compiled enum with aliases. A changed defining root, reordered discriminator meanings and changed nested layout each reject. A moved filename owner passes the original path, and failed filename validation precedes width evaluation. Consuming publication in the checked source compiler remains active. [Typed catalog profile](applications/cod-booter/docs/ModuleGraph.md#seed-publication-and-typed-reopening)
+
 ## 2026-12-04 — Construct and read imported named regions in the checked booter
 
 <a id="k-checked-imported-named-region-20261204"></a>

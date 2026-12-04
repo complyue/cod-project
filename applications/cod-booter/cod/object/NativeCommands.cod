@@ -220,6 +220,17 @@ export func graph_root() -> UInt8 { return 105:UInt8 }
 export func load_u32() -> UInt8 { return 106:UInt8 }
 export func store_u32() -> UInt8 { return 107:UInt8 }
 export func region_text_create() -> UInt8 { return 108:UInt8 }
+export func dbmr_schema() -> UInt8 { return 109:UInt8 }
+export func dbmr_shape() -> UInt8 { return 110:UInt8 }
+export func dbmr_geometry() -> UInt8 { return 111:UInt8 }
+export func dbmr_definition() -> UInt8 { return 112:UInt8 }
+export func dbmr_field() -> UInt8 { return 113:UInt8 }
+export func dbmr_member() -> UInt8 { return 114:UInt8 }
+export func dbmr_open() -> UInt8 { return 115:UInt8 }
+
+# Marker for a canonical builtin name in a DBMR descriptor operand.
+export func dbmr_builtin_name_base() -> UInt64 { return 9223372036854775808:UInt64 }
+
 export func request_actor_completion() -> UInt64 { return 0:UInt64 }
 export func pending_actor_completion() -> UInt64 { return 1:UInt64 }
 export func called_actor_completion() -> UInt64 { return 2:UInt64 }

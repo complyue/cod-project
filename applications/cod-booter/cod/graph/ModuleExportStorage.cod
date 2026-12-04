@@ -212,6 +212,7 @@ export data InterfacePayload =
     BrandedArrayIndex { defining_module:UInt64, declaration:UInt64, backing:UInt8, } |
     RawExtentField { fixed:bool, } |
     RecordReferenceField { fixed:bool, } |
+    FixedValueField {} |
     CheckedReadonlyProductSignature {} |
     NativeHereOffers { count:UInt64, };
 
