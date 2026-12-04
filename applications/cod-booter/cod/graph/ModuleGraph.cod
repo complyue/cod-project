@@ -47,6 +47,7 @@ using "./../syntax/ParserStorage.cod" {
     BulkSelectionSites, inspect_bulk_selection, PublicView { DefaultPublic },
     first_module_item, first_module_postpon, module_tail, module_startup_catches,
     SequenceEntry, first_sequence_entry, inspect_sequence_entry, CallableSites, inspect_callable, inspect_default_set,
+    numeric_default_types,
     DeclarationSites, inspect_declaration, module_item_publication, module_item_defaulted, DefaultMarkSites, inspect_default_mark, SourceSpan, block_tail, ungrouped,
     DeferSites, inspect_defer, DirectCallSites, inspect_invocation, LocalBindingSites, inspect_local_binding,
     GuardClauseSites, inspect_guard_clause, HandlerSites, inspect_handler,
@@ -1048,6 +1049,7 @@ func library_declaration(nodes:const ExprNodes in N, tree:const ParseResult in T
     ref default_marks = make UInt64 { no_node() };
     if (inspect_default_set(nodes, tree.revision, tree.used, at, default_marks) == SelectionReady)
         return true;
+    if (numeric_default_types(nodes, tree.revision, tree.used, at) != no_node()) return true;
     ref callable_site = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
     val form <- inspect_callable(nodes, tree.revision, tree.used, at, callable_site);
     if (form == ModuleCallable || form == ModuleCallablePromise || form == CProvider || form == CEntry) return true;
@@ -3501,6 +3503,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             sum_loan_formals <- false; value_product_signature <- false; published_extent_function <- false;
             addition_method <- false; addition_use <- false; preceding_addition <- (no_node()):InterfaceRow;
             array_use <- 0:UInt64; integer_context <- NoIntegerContext; branded_formals <- false;
+            numeric_defaults <- no_node();
             inline_sum_initializer <- false;
             selected_constructor <- false; selected_sum_argument_call <- no_node();
             product_type_diagnostic <- 0:UInt8; product_type_site <- no_node();

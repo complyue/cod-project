@@ -8,6 +8,7 @@
 
 #include <charconv>
 #include <limits>
+#include <span>
 
 namespace cod::language {
 
@@ -124,6 +125,17 @@ inline std::optional<std::uint64_t> contextual_integer_match(IntegerNumeral nume
   return value.bitcastToAPInt().getZExtValue();
 }
 
+inline std::optional<std::uint64_t> floating_literal_bits(const Expression &expr, const Type &backing) {
+  llvm::APFloat value(backing == Type::float32 ? llvm::APFloat::IEEEsingle() : llvm::APFloat::IEEEdouble());
+  auto status = value.convertFromString(expr.text, llvm::APFloat::rmNearestTiesToEven);
+  if (!status) {
+    llvm::consumeError(status.takeError());
+    fail(expr.at, "invalid floating literal");
+  }
+  if (!value.isFinite()) return {};
+  return value.bitcastToAPInt().getZExtValue();
+}
+
 inline CheckedOperation numeric_literal(const Expression &expr, std::optional<Type> destination = {}) {
   using K = Expression::Kind;
   CheckedOperation operation;
@@ -131,14 +143,9 @@ inline CheckedOperation numeric_literal(const Expression &expr, std::optional<Ty
   operation.scalar_literal = true;
   const auto backing = brand_backing(operation.type);
   if (floating(backing)) {
-    llvm::APFloat value(backing == Type::float32 ? llvm::APFloat::IEEEsingle() : llvm::APFloat::IEEEdouble());
-    auto status = value.convertFromString(expr.text, llvm::APFloat::rmNearestTiesToEven);
-    if (!status) {
-      llvm::consumeError(status.takeError());
-      fail(expr.at, "invalid floating literal");
-    }
-    if (!value.isFinite()) fail(expr.at, "floating literal is outside " + type_name(operation.type) + " range");
-    operation.integer = value.bitcastToAPInt().getZExtValue();
+    const auto bits = floating_literal_bits(expr, backing);
+    if (!bits) fail(expr.at, "floating literal is outside " + type_name(operation.type) + " range");
+    operation.integer = *bits;
   } else {
     const auto numeral = expr.kind == K::integer ? integer_numeral(expr.text) : std::nullopt;
     const auto bits = numeral ? integer_literal_bits(*numeral, backing) : std::nullopt;
@@ -146,6 +153,29 @@ inline CheckedOperation numeric_literal(const Expression &expr, std::optional<Ty
     operation.integer = *bits;
   }
   return operation;
+}
+
+inline CheckedOperation defaulted_numeric_literal(const Expression &expr, std::span<const Type> choices) {
+  if (choices.empty()) return numeric_literal(expr);
+  const bool integer = expr.kind == Expression::Kind::integer;
+  const auto numeral = integer ? integer_numeral(expr.text) : std::nullopt;
+  bool has_floating_choice = false;
+  for (const auto &type : choices) {
+    if (type.kind == Type::numeric_brand) continue;
+    const bool is_float = floating(type);
+    has_floating_choice |= is_float;
+    const auto bits = integer ? (numeral ? contextual_integer_match(*numeral, type) : std::nullopt)
+                              : (is_float ? floating_literal_bits(expr, type) : std::nullopt);
+    if (bits) {
+      CheckedOperation result;
+      result.type = type;
+      result.scalar_literal = true;
+      result.integer = *bits;
+      return result;
+    }
+  }
+  if (!integer && !has_floating_choice) return numeric_literal(expr);
+  fail(expr.at, "literal does not fit an eligible numeric default");
 }
 
 } // namespace cod::language

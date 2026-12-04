@@ -597,7 +597,7 @@ struct Form {
   enum class Kind { symbol, symbol_from, function, procedure, data, sum_data, region_definition, array, unit, using_units, global,
                     using_resource, import_resource, mixin_resource, export_resource, export_from_resource, default_exports,
                     expression, abstract_type, type_synonym, conformance, enumeration, native_handle_type, syntax_error,
-                    numeric_brand, opaque_brand };
+                    numeric_brand, opaque_brand, numeric_defaults };
   enum class Selection { named, defaults, all_public };
   enum class ResourceNature { variable, procedure };
   struct DefaultMark {
@@ -632,6 +632,7 @@ struct Form {
   std::vector<EnumMember> enum_members;
   std::vector<SumAlternative> sum_alternatives;
   std::vector<DefaultMark> default_names;
+  std::vector<Token> numeric_default_names;
   std::optional<std::vector<Token>> selected_members; // An empty list selects every member spelling.
   std::vector<Parameter> parameters;
   std::vector<Capture> captures;
@@ -3283,8 +3284,12 @@ public:
   }
 
 private:
+  bool numeric_default_head() const {
+    return is("default") && !is("export", 1) && tokens_[cursor_ + 1].kind == TokenKind::identifier;
+  }
+
   bool default_mark_head() const {
-    return is("default") && (is("{", 1) || is("export", 1));
+    return numeric_default_head() || (is("default") && (is("{", 1) || is("export", 1)));
   }
 
   bool module_selection_boundary() const {
@@ -3384,6 +3389,14 @@ public:
       if (is("default") && is("export", 1)) {
         expect("default");
         form->default_exporting = true;
+      }
+      if (!form->default_exporting && numeric_default_head()) {
+        expect("default");
+        form->kind = Form::Kind::numeric_defaults;
+        do form->numeric_default_names.push_back(name(TokenKind::identifier)); while (take(","));
+        take(";");
+        append(std::move(form));
+        return;
       }
       if (take("export")) {
         if ((is("var") || (is("proc") && !is("(", 2))) && tokens_[cursor_ + 1].kind == TokenKind::symbol) {

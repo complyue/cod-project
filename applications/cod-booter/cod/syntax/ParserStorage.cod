@@ -195,6 +195,7 @@ export data ExprPayload =
     | BulkModuleSelection { path:NodeId, mode:ModuleSelectionMode, view:PublicView, }
     | DefaultPublicSet { marks:NodeLink, }
     | DefaultMark { previous:NodeLink, name:NodeId, nature:ResourceNature, members:NodeLink, }
+    | NumericDefaults { types:NodeId, }
     | AllMembers { opening:UInt64, }
     | ChosenMembers { items:NodeId, opening:UInt64, }
     | ChosenMember { previous:NodeLink, member:NodeId, }
@@ -398,6 +399,20 @@ export enum SequenceSyntax:UInt8 {
 }
 
 export data SequenceEntry { previous:UInt64, item:UInt64, }
+
+export func numeric_default_types(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64)
+    -> UInt64 where {const owner N} {
+    if (at >= used || at >= nodes.size) return no_node();
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            NumericDefaults { val types <-, } -> if (published_syntax_id(nodes, revision, at, types)) {
+                types.index
+            } else { no_node() };
+            _ -> no_node()
+        };
+        _ -> no_node()
+    }
+}
 
 func read_sequence_links(nodes:const ExprNodes in N, revision:UInt64, at:UInt64,
                          previous:const NodeLink in L, item:const NodeId in I,

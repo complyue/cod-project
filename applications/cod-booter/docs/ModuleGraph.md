@@ -1028,6 +1028,12 @@ Use `7:SheetRow` when a literal supplies a branded argument, subscript or fill. 
 
 The checked booter’s native object profile covers `UInt32` and `UInt64` branded subscripts and named branded element fills with `UInt64` backing. Ordinary mixed branded overload families imported as free functions remain outside checked emission. The seed translates the mixed family and both fill widths. Static array images and whole-literal defaults are tracked with the imported manifest. [P-855](../../../design/DesignAuthorityRegistry.md#p-855) · [Manifest](../../../design/CollectionsAndBuiltinContainers.md#static-array-literals)
 
+#### Checking written-site numeric defaults
+
+A numeric `default` item binds its ordered type names during module name resolution. Each subsequent literal in that module keeps the list in effect at its written site. The checked operand pass uses that list for a standalone inferred integer and selects the first builtin integer type that fits its magnitude and sign. Transparent aliases supply their canonical type. A literal still needs a postfix type to select a brand. The compiler consumes the directive during checking and skips it during object initialization.
+
+The checked scalar profile exercises explicit builtin receiving types, fixed local and imported arguments, and an unchanged overload tie under a written default. It reports a located limit for floating defaults. The seed supports floating choices, including lossless representation of integer spellings, and retains the ordinary decimal default when the list only supplies integer types. The manifest’s whole-array inference and static owner acceptance remain open. [Numeric default contract](../../../design/NumericLiterals.md#dispatch-before-literal-typing)
+
 ### Selecting checked exception evidence for declaration commands
 
 Both declaration commands bind the complete revision and run the existing declaration, native signature, schema, owner and visibility checks. In the visit frame F, identify **all** supported sites with checked obligations from bound selections and source signatures. These include calls to local or imported procedures with a declared checked failure, native acquisitions with a declared failure, constructing throws, caught-field uses and bodies declaring a failure. Include private and uncalled definitions with such sites. Preserve a declared failure even if that body always returns normally. A bodyless declaration supplies its checked signature. A required site without a supported enclosing context produces a located failure.
