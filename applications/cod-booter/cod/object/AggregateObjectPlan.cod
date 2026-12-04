@@ -16,8 +16,8 @@ using "./../graph/ModuleExportStorage.cod" {
 };
 using "./../semantics/DeclarationTypes.cod" DeclaredType;
 using "./../semantics/GenericTypes.cod" { Products, TypeCategory { BitsNominal } };
-using "./../semantics/GenericBodyChecking.cod" { GenericBodyOperations, GenericBodyOperation { TransferGenericValue, ReturnGenericLayout } };
-using "./../semantics/NameResolution.cod" { NameWork, record_type, named_region_schema, array_type, builtin_void, closed_product_binding };
+using "./../semantics/GenericBodyChecking.cod" { GenericBodyOperations, GenericBodyOperation { TransferGenericValue, ReturnGenericLayout, ReturnGenericArrayLayout } };
+using "./../semantics/NameResolution.cod" { NameWork, record_type, named_region_schema, array_type, builtin_void, builtin_u8, builtin_u64, closed_product_binding };
 using "./../semantics/NameResolution.cod" TypeAssertionSelection { FittedArrayHead };
 using "./../semantics/NativeDeclarations.cod" {
     SuppliedViews, SuppliedView { PreparedArrayConstruction, PreparedManagedArrayConstruction, PreparedGenericConstruction, ObjectScalarIndex,
@@ -111,6 +111,7 @@ export data ObjectAggregateOperation =
     ReplaceBits { destination:UInt64, input:UInt64, words:UInt64, layout:UInt64, c_layout:UInt64, } |
     GenericOperationCopy { layout:UInt64, } |
     GenericOperationLayout { size32:UInt64, size64:UInt64, } |
+    GenericArrayLayout { stride:UInt64, alignment:UInt64, } |
     CopyProduct { first:UInt64, past:UInt64, commands:UInt64, backed_size:UInt64, backed_align:UInt64, } |
     CopySum { first:UInt64, past:UInt64, commands:UInt64, backed_size:UInt64, backed_align:UInt64, } |
     CopyAlternative { first:UInt64, past:UInt64, } |
@@ -926,30 +927,46 @@ func prepare_generic_aggregates(operations:const GenericBodyOperations in O, use
                     }):void
                 }
             };
+            ReturnGenericArrayLayout { val element <-, } -> {
+                nominal.kind <- element.type_kind;
+                nominal.defining_module <- if (element.module == prefixes.module) { 0:UInt64 } else { (element.module) };
+                nominal.identity <- element.identity;
+                if (!read_array_element_layout(nominal, layouts, interfaces, prefixes.imported, graph)) return false;
+                (plans[first + at] <- make GenericArrayLayout { stride <- graph.size32; alignment <- graph.align32 }):void
+            };
             _ -> {}
         }
     };
     return true
 }
 
-export func raw_array_alignment_bytes() -> UInt64 { return 8:UInt64 }
+func raw_array_alignment_bytes() -> UInt64 { return 8:UInt64 }
+
+func read_array_element_layout(type:const DeclaredType in E, layouts:const AggregateFacts in L,
+    interfaces:const ModuleInterfaces in I, published:UInt64, target:BackedLayout in T) -> bool
+    where {const owner E, const owner L, const owner I, owner T} {
+    if (type.kind == builtin_u8() || type.kind == builtin_u64()) {
+        target.size32 <- if (type.kind == builtin_u8()) { 1:UInt64 } else { 8:UInt64 };
+        target.align32 <- raw_array_alignment_bytes();
+        return true
+    };
+    if (type.kind != sum_type() || !read_record_layout(type, layouts, interfaces, published, target) ||
+        target.size32 != target.size64 || target.align32 != target.align64) return false;
+    if (target.align32 < raw_array_alignment_bytes()) { (target.align32 <- raw_array_alignment_bytes()):void };
+    return true
+}
 
 func read_array_request_layout(facts:const OperandFacts in F, at:UInt64, layouts:const AggregateFacts in L,
     interfaces:const ModuleInterfaces in I, published:UInt64, target:BackedLayout in T) -> bool
     where {const owner F, const owner L, const owner I, owner T} {
     val element <- facts[at].array_scalar;
-    if (element != 0:UInt8) {
-        target.size32 <- if (element == scalar_u8()) { 1:UInt64 } else { 8:UInt64 };
-        target.align32 <- raw_array_alignment_bytes();
-        return true
-    };
     const ref type = make DeclaredType {
-        kind <- sum_type(); defining_module <- facts[at].array_element_module; identity <- facts[at].array_element_identity
+        kind <- if (element == 0:UInt8) { sum_type() } else {
+            if (element == scalar_u8()) { builtin_u8() } else { builtin_u64() }
+        };
+        defining_module <- facts[at].array_element_module; identity <- facts[at].array_element_identity
     };
-    if (!read_record_layout(type, layouts, interfaces, published, target) ||
-        target.size32 != target.size64 || target.align32 != target.align64) return false;
-    if (target.align32 < raw_array_alignment_bytes()) { (target.align32 <- raw_array_alignment_bytes()):void };
-    return true
+    return read_array_element_layout(type, layouts, interfaces, published, target)
 }
 
 func read_fixed_extent_layout(facts:const OperandFacts in F, layouts:const AggregateFacts in L, products:const Products in L,

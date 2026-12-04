@@ -25,7 +25,7 @@ using "./../semantics/OperandChecking.cod" { erased_extent, fitted_extent, typed
     extent_offset_word, extent_bytes_word, fit_count_word, fit_prefix_word, fit_suffix_word, observes_extent_alignment,
     has_raw_array_layout };
 using "./AggregateObjectPlan.cod" {
-    ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity, raw_array_alignment_bytes,
+    ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity,
     ObjectAggregateOperation {
         EraseBoundedPlace, EraseRegionalArray, InitializeStoredExtent, ProjectStoredExtent,
         NoObjectAggregateOperation, ConstructNullFields, InitializeFittedNullFields, InitializeFittedArray, ConstructBits, AcquireRegion, WorkspaceRegionLimitValue,
@@ -35,7 +35,7 @@ using "./AggregateObjectPlan.cod" {
         DeliverBitsResult, SnapshotBitsReturn, ReceiveBitsCall, AdditionCopies, SnapshotProductArgument, SnapshotProductLocal,
         ConstructReferenceRecord, ReadProductRootReceiver, RetainRecordLoan, ReceiveBackedProduct, ProjectStoredReference,
         InitializeStoredReference, InitializeBitsField, ReceiveBitsFields, ReceiveBitsField,
-        ProjectBitsField, ProjectRecordField, ConstructArray, ConstructManagedArray, IndexArray, ReplaceBits, GenericOperationCopy, GenericOperationLayout, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField, MeasureRawLayout, FitArrayExtent, FitFixedExtent
+        ProjectBitsField, ProjectRecordField, ConstructArray, ConstructManagedArray, IndexArray, ReplaceBits, GenericOperationCopy, GenericOperationLayout, GenericArrayLayout, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField, MeasureRawLayout, FitArrayExtent, FitFixedExtent
     }
 };
 using "./../semantics/OperandChecking.cod" { unsigned_conversion_extent, scalar_representation, unresolved_integer };
@@ -54,7 +54,7 @@ using "./../semantics/AggregateSchemas.cod" AggregateFacts;
 using "./../semantics/GenericTypes.cod" Products;
 using "./../semantics/GenericBodyChecking.cod" {
     GenericPlace, GenericObjectBodies, GenericBodyOperations, GenericBodyOperation {
-        AllocateGenericProduct, BindGenericPointer, TransferGenericValue, SelectGenericPointer, ReturnGenericPointer, ReturnGenericLayout, ReturnGenericCountedLayout, ReturnGenericArrayAlignment, GenericFormalPlacement,
+        AllocateGenericProduct, BindGenericPointer, TransferGenericValue, SelectGenericPointer, ReturnGenericPointer, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
     },
 };
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFacts;
@@ -5745,13 +5745,18 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
                     _ -> { plan.diagnostic <- invalid_native_module(); return }
                 }
             };
-            ReturnGenericArrayAlignment -> {
-                emit(code, plan, word_constant(), returned_word(), raw_array_alignment_bytes());
-                finish_block(code, plan, state, state.return_target)
-            };
-            ReturnGenericCountedLayout { val count <-, val element_bytes <-, val source_offset <-, } -> {
-                measure_counted_layout(code, plan, state, returned_word(), frame.base + count, element_bytes, source_offset);
-                finish_block(code, plan, state, state.return_target)
+            ReturnGenericArrayLayout { val count <-, val source_offset <-, } -> {
+                case state.aggregates[frame.copy_first + at] of {
+                    GenericArrayLayout { val stride <-, val alignment <-, } -> {
+                        if (count == no_node()) {
+                            emit(code, plan, word_constant(), returned_word(), alignment)
+                        } else {
+                            measure_counted_layout(code, plan, state, returned_word(), frame.base + count, stride, source_offset)
+                        };
+                        finish_block(code, plan, state, state.return_target)
+                    };
+                    _ -> { plan.diagnostic <- invalid_native_module(); return };
+                }
             };
             ReturnGenericPointer { val input <-, } -> {
                 operand <- lower_generic_place(code, plan, state, frame, input);
