@@ -4360,7 +4360,7 @@ class BodyExtraction {
         const auto &form = declarations().type_family(selected);
         selected.kind = application_kind(selected.kind);
         for (const auto &argument : annotation.parameters) selected.parameters.push_back(resolve_annotation(argument, at));
-        supply_nominal_defaults(selected, form);
+        supply_nominal_defaults(selected, form, declarations().nominal_defaults);
         if (selected.parameters.size() != form.type_parameters.size())
           fail(at, "wrong number of type arguments for '" + annotation.name + "' (canonical " +
                    form.at.filename() + "::" + form.name + ")");

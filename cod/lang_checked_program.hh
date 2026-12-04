@@ -395,12 +395,22 @@ inline const Form &intrinsic_array_family() {
   return definition;
 }
 
-inline void supply_nominal_defaults(Type &type, const Form &family) {
-  for (size_t i = type.parameters.size(); i < family.type_parameters.size(); ++i) {
-    const auto &fallback = family.type_parameters[i].default_type;
-    if (!fallback) break;
-    type.parameters.push_back(*fallback);
-  }
+using NominalDefaults = std::map<const Form *, std::vector<Type>>;
+
+inline Type substitute_nominal_default(Type type, std::span<const Type> arguments) {
+  if (type.kind == Type::parameter) return arguments[type.identity];
+  for (auto &argument : type.parameters)
+    argument = substitute_nominal_default(std::move(argument), arguments);
+  return type;
+}
+
+inline void supply_nominal_defaults(Type &type, const Form &family, const NominalDefaults &defaults) {
+  const auto found = defaults.find(&family);
+  if (found == defaults.end()) return;
+  const auto first = family.type_parameters.size() - found->second.size();
+  if (type.parameters.size() < first) return;
+  for (size_t i = type.parameters.size(); i < family.type_parameters.size(); ++i)
+    type.parameters.push_back(substitute_nominal_default(found->second[i - first], type.parameters));
 }
 
 struct CheckedNativeInput {
@@ -676,6 +686,7 @@ struct CheckedEnum {
 };
 
 struct CheckedProgram {
+  NominalDefaults nominal_defaults;
   std::vector<CheckedExceptionCategory> exception_types = intrinsic_exception_types();
   std::map<size_t, std::vector<size_t>> exception_initializers;
   bool covers_exception_type(const Type &source, const Type &destination) const {

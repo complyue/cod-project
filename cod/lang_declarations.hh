@@ -24,6 +24,10 @@ namespace seed { class BodyExtraction; }
 class ModuleBinder {
 
   CheckedProgram program_;
+  mutable NominalDefaults nominal_defaults_;
+  mutable std::set<const Form *> active_nominal_defaults_;
+  using TypeSynonymTargets = std::map<std::string_view, const Form *>;
+  TypeSynonymTargets synonym_targets_;
   seed::NominalLayouts::Members members_;
   seed::NominalLayouts nominal_layouts_{program_, members_};
   std::vector<WarningDiagnostic> warnings_;
@@ -210,7 +214,7 @@ class ModuleBinder {
           application.kind = application_kind(application.kind);
           for (auto &argument : type.parameters)
             application.parameters.push_back(resolve_type(std::move(argument), method));
-          supply_nominal_defaults(application, program_.type_family(found->second));
+          complete_nominal_arguments(application, program_.type_family(found->second));
           return application;
         }
       }
@@ -959,8 +963,6 @@ class ModuleBinder {
     return type;
   }
 
-  using TypeSynonymTargets = std::map<std::string_view, const Form *>;
-
   static TypeSynonymTargets complete_type_synonym_targets(const SourceModule &source) {
     TypeSynonymTargets definitions;
     for (const auto &form : source.forms()) if (form->kind == Form::Kind::type_synonym) {
@@ -1250,16 +1252,25 @@ class ModuleBinder {
     return valid;
   }
 
-  Type nominal_recipe_type(Type type, const Form &definition, const Location &at) const {
+  Type nominal_recipe_type(Type type, const Form &definition, const Location &at,
+                           size_t available_parameters = std::numeric_limits<size_t>::max()) const {
     if (type.kind != Type::named) return type;
     if (!type.target) {
       const auto parameter = std::ranges::find(definition.type_parameters, type.name, &TypeParameter::name);
       if (parameter != definition.type_parameters.end()) {
         if (!type.parameters.empty()) fail(at, "a type parameter cannot take type arguments");
-        return {Type::parameter, parameter->name, static_cast<size_t>(parameter - definition.type_parameters.begin())};
+        const auto ordinal = static_cast<size_t>(parameter - definition.type_parameters.begin());
+        if (ordinal >= available_parameters) fail(at, "a type default can use only earlier type parameters");
+        return {Type::parameter, parameter->name, ordinal};
       }
     }
     const auto found = module_names().types.find(type.name);
+    if (!type.target && type.parameters.empty() && found == module_names().types.end()) {
+      if (const auto synonym = synonym_targets_.find(type.name); synonym != synonym_targets_.end()) {
+        auto canonical = resolve_type(*synonym->second->result_type);
+        if (canonical.kind != Type::named) return canonical;
+      }
+    }
     if (type.target || found == module_names().types.end())
       fail(at, "unknown generic data field type '" + type.name + "'");
     const auto &selected = found->second;
@@ -1268,19 +1279,50 @@ class ModuleBinder {
       return selected;
     }
     const auto &target = program_.type_family(selected);
-    supply_nominal_defaults(type, target);
-    if (type.parameters.size() != target.type_parameters.size()) {
+    Type application{application_kind(selected.kind), selected.name, selected.identity};
+    for (auto &argument : type.parameters)
+      application.parameters.push_back(nominal_recipe_type(std::move(argument), definition, at, available_parameters));
+    complete_nominal_arguments(application, target);
+    if (application.parameters.size() != target.type_parameters.size()) {
       const auto canonical = target.at.filename() + "::" + target.name;
       fail(at, "wrong number of type arguments for '" + type.name + "' (canonical " + canonical + ")");
     }
-    Type application{application_kind(selected.kind), selected.name, selected.identity};
-    for (auto &argument : type.parameters)
-      application.parameters.push_back(nominal_recipe_type(std::move(argument), definition, at));
     return application;
+  }
+
+  void collect_nominal_defaults(const Form &family) const {
+    if (nominal_defaults_.contains(&family)) return;
+    const auto &parameters = family.type_parameters;
+    const auto first = std::ranges::find_if(parameters, [](const auto &parameter) {
+      return parameter.default_type.has_value();
+    });
+    if (first == parameters.end()) return;
+    if (!active_nominal_defaults_.insert(&family).second)
+      fail(family.at, "cyclic nominal type defaults");
+    std::vector<Type> completed;
+    try {
+      for (auto parameter = first; parameter != parameters.end(); ++parameter) {
+        const auto ordinal = static_cast<size_t>(parameter - parameters.begin());
+        completed.push_back(nominal_recipe_type(*parameter->default_type, family, parameter->at, ordinal));
+      }
+    } catch (...) {
+      active_nominal_defaults_.erase(&family);
+      throw;
+    }
+    active_nominal_defaults_.erase(&family);
+    nominal_defaults_.emplace(&family, std::move(completed));
+  }
+
+  void complete_nominal_arguments(Type &type, const Form &family) const {
+    if (type.parameters.size() >= family.type_parameters.size()) return;
+    // Imported families have completed their defaults before publication.
+    collect_nominal_defaults(family);
+    supply_nominal_defaults(type, family, nominal_defaults_);
   }
 
   bool bind_product_template(ProductTemplate &recipe, CompilationDiagnostics *diagnostics) const {
     const auto &definition = *recipe.source;
+    if (!check_schema_part(diagnostics, [&] { collect_nominal_defaults(definition); })) return false;
     if (const auto &owner = definition.placement_owner) {
       const auto required = resolve_type(*owner->root);
       if (required.kind != Type::region_schema)
@@ -1313,6 +1355,7 @@ class ModuleBinder {
   }
 
   bool bind_sum_template(SumTemplate &recipe, CompilationDiagnostics *diagnostics) const {
+    if (!check_schema_part(diagnostics, [&] { collect_nominal_defaults(*recipe.source); })) return false;
     if (recipe.source->parent_type)
       implementation_gap(recipe.source->at, "generic sum conformance to a parent type");
     bool valid = true;
@@ -1335,7 +1378,8 @@ class ModuleBinder {
   }
 
   bool register_nominal_types(const SourceModule &source, CompilationDiagnostics *diagnostics) {
-    const auto synonyms = complete_type_synonym_targets(source);
+    synonym_targets_ = complete_type_synonym_targets(source);
+    const auto &synonyms = synonym_targets_;
     register_abstract_types(source, synonyms);
     for (const auto &form : source.forms()) {
       if (form->kind != Form::Kind::numeric_brand && form->kind != Form::Kind::opaque_brand) continue;
@@ -1431,6 +1475,7 @@ class ModuleBinder {
       auto &recipe = program_.array_templates[id];
       if (!check_schema_part(diagnostics, [&] {
         const auto &form = *recipe.source;
+        collect_nominal_defaults(form);
         recipe.index = nominal_recipe_type(*form.index_type, form, form.at);
         recipe.element = nominal_recipe_type(*form.result_type, form, form.at);
       })) return false;
@@ -2411,6 +2456,7 @@ class ModuleBinder {
   bool register_source_modules(const SourceProgram &source, CompilationDiagnostics &diagnostics) {
     modules_.resize(source.modules.size());
     const auto &array = intrinsic_array_family();
+    collect_nominal_defaults(array);
     const Type array_family{Type::array_template, array.name, program_.array_templates.size()};
     program_.array_templates.push_back({&array, {Type::parameter, "I", 1}, {Type::parameter, "E", 0}});
     for (auto &names : modules_) names.types.emplace(array.name, array_family);
@@ -2576,6 +2622,7 @@ public:
                                                                     CompilationDiagnostics &diagnostics) {
     ModuleBinder binder;
     if (!binder.register_source_modules(source, diagnostics)) return {};
+    binder.program_.nominal_defaults = std::move(binder.nominal_defaults_);
     return ModuleDeclarations{std::move(source), std::move(binder.modules_), std::move(binder.program_),
                               std::move(binder.members_), std::move(binder.interpretations_)};
   }
