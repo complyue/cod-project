@@ -1040,12 +1040,14 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                 size64 <- graph_target.size64; align64 <- graph_target.align64
             }):void
         };
-        if (facts[at].kind == erased_extent() && inspect_bounded_erasure(nodes, revision, used, at, assertion)) {
+        if ((facts[at].kind == erased_extent() || facts[at].kind == never_result()) &&
+            inspect_bounded_erasure(nodes, revision, used, at, assertion)) {
             erase_operand <- assertion.operand;
             if (facts[erase_operand].kind == source_array_loan()) {
                 (plans[at] <- make EraseRegionalByteArray { operand <- erase_operand }):void
             } else {
-                if (facts[erase_operand].kind == fitted_extent() || facts[at].target_presence == absent_target()) {
+                if (facts[at].kind == never_result() || facts[erase_operand].kind == fitted_extent() ||
+                    facts[at].target_presence == absent_target()) {
                     graph_target.size32 <- 0:UInt64;
                     (graph_target.size64 <- 0:UInt64):void
                 } else {
