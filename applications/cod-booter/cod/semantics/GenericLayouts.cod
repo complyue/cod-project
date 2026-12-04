@@ -34,7 +34,6 @@ data Layouts {
     exhausted:bool,
     cyclic_default:bool,
     active_count:UInt64,
-    const ref active_defaults:ActiveDefaults,
 }
 data TypeCursor {
     next:UInt64, past:UInt64, parameters:UInt64, arguments:UInt64, arity:UInt64,
@@ -274,7 +273,7 @@ func complete_required_root(members:ConcreteMembers in M, layouts:Layouts in W, 
 func fill_product(names:const NameBindings in B, schemas:const AggregateFacts in A,
     rows:const ModuleInterfaces in I, published:UInt64, local:const ModuleInterfaces in L,
     imported:const ModuleInterfaces in G, ranges:const RecipeRanges in C, members:ConcreteMembers in M,
-    layouts:Layouts in W, product:UInt64, depth:UInt64) -> bool
+    layouts:Layouts in W, active_defaults:ActiveDefaults in W, product:UInt64, depth:UInt64) -> bool
     where {const owner B, const owner A, const owner I, const owner L, const owner G, const owner C, owner M, owner W} {
     val module <- members.products[product].module;
     val declaration <- members.products[product].declaration;
@@ -325,7 +324,8 @@ func fill_product(names:const NameBindings in B, schemas:const AggregateFacts in
         cursor.next <- recipe + 1:UInt64;
         case rows[recipe:InterfaceRow].payload of {
             RecipeField { val mode <-, val readonly <-, val fixed <-, val raw_target <-, } -> {
-                if (!read_type(names, schemas, rows, local, imported, ranges, members, layouts, cursor, field_type, depth + 1:UInt64)) return false;
+                if (!read_type(names, schemas, rows, local, imported, ranges, members, layouts, active_defaults,
+                    cursor, field_type, depth + 1:UInt64)) return false;
                 if (raw_target && (mode != ReferenceFormal || field_type.category != ConcreteArrayType)) return false;
                 if (mode == ValueFormal || mode == ExplicitValueFormal) {
                     if (field_type.category == NonBitsNominal ||
@@ -360,7 +360,8 @@ func fill_product(names:const NameBindings in B, schemas:const AggregateFacts in
 
 func complete_application(names:const NameBindings in B, schemas:const AggregateFacts in A,
     local:const ModuleInterfaces in L, imported:const ModuleInterfaces in G,
-    ranges:const RecipeRanges in C, members:ConcreteMembers in M, layouts:Layouts in W, module:UInt64, declaration:UInt64,
+    ranges:const RecipeRanges in C, members:ConcreteMembers in M, layouts:Layouts in W, active_defaults:ActiveDefaults in W,
+    module:UInt64, declaration:UInt64,
     arguments:UInt64, arity:UInt64, depth:UInt64) -> UInt64 where {const owner B, const owner A, const owner L, const owner G, const owner C, owner M, owner W} {
     for (candidate in 0:UInt64 .. layouts.product_count) {
         if (members.products[candidate].module == module && members.products[candidate].declaration == declaration) {
@@ -385,9 +386,9 @@ func complete_application(names:const NameBindings in B, schemas:const Aggregate
     };
     layouts.product_count <- product + 1:UInt64;
     val complete <- if (module == ranges.module) {
-        fill_product(names, schemas, local, ranges.local_count, local, imported, ranges, members, layouts, product, depth)
+        fill_product(names, schemas, local, ranges.local_count, local, imported, ranges, members, layouts, active_defaults, product, depth)
     } else {
-        fill_product(names, schemas, imported, ranges.imported_count, local, imported, ranges, members, layouts, product, depth)
+        fill_product(names, schemas, imported, ranges.imported_count, local, imported, ranges, members, layouts, active_defaults, product, depth)
     };
     return if (complete) { product } else { no_node() }
 }
@@ -395,7 +396,7 @@ func complete_application(names:const NameBindings in B, schemas:const Aggregate
 func complete_array(names:const NameBindings in B, schemas:const AggregateFacts in A,
     rows:const ModuleInterfaces in I, published:UInt64, header:UInt64,
     local:const ModuleInterfaces in L, imported:const ModuleInterfaces in G,
-    ranges:const RecipeRanges in C, members:ConcreteMembers in M, layouts:Layouts in W,
+    ranges:const RecipeRanges in C, members:ConcreteMembers in M, layouts:Layouts in W, active_defaults:ActiveDefaults in W,
     arguments:UInt64, arity:UInt64, depth:UInt64) -> UInt64
     where {const owner B, const owner A, const owner I, const owner L, const owner G, const owner C, owner M, owner W} {
     val module <- rows[header:InterfaceRow].defining_module;
@@ -424,8 +425,10 @@ func complete_array(names:const NameBindings in B, schemas:const AggregateFacts 
         next <- array_recipe_body(rows, header, arity); past <- past; parameters <- parameter;
         arguments <- arguments; arity <- arity
     };
-    if (!read_type(names, schemas, rows, local, imported, ranges, members, layouts, cursor, members.arrays[member].index, depth + 1:UInt64) ||
-        !read_type(names, schemas, rows, local, imported, ranges, members, layouts, cursor, members.arrays[member].element, depth + 1:UInt64) ||
+    if (!read_type(names, schemas, rows, local, imported, ranges, members, layouts, active_defaults,
+        cursor, members.arrays[member].index, depth + 1:UInt64) ||
+        !read_type(names, schemas, rows, local, imported, ranges, members, layouts, active_defaults,
+            cursor, members.arrays[member].element, depth + 1:UInt64) ||
         cursor.next != cursor.past) return no_node();
     val index <- members.arrays[member].index.type_kind;
     if (index != builtin_u64() && index != builtin_u32() && index != numeric_brand_type()) return no_node();
@@ -468,6 +471,7 @@ func complete_intrinsic_array(members:ConcreteMembers in M, layouts:Layouts in W
 func complete_default_arguments(names:const NameBindings in B, schemas:const AggregateFacts in A,
     rows:const ModuleInterfaces in I, local:const ModuleInterfaces in L,
     imported:const ModuleInterfaces in G, ranges:const RecipeRanges in C, members:ConcreteMembers in M, layouts:Layouts in W,
+    active_defaults:ActiveDefaults in W,
     header:UInt64, written:UInt64, arity:UInt64, arguments:UInt64, depth:UInt64) -> bool
     where {const owner B, const owner A, const owner I, const owner L, const owner G, const owner C, owner M, owner W} {
     val terms <- case rows[header:InterfaceRow].payload of {
@@ -495,20 +499,19 @@ func complete_default_arguments(names:const NameBindings in B, schemas:const Agg
             if (count == 0:UInt64) return false;
             active <- layouts.active_count;
             for (pending in 0:UInt64 .. active) {
-                if (layouts.active_defaults[pending].module == origin &&
-                    layouts.active_defaults[pending].first == start) {
+                if (active_defaults[pending].module == origin && active_defaults[pending].first == start) {
                     layouts.cyclic_default <- true;
                     return false
                 }
             };
-            if (active >= layouts.active_defaults.size) return false;
-            layouts.active_defaults[active].module <- origin;
-            layouts.active_defaults[active].first <- start;
+            if (active >= active_defaults.size) return false;
+            active_defaults[active].module <- origin;
+            active_defaults[active].first <- start;
             layouts.active_count <- active + 1:UInt64;
             fallback.next <- start;
             fallback.past <- start + count;
             fallback.arity <- ordinal;
-            ready <- read_type(names, schemas, rows, local, imported, ranges, members, layouts, fallback,
+            ready <- read_type(names, schemas, rows, local, imported, ranges, members, layouts, active_defaults, fallback,
                 members.arguments[arguments + ordinal], depth + 1:UInt64);
             layouts.active_count <- active;
             if (!ready || fallback.next != fallback.past) return false
@@ -521,6 +524,7 @@ func complete_default_arguments(names:const NameBindings in B, schemas:const Agg
 func read_type(names:const NameBindings in B, schemas:const AggregateFacts in A,
     rows:const ModuleInterfaces in I, local:const ModuleInterfaces in L,
     imported:const ModuleInterfaces in G, ranges:const RecipeRanges in C, members:ConcreteMembers in M, layouts:Layouts in W,
+    active_defaults:ActiveDefaults in W,
     cursor:TypeCursor in U, result:TypeKey in R, depth:UInt64) -> bool
     where {const owner B, const owner A, const owner I, const owner L, const owner G, const owner C, owner M, owner W, owner U, owner R} {
     if (depth >= 128:UInt64 || cursor.next >= cursor.past) return false;
@@ -589,7 +593,7 @@ func read_type(names:const NameBindings in B, schemas:const AggregateFacts in A,
                     members.arguments[first].identity <- 0:UInt64;
                     (cursor.next <- cursor.next + 1:UInt64):void
                 } else {
-                    if (!read_type(names, schemas, rows, local, imported, ranges, members, layouts, cursor,
+                    if (!read_type(names, schemas, rows, local, imported, ranges, members, layouts, active_defaults, cursor,
                         members.arguments[first + ordinal], depth + 1:UInt64)) return false
                 }
             };
@@ -604,10 +608,10 @@ func read_type(names:const NameBindings in B, schemas:const AggregateFacts in A,
             };
             if (arguments < arity) {
                 defaults_ready <- if (local_family) {
-                    complete_default_arguments(names, schemas, local, local, imported, ranges, members, layouts,
+                    complete_default_arguments(names, schemas, local, local, imported, ranges, members, layouts, active_defaults,
                         header, arguments, arity, first, depth)
                 } else {
-                    complete_default_arguments(names, schemas, imported, local, imported, ranges, members, layouts,
+                    complete_default_arguments(names, schemas, imported, local, imported, ranges, members, layouts, active_defaults,
                         header, arguments, arity, first, depth)
                 };
                 if (!defaults_ready) return false
@@ -616,9 +620,11 @@ func read_type(names:const NameBindings in B, schemas:const AggregateFacts in A,
                 else { (imported[header:InterfaceRow].interface_kind) };
             if (family == generic_array_interface()) {
                 member <- if (local_family) {
-                    complete_array(names, schemas, local, ranges.local_count, header, local, imported, ranges, members, layouts, first, arity, depth)
+                    complete_array(names, schemas, local, ranges.local_count, header, local, imported, ranges, members, layouts,
+                        active_defaults, first, arity, depth)
                 } else {
-                    complete_array(names, schemas, imported, ranges.imported_count, header, local, imported, ranges, members, layouts, first, arity, depth)
+                    complete_array(names, schemas, imported, ranges.imported_count, header, local, imported, ranges, members, layouts,
+                        active_defaults, first, arity, depth)
                 };
                 if (member == no_node()) return false;
                 result.category <- (ConcreteArrayType:TypeCategory);
@@ -628,7 +634,8 @@ func read_type(names:const NameBindings in B, schemas:const AggregateFacts in A,
                 return true
             };
             if (family != generic_product_interface()) return false;
-            product <- complete_application(names, schemas, local, imported, ranges, members, layouts, defining_module, declaration, first, arity, depth);
+            product <- complete_application(names, schemas, local, imported, ranges, members, layouts, active_defaults,
+                defining_module, declaration, first, arity, depth);
             if (product == no_node()) return false;
             result.category <- (ConcreteProductType:TypeCategory);
             result.type_kind <- 0:UInt8;
@@ -788,10 +795,10 @@ export func complete_generic_constructions(names:const NameBindings in B, schema
     val capacity <- term_past + imported_count;
     if (members.products.size < capacity || members.arrays.size < capacity || members.arguments.size < capacity ||
         members.fields.size < capacity) return false;
+    ref active_defaults = make ActiveDefaults(128:UInt64, make ActiveDefault { module <- 0:UInt64; first <- 0:UInt64 });
     ref layouts = make Layouts {
         product_count <- 0:UInt64; array_count <- 0:UInt64; argument_count <- 0:UInt64; field_count <- 0:UInt64;
-        exhausted <- false; cyclic_default <- false; active_count <- 0:UInt64;
-        active_defaults = make ActiveDefaults(128:UInt64, make ActiveDefault { module <- 0:UInt64; first <- 0:UInt64 })
+        exhausted <- false; cyclic_default <- false; active_count <- 0:UInt64
     };
     const ref ranges = make RecipeRanges {
         local_count <- local_count; imported_count <- imported_count; module <- module; object_layout <- object_layout
@@ -805,7 +812,7 @@ export func complete_generic_constructions(names:const NameBindings in B, schema
         if (requests[at].first != no_node()) {
             cursor.next <- requests[at].first;
             cursor.past <- requests[at].past;
-            if (!read_type(names, schemas, local, local, imported, ranges, members, layouts, cursor, result, 0:UInt64) ||
+            if (!read_type(names, schemas, local, local, imported, ranges, members, layouts, active_defaults, cursor, result, 0:UInt64) ||
                 cursor.next != cursor.past ||
                 (result.category != ConcreteArrayType &&
                  (result.category != ConcreteProductType || !members.products[result.identity].complete))) {
