@@ -65,6 +65,14 @@ uint64_t cod_lang_dbmr_region_acquire(const char *publish_hint, uint64_t capacit
    a region status (zero on success). */
 typedef uint64_t (*cod_lang_dbmr_validator)(const unsigned char *graph, uint64_t extent,
                                            uint64_t root_offset, uint64_t ptr_bits);
+typedef struct cod_lang_dbmr_walk cod_lang_dbmr_walk;
+typedef uint64_t (*cod_lang_dbmr_visit)(cod_lang_dbmr_walk *walk, const unsigned char *bytes, uint64_t offset);
+/* A generated visitor submits offsets with their complete target geometry.
+   Interpretation numbers are private to one generated graph validator. */
+uint64_t cod_lang_dbmr_check_graph(const unsigned char *graph, uint64_t extent, uint64_t root_offset,
+                                  uint64_t root_bytes, uint64_t root_alignment, cod_lang_dbmr_visit root);
+uint64_t cod_lang_dbmr_check_target(cod_lang_dbmr_walk *walk, uint64_t offset, uint64_t bytes,
+                                   uint64_t alignment, uint64_t interpretation, cod_lang_dbmr_visit visit);
 typedef struct cod_lang_dbmr_schema {
     const void *identity;
     uint64_t identity_bytes;

@@ -855,6 +855,12 @@ static uint64_t publish_dbmr(cod_region_storage *storage, const char *filename,
     int parent;
     status = open_dbmr_parent(filename, &parent, &name);
     if (status) return status;
+    /* The selected filename can borrow text from the consumed graph. */
+    char *destination = strdup(name);
+    if (!destination) {
+        close(parent);
+        return COD_RUNTIME_REGION_NO_BACKING;
+    }
     unsigned char trailer[dbmr_trailer_size];
     memcpy(trailer, dbmr_magic, sizeof(dbmr_magic));
     dbmr_write_word(trailer + dbmr_extent_word, extent);
@@ -883,9 +889,10 @@ static uint64_t publish_dbmr(cod_region_storage *storage, const char *filename,
         status = growable_region_result(file_region_error(errno));
     /* Linux fsync flushes dirty shared-mapping pages as well as the trailer. */
     if (!status && fsync(file) != 0) status = growable_region_result(file_region_error(errno));
-    if (!status) status = install_dbmr(file, parent, name);
+    if (!status) status = install_dbmr(file, parent, destination);
     if (file >= 0) close(file);
     close(parent);
+    free(destination);
     return status;
 }
 
@@ -938,6 +945,87 @@ static uint64_t read_dbmr(const char *filename, uint64_t ptr_bits, const cod_lan
     return status;
 }
 #endif
+
+struct cod_dbmr_visit_entry {
+    uint64_t offset, interpretation;
+    cod_lang_dbmr_visit visit;
+};
+
+struct cod_lang_dbmr_walk {
+    const unsigned char *graph;
+    uint64_t extent, first;
+    struct cod_dbmr_visit_entry *entries;
+    size_t used, capacity;
+    size_t *table;
+    size_t table_size;
+};
+
+static size_t dbmr_visit_bucket(const cod_lang_dbmr_walk *walk, uint64_t offset, uint64_t interpretation) {
+    uint64_t hash = offset + UINT64_C(0x9e3779b97f4a7c15) * interpretation;
+    hash ^= hash >> 30;
+    hash *= UINT64_C(0xbf58476d1ce4e5b9);
+    hash ^= hash >> 27;
+    hash *= UINT64_C(0x94d049bb133111eb);
+    size_t at = (size_t)(hash ^ (hash >> 31)) & (walk->table_size - 1);
+    while (walk->table[at]) {
+        const struct cod_dbmr_visit_entry *entry = &walk->entries[walk->table[at] - 1];
+        if (entry->offset == offset && entry->interpretation == interpretation) break;
+        at = (at + 1) & (walk->table_size - 1);
+    }
+    return at;
+}
+
+static bool dbmr_grow_walk(cod_lang_dbmr_walk *walk) {
+    if (walk->capacity > PTRDIFF_MAX / sizeof(*walk->entries) / 2 ||
+        walk->table_size > PTRDIFF_MAX / sizeof(*walk->table) / 2) return false;
+    const size_t capacity = walk->capacity ? walk->capacity * 2 : 16;
+    const size_t table_size = capacity * 2;
+    size_t *table = calloc(table_size, sizeof(*table));
+    if (!table) return false;
+    struct cod_dbmr_visit_entry *entries = realloc(walk->entries, capacity * sizeof(*entries));
+    if (!entries) {
+        free(table);
+        return false;
+    }
+    free(walk->table);
+    walk->entries = entries;
+    walk->table = table;
+    walk->capacity = capacity;
+    walk->table_size = table_size;
+    for (size_t i = 0; i < walk->used; ++i) {
+        const size_t at = dbmr_visit_bucket(walk, entries[i].offset, entries[i].interpretation);
+        table[at] = i + 1;
+    }
+    return true;
+}
+
+uint64_t cod_lang_dbmr_check_target(cod_lang_dbmr_walk *walk, uint64_t offset, uint64_t bytes,
+                                   uint64_t alignment, uint64_t interpretation, cod_lang_dbmr_visit visit) {
+    if (!alignment || (alignment & (alignment - 1)) || offset % alignment ||
+        offset < walk->first || offset > walk->extent || bytes > walk->extent - offset)
+        return COD_RUNTIME_REGION_INVALID;
+    if (!visit) return 0;
+    if (walk->table_size && walk->table[dbmr_visit_bucket(walk, offset, interpretation)]) return 0;
+    if (walk->used == walk->capacity && !dbmr_grow_walk(walk)) return COD_RUNTIME_REGION_NO_BACKING;
+    const size_t at = dbmr_visit_bucket(walk, offset, interpretation);
+    walk->entries[walk->used++] = (struct cod_dbmr_visit_entry){offset, interpretation, visit};
+    walk->table[at] = walk->used;
+    return 0;
+}
+
+uint64_t cod_lang_dbmr_check_graph(const unsigned char *graph, uint64_t extent, uint64_t root_offset,
+                                  uint64_t root_bytes, uint64_t root_alignment, cod_lang_dbmr_visit root) {
+    if (!graph || !root_offset || extent > PTRDIFF_MAX) return COD_RUNTIME_REGION_INVALID;
+    cod_lang_dbmr_walk walk = {.graph = graph, .extent = extent, .first = root_offset};
+    uint64_t status = cod_lang_dbmr_check_target(&walk, root_offset, root_bytes, root_alignment, 0, root);
+    for (size_t i = 0; !status && i < walk.used; ++i) {
+        const struct cod_dbmr_visit_entry entry = walk.entries[i];
+        status = entry.visit(&walk, walk.graph + entry.offset, entry.offset);
+    }
+    free(walk.table);
+    free(walk.entries);
+    return status;
+}
 
 uint64_t cod_lang_dbmr_publish(void *owner, const char *filename, const cod_lang_dbmr_schema *schema) {
     if (!owner) return COD_RUNTIME_REGION_INVALID;
