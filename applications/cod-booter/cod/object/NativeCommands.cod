@@ -228,6 +228,8 @@ export func dbmr_field() -> UInt8 { return 113:UInt8 }
 export func dbmr_member() -> UInt8 { return 114:UInt8 }
 export func dbmr_open() -> UInt8 { return 115:UInt8 }
 export func dbmr_publish() -> UInt8 { return 116:UInt8 }
+export func array_literal() -> UInt8 { return 117:UInt8 }
+export func array_literal_element() -> UInt8 { return 118:UInt8 }
 
 # Marker for a canonical builtin name in a DBMR descriptor operand.
 export func dbmr_builtin_name_base() -> UInt64 { return 9223372036854775808:UInt64 }

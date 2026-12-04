@@ -125,6 +125,24 @@ static LLVMValueRef cod_llvm_text_bytes(cod_llvm_construction *state, LLVMValueR
   return LLVMBuildGEP2(state->session->builder, state->word, text, &header, 1, "");
 }
 
+static char *cod_llvm_literal_name(const cod_llvm_command_unit *unit, const char *prefix, uint64_t first, uint64_t past) {
+  if (first >= past || past > unit->source_size) return NULL;
+  // The canonical source and span identify the site across command units.
+  char suffix[2 * 20 + sizeof("..")];
+  const int suffix_length = snprintf(suffix, sizeof(suffix), ".%" PRIu64 ".%" PRIu64, first, past);
+  if (suffix_length < 0 || (size_t)suffix_length >= sizeof(suffix)) return NULL;
+  const char *source_name = unit->source_name ? unit->source_name : "";
+  const size_t prefix_length = strlen(prefix);
+  const size_t source_length = strlen(source_name);
+  if (source_length > SIZE_MAX - prefix_length - (size_t)suffix_length - 1) return NULL;
+  char *name = malloc(prefix_length + source_length + (size_t)suffix_length + 1);
+  if (!name) return NULL;
+  memcpy(name, prefix, prefix_length);
+  memcpy(name + prefix_length, source_name, source_length);
+  memcpy(name + prefix_length + source_length, suffix, (size_t)suffix_length + 1);
+  return name;
+}
+
 static LLVMValueRef cod_llvm_text_literal(cod_llvm_construction *state, uint64_t first, uint64_t past, uint64_t id) {
   const cod_llvm_command_unit *unit = &state->units[state->unit_index];
   if (past > unit->source_size || first > past || past - first < 2) return NULL;
@@ -140,20 +158,8 @@ static LLVMValueRef cod_llvm_text_literal(cod_llvm_construction *state, uint64_t
   if (!spelling) return NULL;
   const size_t delimiter = cod_text_literal_delimiter(spelling, extent);
   if (!delimiter || extent < 2 * delimiter || memcmp(spelling, spelling + extent - delimiter, delimiter)) return NULL;
-  // The canonical source and span identify the site across command units.
-  // The spelling table can share spelling bytes between separate sites.
-  const char prefix[] = "cod.text.";
-  char suffix[2 * 20 + sizeof("..")];
-  const int suffix_length = snprintf(suffix, sizeof(suffix), ".%" PRIu64 ".%" PRIu64, first, past);
-  if (suffix_length < 0 || (size_t)suffix_length >= sizeof(suffix)) return NULL;
-  const char *source_name = unit->source_name ? unit->source_name : "";
-  const size_t source_length = strlen(source_name);
-  if (source_length > SIZE_MAX - sizeof(prefix) - (size_t)suffix_length) return NULL;
-  char *name = malloc(sizeof(prefix) + source_length + (size_t)suffix_length);
+  char *name = cod_llvm_literal_name(unit, "cod.text.", first, past);
   if (!name) return NULL;
-  memcpy(name, prefix, sizeof(prefix) - 1);
-  memcpy(name + sizeof(prefix) - 1, source_name, source_length);
-  memcpy(name + sizeof(prefix) - 1 + source_length, suffix, (size_t)suffix_length + 1);
   LLVMValueRef global = LLVMGetNamedGlobal(state->session->module, name);
   if (global) {
     free(name);
@@ -181,6 +187,47 @@ static LLVMValueRef cod_llvm_text_literal(cod_llvm_construction *state, uint64_t
   LLVMSetGlobalConstant(global, true);
   LLVMSetLinkage(global, LLVMPrivateLinkage);
   return global;
+}
+
+static bool cod_llvm_array_literal(cod_llvm_construction *state, const cod_llvm_command_unit *unit,
+    size_t first_element, cod_llvm_command literal) {
+  const uint64_t count = literal.d / 2;
+  const bool packed = literal.d % 2 != 0;
+  LLVMBasicBlockRef block = LLVMGetInsertBlock(state->session->builder);
+  if (!block || LLVMGetBasicBlockTerminator(block) || literal.a >= unit->slots ||
+      count > unit->count - first_element || count > SIZE_MAX / sizeof(LLVMValueRef)) return false;
+  char *name = cod_llvm_literal_name(unit, "cod.array.", literal.b, literal.c);
+  if (!name) return false;
+  LLVMValueRef global = LLVMGetNamedGlobal(state->session->module, name);
+  LLVMValueRef *elements = !global && count ? malloc((size_t)count * sizeof(*elements)) : NULL;
+  if (!global && count && !elements) {
+    free(name);
+    return false;
+  }
+  LLVMTypeRef element = packed ? LLVMInt8TypeInContext(state->session->context) : state->word;
+  for (size_t i = 0; i < count; ++i) {
+    const cod_llvm_command item = cod_llvm_word_record(unit->records, first_element + i);
+    if (item.opcode != COD_LLVM_ARRAY_LITERAL_ELEMENT || item.b || item.c || item.d ||
+        (packed && item.a > UINT8_MAX)) {
+      free(elements);
+      free(name);
+      return false;
+    }
+    if (elements) elements[i] = LLVMConstInt(element, item.a, false);
+  }
+  if (!global) {
+    LLVMValueRef fields[] = {cod_llvm_word(state, count), cod_llvm_word(state, 16),
+      LLVMConstArray2(element, elements, count)};
+    LLVMValueRef value = LLVMConstStructInContext(state->session->context, fields, 3, false);
+    global = LLVMAddGlobal(state->session->module, LLVMTypeOf(value), name);
+    LLVMSetInitializer(global, value);
+    LLVMSetGlobalConstant(global, true);
+    LLVMSetLinkage(global, LLVMPrivateLinkage);
+  }
+  free(elements);
+  free(name);
+  cod_llvm_write_word(state, literal.a, LLVMConstPtrToInt(global, state->word));
+  return true;
 }
 
 static LLVMValueRef cod_llvm_runtime_call(cod_llvm_construction *state, const char *name, LLVMTypeRef result,
@@ -2242,6 +2289,9 @@ static bool cod_llvm_build_unit(cod_llvm_construction *state) {
     if (command.opcode == COD_LLVM_DBMR_SCHEMA) {
       if (!cod_llvm_dbmr_schema_records(state, unit, i + 1, command)) return false;
       i += (size_t)command.c;
+    } else if (command.opcode == COD_LLVM_ARRAY_LITERAL) {
+      if (!cod_llvm_array_literal(state, unit, i + 1, command)) return false;
+      i += (size_t)(command.d / 2);
     } else if (!cod_llvm_construct_command(state, command)) return false;
   }
   return state->argument_count == 0;

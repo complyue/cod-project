@@ -46,7 +46,8 @@ typedef enum cod_llvm_command_kind {
   COD_LLVM_GRAPH_ACQUIRE, COD_LLVM_GRAPH_WIDTH, COD_LLVM_GRAPH_ROOT,
   COD_LLVM_LOAD_U32, COD_LLVM_STORE_U32, COD_LLVM_REGION_TEXT_CREATE,
   COD_LLVM_DBMR_SCHEMA, COD_LLVM_DBMR_SHAPE, COD_LLVM_DBMR_GEOMETRY, COD_LLVM_DBMR_DEFINITION,
-  COD_LLVM_DBMR_FIELD, COD_LLVM_DBMR_MEMBER, COD_LLVM_DBMR_OPEN, COD_LLVM_DBMR_PUBLISH
+  COD_LLVM_DBMR_FIELD, COD_LLVM_DBMR_MEMBER, COD_LLVM_DBMR_OPEN, COD_LLVM_DBMR_PUBLISH,
+  COD_LLVM_ARRAY_LITERAL, COD_LLVM_ARRAY_LITERAL_ELEMENT
 } cod_llvm_command_kind;
 
 /* DBMR_SCHEMA writes the 32- and 64-bit descriptors in a and a+1. Its b is
@@ -77,7 +78,9 @@ typedef enum cod_llvm_command_kind {
 /* ARRAY_DATA resolves the private view in slot b and writes the data address
    to slot a. The header holds count and the aligned offset of inline elements.
    A zero offset selects the original data pointer in the third word of a
-   synchronous foreign view. */
+   synchronous foreign view. ARRAY_LITERAL puts the immutable view in a.
+   b and c delimit the defining site. d is twice the element count plus one
+   for packed bytes. Each following ARRAY_LITERAL_ELEMENT supplies bits in a. */
 
 /* REGION_ACQUIRE reads capacity in b and writes a controller in a.
    REGION_ACQUIRE_GROWABLE reads the hint, logical maximum, and initial

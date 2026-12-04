@@ -170,6 +170,12 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: literal does not fit an eligible numeric default\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 244)
         fputs(": error: reference does not belong to the declared 'static' literal owner\n", stderr);
+    else if (diagnostic->stage == 4 && diagnostic->code == 245)
+        fputs(": error: array literal requires image-constructible constants in the checked profile\n", stderr);
+    else if (diagnostic->stage == 4 && diagnostic->code == 246)
+        fputs(": error: empty array literal requires an element type\n", stderr);
+    else if (diagnostic->stage == 4 && diagnostic->code == 247)
+        fputs(": error: array literal has too many elements for its index domain\n", stderr);
     else if (diagnostic->stage == 5 && diagnostic->code == 22)
         fputs(": error: bottom type (`⊥`): never returns normally\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 183)

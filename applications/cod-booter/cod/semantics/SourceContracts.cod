@@ -41,6 +41,7 @@ using "./../syntax/ParserStorage.cod" {
     RhsEvaluation { ConditionalRhs }
 };
 using "./NameResolution.cod" { NameBindings, NameWork, enclosing_callable, callable_binding, formal_binding, builtin_u8, builtin_u64, c_operation, record_initializer_label };
+using "./NameResolution.cod" static_array_literal_binding;
 using "./NativeDeclarations.cod" {
     SuppliedViews, forwarded_predicate_call,
     SuppliedView { ReadonlyTextPredicate, ReadonlyTextPredicateBody, CheckedReadonlyReader, CheckedProductWriter,
@@ -706,6 +707,7 @@ func checked_function_operation(nodes:const ExprNodes in N, names:const NameBind
     at:UInt64, callee:UInt64, stops_before_entry:bool, checked_call:bool, text_acquisition:bool) -> bool
     where {const owner N, const owner B, const owner F, const owner V, const owner X, const owner C} {
     if (facts[at].constant_value != 0:UInt8) return true;
+    if (names[at].kind == static_array_literal_binding()) return true;
     if (at < cases.size &&
         (case cases[at] of {
             ConstructedProductReference -> true;

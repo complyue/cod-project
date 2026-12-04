@@ -66,7 +66,7 @@ using "./../semantics/NameResolution.cod" {
     unsupported_ordinary_construction, unsupported_generic_type, unsupported_pointer_result,
     unsupported_returning_condition,
     unsupported_generic_constructor, unsupported_generic_export, generic_type_binding, generic_type_export,
-    product_application_binding, type_application_binding,
+    product_application_binding, type_application_binding, intrinsic_array_application, intrinsic_array_family, static_array_literal_binding,
     generic_method_binding, wrong_type_argument_count, invalid_module_tree, enclosing_callable, uninstantiated_method,
     host_argument_projection, bound_host_path,
     ProductTypeRecovery, text_type, source_place_scalar, is_lexical_builder, owner_binding, static_owner_binding,
@@ -419,7 +419,7 @@ func generic_application_diagnostic(nodes:const ExprNodes in N, bindings:const N
     where {const owner N, const owner B, const owner E, const owner I} {
     ref sites = make TypeApplicationSites { name <- no_node(); arguments <- no_node() };
     if (!inspect_type_application(nodes, revision, used, at, sites)) return invalid_module_tree();
-    if (generic_type_binding(bindings[sites.name].kind)) return 0:UInt8;
+    if (generic_type_binding(bindings[sites.name].kind) || bindings[sites.name].kind == intrinsic_array_family()) return 0:UInt8;
     val chosen <- bindings[sites.name].declaration;
     if (bindings[sites.name].kind != ordinary_selection() || chosen >= used ||
         !generic_type_export(selected[chosen:AstRow].kind)) return invalid_module_tree();
@@ -713,7 +713,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
             }
         };
         if (!result.requires_operand_checks &&
-            (host_argument_projection(work, at) || bound_host_path(bindings, work, at, used) != 0:UInt64 ||
+            (bindings[at].kind == static_array_literal_binding() || host_argument_projection(work, at) || bound_host_path(bindings, work, at, used) != 0:UInt64 ||
              direct_case_receiver(case_pattern(nodes, used, at)))) {
             scope <- enclosing_callable(nodes, bindings, bindings[at].scope);
             if (scope >= used || !uninstantiated_method(bindings[scope].kind)) {
@@ -750,16 +750,17 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
             };
             text <- text_type(bindings[marker].kind);
             product <- bindings[marker].kind == record_type() || product_application_binding(bindings[marker].kind);
+            static_result <- (text || intrinsic_array_application(bindings, marker)) &&
+                bindings[target.owner_name].kind == static_owner_binding();
             if (!bindings[at].object_body_deferred &&
-                ((!text && !product && !source_place_scalar(bindings[marker].kind) &&
+                ((!text && !product && !static_result && !source_place_scalar(bindings[marker].kind) &&
                   (emit_object || bindings[at].declaration == no_node() ||
                   !is_lexical_builder(nodes, bindings, marker, revision, used))) ||
                  (emit_object && bindings[at].declaration != no_node()))) {
                 binding_diagnostic(nodes, result, module_binding_failed(), 35:UInt8, at);
                 return false;
             } else {};
-            static_result <- text && bindings[target.owner_name].kind == static_owner_binding();
-            if ((text && !signature.readonly) ||
+            if (((text || static_result) && !signature.readonly) ||
                 (!static_result && bindings[target.owner_name].kind != owner_binding())) {
                 binding_diagnostic(nodes, result, module_binding_failed(), 101:UInt8, at);
                 return false;

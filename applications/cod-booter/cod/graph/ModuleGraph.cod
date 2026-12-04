@@ -2491,7 +2491,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
              published_interfaces, interface_count, progress[0:UInt64].identity, generic_prefix,
              members, views, interface_report, used, revision, native)) ||
         (result.has_closed_application && !complete_named_array_operands(members, aggregate_facts, work,
-            published_interfaces, interface_count, views, used, interface_report))) {
+            published_interfaces, interface_count, progress[0:UInt64].identity, views, used, interface_report))) {
         if (interface_report.diagnostic == 0:UInt8) {
             report_scratch_error(diagnostic, 1:UInt32);
             return ScratchFailed
@@ -3503,7 +3503,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
             sum_loan_formals <- false; value_product_signature <- false; published_extent_function <- false;
             addition_method <- false; addition_use <- false; preceding_addition <- (no_node()):InterfaceRow;
             array_use <- 0:UInt64; integer_context <- NoIntegerContext; branded_formals <- false;
-            numeric_defaults <- no_node();
+            numeric_defaults <- no_node(); static_array_context <- no_node();
             inline_sum_initializer <- false;
             selected_constructor <- false; selected_sum_argument_call <- no_node();
             product_type_diagnostic <- 0:UInt8; product_type_site <- no_node();

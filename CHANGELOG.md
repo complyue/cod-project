@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-04 — Check readonly static array manifests in the booter
+
+<a id="k-checked-static-array-literals-20261204"></a>
+**K-CHECKED-STATIC-ARRAY-LITERALS-20261204.** The checked booter emits readonly integer and Boolean array literals. It accepts a branded index from a typed local reference or readonly `in static` return and defaults an omitted index to `UInt32`. It selects one element type for the whole list and diagnoses a length beyond the index domain.
+
+The linked `SheetRow` manifest retains the original target through direct imports and re-exports. Separate equal-content sites retain distinct identities, including empty arrays. The `UInt8`-backed index control accepts 256 entries and rejects 257. The booter compiles itself, and both generations produce matching manifest objects and C providers. Checked arrays with further element and call forms and the ordinary vector index default remain open. [Checked compiler coverage](applications/cod-booter/docs/ModuleGraph.md#checking-readonly-static-array-literals) · [P-854](design/DesignAuthorityRegistry.md#p-854)
+
 ## 2026-12-04 — Share checked DBMR schema preparation across object sites
 
 <a id="k-dbmr-schema-sharing-20261204"></a>
