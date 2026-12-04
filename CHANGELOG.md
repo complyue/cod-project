@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-04 — Publish and reopen typed DBMR catalogs through the seed
+
+<a id="k-seed-typed-dbmr-images-20261204"></a>
+**K-SEED-TYPED-DBMR-IMAGES-20261204.** The Linux seed translates consuming `publish` and contextual readonly DBMR acquisition for named roots with scalar storage, enumerations, and ordinary records and references. It emits width-specific schema descriptions and validation code from completed type and target layout facts. The native walk validates a bounded target before following it and visits each offset under its own interpretation. The image compatibility description includes the defining source path, relevant fields and discriminator meanings, target layout and graph width.
+
+Independent tools publish and reopen both widths, with a live v1 reader through private growth and publication of v2. Tests reject a lookalike nominal root, a changed nested layout, a changed discriminator interpretation and invalid selected targets in a complete image. Filename evaluation failure preserves the caller's owner. A destination collision consumes the writer's owner and preserves the existing images. The checked booter still requires typed publish/open lowering. [Seed typed images](applications/cod-booter/docs/ModuleGraph.md#seed-publication-and-typed-reopening) · [DBMR contract](design/ConstructionAndAcquisition.md#dbmr-modes)
+
 ## 2026-12-04 — Acquire private DBMR builders in the checked booter
 
 <a id="k-checked-dbmr-builder-20261204"></a>
