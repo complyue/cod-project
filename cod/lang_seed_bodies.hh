@@ -8210,9 +8210,9 @@ class BodyExtraction {
       const auto type = resolve_annotation(written, expr.at);
       const bool shaped = expr.children.size() == 2;
       expect(shaped ? type.kind == Type::array && declarations().bits_payload(declarations().arrays.at(type.identity).element)
-                    : scalar_type(type),
+                    : scalar_type(type) || inline_aggregate_type(type),
              expr.at, shaped ? "seed needs the completed array layout for a shaped fit"
-                             : "seed needs a scalar target for a fixed-layout fit");
+                             : "seed needs a completed target layout for a fixed-layout fit");
       op.type = raw_extent_type(type);
       op.operand_type = type;
       op.owners.insert(owner);

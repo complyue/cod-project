@@ -520,6 +520,12 @@ class LLVMEmission {
     const auto large = target.getTypeAllocSize(layout.wide).getFixedValue();
     return small == large ? integer(small) : graph_geometry(graph_is_narrow(owner), small, large);
   }
+  llvm::Value *graph_alignment(GraphLayout layout, llvm::Value *owner) {
+    const auto &target = module_.getDataLayout();
+    const auto small = target.getABITypeAlign(layout.narrow).value();
+    const auto large = target.getABITypeAlign(layout.wide).value();
+    return small == large ? integer(small) : graph_geometry(graph_is_narrow(owner), small, large);
+  }
   llvm::Value *graph_field_address(GraphLayout layout, llvm::Value *row, size_t field, llvm::Value *owner) {
     const auto &target = module_.getDataLayout();
     const auto small = target.getStructLayout(llvm::cast<llvm::StructType>(layout.narrow))->getElementOffset(field);
@@ -1053,26 +1059,35 @@ class LLVMEmission {
 
   llvm::Value *emit_extent_erasure(const Expression &expr, const CheckedOperation &fact, bool discard) {
     const auto &place = *expr.children.front();
-    if (fact.operand_type.kind == Type::raw_extent)
-      return emit_expression(place, Projection::target, discard);
-    const auto selected = prepare_reference(place);
+    const bool exact = fact.operand_type.kind == Type::raw_extent;
+    llvm::Value *selection, *owner = nullptr;
+    if (exact) {
+      selection = emit_expression(place, Projection::target, discard);
+    } else {
+      const auto selected = prepare_reference(place);
+      selection = selected.address;
+      owner = selected.owner;
+    }
     if (!reachable()) return nullptr;
     if (discard) return empty_scalar();
     auto *start = b_.GetInsertBlock();
     auto *present = block("erased.place.present"), *join = block("erased.place");
-    b_.CreateCondBr(b_.CreateIsNull(selected.address), join, present);
+    b_.CreateCondBr(b_.CreateIsNull(selection), join, present);
     b_.SetInsertPoint(present);
     llvm::Value *bytes;
-    if (fact.operand_type.kind == Type::array) {
+    if (exact) {
+      bytes = extent_word(selection, extent_bytes);
+    } else if (fact.operand_type.kind == Type::array) {
       const auto &element = program_->arrays.at(fact.operand_type.identity).element;
       const auto layout = array_storage_layout(element, expr.at);
       // The checked inline construction already established the valid count and extent.
-      bytes = array_storage_bytes(array_length(selected.address), layout);
+      bytes = array_storage_bytes(array_length(selection), layout);
     } else {
       auto *layout = inline_layout(fact.operand_type);
       bytes = integer(module_.getDataLayout().getTypeAllocSize(layout).getFixedValue());
     }
-    auto *descriptor = extent_descriptor(regional_locator(selected.owner, selected.address), bytes);
+    auto *offset = exact ? extent_word(selection, extent_offset) : regional_locator(owner, selection);
+    auto *descriptor = extent_descriptor(offset, bytes);
     b_.CreateBr(join);
     b_.SetInsertPoint(join);
     auto *result = b_.CreatePHI(b_.getPtrTy(), 2);
@@ -1094,20 +1109,26 @@ class LLVMEmission {
       array = array_storage_layout(program_->arrays.at(fact.operand_type.identity).element, expr.at);
     }
     if (discard) return empty_scalar();
-    const auto &data = module_.getDataLayout();
-    auto *fixed = array ? nullptr : inline_layout(fact.operand_type);
-    const auto alignment = array ? array->alignment : data.getABITypeAlign(fixed).value();
     auto *start = b_.GetInsertBlock(), *present = block("extent.present");
     auto *fitted = block("extent.fitted"), *join = block("extent.fit.result");
     b_.CreateCondBr(b_.CreateIsNull(erased), join, present);
     b_.SetInsertPoint(present);
     auto *offset = extent_word(erased, extent_offset);
     auto *available = extent_word(erased, extent_bytes);
+    llvm::Value *alignment, *bytes;
+    if (array) {
+      alignment = integer(array->alignment);
+      bytes = array_storage_bytes(count, *array);
+    } else {
+      auto *owner = inline_aggregate_type(fact.operand_type) ? selected_owner(*expr.children.front()) : nullptr;
+      const auto layout = graph_target_layout(fact.operand_type);
+      alignment = graph_alignment(layout, owner);
+      bytes = graph_size(layout, owner);
+    }
     // The regional base preserves max_align_t alignment. Compute padding
     // from the owner-relative locator without materializing the address.
-    auto *padding = b_.CreateAnd(b_.CreateNeg(offset), integer(alignment - 1));
+    auto *padding = b_.CreateAnd(b_.CreateNeg(offset), b_.CreateSub(alignment, integer(1)));
     auto *remaining = b_.CreateSub(available, padding);
-    auto *bytes = array ? array_storage_bytes(count, *array) : integer(data.getTypeAllocSize(fixed).getFixedValue());
     auto *fits = b_.CreateAnd(b_.CreateICmpULE(padding, available), b_.CreateICmpULE(bytes, remaining));
     if (array) fits = b_.CreateAnd(array_count_fits(count, *array), fits);
     b_.CreateCondBr(fits, fitted, join);
@@ -1175,8 +1196,8 @@ class LLVMEmission {
     if (!fact.regional_storage)
       return pack(integer(measure(inline_layout(type))), Type::uint64);
     const auto graph = graph_target_layout(type);
-    const auto small = measure(graph.narrow), large = measure(graph.wide);
-    auto *word = small == large ? integer(small) : graph_geometry(graph_is_narrow(selected_owner(receiver)), small, large);
+    auto *owner = selected_owner(receiver);
+    auto *word = alignment ? graph_alignment(graph, owner) : graph_size(graph, owner);
     return pack(word, Type::uint64);
   }
 
@@ -4228,11 +4249,7 @@ class LLVMEmission {
     return region_address(owner, offset, integer(bytes));
   }
   llvm::Value *reserve_graph_row(llvm::Value *owner, GraphLayout layout, const Location &at) {
-    const auto &target = module_.getDataLayout();
-    const auto small_align = target.getABITypeAlign(layout.narrow).value();
-    const auto large_align = target.getABITypeAlign(layout.wide).value();
-    auto *alignment = small_align == large_align ? integer(small_align)
-        : graph_geometry(graph_is_narrow(owner), small_align, large_align);
+    auto *alignment = graph_alignment(layout, owner);
     auto *bytes = graph_size(layout, owner);
     return region_address(owner, reserve_region_extent(owner, bytes, alignment, at), bytes);
   }
