@@ -1,3 +1,5 @@
+using "./DbmrObjectPlan.cod" { DbmrRecipes, DbmrOpenPlan, DbmrOpenPlans, first_dbmr_open, prepare_dbmr_opens };
+using "./NativeCommands.cod" { NativeCommand, dbmr_schema, dbmr_open };
 using "./../semantics/OperandChecking.cod" { owning_region_argument, region_consumption_link };
 using "./../semantics/OperandChecking.cod" { checks_text_assertion, has_writable_text_place, operand_text_intrinsic };
 using "./../semantics/OperandChecking.cod" { arm_result_mode, case_item_status, case_match_kind, case_guard_behavior, case_resume_mode, case_end_reachability, addition_call_kind, addition_copy_modes };
@@ -328,6 +330,8 @@ data LoweringState {
     const ref here:const HereObjectSites,
     const ref here_owners:const HereOwnerCaptures,
     const ref aggregates:const ObjectAggregateSites,
+    const ref dbmr_opens:const DbmrOpenPlans,
+    const ref dbmr_commands:const NativeCommands,
     const ref exceptions:const ObjectExceptionSites,
     const ref references:const ReferenceSites,
     const ref scoped:const ScopedObjectSites,
@@ -5098,6 +5102,61 @@ func prepare_publication_hint(facts:const OperandFacts in F, code:NativeCommands
     return extent
 }
 
+func guard_dbmr_result(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    status:UInt64, located:UInt64) -> void where {owner C, owner P, owner R} {
+    val expected <- new_slot(plan);
+    val accepted <- new_slot(plan);
+    # Native DBMR status values from cod_lang_runtime.h.
+    emit(code, plan, word_constant(), expected, no_node() - 2:UInt64);
+    command(code, plan, compare_words(), accepted, status, expected, unequal_words());
+    guard_word(code, plan, state, accepted, true, type_assertion_failed_identity(), located);
+    emit(code, plan, word_constant(), expected, no_node() - 7:UInt64);
+    command(code, plan, compare_words(), accepted, status, expected, unequal_words());
+    guard_word(code, plan, state, accepted, true, type_assertion_failed_identity(), located);
+    emit(code, plan, word_constant(), expected, no_node() - 1:UInt64);
+    command(code, plan, compare_words(), accepted, status, expected, unequal_words());
+    guard_word(code, plan, state, accepted, true, out_of_memory_identity(), located);
+    emit(code, plan, word_constant(), expected, no_node() - 3:UInt64);
+    command(code, plan, compare_words(), accepted, status, expected, unequal_words());
+    guard_word(code, plan, state, accepted, true, disk_space_exhausted_identity(), located);
+    guard_word(code, plan, state, status, false, io_exception_identity(), located)
+}
+
+func lower_dbmr_open(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F,
+    sites:const CompletionSites in S, code:NativeCommands in C, plan:NativePlan in P,
+    state:LoweringState in R, at:UInt64) -> void
+    where {const owner N, const owner B, const owner L, const owner EC, const owner F,
+        const owner S, owner C, owner P, owner R} {
+    const ref schema = state.dbmr_opens[at];
+    val filename <- schema.path;
+    val width <- schema.width;
+    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, filename);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    val owner_site <- facts[filename].owner;
+    val controller <- region_controller(state, owner_site);
+    val extent <- prepare_publication_hint(facts, code, plan, state, filename, controller,
+        syntax_first(nodes, state.syntax_used, filename));
+    lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, width);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    check_graph_width(code, plan, state, slot(width), syntax_first(nodes, state.syntax_used, width));
+    if (extent != no_node()) {
+        resolve_storage_extent(facts, code, plan, state, owner_site, controller, slot(filename), extent)
+    };
+    val descriptor <- new_slot(plan);
+    new_slot(plan):void;
+    command(code, plan, dbmr_schema(), descriptor, schema.shapes, schema.past - schema.first, 0:UInt64);
+    for (row in schema.first .. schema.past) {
+        command(code, plan, state.dbmr_commands[row].opcode, state.dbmr_commands[row].a, state.dbmr_commands[row].b,
+            state.dbmr_commands[row].c, state.dbmr_commands[row].d);
+    };
+    val status <- new_slot(plan);
+    val owner_word <- new_slot(plan);
+    command(code, plan, dbmr_open(), status, slot(filename), slot(width), descriptor);
+    guard_dbmr_result(code, plan, state, status, syntax_first(nodes, state.syntax_used, at));
+    emit(code, plan, copy_word(), slot(at), owner_word)
+}
+
 # Hold the acquisition locally until every root initializer succeeds.
 func lower_region_acquisition(nodes:const ExprNodes in N, names:const NameBindings in B,
     links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F,
@@ -6641,6 +6700,10 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
             };
             _ -> {}
         }
+    };
+    if (at < state.dbmr_opens.size && state.dbmr_opens[at].shapes != 0:UInt64) {
+        lower_dbmr_open(nodes, names, links, interfaces, facts, sites, code, plan, state, at);
+        return
     };
     if (at < state.aggregates.size) {
         case state.aggregates[at] of {
@@ -9180,6 +9243,18 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         plan.diagnostic <- native_unsupported();
         return false
     };
+    val first_dbmr <- first_dbmr_open(cases);
+    ref schema_commands = make NativeCommands(0:UInt64,
+        make NativeCommand { opcode <- 0:UInt8; a <- 0:UInt64; b <- 0:UInt64; c <- 0:UInt64; d <- 0:UInt64; });
+    ref opens = make DbmrOpenPlans(if (first_dbmr == no_node()) { 0:UInt64 } else { tree.used },
+        make DbmrOpenPlan { path <- 0:UInt64; width <- 0:UInt64; first <- 0:UInt64; past <- 0:UInt64; shapes <- 0:UInt64 });
+    const ref dbmr = make DbmrRecipes { opens = opens; used <- 0:UInt64; overhead <- 0:UInt64 };
+    val dbmr_problem <- prepare_dbmr_opens(cases, interfaces, local_types, published, type_prefix, module, first_dbmr, schema_commands, dbmr);
+    if (dbmr_problem != no_node()) {
+        plan.node <- dbmr_problem;
+        plan.diagnostic <- 248:UInt8;
+        return false
+    };
     ref span = make LexicalSpanPlan {
         owner <- no_node(); role <- no_node(); record_type <- no_node(); record_extent <- 0:UInt64; extra_commands <- 0:UInt64
     };
@@ -9196,8 +9271,13 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
             return false
         }
     };
-    val command_capacity <- object_command_capacity(aggregates, facts, object_sites,
+    val ordinary_commands <- object_command_capacity(aggregates, facts, object_sites,
         generic_first, operation_count, ordinary_capacity);
+    if (dbmr.used > no_node() - ordinary_commands || dbmr.overhead > no_node() - ordinary_commands - dbmr.used) {
+        plan.diagnostic <- native_command_capacity();
+        return false
+    };
+    val command_capacity <- ordinary_commands + dbmr.used + dbmr.overhead;
     # Reserve the ordinary calls and the extra entries for a retained chain.
     val startup_commands <- if (retained != 0:UInt64) { 64:UInt64 } else { 32:UInt64 };
     val root_commands <- if (plan.split_startup) { 256:UInt64 }
@@ -9283,6 +9363,8 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         here = here;
         here_owners = here_owners;
         aggregates = aggregates;
+        dbmr_opens = opens;
+        dbmr_commands = schema_commands;
         exceptions = exceptions;
         references = references;
         scoped = scoped;

@@ -129,6 +129,7 @@ export data ConstructorCaseFact =
         schema:UInt64, schema_module:UInt64, capacity_hint:UInt64, max_capacity:UInt64, ptr_bits:UInt64, publish_hint:UInt64, fields:UInt64,
         field_count:UInt64, first_initializer:UInt64, last_initializer:UInt64,
     } |
+    PublishedRegionAcquisition { schema:UInt64, schema_module:UInt64, path:UInt64, ptr_bits:UInt64, } |
     WorkspaceRegionLimit { input:UInt64, } |
     RegionLocalAcquisition { input:UInt64, schema:UInt64, schema_module:UInt64, } |
     RegionParameter { schema:UInt64, place:UInt64, } |
@@ -2858,8 +2859,14 @@ func prepare_region_roots(nodes:const ExprNodes in N, names:const NameBindings i
         if (fields == no_node()) return case_problem(report, input, unsupported_bits_construction());
         (count <- interfaces[fields:InterfaceRow].entry_count):void
     };
-    if (acquisition.path != no_node())
-        return case_problem(report, input, 248:UInt8);
+    if (acquisition.path != no_node()) {
+        if (!acquisition.readonly || acquisition.ptr_bits == no_node() ||
+            acquisition.initializers != no_node()) return case_problem(report, input, unsupported_bits_construction());
+        (facts[input] <- make PublishedRegionAcquisition {
+            schema <- schema; schema_module <- schema_module; path <- acquisition.path; ptr_bits <- acquisition.ptr_bits
+        }):void;
+        return true
+    };
     val maximum <- acquisition.max_capacity;
     ref selector = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
     ref argument = make SequenceEntry { previous <- no_node(); item <- no_node() };

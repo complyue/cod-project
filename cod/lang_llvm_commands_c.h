@@ -57,7 +57,9 @@ typedef enum cod_llvm_command_kind {
    and target ordinal times 16 plus storage/access/binding flags (storage
    0=value, 1=reference, 2=pointer, bit 2=readonly and bit 3=fixed). Enum
    members supply spelling, canonical spelling and stored code. Literal
-   indices are one-based, including for defining paths.
+   indices are one-based, including for defining paths. For scalar names
+   and enum backing names, the high bit can select canonical builtin IDs
+   1..8 (bool, UInt8, UInt32, UInt64, Int32, Int64, Float32, Float64).
    DBMR_OPEN writes status and owner in a and a+1, from text b, width c and
    descriptor pair d. DBMR_PUBLISH writes status a and consumes owner b, with
    text c and descriptor pair d. */

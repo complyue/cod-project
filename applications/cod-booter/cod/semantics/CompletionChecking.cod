@@ -112,7 +112,7 @@ using "./OperandChecking.cod" {
 using "./../graph/ModuleExports.cod" {
     exception_root_identity, null_pointer_identity, missing_return_identity, unexpected_case_identity, unhandled_defer_identity,
     out_of_memory_identity, region_capacity_identity, invalid_capacity_identity, index_out_of_bounds_identity,
-    type_assertion_failed_identity, inexact_identity, assertion_failed_identity, text_byte_export, text_size_export, text_slice_export, builder_append_export,
+    type_assertion_failed_identity, io_exception_identity, inexact_identity, assertion_failed_identity, text_byte_export, text_size_export, text_slice_export, builder_append_export,
 };
 using "./ExceptionTypes.cod" exception_type_covers;
 using "./../graph/ModuleExportStorage.cod" InterfaceRow;
@@ -2151,6 +2151,19 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         if (delayed || names[at].scope == no_node()) return unproved_deferred_error();
         record_registration(sites, names[at].scope, at);
         return 0:UInt8
+    };
+    ref operation = make RegionConstructionSites {
+        schema <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node(); ptr_bits <- no_node();
+        publish_hint <- no_node(); path <- no_node(); initializers <- no_node(); readonly <- false
+    };
+    if (facts[at].kind == owned_region_value() &&
+        inspect_region_construction(nodes, revision, used, at, operation) && operation.path != no_node()) {
+        if (delayed) return unproved_deferred_error();
+        val checked <- check_call_completion(nodes, names, links, facts, sites, at,
+            0:UInt64, io_exception_identity(), 1:UInt8, used, revision);
+        if (checked != 0:UInt8) return checked;
+        return route_failure(nodes, names, links, facts, sites, at, used, revision,
+            type_assertion_failed_identity(), 0:UInt8, possible_failure())
     };
     val initializer_read <- at < constructions.size && (case constructions[at] of {
         ExceptionInitializerTargetRead -> true;

@@ -1182,6 +1182,24 @@ static bool cod_llvm_dbmr_literal(const cod_llvm_command_unit *unit, uint64_t in
   return true;
 }
 
+static bool cod_llvm_dbmr_scalar_name(const cod_llvm_command_unit *unit, uint64_t index, cod_llvm_dbmr_text *out) {
+  const uint64_t builtin = UINT64_C(1) << 63;
+  if (index < builtin) return cod_llvm_dbmr_literal(unit, index, out);
+  static const char *const names[] = {"bool", "UInt8", "UInt32", "UInt64", "Int32", "Int64", "Float32", "Float64"};
+  const uint64_t ordinal = index - builtin;
+  if (!ordinal || ordinal > sizeof(names) / sizeof(*names)) return false;
+  const char *name = names[ordinal - 1];
+  *out = (cod_llvm_dbmr_text){name, strlen(name)};
+  return true;
+}
+
+static int cod_llvm_dbmr_compare_members(const void *left, const void *right) {
+  const cod_llvm_dbmr_text a = ((const cod_llvm_dbmr_member *)left)->name;
+  const cod_llvm_dbmr_text b = ((const cod_llvm_dbmr_member *)right)->name;
+  const int prefix = memcmp(a.bytes, b.bytes, a.length < b.length ? a.length : b.length);
+  return prefix ? prefix : (a.length > b.length) - (a.length < b.length);
+}
+
 static bool cod_llvm_dbmr_shape_records(const cod_llvm_command_unit *unit, size_t *at, size_t end,
     size_t count, cod_llvm_dbmr_shape *shape, cod_llvm_dbmr_shape *wide,
     cod_llvm_dbmr_field *fields, cod_llvm_dbmr_field *wide_fields, cod_llvm_dbmr_member *members) {
@@ -1189,8 +1207,9 @@ static bool cod_llvm_dbmr_shape_records(const cod_llvm_command_unit *unit, size_
   cod_llvm_command head = cod_llvm_word_record(unit->records, (*at)++);
   cod_llvm_command geometry = cod_llvm_word_record(unit->records, (*at)++);
   if (head.opcode != COD_LLVM_DBMR_SHAPE || geometry.opcode != COD_LLVM_DBMR_GEOMETRY ||
-      head.a > CHAR_MAX || head.d > 1 || head.c > end - *at ||
-      !cod_llvm_dbmr_literal(unit, head.b, &shape->name)) return false;
+      head.a > CHAR_MAX || head.d > 1 || head.c > end - *at) return false;
+  if (head.a == 'S' ? !cod_llvm_dbmr_scalar_name(unit, head.b, &shape->name)
+                    : !cod_llvm_dbmr_literal(unit, head.b, &shape->name)) return false;
   shape->kind = (char)head.a;
   shape->backed = head.d != 0;
   shape->bytes = geometry.a;
@@ -1203,7 +1222,7 @@ static bool cod_llvm_dbmr_shape_records(const cod_llvm_command_unit *unit, size_
     if (definition.opcode != COD_LLVM_DBMR_DEFINITION || definition.c || definition.d ||
         !cod_llvm_dbmr_literal(unit, definition.a, &shape->module)) return false;
     if (shape->kind == 'E') {
-      if (!cod_llvm_dbmr_literal(unit, definition.b, &shape->backing)) return false;
+      if (!cod_llvm_dbmr_scalar_name(unit, definition.b, &shape->backing)) return false;
       shape->members = members;
     } else {
       if (definition.b) return false;
@@ -1234,6 +1253,8 @@ static bool cod_llvm_dbmr_shape_records(const cod_llvm_command_unit *unit, size_
       members[i].code = value.c;
     }
   }
+  if (shape->kind == 'E' && shape->count > 1)
+    qsort(members, shape->count, sizeof(*members), cod_llvm_dbmr_compare_members);
   return true;
 }
 

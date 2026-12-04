@@ -1,3 +1,4 @@
+using "./../object/NativeCommands.cod" { dbmr_shape, dbmr_definition, dbmr_field, dbmr_member };
 using "./ModuleExportStorage.cod" BackedLayout;
 using "./../semantics/NameResolution.cod" named_value_export;
 using "./../semantics/OperandChecking.cod" { operand_has_omitted_result };
@@ -633,6 +634,13 @@ func render_exception_name(source:const SourceBytes in S, graph:const SourceByte
     return copy_span(source, plans[name_index].name_first, plans[name_index].name_past, spelling, destination)
 }
 
+func dbmr_literal_count(opcode:UInt8, shape:UInt64) -> UInt64 {
+    if (opcode == dbmr_member()) return 2:UInt64;
+    if (opcode == dbmr_definition() || opcode == dbmr_field() ||
+        (opcode == dbmr_shape() && shape != 83:UInt64)) return 1:UInt64;
+    return 0:UInt64
+}
+
 func measure_unit_material(commands:const NativeCommands in F, command_count:UInt64, staged_count:UInt64,
     keys:const SourceBytes in G, visits:const Visits in G, visit_count:UInt64, key_used:UInt64,
     interfaces:const ModuleInterfaces in G, prefix:UInt64, spelling_used:UInt64,
@@ -647,6 +655,7 @@ func measure_unit_material(commands:const NativeCommands in F, command_count:UIn
     val launch_paths <- size.host_launch_paths;
     for (i in 0:UInt64 .. command_count) {
         launch_paths <- include_host_launch_path(launch_paths, commands[i].opcode, commands[i].b);
+        literals <- literals + dbmr_literal_count(commands[i].opcode, commands[i].a);
         if (commands[i].opcode == text_literal()) {
             if (commands[i].b >= commands[i].c || commands[i].c > limit ||
                 commands[i].c - commands[i].b < 2:UInt64) return false;
@@ -739,18 +748,63 @@ proc publish_names(strings:StringTable in G, source:const SourceBytes in S, expo
     return true
 }
 
+func publish_dbmr_field_name(interfaces:const ModuleInterfaces in G, prefix:UInt64,
+    literals:NativeLiteralRanges in G, row:UInt64, at:UInt64) -> bool where {owner G} {
+    if (row >= prefix || interfaces[row:InterfaceRow].name_first >= interfaces[row:InterfaceRow].name_past)
+        return false;
+    literals[at].first <- interfaces[row:InterfaceRow].name_first;
+    literals[at].past <- interfaces[row:InterfaceRow].name_past;
+    return true
+}
+
+proc publish_dbmr_literals(commands:NativeCommands in G, command_index:UInt64, interfaces:const ModuleInterfaces in G,
+    interface_past:UInt64, visits:const Visits in G, visit_count:UInt64, key_used:UInt64,
+    module:UInt64, key_first:UInt64, key_past:UInt64, literals:NativeLiteralRanges in G,
+    first:UInt64, at:UInt64) -> bool where {owner G} {
+    val index <- at - first + 1:UInt64;
+    if (commands[command_index].opcode == dbmr_definition()) {
+        ref definition = make CanonicalKeyRange { first <- key_first; past <- key_past };
+        if (commands[command_index].a != module && !published_module_key(visits, visit_count, key_used, commands[command_index].a, definition))
+            return false;
+        literals[at].first <- definition.first;
+        literals[at].past <- definition.past;
+        commands[command_index].a <- index;
+        return true
+    };
+    if (commands[command_index].opcode == dbmr_shape()) {
+        if (!publish_dbmr_field_name(interfaces, interface_past, literals, commands[command_index].b, at)) return false;
+        commands[command_index].b <- index;
+        return true
+    };
+    if (!publish_dbmr_field_name(interfaces, interface_past, literals, commands[command_index].a, at)) return false;
+    commands[command_index].a <- index;
+    if (commands[command_index].opcode == dbmr_member()) {
+        if (!publish_dbmr_field_name(interfaces, interface_past, literals, commands[command_index].b, at + 1:UInt64)) return false;
+        (commands[command_index].b <- index + 1:UInt64):void
+    };
+    return true
+}
+
 proc publish_unit_material(strings:StringTable in G, source:const SourceBytes in S,
     staged:const NativeCommands in F, plans:const ExceptionNamePlans in M,
     commands:NativeCommands in G, literals:NativeLiteralRanges in G, interfaces:const ModuleInterfaces in G,
+    interface_past:UInt64, visits:const Visits in G, visit_count:UInt64, key_used:UInt64,
+    module:UInt64, key_first:UInt64, key_past:UInt64,
     count:UInt64, staged_count:UInt64, command_first:UInt64, literal_first:UInt64)
     -> bool where {const owner S, const owner F, const owner M, owner G} {
     ref span = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
     val name_index <- 0:UInt64;
     val literal_index <- literal_first;
     val header <- no_node();
+    val schema_literals <- 0:UInt64;
     for (i in 0:UInt64 .. count) {
         commands[command_first + i] <- staged[i];
-        if (staged[i].opcode == text_literal()) {
+        schema_literals <- dbmr_literal_count(staged[i].opcode, staged[i].a);
+        if (schema_literals != 0:UInt64) {
+            if (!publish_dbmr_literals(commands, command_first + i, interfaces, interface_past,
+                visits, visit_count, key_used, module, key_first, key_past, literals, literal_first, literal_index)) return false;
+            (literal_index <- literal_index + schema_literals):void
+        } else { if (staged[i].opcode == text_literal()) {
             if (!retain_spelling(strings, source, staged[i].b, staged[i].c, span)) return false;
             literals[literal_index].first <- span.first;
             literals[literal_index].past <- span.past;
@@ -774,7 +828,7 @@ proc publish_unit_material(strings:StringTable in G, source:const SourceBytes in
                     (commands[command_first + i].a <- literal_index - literal_first):void
                 }
             }
-        };
+        } };
     };
     for (i in count .. staged_count) { (commands[command_first + i] <- staged[i]):void };
     return true
@@ -3042,7 +3096,8 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
         if (!publish_names(table, source, staged, staged_names, staged_interfaces, exports, interfaces,
             named_count, interface_count, export_first, interface_first)) { continue ScratchFailed };
         if (!publish_unit_material(table, source, staged_commands, exception_plans, commands, literals,
-            interfaces, command_count, staged_count, command_first, literal_first)) { continue ScratchFailed };
+            interfaces, interface_past, visit_rows, visit_count, graph_used, module, key_first, key_past,
+            command_count, staged_count, command_first, literal_first)) { continue ScratchFailed };
         continue Complete
     };
     if (retained != Complete) return retained;

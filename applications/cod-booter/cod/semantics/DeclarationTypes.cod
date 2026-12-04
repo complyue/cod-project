@@ -64,7 +64,7 @@ using "./../graph/ModuleExportStorage.cod" {
     ModuleInterfaceRow, ModuleInterfaces, find_interface, write_interface_header, write_payload_row, enum_type, sum_type, constructor_type, checked_sum_constructor,
     ExceptionSchema { OrdinarySchema }, FamilyMembership { FixedMethods }, named_region_interface,
     InterfacePayload { SumInterface, BrandedArrayIndex, ConstructorReference, ConstructorInterface,
-        ConstructorField, CheckedExceptionFields, RebindableArrayField, RawArrayField, RawExtentField, RecordReferenceField, RecipeRequiredRoot },
+        ConstructorField, CheckedExceptionFields, RebindableArrayField, RawArrayField, RawExtentField, RecordReferenceField, FixedValueField, RecipeRequiredRoot },
     AggregateStorage { UnprovedAggregate, CoDBitsAggregate, NonBitsAggregate, CLayoutBitsRecord },
 };
 using "./AggregateSchemas.cod" AggregateFacts;
@@ -1144,6 +1144,10 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
                     fixed <- formal_binding_is_fixed(nodes, revision, used, field)
                 }):void
             }
+        };
+        if ((formal.mode == ValueFormal || formal.mode == ExplicitValueFormal) &&
+            formal_binding_is_fixed(nodes, revision, used, field)) {
+            (interfaces[next:InterfaceRow].payload <- make FixedValueField {}):void
         };
         if (!region_schema && type.kind == record_type() && (formal.mode == ReferenceFormal || formal.mode == PointerFormal)) {
             (interfaces[next:InterfaceRow].payload <- make RecordReferenceField {
