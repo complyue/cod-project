@@ -185,12 +185,8 @@ static inline cod_source_status cod_source_read_file(cod_source_revision *source
   return result;
 }
 
-static inline cod_source_status cod_source_index_lines(cod_source_revision *source) {
-  const unsigned char *bytes = source->view.bytes;
-  const size_t size = source->view.size;
-  if (size > (size_t)PTRDIFF_MAX) return COD_SOURCE_TOO_LARGE;
-  size_t count = 1;
-  for (size_t offset = 0; offset < size; ++offset) count += bytes[offset] == '\n';
+/* Reserve one line table. The caller publishes its contents after filling. */
+static inline cod_source_status cod_source_reserve_lines(cod_source_revision *source, size_t count) {
 #ifdef __cplusplus
   const size_t alignment = alignof(cod_source_span);
 #else
@@ -203,7 +199,18 @@ static inline cod_source_status cod_source_index_lines(cod_source_revision *sour
   const cod_region_storage_status opened = cod_region_storage_open_layout(&source->line_storage, layout_size);
   if (opened == COD_REGION_STORAGE_NO_MEMORY) return COD_SOURCE_NO_MEMORY;
   if (opened != COD_REGION_STORAGE_OK) return COD_SOURCE_TOO_LARGE;
-  cod_source_span *lines = (cod_source_span *)cod_region_storage_address(&source->line_storage, index);
+  return COD_SOURCE_OK;
+}
+
+static inline cod_source_status cod_source_index_lines(cod_source_revision *source) {
+  const unsigned char *bytes = source->view.bytes;
+  const size_t size = source->view.size;
+  if (size > (size_t)PTRDIFF_MAX) return COD_SOURCE_TOO_LARGE;
+  size_t count = 1;
+  for (size_t offset = 0; offset < size; ++offset) count += bytes[offset] == '\n';
+  const cod_source_status reserved = cod_source_reserve_lines(source, count);
+  if (reserved != COD_SOURCE_OK) return reserved;
+  cod_source_span *lines = (cod_source_span *)source->line_storage.bytes;
 
   size_t first = 0;
   for (size_t line = 0; line < count; ++line) {
@@ -218,10 +225,8 @@ static inline cod_source_status cod_source_index_lines(cod_source_revision *sour
   return COD_SOURCE_OK;
 }
 
-/* Read a regular file by UTF-8 path into owned bytes and index them before
-   publishing the revision. The empty file and the position after a final LF
-   each have an empty line. Every line span excludes its LF. */
-static inline cod_source_revision *cod_source_open_readonly(const char *path, cod_source_error *error) {
+/* Read a regular file by UTF-8 path into owned bytes. */
+static inline cod_source_revision *cod_source_open_bytes(const char *path, cod_source_error *error) {
   error->status = COD_SOURCE_OK;
   error->system_error = 0;
   cod_source_revision *source = (cod_source_revision *)malloc(sizeof(*source));
@@ -234,7 +239,17 @@ static inline cod_source_revision *cod_source_open_readonly(const char *path, co
   cod_region_storage empty_storage = {NULL, 0, 0, NULL, NULL, 0};
   source->line_storage = empty_storage;
   error->status = cod_source_read_file(source, path, &error->system_error);
-  if (error->status == COD_SOURCE_OK) error->status = cod_source_index_lines(source);
+  if (error->status == COD_SOURCE_OK) return source;
+  cod_source_release(source);
+  return NULL;
+}
+
+/* The empty file and the position after a final LF each have an empty line.
+   Every line span excludes its LF. */
+static inline cod_source_revision *cod_source_open_readonly(const char *path, cod_source_error *error) {
+  cod_source_revision *source = cod_source_open_bytes(path, error);
+  if (!source) return NULL;
+  error->status = cod_source_index_lines(source);
   if (error->status == COD_SOURCE_OK) return source;
   cod_source_release(source);
   return NULL;

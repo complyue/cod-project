@@ -1,6 +1,6 @@
-using "./NativeSource.cod" SourceRevision;
+using "./NativeSource.cod" { SourceRevision, source_index_bytes, source_index_allocate, source_index_fill };
 using "./SourceStorage.cod" { SourceBytes, SourceLines };
-using "./CompilerStatus.cod" CompilerStatus;
+using "./CompilerStatus.cod" { CompilerStatus, CompilerStatus { Complete } };
 
 export func "C" source_use(here work(ref bytes:const SourceBytes in S, ref lines:const SourceLines in S) -> CompilerStatus,
                            handle revision:SourceRevision in S) -> CompilerStatus
@@ -9,4 +9,36 @@ export func "C" source_use(here work(ref bytes:const SourceBytes in S, ref lines
 export proc with_source(here work(bytes:const SourceBytes in S, lines:const SourceLines in S) -> CompilerStatus,
                  handle opened:SourceRevision in S) -> CompilerStatus where {const owner S} {
     return source_use(work, opened)
+}
+
+# The native constructor retains custody until the index has been filled.
+export proc "C" build_source_index(handle revision:SourceRevision in S) -> UInt64 where {owner S} {
+    val count <- 1:UInt64;
+    source_index_bytes(revision) (bytes) => {
+        for (offset in 0:UInt64 .. bytes.size) {
+            if (bytes[offset] == 10:UInt8) { (count <- count + 1:UInt64):void }
+        };
+        continue Complete
+    };
+    val error <- source_index_allocate(revision, count);
+    if (error != 0:UInt64) return error;
+    source_index_fill(revision) (bytes, lines) => {
+        {{
+            val row <- 0:UInt64;
+            val first <- 0:UInt64;
+            val size <- bytes.size;
+            for (offset in 0:UInt64 .. size) {
+                if (bytes[offset] == 10:UInt8) {
+                    lines[row].first <- first;
+                    lines[row].past <- offset;
+                    (row <- row + 1:UInt64):void;
+                    (first <- offset + 1:UInt64):void
+                }
+            };
+            lines[row].first <- first;
+            (lines[row].past <- size):void
+        }};
+        continue Complete
+    };
+    return 0:UInt64
 }
