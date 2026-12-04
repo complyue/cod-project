@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Separate the abstract map from the insertion-ordered dictionary
+
+<a id="h-map-and-dict-20261204"></a>
+**H-MAP-AND-DICT-20261204.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) proposed `map` as the abstract type family and `dict` as its concrete implementation and confirmed “Guarantee insertion order on `dict` only”. [P-865](design/DesignAuthorityRegistry.md#p-865) revises the [prior keyed collection vocabulary](https://github.com/complyue/cod-project/blob/ddaf244345f099838471e3ccaa49d1a81674ead6/design/CollectionsAndBuiltinContainers.md#public-names). D-30r47 preserves the catalog dictionary’s key and value loans, first-seen order and removal behavior. A conforming key-sorted provider can serve the same abstract lookup.
+
 ## 2026-12-04 — Translate defining-family type defaults in the seed
 
 <a id="k-seed-nominal-defaults-20261204"></a>
