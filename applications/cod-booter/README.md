@@ -1,10 +1,12 @@
 # CoD booter: a compiler application written in CoD
 
-Roadmap revision: 61 · Recorded: 2026-12-04 · Phase: initial seed delivery through alternating booter and seed development.
+Roadmap revision: 62 · Recorded: 2026-12-04 · Phase: initial seed delivery through alternating booter and seed development.
 
 **Compiler design target.** On the command line, `cod` (Compile on Demand) compiles the entry for the host and executes it immediately, leaving no user-facing executable. The planned production command `cfe` (Compile for Ever) builds optimized executables for the host or a supported cross target and saves them for later use. The booter provides one practical code-generation mode. Both bootstrap compilers prioritize Go-like compile speed with moderate runtime performance. User-selectable performance options belong to `cfe`. **The seed’s default bootstrap build produces and keeps the `cod-booter` binary.** [Compiler modes and release milestones](docs/CompilerPipeline.md#default-execution-and-optimized-builds)
 
 ## Design authority
+
+R62 records the [production diagnostic principle](#diagnostics-for-cod-authors) under [P-861](../../design/DesignAuthorityRegistry.md#p-861). The r61 division of compiler responsibilities is **continued**. The fitted-storage example shows how an author can trace a finding to the source that explains it. [User decision](../../CHANGELOG.md#h-production-diagnostic-ux-20261204)
 
 R61 applies [P-859](../../design/DesignAuthorityRegistry.md#p-859) to the [shared runtime and production compiler](#next-stage-repositories-and-native-runtime). R60 and P-593/P-594 are **continued** for seed bootstrap, C provider interfaces and the generic vector workload. CoD owns Reuse management and source-revision policy in both compiler applications. [User decision](../../CHANGELOG.md#h-cod-first-implementation-20261204)
 
@@ -1190,6 +1192,12 @@ Specify and check the initial region and LLVM operations alongside the booter in
 The C++ seed reports failures of the translation it performs, such as an unreadable dependency, an unresolved call target needed by LLVM or an unsupported native layout. Additional engineering checks are opt-in. The seed preserves prior artifacts when translation fails. Its successful output says that it generated the requested program. Static soundness of the input belongs to the CoD booter.
 
 The booter checks source types, ownership, control flow and exception handling, with direct, located diagnostics for failures and honest stops for unsupported cases. The production compiler in `e-wrks/cod` adds diagnostic-only passes, cross-path explanations, counterexamples and suggested fixes. Both enforce the applicable language contracts and preserve required runtime behavior.
+
+#### Diagnostics for CoD authors
+
+In `e-wrks/cod`, lead with the operation the author wrote. Explain which CoD rule applies and which facts in this program account for the finding. Point to the use and, when it helps, to the declaration, binding or earlier operation that explains it. Suggest a specific fix when the compiler has evidence that it applies. When valid CoD reaches an implementation limit, identify the unsupported operation as a compiler limitation. Keep internal pass names and error codes in developer-facing detail. Use the [diagnostic naming rules](#names-in-diagnostics) for resolved names.
+
+For example, a reuse manager tries `init fitted(value)` on storage selected from a readonly offer. At the initializer, report “Initializing `fitted` requires writable storage. This offer came from a readonly view of `backing`.” Point to the declaration that made `backing` readonly. The author can then trace the access restriction even when the compiler cannot identify a writable alternative. [Fitted initialization](../../design/ConstructionAndAcquisition.md#initialization-in-reused-storage)
 
 #### Diagnostic coverage of the entry module’s fused world
 

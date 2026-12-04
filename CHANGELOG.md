@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Explain production diagnostics in the language of the source
+
+<a id="h-production-diagnostic-ux-20261204"></a>
+**H-PRODUCTION-DIAGNOSTIC-UX-20261204.** The [project user](codex://threads/01a242bb-5777-7c41-a5e1-c53a976019b2) asked design to record diagnostic UX for language users in the `e-wrks/cod` plan. [P-861](design/DesignAuthorityRegistry.md#p-861) adds the [author-facing principle and fitted-storage example](applications/cod-booter/README.md#diagnostics-for-cod-authors) at roadmap r62. The [previous stage policy](https://github.com/complyue/cod-project/blob/34bb027fd023f2a0b5f480d8e82f496477f19354/applications/cod-booter/README.md#diagnostics-by-compiler-stage) continues for production explanations, booter soundness and seed translation.
+
 ## 2026-12-04 — Keep named-array caller slots live through backing movement
 
 <a id="k-seed-named-array-slots-20261204"></a>
