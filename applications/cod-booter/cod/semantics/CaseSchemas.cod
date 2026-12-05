@@ -1655,8 +1655,9 @@ func closed_product_receiver(names:const NameBindings in B, facts:const Construc
 
 # A completed product receiver selects the indexed call family.
 func prepare_product_indexed_call(nodes:const ExprNodes in N, names:const NameBindings in B,
-    facts:const ConstructorCaseFacts in F, work:NameWork in W, at:UInt64, used:UInt64, revision:UInt64) -> void
-    where {const owner N, const owner B, const owner F, owner W} {
+    selected:const SelectedExports in E, facts:const ConstructorCaseFacts in F, work:NameWork in W,
+    at:UInt64, used:UInt64, revision:UInt64) -> void
+    where {const owner N, const owner B, const owner E, const owner F, owner W} {
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
     if (!inspect_index_call(nodes, revision, used, at, call) ||
         (names[call.callee].kind != callable_binding() && names[call.callee].kind != ordinary_selection())) return;
@@ -1674,15 +1675,25 @@ func prepare_product_indexed_call(nodes:const ExprNodes in N, names:const NameBi
         return
     };
     if (destination != no_node() || names[call.callee].kind != callable_binding()) return;
+    val binding <- names[receiver].kind;
     val origin <- names[receiver].declaration;
-    if ((names[receiver].kind == formal_binding() || names[receiver].kind == local_binding()) && origin <= receiver &&
-        (case facts[origin] of {
-            InlineProductFormal { val c_storage <-, } -> !c_storage;
-            ConstructedProductReference -> true;
-            _ -> false
-        })) {
-        mark_indexed_call(nodes, work, at, revision, used, call.arguments, no_node())
-    }
+    if ((binding != formal_binding() && binding != local_binding()) || origin > receiver) return;
+    val product <- case facts[origin] of {
+        InlineProductFormal { val c_storage <-, } -> !c_storage;
+        ConstructedProductReference -> true;
+        _ -> false
+    };
+    if (!product && binding == local_binding()) {
+        # A flat local bits record can use the direct construction route
+        # without a constructor-case row. Its bound requested type still
+        # identifies a product receiver for ordinary argument checking.
+        ref local = make LocalBindingSites {
+            binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false
+        };
+        product <- inspect_local_binding(nodes, revision, used, origin, local) && local.mode == ReferenceLocal &&
+            value_product_initializer(nodes, names, selected, local.initializer, used, revision) != no_node()
+    };
+    if (product) { mark_indexed_call(nodes, work, at, revision, used, call.arguments, no_node()) }
 }
 
 # Project the declared result from the same closed receiver tuple the
@@ -5136,7 +5147,7 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
             };
             _ -> {}
         };
-        prepare_product_indexed_call(nodes, names, facts, work, at, used, revision);
+        prepare_product_indexed_call(nodes, names, selected, facts, work, at, used, revision);
         prepare_borrowed_sum_use(nodes, names, selected, interfaces, published, facts, work, products, arguments, at, used, revision);
         if (!prepare_sum_case(source, nodes, names, selected, work, spellings, spelling_used,
             interfaces, published, aggregate, facts, at, used, revision, report)) return false;
