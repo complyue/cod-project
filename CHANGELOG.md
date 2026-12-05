@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Distinguish intervals from stepped and axis-relative selections
+
+<a id="h-range-slice-split-20261205"></a>
+**H-RANGE-SLICE-SPLIT-20261205.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) confirmed the `Range`/`Slice` split and explicitly left the zero-step error open. [P-872](design/DesignAuthorityRegistry.md#p-872) gives the range its two endpoints and inclusion policy. A written step or an omitted endpoint selects the sibling slice type. Fully bounded slices remain independently iterable and can describe a stepped domain to `IndexOutOfBoundsError`. This revises the [previous endpoint-only classification](https://github.com/complyue/cod-project/blob/e474a3acbeeab3f09d65c314cbc8fdebd7a7a103/design/RangedForAndGenerators.md#concrete-types-of-range-and-slice-literals). The [existing private failure transport](https://github.com/complyue/cod-project/blob/8a94cceca3c2fc0b2236c2352215e887512a7ef9/CHANGELOG.md#k-native-bounded-index-outcomes-20261205) already preserves stepped coordinates.
+
 ## 2026-12-05 — Verify visit-vector growth through published rows
 
 <a id="k-visit-vector-prefix-20261205"></a>

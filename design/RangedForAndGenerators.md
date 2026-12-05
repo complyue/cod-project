@@ -1,8 +1,10 @@
 # Ranged for-loops and synchronous generators
 
-Design revision: 30 · Recorded: 2026-12-03 · Status: selected generator/feedback syntax and checked forwarding; remaining scope, effect proofs and transport pending.
+Design revision: 31 · Recorded: 2026-12-05 · Status: selected generator/feedback syntax and checked forwarding; remaining scope, effect proofs and transport pending.
 
 ## Design authority
+
+R31 records [P-872](DesignAuthorityRegistry.md#p-872). The written endpoints and `by` select the [range or slice type](#concrete-types-of-range-and-slice-literals) before dispatch. R30 is **continued** for branded endpoints, once-only preparation and traversal. A range describes an interval without requiring an advance. A fully specified slice can be saved and traversed independently. [User decision](../CHANGELOG.md#h-range-slice-split-20261205)
 
 R30 applies [explicit literal branding](ScalarUnitsAndIndexTypes.md#numeric-and-opaque-brands) to the endpoints of a range passed to a collection. R29 is **continued** for coordinate and step types, open bounds and selector dispatch. [Collection design review](../CHANGELOG.md#k-collection-literal-alignment-20261203)
 
@@ -58,11 +60,15 @@ At r24 the [normal-completion decision](../CHANGELOG.md#h-normal-completion-2026
 - **Non-goals:** no retained iterator object, async callback, persistent continuation, independently resumable generator frame, first-class result group, custom final generator result or physical ABI is selected. A synchronous native call stack is not a persistent execution-state contract. D-18 governs access to the actual supplying activation.
 - **Acceptance / record:** the final section identifies observations and rejection cases for a future qualified implementation. [K-GENERATOR-DRAFT-20261117](../CHANGELOG.md#k-generator-draft-20261117) records this new draft and its open boundaries; it is not continuity qualification of a previously accepted generator mechanism. [K-GENERATOR-FEEDBACK-20261117](../CHANGELOG.md#k-generator-feedback-20261117) updates r1→2 with H-580 and a concrete pending signature proposal. [K-GENERATOR-FAILURES-20261117](../CHANGELOG.md#k-generator-failures-20261117) records r2→3 under H-584/H-585, with source-level failure composition, H-588 catch bypass, H-587 cleanup and outstanding proof scope. [K-GENERATOR-CLEANUP-20261117](../CHANGELOG.md#k-generator-cleanup-20261117) records r3→4: reuse ordinary outward failure rules while preserving the separate lexical return destinations. No compiler support is claimed.
 
-## Stepped range values
+<a id="stepped-range-values"></a>
 
-`lo .. hi` excludes the end, and `lo ..= hi` includes it if the progression reaches it. The optional contextual `by step` applies to the entire range. Arithmetic in each field binds first: `lo + 1 .. hi - 1 by k * 2` has lower bound `lo + 1`, upper bound `hi - 1` and step `k * 2`. A plain identifier spelled `by` keeps its ordinary uses. The colon in `value:Type` keeps its existing grammar. Traversing a range in `for (i in r)` retains the numeric loop’s body, early-exit and zero-iteration `else` behavior. Synchronous generator calls keep their existing control contracts.
+## Intervals and stepped selections
 
-Evaluate the lower bound, upper bound and explicit step once in written order when constructing the range. An ordinary integer range defaults to +1. A positive step advances while below the end (at or below for `..=`), and a negative step while above it (at or above for `..=`). A step directed away from the end gives an empty sequence. A zero step is invalid even for an otherwise empty range. Termination must work at the minimum and maximum representable coordinates without wrapping to an extra iteration or evaluating an overflowing final increment. Unsigned coordinates can descend with a signed negative step. A range does not promise that its cardinality fits its coordinate type.
+`lo .. hi` describes a half-open interval and `lo ..= hi` a closed interval. Both are `Range` values. Writing `by step` or leaving out either endpoint makes the value a `Slice`. The written form determines its type before dispatch. For example, two overloads taking `Range` and `Slice` respectively select the first for `1 ..= 5` and the second for `1 ..= 5 by 1`. A dynamic `by k` selects the same second overload for every valid value of `k`. Forwarding either value preserves its type.
+
+Evaluate the supplied start, stop and step once in written order when constructing the value. Arithmetic within each field binds first. In `lo + 1 .. hi - 1 by k * 2`, the step is `k * 2`. A plain identifier named `by` keeps its ordinary uses. An interval can describe bounds on ordered coordinates even when there is no default operation for advancing one coordinate.
+
+An integer loop over a `Range` advances by one. A loop over a fully bounded `Slice` uses its supplied step. A positive step visits coordinates below the stop (at or below it for `..=`), and a negative step visits coordinates above it (at or above it for `..=`). A step directed away from the stop gives an empty sequence. An explicit zero step is invalid, including when the selection would be empty. Its failure category remains open. Traversal must terminate at representable extrema without overflowing a final increment. Unsigned coordinates can descend with a signed advance. The cardinality can exceed the coordinate type. Established loop body, early-exit and zero-iteration `else` rules apply.
 
 ```cod
 val odd <- 1 ..= 5 by 2
@@ -70,31 +76,28 @@ for (i in odd) { use(i) }
 samples[odd]
 ```
 
-Both uses request 1, 3 and 5. Endpoints and step remain available even for an empty progression. The same bounded range keeps its coordinates across uses and needs no materialized list. Omitting a bound inside brackets leaves it for the selected axis to supply. An absent bound has no standalone numeric value. [Axis-relative selectors and units](CollectionsAndBuiltinContainers.md#multidimensional-subscript-overloads)
+Both uses visit 1, 3 and 5. Even an empty bounded slice retains its written endpoints, inclusion policy and step. For `samples[.. by -1]`, the receiving axis supplies both endpoints before the selection can be traversed. [Axis-relative selectors and units](CollectionsAndBuiltinContainers.md#multidimensional-subscript-overloads)
 
 ### Concrete types of range and slice literals
 
-`AxisSelector` is the public nominal abstract parent of `Range` and `Slice`. A bounded progression conforms to `Range`. A request that needs an axis to supply a missing endpoint conforms to `Slice`. A library can dispatch on any of the three and use typed `case` arms on the common parent. A value-producing case on the open parent must also handle other admitted conformers or prove its input is narrowed.
+`Range` and `Slice` are siblings under the open nominal abstract type `AxisSelector`. An overload can receive any of the three. A value-producing case on the open parent handles other admitted conformers or establishes a narrower subject. The builtin ADT schemas use the following determining field types. The brackets in this table describe concrete types.
 
-CoD defines two builtin ADT schemas. Each application of a schema to canonical field types identifies an ordinary concrete value ADT. In the table, brackets in type descriptions display the determining field types. They introduce no application syntax for user-defined type families.
-
-| Expression | Concrete type of the selector | Observable content |
+| Expression | Concrete selector type | Observable content |
 | --- | --- | --- |
-| `1 ..= 6 by 2` | `RangeValue[Int64, Int64]` | Start 1, inclusive stop 6, step 2. Last visited value 5. |
-| `9:UInt64 .. 1:UInt64 by -2` | `RangeValue[UInt64, Int64]` | Unsigned coordinates, signed step, exclusive stop. |
-| `m[.., j]` | `SliceValue[omitted, omitted, default]` on the first axis | No written bounds or step. |
-| `m[.. by -1, j]` | `SliceValue[omitted, omitted, Int64]` on the first axis | Both bounds omitted, signed step −1. |
-| `m[lo .., j]` for `lo:UInt32(Row)` | `SliceValue[UInt32(Row), omitted, default]` on the first axis | The written start keeps its row unit. |
+| `1 ..= 6` | `RangeValue[Int64]` | Start 1, stop 6 inclusive. |
+| `1 ..= 6 by 2` | `SliceValue[Int64, Int64, Int64]` | Start 1, stop 6 inclusive, step 2. Last visited row 5. |
+| `9:UInt64 .. 1:UInt64 by -2` | `SliceValue[UInt64, UInt64, Int64]` | Unsigned coordinates, exclusive stop, signed negative step. |
+| `m[.., j]` | `SliceValue[omitted, omitted, default]` on the first axis | The axis supplies both bounds and its default advance. |
+| `m[.. by -1, j]` | `SliceValue[omitted, omitted, Int64]` on the first axis | The axis supplies both bounds for reverse traversal. |
+| `m[lo .., j]` for `lo:UInt32(Row)` | `SliceValue[UInt32(Row), omitted, default]` on the first axis | The written start retains its row unit. |
 
-For `RangeValue`, determine a common coordinate type for the endpoints using their established identities and ordinary whole-type lossless rules. Preserve named units. If that evidence does not identify a unique coordinate, the source must disambiguate it. Retain the explicit step's type and check that the domain supports that advance. For a bounded ordinary integer range the omitted step is the unitless forward count `1` of type `Int64`. A measured coordinate needs an established default advance for that domain if the author omits the step. No physical displacement is inferred from the receiving collection. The observable members are `start`, `stop`, `step` and `stop_inclusive`. The flag describes the written limit even when the progression never reaches it.
+A `RangeValue` exposes `start`, `stop` and `stop_inclusive`. It has no step field or step type parameter. For either builtin value with both endpoints supplied, establish a common coordinate type using the existing identity and whole-type lossless rules. Preserve named units. If there is no unique coordinate type, the source must disambiguate it. For example, `1:SheetRow .. 4:SheetRow` supplies two branded coordinates. An annotated sibling or the receiving collection cannot brand a bare numeral. [Numeric brands](ScalarUnitsAndIndexTypes.md#numeric-and-opaque-brands)
 
-For a sheet interval with branded coordinates, `1:SheetRow .. 4:SheetRow` supplies two `SheetRow` endpoints. Neither a receiving collection nor one annotated endpoint brands another bare numeral. The step retains the type of the advance supported by that coordinate domain. [Numeric brands](ScalarUnitsAndIndexTypes.md#numeric-and-opaque-brands)
+A `SliceValue` retains each supplied field and its endpoint policy. The explicit step keeps the type of the advance supported by the coordinate domain. For an axis-relative slice, an omitted endpoint is represented by a fieldless alternative and an omitted step requests the axis default. A typed match can inspect supplied fields; the [mirrored patterns](#matching-a-slice-in-a-case-arm) match axis-relative shapes. Iterating a range over measured coordinates requires an established default advance for that operation. Constructing the interval for a bounds report only requires its coordinates and endpoint policy.
 
-For `SliceValue`, type each supplied endpoint and step independently. The absent slots are represented by fieldless alternatives. An omitted step requests the axis default. Preserve the written endpoint policy. A library can [match the written shape](#matching-a-slice-in-a-case-arm) and bind a present field in the arm. The full-axis selector needs no invented coordinate type, numeric sentinel or backing address. Its contact with an actual axis occurs in the selected library operation.
+The selector’s type uses its builtin schema and canonical field types, including units and the markers for omitted fields. Endpoint values, the inclusion flag, module aliases, source site and receiving array do not enter that identity. Prepare a dynamic selector once and pass it as one argument. The compiler can elide temporary storage when it preserves the selected type, values and effects.
 
-The selector’s concrete type identity uses the canonical builtin schema and canonical field types, including UoM. Endpoint values, the inclusion flag, module-local aliases, import spelling, source site and receiving array do not enter that identity. Dynamic operands of established types produce the same ADT as literal operands of those types. Determine these facts before overload selection. Evaluate the supplied fields once in written order, then pass the result as one argument. The compiler can eliminate temporary storage while preserving the selected type, observations and effects. No general user-defined parametric ADT facility or erased storage representation is required by these two schemas.
-
-Acceptance distinguishes direct and forwarded occurrences, different arrays receiving the same range, half-open and inclusive limits with identical field types, signed descent and coordinate units. Exercise the common abstract formal and both typed case arms, including a library conformer taking the open fallback. A bare integer still binds an ordinary numeric subscript. [Nominal conformance](DomainLanguageDesign.md#abstract-types-and-data-declarations) · [Typed case](DomainLanguageDesign.md#case-expressions-and-branch-local-variables) · [Per-axis arguments](CollectionsAndBuiltinContainers.md#multidimensional-subscript-overloads)
+Check direct and forwarded calls to the two overloads with and without a written `by 1`, signed descent, both endpoint conventions, a bounded slice reused in a loop and a subscript, and the same open slice resolved against different axes. Use a scalar subscript to retain the independent scalar overload. [Nominal conformance](DomainLanguageDesign.md#abstract-types-and-data-declarations) · [Typed case](DomainLanguageDesign.md#case-expressions-and-branch-local-variables) · [Per-axis arguments](CollectionsAndBuiltinContainers.md#multidimensional-subscript-overloads)
 
 ### Matching a slice in a case arm
 
@@ -114,7 +117,7 @@ return case some_slice of {
 
 A blank endpoint matches the omitted bound in the concrete `SliceValue`. A written `val name` matches a present field and introduces a branch-local value of its actual type, including its unit. An annotation such as `val d:Int64` additionally tests type membership under ordinary typed-pattern rules. A type mismatch proceeds to the next arm. An underscore in a field position matches a supplied field of any admitted type without binding it. For example, `(val lo .. by _)` requires a written start and step. The whole-arm wildcard `_ ->` accepts any remaining subject. In the example, `a[0 ..]` reaches `from_index(axis, lo)` with `lo` equal to zero. A guard can test a particular coordinate or step value.
 
-Leaving out `by` matches the stored axis-default request. Writing `by val d` or `by _` requires an explicit step, even when its value equals the axis default. The separator `..` or `..=` tests the stored endpoint policy. Keep at least one endpoint blank in an axis-relative pattern. Both endpoints supplied describe a bounded [Range](#concrete-types-of-range-and-slice-literals), whose fields are available after a typed match.
+Leaving out `by` matches the stored axis-default request. Writing `by val d` or `by _` requires an explicit step, even when its value equals the axis default. The separator `..` or `..=` tests the stored endpoint policy. Keep at least one endpoint blank in an axis-relative pattern. A typed match can inspect the fields of either fully bounded form, including the written step of a bounded slice. [Literal types](#concrete-types-of-range-and-slice-literals)
 
 The test reads the already constructed selector. Forwarding it to another method preserves the match. Test the builtin schema, field presence, endpoint policy and any written type constraints before binding the fields and running the arm guard. A structural miss skips the guard. A false guard continues normal case scanning. A library-defined conformer of the open `Slice` abstraction can have its own typed arm or reach the fallback. Matching a builtin slice performs no user conversion, selector construction, axis lookup or indexing operation.
 

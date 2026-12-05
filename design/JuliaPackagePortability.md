@@ -1,10 +1,12 @@
 # Porting Julia packages to CoD with the `julia` vocabulary
 
-Research WIP · revision 11 · 2026-11-30
+Research WIP · revision 12 · 2026-12-05
 
 An agent porting a one-sample t-test should be able to recognize the sample, compute the same statistic and ask for the same tail probability in CoD. A second agent porting a distance function should be able to reuse those array operations without learning which C library supplies a probability. These two ports test whether a small CoD package can make important Julia algorithms economical to bring over and maintain.
 
 ## Design authority
+
+R12 uses the [bounded slice](DesignAuthorityRegistry.md#p-872) in the distance workload. R11 is **continued** for array and view ownership by the selected library and the series integration. [User decision](../CHANGELOG.md#h-range-slice-split-20261205)
 
 At r11 the independent `julia.cod` package can declare conformance to CoD’s [shared `series` declaration](CollectionsAndBuiltinContainers.md#series-as-a-container-abstraction) for a one-dimensional vector or an explicitly selected matrix slice. The two-figure workload exercises the resulting logical column. The r10 packaging decision, numerical port workloads and r7 schedule for detailed array interfaces continue. [Container decision](../CHANGELOG.md#h-series-container-interface-20261201) · [Plotting workload](BUIAndBokehPortability.md#a-julia-view-used-by-two-figures)
 
@@ -64,11 +66,11 @@ For a one-based, column-major matrix with mathematical rows `[10, 20, 30]` and `
 
 ### Stepped subscripts
 
-Port Julia’s `1:2:5` as `1 ..= 5 by 2`. A Python half-open slice with start 1, stop 5 and step 2 uses `1 .. 5 by 2`, with the selected array's own origin and bounds rules. Multidimensional subscripts take a comma-separated list of typed axis arguments. For the distance workload, `X[.., 1 ..= 3 by 2]` supplies the full first axis and columns 1 and 3. To preserve Julia's explicit `view`, use the library’s borrowing operation, for example `view_columns(X, 1 ..= 3 by 2)`. Ordinary slice access may produce a detached copy. [Range contract](RangedForAndGenerators.md#stepped-range-values) · [Subscript overloads and units](CollectionsAndBuiltinContainers.md#multidimensional-subscript-overloads)
+Port Julia’s `1:2:5` as the fully bounded CoD slice `1 ..= 5 by 2`. The closed interval `1 ..= 5` selects the `Range` type. A Python half-open slice with start 1, stop 5 and step 2 uses `1 .. 5 by 2`, with the selected array's own origin and bounds rules. Multidimensional subscripts take a comma-separated list of typed axis arguments. For the distance workload, `X[.., 1 ..= 3 by 2]` supplies the full first axis and columns 1 and 3. To preserve Julia's explicit `view`, use the library’s borrowing operation, for example `view_columns(X, 1 ..= 3 by 2)`. Ordinary slice access may produce a detached copy. [Range contract](RangedForAndGenerators.md#stepped-range-values) · [Subscript overloads and units](CollectionsAndBuiltinContainers.md#multidimensional-subscript-overloads)
 
 The bootstrap readers at the decision baseline accept one expression between brackets. Completing the range expression and multi-axis call is frontend work. [Seed bracket reader](https://github.com/complyue/cod-project/blob/3f7e048ce40a12069e8ad225899dcd53640b37ea/cod/lang_syntax.hh#L2411-L2416) · [Booter bracket reader](https://github.com/complyue/cod-project/blob/3f7e048ce40a12069e8ad225899dcd53640b37ea/applications/cod-booter/src/ExpressionParser.cod#L2281-L2300)
 
-On the integer axes of this matrix, the selector step counts logical positions. The backing stride measures the storage distance between adjacent axis positions. For a dense two-row column-major matrix, selecting columns 1 and 3 gives a view with four elements between column starts. For an affine view the resulting stride is the parent stride times the selector step. The integer range contract determines its progression and rejects zero step. The library specifies axis bounds, result axes and copy versus view. A writable view preserves access to its backing and must respect its actual lifetime. Verify reversed selection on a subview, empty selection without a dereference, and a write observed through the parent. Native handoff also checks the provider’s layout and extent requirements.
+On the integer axes of this matrix, the selector step counts logical positions. The backing stride measures the storage distance between adjacent axis positions. For a dense two-row column-major matrix, selecting columns 1 and 3 gives a view with four elements between column starts. For an affine view the resulting stride is the parent stride times the selector step. The slice determines the integer progression. An explicit zero step is invalid. The library specifies axis bounds, result axes and copy versus view. A writable view preserves access to its backing and must respect its actual lifetime. Verify reversed selection on a subview, empty selection without a dereference, and a write observed through the parent. Native handoff also checks the provider’s layout and extent requirements.
 
 ## Operator grouping belongs to the selected vocabulary
 
