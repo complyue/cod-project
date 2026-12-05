@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Return borrowed rows from a generic indexed read
+
+<a id="k-generic-borrowed-indexed-read-20261204"></a>
+**K-GENERIC-BORROWED-INDEXED-READ-20261204.** The checked booter specializes a directly imported fixed free indexed read yielding a borrowed finite-bits sum from a ready array in the receiver's actual region. The branded selector and concrete result retain their defining identities. The linked vector workload reads 17 and 29 after forced relocation at both backing widths. Publishing the bundled operator still requires a logical-length check. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#generic-named-array-members) · [Index families](design/DesignAuthorityRegistry.md#d-30-index-families)
+
 ## 2026-12-04 — Dispatch checked product bracket reads through ordinary calls
 
 <a id="k-checked-product-indexed-read-20261204"></a>

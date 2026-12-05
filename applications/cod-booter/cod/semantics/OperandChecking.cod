@@ -19,7 +19,7 @@ using "./GenericTypes.cod" { GenericMethodKey, GenericMethodEntry, GenericMethod
 using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow,
     generic_callable_interface, generic_recipe_arity, closed_member_term_interface, GenericMethodExit, GenericMethodExit { UnprovedMethodBody, EmptyMethodBody, NullMethodResult, FieldOperationsBody },
-    RecipeResultMode { ValueRecipe, PointerRecipe },
+    RecipeResultMode { ValueRecipe, ReferenceRecipe, PointerRecipe },
     begins_generic_body,
     InterfacePayload { GenericCallable, GenericProduct, GenericArray, RecipeApplication, RecipeParameter, RecipeTypeParameter, RecipeBuiltin, RecipeNominal,
         RecipeOwner, RecipeFormal, RecipeResult, RecipeReturnNull,
@@ -13121,6 +13121,7 @@ func generic_prepared_type(facts:const OperandFacts in F, operand:UInt64, key:co
     if (key.category != BitsNominal) return false;
     if (facts[operand].identity_module != key.module || facts[operand].identity != key.identity) return false;
     if (key.type_kind == enum_type()) return kind == scalar_enum();
+    if (key.type_kind == numeric_brand_type()) return kind == numeric_brand_type();
     if (key.type_kind == sum_type()) return kind == independent_sum_bits() || kind == source_sum_target();
     return key.type_kind == record_type() && (kind == source_product_loan() || kind == independent_product_bits())
 }
@@ -13288,7 +13289,9 @@ func apply_generic_result(facts:OperandFacts in F, interfaces:const ModuleInterf
         scalar_fact(facts, at, independent_value(), no_node());
         return 0:UInt8
     };
-    if (mode != PointerRecipe) return unsupported_generic_type();
+    val borrowed <- mode == ReferenceRecipe;
+    if ((!borrowed && mode != PointerRecipe) || (borrowed && signature.exit != FieldOperationsBody))
+        return unsupported_generic_type();
     val kind <- if (key.category == ScalarType) { declared_scalar(key.type_kind) } else {
         if (key.category != BitsNominal) { 0:UInt8 } else {
             if (key.type_kind == enum_type()) { scalar_enum() }
@@ -13310,7 +13313,13 @@ func apply_generic_result(facts:OperandFacts in F, interfaces:const ModuleInterf
         })) return unproved_owner();
         (presence <- absent_target()):void
     };
-    set_fact(facts, at, kind, nullable_ptr(), owners[owner - first], key.identity, 0:UInt8);
+    if (borrowed && kind != source_sum_target()) return unsupported_generic_type();
+    set_fact(facts, at, kind, if (borrowed) { borrowed_ref() } else { nullable_ptr() },
+        owners[owner - first], key.identity, 0:UInt8);
+    if (borrowed) {
+        presence <- present_target();
+        mark_storage_locator_operand(facts, at)
+    };
     facts[at].identity_module <- key.module;
     facts[at].target_readonly <- if (readonly) { 1:UInt8 } else { 0:UInt8 };
     facts[at].target_presence <- presence;

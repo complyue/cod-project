@@ -37,7 +37,7 @@ using "./AggregateObjectPlan.cod" {
         DeliverBitsResult, SnapshotBitsReturn, ReceiveBitsCall, AdditionCopies, SnapshotProductArgument, SnapshotProductLocal,
         ConstructReferenceRecord, ReadProductRootReceiver, RetainRecordLoan, ReceiveBackedProduct, ProjectStoredReference,
         InitializeStoredReference, InitializeBitsField, ReceiveBitsFields, ReceiveBitsField,
-        ProjectBitsField, ProjectRecordField, ConstructArray, IndexArray, ReplaceBits, GenericOperationCopy, GenericOperationLayout, GenericRecordFieldLayout, GenericRecordLayout, GenericArrayLayout, GenericManagedArrayLayout, GenericElementTransfer, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField, MeasureRawLayout, FitArrayExtent, FitFixedExtent
+        ProjectBitsField, ProjectRecordField, ConstructArray, IndexArray, ReplaceBits, GenericOperationCopy, GenericOperationLayout, GenericRecordFieldLayout, GenericRecordLayout, GenericArrayLayout, GenericManagedArrayLayout, GenericElementRead, GenericElementTransfer, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField, MeasureRawLayout, FitArrayExtent, FitFixedExtent
     }
 };
 using "./../semantics/OperandChecking.cod" { unsigned_conversion_extent, scalar_representation, unresolved_integer };
@@ -57,7 +57,7 @@ using "./../semantics/AggregateSchemas.cod" AggregateFacts;
 using "./../semantics/GenericTypes.cod" Products;
 using "./../semantics/GenericBodyChecking.cod" {
     GenericPlace, GenericWord, GenericIndexedPlace, GenericObjectBodies, GenericBodyOperations, GenericBodyOperation {
-        AllocateGenericProduct, AllocateGenericRecord, TransferGenericOffer, EraseGenericArray, StoreGenericRecordPointer, RetainGenericLoan, ConstructGenericManagedArray, BindGenericPointer, TransferGenericValue, AccessGenericOffer, ReadGenericControlWord, RunGenericRange, TransferGenericElement, SelectGenericComparison, SelectGenericPointer, SelectGenericArrayFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
+        AllocateGenericProduct, AllocateGenericRecord, TransferGenericOffer, EraseGenericArray, StoreGenericRecordPointer, RetainGenericLoan, ConstructGenericManagedArray, BindGenericPointer, TransferGenericValue, AccessGenericOffer, ReadGenericControlWord, RunGenericRange, TransferGenericElement, ReturnGenericElement, SelectGenericComparison, SelectGenericPointer, SelectGenericArrayFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
     },
 };
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFacts;
@@ -5792,18 +5792,25 @@ func lower_generic_element(code:NativeCommands in C, plan:NativePlan in P, state
     where {owner C, owner P, owner R, const owner F, const owner A} {
     val controller <- generic_controller(frame, place.owner_formal);
     if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return no_node() };
+    val view <- new_slot(plan);
+    val binding <- frame.base + place.array_slot;
+    if (place.field_offset == no_node()) {
+        val header <- new_slot(plan);
+        emit(code, plan, word_constant(), header, 16:UInt64);
+        command(code, plan, region_address(), view, controller, binding, header)
+    } else {
+        val record <- generic_reference(code, plan, state, binding, controller, false);
+        access_record_reference(code, plan, state, record, view, no_node(), controller,
+            place.field_offset, place.field_offset32, place.field_offset64, 16:UInt64, 16:UInt64, 16:UInt64, false)
+    };
     val index <- lower_generic_word_parts(code, plan, frame.base, place.index.input, place.index.extent_part, place.index.literal);
-    if (maximum != no_node()) {
+    if (place.cast_offset != no_node() && maximum != no_node()) {
         val limit <- new_slot(plan);
         val fits <- new_slot(plan);
         emit(code, plan, word_constant(), limit, maximum);
         command(code, plan, compare_words(), fits, index, limit, at_most_words());
         guard_word(code, plan, state, fits, true, inexact_identity(), place.cast_offset)
     };
-    val view <- new_slot(plan);
-    val header <- new_slot(plan);
-    emit(code, plan, word_constant(), header, 16:UInt64);
-    command(code, plan, region_address(), view, controller, frame.base + place.array_slot, header);
     guard_array_index(code, plan, state, view, index, place.source_offset);
     val data <- new_slot(plan);
     val element <- new_slot(plan);
@@ -6003,6 +6010,18 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
                     GenericElementTransfer { val stride <-, val layout <-, val destination_max <-, val source_max <-, } ->
                         lower_generic_element_transfer(code, plan, state, frame, destination, source, stride, layout,
                             destination_max, source_max);
+                    _ -> { plan.diagnostic <- invalid_native_module(); return }
+                }
+            };
+            ReturnGenericElement { val input <-, } -> {
+                case state.aggregates[frame.copy_first + at] of {
+                    GenericElementRead { val stride <-, val maximum <-, } -> {
+                        operand <- lower_generic_element(code, plan, state, frame, input, maximum, stride);
+                        if (operand == no_node()) return;
+                        controller <- generic_controller(frame, input.owner_formal);
+                        command(code, plan, region_locator(), returned_word(), controller, operand, 0:UInt64);
+                        finish_block(code, plan, state, state.return_target)
+                    };
                     _ -> { plan.diagnostic <- invalid_native_module(); return }
                 }
             };
