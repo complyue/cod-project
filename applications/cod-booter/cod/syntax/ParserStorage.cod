@@ -126,7 +126,8 @@ export data ExprPayload =
     | Conditional { condition:NodeId, consequent:NodeId, alternative:NodeId, }
     | ReturningCondition { binding:NodeLink, owner_name:NodeLink, mode:ReturningMode, declaration_const:bool, }
     | FieldSelection { target:NodeId, field:NodeId, dot_at:UInt64, }
-    | IndexSelection { target:NodeId, index:NodeId, opening:UInt64, }
+    | IndexSelection { target:NodeId, index:NodeId, opening:UInt64, callee:NodeId, arguments:NodeId, }
+    | IndexedReadName {}
     | BracketSelection { target:NodeId, elements:NodeLink, opening:UInt64, }
     | StaticArrayLiteral { elements:NodeLink, }
     | CheckedTypeAssertion { operand:NodeId, annotation:NodeId, colon:UInt64, }
@@ -2976,6 +2977,33 @@ export func inspect_array_brackets(nodes:const ExprNodes in N, revision:UInt64, 
                 if (!published_syntax_id(nodes, revision, at, target) || !published_syntax_id(nodes, revision, at, index)) return false;
                 sites.head <- target.index;
                 (sites.single <- index.index):void;
+                true
+            };
+            _ -> false
+        };
+        _ -> false
+    }
+}
+
+export func indexed_read_name_syntax(nodes:const ExprNodes in N, used:UInt64, at:UInt64) -> bool
+    where {const owner N} {
+    if (at >= used || at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of { IndexedReadName -> true; _ -> false };
+        _ -> false
+    }
+}
+
+export func inspect_index_read_call(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
+    at:UInt64, call:DirectCallSites in R) -> bool where {const owner N, owner R} {
+    if (at >= used || at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            IndexSelection { val callee <-, val arguments <-, } -> {
+                if (!published_syntax_id(nodes, revision, at, callee) ||
+                    !published_syntax_id(nodes, revision, at, arguments)) return false;
+                call.callee <- callee.index;
+                call.arguments <- arguments.index;
                 true
             };
             _ -> false

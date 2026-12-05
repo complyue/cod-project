@@ -492,7 +492,7 @@ func skip_trivia(source:const SourceBytes in S, first:UInt64, past:UInt64) -> UI
     return past;
 }
 
-func indexed_read_name(source:const SourceBytes in S, first:UInt64, past:UInt64) -> bool
+export func indexed_read_name(source:const SourceBytes in S, first:UInt64, past:UInt64) -> bool
     where {const owner S} {
     if (first >= past || past > len(source) || past - first < 2:UInt64 || source[first] != LEFT_BRACKET) return false;
     val close <- skip_trivia(source, first + 1:UInt64, past);

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Dispatch checked product bracket reads through ordinary calls
+
+<a id="k-checked-product-indexed-read-20261204"></a>
+**K-CHECKED-PRODUCT-INDEXED-READ-20261204.** A single-selector bracket read on an admitted closed product uses the visible fixed free indexed-read method. The checked call preserves the actual owner and the branded selector. Linked `VisitSlot` reads distinguish 17 and 29 after backing moves, return cleanup and local rebinding at both widths. A failing selector skips method entry, and array indexing in the same scope follows the builtin contract. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#generic-named-array-members) · [Index families](design/DesignAuthorityRegistry.md#d-30-index-families)
+
 ## 2026-12-04 — Keep borrowed finite-bits rows across return cleanup
 
 <a id="k-borrowed-visit-row-20261204"></a>

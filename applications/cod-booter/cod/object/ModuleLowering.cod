@@ -11,6 +11,7 @@ using "./../semantics/OperandChecking.cod" { arm_result_mode, case_item_status, 
 using "./NativeCommands.cod" { host_arguments, host_argument_count, host_argument_at, host_process_exit, host_path, host_working_directory, actor_completion, request_actor_completion,
     pending_actor_completion, called_actor_completion };
 using "./../syntax/ParserStorage.cod" { earlier_region_option, ExprPayload { IndexSelection } };
+using "./../semantics/NameResolution.cod" { checked_direct_invocation, selected_indexed_read };
 using "./../semantics/OperandChecking.cod" {
     observes_host_argument_count, observes_host_argument_item, observed_host_path, unentered_host_callable,
 };
@@ -7296,6 +7297,19 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (!state.live || plan.diagnostic != 0:UInt8) return;
     if (at >= state.syntax_used) { plan.diagnostic <- invalid_native_module(); return; };
     plan.node <- at;
+    if (selected_indexed_read(links, at)) {
+        ref indexed_call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+        if (!checked_direct_invocation(nodes, links, state.syntax_revision, state.syntax_used, at, indexed_call)) {
+            plan.diagnostic <- invalid_native_module();
+            return
+        };
+        lower_call(nodes, names, links, interfaces, facts, sites, code, plan, state,
+            at, indexed_call.arguments, syntax_first(nodes, state.syntax_used, at), false);
+        if (state.live && read_result && facts[at].reception == borrowed_ref() && scalar_kind(facts[at].kind)) {
+            emit(code, plan, load_target(), slot(at), slot(at))
+        };
+        return
+    };
     if (names[at].kind == static_array_literal_binding()) {
         lower_static_array(nodes, links, facts, code, plan, at, state.syntax_used, state.syntax_revision);
         return

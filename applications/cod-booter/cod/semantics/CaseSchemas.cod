@@ -1,6 +1,8 @@
 using "./GenericTypes.cod" { Products, ArrayMembers, MemberFields, find_member_field,
     TypeCategory { BitsNominal, NonBitsNominal, ConcreteArrayType, ScalarType }, };
-using "./NameResolution.cod" { is_array_construction, is_repeated_indexed_initializer };
+using "./NameResolution.cod" { is_array_construction, is_repeated_indexed_initializer,
+    checked_direct_invocation, mark_indexed_read_call };
+using "./../syntax/ParserStorage.cod" inspect_index_read_call;
 using "./NativeDeclarations.cod" {
     SuppliedViews, prepared_writable_product_formal, describe_byte_array,
     ArraySlotType, branded_aggregate_array_formal,
@@ -1590,15 +1592,34 @@ func borrowed_sum_annotation(nodes:const ExprNodes in N, names:const NameBinding
         selected[selection:AstRow].kind == sum_export()) { marker } else { no_node() }
 }
 
+# A completed placed product declaration establishes a non-array receiver.
+# Keep builtin array indexing on its own path even when ([]) is visible.
+func prepare_product_indexed_read(nodes:const ExprNodes in N, names:const NameBindings in B,
+    facts:const ConstructorCaseFacts in F, work:NameWork in W, at:UInt64, used:UInt64, revision:UInt64) -> void
+    where {const owner N, const owner B, const owner F, owner W} {
+    ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    if (!inspect_index_read_call(nodes, revision, used, at, call) ||
+        (names[call.callee].kind != callable_binding() && names[call.callee].kind != ordinary_selection())) return;
+    ref index = make IndexSites { target <- no_node(); index <- no_node() };
+    if (!inspect_index_selection(nodes, revision, used, at, index)) return;
+    val receiver <- ungrouped(nodes, revision, at, index.target);
+    if (receiver >= at || (names[receiver].kind != local_binding() && names[receiver].kind != formal_binding())) return;
+    val declaration <- names[receiver].declaration;
+    if (declaration >= receiver) return;
+    if (case facts[declaration] of { ProductMemberLocal -> true; ProductMemberFormal -> true; _ -> false }) {
+        mark_indexed_read_call(work, at)
+    }
+}
+
 # Retain the declared case domain. The operand checker still checks the call,
 # the actual owner and the borrowing operation at their written sites.
 func prepare_borrowed_sum_use(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, interfaces:const ModuleInterfaces in G, published:UInt64,
-    facts:ConstructorCaseFacts in F, at:UInt64, used:UInt64, revision:UInt64) -> void
-    where {const owner N, const owner B, const owner E, const owner G, owner F} {
+    facts:ConstructorCaseFacts in F, work:const NameWork in W, at:UInt64, used:UInt64, revision:UInt64) -> void
+    where {const owner N, const owner B, const owner E, const owner G, owner F, const owner W} {
     if (!(case facts[at] of { NoConstructorCase -> true; _ -> false })) return;
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
-    if (direct_invocation(nodes, revision, used, at, call) != DirectInvocationReady) return;
+    if (!checked_direct_invocation(nodes, work, revision, used, at, call)) return;
     val site <- names[call.callee].declaration;
     if (site >= used) return;
     if (names[call.callee].kind == callable_binding()) {
@@ -1655,7 +1676,7 @@ func prepare_value_sum_case(source:const SourceBytes in S, nodes:const ExprNodes
         }
     } else {
         ref invocation = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
-        if (direct_invocation(nodes, revision, used, subject, invocation) != DirectInvocationReady) return true;
+        if (!checked_direct_invocation(nodes, work, revision, used, subject, invocation)) return true;
         val callee <- invocation.callee;
         val site <- names[callee].declaration;
         if (site >= used) return true;
@@ -4782,7 +4803,8 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
             };
             _ -> {}
         };
-        prepare_borrowed_sum_use(nodes, names, selected, interfaces, published, facts, at, used, revision);
+        prepare_product_indexed_read(nodes, names, facts, work, at, used, revision);
+        prepare_borrowed_sum_use(nodes, names, selected, interfaces, published, facts, work, at, used, revision);
         if (!prepare_sum_case(source, nodes, names, selected, work, spellings, spelling_used,
             interfaces, published, aggregate, facts, at, used, revision, report)) return false;
         if (work[at].case_schema_prepared && first == no_node()) { (first <- at):void };
