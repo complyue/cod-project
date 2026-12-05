@@ -7922,7 +7922,11 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 (DecimalLiteral) -> { lower_literal_bits(facts, code, plan, at); return; };
                 (EnumInteger) -> { lower_literal_bits(facts, code, plan, at); return; };
                 (IntegerLiteral { val magnitude <- magnitude, }) -> {
-                    emit(code, plan, word_constant(), slot(at), magnitude);
+                    if (facts[at].constant_value != 0:UInt8) {
+                        lower_literal_bits(facts, code, plan, at)
+                    } else {
+                        emit(code, plan, word_constant(), slot(at), magnitude)
+                    };
                     return;
                 };
                 (Call { val callee <- callee, val arguments <- argument_tail, }) -> {

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Choose one numeric default for a builtin arithmetic pair
+
+<a id="k-common-arithmetic-numeric-defaults-20261205"></a>
+**K-COMMON-ARITHMETIC-NUMERIC-DEFAULTS-20261205.** The seed and checked booter prepare two bare numerals together once the binary builtin is selected. Infix, explicit and preceding-family calls use the first applicable common default. The linked workload yields `33554435` for the mixed-width counter pair, keeps byte overflow under a byte default, and checks signed numerals, finite floating defaults and the integer remainder domain. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#array-size-and-fixed-arithmetic-views) · [P-862](design/DesignAuthorityRegistry.md#p-862)
+
 ## 2026-12-05 — Resolve declared signed and floating arithmetic methods
 
 <a id="k-declared-numeric-arithmetic-20261205"></a>

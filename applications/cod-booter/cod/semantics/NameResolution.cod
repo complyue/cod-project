@@ -1882,6 +1882,30 @@ export func mark_integer_context(nodes:const ExprNodes in N, work:NameWork in W,
     return
 }
 
+func bare_numeric_operand(nodes:const ExprNodes in N, at:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N} {
+    val literal <- ungrouped(nodes, revision, used, at);
+    if (literal >= used) return false;
+    return case nodes[literal:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            IntegerLiteral -> true;
+            EnumInteger -> true;
+            DecimalLiteral -> true;
+            _ -> false
+        };
+        _ -> false
+    }
+}
+
+func bare_numeric_arguments(nodes:const ExprNodes in N, tail:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N} {
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    if (inspect_sequence_entry(nodes, revision, used, tail, entry) != ArgumentSequence ||
+        !bare_numeric_operand(nodes, entry.item, used, revision) || entry.previous == no_node()) return false;
+    return inspect_sequence_entry(nodes, revision, used, entry.previous, entry) == ArgumentSequence &&
+        entry.previous == no_node() && bare_numeric_operand(nodes, entry.item, used, revision)
+}
+
 func mark_returning_action(nodes:const ExprNodes in N, bindings:NameBindings in B,
     state:const NameState in R, item:UInt64, tail:UInt64) -> void where {const owner N, owner B, const owner R} {
     ref defer_sites = make DeferSites { operand <- no_node(); invocation <- no_node(); clauses <- no_node() };
@@ -4164,7 +4188,12 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                 (ArithmeticExpression { val operands <- operands, }) -> {
                     resolve_arithmetic_use(source, nodes, bindings, work, state, at);
                     {{
-                        val context <- if (work[at].arithmetic_use) { NumericChoiceContext:IntegerContext } else { PeerIntegerContext:IntegerContext };
+                        val numeric_pair <- bare_numeric_operand(nodes, operands.left_operand.index,
+                            state.syntax_used, state.syntax_revision) &&
+                            bare_numeric_operand(nodes, operands.right_operand.index, state.syntax_used, state.syntax_revision);
+                        val context <- if (work[at].arithmetic_use || numeric_pair) {
+                            NumericChoiceContext:IntegerContext
+                        } else { PeerIntegerContext:IntegerContext };
                         mark_integer_context(nodes, work, operands.left_operand.index, state.syntax_used, state.syntax_revision, context);
                         mark_integer_context(nodes, work, operands.right_operand.index, state.syntax_used, state.syntax_revision, context)
                     }};
@@ -4431,12 +4460,15 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                         val selected_arithmetic <- (bindings[callee.index].kind == ordinary_selection() &&
                             work[callee.index].selected_arithmetic) ||
                             (definition < state.syntax_used && work[definition].arithmetic_method != 0:UInt8);
+                        val numeric_pair <- arithmetic_name(source, nodes, callee.index) != 0:UInt8 &&
+                            bare_numeric_arguments(nodes, arguments.index, state.syntax_used, state.syntax_revision);
                         resolve_list(source, nodes, bindings, work, state, arguments.index,
                             bindings[callee.index].kind == callable_binding() ||
                                 arithmetic_name(source, nodes, callee.index) != 0:UInt8 ||
                                 named_operator_at(nodes, callee.index) != no_node() ||
                                 (bindings[callee.index].kind == ordinary_selection() &&
-                                 work[bindings[callee.index].declaration].selected_sum_argument_call != no_node()), selected_arithmetic,
+                                 work[bindings[callee.index].declaration].selected_sum_argument_call != no_node()),
+                            selected_arithmetic || numeric_pair,
                             bindings[callee.index].kind == callable_binding())
                     }};
                     return;
