@@ -48,7 +48,8 @@ typedef enum cod_llvm_command_kind {
   COD_LLVM_DBMR_SCHEMA, COD_LLVM_DBMR_SHAPE, COD_LLVM_DBMR_GEOMETRY, COD_LLVM_DBMR_DEFINITION,
   COD_LLVM_DBMR_FIELD, COD_LLVM_DBMR_MEMBER, COD_LLVM_DBMR_OPEN, COD_LLVM_DBMR_PUBLISH,
   COD_LLVM_ARRAY_LITERAL, COD_LLVM_ARRAY_LITERAL_ELEMENT, COD_LLVM_ARRAY_LITERAL_TEXT,
-  COD_LLVM_BOUNDS_COMPACT, COD_LLVM_BOUNDS_COPY, COD_LLVM_BOUNDS_STORE, COD_LLVM_BOUNDS_LOAD
+  COD_LLVM_BOUNDS_COMPACT, COD_LLVM_BOUNDS_COPY, COD_LLVM_BOUNDS_STORE, COD_LLVM_BOUNDS_LOAD,
+  COD_LLVM_BOUNDS_RANGE
 } cod_llvm_command_kind;
 
 /* DBMR_SCHEMA defines both immutable width descriptors under module-wide ID a.
@@ -187,6 +188,8 @@ typedef enum cod_llvm_actor_completion_operation {
 #define COD_LLVM_CALL_EXCEPTION_OWNER 9u
 
 /* COMPACT reads the requested index from a and available count from b.
+   RANGE reads five prepared words from a: index, stop, start, step, format.
+   A nonzero b adds COD_LANG_BOUNDS_SIGNED_INDEX to the range format.
    COPY moves the active payload from group b to group a. STORE/LOAD move
    between group a and the record at b, at word offset c. The compact result
    carries the first two words only. The full range adds start, step and its

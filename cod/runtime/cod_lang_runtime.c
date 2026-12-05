@@ -236,15 +236,23 @@ void *cod_lang_acquire_deferred_aggregate(uint64_t members, uint64_t *failure_ca
     return owner;
 }
 
-void cod_lang_retain_deferred_failure(void *handle, uint64_t position, uint64_t category, uint64_t site,
-                                      uint64_t requested, uint64_t available, uint64_t cause, void *owner,
-                                      uint64_t object) {
+void cod_lang_retain_deferred_failure_range(void *handle, uint64_t position, uint64_t category, uint64_t site,
+                                            uint64_t requested, uint64_t available, uint64_t cause, void *owner,
+                                            uint64_t object, uint64_t start, uint64_t step, uint64_t format) {
     // The emitter reserves the exact member array, writes it in order and
     // hands off each original region once. Position zero is the body field.
     struct cod_deferred_aggregate *aggregate = (struct cod_deferred_aggregate *)exception_root(handle);
     struct cod_retained_exception *entry = position ? deferred_members(aggregate) + aggregate->retained++ : &aggregate->body;
-    struct cod_retained_exception value = {category, site, requested, available, cause, owner, object};
+    struct cod_retained_exception value = {category, site, requested, available, cause, owner, object,
+                                           start, step, format};
     *entry = value;
+}
+
+void cod_lang_retain_deferred_failure(void *handle, uint64_t position, uint64_t category, uint64_t site,
+                                      uint64_t requested, uint64_t available, uint64_t cause, void *owner,
+                                      uint64_t object) {
+    cod_lang_retain_deferred_failure_range(handle, position, category, site, requested, available, cause,
+                                          owner, object, 0, 0, 0);
 }
 
 static void schedule_exception_release(struct cod_exception_owner **pending, struct cod_exception_owner *owner) {
@@ -1669,6 +1677,30 @@ uint64_t cod_lang_exception_cause(uint64_t cause, uint64_t index, uint64_t *resu
     result[3] = value->cause;
     result[4] = value->category;
     return 1;
+}
+
+static void format_bound_number(char *text, size_t size, uint64_t value, int is_signed) {
+    if (is_signed && value > INT64_MAX)
+        snprintf(text, size, "-%" PRIu64, UINT64_C(0) - value);
+    else
+        snprintf(text, size, "%" PRIu64, value);
+}
+
+void cod_lang_report_index_bounds(uint64_t index, uint64_t stop, uint64_t start,
+                                 uint64_t step, uint64_t format) {
+    if (!(format & COD_LANG_BOUNDS_RANGE)) {
+        fprintf(stderr, " (requested=%" PRIu64 ", available=%" PRIu64 ", bounds=0 .. %" PRIu64 ")\n",
+                index, stop, stop);
+        return;
+    }
+    char requested[21], first[21], last[21], advance[21];
+    const int signed_coordinate = (format & COD_LANG_BOUNDS_SIGNED_COORDINATE) != 0;
+    format_bound_number(requested, sizeof(requested), index, (format & COD_LANG_BOUNDS_SIGNED_INDEX) != 0);
+    format_bound_number(first, sizeof(first), start, signed_coordinate);
+    format_bound_number(last, sizeof(last), stop, signed_coordinate);
+    format_bound_number(advance, sizeof(advance), step, (format & COD_LANG_BOUNDS_SIGNED_STEP) != 0);
+    fprintf(stderr, " (requested=%s, bounds=%s %s %s by %s)\n", requested, first,
+            format & COD_LANG_BOUNDS_INCLUSIVE ? "..=" : "..", last, advance);
 }
 
 static void print_exception(const char *prefix, const struct cod_cause *value) {

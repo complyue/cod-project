@@ -10,6 +10,7 @@ struct cod_retained_exception {
     uint64_t category, site, requested, available, cause;
     struct cod_exception_owner *owner;
     uint64_t object;
+    uint64_t bounds_start, bounds_step, bounds_format;
 };
 
 struct cod_deferred_aggregate {

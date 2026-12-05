@@ -97,6 +97,20 @@ void *cod_lang_region_address(void *owner, uint64_t offset, uint64_t bytes);
 uint64_t cod_lang_region_remaining(const void *owner);
 void cod_lang_region_release(void *owner);
 void *cod_lang_acquire_deferred_aggregate(uint64_t members, uint64_t *failure_category);
+/* A zero format carries the compact pair: requested index and length.
+   A nonzero format supplies a range with the second word as its stop. */
+enum cod_lang_bounds_format {
+    COD_LANG_BOUNDS_RANGE = 1,
+    COD_LANG_BOUNDS_INCLUSIVE = 2,
+    COD_LANG_BOUNDS_SIGNED_COORDINATE = 4,
+    COD_LANG_BOUNDS_SIGNED_STEP = 8,
+    COD_LANG_BOUNDS_SIGNED_INDEX = 16,
+};
+void cod_lang_report_index_bounds(uint64_t index, uint64_t stop, uint64_t start,
+                                 uint64_t step, uint64_t format);
+void cod_lang_retain_deferred_failure_range(void *aggregate, uint64_t position, uint64_t category, uint64_t site,
+                                            uint64_t requested, uint64_t available, uint64_t cause, void *owner,
+                                            uint64_t object, uint64_t start, uint64_t step, uint64_t format);
 void cod_lang_retain_deferred_failure(void *aggregate, uint64_t position, uint64_t category, uint64_t site,
                                       uint64_t requested, uint64_t available, uint64_t cause, void *owner,
                                       uint64_t object);
