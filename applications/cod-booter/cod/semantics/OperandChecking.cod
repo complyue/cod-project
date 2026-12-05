@@ -11570,7 +11570,11 @@ func check_arithmetic_use(nodes:const ExprNodes in N, names:const NameBindings i
     val unary <- right == no_node();
     if (left >= at || (!unary && right >= at)) return invalid_operand_tree();
     if (facts[left].kind == never_result() || (!unary && facts[right].kind == never_result())) {
-        set_result(facts, at, never_result());
+        if (!unary && names[callee].kind == 0:UInt8) {
+            val problem <- check_numeric_expression(nodes, links, facts, at, binary, used, revision);
+            if (problem != 0:UInt8) return problem;
+            if (first_argument != no_node()) { set_arithmetic_call(facts, at, (operation_code:UInt64) + 1:UInt64) }
+        } else { set_result(facts, at, never_result()) };
         return 0:UInt8
     };
     val previous <- preceding_arithmetic_syntax(nodes, callee, used);
@@ -11727,7 +11731,9 @@ func check_numeric_expression(nodes:const ExprNodes in N, links:const NameWork i
     -> UInt8 where {const owner N, const owner L, owner F, const owner B} {
     val left <- binary.left_operand;
     val right <- binary.right_operand;
-    if (facts[left].kind == never_result() || facts[right].kind == never_result()) {
+    val left_abrupt <- facts[left].kind == never_result();
+    val right_abrupt <- facts[right].kind == never_result();
+    if (left_abrupt && right_abrupt) {
         set_result(facts, at, never_result());
         return 0:UInt8
     };
@@ -11742,7 +11748,13 @@ func check_numeric_expression(nodes:const ExprNodes in N, links:const NameWork i
         };
         if (context == 0:UInt8) return no_numeric_default_fits()
     } else {
-        (context <- if (left_open) { facts[right].kind } else { facts[left].kind }):void
+        context <- if (left_open) { facts[right].kind } else { facts[left].kind };
+        if ((left_open || right_open) && context == never_result()) {
+            val numeral <- if (left_open) { left } else { right };
+            val site <- ungrouped(nodes, revision, used, numeral);
+            context <- default_integer_kind(links, links[site].numeric_defaults, facts[numeral].value_bits, false);
+            if (context == 0:UInt8) return no_numeric_default_fits()
+        }
     };
     if (left_open || right_open) {
         if (!builtin_numeric_kind(context)) return wrong_operand_type();
@@ -11757,18 +11769,26 @@ func check_numeric_expression(nodes:const ExprNodes in N, links:const NameWork i
     };
     val left_kind <- facts[left].kind;
     val right_kind <- facts[right].kind;
-    val left_repr <- scalar_representation(facts, left);
-    val right_repr <- scalar_representation(facts, right);
-    if ((!builtin_numeric_kind(left_kind) && left_kind != numeric_brand_type()) ||
-        (!builtin_numeric_kind(right_kind) && right_kind != numeric_brand_type()) ||
+    val left_repr <- scalar_representation(facts, if (left_abrupt) { right } else { left });
+    val right_repr <- scalar_representation(facts, if (right_abrupt) { left } else { right });
+    if ((!left_abrupt && !builtin_numeric_kind(left_kind) && left_kind != numeric_brand_type()) ||
+        (!right_abrupt && !builtin_numeric_kind(right_kind) && right_kind != numeric_brand_type()) ||
         !builtin_numeric_kind(left_repr) || !builtin_numeric_kind(right_repr)) return wrong_operand_type();
     val result <- common_numeric_kind(left_repr, right_repr);
     if (result == 0:UInt8 || (floating_scalar(result) && binary.arithmetic == Remainder))
         return wrong_operand_type();
-    val diagnostic <- require_typed_bits(nodes, facts, left, left_kind);
-    if (diagnostic != 0:UInt8) return diagnostic;
-    diagnostic <- require_typed_bits(nodes, facts, right, right_kind);
-    if (diagnostic != 0:UInt8) return diagnostic;
+    if (!left_abrupt) {
+        val left_problem <- require_typed_bits(nodes, facts, left, left_kind);
+        if (left_problem != 0:UInt8) return left_problem
+    };
+    if (!right_abrupt) {
+        val right_bits_problem <- require_typed_bits(nodes, facts, right, right_kind);
+        if (right_bits_problem != 0:UInt8) return right_bits_problem
+    };
+    if (left_abrupt || right_abrupt) {
+        set_result(facts, at, never_result());
+        return 0:UInt8
+    };
     val left_brand <- left_kind == numeric_brand_type();
     val right_brand <- right_kind == numeric_brand_type();
     if (left_brand || right_brand) {
