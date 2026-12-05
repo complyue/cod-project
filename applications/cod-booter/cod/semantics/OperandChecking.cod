@@ -15964,16 +15964,14 @@ func finish_array_elements(nodes:const ExprNodes in N, links:const NameWork in L
 func finish_contextual_array(nodes:const ExprNodes in N, links:const NameWork in L, facts:OperandFacts in F,
     actual:UInt64, literal:UInt64, used:UInt64, revision:UInt64) -> UInt8
     where {const owner N, const owner L, owner F} {
-    ref syntax = make ArrayLiteralSites { head <- no_node(); single <- no_node(); tail <- no_node() };
+    ref syntax = make ArrayLiteralSites { head <- no_node(); single <- no_node(); first <- no_node(); tail <- no_node() };
     if (!inspect_array_brackets(nodes, revision, used, literal, syntax)) return invalid_operand_tree();
     val kind <- facts[literal].array_scalar;
     if (syntax.single != no_node()) {
         finish_array_element(nodes, facts, ungrouped(nodes, revision, literal, syntax.single), kind)
     };
     if (syntax.tail != no_node()) {
-        ref first = make UInt64 { no_node() };
-        if (!first_sequence_entry(nodes, revision, literal, syntax.tail, ArgumentSequence, first)) return invalid_operand_tree();
-        val problem <- finish_array_elements(nodes, links, facts, revision, literal, first, syntax.tail, kind);
+        val problem <- finish_array_elements(nodes, links, facts, revision, literal, syntax.first, syntax.tail, kind);
         if (problem != 0:UInt8) return problem
     };
     val group <- actual;
@@ -16100,7 +16098,7 @@ func complete_imported_array_argument(nodes:const ExprNodes in N, links:const Na
 func check_static_array(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     facts:OperandFacts in F, views:const SuppliedViews in V, at:UInt64, used:UInt64, revision:UInt64) -> UInt8
     where {const owner N, const owner B, const owner L, owner F, const owner V} {
-    ref syntax = make ArrayLiteralSites { head <- no_node(); single <- no_node(); tail <- no_node() };
+    ref syntax = make ArrayLiteralSites { head <- no_node(); single <- no_node(); first <- no_node(); tail <- no_node() };
     if (!inspect_array_brackets(nodes, revision, used, at, syntax)) return invalid_operand_tree();
     val owner_site <- static_text_owner();
     val expected <- 0:UInt8;
@@ -16124,9 +16122,6 @@ func check_static_array(nodes:const ExprNodes in N, names:const NameBindings in 
             (expected != 0:UInt8 && expected != explicit)) return wrong_operand_type();
         (expected <- explicit):void
     };
-    ref first = make UInt64 { no_node() };
-    if (syntax.tail != no_node() && !first_sequence_entry(nodes, revision, at, syntax.tail, ArgumentSequence, first))
-        return invalid_operand_tree();
     ref evidence = make ArrayLiteralEvidence {
         typed <- 0:UInt8; count <- 0:UInt64; largest_positive <- 0:UInt64; largest_negative <- 0:UInt64; has_negative <- false;
         has_numeral <- false; has_decimal <- false; binary32_fits <- true; binary64_fits <- true; decimal32_fits <- true;
@@ -16135,7 +16130,7 @@ func check_static_array(nodes:const ExprNodes in N, names:const NameBindings in 
         val single_problem <- collect_array_element(nodes, facts, evidence, ungrouped(nodes, revision, at, syntax.single), expected);
         if (single_problem != 0:UInt8) return single_problem
     };
-    val issue <- collect_array_elements(nodes, links, facts, evidence, revision, at, first, syntax.tail, expected);
+    val issue <- collect_array_elements(nodes, links, facts, evidence, revision, at, syntax.first, syntax.tail, expected);
     if (issue != 0:UInt8) return issue;
     if (links[at].static_array_argument) {
         # Candidate types consume this fit evidence before the written defaults can choose a type.
@@ -16160,7 +16155,7 @@ func check_static_array(nodes:const ExprNodes in N, names:const NameBindings in 
     if (syntax.single != no_node()) { finish_array_element(nodes, facts, ungrouped(nodes, revision, at, syntax.single), expected) };
     facts[at].array_scalar <- expected;
     facts[at].value_bits <- evidence.count;
-    return finish_array_elements(nodes, links, facts, revision, at, first, syntax.tail, expected)
+    return finish_array_elements(nodes, links, facts, revision, at, syntax.first, syntax.tail, expected)
 }
 
 func supports_host_argument_scope(nodes:const ExprNodes in N, names:const NameBindings in B,

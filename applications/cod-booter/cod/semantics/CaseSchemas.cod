@@ -2,7 +2,7 @@ using "./GenericTypes.cod" { Products, ArrayMembers, MemberFields, ImportedProdu
     TypeCategory { BitsNominal, NonBitsNominal, ConcreteArrayType, ScalarType }, };
 using "./NameResolution.cod" { is_array_construction, is_repeated_indexed_initializer,
     checked_direct_invocation, mark_indexed_call, selected_indexed_call };
-using "./../syntax/ParserStorage.cod" inspect_index_call;
+using "./../syntax/ParserStorage.cod" { inspect_index_call, indexed_receiver };
 using "./NativeDeclarations.cod" {
     SuppliedViews, prepared_writable_product_formal, describe_byte_array,
     ArraySlotType, branded_aggregate_array_formal,
@@ -270,7 +270,6 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const 
     selected:const SelectedExports in E, work:const NameWork in W, aggregate:const AggregateFacts in A,
     interfaces:const ModuleInterfaces in I, published:UInt64, used:UInt64, revision:UInt64)
     -> bool where {const owner N, const owner B, const owner E, const owner W, const owner A, const owner I} {
-    ref index = make IndexSites { target <- no_node(); index <- no_node() };
     ref field = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
     ref formal = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal };
     ref binding = make BindingSites {
@@ -301,7 +300,7 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const 
         };
         if (names[at].kind == sum_constructor_binding() ||
             work[at].inline_sum_initializer || is_array_construction(work, at) ||
-            inspect_index_selection(nodes, revision, used, at, index) ||
+            indexed_receiver(nodes, revision, used, at) != no_node() ||
             case_pattern(nodes, used, at) == ConstructorCaseTarget)
             return true;
         if (product_value_type(names, selected, explicit_value_result_type(nodes, revision, used, at), used) ||
@@ -1665,10 +1664,10 @@ func prepare_product_indexed_call(nodes:const ExprNodes in N, names:const NameBi
     val destination <- if (inspect_assignment(nodes, revision, used, at, transfer) == PlaceTransfer) {
         (transfer.destination)
     } else { no_node() };
-    ref index = make IndexSites { target <- no_node(); index <- no_node() };
     val place <- if (destination == no_node()) { at } else { destination };
-    if (!inspect_index_selection(nodes, revision, used, place, index)) return;
-    val receiver <- ungrouped(nodes, revision, at, index.target);
+    val target <- indexed_receiver(nodes, revision, used, place);
+    if (target >= place) return;
+    val receiver <- ungrouped(nodes, revision, at, target);
     if (receiver >= at) return;
     if (closed_product_receiver(names, facts, receiver) != no_node()) {
         mark_indexed_call(nodes, work, at, revision, used, call.arguments, destination);

@@ -7907,7 +7907,7 @@ func lower_array_literal_element(nodes:const ExprNodes in N, facts:const Operand
 func lower_static_array(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
     code:NativeCommands in C, plan:NativePlan in P, at:UInt64, used:UInt64, revision:UInt64) -> void
     where {const owner N, const owner L, const owner F, owner C, owner P} {
-    ref syntax = make ArrayLiteralSites { head <- no_node(); single <- no_node(); tail <- no_node() };
+    ref syntax = make ArrayLiteralSites { head <- no_node(); single <- no_node(); first <- no_node(); tail <- no_node() };
     if (!inspect_array_brackets(nodes, revision, used, at, syntax) || facts[at].kind != source_array_loan()) {
         plan.diagnostic <- invalid_native_module();
         return
@@ -7920,11 +7920,7 @@ func lower_static_array(nodes:const ExprNodes in N, links:const NameWork in L, f
         return
     };
     if (syntax.tail == no_node()) return;
-    ref cursor = make UInt64 { no_node() };
-    if (!first_sequence_entry(nodes, revision, at, syntax.tail, ArgumentSequence, cursor)) {
-        plan.diagnostic <- invalid_native_module();
-        return
-    };
+    val cursor <- syntax.first;
     ref item = make SequenceEntry { previous <- no_node(); item <- no_node() };
     for (unused in 0:UInt64 .. facts[at].value_bits) {
         if (inspect_sequence_entry(nodes, revision, at, cursor, item) != ArgumentSequence) {

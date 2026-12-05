@@ -130,8 +130,8 @@ export data ExprPayload =
     | IndexSelection { target:NodeId, index:NodeId, opening:UInt64, callee:NodeId, arguments:NodeId, }
     | IndexedReadName {}
     | IndexedTransferName {}
-    | BracketSelection { target:NodeId, elements:NodeLink, opening:UInt64, }
-    | StaticArrayLiteral { elements:NodeLink, }
+    | BracketSelection { target:NodeId, first_element:NodeLink, elements:NodeLink, callee:NodeLink, opening:UInt64, }
+    | StaticArrayLiteral { first_element:NodeLink, elements:NodeLink, }
     | CheckedTypeAssertion { operand:NodeId, annotation:NodeId, colon:UInt64, }
     | RefReadinessAssertion { operand:NodeId, annotation:NodeId, readonly:bool, }
     | DiscardedExpression { operand:NodeId, colon:UInt64, }
@@ -3043,21 +3043,25 @@ export func inspect_defer(nodes:const ExprNodes in N, revision:UInt64, used:UInt
 }
 
 export data IndexSites { target:UInt64, index:UInt64, }
-export data ArrayLiteralSites { head:UInt64, single:UInt64, tail:UInt64, }
+export data ArrayLiteralSites { head:UInt64, single:UInt64, first:UInt64, tail:UInt64, }
 
 export func inspect_array_brackets(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
     at:UInt64, sites:ArrayLiteralSites in S) -> bool where {const owner N, owner S} {
     if (at >= used || at >= nodes.size) return false;
     sites.head <- no_node();
     sites.single <- no_node();
+    sites.first <- no_node();
     sites.tail <- no_node();
     return case nodes[at:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
-            StaticArrayLiteral { val elements <-, } -> optional_syntax_link(nodes, revision, at, elements, sites.tail);
-            BracketSelection { val target <-, val elements <-, } -> {
+            StaticArrayLiteral { val first_element <-, val elements <-, } ->
+                optional_syntax_link(nodes, revision, at, first_element, sites.first) &&
+                    optional_syntax_link(nodes, revision, at, elements, sites.tail);
+            BracketSelection { val target <-, val first_element <-, val elements <-, } -> {
                 if (!published_syntax_id(nodes, revision, at, target)) return false;
                 sites.head <- target.index;
-                return optional_syntax_link(nodes, revision, at, elements, sites.tail)
+                return optional_syntax_link(nodes, revision, at, first_element, sites.first) &&
+                    optional_syntax_link(nodes, revision, at, elements, sites.tail)
             };
             IndexSelection { val target <-, val index <-, } -> {
                 if (!published_syntax_id(nodes, revision, at, target) || !published_syntax_id(nodes, revision, at, index)) return false;
@@ -3101,6 +3105,10 @@ export func inspect_index_call(nodes:const ExprNodes in N, revision:UInt64, used
                 call.arguments <- arguments.index;
                 true
             };
+            BracketSelection { val callee <-, val elements <-, } ->
+                optional_syntax_link(nodes, revision, at, callee, call.callee) &&
+                    optional_syntax_link(nodes, revision, at, elements, call.arguments) &&
+                    call.callee != no_node() && call.arguments != no_node();
             Transfer { val indexed_callee <-, val indexed_arguments <-, } -> {
                 case indexed_callee of {
                     LinkTo { val callee <- node, } -> case indexed_arguments of {
@@ -3139,6 +3147,21 @@ export func inspect_index_selection(nodes:const ExprNodes in N, revision:UInt64,
             }
         };
         _ -> false
+    }
+}
+
+export func indexed_receiver(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64)
+    -> UInt64 where {const owner N} {
+    if (at >= used || at >= nodes.size) return no_node();
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            IndexSelection { val unary_base <- target, } ->
+                if (published_syntax_id(nodes, revision, at, unary_base)) { unary_base.index } else { no_node() };
+            BracketSelection { val multiple_base <- target, } ->
+                if (published_syntax_id(nodes, revision, at, multiple_base)) { multiple_base.index } else { no_node() };
+            _ -> no_node()
+        };
+        Vacant -> no_node()
     }
 }
 

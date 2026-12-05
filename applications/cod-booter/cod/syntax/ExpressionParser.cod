@@ -3042,6 +3042,8 @@ func parse_brackets(source:const SourceBytes in S, tokens:const Tokens in T,
     val first <- if (base == no_node()) { opening } else { syntax_first(nodes, result.used, base) };
     result.next <- open + 1:UInt64;
     val tail <- no_node();
+    val operand_entry <- no_node();
+    val indexed_callee <- no_node();
     if (punct_at(source, tokens, result.next, past) != RIGHT_BRACKET) {
         val start <- result.next;
         ref controls = make ParseControls {
@@ -3053,32 +3055,32 @@ func parse_brackets(source:const SourceBytes in S, tokens:const Tokens in T,
             if (!recover_syntax(source, tokens, nodes, result, start, past, ArgumentOperandRole)) return
         };
         val operand <- result.root;
-        if (base != no_node() && punct_at(source, tokens, result.next, past) == RIGHT_BRACKET) {
-            val index_close <- result.next;
+        val previous <- no_node();
+        if (base != no_node()) {
             append_syntax_node(nodes, result, opening, tokens[open].past, make IndexedReadName {});
             if (result.diagnostic != 0:UInt8) return;
-            val callee <- result.root;
-            append_argument(nodes, result, first, syntax_past(nodes, result.used, base),
-                no_node(), base, false, first);
+            indexed_callee <- result.root;
+            append_argument(nodes, result, first, syntax_past(nodes, result.used, base), no_node(), base, false, first);
             if (result.diagnostic != 0:UInt8) return;
-            append_argument(nodes, result, tokens[start].first, syntax_past(nodes, result.used, operand),
-                result.root, operand, false, tokens[start].first);
-            if (result.diagnostic != 0:UInt8) return;
-            val arguments <- result.root;
+            (previous <- result.root):void
+        };
+        val operand_first <- tokens[start].first;
+        append_argument(nodes, result, operand_first, syntax_past(nodes, result.used, operand),
+            previous, operand, false, operand_first);
+        if (result.diagnostic != 0:UInt8) return;
+        operand_entry <- result.root;
+        if (indexed_callee != no_node() && punct_at(source, tokens, result.next, past) == RIGHT_BRACKET) {
+            val index_close <- result.next;
             append_syntax_node(nodes, result, first, tokens[index_close].past, make IndexSelection {
-                target <- make NodeId { revision <- result.revision; index <- base; };
-                index <- make NodeId { revision <- result.revision; index <- operand; };
+                target <- make NodeId { revision <- result.revision; index <- base };
+                index <- make NodeId { revision <- result.revision; index <- operand };
                 opening <- opening;
-                callee <- make NodeId { revision <- result.revision; index <- callee };
-                arguments <- make NodeId { revision <- result.revision; index <- arguments };
+                callee <- make NodeId { revision <- result.revision; index <- indexed_callee };
+                arguments <- make NodeId { revision <- result.revision; index <- operand_entry };
             });
             if (result.diagnostic == 0:UInt8) { (result.next <- index_close + 1:UInt64):void };
             return
         };
-        val operand_first <- tokens[start].first;
-        append_argument(nodes, result, operand_first, syntax_past(nodes, result.used, operand),
-            no_node(), operand, false, operand_first);
-        if (result.diagnostic != 0:UInt8) return;
         tail <- parse_remaining_brackets(source, tokens, nodes, result, past, operand_first, result.root);
         if (result.diagnostic != 0:UInt8) return
     };
@@ -3088,16 +3090,22 @@ func parse_brackets(source:const SourceBytes in S, tokens:const Tokens in T,
         return
     };
     ref elements = make NoLink {};
+    ref first_element = make NoLink {};
     if (tail != no_node()) {
         elements = make LinkTo { node <- make NodeId { revision <- result.revision; index <- tail } };
-        {};
+        (first_element <- make LinkTo { node <- make NodeId { revision <- result.revision; index <- operand_entry } }):void
     };
     if (base == no_node()) {
-        append_syntax_node(nodes, result, first, tokens[close].past, make StaticArrayLiteral { elements <- elements })
+        append_syntax_node(nodes, result, first, tokens[close].past,
+            make StaticArrayLiteral { first_element <- first_element; elements <- elements })
     } else {
+        ref callee = make NoLink {};
+        if (indexed_callee != no_node()) {
+            (callee <- make LinkTo { node <- make NodeId { revision <- result.revision; index <- indexed_callee } }):void
+        };
         append_syntax_node(nodes, result, first, tokens[close].past, make BracketSelection {
             target <- make NodeId { revision <- result.revision; index <- base };
-            elements <- elements; opening <- opening;
+            first_element <- first_element; elements <- elements; callee <- callee; opening <- opening;
         })
     };
     if (result.diagnostic == 0:UInt8) { (result.next <- close + 1:UInt64):void }
