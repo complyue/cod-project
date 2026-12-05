@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Raise InvalidSliceStepError when constructing a slice with a zero step
+
+<a id="h-zero-slice-step-20261205"></a>
+**H-ZERO-SLICE-STEP-20261205.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) clarified that an explicit zero step must throw when evaluated and selected the dedicated unchecked `InvalidSliceStepError`. This settles the category left open by the [range/slice decision](#h-range-slice-split-20261205). [P-873](design/DesignAuthorityRegistry.md#p-873) covers saved, empty and open slices and failure while preparing the domain of a sheet bounds error.
+
 ## 2026-12-05 — Report step-free Range bounds in both bootstrap compilers
 
 <a id="k-step-free-logical-bounds-20261205"></a>

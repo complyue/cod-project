@@ -1,8 +1,10 @@
 # Ranged for-loops and synchronous generators
 
-Design revision: 31 · Recorded: 2026-12-05 · Status: selected generator/feedback syntax and checked forwarding; remaining scope, effect proofs and transport pending.
+Design revision: 32 · Recorded: 2026-12-05 · Status: selected generator/feedback syntax and checked forwarding; remaining scope, effect proofs and transport pending.
 
 ## Design authority
+
+R32 records [P-873](DesignAuthorityRegistry.md#p-873) for failure during slice construction. R31 is **continued** for literal classification and operand order. [User decision](../CHANGELOG.md#h-zero-slice-step-20261205)
 
 R31 records [P-872](DesignAuthorityRegistry.md#p-872). The written endpoints and `by` select the [range or slice type](#concrete-types-of-range-and-slice-literals) before dispatch. R30 is **continued** for branded endpoints, once-only preparation and traversal. A range describes an interval without requiring an advance. A fully specified slice can be saved and traversed independently. [User decision](../CHANGELOG.md#h-range-slice-split-20261205)
 
@@ -68,7 +70,9 @@ At r24 the [normal-completion decision](../CHANGELOG.md#h-normal-completion-2026
 
 Evaluate the supplied start, stop and step once in written order when constructing the value. Arithmetic within each field binds first. In `lo + 1 .. hi - 1 by k * 2`, the step is `k * 2`. A plain identifier named `by` keeps its ordinary uses. An interval can describe bounds on ordered coordinates even when there is no default operation for advancing one coordinate.
 
-An integer loop over a `Range` advances by one. A loop over a fully bounded `Slice` uses its supplied step. A positive step visits coordinates below the stop (at or below it for `..=`), and a negative step visits coordinates above it (at or above it for `..=`). A step directed away from the stop gives an empty sequence. An explicit zero step is invalid, including when the selection would be empty. Its failure category remains open. Traversal must terminate at representable extrema without overflowing a final increment. Unsigned coordinates can descend with a signed advance. The cardinality can exceed the coordinate type. Established loop body, early-exit and zero-iteration `else` rules apply.
+If the supplied step evaluates to zero, constructing the slice raises the unchecked `InvalidSliceStepError` immediately. This applies to an empty interval such as `first .. first by step` and to an open selector such as `.. by step`, before any axis is supplied. The check applies under either bounds-check option. [Exception contract](ExceptionControl.md#logical-index-bounds)
+
+An integer loop over a `Range` advances by one. A loop over a fully bounded `Slice` uses its supplied step. A positive step visits coordinates below the stop (at or below it for `..=`), and a negative step visits coordinates above it (at or above it for `..=`). A step directed away from the stop gives an empty sequence. Traversal must terminate at representable extrema without overflowing a final increment. Unsigned coordinates can descend with a signed advance. The cardinality can exceed the coordinate type. Established loop body, early-exit and zero-iteration `else` rules apply.
 
 ```cod
 val odd <- 1 ..= 5 by 2
