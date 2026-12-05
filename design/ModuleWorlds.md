@@ -1,8 +1,10 @@
 # Module worlds and flat TLS bindings
 
-Design revision: 117 · Recorded: 2026-12-03 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
+Design revision: 118 · Recorded: 2026-12-04 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
 
 ## Design authority
+
+Revision 118 introduces the [artifact option guard](TypeLevelProgramming.md#selecting-ordinary-statements-with-an-option) for ordinary statements under [P-869](DesignAuthorityRegistry.md#p-869). R117 is **continued** for module selection and defining identity. An imported library method uses the option of the artifact containing it. [User decision](../CHANGELOG.md#h-type-level-option-guards-20261204)
 
 R117 fixes the logical command name and environment query under [P-840](DesignAuthorityRegistry.md#p-840) and [P-841](DesignAuthorityRegistry.md#p-841), and ties public OO families to their type view under [P-842](DesignAuthorityRegistry.md#p-842). R116 is **continued** for launch paths, use-site text ownership, source-preserving selection and override dispatch. Check a renamed deployed command, a missing or malformed environment value, and independent member and free families named `score`. [Human decision](../CHANGELOG.md#h-entry-and-family-contracts-20261203)
 
@@ -675,6 +677,8 @@ For example, a receiver may use A, define local C, and declare type disjoint A, 
 <a id="type-level-functions-with-equations"></a>
 
 ## Type-level programming through mixin
+
+The [quoted option guard](TypeLevelProgramming.md#selecting-ordinary-statements-with-an-option) applies in an ordinary module, including a bundled library. The type-level expression takes the parsed `CodeBlock` as an argument. The compiler reads the entire source and binds and checks the statements selected for the artifact. This first bootstrap use works independently of mixin instantiation.
 
 A mixin takes effect in the receiving module’s world. In the production design, type-level programs use the graph established by ordinary module analysis and can contribute to the final fused world. The [standalone design](TypeLevelProgramming.md) describes the [evaluation engine](TypeLevelProgramming.md#type-evaluation-engine), [module parameters and nominal identity](TypeLevelProgramming.md#module-parameters-and-nominal-identity), [prefix projections](TypeLevelProgramming.md#product-kinds-and-prefix-projections), and [proposed equations](TypeLevelProgramming.md#quoted-expressions-and-proposed-equation-blocks).
 

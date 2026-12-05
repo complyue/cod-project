@@ -2,9 +2,11 @@
 
 <a id="collections-and-builtin-containers"></a>
 
-Design revision 51 · 2026-12-04 · Source design draft
+Design revision 52 · 2026-12-04 · Source design draft
 
 ## Design authority
+
+R52 applies [P-869](DesignAuthorityRegistry.md#p-869) to the vector’s [logical index domain](#static-array-literals). R51 is **continued** for branded-key admission. Check the first index outside the vector while its backing slot is still live. [User decision](../CHANGELOG.md#h-type-level-option-guards-20261204)
 
 R51 applies [postfix annotation before membership](SymbolicDynamicScope.md#expression-type-conversion-and-assertion) to the catalog’s branded key. R50 is **continued** for the membership test and [P-855](DesignAuthorityRegistry.md#p-855) for explicit numeric brand typing. [User decision](../CHANGELOG.md#h-membership-after-annotation-20261204)
 
@@ -394,7 +396,7 @@ Literal elements must be image-constructible constants. Evaluating the expressio
 
 Infer one element type for the whole list. Use the explicit element type, the selected formal or receiving type, and the constraints supplied by already typed elements. An established type must accept each element under ordinary compatibility, including the [explicit numeric brand rule](ScalarUnitsAndIndexTypes.md#numeric-and-opaque-brands). With `default Int32, Int64` at the written site, `[3, -2, 5]` selects `Int32` and `[3, 2147483648]` selects `Int64` in either element order. `[3, 5:UInt8]` selects `UInt8`. Defaults apply jointly to the remaining unresolved numerals after other inference. They cannot choose between equally applicable overloads or invent an element type for an empty list. [Numeric literal typing](NumericLiterals.md#dispatch-before-literal-typing)
 
-The library family `vector[E, I = UInt32]` uses the same parameter order. `vector[E]` names exactly `vector[E, UInt32]`. With `vector[E, SheetRow]` the index operand of its public indexed operations takes `SheetRow`. Logical counts and private backing indices can use a wider representation. A vector remains a constructed collection with its selected owner and captured reuser. Creating a static array literal does not construct a mutable vector.
+The library family `vector[E, I = UInt32]` uses the same parameter order. `vector[E]` names exactly `vector[E, UInt32]`. With `vector[E, SheetRow]` the index operand of its public indexed operations takes `SheetRow`. Logical counts and private backing indices can use a wider representation. The public read checks the logical length before selecting a backing cell. The library uses a [quoted option guard](TypeLevelProgramming.md#selecting-ordinary-statements-with-an-option) to include that check by default. With the check disabled the caller is responsible for staying within the vector’s logical range. A vector remains a constructed collection with its selected owner and captured reuser. Creating a static array literal does not construct a mutable vector.
 
 ## Fold and array access
 

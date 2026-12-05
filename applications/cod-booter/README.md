@@ -1,10 +1,12 @@
 # CoD booter: a compiler application written in CoD
 
-Roadmap revision: 62 · Recorded: 2026-12-04 · Phase: initial seed delivery through alternating booter and seed development.
+Roadmap revision: 63 · Recorded: 2026-12-04 · Phase: initial seed delivery through alternating booter and seed development.
 
 **Compiler design target.** On the command line, `cod` (Compile on Demand) compiles the entry for the host and executes it immediately, leaving no user-facing executable. The planned production command `cfe` (Compile for Ever) builds optimized executables for the host or a supported cross target and saves them for later use. The booter provides one practical code-generation mode. Both bootstrap compilers prioritize Go-like compile speed with moderate runtime performance. User-selectable performance options belong to `cfe`. **The seed’s default bootstrap build produces and keeps the `cod-booter` binary.** [Compiler modes and release milestones](docs/CompilerPipeline.md#default-execution-and-optimized-builds)
 
 ## Design authority
+
+R63 admits the [first type-level option guard](../../design/TypeLevelProgramming.md#selecting-ordinary-statements-with-an-option) for the bundled vector in seed and booter under [P-869](../../design/DesignAuthorityRegistry.md#p-869). R62 is **continued** for trusted translation and booter checking. The selected body distinguishes a vector’s logical length from its backing size. [User decision](../../CHANGELOG.md#h-type-level-option-guards-20261204)
 
 R62 records the [production diagnostic principle](#diagnostics-for-cod-authors) under [P-861](../../design/DesignAuthorityRegistry.md#p-861). The r61 division of compiler responsibilities is **continued**. The fitted-storage example shows how an author can trace a finding to the source that explains it. [User decision](../../CHANGELOG.md#h-production-diagnostic-ux-20261204)
 
@@ -156,7 +158,7 @@ The selected name for the C++ build output is `bin/cod-seed` (`bin/cod-seed.exe`
 
 Booter source does not use the Actor model. The seed does not implement Actors or `go`. The two launch forms and fresh-TLS effects boundary are a production language design for `e-wrks/cod`. [Go process launch](../../design/SymbolicDynamicScope.md#go-process-launch)
 
-Booter source uses ordinary `using`, `import`, and concrete applications of type families such as `deque[UInt64]`. It uses neither `mixin` nor type-level programs. Seed support for mixin instantiation, quoted type-level source, or its evaluation is outside the bootstrap requirements. [Production type-level programming design](../../design/TypeLevelProgramming.md)
+Booter source uses ordinary `using`, `import`, and concrete applications of type families such as `deque[UInt64]`. The bundled vector adds one bootstrap requirement for quoted type-level source. The seed and booter apply `unless` to the effective Boolean option and a `CodeBlock` value. Whitespace application binds more tightly than `$`. Type-level checking diagnoses an attempt to apply the Boolean result of `opt` to the block. Mixin instantiation and the general type-level evaluator remain production work. [Quoted option guard and acceptance](../../design/TypeLevelProgramming.md#selecting-ordinary-statements-with-an-option)
 
 Run `cod-seed --parse FILE` for syntax feedback across the selected entry and its reachable source modules. The command stops after source discovery and parsing. Use `cod-seed --check-declarations FILE` to also resolve module selections, nominal layouts and callable signatures. Declarations inside bodies and type checking of executable expressions belong to later work. Both commands report diagnostics without emitting artifacts. The standalone booter build uses `--translate`. Run `cod-seed --translate FILE` with the requested LLVM IR, bitcode or C provider outputs for a trusted entry with a C entry point. Link those products with the matching native providers and runtime.
 
