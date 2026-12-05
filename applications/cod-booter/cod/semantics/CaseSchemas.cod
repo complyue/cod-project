@@ -53,7 +53,8 @@ using "./NameResolution.cod" {
     NameBindings, NameWork, builtin_bool, builtin_u8, builtin_u32, builtin_u64, builtin_void, record_type,
     find_named_field, locate_named_field, locate_record_field, array_type, formal_binding, ordinary_selection,
     owner_binding, local_binding, callable_binding, here_receiver_binding, native_scalar, record_initializer_label, enclosing_callable,
-    readonly_sum_loan_parameter, sum_constructor_binding, unsupported_structural_owner, same_name, fixed_raw_field_target
+    readonly_sum_loan_parameter, sum_constructor_binding, unsupported_structural_owner, same_name, fixed_raw_field_target,
+    closed_product_binding
 };
 using "./../graph/ModuleExports.cod" { SelectedExports, array_export, record_export, sum_export, callable_export,
     ordinary_callable_shape, generic_callable_export, workspace_limit_export };
@@ -653,6 +654,19 @@ func read_local_reference_field(nodes:const ExprNodes in N, names:const NameBind
     val module <- type_module(names, selected, marker, 0:UInt64);
     val identity <- type_identity(names, selected, marker);
     array.nullable <- syntax.mode == PointerFormal;
+    if (!array.nullable && !array.raw_target && names[marker].kind == closed_product_binding()) {
+        return case views[marker] of {
+            CompletedProductMember { val member <-, } -> {
+                array.target_kind <- closed_product_binding();
+                array.target_module <- 0:UInt64;
+                array.target_identity <- member;
+                array.fixed <- fixed;
+                array.readonly <- binding.readonly;
+                true
+            };
+            _ -> false
+        }
+    };
     val local_record <- module == 0:UInt64 && names[marker].kind == record_type() &&
         identity < aggregate.size && !aggregate[identity].declared_c;
     val storage <- if (local_record) { aggregate[identity].storage } else { UnprovedAggregate };
@@ -1594,8 +1608,26 @@ func borrowed_sum_annotation(nodes:const ExprNodes in N, names:const NameBinding
         selected[selection:AstRow].kind == sum_export()) { marker } else { no_node() }
 }
 
-# A completed placed product declaration establishes a non-array receiver.
-# Keep builtin array indexing on its own path even when ([]) is visible.
+func closed_product_receiver(names:const NameBindings in B, facts:const ConstructorCaseFacts in F,
+    receiver:UInt64) -> UInt64 where {const owner B, const owner F} {
+    val origin <- if (names[receiver].kind == formal_binding() || names[receiver].kind == local_binding()) {
+        (names[receiver].declaration)
+    } else { receiver };
+    if (origin > receiver) return no_node();
+    val selected <- case facts[origin] of {
+        ProductMemberLocal { val construction <-, } -> construction;
+        _ -> origin
+    };
+    if (selected > origin) return no_node();
+    return case facts[selected] of {
+        ProductMemberFormal { val member <-, } -> member;
+        PlacedProductMember { val member <-, } -> member;
+        StoredProductReference { val target <-, } | target.kind == closed_product_binding() -> target.identity;
+        _ -> no_node()
+    }
+}
+
+# A completed product receiver selects the indexed call family.
 func prepare_product_indexed_call(nodes:const ExprNodes in N, names:const NameBindings in B,
     facts:const ConstructorCaseFacts in F, work:NameWork in W, at:UInt64, used:UInt64, revision:UInt64) -> void
     where {const owner N, const owner B, const owner F, owner W} {
@@ -1610,10 +1642,7 @@ func prepare_product_indexed_call(nodes:const ExprNodes in N, names:const NameBi
     val place <- if (destination == no_node()) { at } else { destination };
     if (!inspect_index_selection(nodes, revision, used, place, index)) return;
     val receiver <- ungrouped(nodes, revision, at, index.target);
-    if (receiver >= at || (names[receiver].kind != local_binding() && names[receiver].kind != formal_binding())) return;
-    val declaration <- names[receiver].declaration;
-    if (declaration >= receiver) return;
-    if (case facts[declaration] of { ProductMemberLocal -> true; ProductMemberFormal -> true; _ -> false }) {
+    if (receiver < at && closed_product_receiver(names, facts, receiver) != no_node()) {
         mark_indexed_call(nodes, work, at, revision, used, call.arguments, destination)
     }
 }
@@ -1630,17 +1659,8 @@ func prepare_generic_borrowed_sum(nodes:const ExprNodes in N, names:const NameBi
     if (header >= published || !first_sequence_entry(nodes, revision, used, tail, ArgumentSequence, first) ||
         first == no_node() || inspect_sequence_entry(nodes, revision, used, first, entry) != ArgumentSequence) return;
     val receiver <- ungrouped(nodes, revision, used, entry.item);
-    if (receiver >= at || (names[receiver].kind != local_binding() && names[receiver].kind != formal_binding())) return;
-    val binding <- names[receiver].declaration;
-    if (binding >= receiver) return;
-    val product <- case facts[binding] of {
-        ProductMemberFormal { val member <-, } -> member;
-        ProductMemberLocal { val construction <-, } -> case facts[construction] of {
-            PlacedProductMember { val member <-, } -> member;
-            _ -> no_node()
-        };
-        _ -> no_node()
-    };
+    if (receiver >= at) return;
+    val product <- closed_product_receiver(names, facts, receiver);
     if (product >= products.size || !products[product].complete) return;
     val count <- interfaces[header:InterfaceRow].entry_count;
     val arity <- products[product].arity;
@@ -2277,12 +2297,12 @@ func remember_stored_reference_field(facts:ConstructorCaseFacts in F, site:UInt6
         };
         return
     };
-    if (array.target_kind == record_type()) {
+    if (array.target_kind == record_type() || array.target_kind == closed_product_binding()) {
         facts[site] <- make StoredProductReference {
             receiver <- receiver; owner_site <- owner_site; field <- field; record <- record;
             formal_owner <- formal_owner; nullable <- array.nullable; readonly <- array.readonly; fixed <- array.fixed;
             target <- make DeclaredType {
-                kind <- record_type(); defining_module <- array.target_module; identity <- array.target_identity
+                kind <- array.target_kind; defining_module <- array.target_module; identity <- array.target_identity
             }
         };
         return
@@ -2349,9 +2369,10 @@ func prepare_product_member_field(source:const SourceBytes in S, nodes:const Exp
     ref selection = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
     if (!inspect_field_selection(nodes, revision, used, site, selection)) return true;
     val receiver <- selection.receiver;
-    val origin <- names[receiver].declaration;
-    if (origin >= receiver || (names[receiver].kind != formal_binding() && names[receiver].kind != local_binding()))
-        return true;
+    val origin <- if (names[receiver].kind == formal_binding() || names[receiver].kind == local_binding()) {
+        (names[receiver].declaration)
+    } else { receiver };
+    if (origin > receiver) return true;
     val member <- no_node();
     val owner_site <- no_node();
     val formal_owner <- false;
@@ -2369,8 +2390,20 @@ func prepare_product_member_field(source:const SourceBytes in S, nodes:const Exp
                     member <- product;
                     (owner_site <- owner):void
                 };
+                StoredProductReference { val target <-, val formal <- formal_owner, }
+                    | target.kind == closed_product_binding() -> {
+                    member <- target.identity;
+                    owner_site <- owner;
+                    (formal_owner <- formal):void
+                };
                 _ -> {}
             }
+        };
+        StoredProductReference { val target <-, val owner <- owner_site, val formal <- formal_owner, }
+            | target.kind == closed_product_binding() -> {
+            member <- target.identity;
+            owner_site <- owner;
+            (formal_owner <- formal):void
         };
         _ -> {}
     };
@@ -3700,6 +3733,8 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
                     return case_problem(report, assignment.destination, unsupported_bits_construction());
                 (formal_region <- owner_constraint_syntax(nodes, owner_site) != NotOwnerConstraint):void
             };
+            if (array.target_kind == closed_product_binding() && !regional)
+                return case_problem(report, assignment.destination, unsupported_bits_construction());
             if (root_initializer && !array.nullable) {
                 child <- assignment.input;
                 if (array.target_kind != array_type() || child >= views.size ||
@@ -3976,6 +4011,10 @@ func prepare_product_reference(source:const SourceBytes in S, nodes:const ExprNo
     if (input < at) {
         case facts[input] of {
             PlacedProductMember { val owner_site <-, } -> {
+                facts[at] <- make ProductMemberLocal { construction <- input; owner_site <- owner_site };
+                return true
+            };
+            StoredProductReference { val owner_site <-, val target <-, } | target.kind == closed_product_binding() -> {
                 facts[at] <- make ProductMemberLocal { construction <- input; owner_site <- owner_site };
                 return true
             };

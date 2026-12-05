@@ -717,7 +717,8 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
                 val nullable <-, val raw_target <-, } -> {
                 raw_edge <- raw_target && nullable;
                 erased_edge <- target.kind == builtin_void() && raw_edge;
-                if (parent != at || (!raw_edge && target.kind != array_type() && target.kind != record_type()) ||
+                if (parent != at || (!raw_edge && target.kind != array_type() && target.kind != record_type() &&
+                    target.kind != closed_product_binding()) ||
                     (target.kind == record_type() &&
                         declared_c_layout(layouts, interfaces, published, target.defining_module, target.identity))) return item;
                 operand <- input;
@@ -1558,14 +1559,22 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                 }):void
             };
             StoredProductReference { val receiver <-, val owner_site <-, val record <-, val field <-, val target <-, val nullable <-, } -> {
-                if (declared_c_layout(layouts, interfaces, published, target.defining_module, target.identity)) return at;
+                if (target.kind == record_type() &&
+                    declared_c_layout(layouts, interfaces, published, target.defining_module, target.identity)) return at;
                 offset <- field_word_offset(record.defining_module, field, layouts, interfaces, published, true);
-                words <- object_extent(target, layouts, interfaces, published);
+                if (target.kind == closed_product_binding()) {
+                    if (target.identity >= products.size || !products[target.identity].complete ||
+                        !read_fixed_extent_layout(facts, layouts, products, interfaces, published, at, graph_target)) return at;
+                    (words <- products[target.identity].object_words):void
+                } else {
+                    words <- object_extent(target, layouts, interfaces, published);
+                    if (words == 0:UInt64 || words > 1152921504606846975:UInt64) return at;
+                    graph_target.size32 <- words * 8:UInt64;
+                    graph_target.size64 <- words * 8:UInt64;
+                    read_record_layout(target, layouts, interfaces, published, graph_target):void
+                };
                 if (offset == no_node() || words == 0:UInt64 || words > 1152921504606846975:UInt64 ||
                     !read_backed_field(record.defining_module, field, layouts, interfaces, published, graph_field)) return at;
-                graph_target.size32 <- words * 8:UInt64;
-                graph_target.size64 <- words * 8:UInt64;
-                read_record_layout(target, layouts, interfaces, published, graph_target):void;
                 (plans[at] <- make ProjectStoredReference {
                     receiver <- receiver; owner_site <- owner_site; offset <- offset;
                     extent <- words * 8:UInt64; nullable <- nullable;

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Keep the stored visit vector through regional movement
+
+<a id="k-checked-stored-visit-vector-20261205"></a>
+**K-CHECKED-STORED-VISIT-VECTOR-20261205.** The checked booter initializes, reads and rebinds a required closed product reference in a placed local record. The field uses the actual owner’s offset width and retains the completed target type. Direct indexed reads and reads through an earlier borrow use the same bundled vector method. The seed preserves the locator for an ordinary local ref selected from the field. At both widths the linked VisitSlot workload rebinds the field, grows the previously borrowed vector through relocation and finds its original revision. A refused growth leaves the original view usable. Imports of the enclosing field definition and construction-local binding remain open for the ModuleIndex cutover. [Compiler profile](applications/cod-booter/docs/ModuleGraph.md#closed-generic-reference-fields-in-checked-schemas)
+
 ## 2026-12-05 — Check closed generic reference fields in workspace schemas
 
 <a id="k-checked-closed-workspace-field-20261205"></a>
