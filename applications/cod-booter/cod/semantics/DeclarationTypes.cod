@@ -1126,6 +1126,8 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
         selected_exception_parent(names, selected, declaration.parent_type)
     } else { OrdinarySchema };
     val object_exception_fields <- classification != (OrdinarySchema:ExceptionSchema) && storage == CLayoutBitsRecord;
+    val raw_target <- false;
+    val closed_reference <- false;
     for (unused in 0:UInt64 .. nodes.size) {
         if (field == no_node()) {
             write_interface_header(interfaces[count:InterfaceRow], defining_module, record,
@@ -1150,10 +1152,20 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
             return next;
         } else {};
         if (next >= limit || inspect_formal(nodes, revision, used, field, formal) != OrdinaryFormal ||
-            inspect_binding(nodes, revision, used, formal.binding, binding) != TypedBinding ||
-            !describe_schema_field(nodes, names, selected, binding, formal.mode,
-                formal_raw_target(nodes, revision, used, field), defining_module, revision, used, type))
+            inspect_binding(nodes, revision, used, formal.binding, binding) != TypedBinding)
             return no_node();
+        raw_target <- formal_raw_target(nodes, revision, used, field);
+        closed_reference <- formal.mode == ReferenceFormal && !raw_target && binding.owner_name == no_node() &&
+            names[binding.target_type].kind == closed_product_binding();
+        if (closed_reference) {
+            # The defining field identifies the published closed type term.
+            type.kind <- closed_product_binding();
+            type.defining_module <- defining_module;
+            (type.identity <- field):void
+        } else {
+            if (!describe_schema_field(nodes, names, selected, binding, formal.mode, raw_target,
+                defining_module, revision, used, type)) return no_node()
+        };
         write_interface_header(interfaces[next:InterfaceRow], 0:UInt64, 0:UInt64, 0:UInt8, 0:UInt8, 0:UInt64);
         interfaces[next:InterfaceRow].value_kind <- type.kind;
         interfaces[next:InterfaceRow].type_module <- type.defining_module;
@@ -1163,7 +1175,7 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
         interfaces[next:InterfaceRow].field_mode <- formal.mode;
         interfaces[next:InterfaceRow].target_readonly <- if (binding.readonly) { 1:UInt8 } else { 0:UInt8 };
         if (formal.mode == ReferenceFormal && type.kind == array_type()) {
-            if (formal_raw_target(nodes, revision, used, field)) {
+            if (raw_target) {
                 (interfaces[next:InterfaceRow].payload <- make RawArrayField {
                     fixed <- formal_binding_is_fixed(nodes, revision, used, field)
                 }):void
@@ -1173,7 +1185,7 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
                 }
             }
         } else {
-            if (formal.mode == PointerFormal && formal_raw_target(nodes, revision, used, field)) {
+            if (formal.mode == PointerFormal && raw_target) {
                 (interfaces[next:InterfaceRow].payload <- make RawExtentField {
                     fixed <- formal_binding_is_fixed(nodes, revision, used, field)
                 }):void
@@ -1183,8 +1195,8 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
             formal_binding_is_fixed(nodes, revision, used, field)) {
             (interfaces[next:InterfaceRow].payload <- make FixedValueField {}):void
         };
-        if (!region_schema && type.kind == record_type() && !formal_raw_target(nodes, revision, used, field) &&
-            (formal.mode == ReferenceFormal || formal.mode == PointerFormal)) {
+        if (closed_reference || (!region_schema && type.kind == record_type() && !raw_target &&
+            (formal.mode == ReferenceFormal || formal.mode == PointerFormal))) {
             (interfaces[next:InterfaceRow].payload <- make RecordReferenceField {
                 fixed <- formal_binding_is_fixed(nodes, revision, used, field)
             }):void

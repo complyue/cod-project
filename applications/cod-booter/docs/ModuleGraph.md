@@ -414,6 +414,10 @@ The seed translates a fresh region with a construction-local binder, direct root
 
 The linked visit-vector construction creates the Reuse root, reserves the initial backing and constructs the vector in the same region. It preserves the manager across relocation and subsequent growth at both pointer widths. Capacity refusal during the construction releases that region once. The checked booter's construction-local binder and the ModuleIndex migration remain open. [Construction-local owner](../../../design/ConstructionAndAcquisition.md#construction-local-owner-and-helper-initialization) · [Reuse managers](../../../design/DesignAuthorityRegistry.md#p-850)
 
+### Closed generic reference fields in checked schemas
+
+An ordinary record or named region can declare a required reference to a closed generic product such as `ref visits:vector[VisitSlot, VisitId]`. The aggregate layout contributes one offset at the actual owner's width. Generic member completion checks the type arguments from the defining family. The field interface retains its mode, access and defining type term, so an importing module can use the enclosing record's completed layout. Initialization and projection of these fields require their own checked operations.
+
 ### Checking a direct named region acquisition
 
 The [two-node group](../../../design/ConstructionAndAcquisition.md#in-place-construction-in-a-ref-group) starts with `region Graph { count:UInt64 }` and a direct owning acquisition. Check this prefix through the ordinary declaration and provider commands. The same checker can inspect the construction inside the unedited `ObjectCompiler.fresh_graph`: its thirteen declared roots comprise twelve `UInt64` fields and `package_ready:bool`. The factory also exercises an owning result and a local budget. Verifying its schema and initializer rows alone establishes neither of those additional contracts. [Region construction and named root initializers](../../../design/ConstructionAndAcquisition.md#region-construction-and-named-root-initializers)

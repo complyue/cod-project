@@ -9,6 +9,7 @@ using "./../syntax/ParserStorage.cod" {
 using "./NameResolution.cod" {
     NameBindings, NameWork, record_type, array_type, ordinary_selection, native_scalar, builtin_string,
     has_exception_parent, lexical_builder_record, builtin_bool, builtin_u8, builtin_u32, builtin_u64, builtin_void, brand_type,
+    closed_product_binding,
     builtin_i32, builtin_i64, builtin_f32, builtin_f64, fixed_raw_field_target,
 };
 using "./../graph/ModuleExports.cod" { SelectedExports, record_export, array_export, enum_export, sum_export, brand_export };
@@ -256,6 +257,19 @@ func collect_field_input(nodes:const ExprNodes in N, names:const NameBindings in
     val reference <- formal.mode == ReferenceFormal || formal.mode == PointerFormal;
     if ((!reference && formal.mode != ValueFormal && formal.mode != ExplicitValueFormal) || binding.owner_name != no_node())
         return;
+    # The edge layout depends only on the owner format. Generic member
+    # completion separately checks the bound target term.
+    if (formal.mode == ReferenceFormal && kind == closed_product_binding() &&
+        !formal_raw_target(nodes, revision, used, field) &&
+        (declarations[schema].kind == (ProductSchema:SchemaKind) ||
+         declarations[schema].kind == (RegionSchema:SchemaKind))) {
+        receipt.storage <- NonBitsAggregate;
+        if (object_layout) {
+            receipt.words <- 1:UInt64;
+            edge_graph_layout(receipt)
+        };
+        return
+    };
     val backing <- if (reference) { 0:UInt8 } else { private_brand_backing(work, interfaces, interface_used, selected, kind, target) };
     if (backing != 0:UInt8) {
         receipt.storage <- CoDBitsAggregate;
