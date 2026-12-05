@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Check construction-local owners in fresh regions
+
+<a id="k-checked-construction-local-owner-20261205"></a>
+**K-CHECKED-CONSTRUCTION-LOCAL-OWNER-20261205.** The checked booter binds a fresh region's local owner after its written acquisition options. Ordered root initializers and intervening local declarations use the live owner. A root read requires prior initialization. The linked visit workspace constructs the imported index, path table and bundled vector, captures the ready Reuse root and grows through relocation at both widths. Capacity refusal during initialization leaves the receiving holder uninitialized and releases the acquired backing once. The ModuleIndex cutover remains open. [Compiler profile](applications/cod-booter/docs/ModuleGraph.md#locally-named-owners-during-construction) · [Construction contract](design/ConstructionAndAcquisition.md#construction-local-owner-and-helper-initialization)
+
 ## 2026-12-05 — Complete imported visit-vector field types
 
 <a id="k-checked-imported-visit-vector-20261205"></a>

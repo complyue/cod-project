@@ -41,9 +41,9 @@ using "./../semantics/CaseSchemas.cod" {
         IndexedAggregateLoan, IndexedAggregateDestination, AggregateLoanInvocation,
         CaseProductField, CaseSumProjection, CaseSumReceipt, ReceiptCaseSubject, IndexedCaseSubject, LexicalSumRebind,
         BitsValueResult, BitsReturnSnapshot, ValueCaseSubject, BorrowedSumType,
-        DirectRegionAcquisition, PublishedRegionAcquisition, RegionPublication, RegionPublicationCallee, WorkspaceRegionLimit, RegionLocalAcquisition, RegionLocalTransfer, RegionParameter, RegionRootField, RegionalRootBorrow,
+        DirectRegionAcquisition, PublishedRegionAcquisition, RegionPublication, RegionPublicationCallee, WorkspaceRegionLimit, RegionLocalAcquisition, RegionLocalTransfer, RegionParameter, ConstructionRegionOwner, RegionRootField, RegionalRootBorrow,
         RegionFactory, RegionFactoryCallee, RegionReturn, ProtectedRegionInitializer,
-        RegionReferenceInitializer, RegionalArrayInitializer,
+        RegionReferenceInitializer, RegionLocalInitializer, RegionalArrayInitializer,
         ArrayFieldRecordFormal, ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer,
         StoredArrayField, StoredProductReference, StoredProductAlias, StoredRecordCaseReceiver, StoredExtentField,
         PlacedProductMember, ProductMemberInitializer, ProductMemberField, ProductMemberRecordField, ProductMemberFormal, ProductMemberLocal,
@@ -77,6 +77,7 @@ export data ObjectAggregateOperation =
     BindRegion { input:UInt64, } |
     TransferRegion { source:UInt64, input:UInt64, } |
     ReceiveRegionParameter { place:UInt64, } |
+    BorrowConstructingRegion { acquisition:UInt64, } |
     ReturnRegionHolder { holder:UInt64, actual:UInt64, } |
     ReceiveProtectedRegion { call_site:UInt64, } |
     ConstructReferenceRecord {
@@ -92,6 +93,7 @@ export data ObjectAggregateOperation =
     } |
     InitializeStoredReference { operand:UInt64, offset:UInt64, next:UInt64, nullable:bool, offset32:UInt64, offset64:UInt64, } |
     InitializeRegionRoot { operand:UInt64, offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64, next:UInt64, } |
+    InitializeRegionLocal { declaration:UInt64, next:UInt64, } |
     ProjectRegionRoot {
         owner_site:UInt64, offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64,
         stored_extent:UInt64, extent32:UInt64, extent64:UInt64,
@@ -606,6 +608,13 @@ func prepare_construction(cases:const ConstructorCaseFacts in C, links:const Nam
                     operand <- operand; offset32 <- field_layout.offset32;
                     offset64 <- field_layout.offset64; scalar_bytes <- 0:UInt64; next <- next
                 };
+                (site <- next):void
+            };
+            RegionLocalInitializer { val acquisition <-, val declaration <-, } -> {
+                if (!region_root || acquisition != at || declaration >= site) return site;
+                next <- if (site == last) { no_node() } else { (links[site].next) };
+                if (site != last && (next <= site || next > last)) return site;
+                plans[site] <- make InitializeRegionLocal { declaration <- declaration; next <- next };
                 (site <- next):void
             };
             _ -> { return site }
@@ -1446,6 +1455,9 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             RegionParameter { val place <-, } -> {
                 (plans[at] <- make ReceiveRegionParameter { place <- place }):void
             };
+            ConstructionRegionOwner { val acquisition <-, } -> {
+                (plans[at] <- make BorrowConstructingRegion { acquisition <- acquisition }):void
+            };
             RegionReturn { val holder <-, val actual <-, } -> {
                 (plans[at] <- make ReturnRegionHolder { holder <- holder; actual <- actual }):void
             };
@@ -1480,6 +1492,7 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                 }):void
             };
             RegionReferenceInitializer -> {};
+            RegionLocalInitializer -> {};
             RegionalArrayInitializer -> {};
             ReferenceRecordConstruction {
                 val record <-, val owner_site <-, val first <- first_initializer, val last <- last_initializer, val formal_region <-, val lexical_graph <-,

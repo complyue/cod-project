@@ -6,7 +6,7 @@ using "./OperandChecking.cod" { array_bounds_checked, has_byte_place, has_local_
 using "./OperandChecking.cod" array_slot_loan;
 using "./OperandChecking.cod" bound_host_working_directory;
 using "./OperandChecking.cod" { selected_arithmetic_call, builtin_arithmetic_call };
-using "./../syntax/ParserStorage.cod" { AstRow, region_holder_access, RegionHolderAccess { NotRegionHolder, WritableRegionHolder } };
+using "./../syntax/ParserStorage.cod" { AstRow, region_holder_access, region_placement_access, RegionHolderAccess { NotRegionHolder, WritableRegionHolder } };
 using "./../syntax/ParserStorage.cod" AssignmentSyntax { AugmentedPlaceTransfer };
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./../syntax/ParserStorage.cod" ExprPayload {
@@ -914,7 +914,7 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
         return
     };
     ref acquisition_site = make RegionConstructionSites {
-        schema <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node(); ptr_bits <- no_node();
+        schema <- no_node(); binder <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node(); ptr_bits <- no_node();
         publish_hint <- no_node(); path <- no_node(); initializers <- no_node(); readonly <- false;
     };
     if (inspect_region_construction(nodes, revision, used, at, acquisition_site)) {
@@ -1499,7 +1499,7 @@ func operands_can_complete(nodes:const ExprNodes in N, sites:const CompletionSit
             can_continue(sites, fill.previous)
     };
     ref acquisition_site = make RegionConstructionSites {
-        schema <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node(); ptr_bits <- no_node();
+        schema <- no_node(); binder <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node(); ptr_bits <- no_node();
         publish_hint <- no_node(); path <- no_node(); initializers <- no_node(); readonly <- false;
     };
     if (inspect_region_construction(nodes, revision, used, at, acquisition_site))
@@ -2164,7 +2164,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     });
     val synchronous_array_allocation <- delayed && sites[at].registration == no_node() &&
         sites[at].delayed_action == no_node() && allocated_source_array(facts, at) &&
-        region_holder_access(nodes, facts[at].allocation_owner) == WritableRegionHolder &&
+        region_placement_access(nodes, facts[at].allocation_owner) == WritableRegionHolder &&
         mixed_native_here_body(nodes, views, sites[at].supplied_body, used, revision);
     if (allocation_before_initializers(facts, at) && delayed && !synchronous_array_allocation)
         return unproved_deferred_error();
@@ -2184,7 +2184,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         return 0:UInt8
     };
     ref operation = make RegionConstructionSites {
-        schema <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node(); ptr_bits <- no_node();
+        schema <- no_node(); binder <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node(); ptr_bits <- no_node();
         publish_hint <- no_node(); path <- no_node(); initializers <- no_node(); readonly <- false
     };
     if (bound_dbmr_publication(names, at) || (facts[at].kind == owned_region_value() &&
@@ -2245,10 +2245,10 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
             return unproved_deferred_error();
         val owner_site <- facts[at].allocation_owner;
         ref acquisition = make RegionConstructionSites {
-            schema <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node(); ptr_bits <- no_node();
+            schema <- no_node(); binder <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node(); ptr_bits <- no_node();
             publish_hint <- no_node(); path <- no_node(); initializers <- no_node(); readonly <- false
         };
-        val regional <- managed || region_holder_access(nodes, owner_site) != NotRegionHolder ||
+        val regional <- managed || region_placement_access(nodes, owner_site) != NotRegionHolder ||
             inspect_region_construction(nodes, revision, used, owner_site, acquisition);
         val category <- if (regional) { region_capacity_identity() } else { out_of_memory_identity() };
         val allocation_diagnostic <- route_failure(nodes, names, links, facts, sites, at, used, revision,
@@ -3178,7 +3178,7 @@ func collect_failure_roots(nodes:const ExprNodes in N, names:const NameBindings 
     val allocation <- false;
     val backing_failure <- false;
     ref region_site = make RegionConstructionSites {
-        schema <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node(); ptr_bits <- no_node();
+        schema <- no_node(); binder <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node(); ptr_bits <- no_node();
         publish_hint <- no_node(); path <- no_node(); initializers <- no_node(); readonly <- false;
     };
     val broad_rethrow <- false;
