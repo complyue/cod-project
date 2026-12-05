@@ -1,3 +1,4 @@
+using "./NativeCommands.cod" { compact_bounds_failure, copy_bounds_failure, store_bounds_failure, load_bounds_failure, bounds_words, pending_bounds, call_bounds };
 using "./InitializationChecking.cod" publish_initialization_commands;
 using "./DbmrObjectPlan.cod" { DbmrRecipes, DbmrOperationPlan, DbmrOperationPlans, first_dbmr_operation, prepare_dbmr_operations };
 using "./NativeCommands.cod" { NativeCommand, DbmrSchemaIds, dbmr_open, dbmr_publish };
@@ -541,6 +542,7 @@ func invocation_failure(code:NativeCommands in C, plan:NativePlan in P) -> void 
     emit(code, plan, move_exception(), pending_exception_owner(), call_exception_owner());
     command(code, plan, copy_completion(), pending_category(), call_category(), 1:UInt64, 0:UInt64);
     emit(code, plan, copy_word(), pending_site(), call_site());
+    emit(code, plan, copy_bounds_failure(), pending_bounds(), call_bounds());
     clear_pending_target(code, plan);
 }
 
@@ -555,6 +557,9 @@ func save_failure(code:NativeCommands in C, plan:NativePlan in P) -> UInt64 wher
     };
     val owner_slot <- new_slot(plan);
     emit(code, plan, move_exception(), owner_slot, pending_exception_owner());
+    val bounds <- plan.slots;
+    plan.slots <- bounds + bounds_words();
+    emit(code, plan, copy_bounds_failure(), bounds, pending_bounds());
     return category;
 }
 
@@ -569,6 +574,7 @@ func restore_failure(code:NativeCommands in C, plan:NativePlan in P, saved:UInt6
     emit(code, plan, copy_completion(), pending_category(), saved);
     emit(code, plan, copy_word(), pending_site(), saved + 1:UInt64);
     if (plan.here_outcomes) { emit(code, plan, copy_word(), pending_target(), saved + 2:UInt64); };
+    emit(code, plan, copy_bounds_failure(), pending_bounds(), saved_exception_owner(plan, saved) + 1:UInt64)
 }
 
 # Cleanup can prepare a replacement return in the same activation. Keep the
@@ -587,7 +593,7 @@ func suspend_cleanup(code:NativeCommands in C, plan:NativePlan in P) -> UInt64 w
 func resume_cleanup(code:NativeCommands in C, plan:NativePlan in P, saved:UInt64) -> void
     where {owner C, owner P} {
     restore_failure(code, plan, saved);
-    if (plan.here_outcomes) { emit(code, plan, copy_word(), returned_word(), saved + 4:UInt64); };
+    if (plan.here_outcomes) { emit(code, plan, copy_word(), returned_word(), saved_exception_owner(plan, saved) + 1:UInt64 + bounds_words()); };
 }
 
 func observe_delayed_completion(code:NativeCommands in C, plan:NativePlan in P,
@@ -1087,7 +1093,8 @@ func prepare_arguments(nodes:const ExprNodes in N, names:const NameBindings in B
 func defer_link_word() -> UInt64 { return 3:UInt64 }
 func defer_storage_word() -> UInt64 { return 4:UInt64 }
 func defer_action_word() -> UInt64 { return 5:UInt64 }
-func defer_header_words() -> UInt64 { return 6:UInt64 }
+func defer_bounds_word() -> UInt64 { return 6:UInt64 }
+func defer_header_words() -> UInt64 { return defer_bounds_word() + bounds_words() }
 
 # The link serves the registration stack until pop and the arrival FIFO
 # afterward. Tag and storage provenance survive either use.
@@ -1731,7 +1738,7 @@ func lower_text_intrinsic(nodes:const ExprNodes in N, links:const NameWork in L,
     val in_bounds <- new_slot(plan);
     emit(code, plan, text_size(), count, slot(text));
     command(code, plan, compare_words(), in_bounds, slot(index), count, less_words());
-    guard_word(code, plan, state, in_bounds, true, index_out_of_bounds_identity(), first);
+    guard_bounds(code, plan, state, in_bounds, slot(index), count, first);
     command(code, plan, text_byte(), slot(at), slot(text), slot(index), 0:UInt64);
 }
 
@@ -3532,7 +3539,7 @@ func lower_try(nodes:const ExprNodes in N, names:const NameBindings in B, links:
         };
         if (plan.here_outcomes) {
             (departures.protected_view <- observe_protected_return(code, plan, state, saved,
-                saved + 2:UInt64, saved + 4:UInt64)):void
+                saved + 2:UInt64, saved_exception_owner(plan, saved) + 1:UInt64 + bounds_words())):void
         };
         protect_exception_owner(plan, state, departures);
         val replaced <- state.return_target;
@@ -5107,6 +5114,18 @@ func lower_fitted_initializer(nodes:const ExprNodes in N, names:const NameBindin
         16:UInt64, stride, layout, packed, no_node(), layout != no_node())
 }
 
+func guard_bounds(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    condition:UInt64, index:UInt64, count:UInt64, source_offset:UInt64) -> void where {owner C, owner P, owner R} {
+    val ready <- new_block(plan);
+    val failed <- new_block(plan);
+    command(code, plan, branch_equal(), condition, 1:UInt64, ready, failed);
+    position(code, plan, state, failed);
+    source_failure(code, plan, index_out_of_bounds_identity(), source_offset);
+    emit(code, plan, compact_bounds_failure(), index, count);
+    finish_block(code, plan, state, state.exception_target);
+    position(code, plan, state, ready)
+}
+
 func guard_array_index(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
     array_word:UInt64, index:UInt64, source_offset:UInt64) -> void where {owner C, owner P, owner R} {
     if (plan.no_bounds_checks) return;
@@ -5114,7 +5133,7 @@ func guard_array_index(code:NativeCommands in C, plan:NativePlan in P, state:Low
     val in_bounds <- new_slot(plan);
     emit(code, plan, load_target(), count, array_word);
     command(code, plan, compare_words(), in_bounds, index, count, less_words());
-    guard_word(code, plan, state, in_bounds, true, index_out_of_bounds_identity(), source_offset)
+    guard_bounds(code, plan, state, in_bounds, index, count, source_offset)
 }
 
 func lower_array_index(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
@@ -5203,7 +5222,7 @@ func lower_host_argument_item(nodes:const ExprNodes in N, names:const NameBindin
     emit(code, plan, host_arguments(), owner_word, 0:UInt64);
     emit(code, plan, host_argument_count(), count, owner_word);
     command(code, plan, compare_words(), in_bounds, slot(index), count, less_words());
-    guard_word(code, plan, state, in_bounds, true, index_out_of_bounds_identity(), syntax_first(nodes, state.syntax_used, at));
+    guard_bounds(code, plan, state, in_bounds, slot(index), count, syntax_first(nodes, state.syntax_used, at));
     command(code, plan, host_argument_at(), slot(at), owner_word, slot(index), 0:UInt64)
 }
 
@@ -8124,7 +8143,7 @@ func prepare_deferred_arrivals(code:NativeCommands in C, plan:NativePlan in P,
     if (!arrivals.mixed) {
         arrivals.base <- new_slot(plan);
         arrivals.fresh <- new_slot(plan);
-        emit(code, plan, allocate_words(), arrivals.base, 4:UInt64 * capacity);
+        emit(code, plan, allocate_words(), arrivals.base, defer_header_words() * capacity);
         emit(code, plan, word_constant(), arrivals.fresh, 0:UInt64)
     };
     arrivals.first <- new_slot(plan);
@@ -8175,7 +8194,8 @@ func append_deferred_arrival(code:NativeCommands in C, plan:NativePlan in P, sta
 }
 
 func queue_deferred_failure(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
-    arrivals:const DeferredArrivals in A, category:UInt64, site:UInt64, source_owner:UInt64, reused:UInt64) -> void
+    arrivals:const DeferredArrivals in A, category:UInt64, site:UInt64, source_owner:UInt64,
+    bounds:UInt64, reused:UInt64) -> void
     where {owner C, owner P, owner R, const owner A} {
     val catchable <- new_block(plan);
     val fatal <- new_block(plan);
@@ -8186,7 +8206,7 @@ func queue_deferred_failure(code:NativeCommands in C, plan:NativePlan in P, stat
     if (reused == no_node()) {
         if (arrivals.base == no_node()) { plan.diagnostic <- invalid_native_module(); return };
         member <- new_slot(plan);
-        command(code, plan, advance_words(), member, arrivals.base, arrivals.fresh, 4:UInt64);
+        command(code, plan, advance_words(), member, arrivals.base, arrivals.fresh, defer_header_words());
         command(code, plan, checked_add(), arrivals.fresh, arrivals.fresh, arrivals.one, arithmetic_fault())
     };
     val owner <- new_slot(plan);
@@ -8194,6 +8214,7 @@ func queue_deferred_failure(code:NativeCommands in C, plan:NativePlan in P, stat
     emit(code, plan, store_target(), descriptor_word(code, plan, member, 1:UInt64), site);
     emit(code, plan, move_exception(), owner, source_owner);
     emit(code, plan, store_target(), descriptor_word(code, plan, member, 2:UInt64), owner);
+    command(code, plan, store_bounds_failure(), bounds, member, defer_bounds_word(), 0:UInt64);
     append_deferred_arrival(code, plan, state, arrivals.first, arrivals.last, member, arrivals.zero);
     command(code, plan, checked_add(), arrivals.count, arrivals.count, arrivals.one, arithmetic_fault());
     finish_block(code, plan, state, queued);
@@ -8228,9 +8249,22 @@ func finish_delayed_failure(code:NativeCommands in C, plan:NativePlan in P, stat
         finish_block(code, plan, state, next);
         position(code, plan, state, ordinary)
     };
-    queue_deferred_failure(code, plan, state, arrivals, pending_category(), pending_site(), pending_exception_owner(), reused);
+    queue_deferred_failure(code, plan, state, arrivals,
+        pending_category(), pending_site(), pending_exception_owner(), pending_bounds(), reused);
     resume_cleanup(code, plan, saved);
     finish_block(code, plan, state, next)
+}
+
+func retain_arriving_failure(code:NativeCommands in C, plan:NativePlan in P, aggregate:UInt64, member:UInt64,
+    category:UInt64, site:UInt64, owner_slot:UInt64, bounds:UInt64) -> void where {owner C, owner P} {
+    val completion <- new_slot(plan);
+    val saved_site <- new_slot(plan);
+    val saved_bounds <- plan.slots;
+    plan.slots <- saved_bounds + bounds_words();
+    emit(code, plan, copy_word(), completion, category);
+    emit(code, plan, copy_word(), saved_site, site);
+    emit(code, plan, copy_bounds_failure(), saved_bounds, bounds);
+    command(code, plan, retain_deferred_failure(), aggregate, member, completion, owner_slot)
 }
 
 func settle_deferred_arrivals(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
@@ -8280,7 +8314,8 @@ func settle_deferred_arrivals(code:NativeCommands in C, plan:NativePlan in P, st
     position(code, plan, state, acquired);
     command(code, plan, branch_equal(), pending_category(), 0:UInt64, publish, attach_body);
     position(code, plan, state, attach_body);
-    command(code, plan, retain_deferred_failure(), aggregate, 0:UInt64, pending_category(), pending_exception_owner());
+    retain_arriving_failure(code, plan, aggregate, 0:UInt64,
+        pending_category(), pending_site(), pending_exception_owner(), pending_bounds());
     finish_block(code, plan, state, publish);
     position(code, plan, state, publish);
     source_failure(code, plan, unhandled_defer_identity(), at);
@@ -8301,7 +8336,9 @@ func settle_deferred_arrivals(code:NativeCommands in C, plan:NativePlan in P, st
     command(code, plan, branch_equal(), aggregate, 0:UInt64, discard, attach);
     position(code, plan, state, attach);
     emit(code, plan, load_target(), category, member);
-    command(code, plan, retain_deferred_failure(), aggregate, 1:UInt64, category, owner);
+    val site <- descriptor_load(code, plan, member, 1:UInt64);
+    command(code, plan, load_bounds_failure(), call_bounds(), member, defer_bounds_word(), 0:UInt64);
+    retain_arriving_failure(code, plan, aggregate, 1:UInt64, category, site, owner, call_bounds());
     finish_block(code, plan, state, advance);
     position(code, plan, state, discard);
     emit(code, plan, release_exception(), owner, 0:UInt64);
@@ -8329,6 +8366,7 @@ func lower_delayed_catches(nodes:const ExprNodes in N, names:const NameBindings 
     val handled <- new_block(plan);
     emit(code, plan, load_target(), pending_category(), member);
     emit(code, plan, load_target(), pending_site(), descriptor_word(code, plan, member, 1:UInt64));
+    command(code, plan, load_bounds_failure(), pending_bounds(), member, defer_bounds_word(), 0:UInt64);
     finish_block(code, plan, state, dispatch);
     val normal <- lower_handlers(nodes, names, links, interfaces, facts, sites, code, plan, state,
         dispatch, first_clause, handled, false, missed, member);
@@ -8364,7 +8402,7 @@ func begin_delayed_action(code:NativeCommands in C, plan:NativePlan in P, state:
     if (plan.here_outcomes) {
         val saved <- control.saved;
         (control.protected_view <- observe_protected_return(code, plan, state, saved,
-            saved + 2:UInt64, saved + 4:UInt64)):void
+            saved + 2:UInt64, saved_exception_owner(plan, saved) + 1:UInt64 + bounds_words())):void
     };
     if (state.observes_return) {
         (state.observed_normal <- observe_delayed_completion(code, plan, state, control.saved)):void
@@ -8563,7 +8601,8 @@ func finish_deferred_invocation(code:NativeCommands in C, plan:NativePlan in P, 
         invocation_failure(code, plan);
         retire_defer_record(code, plan, state, record, arrivals.mixed)
     } else {
-        queue_deferred_failure(code, plan, state, arrivals, call_category(), call_site(), call_exception_owner(), record)
+        queue_deferred_failure(code, plan, state, arrivals,
+            call_category(), call_site(), call_exception_owner(), call_bounds(), record)
     };
     finish_block(code, plan, state, next);
 }
@@ -9124,7 +9163,8 @@ func enter_startup_successor(code:NativeCommands in C, plan:NativePlan in P, suc
     if (plan.here_outcomes) {
         emit(code, plan, copy_word(), foreign + 2:UInt64, call_target())
     };
-    emit(code, plan, move_exception(), saved_exception_owner(plan, foreign), call_exception_owner())
+    emit(code, plan, move_exception(), saved_exception_owner(plan, foreign), call_exception_owner());
+    emit(code, plan, copy_bounds_failure(), saved_exception_owner(plan, foreign) + 1:UInt64, call_bounds())
 }
 
 func finish_retained_startup(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,

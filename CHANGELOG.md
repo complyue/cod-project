@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Preserve generated bounds failure details in the checked booter
+
+<a id="k-checked-bounds-failure-outcomes-20261204"></a>
+**K-CHECKED-BOUNDS-FAILURE-OUTCOMES-20261204.** A generated bounds failure keeps its requested index and count through calls, bare rethrows and cleanup. Deferred aggregates retain each original site and pair, including the separate body failure. Linked controls distinguish a protected callback transfer with zero available, a new failure inside cleanup, and an independent native shutdown fault after the original bounds failure. This delivers zero-based bounds transport. Authored bounds construction and the bundled vector guard remain open. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#quoted-statement-guards-in-bootstrap) · [P-871](design/DesignAuthorityRegistry.md#p-871)
+
 ## 2026-12-04 — Report both logical bounds and the offending index
 
 <a id="h-logical-index-bounds-20261204"></a>
