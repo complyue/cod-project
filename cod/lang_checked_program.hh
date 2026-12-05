@@ -176,6 +176,7 @@ struct CheckedOperation {
   std::optional<ExceptionRead> exception_read;
   bool owns_exception_result = false;
   std::optional<size_t> region_holder;
+  std::optional<size_t> construction_binder_slot;
   struct PlacementRoot { size_t schema, field; };
   struct InstanceRoot { size_t receiver; };
   std::variant<std::monostate, PlacementRoot, InstanceRoot> selected_root;

@@ -178,11 +178,16 @@ inline CasePattern bind_integer_case_pattern(const CheckedProgram &program, cons
 }
 
 inline std::vector<size_t> product_initializers(const CheckedSchema &schema, const Expression &expr) {
+  const bool region = expr.kind == Expression::Kind::make_region;
   std::set<size_t> single_initialization;
   std::vector<size_t> order;
   for (const auto &item : expr.initializer_items()) {
+    if (region && item->kind == Expression::Kind::pointer_group) continue;
     const auto *label = item->initializer_field_label();
-    if (!label) fail(item->at, "product make requires named field initializers");
+    if (!label) {
+      if (region) implementation_gap(item->at, "region initialization needs root initializers or local declarations");
+      fail(item->at, "product make requires named field initializers");
+    }
     const auto index = product_field(schema, *label);
     if (schema.placement_root_field == index)
       fail(label->at, "placement already initializes fixed field '" + label->text + "'");
@@ -295,12 +300,6 @@ inline const CheckedSchema &checked_region_roots(const CheckedProgram &program, 
   return roots;
 }
 
-inline std::vector<size_t> region_initializers(const CheckedSchema &roots, const Expression &expr) {
-  for (const auto &item : expr.initializer_items())
-    if (!item->initializer_field_label())
-      implementation_gap(item->at, "region initialization outside the direct root initializer form");
-  return product_initializers(roots, expr);
-}
 inline Type owned_region_type(const Type &schema) {
   Type type{Type::region};
   type.owned = true;

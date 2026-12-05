@@ -2075,7 +2075,7 @@ class Parser {
     }
     if (opens_image) return result;
     if (peek().kind == TokenKind::identifier) {
-      const auto name = ordinary_name();
+      const auto name = is(":", 1) ? owner_binder_name() : ordinary_name();
       if (take(":")) {
         result->owner_name = name.text;
         result->annotation = parse_type();
