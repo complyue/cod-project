@@ -209,6 +209,7 @@ struct CheckedOperation {
   bool read_only = false;
   bool fixed_binding = false;
   bool view = false;
+  bool selector_field = false;
   bool discarded_view = false;
   PayloadReadiness readiness = PayloadReadiness::ready;
   bool initializes_raw_element = false;
@@ -404,8 +405,10 @@ inline const Form &intrinsic_range_family() {
     form.kind = Form::Kind::data;
     form.at = {"<intrinsic>"};
     form.name = "RangeValue";
-    for (const auto *name : {"start", "stop", "stop_inclusive"})
-      form.parameters.push_back({name, Type::void_type, form.at, false, {}});
+    for (const auto *name : {"start", "stop", "stop_inclusive"}) {
+      auto &field = form.parameters.emplace_back(Parameter{name, Type::void_type, form.at, false, {}});
+      field.read_only = true;
+    }
     return form;
   }();
   return definition;
@@ -417,8 +420,10 @@ inline const Form &intrinsic_slice_family() {
     form.kind = Form::Kind::data;
     form.at = {"<intrinsic>"};
     form.name = "SliceValue";
-    for (const auto *name : {"start", "stop", "step", "stop_inclusive"})
-      form.parameters.push_back({name, Type::void_type, form.at, false, {}});
+    for (const auto *name : {"start", "stop", "step", "stop_inclusive"}) {
+      auto &field = form.parameters.emplace_back(Parameter{name, Type::void_type, form.at, false, {}});
+      field.read_only = true;
+    }
     return form;
   }();
   return definition;

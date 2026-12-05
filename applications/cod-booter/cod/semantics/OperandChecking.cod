@@ -11,6 +11,7 @@ using "./../syntax/ParserStorage.cod" {
 };
 using "./../graph/ModuleExportStorage.cod" ExportRow;
 using "std:exceptions" OutOfMemoryError;
+using "std:text-storage" { utf8_size, utf8_byte };
 using "./../syntax/ParserStorage.cod" HandleBindingSyntax { OwnHandleBinding, BorrowHandleBinding };
 using "./GenericBodyChecking.cod" {
     plan_generic_field_body, selected_generic_array, GenericManagedSite, GenericManagedSites, GenericObjectCounts, GenericObjectBodies, GenericObjectBody, GenericBodyPlan,
@@ -287,6 +288,9 @@ export data OperandFact {
     constant_value:UInt8,
     range_shape:LiteralRange,
     range_coordinate:UInt8,
+    selector_endpoints:UInt8,
+    selector_advance:UInt8,
+    selector_field:bool,
     scalar_backing:UInt8,
     generic_operand:GenericOperand,
     owner_requirement:OwnerRequirement,
@@ -1024,6 +1028,7 @@ func array_literal_needs_element_type() -> UInt8 { return 246:UInt8 }
 func array_literal_index_limit() -> UInt8 { return 247:UInt8 }
 func unresolved_slice_bounds() -> UInt8 { return 249:UInt8 }
 func unresolved_slice_iteration() -> UInt8 { return 250:UInt8 }
+func unrepresented_selector_field() -> UInt8 { return 252:UInt8 }
 export func expected_writable_place() -> UInt8 { return 7:UInt8; }
 export func unproved_nonnull_borrow() -> UInt8 { return 8:UInt8; }
 export func wrong_argument_count() -> UInt8 { return 9:UInt8; }
@@ -1104,6 +1109,9 @@ func set_fact(facts:OperandFacts in F, at:UInt64, kind:UInt8, reception:UInt8,
     facts[at].identity_module <- 0:UInt64;
     facts[at].scalar_backing <- 0:UInt8;
     facts[at].range_coordinate <- 0:UInt8;
+    facts[at].selector_endpoints <- 0:UInt8;
+    facts[at].selector_advance <- 0:UInt8;
+    facts[at].selector_field <- false;
     set_case_place_requires_read(facts, at, false);
     facts[at].case_receipt <- no_node();
     val checks <- facts[at].operation_checks;
@@ -1141,6 +1149,9 @@ func copy_fact(facts:OperandFacts in F, destination:UInt64, source:UInt64) -> vo
     facts[destination].identity_module <- facts[source].identity_module;
     facts[destination].scalar_backing <- facts[source].scalar_backing;
     facts[destination].range_coordinate <- facts[source].range_coordinate;
+    facts[destination].selector_endpoints <- facts[source].selector_endpoints;
+    facts[destination].selector_advance <- facts[source].selector_advance;
+    facts[destination].selector_field <- facts[source].selector_field;
     set_case_place_requires_read(facts, destination, case_place_requires_read(facts, source));
     facts[destination].array_scalar <- facts[source].array_scalar;
     facts[destination].array_intrinsic <- facts[source].array_intrinsic;
@@ -1209,6 +1220,14 @@ func same_operand_type(facts:const OperandFacts in F, left:UInt64, right:UInt64)
             facts[left].array_index_backing == facts[right].array_index_backing &&
             facts[left].array_index_identity == facts[right].array_index_identity &&
             facts[left].array_index_module == facts[right].array_index_module
+    };
+    if (selector_value(facts[left].kind) && selector_value(facts[right].kind)) {
+        return facts[left].kind == facts[right].kind &&
+            facts[left].selector_endpoints == facts[right].selector_endpoints &&
+            facts[left].selector_advance == facts[right].selector_advance &&
+            facts[left].range_coordinate == facts[right].range_coordinate &&
+            facts[left].identity == facts[right].identity &&
+            facts[left].identity_module == facts[right].identity_module
     };
     return facts[left].kind == facts[right].kind && facts[left].array_member == facts[right].array_member &&
         compatible_operand_nominal(facts, left, facts[right].kind, facts[right].identity,
@@ -2248,6 +2267,7 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
         copy_fact(facts, at, initializer);
         facts[at].reception <- local_place();
         facts[at].owner <- names[at].scope;
+        facts[at].target_readonly <- readonly;
         return 0:UInt8
     };
     ref assertion = make ReadinessAssertionSites { operand <- no_node(); annotation <- no_node(); readonly <- false };
@@ -2431,7 +2451,8 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
         else { declared_borrow(names, facts, type_name) };
     val identity <- if (type_name == no_node()) { (facts[initializer].identity) } else { nominal_identity(names, type_name) };
     val module <- if (type_name == no_node()) { (facts[initializer].identity_module) } else { 0:UInt64 };
-    if (type_name != no_node() && (value_binding || (source_only && local.mode == ReferenceLocal))) {
+    if (type_name != no_node() && (value_binding ||
+        ((source_only || facts[initializer].selector_field) && local.mode == ReferenceLocal))) {
         val brand <- selected_brand_kind(names, selected, type_name);
         if (brand != 0:UInt8) {
             declared_kind <- brand;
@@ -2503,7 +2524,10 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
         val diagnostic <- require_value_bits(nodes, facts, initializer, value_kind);
         if (diagnostic != 0:UInt8) return diagnostic;
         set_fact(facts, at, value_kind, local_place(), names[at].scope, identity, 0:UInt8);
-        if (value_kind == scalar_enum() || brand_type(value_kind)) { (facts[at].identity_module <- module):void };
+        if (value_kind == scalar_enum() || brand_type(value_kind)) {
+            facts[at].identity_module <- module;
+            (facts[at].scalar_backing <- facts[initializer].scalar_backing):void
+        };
         facts[at].target_readonly <- readonly;
         return 0:UInt8;
     } else {};
@@ -2531,12 +2555,18 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
                 return unproved_operand();
         };
         if (kind == product_kind() && facts[initializer].identity != identity) return wrong_operand_type();
+        if (facts[initializer].selector_field &&
+            !compatible_operand_nominal(facts, initializer, kind, identity, module)) return wrong_operand_type();
         if (type_name != no_node() && facts[initializer].target_readonly != 0:UInt8 && readonly == 0:UInt8)
             return expected_writable_place();
     };
     if (owner_site == no_node()) return unproved_owner();
     set_fact(facts, at, kind, reception, owner_site, identity, 0:UInt8);
     facts[at].identity_module <- facts[initializer].identity_module;
+    if (facts[initializer].selector_field) {
+        facts[at].scalar_backing <- facts[initializer].scalar_backing;
+        (facts[at].selector_field <- true):void
+    };
     facts[at].target_readonly <- if (type_name == no_node()) { (facts[initializer].target_readonly) } else { readonly };
     facts[at].reservation <- facts[initializer].reservation;
     set_byte_place(facts, at, has_byte_place(facts, initializer));
@@ -3626,6 +3656,50 @@ func check_extent_member(source:const SourceBytes in S, nodes:const ExprNodes in
     return 0:UInt8
 }
 
+func selector_spelling_is(source:const SourceBytes in S, first:UInt64, past:UInt64, spelling:const String in W)
+    -> bool where {const owner S, const owner W} {
+    if (first > past || past > source.size || past - first != utf8_size(spelling)) return false;
+    for (offset in 0:UInt64 .. past - first) {
+        if (source[first + offset] != utf8_byte(spelling, offset)) return false
+    };
+    return true
+}
+
+func check_selector_field(source:const SourceBytes in S, nodes:const ExprNodes in N, facts:OperandFacts in F,
+    at:UInt64, used:UInt64, receiver:UInt64, name:UInt64) -> UInt8 where {const owner S, const owner N, owner F} {
+    val first <- syntax_first(nodes, used, name);
+    val past <- syntax_past(nodes, used, name);
+    val word <- 0:UInt64;
+    val kind <- facts[receiver].range_coordinate;
+    val endpoints <- facts[receiver].selector_endpoints;
+    if (selector_spelling_is(source, first, past, "start")) {
+        if (endpoints % 2:UInt8 == 0:UInt8) return unrepresented_selector_field()
+    } else { if (selector_spelling_is(source, first, past, "stop")) {
+        if (endpoints < 2:UInt8) return unrepresented_selector_field();
+        (word <- 1:UInt64):void
+    } else { if (selector_spelling_is(source, first, past, "stop_inclusive")) {
+        word <- 2:UInt64;
+        (kind <- scalar_bool()):void
+    } else { if (selector_spelling_is(source, first, past, "step")) {
+        if (facts[receiver].kind != slice_value()) return unknown_product_field();
+        kind <- facts[receiver].selector_advance;
+        if (kind == 0:UInt8) return unrepresented_selector_field();
+        (word <- 3:UInt64):void
+    } else { return unknown_product_field() } } } };
+    val owner_site <- facts[receiver].owner;
+    val reception <- if (owner_site == no_node()) { independent_value() } else { borrowed_ref() };
+    set_fact(facts, at, kind, reception, owner_site, no_node(), 0:UInt8);
+    facts[at].target_readonly <- 1:UInt8;
+    facts[at].selector_field <- true;
+    facts[at].word_offset <- word;
+    if (word <= 1:UInt64) {
+        facts[at].identity <- facts[receiver].identity;
+        facts[at].identity_module <- facts[receiver].identity_module;
+        facts[at].scalar_backing <- facts[receiver].scalar_backing
+    };
+    return 0:UInt8
+}
+
 func check_field_access(source:const SourceBytes in S, nodes:const ExprNodes in N,
                         names:const NameBindings in B, links:const NameWork in L,
                             facts:OperandFacts in F,
@@ -3635,6 +3709,8 @@ func check_field_access(source:const SourceBytes in S, nodes:const ExprNodes in 
         const owner Q} {
     val receiver <- selection.receiver;
     if (facts[receiver].kind == never_result()) { set_result(facts, at, never_result()); return 0:UInt8; };
+    if (selector_value(facts[receiver].kind))
+        return check_selector_field(source, nodes, facts, at, used, receiver, selection.field);
     if (facts[receiver].kind == source_array_loan()) {
         if (names[selection.field].kind != size_member_spelling()) return unknown_product_field();
         scalar_fact(facts, at, independent_value(), no_node());
@@ -3836,6 +3912,19 @@ func remember_transfer(facts:OperandFacts in F, at:UInt64, destination:UInt64) -
 func check_transfer(nodes:const ExprNodes in N, facts:OperandFacts in F,
                     at:UInt64, destination:UInt64, supplied:UInt64)
     -> UInt8 where {const owner N, owner F} {
+    if (selector_value(facts[destination].kind)) {
+        if (facts[destination].reception != local_place() || facts[destination].target_readonly != 0:UInt8)
+            return expected_writable_place();
+        if (facts[supplied].kind == never_result()) {
+            set_result(facts, at, never_result());
+            return 0:UInt8
+        };
+        if (!same_operand_type(facts, destination, supplied)) return wrong_operand_type();
+        copy_fact(facts, at, destination);
+        facts[at].reception <- borrowed_ref();
+        facts[at].target_readonly <- 1:UInt8;
+        return 0:UInt8
+    };
     val diagnostic <- check_transfer_destination(nodes, facts, destination);
     if (diagnostic != 0:UInt8) return diagnostic;
     if (facts[supplied].kind == never_result()) {
@@ -5393,7 +5482,7 @@ func check_bounds_constructor(nodes:const ExprNodes in N, facts:OperandFacts in 
     val index <- ordinary_argument_value(nodes, used, revision, first);
     val domain <- ordinary_argument_value(nodes, used, revision, arguments);
     if (index >= at || domain >= at) return invalid_operand_tree();
-    if (facts[domain].kind == slice_value() && facts[domain].range_coordinate == 0:UInt8)
+    if (facts[domain].kind == slice_value() && facts[domain].selector_endpoints != 3:UInt8)
         return unresolved_slice_bounds();
     if (selector_value(facts[domain].kind) || facts[domain].kind == never_result()) {
         if (checked_ref_argument(nodes, first) || checked_ref_argument(nodes, arguments))
@@ -5450,7 +5539,6 @@ func check_selector(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt
     val selected <- if (start == no_node() || (bounded && range_integer_widens(facts[start].kind, facts[stop].kind))) {
         stop
     } else { start };
-    set_fact(facts, at, kind, independent_value(), no_node(), no_node(), 0:UInt8);
     if (selected != no_node()) {
         val coordinate <- facts[selected].kind;
         if (!fixed_integer_kind(scalar_representation(facts, selected)) || coordinate == opaque_brand_type())
@@ -5460,10 +5548,6 @@ func check_selector(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt
             !compatible_operand_nominal(facts, start, coordinate, facts[selected].identity, facts[selected].identity_module) ||
             !compatible_operand_nominal(facts, stop, coordinate, facts[selected].identity, facts[selected].identity_module)))
             return wrong_operand_type();
-        facts[at].identity <- facts[selected].identity;
-        facts[at].identity_module <- facts[selected].identity_module;
-        facts[at].scalar_backing <- facts[selected].scalar_backing;
-        if (bounded) { (facts[at].range_coordinate <- coordinate):void }
     };
     val problem <- 0:UInt8;
     if (start != no_node()) {
@@ -5476,8 +5560,19 @@ func check_selector(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt
     };
     if (step != no_node()) {
         if (!fixed_integer_kind(facts[step].kind)) return wrong_operand_type();
-        return require_typed_bits(nodes, facts, step, facts[step].kind)
+        problem <- require_typed_bits(nodes, facts, step, facts[step].kind);
+        if (problem != 0:UInt8) return problem
     };
+    set_fact(facts, at, kind, independent_value(), no_node(), no_node(), 0:UInt8);
+    facts[at].selector_endpoints <- (if (start == no_node()) { 0:UInt8 } else { 1:UInt8 }) +
+        (if (stop == no_node()) { 0:UInt8 } else { 2:UInt8 });
+    if (selected != no_node()) {
+        facts[at].identity <- facts[selected].identity;
+        facts[at].identity_module <- facts[selected].identity_module;
+        facts[at].scalar_backing <- facts[selected].scalar_backing;
+        facts[at].range_coordinate <- facts[selected].kind
+    };
+    if (step != no_node()) { (facts[at].selector_advance <- facts[step].kind):void };
     return 0:UInt8
 }
 
@@ -11287,7 +11382,7 @@ func check_group(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
         return 0:UInt8
     };
     if (kind == void_result() || kind == never_result() || kind == exception_type() || immutable_text_kind(kind) ||
-        kind == null_literal() || kind == fitted_extent() || selector_value(kind) ||
+        kind == null_literal() || kind == fitted_extent() || selector_value(kind) || facts[inner].selector_field ||
         (kind == source_array_loan() && facts[inner].reception == borrowed_ref()) || sum_loan_result(facts, inner) ||
         borrowed_member_result(facts, inner) ||
         facts[inner].reception == nullable_ptr()) {
@@ -12197,8 +12292,8 @@ func check_range_header(nodes:const ExprNodes in N, facts:OperandFacts in F, at:
             return 0:UInt8
         };
         if (!selector_value(facts[selector].kind)) return wrong_operand_type();
+        if (facts[selector].selector_endpoints != 3:UInt8) return unresolved_slice_iteration();
         val coordinate <- facts[selector].range_coordinate;
-        if (coordinate == 0:UInt8) return unresolved_slice_iteration();
         set_fact(facts, at, coordinate, independent_value(), no_node(), facts[selector].identity, 0:UInt8);
         facts[at].identity_module <- facts[selector].identity_module;
         facts[at].scalar_backing <- facts[selector].scalar_backing;
@@ -12247,7 +12342,8 @@ func check_range_result(nodes:const ExprNodes in N, facts:OperandFacts in F, at:
 
 func check_explicit_discard(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64, operand:UInt64) -> UInt8
     where {const owner N, owner F} {
-    if ((facts[operand].kind == source_array_loan() && facts[operand].reception == borrowed_ref()) ||
+    if (selector_value(facts[operand].kind) ||
+        (facts[operand].kind == source_array_loan() && facts[operand].reception == borrowed_ref()) ||
         borrowed_member_result(facts, operand)) {
         only_void(facts, at);
         return 0:UInt8

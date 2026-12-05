@@ -6,7 +6,8 @@ using "./NativeCommands.cod" {
     bounds_words, pending_bounds, call_bounds, negate_word, sign_extend_i32, wrap_add, wrap_subtract, word_and,
 };
 using "./../syntax/ParserStorage.cod" { SelectorSites, inspect_selector, ExprPayload { BoundedRangeExpression, SliceExpression } };
-using "./../semantics/OperandChecking.cod" { selector_value, slice_value, signed_integer_kind, scalar_i32 };
+using "./../semantics/OperandChecking.cod" { selector_value, slice_value, signed_integer_kind, scalar_i32, declared_scalar };
+using "./../semantics/NameResolution.cod" brand_type;
 using "./../graph/ModuleExports.cod" invalid_slice_step_identity;
 using "./../semantics/OperandChecking.cod" { builtin_prefix_operation, negation_float_width };
 using "./InitializationChecking.cod" publish_initialization_commands;
@@ -2340,6 +2341,15 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
                       plan:NativePlan in P, state:LoweringState in R, at:UInt64,
                       place:UInt64, input:UInt64, rebind:bool) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
+    if (!rebind && selector_value(facts[place].kind)) {
+        lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, place);
+        if (!state.live || plan.diagnostic != 0:UInt8) return;
+        lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
+        if (!state.live || plan.diagnostic != 0:UInt8) return;
+        copy_selector_words(code, plan, slot(place), slot(input), facts[place].kind);
+        emit(code, plan, copy_word(), slot(at), slot(place));
+        return
+    };
     val root_controller <- no_node();
     val retained_root <- no_node();
     val stored_controller <- no_node();
@@ -3362,9 +3372,10 @@ func lower_selector_loop(nodes:const ExprNodes in N, names:const NameBindings in
     val coordinate <- scalar_representation(facts, loop.header);
     val narrow <- coordinate == scalar_i32();
     val index <- if (narrow) { new_slot(plan) } else { item };
-    val stop <- descriptor_load(code, plan, descriptor, 1:UInt64);
-    val format <- descriptor_load(code, plan, descriptor, 2:UInt64);
+    val stop <- selector_integer_word(code, plan, descriptor, 1:UInt64, coordinate);
+    val inclusive <- descriptor_load(code, plan, descriptor, 2:UInt64);
     emit(code, plan, load_target(), index, descriptor);
+    if (narrow) { emit(code, plan, sign_extend_i32(), index, index) };
 
     val zero <- new_slot(plan);
     val one <- new_slot(plan);
@@ -3384,15 +3395,13 @@ func lower_selector_loop(nodes:const ExprNodes in N, names:const NameBindings in
     emit(code, plan, word_constant(), zero, 0:UInt64);
     emit(code, plan, word_constant(), one, 1:UInt64);
     if (facts[selector].kind == slice_value()) {
-        val signed_step <- new_block(plan);
         val descending <- new_block(plan);
         val descending_ready <- new_block(plan);
-        emit(code, plan, copy_word(), step, descriptor_load(code, plan, descriptor, 3:UInt64));
-        emit(code, plan, word_constant(), mask, 8:UInt64);
-        command(code, plan, word_and(), test, format, mask, 0:UInt64);
-        command(code, plan, branch_equal(), test, 0:UInt64, ascending, signed_step);
-        position(code, plan, state, signed_step);
-        command(code, plan, compare_words(), test, step, zero, signed_less_words());
+        val advance_kind <- facts[selector].selector_advance;
+        emit(code, plan, copy_word(), step, selector_integer_word(code, plan, descriptor, 3:UInt64, advance_kind));
+        if (signed_integer_kind(advance_kind)) {
+            command(code, plan, compare_words(), test, step, zero, signed_less_words())
+        } else { emit(code, plan, word_constant(), test, 0:UInt64) };
         command(code, plan, branch_equal(), test, 0:UInt64, ascending, descending);
         position(code, plan, state, descending);
         command(code, plan, compare_words(), test, stop, index, relation);
@@ -3418,9 +3427,7 @@ func lower_selector_loop(nodes:const ExprNodes in N, names:const NameBindings in
     position(code, plan, state, ordered);
     val exclusive <- new_block(plan);
     val adjust <- new_block(plan);
-    emit(code, plan, word_constant(), mask, 2:UInt64);
-    command(code, plan, word_and(), test, format, mask, 0:UInt64);
-    command(code, plan, branch_equal(), test, 0:UInt64, exclusive, body);
+    command(code, plan, branch_equal(), inclusive, 0:UInt64, exclusive, body);
     position(code, plan, state, exclusive);
     command(code, plan, branch_equal(), remaining, 0:UInt64, empty, adjust);
     position(code, plan, state, adjust);
@@ -3924,12 +3931,8 @@ func lower_binding(nodes:const ExprNodes in N, names:const NameBindings in B, li
     if (selector_value(facts[at].kind)) {
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, initializer);
         if (!state.live || plan.diagnostic != 0:UInt8) return;
-        val words <- selector_value_words(facts[at].kind);
-        emit(code, plan, allocate_words(), slot(at), words);
-        for (word in 0:UInt64 .. words) {
-            emit(code, plan, store_target(), descriptor_word(code, plan, slot(at), word),
-                descriptor_load(code, plan, slot(initializer), word))
-        };
+        emit(code, plan, allocate_words(), slot(at), selector_value_words(facts[at].kind));
+        copy_selector_words(code, plan, slot(at), slot(initializer), facts[at].kind);
         return
     };
     if (facts[at].kind == typed_raw_target()) {
@@ -5349,6 +5352,26 @@ func selector_value_words(kind:UInt8) -> UInt64 {
     return if (kind == slice_value()) { 4:UInt64 } else { 3:UInt64 }
 }
 
+func copy_selector_words(code:NativeCommands in C, plan:NativePlan in P,
+    destination:UInt64, source:UInt64, kind:UInt8) -> void where {owner C, owner P} {
+    for (word in 0:UInt64 .. selector_value_words(kind)) {
+        emit(code, plan, store_target(), descriptor_word(code, plan, destination, word),
+            descriptor_load(code, plan, source, word))
+    }
+}
+
+func selector_coordinate_kind(facts:const OperandFacts in F, selector:UInt64) -> UInt8 where {const owner F} {
+    val coordinate <- facts[selector].range_coordinate;
+    return if (brand_type(coordinate)) { declared_scalar(facts[selector].scalar_backing) } else { coordinate }
+}
+
+func selector_integer_word(code:NativeCommands in C, plan:NativePlan in P,
+    descriptor:UInt64, index:UInt64, kind:UInt8) -> UInt64 where {owner C, owner P} {
+    val word <- descriptor_load(code, plan, descriptor, index);
+    if (kind == scalar_i32()) { emit(code, plan, sign_extend_i32(), word, word) };
+    return word
+}
+
 func lower_selector(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64) -> void
@@ -5379,29 +5402,27 @@ func lower_selector(nodes:const ExprNodes in N, names:const NameBindings in B, l
     val kind <- facts[at].kind;
     emit(code, plan, allocate_words(), slot(at), selector_value_words(kind));
     val word <- new_slot(plan);
-    read_selector_word(facts, code, plan, start, word);
+    val coordinate <- selector_coordinate_kind(facts, at);
+    read_selector_coordinate(facts, code, plan, start, word, coordinate);
     emit(code, plan, store_target(), slot(at), word);
-    read_selector_word(facts, code, plan, stop, word);
+    read_selector_coordinate(facts, code, plan, stop, word, coordinate);
     emit(code, plan, store_target(), descriptor_word(code, plan, slot(at), 1:UInt64), word);
     if (kind == slice_value()) {
-        read_selector_word(facts, code, plan, step, word);
+        if (step == no_node()) { emit(code, plan, word_constant(), word, 0:UInt64) }
+        else { emit(code, plan, copy_word(), word, slot(step)) };
         emit(code, plan, store_target(), descriptor_word(code, plan, slot(at), 3:UInt64), word)
     };
-    val signed_coordinate <- signed_integer_kind(facts[at].range_coordinate) ||
-        (start != no_node() && signed_integer_kind(scalar_representation(facts, start))) ||
-        (stop != no_node() && signed_integer_kind(scalar_representation(facts, stop)));
-    val signed_step <- step != no_node() && signed_integer_kind(scalar_representation(facts, step));
-    val format <- 1:UInt64 + (if (selector.stop_inclusive) { 2:UInt64 } else { 0:UInt64 }) +
-        (if (signed_coordinate) { 4:UInt64 } else { 0:UInt64 }) +
-        (if (signed_step) { 8:UInt64 } else { 0:UInt64 }) +
-        (if (kind == slice_value()) { 0:UInt64 } else { 32:UInt64 });
-    emit(code, plan, word_constant(), word, format);
+    emit(code, plan, word_constant(), word, if (selector.stop_inclusive) { 1:UInt64 } else { 0:UInt64 });
     emit(code, plan, store_target(), descriptor_word(code, plan, slot(at), 2:UInt64), word)
 }
 
-func read_selector_word(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
-    operand:UInt64, output:UInt64) -> void where {const owner F, owner C, owner P} {
-    if (operand == no_node()) { emit(code, plan, word_constant(), output, 0:UInt64) }
+func read_selector_coordinate(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
+    operand:UInt64, output:UInt64, coordinate:UInt8) -> void where {const owner F, owner C, owner P} {
+    if (operand == no_node()) {
+        emit(code, plan, word_constant(), output, 0:UInt64);
+        return
+    };
+    if (coordinate == scalar_i32()) { emit(code, plan, copy_word(), output, slot(operand)) }
     else { read_range_word(facts, code, plan, operand, output) }
 }
 
@@ -5459,12 +5480,23 @@ func lower_raise_value(nodes:const ExprNodes in N, names:const NameBindings in B
     val payload <- new_slot(plan);
     for (unused in 1:UInt64 .. bounds_words()) { new_slot(plan):void };
     read_range_word(facts, code, plan, index, payload);
-    emit(code, plan, copy_word(), payload + 1:UInt64, descriptor_load(code, plan, slot(domain), 1:UInt64));
-    emit(code, plan, copy_word(), payload + 2:UInt64, descriptor_load(code, plan, slot(domain), 0:UInt64));
-    if (facts[domain].kind == slice_value()) {
-        emit(code, plan, copy_word(), payload + 3:UInt64, descriptor_load(code, plan, slot(domain), 3:UInt64))
+    val descriptor <- slot(domain);
+    val coordinate <- selector_coordinate_kind(facts, domain);
+    val advance_kind <- facts[domain].selector_advance;
+    val sliced <- facts[domain].kind == slice_value();
+    emit(code, plan, copy_word(), payload + 1:UInt64, selector_integer_word(code, plan, descriptor, 1:UInt64, coordinate));
+    emit(code, plan, copy_word(), payload + 2:UInt64, selector_integer_word(code, plan, descriptor, 0:UInt64, coordinate));
+    if (sliced) {
+        emit(code, plan, copy_word(), payload + 3:UInt64, selector_integer_word(code, plan, descriptor, 3:UInt64, advance_kind))
     } else { emit(code, plan, word_constant(), payload + 3:UInt64, 0:UInt64) };
-    emit(code, plan, copy_word(), payload + 4:UInt64, descriptor_load(code, plan, slot(domain), 2:UInt64));
+    val inclusive <- descriptor_load(code, plan, descriptor, 2:UInt64);
+    val format <- payload + 4:UInt64;
+    emit(code, plan, word_constant(), format, 1:UInt64 +
+        (if (signed_integer_kind(coordinate)) { 4:UInt64 } else { 0:UInt64 }) +
+        (if (signed_integer_kind(advance_kind)) { 8:UInt64 } else { 0:UInt64 }) +
+        (if (sliced) { 0:UInt64 } else { 32:UInt64 }));
+    command(code, plan, wrap_add(), inclusive, inclusive, inclusive, 0:UInt64);
+    command(code, plan, wrap_add(), format, format, inclusive, 0:UInt64);
     val signed_index <- if (signed_integer_kind(scalar_representation(facts, index))) { 16:UInt64 } else { 0:UInt64 };
     source_failure(code, plan, index_out_of_bounds_identity(), source_offset);
     emit(code, plan, range_bounds_failure(), payload, signed_index);
@@ -7183,7 +7215,8 @@ func lower_group(nodes:const ExprNodes in N, names:const NameBindings in B, link
         facts[at].kind == null_literal() || facts[at].kind == source_sum_target() || facts[at].kind == independent_sum_bits() ||
         facts[at].kind == source_product_loan() || facts[at].kind == independent_product_bits() ||
         facts[at].kind == generic_member_loan() || facts[at].kind == source_array_loan() || facts[at].kind == source_handle_loan() ||
-        facts[at].kind == typed_raw_target() || extent_descriptor(facts[at].kind) || selector_value(facts[at].kind)) {
+        facts[at].kind == typed_raw_target() || extent_descriptor(facts[at].kind) ||
+        selector_value(facts[at].kind) || facts[at].selector_field) {
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, inside);
         if (state.live) { emit(code, plan, copy_word(), slot(at), slot(inside)) };
         return
@@ -8366,6 +8399,13 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
     ref selection = make FieldSelectionSites { receiver <- no_node(); field <- no_node(); };
     if (inspect_field_selection(nodes, state.syntax_revision, state.syntax_used, at, selection)) {
         val receiver <- selection.receiver;
+        if (selector_value(facts[receiver].kind)) {
+            lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, receiver);
+            if (!state.live || plan.diagnostic != 0:UInt8) return;
+            val field <- descriptor_word(code, plan, slot(receiver), facts[at].word_offset);
+            emit(code, plan, if (facts[at].reception == borrowed_ref()) { copy_word() } else { load_target() }, slot(at), field);
+            return
+        };
         if (observes_host_argument_count(facts, at)) {
             emit(code, plan, host_arguments(), slot(receiver), 0:UInt64);
             emit(code, plan, host_argument_count(), slot(at), slot(receiver));
