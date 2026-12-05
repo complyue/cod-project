@@ -51,7 +51,7 @@ using "./../graph/ModuleExportStorage.cod" {
         RecipeRequiredRoot,
         RecipeFormal, RecipeField, RecipeResult, RecipeBuiltin, RecipeNominal, RecipeTypeParameter, RecipeApplication,
         RecipeNullInitializer, RecipeReturnNull,
-        RecipeBodyOperand, RecipeBodyOfferField, RecipeBodyRawTarget, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyMake, RecipeBodyInitialize, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyRefArm, RecipeBodyEnd, RecipeBodyFitCase, RecipeBodyExtentReturn, RecipeBodyCompare, RecipeBodyWord, RecipeBodyRange, RecipeBodyIndexedTransfer, RecipeBodyIndex },
+        RecipeBodyOperand, RecipeBodyOfferField, RecipeBodyRawTarget, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyRetain, RecipeBodyMake, RecipeBodyInitialize, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyRefArm, RecipeBodyEnd, RecipeBodyFitCase, RecipeBodyExtentReturn, RecipeBodyCompare, RecipeBodyWord, RecipeBodyRange, RecipeBodyIndexedTransfer, RecipeBodyIndex },
 };
 
 data RecipeWriter { revision:UInt64, used:UInt64, module:UInt64, next:UInt64, exhausted:bool, }
@@ -552,6 +552,23 @@ func append_body_raw_target(nodes:const ExprNodes in N, names:const NameBindings
     }) && append_type_recipe(nodes, names, selected, work, interfaces, writer, binding.target_type)
 }
 
+func append_body_retain(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
+    work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W,
+    at:UInt64, local:const LocalBindingSites in K) -> bool
+    where {const owner S, const owner N, const owner B, const owner L, owner I, owner W, const owner K} {
+    if (local.mode != ReferenceLocal || !local.declaration_const) return false;
+    ref binding = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    if (inspect_binding(nodes, writer.revision, writer.used, local.binding, binding) != BareBinding) return false;
+    ref place = make BodyPlaceSites { binding <- no_node(); field <- no_node() };
+    val initializer <- ungrouped(nodes, writer.revision, writer.used, local.initializer);
+    if (!body_place(source, nodes, names, work, writer, initializer, place)) return false;
+    return append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyRetain {
+        binding <- at; source <- place.binding; field <- place.field
+    })
+}
+
 func append_body_make(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, work:const NameWork in L, interfaces:ModuleInterfaces in I,
     writer:RecipeWriter in W, at:UInt64, local:const LocalBindingSites in K) -> bool
@@ -662,7 +679,7 @@ func append_body_index(source:const SourceBytes in S, nodes:const ExprNodes in N
     if (!inspect_index_selection(nodes, writer.revision, writer.used, at, index)) return false;
     val target <- ungrouped(nodes, writer.revision, writer.used, index.target);
     val select <- ungrouped(nodes, writer.revision, writer.used, index.index);
-    if (target >= writer.used || names[target].kind != formal_binding() ||
+    if (target >= writer.used || (names[target].kind != formal_binding() && names[target].kind != local_binding()) ||
         !inspect_type_assertion(nodes, writer.revision, writer.used, select, cast)) return false;
     return append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyIndex {
         binding <- names[target].declaration;
@@ -942,7 +959,8 @@ func append_body_block(source:const SourceBytes in S, nodes:const ExprNodes in N
                     if (!append_body_raw_target(nodes, names, selected, work, interfaces, writer, at, local) &&
                         !append_body_offer(source, nodes, names, work, interfaces, writer, at, local)) return false
                 } else {
-                    if (!append_body_make(source, nodes, names, selected, work, interfaces, writer, at, local)) return false
+                    if (!append_body_retain(source, nodes, names, work, interfaces, writer, at, local) &&
+                        !append_body_make(source, nodes, names, selected, work, interfaces, writer, at, local)) return false
                 }
             } else {
                 if (inspect_case(nodes, writer.revision, writer.used, at, choice)) {
