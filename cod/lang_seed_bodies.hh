@@ -1361,14 +1361,9 @@ class BodyExtraction {
     if (original == placements) return selected->second;
 
     const auto &target = method(method_id);
-    // Specialize only an established representation for the same prepared roles.
-    const auto contains_storage_roles = [](const OwnerPlacements &left, const OwnerPlacements &right) {
-      return std::ranges::all_of(right, [&](const auto &role) {
-        return role.second == OwnerPlacement::native || left.contains(role.first);
-      });
-    };
-    if (target.source->c_linkage || target.scope_inputs || !target.here.empty() ||
-        !contains_storage_roles(original, placements) || !contains_storage_roles(placements, original))
+    // The direct call chooses its private convention from the prepared
+    // placements. A role using the direct view can be absent from that map.
+    if (target.source->c_linkage || target.scope_inputs || !target.here.empty())
       return demand_body(method_id, at, std::move(placements));
 
     const auto next = declarations_.declarations_.methods.size() + generated_methods_;
