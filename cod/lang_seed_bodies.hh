@@ -1147,8 +1147,12 @@ class BodyExtraction {
   // Complete a signature from the frozen definition and concrete operand types.
   // Body extraction subsequently consumes this record and never revises it.
   size_t specialize(size_t base, std::span<const Type> actuals, const Location &at) {
+    return specialize(base, declarations_.method(base).parameters, actuals, at);
+  }
+
+  size_t specialize(size_t base, std::span<const Type> patterns, std::span<const Type> actuals, const Location &at) {
     const auto &source = declarations_.method(base);
-    auto arguments = declarations_.infer_direct_types(source, source.parameters, actuals, at);
+    auto arguments = declarations_.infer_direct_types(source, patterns, actuals, at);
     std::vector<TypeKey> keys;
     keys.reserve(arguments.size());
     for (const auto &type : arguments) keys.emplace_back(type.kind, type.identity);
@@ -1159,6 +1163,12 @@ class BodyExtraction {
         return nominal_layouts_.resolve(type, at);
       });
       const auto &result = *completed.result.type;
+      if (completed.result.fitted_extent()) {
+        const auto &array = *result.target;
+        if (array.kind != Type::array ||
+            !declarations_.declarations_.bits_payload(declarations_.declarations_.arrays.at(array.identity).element))
+          implementation_gap(source.source->at, "a fitted array result outside finite bits storage");
+      }
       if (!completed.result.borrowed() && inline_aggregate_type(result) && !declarations_.declarations_.bits_payload(result))
         implementation_gap(source.source->at, "generic aggregate result outside finite bits storage");
       specializations_.emplace(next, Specialization{std::move(completed), std::move(arguments)});
@@ -6080,11 +6090,15 @@ class BodyExtraction {
 
     CheckedOperation make_managed_array(const Expression &expr, const Type &type, const std::string &contextual_owner) {
       const auto &manager = *expr.construction_reuser;
-      const auto method = names().managed_array_claim;
-      if (!method || type.kind != Type::array || !expr.constructor_arguments || expr.children.size() != 2 ||
+      const auto claim_id = names().managed_array_claim;
+      if (!claim_id || type.kind != Type::array || !expr.constructor_arguments || expr.children.size() != 2 ||
           expr.initializer_block || supplied_body())
         implementation_gap(manager.at, "managed construction for this manager and array shape");
-      const auto &claim = extraction_.method(*method);
+      const auto &declaration = extraction_.method(*claim_id);
+      const auto method = declaration.type_parameters.empty() ? *claim_id :
+          extraction_.specialize(*claim_id, std::span{declaration.result.type->target.get(), 1}, std::span{&type, 1},
+                                 manager.at);
+      const auto &claim = extraction_.method(method);
       if (*claim.result.type->target != type)
         fail(manager.at, "the selected manager's private acquisition does not supply this array type");
       if (form_.kind == Form::Kind::function) fail(manager.at, "a function cannot invoke a managed acquisition procedure");
@@ -6111,13 +6125,14 @@ class BodyExtraction {
       op.arguments = {bind_ordinary_argument(claim, 0, manager, actual, true, false, false, loans),
                       {ArgumentMode::value, Type::uint64}};
       op.argument_sources = std::vector<const Expression *>{&manager, &count};
-      const auto callee = extraction_.demand_direct_body(*method, manager.at, std::move(loans.placements));
+      const auto callee = extraction_.demand_direct_body(method, manager.at, std::move(loans.placements));
       BoundCall edge{&expr, callee, call_allocators(claim, loans)};
       edge.replay = replay_inputs(manager.at, false);
       body_.calls.push_back(std::move(edge));
       op.callee = callee;
+      const auto &element = declarations().arrays.at(type.identity).element;
       if (op.readiness != PayloadReadiness::raw_elements &&
-          std::get<OperandCompletion>(bind_array_operand(fill, Type::uint8, false, nullptr)) == OperandCompletion::abrupt)
+          std::get<OperandCompletion>(bind_array_operand(fill, element, false, nullptr)) == OperandCompletion::abrupt)
         return abrupt_place(std::move(op));
       return op;
     }

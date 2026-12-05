@@ -2078,12 +2078,12 @@ class ModuleBinder {
         implementation_gap(form->at, "static result outside an ordinary text or array reference");
       if (form->result_kind == "raw ptr") {
         if (form->c_linkage || form->exporting || form->symbolic || form->implicit_scope || constructor || here ||
-            !operation.empty() || !form->type_parameters.empty() || form->result_const ||
-            form->kind != Form::Kind::procedure || prepared.result.type->kind != Type::array)
+            !operation.empty() || form->result_const || form->kind != Form::Kind::procedure ||
+            (prepared.result.type->kind != Type::array && prepared.result.type->kind != Type::array_application))
           implementation_gap(form->at, "a fitted result outside the ordinary writable raw array procedure");
-        const auto &array = program_.arrays.at(prepared.result.type->identity);
-        if (array.index != Type::uint64 || array.element != Type::uint8)
-          implementation_gap(form->at, "a fitted result outside the fixed UInt8 array layout");
+        if (prepared.result.type->kind == Type::array &&
+            !program_.bits_payload(program_.arrays.at(prepared.result.type->identity).element))
+          implementation_gap(form->at, "a fitted array result outside finite bits storage");
         prepared.result.type = raw_extent_type(std::move(*prepared.result.type));
       }
       if (prepared.result.type && text_type(*prepared.result.type) &&
@@ -2568,7 +2568,11 @@ public:
                                                     CompleteType complete) {
       auto completed = method;
       for (auto &type : completed.parameters) type = complete(apply_direct_types(method, type, arguments));
-      completed.result.type = complete(apply_direct_types(method, *method.result.type, arguments));
+      const auto &result_type = *method.result.type;
+      if (method.result.fitted_extent())
+        completed.result.type = raw_extent_type(complete(apply_direct_types(method, *result_type.target, arguments)));
+      else
+        completed.result.type = complete(apply_direct_types(method, result_type, arguments));
       completed.type_parameters.clear();
       const auto &result = *completed.result.type;
       if (!completed.result.borrowed() && inline_aggregate_type(result) && method.source->result_kind != "val")

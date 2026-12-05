@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Translate a generic fitted array claim in the seed
+
+<a id="k-seed-typed-managed-claim-20261204"></a>
+**K-SEED-TYPED-MANAGED-CLAIM-20261204.** The seed completes a private generic fitted array result from the requested member and uses its concrete element layout for initialization. An aggregate fill borrowed from existing backing survives movement during reservation. The linked isolated-bundle control uses the actual `VisitSlot` and `VisitId`, reuses the captured manager's donor after root rebinding, and covers fresh allocation and budget refusal at both owner widths. The checked bundled provider still uses the byte claim. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#generic-named-array-members) · [P-858](design/DesignAuthorityRegistry.md#p-858)
+
 ## 2026-12-04 — Spell the owner-qualified nullable pointer assertion
 
 <a id="h-nullable-owner-assertion-20261204"></a>

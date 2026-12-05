@@ -951,8 +951,15 @@ class LLVMEmission {
     }
     llvm::Value *fill_value = nullptr;
     if (fact.readiness != PayloadReadiness::raw_elements) {
-      fill_value = inline_aggregate_type(element) ? emit_aggregate_source(fill) : emit_expression(fill);
+      const bool aggregate = inline_aggregate_type(element);
+      fill_value = aggregate ? emit_aggregate_source(fill) : emit_expression(fill);
       if (!reachable()) return nullptr;
+      if (aggregate && checked_.at(&fill).view) {
+        // Reserving the new array can move the backing that supplied its fill.
+        auto *snapshot = slot(inline_layout(element), "array.fill.snapshot");
+        b_.CreateCall(bits_transfer(element), {snapshot, fill_value});
+        fill_value = snapshot;
+      }
     }
     const auto layout = array_storage_layout(element, expr.at);
     auto *capability = static_cast<llvm::Value *>(nullptr);
