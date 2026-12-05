@@ -572,7 +572,7 @@ class BodyExtraction {
     // A role can use the actual owner prepared with a specific input instead.
     std::map<size_t, size_t> prepared_owners;
     OwnerPlacements placements;
-    bool regional_array_result = false;
+    bool regional_borrowed_result = false;
   };
   struct PreparedMethodLoans {
     std::vector<std::optional<CheckedArgument>> arguments;
@@ -1259,7 +1259,7 @@ class BodyExtraction {
            !source.case_scan_scope && !source.symbolic &&
            (!method.interpretation || eager || method.string_place_transfer()) &&
            !method.sum_initializer && !method.exception_initializer &&
-           (method.operation.empty() || method.operation == "<-" || eager) &&
+           (method.operation.empty() || method.operation == "<-" || method.operation == "[]" || eager) &&
            method.type_parameters.empty() && source.captures.empty() &&
            (method.result.type ?
             ordinary_borrowed_result(method) || method.result.owns_region() ||
@@ -2316,12 +2316,14 @@ class BodyExtraction {
     static bool ordinary_loan_callable(const CheckedMethod &method) {
       return !method.source->c_linkage && !method.source->symbolic && !method.scope_inputs &&
           !method.product_initializer && !method.sum_initializer && !method.exception_initializer &&
-          method.operation.empty() && method.here.empty();
+          (method.operation.empty() || method.operation == "[]") && method.here.empty();
     }
 
     static bool transports_ordinary_loan(const CheckedMethod &method) {
-      return ordinary_loan_callable(method) && method.result.mode == ResultMode::value && method.result.type &&
-          (scalar_type(*method.result.type) || *method.result.type == Type::void_type);
+      return ordinary_loan_callable(method) && method.result.type &&
+          (method.operation == "[]" ||
+           (method.result.mode == ResultMode::value &&
+            (scalar_type(*method.result.type) || *method.result.type == Type::void_type)));
     }
 
     static bool reference_aggregate_loan(const CheckedProgram &program, const Parameter &parameter,
@@ -2377,9 +2379,10 @@ class BodyExtraction {
       if (!contract.borrowed()) return takes_complete_value(expr, value, *contract.type);
       const auto owner = borrowed_result_owner(contract, expr.at);
       check_borrowed_result(contract, owner, value, expr.at);
-      exit.regional_array_result = method_ && ordinary_loan_callable(*method_) &&
-          contract.mode == ResultMode::borrowed_ref && contract.type->kind == Type::array &&
-          owner_placement(owner) == OwnerPlacement::region;
+      exit.regional_borrowed_result = method_ && ordinary_loan_callable(*method_) &&
+          owner_placement(owner) == OwnerPlacement::region &&
+          ((contract.mode == ResultMode::borrowed_ref && contract.type->kind == Type::array) ||
+           (method_->operation == "[]" && declarations().bits_payload(*contract.type)));
     }
 
     static void check_borrowed_result(const ResultContract &contract, size_t owner,
@@ -3495,7 +3498,8 @@ class BodyExtraction {
     }
 
     size_t select_overload(const Expression &expr, const CheckedFamily &family,
-                           std::vector<const CheckedOperation *> &operands) {
+                           std::vector<const CheckedOperation *> &operands,
+                           const CheckedOperation *prepared_first = nullptr) {
       auto candidates = overload_candidates(extraction_.declarations_, expr, family);
       // Common preparation makes the same view/access checks apply to every
       // candidate. Select from the types of the ordered, already extracted operands.
@@ -3504,7 +3508,11 @@ class BodyExtraction {
       std::map<size_t, StaticArrayInputs> literal_arrays;
       types.reserve(expr.children.size());
       operands.reserve(expr.children.size());
-      for (size_t i = 0; i < expr.children.size(); ++i) {
+      if (prepared_first) {
+        operands.push_back(prepared_first);
+        types.push_back(prepared_first->type);
+      }
+      for (size_t i = types.size(); i < expr.children.size(); ++i) {
         const auto &source = *expr.children[i];
         const auto &site = ungrouped_expression(source);
         const auto head = static_array_element_head(site);
@@ -3842,15 +3850,17 @@ class BodyExtraction {
       const bool array_result = result_owner && target.result.mode == ResultMode::borrowed_ref &&
           target.result.type && target.result.type->kind == Type::array;
       const bool static_array_result = array_result && owner == static_literal_owner && target.result.read_only;
+      const bool indexed_region_result = result_owner && target.operation == "[]" && target.result.borrowed() &&
+          program.bits_payload(*target.result.type) && facts.owner_placement(owner) == OwnerPlacement::region;
       if (argument.type.kind == Type::raw_extent || (result_owner && target.result.fitted_extent()) ||
-          (array_result && !static_array_result)) {
+          indexed_region_result || (array_result && !static_array_result)) {
         expect(!deferred && !target.source->c_linkage && target.here.empty() &&
                facts.owner_placement(owner) == OwnerPlacement::region, at,
                "seed needs a synchronous bounded extent or array result in a selected region");
         loans.placements.emplace(input_owner(loan.role), OwnerPlacement::region);
-        if (array_result) {
-          expect(ordinary_loan_callable(target), at, "seed needs an ordinary call for a regional array result");
-          loans.regional_array_result = true;
+        if (array_result || indexed_region_result) {
+          expect(ordinary_loan_callable(target), at, "seed needs an ordinary call for a regional borrowed result");
+          loans.regional_borrowed_result = true;
         }
       }
       if (argument.type.kind == Type::array &&
@@ -4128,13 +4138,14 @@ class BodyExtraction {
         op.owners.insert(actual->second);
       }
       op.borrowed_result = op.view = true;
-      op.regional_array_result = loans.regional_array_result;
+      op.regional_borrowed_result = loans.regional_borrowed_result;
       op.read_only = target.result.read_only;
       op.nullable_view = target.result.nullable();
       if (op.nullable_view) op.targets.insert(null_target);
     }
 
-    std::optional<CheckedOperation> call(const Expression &expr, CallSite site = CallSite::value) {
+    std::optional<CheckedOperation> call(const Expression &expr, CallSite site = CallSite::value,
+                                           const CheckedOperation *prepared_first = nullptr) {
       const bool region_receiver = site == CallSite::region_binding;
       const bool intermediate_statement = site == CallSite::statement;
       const bool deferred = site == CallSite::deferred;
@@ -4262,7 +4273,7 @@ class BodyExtraction {
         return explicit_text_transfer(expr, target, selected);
       }
       auto method_id = operator_method ? *operator_method : selected->methods.size() == 1 ? selected->methods.front() :
-          select_overload(expr, *selected, operands);
+          select_overload(expr, *selected, operands, prepared_first);
       const auto &definition = extraction_.declarations_.method(method_id);
       expect(deferred || definition.result.owns_region() == region_receiver, expr.at,
              "an owning region result requires a direct owning declaration");
@@ -4285,12 +4296,13 @@ class BodyExtraction {
                }), expr.at, "seed needs a fixed direct generic call with a declared result");
         std::vector<Type> actuals;
         actuals.reserve(parameters.size());
-        operands.reserve(parameters.size());
-        for (const auto &argument : expr.children) {
-          const auto &operand = ordinary_operand(*argument, OperandUse::ordinary_argument);
-          operands.push_back(&operand);
-          actuals.push_back(operand.type);
+        if (operands.empty()) {
+          operands.reserve(parameters.size());
+          if (prepared_first) operands.push_back(prepared_first);
+          for (size_t i = operands.size(); i < expr.children.size(); ++i)
+            operands.push_back(&ordinary_operand(*expr.children[i], OperandUse::ordinary_argument));
         }
+        for (const auto *operand : operands) actuals.push_back(operand->type);
         method_id = extraction_.specialize(method_id, actuals, expr.at);
       }
       extraction_.require_callable_body(method_id, expr.at, allow_omitted_void);
@@ -4306,6 +4318,7 @@ class BodyExtraction {
         const auto *literal = operands.empty() && mode == ArgumentMode::value && !source.checked_ref_argument
             ? contextual_numeric_operand(source, target.parameters[i]) : nullptr;
         const auto &arg = !operands.empty() ? *operands[i]
+            : i == 0 && prepared_first ? *prepared_first
             : literal ? *literal
             : mode == ArgumentMode::owning_region ? region_source(source, target.parameters[i].target.get())
             : ordinary_operand(source, OperandUse::ordinary_argument,
@@ -6271,11 +6284,26 @@ class BodyExtraction {
       return {std::move(place), {}};
     }
 
-    IndexedPlace bind_indexed_place(const Expression &expr, std::vector<OperandRecipe> *recipes = nullptr) {
+    const CheckedOperation *prepare_indexed_read_receiver(const Expression &expr) {
+      const auto *selected = family(expr.text);
+      if (!selected || selected->operation != "[]") return nullptr;
+      return &extract(*expr.children.front(), false, false, OperandUse::array_view);
+    }
+
+    static bool selects_indexed_read(const CheckedOperation *receiver) {
+      return receiver && receiver->type != Type::never && receiver->type.kind != Type::array;
+    }
+
+    IndexedPlace bind_indexed_place(const Expression &expr, std::vector<OperandRecipe> *recipes = nullptr,
+                                    const CheckedOperation *prepared_array = nullptr) {
       const bool writing = expr.kind == Kind::call;
       expect(expr.children.size() == (writing ? 3u : 2u), expr.at, "builtin array indexing requires one index");
-      confirm_intrinsic(expr, writing ? expr.text : "[]");
-      const auto &array = extract(*expr.children.front(), false, false, OperandUse::array_view);
+      const auto *selected = writing ? nullptr : family(expr.text);
+      // Admitted free indexed reads have product receivers. An array uses
+      // its intrinsic selection even with that free family in view.
+      if (!selected || selected->operation != "[]") confirm_intrinsic(expr, writing ? expr.text : "[]");
+      const auto &array = prepared_array ? *prepared_array
+          : extract(*expr.children.front(), false, false, OperandUse::array_view);
       CheckedOperation op;
       if (writing) op.builtin = BuiltinOperation::array_transfer;
       if (array.type == Type::never) return {abrupt_place(std::move(op)), {}};
@@ -6323,7 +6351,10 @@ class BodyExtraction {
     BoundOperand bind_indexed_read(const Expression &expr, std::vector<OperandRecipe> &recipes, OperandUse use) {
       if (const auto head = static_array_element_head(expr))
         return &remember(expr, static_array(expr, prepare_static_array(expr, head), nullptr), false, use);
-      auto place = bind_indexed_place(expr, &recipes);
+      const auto *receiver = prepare_indexed_read_receiver(expr);
+      if (selects_indexed_read(receiver))
+        return &remember(expr, call(expr, CallSite::value, receiver).value(), false, use);
+      auto place = bind_indexed_place(expr, &recipes, receiver);
       if (!place.selector) return &remember(expr, std::move(place.operation), false, use);
       require_readiness(place.operation, use, expr.at);
       recipes.push_back({&expr, std::move(place)});
@@ -6836,17 +6867,16 @@ class BodyExtraction {
           placement == OwnerPlacement::region) {
         const auto &selection = ungrouped_expression(input);
         const auto &selected = body_.instance.operations.at(&selection);
-        if (text_type(type) || regional_array ||
-            (selection.kind == Kind::make_object && type.kind == Type::product && selected.regional_storage) ||
-            (nullable && scalar_type(type) && selection.kind == Kind::call && selected.callee)) {
-          binding.retained_regional_target = true;
-        } else if (fixed && !nullable && (type.kind == Type::array || extraction_.reference_product(type))) {
-          binding.retained_regional_target =
-            (selection.kind == Kind::field && selected.product_field && selected.regional_storage) ||
-            (selection.kind == Kind::name && selected.binding &&
-             (body_.instance.bindings.at(*selected.binding).retained_regional_target ||
-              body_.instance.bindings.at(*selected.binding).regional_case_record));
-        }
+        const bool borrowed_bits_result = selected.callee && selected.borrowed_result && declarations().bits_payload(type);
+        const bool retained_selection = selection.kind == Kind::name && selected.binding &&
+            (body_.instance.bindings.at(*selected.binding).retained_regional_target ||
+             body_.instance.bindings.at(*selected.binding).regional_case_record);
+        const bool fixed_reference_field = fixed && !nullable &&
+            (type.kind == Type::array || extraction_.reference_product(type)) &&
+            selection.kind == Kind::field && selected.product_field && selected.regional_storage;
+        binding.retained_regional_target = text_type(type) || regional_array || borrowed_bits_result ||
+            retained_selection || fixed_reference_field ||
+            (selection.kind == Kind::make_object && type.kind == Type::product && selected.regional_storage);
       }
       if (initial && initial->readiness != PayloadReadiness::ready) {
         expect(local_reference_use(expr) == OperandUse::reference_binding, expr.at,
@@ -10884,9 +10914,12 @@ class BodyExtraction {
       case Kind::procedure_effect: return install_handler(expr);
       case Kind::behave: case Kind::perform: return invoke_handler(expr);
       case Kind::array_literal: return static_array(expr, prepare_static_array(expr, {}), result_context);
-      case Kind::index:
+      case Kind::index: {
         if (const auto head = static_array_element_head(expr)) return static_array(expr, prepare_static_array(expr, head), result_context);
-        return bind_indexed_place(expr).operation;
+        const auto *receiver = prepare_indexed_read_receiver(expr);
+        if (selects_indexed_read(receiver)) return call(expr, CallSite::value, receiver).value();
+        return bind_indexed_place(expr, nullptr, receiver).operation;
+      }
       case Kind::field:
         if (auto root = instance_root(expr)) return std::move(*root);
         return field(expr, extract(*expr.children.front(), false, false,

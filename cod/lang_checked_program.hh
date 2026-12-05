@@ -253,7 +253,7 @@ struct CheckedOperation {
   bool scalar_value_join = false;
   bool borrowed_result = false;
   // This private return word is an owner-base locator for a whole array.
-  bool regional_array_result = false;
+  bool regional_borrowed_result = false;
   // The selected result contract supplies this layout even if preparation exits.
   bool independent_bits_result = false;
   bool aggregate_value() const { return independent_bits_result && inline_aggregate_type(operand_type); }

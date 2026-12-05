@@ -4941,7 +4941,7 @@ class LLVMEmission {
   }
   ArrayPlace retain_array_place(const Expression &source, const SelectedPlace &selected, bool known_regional = false) {
     const auto &fact = checked_.at(&source);
-    if (known_regional || fact.regional_storage || fact.regional_array_result)
+    if (known_regional || fact.regional_storage || fact.regional_borrowed_result)
       return {regional_locator(selected.owner, selected.address), selected.owner, false, selected.owner};
     auto *owner = native_region_owner(source);
     auto *direct = b_.CreatePtrToInt(selected.address, b_.getInt64Ty());
@@ -5173,6 +5173,23 @@ class LLVMEmission {
     if (!reachable()) return {};
     return arguments;
   }
+  llvm::Value *emit_call_value(const Expression &expr, const CheckedOperation &fact, bool read, bool discard) {
+    std::vector<llvm::Value *> current_owners;
+    auto *value = emit_ordinary_call(expr, current_owners);
+    if (!reachable()) return nullptr;
+    if (!fact.view && inline_aggregate_type(fact.type)) return view_address(value);
+    if (!fact.borrowed_result) return value;
+    auto *address = [&]() -> llvm::Value * {
+      if (!fact.regional_borrowed_result) return view_address(value);
+      auto *owner = selected_owner(expr);
+      auto *bytes = fact.type.kind == Type::array
+          ? integer(module_.getDataLayout().getTypeAllocSize(array_header_).getFixedValue())
+          : graph_size(graph_target_layout(fact.type), owner);
+      return region_address(owner, b_.CreateExtractValue(value, 0), bytes);
+    }();
+    return !read ? address : discard ? empty_scalar() : load_place(checked_address(address, expr, expr.at), expr);
+  }
+
   llvm::Value *emit_ordinary_call(const Expression &expr, std::vector<llvm::Value *> &owners) {
     const auto &call = checked_.at(&expr);
     if (call.function_value_operand) {
@@ -6119,16 +6136,7 @@ class LLVMEmission {
         b_.SetInsertPoint(ready);
         return empty_scalar();
       }
-      std::vector<llvm::Value *> current_owners;
-      auto *value = emit_ordinary_call(expr, current_owners);
-      if (!reachable()) return nullptr;
-      if (!fact.view && inline_aggregate_type(fact.type)) return view_address(value);
-      if (!fact.borrowed_result) return value;
-      auto *address = fact.regional_array_result
-          ? region_address(selected_owner(expr), b_.CreateExtractValue(value, 0),
-                           integer(module_.getDataLayout().getTypeAllocSize(array_header_).getFixedValue()))
-          : view_address(value);
-      return !read ? address : discard ? empty_scalar() : load_place(checked_address(address, expr, expr.at), expr);
+      return emit_call_value(expr, fact, read, discard);
     }
     case K::case_expression: {
       const auto *subject = expr.children.front().get();
@@ -6340,7 +6348,7 @@ class LLVMEmission {
           }
           if (fact.operand_type.kind == Type::raw_extent)
             value = snapshot_fitted_return(value);
-          if (fact.regional_array_result) {
+          if (fact.regional_borrowed_result) {
             auto *owner = selected_owner(*expr.children.front());
             value = b_.CreateInsertValue(empty_scalar(), regional_locator(owner, value), 0);
           } else value = pack_view(value, expr, true);
@@ -6375,6 +6383,7 @@ class LLVMEmission {
       return nullptr;
     }
     case K::index: {
+      if (fact.callee || fact.argument_sources) return emit_call_value(expr, fact, read, discard);
       const auto selected = select_indexed_place(expr);
       if (!reachable()) return nullptr;
       auto *address = resolve_indexed(selected);
