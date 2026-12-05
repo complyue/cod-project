@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Use the bundled generic claim for managed arrays
+
+<a id="k-checked-generic-managed-donor-20261204"></a>
+**K-CHECKED-GENERIC-MANAGED-DONOR-20261204.** The bundled vector's private fitted claim specializes on the array member selected by managed construction. The checked body reads the original manager's stored extent, checks the fit and both residuals, and withdraws only a whole-offer match. It returns the fitted descriptor through the caller's private result storage. The actual `VisitSlot` and `VisitId` workload covers exact empty and filled hits, alignment and size misses, captured manager identity, a borrowed fill through forced movement and a preserving capacity refusal at both owner widths. The bundled byte workload retains its prior capacity thresholds. Scoped inherited manager selection and general vector indexing remain open. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#generic-named-array-members) · [P-858](design/DesignAuthorityRegistry.md#p-858)
+
 ## 2026-12-04 — Fit bounded array offers inside checked generic bodies
 
 <a id="k-generic-bounded-array-fit-20261204"></a>

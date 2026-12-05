@@ -1,12 +1,12 @@
 using "./../SourceStorage.cod" SourceBytes;
 using "./../SourceAccess.cod" same_bytes;
-using "ASCII" ASCII { LOWER_B, LOWER_E, LOWER_N, LOWER_S, LOWER_T, LOWER_Y };
+using "ASCII" ASCII { LOWER_B, LOWER_E, LOWER_F, LOWER_I, LOWER_L, LOWER_N, LOWER_O, LOWER_P, LOWER_R, LOWER_S, LOWER_T, LOWER_V, LOWER_X, LOWER_Y };
 using "./../syntax/ParserStorage.cod" {
     AstRow, ExprNodes, no_node, block_tail, ungrouped, published_syntax_id, completion_operand, completion_syntax,
     CompletionSyntax { ReturnCompletion }, syntax_first, syntax_past, SequenceEntry, inspect_sequence_entry, first_sequence_entry,
     GenericProductSites, inspect_generic_product, TypeApplicationSites, inspect_type_application, type_list_count,
     type_parameter_default, required_type_argument_count,
-    DeclarationSites, inspect_declaration, DeclarationSyntax { GenericArrayDeclaration, NamedRegion },
+    DeclarationSites, inspect_declaration, DeclarationSyntax { GenericArrayDeclaration, NamedRegion, NominalRecord },
     StructuralOwnerSites, inspect_structural_owner,
     BindingSites, inspect_binding, inspect_type_annotation, FormalSites, inspect_formal, formal_binding_is_fixed, formal_raw_target,
     AssignmentSites, inspect_assignment,
@@ -16,18 +16,21 @@ using "./../syntax/ParserStorage.cod" {
     CaseSites, CaseArmSites, inspect_case, inspect_case_arm, inspect_reference_case, case_pattern,
     CasePatternSyntax { NullCaseTarget, RawExtentCaseTarget }, is_scope_block, inspect_case_receiver,
     AssertionSites, inspect_type_assertion,
+    BinarySites, inspect_binary, BinarySyntax { ComparisonBinary },
+    ArithmeticOperation { Addition }, ComparisonRelation { Equal, Unequal },
+    ConditionalSites, inspect_conditional, TypedIntegerSites, inspect_typed_integer,
     ConstructionSites, inspect_construction, ConstructionSyntax { BracedConstruction },
     AssignmentSyntax { PlaceRebind, FieldTransfer, FieldRebind }, NodeLink { NoLink, LinkTo }, AstSlot { Vacant, Occupied },
     ExprPayload { NullLiteral, DiscardedExpression },
     CallableSites, inspect_callable, SignatureSites, inspect_signature, find_signature_clause,
     SequenceSyntax { TypeSequence, FormalSequence, BlockSequence, ArgumentSequence }, BindingSyntax { TypedBinding, BareBinding },
-    FormalSyntax { OrdinaryFormal }, FormalMode { ValueFormal, ReferenceFormal },
+    FormalSyntax { OrdinaryFormal }, FormalMode { ValueFormal, ReferenceFormal, PointerFormal },
     CallableSyntax { ModuleCallable },
     SignatureSyntax { SignatureHead, TypeSignatureClause, OwnerSignatureClause, ValueResultClause, BorrowedResultClause,
         PointerResultClause, FittedResultClause },
 };
 using "./NameResolution.cod" {
-    NameBindings, NameWork, builtin_type_kind, type_parameter_binding, type_application_binding, product_application_binding,
+    NameBindings, NameWork, builtin_type_kind, builtin_void, builtin_u64, type_parameter_binding, type_application_binding, product_application_binding,
     generic_product_binding, generic_array_binding, array_application_binding, intrinsic_array_family, builtin_u32, closed_array_binding, closed_product_binding,
     generic_method_binding, generic_constructor_binding, owner_binding, layout_nbytes_spelling, layout_alignment_spelling,
     unsupported_generic_export, formal_binding, lexical_owner, local_binding, find_named_field, record_type, ordinary_selection,
@@ -40,13 +43,14 @@ using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow,
     ModuleInterfaces, write_payload_row, recipe_entry, generic_product_interface, generic_array_interface,
     generic_callable_interface, closed_member_term_interface, published_region_root,
+    RecipeExtentPart, RecipeExtentPart { NoExtentPart, ExtentBytes, PrefixBytes, LeftoverBytes },
     RecipeResultMode { ValueRecipe, ReferenceRecipe, PointerRecipe, FittedRecipe },
     GenericMethodExit { UnprovedMethodBody, EmptyMethodBody, NullMethodResult, FieldOperationsBody },
     InterfacePayload { NoInterfacePayload, GenericProduct, GenericArray, GenericCallable, ClosedMemberTerm, RecipeParameter, RecipeOwner,
         RecipeRequiredRoot,
         RecipeFormal, RecipeField, RecipeResult, RecipeBuiltin, RecipeNominal, RecipeTypeParameter, RecipeApplication,
         RecipeNullInitializer, RecipeReturnNull,
-        RecipeBodyOperand, RecipeBodyRawTarget, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyMake, RecipeBodyInitialize, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyRefArm, RecipeBodyEnd, RecipeBodyFitCase, RecipeBodyExtentReturn },
+        RecipeBodyOperand, RecipeBodyOfferField, RecipeBodyRawTarget, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyMake, RecipeBodyInitialize, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyRefArm, RecipeBodyEnd, RecipeBodyFitCase, RecipeBodyExtentReturn, RecipeBodyCompare, RecipeBodyWord },
 };
 
 data RecipeWriter { revision:UInt64, used:UInt64, module:UInt64, next:UInt64, exhausted:bool, }
@@ -581,6 +585,73 @@ func append_body_make(source:const SourceBytes in S, nodes:const ExprNodes in N,
     return false
 }
 
+data OfferFieldSites { receiver:UInt64, field:UInt64, ordinal:UInt64, readonly:bool, fixed:bool, }
+
+# Bind the field within the defining nominal record while its source and
+# formal annotations are available. Object preparation supplies its layout.
+func inspect_body_offer_field(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    names:const NameBindings in B, work:const NameWork in L, writer:const RecipeWriter in W,
+    at:UInt64, place:OfferFieldSites in P) -> bool
+    where {const owner S, const owner N, const owner B, const owner L, const owner W, owner P} {
+    ref selection = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
+    if (!inspect_field_selection(nodes, writer.revision, writer.used, at, selection)) return false;
+    val receiver <- ungrouped(nodes, writer.revision, writer.used, selection.receiver);
+    if (receiver >= writer.used || names[receiver].kind != formal_binding()) return false;
+    val binding <- names[receiver].declaration;
+    val marker <- body_receiver_marker(nodes, writer, binding);
+    if (marker >= writer.used || names[marker].kind != record_type()) return false;
+    val record <- names[marker].declaration;
+    ref declaration = make DeclarationSites {
+        name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
+        index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
+    };
+    if (inspect_declaration(nodes, writer.revision, writer.used, record, declaration) != NominalRecord) return false;
+    val field <- find_named_field(source, nodes, work, declaration.entries, selection.field, writer.revision, writer.used);
+    if (field == no_node() || !formal_raw_target(nodes, writer.revision, writer.used, field)) return false;
+    ref formal = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal };
+    ref target = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    if (inspect_formal(nodes, writer.revision, writer.used, field, formal) != OrdinaryFormal ||
+        formal.mode != PointerFormal ||
+        inspect_binding(nodes, writer.revision, writer.used, formal.binding, target) != TypedBinding ||
+        target.owner_name != no_node() || names[target.target_type].kind != builtin_void()) return false;
+    ref item = make UInt64 { no_node() };
+    if (!first_sequence_entry(nodes, writer.revision, writer.used, declaration.entries, FormalSequence, item)) return false;
+    for (ordinal in 0:UInt64 .. writer.used) {
+        if (item == field) {
+            place.receiver <- binding;
+            place.field <- field;
+            place.ordinal <- ordinal;
+            place.readonly <- target.readonly;
+            (place.fixed <- formal_binding_is_fixed(nodes, writer.revision, writer.used, field)):void;
+            return true
+        };
+        if (item >= writer.used) return false;
+        (item <- work[item].next):void
+    };
+    return false
+}
+
+func append_body_offer(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
+    work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, at:UInt64,
+    local:const LocalBindingSites in K) -> bool
+    where {const owner S, const owner N, const owner B, const owner L, owner I, owner W, const owner K} {
+    ref binding = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    ref field = make OfferFieldSites {
+        receiver <- no_node(); field <- no_node(); ordinal <- no_node(); readonly <- false; fixed <- false
+    };
+    if (inspect_binding(nodes, writer.revision, writer.used, local.binding, binding) != BareBinding ||
+        !inspect_body_offer_field(source, nodes, names, work, writer,
+            ungrouped(nodes, writer.revision, writer.used, local.initializer), field)) return false;
+    return append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyOfferField {
+        binding <- at; receiver <- field.receiver; field <- field.field; ordinal <- field.ordinal;
+        readonly <- field.readonly || local.declaration_const; fixed <- field.fixed; clear <- false; owner_role <- no_node()
+    })
+}
+
 func append_body_store(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
     work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, at:UInt64, has_successor:bool) -> bool
     where {const owner S, const owner N, const owner B, const owner L, owner I, owner W} {
@@ -589,7 +660,19 @@ func append_body_store(source:const SourceBytes in S, nodes:const ExprNodes in N
     val rebind <- if (direct == no_node() && has_successor) { at } else { direct };
     if (inspect_assignment(nodes, writer.revision, writer.used, rebind, assignment) != PlaceRebind) return false;
     ref place = make BodyPlaceSites { binding <- no_node(); field <- no_node() };
-    if (!body_place(source, nodes, names, work, writer, assignment.destination, place) || place.field == no_node()) return false;
+    if (!body_place(source, nodes, names, work, writer, assignment.destination, place) || place.field == no_node()) {
+        ref field = make OfferFieldSites {
+            receiver <- no_node(); field <- no_node(); ordinal <- no_node(); readonly <- false; fixed <- false
+        };
+        ref role = make UInt64 { no_node() };
+        if (!inspect_body_offer_field(source, nodes, names, work, writer, assignment.destination, field) ||
+            !written_null_owner(nodes, names, writer, ungrouped(nodes, writer.revision, writer.used, assignment.input), role))
+            return false;
+        return append_recipe(interfaces, writer, rebind, 0:UInt64, 0:UInt64, make RecipeBodyOfferField {
+            binding <- no_node(); receiver <- field.receiver; field <- field.field; ordinal <- field.ordinal;
+            readonly <- field.readonly; fixed <- field.fixed; clear <- true; owner_role <- role
+        })
+    };
     return append_recipe(interfaces, writer, rebind, 0:UInt64, 0:UInt64, make RecipeBodyStore {
         binding <- place.binding; field <- place.field
     }) && append_body_operand(source, nodes, names, work, interfaces, writer, assignment.input)
@@ -667,6 +750,77 @@ func extent_nbytes_spelling(source:const SourceBytes in S, nodes:const ExprNodes
         source[first + 3:UInt64] == LOWER_T && source[first + 4:UInt64] == LOWER_E && source[first + 5:UInt64] == LOWER_S
 }
 
+# Comparable geometry is read from the present fitted descriptor.
+# Prefix and leftover have the same bounds as their ordinary projections.
+func fitted_extent_word(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    writer:const RecipeWriter in W, receiver:UInt64 in R) -> RecipeExtentPart
+    where {const owner S, const owner N, const owner W, owner R} {
+    ref residual = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
+    if (!inspect_field_selection(nodes, writer.revision, writer.used, receiver, residual)) return (ExtentBytes:RecipeExtentPart);
+    val first <- syntax_first(nodes, writer.used, residual.field);
+    val past <- syntax_past(nodes, writer.used, residual.field);
+    if (first > past || past > source.size) return (NoExtentPart:RecipeExtentPart);
+    val part <- (NoExtentPart:RecipeExtentPart);
+    if (past - first == 6:UInt64 && source[first] == LOWER_P && source[first + 1:UInt64] == LOWER_R &&
+        source[first + 2:UInt64] == LOWER_E && source[first + 3:UInt64] == LOWER_F &&
+        source[first + 4:UInt64] == LOWER_I && source[first + 5:UInt64] == LOWER_X) {
+        (part <- (PrefixBytes:RecipeExtentPart)):void
+    };
+    if (past - first == 8:UInt64 && source[first] == LOWER_L && source[first + 1:UInt64] == LOWER_E &&
+        source[first + 2:UInt64] == LOWER_F && source[first + 3:UInt64] == LOWER_T &&
+        source[first + 4:UInt64] == LOWER_O && source[first + 5:UInt64] == LOWER_V &&
+        source[first + 6:UInt64] == LOWER_E && source[first + 7:UInt64] == LOWER_R) {
+        (part <- (LeftoverBytes:RecipeExtentPart)):void
+    };
+    receiver <- ungrouped(nodes, writer.revision, writer.used, residual.receiver);
+    return part
+}
+
+func append_body_word(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
+    interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, operand:UInt64) -> bool
+    where {const owner S, const owner N, const owner B, owner I, owner W} {
+    val at <- ungrouped(nodes, writer.revision, writer.used, operand);
+    ref literal = make TypedIntegerSites { magnitude <- 0:UInt64; annotation <- no_node() };
+    if (inspect_typed_integer(nodes, writer.revision, writer.used, at, literal) &&
+        names[literal.annotation].kind == builtin_u64()) {
+        return append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyWord {
+            binding <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- literal.magnitude
+        })
+    };
+    ref member = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
+    if (!inspect_field_selection(nodes, writer.revision, writer.used, at, member)) {
+        if (at >= writer.used || names[at].kind != formal_binding()) return false;
+        return append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyWord {
+            binding <- names[at].declaration; extent_part <- (NoExtentPart:RecipeExtentPart); literal <- 0:UInt64
+        })
+    };
+    if (!extent_nbytes_spelling(source, nodes, writer.used, member.field)) return false;
+    ref receiver = make UInt64 { ungrouped(nodes, writer.revision, writer.used, member.receiver) };
+    val part <- fitted_extent_word(source, nodes, writer, receiver);
+    if (part == (NoExtentPart:RecipeExtentPart) || receiver >= at || names[receiver].kind != local_binding() ||
+        case_pattern(nodes, writer.used, names[receiver].declaration) != RawExtentCaseTarget) return false;
+    return append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyWord {
+        binding <- names[receiver].declaration; extent_part <- part; literal <- 0:UInt64
+    })
+}
+
+func append_body_comparison(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W,
+    at:UInt64, branch:const ConditionalSites in C, depth:UInt64) -> bool
+    where {const owner S, const owner N, const owner B, const owner E, const owner L, owner I, owner W, const owner C} {
+    ref test = make BinarySites {
+        left_operand <- no_node(); right_operand <- no_node(); operator_at <- 0:UInt64; arithmetic <- Addition; relation <- Equal
+    };
+    if (inspect_binary(nodes, writer.revision, writer.used, branch.test, test) != ComparisonBinary ||
+        (test.relation != Equal && test.relation != Unequal)) return false;
+    return append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyCompare {
+        unequal <- test.relation == Unequal
+    }) && append_body_word(source, nodes, names, interfaces, writer, test.left_operand) &&
+        append_body_word(source, nodes, names, interfaces, writer, test.right_operand) &&
+        append_body_block(source, nodes, names, selected, work, interfaces, writer, branch.alternative, depth + 1:UInt64) &&
+        append_body_block(source, nodes, names, selected, work, interfaces, writer, branch.consequent, depth + 1:UInt64)
+}
+
 func append_body_return(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
     work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, at:UInt64) -> bool
     where {const owner S, const owner N, const owner B, const owner L, owner I, owner W} {
@@ -721,6 +875,10 @@ func append_body_block(source:const SourceBytes in S, nodes:const ExprNodes in N
     body:UInt64, depth:UInt64) -> bool
     where {const owner S, const owner N, const owner B, const owner E, const owner L, owner I, owner W} {
     if (depth >= 128:UInt64 || is_scope_block(nodes, body)) return false;
+    if (completion_syntax(nodes, body) == ReturnCompletion) {
+        return append_body_return(source, nodes, names, work, interfaces, writer, body) &&
+            append_body_end(interfaces, writer, body)
+    };
     ref tail = make UInt64 { no_node() };
     ref item = make UInt64 { no_node() };
     if (!block_tail(nodes, writer.revision, writer.used, body, tail) ||
@@ -728,6 +886,7 @@ func append_body_block(source:const SourceBytes in S, nodes:const ExprNodes in N
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
     ref local = make LocalBindingSites { binding <- no_node(); initializer <- no_node(); mode <- ReferenceLocal; declaration_const <- false };
     ref choice = make CaseSites { subject <- no_node(); items <- no_node() };
+    ref branch = make ConditionalSites { test <- no_node(); consequent <- no_node(); alternative <- no_node() };
     val at <- no_node();
     for (unused in 0:UInt64 .. writer.used) {
         if (item == no_node()) return append_body_end(interfaces, writer, body);
@@ -738,17 +897,21 @@ func append_body_block(source:const SourceBytes in S, nodes:const ExprNodes in N
         } else {
             if (inspect_local_binding(nodes, writer.revision, writer.used, at, local)) {
                 if (local.mode == RawPointerLocal) {
-                    if (!append_body_raw_target(nodes, names, selected, work, interfaces, writer, at, local)) return false
+                    if (!append_body_raw_target(nodes, names, selected, work, interfaces, writer, at, local) &&
+                        !append_body_offer(source, nodes, names, work, interfaces, writer, at, local)) return false
                 } else {
                     if (!append_body_make(source, nodes, names, selected, work, interfaces, writer, at, local)) return false
                 }
             } else {
                 if (inspect_case(nodes, writer.revision, writer.used, at, choice)) {
                     if (!append_body_case(source, nodes, names, selected, work, interfaces, writer, at, choice, depth)) return false
+                } else { if (inspect_conditional(nodes, writer.revision, writer.used, at, branch)) {
+                    if (!append_body_comparison(source, nodes, names, selected, work, interfaces, writer, at, branch, depth))
+                        return false
                 } else {
                     if (!append_body_store(source, nodes, names, work, interfaces, writer, at, work[item].next != no_node()))
                         return false
-                }
+                } }
             };
         };
         (item <- work[item].next):void

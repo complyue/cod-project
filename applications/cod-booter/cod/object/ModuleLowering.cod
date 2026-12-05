@@ -35,7 +35,7 @@ using "./AggregateObjectPlan.cod" {
         DeliverBitsResult, SnapshotBitsReturn, ReceiveBitsCall, AdditionCopies, SnapshotProductArgument, SnapshotProductLocal,
         ConstructReferenceRecord, ReadProductRootReceiver, RetainRecordLoan, ReceiveBackedProduct, ProjectStoredReference,
         InitializeStoredReference, InitializeBitsField, ReceiveBitsFields, ReceiveBitsField,
-        ProjectBitsField, ProjectRecordField, ConstructArray, IndexArray, ReplaceBits, GenericOperationCopy, GenericOperationLayout, GenericArrayLayout, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField, MeasureRawLayout, FitArrayExtent, FitFixedExtent
+        ProjectBitsField, ProjectRecordField, ConstructArray, IndexArray, ReplaceBits, GenericOperationCopy, GenericOperationLayout, GenericOfferLayout, GenericArrayLayout, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField, MeasureRawLayout, FitArrayExtent, FitFixedExtent
     }
 };
 using "./../semantics/OperandChecking.cod" { unsigned_conversion_extent, scalar_representation, unresolved_integer };
@@ -50,11 +50,12 @@ using "./../semantics/OperandChecking.cod" requires_regional_owner;
 using "./../semantics/OperandChecking.cod" GenericOperand { GenericInvocation, GenericTemporary, GenericStorageInvocation };
 using "./NativeCommands.cod" { NativeUnitRow, NativeUnitRows };
 using "./LexicalSpanPlan.cod" { LexicalSpanPlan, prepare_lexical_span, place_lexical_records };
+using "./../graph/ModuleExportStorage.cod" RecipeExtentPart { NoExtentPart, ExtentBytes, PrefixBytes, LeftoverBytes };
 using "./../semantics/AggregateSchemas.cod" AggregateFacts;
 using "./../semantics/GenericTypes.cod" Products;
 using "./../semantics/GenericBodyChecking.cod" {
-    GenericPlace, GenericObjectBodies, GenericBodyOperations, GenericBodyOperation {
-        AllocateGenericProduct, BindGenericPointer, TransferGenericValue, SelectGenericPointer, SelectGenericArrayFit, ReturnGenericPointer, ReturnGenericScalar, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
+    GenericPlace, GenericWord, GenericObjectBodies, GenericBodyOperations, GenericBodyOperation {
+        AllocateGenericProduct, BindGenericPointer, TransferGenericValue, AccessGenericOffer, SelectGenericComparison, SelectGenericPointer, SelectGenericArrayFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
     },
 };
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFacts;
@@ -4559,7 +4560,7 @@ func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, link
     if (reuser != no_node()) {
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, reuser);
         if (!state.live || plan.diagnostic != 0:UInt8) return;
-        if (claim != no_node() && facts[at].call_definition == claim) {
+        if (claim != no_node() && (facts[at].call_definition == claim || facts[at].object_callee != no_node())) {
             view <- new_slot(plan);
             prepare_storage_owner_view(nodes, facts, code, plan, state, owner_site, view);
             if (plan.diagnostic != 0:UInt8) return;
@@ -4586,7 +4587,8 @@ func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, link
         emit(code, plan, pass_argument(), view, 0:UInt64);
         emit(code, plan, pass_argument(), slot(length), 0:UInt64);
         emit(code, plan, pass_argument(), selection, 0:UInt64);
-        command(code, plan, invoke_function(), plan.function_base + claim, presence, call_category(), call_site());
+        val callee <- if (facts[at].object_callee == no_node()) { plan.function_base + claim } else { (facts[at].object_callee) };
+        command(code, plan, invoke_function(), callee, presence, call_category(), call_site());
         propagate_invocation_failure(code, plan, state, presence, no_node());
     };
     val fill_value <- no_node();
@@ -5705,6 +5707,42 @@ func lower_generic_branches(operations:const GenericBodyOperations in O,
     if (missing_continues || found_continues) { position(code, plan, state, join) }
 }
 
+func lower_generic_word(code:NativeCommands in C, plan:NativePlan in P,
+    frame:const GenericFrame in F, word:const GenericWord in W) -> UInt64
+    where {owner C, owner P, const owner F, const owner W} {
+    if (word.input == no_node()) {
+        val literal <- new_slot(plan);
+        emit(code, plan, word_constant(), literal, word.literal);
+        return literal
+    };
+    val input <- frame.base + word.input;
+    return case word.extent_part of {
+        NoExtentPart -> { input };
+        ExtentBytes -> { descriptor_load(code, plan, input, extent_bytes_word()) };
+        PrefixBytes -> { descriptor_load(code, plan, input, fit_prefix_word()) };
+        LeftoverBytes -> { descriptor_load(code, plan, input, fit_suffix_word()) };
+    }
+}
+
+func lower_generic_offer(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    frame:const GenericFrame in F, receiver:UInt64, owner_formal:UInt64, selection:UInt64, clear:bool,
+    offset32:UInt64, offset64:UInt64) -> void where {owner C, owner P, owner R, const owner F} {
+    val controller <- generic_controller(frame, owner_formal);
+    if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+    val record <- generic_reference(code, plan, state, frame.base + receiver, controller, false);
+    val width <- new_slot(plan);
+    val cell <- new_slot(plan);
+    command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
+    graph_field_address(code, plan, state, cell, record, width, offset32, offset64);
+    if (clear) {
+        val absent <- new_slot(plan);
+        emit(code, plan, word_constant(), absent, 0:UInt64);
+        store_regional_extent(code, plan, state, cell, width, absent, no_node())
+    } else {
+        load_regional_extent(code, plan, state, frame.base + selection, width, cell)
+    }
+}
+
 func lower_generic_operations(operations:const GenericBodyOperations in O,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, frame:const GenericFrame in F,
     first:UInt64, past:UInt64) -> void where {const owner O, owner C, owner P, owner R, const owner F} {
@@ -5732,11 +5770,28 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
                 };
                 lower_generic_transfer(code, plan, state, frame, destination, input, words, recipe)
             };
+            SelectGenericComparison { val left <-, val right <-, val unequal <-, val consequent <-, val continuation <- past, } -> {
+                target <- new_slot(plan);
+                operand <- lower_generic_word(code, plan, frame, left);
+                recipe <- lower_generic_word(code, plan, frame, right);
+                command(code, plan, compare_words(), target, operand, recipe,
+                    if (unequal) { unequal_words() } else { equal_words() });
+                lower_generic_branches(operations, code, plan, state, frame, target, no_node(), no_node(),
+                    next, consequent, continuation);
+                (next <- continuation):void
+            };
             SelectGenericPointer { val subject <-, val reception <-, val present <-, val continuation <- past, } -> {
                 target <- lower_generic_place(code, plan, state, frame, subject);
                 lower_generic_branches(operations, code, plan, state, frame, target, reception,
                     generic_controller(frame, subject.owner_formal), next, present, continuation);
                 (next <- continuation):void
+            };
+            AccessGenericOffer { val receiver <-, val owner_formal <-, val selection <-, val clear <-, } -> {
+                case state.aggregates[frame.copy_first + at] of {
+                    GenericOfferLayout { val offset32 <-, val offset64 <-, } ->
+                        lower_generic_offer(code, plan, state, frame, receiver, owner_formal, selection, clear, offset32, offset64);
+                    _ -> { plan.diagnostic <- invalid_native_module(); return }
+                }
             };
             SelectGenericArrayFit { val offer <-, val count <-, val reception <-, val present <-, val continuation <- past, } -> {
                 case state.aggregates[frame.copy_first + at] of {
@@ -5778,6 +5833,14 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
                     };
                     _ -> { plan.diagnostic <- invalid_native_module(); return };
                 }
+            };
+            ReturnGenericFit { val input <-, } -> {
+                if (input == no_node()) {
+                    emit(code, plan, word_constant(), returned_word(), 0:UInt64)
+                } else {
+                    snapshot_fitted_result(code, plan, state, frame.base + input, returned_word())
+                };
+                finish_block(code, plan, state, state.return_target)
             };
             ReturnGenericScalar { val input <-, } -> {
                 emit(code, plan, copy_word(), returned_word(), frame.base + input);
@@ -8667,9 +8730,10 @@ func lower_generic_method(operations:const GenericBodyOperations in O,
         base <- base; owners <- owner_base; allocation_role <- bodies[selected].body.allocation;
         allocator <- allocator; copy_first <- copy_first
     };
+    val fitted_result <- bodies[selected].body.fitted_result;
     val extra_allocator <- allocates && placements == 0:UInt64;
     command(code, plan, declare_function(), ordinal,
-        formals + placements + (if (extra_allocator) { 1:UInt64 } else { 0:UInt64 }), 0:UInt64, 0:UInt64);
+        formals + placements + (if (extra_allocator || fitted_result) { 1:UInt64 } else { 0:UInt64 }), 0:UInt64, 0:UInt64);
     val entry <- new_block(plan);
     val exited <- new_block(plan);
     reset_activation(state, 0:UInt64, exited, exited, returned_word(), no_node());
@@ -8698,6 +8762,11 @@ func lower_generic_method(operations:const GenericBodyOperations in O,
         }
     };
     if (extra_allocator) { emit(code, plan, receive_parameter(), allocator, argument) };
+    if (fitted_result) {
+        val destination <- new_slot(plan);
+        emit(code, plan, receive_parameter(), destination, argument);
+        (state.fitted_result_destination <- destination):void
+    };
     lower_generic_operations(operations, code, plan, state, frame, bodies[selected].body.first_operation, bodies[selected].body.past_operation);
     if (state.live) { finish_block(code, plan, state, exited) };
     position(code, plan, state, exited);

@@ -16,7 +16,7 @@ using "./../graph/ModuleExportStorage.cod" {
 };
 using "./../semantics/DeclarationTypes.cod" DeclaredType;
 using "./../semantics/GenericTypes.cod" { Products, TypeKey, TypeCategory { BitsNominal } };
-using "./../semantics/GenericBodyChecking.cod" { GenericBodyOperations, GenericBodyOperation { TransferGenericValue, ReturnGenericLayout, ReturnGenericArrayLayout, SelectGenericArrayFit } };
+using "./../semantics/GenericBodyChecking.cod" { GenericBodyOperations, GenericBodyOperation { AccessGenericOffer, TransferGenericValue, ReturnGenericLayout, ReturnGenericArrayLayout, SelectGenericArrayFit } };
 using "./../semantics/NameResolution.cod" { NameWork, record_type, named_region_schema, array_type, builtin_void, builtin_u8, builtin_u64, closed_product_binding };
 using "./../semantics/NameResolution.cod" TypeAssertionSelection { FittedArrayHead };
 using "./../semantics/NativeDeclarations.cod" {
@@ -113,6 +113,7 @@ export data ObjectAggregateOperation =
     ReplaceBits { destination:UInt64, input:UInt64, words:UInt64, layout:UInt64, c_layout:UInt64, } |
     GenericOperationCopy { layout:UInt64, } |
     GenericOperationLayout { size32:UInt64, size64:UInt64, } |
+    GenericOfferLayout { offset32:UInt64, offset64:UInt64, } |
     GenericArrayLayout { stride:UInt64, alignment:UInt64, } |
     CopyProduct { first:UInt64, past:UInt64, commands:UInt64, backed_size:UInt64, backed_align:UInt64, } |
     CopySum { first:UInt64, past:UInt64, commands:UInt64, backed_size:UInt64, backed_align:UInt64, } |
@@ -881,10 +882,10 @@ func prepare_allocation(views:const SuppliedViews in V, layouts:const AggregateF
         };
         PreparedArrayConstruction {
             val length <-, val fill <-, val element <-,
-            val module <- element_module, val identity <- element_identity, val reuser <-, val claim <-, val generic_manager <-,
+            val module <- element_module, val identity <- element_identity, val reuser <-, val claim <-, val generic_manager <-, val claim_recipe <-,
         } -> plan_array_construction(layouts, interfaces, local_types, prefixes, c_layouts, plans,
             at, length, fill, element, module, identity, use_c_layout, reuser,
-            if (generic_manager.kind == 0:UInt8) { claim } else { no_node() });
+            if (generic_manager.kind == 0:UInt8 || claim_recipe.body != no_node()) { claim } else { no_node() });
         _ -> true
     }
 }
@@ -934,12 +935,29 @@ func prepare_generic_aggregates(operations:const GenericBodyOperations in O, use
             ReturnGenericArrayLayout { val element <-, } -> {
                 if (!plan_generic_array_layout(element, nominal, graph, layouts, interfaces, prefixes, plans, first + at)) return false
             };
+            AccessGenericOffer { val module <-, val record <-, val field <-, val ordinal <-, } -> {
+                if (!plan_generic_offer_layout(layouts, interfaces, prefixes, plans, graph,
+                    first + at, module, record, field, ordinal)) return false
+            };
             SelectGenericArrayFit { val element <-, } -> {
                 if (!plan_generic_array_layout(element, nominal, graph, layouts, interfaces, prefixes, plans, first + at)) return false
             };
             _ -> {}
         }
     };
+    return true
+}
+
+func plan_generic_offer_layout(layouts:const AggregateFacts in L, interfaces:const ModuleInterfaces in I,
+    prefixes:const LayoutPrefixes in B, plans:ObjectAggregateSites in P, graph:BackedLayout in G,
+    at:UInt64, module:UInt64, record:UInt64, field:UInt64, ordinal:UInt64) -> bool
+    where {const owner L, const owner I, const owner B, owner P, owner G} {
+    val local <- module == prefixes.module;
+    val row <- if (local) { field } else { product_field_row(interfaces, prefixes.imported, module, record, ordinal) };
+    if (row == no_node() || !read_backed_field(if (local) { 0:UInt64 } else { module },
+        row, layouts, interfaces, prefixes.imported, graph) ||
+        graph.size32 != 16:UInt64 || graph.size64 != 16:UInt64) return false;
+    (plans[at] <- make GenericOfferLayout { offset32 <- graph.offset32; offset64 <- graph.offset64 }):void;
     return true
 }
 
