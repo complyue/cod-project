@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Return on terminal package probe outcomes
+
+<a id="k-terminal-package-probes-20261205"></a>
+**K-TERMINAL-PACKAGE-PROBES-20261205.** Package root search returns as soon as a lookup fails or a second root claims the module. A unique claim and a full miss still reach bundle lookup. The linked declaration, provider and object commands preserve the first lookup failure, ordered claim spellings and previous outputs. [Package lookup profile](applications/cod-booter/docs/ModuleGraph.md#package-diagnostics-on-the-normal-graph-route)
+
 ## 2026-12-05 — Raise InvalidSliceStepError when constructing a slice with a zero step
 
 <a id="h-zero-slice-step-20261205"></a>
