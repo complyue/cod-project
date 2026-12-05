@@ -28,7 +28,7 @@ using "./../graph/ModuleExportStorage.cod" {
 using "./GenericTypes.cod" { Products, ArrayMembers, TypeKeys, TypeKey, MemberFields,
     TypeCategory { UnknownType, BitsNominal, NonBitsNominal, ScalarType, ConcreteArrayType, ConcreteProductType }, matches_member_application };
 using "./NameResolution.cod" { source_aggregate_formal, source_call_scalar, source_place_scalar, declares_fixed_loan, named_override,
-    checked_direct_invocation, selected_indexed_read };
+    checked_direct_invocation, selected_indexed_call, selected_indexed_transfer, selected_index_destination, next_written_argument };
 using "./NameResolution.cod" { named_value_method, named_value_export };
 using "./NameResolution.cod" { named_region_schema, owned_region_binding, owned_region_actual_binding,
     region_identity, unsupported_named_region, array_application_binding, bound_dbmr_publication };
@@ -5502,6 +5502,10 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
             _ -> {}
         }
     };
+    val indexed_transfer <- selected_indexed_transfer(links, at);
+    val first_actual <- argument;
+    if (indexed_transfer && (ordinary_here || argument_at_position(links, first_formal, 2:UInt64) == no_node() ||
+        argument_at_position(links, first_formal, 3:UInt64) != no_node())) return wrong_argument_count();
     # An object statement site can prepare a loan before result completion.
     # The callable and its callers publish only after the void proof succeeds.
     val permits_scoped_loan <- (!source_only && pending) ||
@@ -5564,7 +5568,7 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
             if (formal >= used) return invalid_operand_tree();
             (here_operand <- inspect_here_contract(views, formal, receipt)):void
         } else { (here_operand <- false):void };
-        if (!here_operand && (facts[definition].kind == never_result() || ordinary_here ||
+        if (!here_operand && (facts[definition].kind == never_result() || ordinary_here || indexed_transfer ||
             checks_slot_call || checks_scoped_call || pending ||
             facts[formal].reception == owning_region_argument() || region_consumption_link(facts, at) != no_node() ||
             is_text_call(facts, at) || (source_only && formatting))) {
@@ -5581,8 +5585,8 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
             loans_scoped_aggregate <- loans_scoped_aggregate || has_scoped_aggregate_loan(facts, argument);
             (loans_array_slot <- loans_array_slot || facts[argument].array_slot != no_node()):void
         };
-        if (!ordinary_here) { (formal <- links[formal].next):void };
-        argument <- links[argument].next;
+        if (!ordinary_here) { (formal <- next_written_argument(links, first_formal, formal, indexed_transfer)):void };
+        argument <- next_written_argument(links, first_actual, argument, indexed_transfer);
     };
     return invalid_operand_tree();
 }
@@ -5740,6 +5744,8 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
     val inline_output <- false;
     val slot <- no_node();
     val requirement <- (NoOwnerRequirement:OwnerRequirement);
+    val indexed_transfer <- selected_indexed_transfer(links, at);
+    val first_actual <- argument;
     ref product = make DeclaredType {
         kind <- record_type(); defining_module <- 0:UInt64; identity <- no_node();
     };
@@ -5816,7 +5822,8 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
             return unproved_operand();
         source_aggregate_loan <- expected == source_array_loan() || expected == source_product_loan() ||
             expected == source_builder_loan() ||
-            (expected == source_sum_target() && (!source_only || links[at].imported_array_read_completion != NoArrayRead));
+            (expected == source_sum_target() && (!source_only || links[at].imported_array_read_completion != NoArrayRead ||
+                (case views[at] of { ImportedProductLoanCall -> true; _ -> false })));
         if (expected == generic_member_loan()) {
             if (checked_ref_argument(nodes, argument) || facts[value].kind != generic_member_loan() ||
                 facts[value].reception != borrowed_ref() || links[argument].imported_member == no_node() ||
@@ -5950,8 +5957,14 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
                 require_owner(facts, argument, requirement)
             };
         };
-        argument <- links[argument].next;
-        (parameter <- parameter + 1:UInt64):void
+        if (indexed_transfer) {
+            parameter <- if (argument == first_actual) { result_header:UInt64 + 3:UInt64 }
+                else { result_header:UInt64 + 2:UInt64 };
+            (argument <- next_written_argument(links, first_actual, argument, true)):void
+        } else {
+            argument <- links[argument].next;
+            (parameter <- parameter + 1:UInt64):void
+        }
     };
     return invalid_operand_tree();
 }
@@ -7323,7 +7336,7 @@ func checked_placement_parameters(contracts:const ModuleInterfaces in I, header:
             (source_only && contracts[parameter].native_passes_owner != 0:UInt8)) return false;
         if (contracts[parameter].native_reception == borrowed_ref()) {
             if (role > position || contracts[parameter].field_mode != ReferenceFormal ||
-                (kind != source_product_loan() && kind != generic_member_loan() && kind != source_array_loan()) ||
+                (kind != source_product_loan() && kind != generic_member_loan() && kind != source_array_loan() && kind != source_sum_target()) ||
                 !has_nominal_identity(contracts[parameter]) ||
                 (kind != source_array_loan() &&
                     contracts[parameter].closed_member_parameter != (kind == generic_member_loan()))) return false;
@@ -8563,7 +8576,8 @@ func interface_parameter(nodes:const ExprNodes in N, facts:const OperandFacts in
             if (kind == generic_member_loan()) return allow_closed_member;
             if (kind == source_product_loan() ||
                 (kind == source_array_loan() && (!source_only || has_slot_array(facts, formal)))) return true;
-            if (!source_only && (kind == source_sum_target() || kind == source_builder_loan())) return true;
+            if (kind == source_sum_target()) return !source_only || allow_closed_member;
+            if (!source_only && kind == source_builder_loan()) return true;
             if (kind == product_kind()) {
                 val type <- facts[formal].identity;
                 return facts[formal].identity_module == 0:UInt64 && type < used &&
@@ -9100,7 +9114,7 @@ func callable_has_placement_signature(nodes:const ExprNodes in N, links:const Na
         has_array <- has_array || (kind == source_array_loan() && storage_locator_operand(facts, formal));
         value_input <- reception == local_place() && (native_scalar(kind) || brand_type(kind));
         record_signature <- record_signature && (value_input ||
-            (reception == borrowed_ref() && (kind == product_kind() || kind == source_product_loan() || kind == generic_member_loan())));
+            (reception == borrowed_ref() && (kind == product_kind() || kind == source_product_loan() || kind == generic_member_loan() || kind == source_sum_target())));
         array_signature <- array_signature && (value_input ||
             (reception == borrowed_ref() && has_slot_array(facts, formal) && !array_slot_alias(facts, formal)));
         (formal <- links[formal].next):void
@@ -12896,7 +12910,11 @@ func check_indexed_bits_transfer(names:const NameBindings in B, facts:OperandFac
         facts[input].reception == borrowed_ref() && facts[input].target_presence == present_target() &&
         array_payload_readiness(facts, input) == (ReadyPayload:PayloadReadiness) &&
         (case cases[input] of { AssertedArrayElement -> true; _ -> false });
-    if (!copied_product && !indexed_aggregate && !asserted_aggregate && (facts[input].kind != value_kind || facts[input].reception != independent_value() ||
+    val borrowed_sum_formal <- type.kind == sum_type() && names[input].kind == formal_binding() &&
+        declaration < input && (case cases[declaration] of { CaseSumFormal { val nullable <-, } -> !nullable; _ -> false }) &&
+        facts[input].kind == source_sum_target() && facts[input].reception == borrowed_ref() &&
+        facts[input].target_presence == present_target() && facts[input].owner != no_node();
+    if (!copied_product && !indexed_aggregate && !asserted_aggregate && !borrowed_sum_formal && (facts[input].kind != value_kind || facts[input].reception != independent_value() ||
         (case cases[input] of { BitsConstruction { val transfer <-, } -> transfer != at; _ -> true })))
         return wrong_operand_type();
     only_void(facts, at);
@@ -15311,7 +15329,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
         set_addition_fixed_context(facts, scope, false)
     };
     if (links[at].type_selection == FoldedAssertionOperand) return 0:UInt8;
-    if (links[at].type_selection == FittedArrayHead) return 0:UInt8;
+    if (links[at].type_selection == FittedArrayHead || selected_index_destination(links, at)) return 0:UInt8;
     if (names[at].kind == static_array_literal_binding()) return check_static_array(nodes, names, links, facts, views, at, used, revision);
     if (names[at].kind == function_value_reference())
         return check_function_value_entry(nodes, names, links, facts, at, used, revision);
@@ -15832,7 +15850,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             _ -> {}
         }
     };
-    if (selected_indexed_read(links, at)) {
+    if (selected_indexed_call(links, at)) {
         ref indexed_call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
         if (!checked_direct_invocation(nodes, links, revision, used, at, indexed_call)) return invalid_operand_tree();
         return check_direct_call(source, nodes, names, links, selected, facts, owners, views, cases, interfaces, published, report,
@@ -17156,8 +17174,9 @@ func collect_result_path(nodes:const ExprNodes in N, names:const NameBindings in
         return
     };
     if (kind == 0:UInt8) return;
-    if (transfer == PlaceTransfer || transfer == FieldTransfer || transfer == PlaceRebind ||
-        transfer == FieldRebind || transfer == AugmentedPlaceTransfer) {
+    if (!selected_indexed_transfer(links, at) &&
+        (transfer == PlaceTransfer || transfer == FieldTransfer || transfer == PlaceRebind ||
+        transfer == FieldRebind || transfer == AugmentedPlaceTransfer)) {
         append_result_path(paths, at, assignment.destination, assignment.input);
         return
     };

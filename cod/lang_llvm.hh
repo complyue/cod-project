@@ -5842,7 +5842,7 @@ class LLVMEmission {
     };
     if (!span && checked_.at(&array).targets.contains(null_target))
       checked_address(header_address(), array, expr.at);
-    const auto &index_expr = *expr.children[1];
+    const auto &index_expr = *expr.children[expr.kind == Expression::Kind::call ? 2 : 1];
     auto *index_value = emit_expression(index_expr);
     if (!reachable()) return {};
     const auto &index_type = checked_.at(&index_expr).type;
@@ -5920,7 +5920,7 @@ class LLVMEmission {
         if (!builtin) return emit_checked_expression(expr, projection, discard);
         const auto destination = select_indexed_place(expr);
         if (!reachable()) return nullptr;
-        const auto &source = *expr.children[2];
+        const auto &source = *expr.children[1];
         const bool aggregate = kind != Type::void_type;
         auto *value = aggregate ? emit_aggregate_source(source) : emit_expression(source);
         if (!reachable()) return nullptr;

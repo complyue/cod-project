@@ -1967,11 +1967,11 @@ class ModuleBinder {
                                             : parameters.size() == 2 && here && !parameters[1].here;
         if (!valid) implementation_gap(form->at, "this pipeline operator method signature");
       }
-      const bool indexed_read = operation == "[]";
-      if ((!operation.empty() && !eager_operation(operation) && !indexed_read && operation != "++" &&
+      const bool indexed_operation = operation == "[]" || operation == "[]<-";
+      if ((!operation.empty() && !eager_operation(operation) && !indexed_operation && operation != "++" &&
            operation != "<-" && !swap_operation(operation) && !pipeline) || form->conversion || !form->captures.empty())
         implementation_gap(form->at, "callable captures, effects, declarations, operators, owners or throws contracts");
-      if (!operation.empty() && !pipeline && !indexed_read) {
+      if (!operation.empty() && !pipeline && !indexed_operation) {
         const auto arity = form->parameters.size();
         if (!arity || arity > 2 || (operation == "!" && arity != 1) ||
             (operation != "+" && operation != "-" && operation != "!" && arity != 2))
@@ -2091,7 +2091,7 @@ class ModuleBinder {
       if (prepared.result.type && text_type(*prepared.result.type) &&
           (prepared.result.mode != ResultMode::borrowed_ref || !prepared.result.read_only))
         fail(form->at, "text results require a readonly, non-null owner-qualified reference");
-      const bool ordinary_value_call = operation.empty() || eager_operation(operation) || indexed_read;
+      const bool ordinary_value_call = operation.empty() || eager_operation(operation) || indexed_operation;
       const bool direct_aggregate = prepared.result.type && inline_aggregate_type(*prepared.result.type) &&
           !form->c_linkage &&
           !form->implicit_scope && ordinary_value_call && !constructor && form->type_parameters.empty();
@@ -2256,14 +2256,15 @@ class ModuleBinder {
         const auto parameter = std::ranges::find(prepared.input_owners(), owner, &OwnerParameter::name);
         prepared.result.read_only |= parameter->read_only;
       }
-      if (indexed_read) {
+      if (indexed_operation) {
         const auto parameters = prepared.input_parameters();
-        if (parameters.size() < 2 || !prepared.result.type || here ||
+        const auto minimum = operation == "[]" ? 2u : 3u;
+        if (parameters.size() < minimum || !prepared.result.type || here ||
             (prepared.parameters.front().kind != Type::product &&
              prepared.parameters.front().kind != Type::product_application) ||
             argument_mode(parameters.front()) != ArgumentMode::borrowed_ref ||
             std::ranges::any_of(parameters, &Parameter::variadic))
-          implementation_gap(form->at, "indexed read outside a fixed product loan and positional selectors");
+          implementation_gap(form->at, "indexed operation outside a fixed product loan and positional operands");
       }
       check_aggregate_owner_roles(prepared, prepared.parameters);
       for (const auto &parameter : form->type_parameters)

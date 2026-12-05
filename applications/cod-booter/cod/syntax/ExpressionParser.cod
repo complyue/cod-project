@@ -10,7 +10,7 @@ using "./ParserInput.cod" {
     exception_binder_width, expected_name, expected_type, parse_binding_name, parse_local_binding_name,
     parse_identifier, parse_named_type, punct_at, punct_pair_at, reset_parse_result, expected_c_linkage, closing_token,
     recover_syntax, recover_syntax_until, recover_block_separator, seed_lexical_reports, starts_postpon,
-    parenthesized_indexed_read, parse_resource_name,
+    indexed_operator_close, parse_resource_name,
 };
 using "./CallableSyntax.cod" { parse_callable_signature, parse_scoped_procedure_signature, expected_owner_clause };
 using "./Lexer.cod" { and_word, or_word, isa_word };
@@ -23,10 +23,10 @@ using "./ParserStorage.cod" {
     throw_node,
     return_node,
     BindingSites, inspect_binding, braced_reference_group,
-    no_node,
+    no_node, IndexSites, inspect_index_selection,
 };
 using "./ParserStorage.cod" ExprPayload {
-    IntegerLiteral, TypedIntegerLiteral, DecimalLiteral, EnumInteger, NameReference, IndexedReadName, Call, EmptyCall, ReturnValue, ReturnVoid,
+    IntegerLiteral, TypedIntegerLiteral, DecimalLiteral, EnumInteger, NameReference, IndexedReadName, IndexedTransferName, Call, EmptyCall, ReturnValue, ReturnVoid,
     ContinueValue, ContinueVoid, BreakValue, BreakVoid,
     CallableDefinition, CallablePromise, ScopedProcedureDefinition, ProcedureActivation, CProviderDeclaration,
         CEntryDefinition,
@@ -1887,8 +1887,8 @@ func parse_primary(source:const SourceBytes in S, tokens:const Tokens in T,
             make PrecedingNamedMethod { name <- make NodeId { revision <- result.revision; index <- name } });
         return
     };
-    if (parenthesized_indexed_read(source, tokens, at, past) &&
-        punct_at(source, tokens, at + 4:UInt64, past) == LEFT_PAREN) {
+    val indexed_close <- indexed_operator_close(source, tokens, at, past);
+    if (indexed_close != no_node() && punct_at(source, tokens, indexed_close + 1:UInt64, past) == LEFT_PAREN) {
         parse_resource_name(source, tokens, nodes, result, past):void;
         return
     };
@@ -3146,8 +3146,39 @@ func parse_expression_operand(source:const SourceBytes in S, tokens:const Tokens
     if (rebind) {
         append_syntax_node(nodes, result, first, end, make Rebind { operands <- operands; });
     } else {
-        append_syntax_node(nodes, result, first, end, make Transfer { operands <- operands; });
+        append_transfer(nodes, result, operands, first, end)
     }
+}
+
+func append_transfer(nodes:ExprNodes in A, result:ParseResult in R, operands:const AssignmentOperands in P,
+    first:UInt64, past:UInt64) -> void where {owner A, owner R, const owner P} {
+    ref indexed = make IndexSites { target <- no_node(); index <- no_node() };
+    val place <- operands.destination.index;
+    ref callee = make NoLink {};
+    ref arguments = make NoLink {};
+    if (inspect_index_selection(nodes, result.revision, result.used, place, indexed)) {
+        val mark <- operands.operator_at;
+        append_syntax_node(nodes, result, mark, mark + 2:UInt64, make IndexedTransferName {});
+        if (result.diagnostic != 0:UInt8) return;
+        callee = make LinkTo { node <- make NodeId { revision <- result.revision; index <- result.root } };
+        val target_first <- syntax_first(nodes, result.used, indexed.target);
+        val input_first <- syntax_first(nodes, result.used, operands.input.index);
+        val index_first <- syntax_first(nodes, result.used, indexed.index);
+        # Bind ordinary arguments in receiver, value, selector order.
+        append_argument(nodes, result, target_first, syntax_past(nodes, result.used, indexed.target),
+            no_node(), indexed.target, false, target_first);
+        if (result.diagnostic != 0:UInt8) return;
+        append_argument(nodes, result, input_first, past, result.root, operands.input.index, false, input_first);
+        if (result.diagnostic != 0:UInt8) return;
+        append_argument(nodes, result, index_first, syntax_past(nodes, result.used, indexed.index),
+            result.root, indexed.index, false, index_first);
+        if (result.diagnostic != 0:UInt8) return;
+        arguments = make LinkTo { node <- make NodeId { revision <- result.revision; index <- result.root } };
+        {}
+    };
+    append_syntax_node(nodes, result, first, past, make Transfer {
+        operands <- operands; indexed_callee <- callee; indexed_arguments <- arguments
+    })
 }
 
 func parse_expression_at(source:const SourceBytes in S, tokens:const Tokens in T,

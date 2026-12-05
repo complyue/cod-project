@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Prepare fixed indexed value transfers in written order
+
+<a id="k-fixed-indexed-value-transfer-20261204"></a>
+**K-FIXED-INDEXED-VALUE-TRANSFER-20261204.** The seed and checked booter route an admitted closed product's single-selector transfer through its fixed free `([]<-)` method. Bracket and explicit calls bind the same formal order and keep their distinct preparation orders. The linked vector records traces 12 and 21 and writes revision 17 at both pointer widths, including after forced relocation. A refused selector skips the RHS and leaves the existing row intact. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#generic-named-array-members) · [Index families](design/DesignAuthorityRegistry.md#d-30-index-families)
+
 ## 2026-12-04 — Return borrowed rows from a generic indexed read
 
 <a id="k-generic-borrowed-indexed-read-20261204"></a>

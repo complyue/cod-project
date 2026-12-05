@@ -492,17 +492,26 @@ func skip_trivia(source:const SourceBytes in S, first:UInt64, past:UInt64) -> UI
     return past;
 }
 
-export func indexed_read_name(source:const SourceBytes in S, first:UInt64, past:UInt64) -> bool
+export enum IndexedOperator:UInt8 { NoIndexedOperator, IndexedReadOperator, IndexedTransferOperator, }
+
+export func indexed_operator(source:const SourceBytes in S, first:UInt64, past:UInt64) -> IndexedOperator
     where {const owner S} {
-    if (first >= past || past > len(source) || past - first < 2:UInt64 || source[first] != LEFT_BRACKET) return false;
+    if (first >= past || past > len(source) || past - first < 2:UInt64 || source[first] != LEFT_BRACKET)
+        return NoIndexedOperator:IndexedOperator;
     val close <- skip_trivia(source, first + 1:UInt64, past);
-    return close == past - 1:UInt64 && source[close] == RIGHT_BRACKET
+    if (close == past || source[close] != RIGHT_BRACKET) return NoIndexedOperator:IndexedOperator;
+    if (close == past - 1:UInt64) return IndexedReadOperator:IndexedOperator;
+    val suffix <- skip_trivia(source, close + 1:UInt64, past);
+    if (past - suffix == 2:UInt64 && source[suffix] == LESS_THAN && source[suffix + 1:UInt64] == MINUS)
+        return IndexedTransferOperator:IndexedOperator;
+    return NoIndexedOperator:IndexedOperator
 }
 
 export func same_resource_name(left:const SourceBytes in L, first:UInt64, past:UInt64,
     right:const SourceBytes in R, other_first:UInt64, other_past:UInt64) -> bool where {const owner L, const owner R} {
-    return same_bytes(left, first, past, right, other_first, other_past) ||
-        (indexed_read_name(left, first, past) && indexed_read_name(right, other_first, other_past))
+    if (same_bytes(left, first, past, right, other_first, other_past)) return true;
+    val form <- indexed_operator(left, first, past);
+    return form != NoIndexedOperator:IndexedOperator && form == indexed_operator(right, other_first, other_past)
 }
 
 func name_end(source:const SourceBytes in S, first:UInt64, past:UInt64) -> UInt64 where {const owner S} {
