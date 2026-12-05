@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Raise authored zero-based bounds errors in the checked booter
+
+<a id="k-checked-authored-bounds-errors-20261205"></a>
+**K-CHECKED-AUTHORED-BOUNDS-ERRORS-20261205.** An ordinary checked callable can throw the canonical `IndexOutOfBoundsError(index, length)` through its imported name or an alias. The linked controls verify written operand order, abrupt first-operand completion, protected callback delivery and identical authored failure behavior with either builtin bounds setting. The generic vector guard and the bounded-range constructor remain open. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#quoted-statement-guards-in-bootstrap) · [P-871](design/DesignAuthorityRegistry.md#p-871)
+
 ## 2026-12-04 — Preserve generated bounds failure details in the checked booter
 
 <a id="k-checked-bounds-failure-outcomes-20261204"></a>

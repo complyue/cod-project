@@ -1,6 +1,6 @@
 using "./NameResolution.cod" { owned_region_binding, region_identity, callable_binding, bound_dbmr_publication };
 using "./OperandChecking.cod" { region_consumption_link, region_publication_retry };
-using "./OperandChecking.cod" { checks_text_assertion, operand_text_intrinsic };
+using "./OperandChecking.cod" { checks_text_assertion, operand_text_intrinsic, authored_bounds_call };
 using "./OperandChecking.cod" { case_item_status, case_match_kind, case_body_use, case_end_reachability, arithmetic_call_kind };
 using "./OperandChecking.cod" { array_bounds_checked, has_byte_place, has_local_handle_loan, has_scoped_aggregate_loan, raw_layout_use, raw_layout_counted };
 using "./OperandChecking.cod" array_slot_loan;
@@ -1640,6 +1640,14 @@ func check_throw_completion(nodes:const ExprNodes in N, names:const NameBindings
     where {const owner N, const owner B, const owner L, const owner F, owner X} {
     ref operand = make UInt64 { no_node() };
     if (!direct_operand(nodes, revision, used, at, false, operand)) return invalid_completion_tree();
+    if (operand != no_node()) {
+        val construction <- ungrouped(nodes, revision, used, operand);
+        if (authored_bounds_call(names, facts, construction)) {
+            if (!can_continue(sites, construction)) return 0:UInt8;
+            return route_failure(nodes, names, links, facts, sites, at, used, revision,
+                index_out_of_bounds_identity(), 0:UInt8, definite_failure())
+        };
+    };
     val incoming <- sites[at].incoming_handler;
     if (incoming == no_node())
         return if (operand == no_node()) { missing_rethrow_context() } else { unproved_throw_operand() };

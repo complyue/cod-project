@@ -19,6 +19,7 @@ using "./../semantics/OperandChecking.cod" {
 using "./../semantics/OperandChecking.cod" { has_byte_place, uses_c_record_storage };
 using "./../semantics/OperandChecking.cod" { is_raw_array_element, array_slot_alias };
 using "./../semantics/OperandChecking.cod" { selected_arithmetic_call, builtin_arithmetic_call, builtin_arithmetic_operation, ordinary_argument_value };
+using "./../semantics/OperandChecking.cod" { authored_bounds_call, first_bounds_argument };
 using "./../providers" ABIStorageRows;
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./../syntax/ParserStorage.cod" { ReservationInitializerSites, inspect_reservation_initializer, AssertionSites, inspect_type_assertion };
@@ -5114,15 +5115,47 @@ func lower_fitted_initializer(nodes:const ExprNodes in N, names:const NameBindin
         16:UInt64, stride, layout, packed, no_node(), layout != no_node())
 }
 
+func raise_compact_bounds(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    index:UInt64, count:UInt64, source_offset:UInt64) -> void where {owner C, owner P, owner R} {
+    source_failure(code, plan, index_out_of_bounds_identity(), source_offset);
+    emit(code, plan, compact_bounds_failure(), index, count);
+    finish_block(code, plan, state, state.exception_target)
+}
+
+func lower_raise_value(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64, operand:UInt64) -> void
+    where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
+        owner C, owner P, owner R} {
+    val constructor <- ungrouped(nodes, state.syntax_revision, at, operand);
+    if (!authored_bounds_call(names, facts, constructor)) {
+        lower_caught_raise(code, plan, state);
+        return
+    };
+    ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    if (inspect_invocation(nodes, state.syntax_revision, state.syntax_used, constructor, call) != OrdinaryInvocation) {
+        plan.diagnostic <- invalid_native_module();
+        return
+    };
+    val first <- first_bounds_argument(nodes, state.syntax_revision, state.syntax_used, call.arguments);
+    if (first == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+    prepare_arguments(nodes, names, links, interfaces, facts, sites, code, plan, state, first, false);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    val source_offset <- syntax_first(nodes, state.syntax_used, at);
+    val name <- ungrouped(nodes, state.syntax_revision, constructor, call.callee);
+    command(code, plan, exception_name(), index_out_of_bounds_identity(), source_offset,
+        syntax_first(nodes, state.syntax_used, name), syntax_past(nodes, state.syntax_used, name));
+    plan.exception_names <- plan.exception_names + 1:UInt64;
+    raise_compact_bounds(code, plan, state, slot(first), slot(call.arguments), source_offset)
+}
+
 func guard_bounds(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
     condition:UInt64, index:UInt64, count:UInt64, source_offset:UInt64) -> void where {owner C, owner P, owner R} {
     val ready <- new_block(plan);
     val failed <- new_block(plan);
     command(code, plan, branch_equal(), condition, 1:UInt64, ready, failed);
     position(code, plan, state, failed);
-    source_failure(code, plan, index_out_of_bounds_identity(), source_offset);
-    emit(code, plan, compact_bounds_failure(), index, count);
-    finish_block(code, plan, state, state.exception_target);
+    raise_compact_bounds(code, plan, state, index, count, source_offset);
     position(code, plan, state, ready)
 }
 
@@ -7797,7 +7830,14 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 };
                 (RaisePending) -> { lower_caught_raise(code, plan, state); return; };
                 (NamedThrow) -> { plan.diagnostic <- native_unsupported(); return };
-                (RaiseValue) -> { lower_caught_raise(code, plan, state); return; };
+                (RaiseValue { val operand <- exception_value, }) -> {
+                    if (!published_syntax_id(nodes, state.syntax_revision, at, operand)) {
+                        plan.diagnostic <- invalid_native_module();
+                        return
+                    };
+                    lower_raise_value(nodes, names, links, interfaces, facts, sites, code, plan, state, at, operand.index);
+                    return
+                };
                 (BooleanLiteral { val truth <- truth, }) -> {
                     emit(code, plan, word_constant(), slot(at), if (truth) { 1:UInt64 } else { 0:UInt64 });
                     return;

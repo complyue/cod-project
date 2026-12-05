@@ -586,11 +586,13 @@ static LLVMValueRef cod_llvm_raw_name(cod_llvm_construction *state, cod_llvm_lit
 }
 
 static void cod_llvm_report_named_failure(cod_llvm_construction *state, LLVMValueRef printer,
-    LLVMValueRef category, LLVMValueRef site, LLVMValueRef owner, bool terminal, LLVMBasicBlockRef next) {
+    LLVMValueRef category, LLVMValueRef site, LLVMValueRef owner, LLVMValueRef requested,
+    LLVMValueRef available, bool terminal, LLVMBasicBlockRef next) {
   if (!state->exception_name_count) return;
   cod_llvm_session *session = state->session;
   LLVMBuilderRef builder = session->builder;
   LLVMValueRef name = LLVMConstNull(state->pointer);
+  LLVMValueRef qualification = LLVMConstNull(state->pointer);
   LLVMValueRef source = LLVMConstNull(state->pointer);
   LLVMValueRef offset = cod_llvm_word(state, 0);
   for (size_t i = 0; i < state->exception_name_count; ++i) {
@@ -598,7 +600,20 @@ static void cod_llvm_report_named_failure(cod_llvm_construction *state, LLVMValu
     LLVMValueRef match_category = LLVMBuildICmp(builder, LLVMIntEQ, category, cod_llvm_word(state, entry->category), "");
     LLVMValueRef match_site = LLVMBuildICmp(builder, LLVMIntEQ, site, cod_llvm_word(state, entry->site), "");
     LLVMValueRef match = LLVMBuildAnd(builder, match_category, match_site, "");
-    name = LLVMBuildSelect(builder, match, cod_llvm_raw_name(state, entry->spelling), name, "");
+    LLVMValueRef display;
+    if (entry->category == COD_LLVM_EXCEPTION_index_out_of_bounds) {
+      static const char unqualified[] = "IndexOutOfBoundsError";
+      const bool alias = entry->spelling.size != sizeof(unqualified) - 1 ||
+          memcmp(entry->spelling.bytes, unqualified, sizeof(unqualified) - 1) != 0;
+      display = alias ? cod_llvm_raw_name(state, entry->spelling)
+          : LLVMBuildGlobalStringPtr(builder, "std:exceptions::IndexOutOfBoundsError", "");
+      LLVMValueRef suffix = LLVMBuildGlobalStringPtr(builder,
+          alias ? " (std:exceptions::IndexOutOfBoundsError)" : "", "");
+      qualification = LLVMBuildSelect(builder, match, suffix, qualification, "");
+    } else {
+      display = cod_llvm_raw_name(state, entry->spelling);
+    }
+    name = LLVMBuildSelect(builder, match, display, name, "");
     source = LLVMBuildSelect(builder, match, LLVMBuildGlobalStringPtr(builder, entry->source, ""), source, "");
     offset = LLVMBuildSelect(builder, match, cod_llvm_word(state, entry->offset), offset, "");
   }
@@ -608,8 +623,15 @@ static void cod_llvm_report_named_failure(cod_llvm_construction *state, LLVMValu
   LLVMPositionBuilderAtEnd(builder, named);
   LLVMTypeRef i32 = LLVMInt32TypeInContext(session->context);
   LLVMValueRef format = LLVMBuildGlobalStringPtr(builder, "%s: byte %" PRIu64 ": unhandled CoD exception %s\n", "");
-  LLVMValueRef args[] = {LLVMConstInt(i32, 2, 0), format, source, offset, name};
-  LLVMBuildCall2(builder, LLVMGlobalGetValueType(printer), printer, args, 5, "");
+  if (state->bounds_words) {
+    LLVMValueRef bounds_format = LLVMBuildGlobalStringPtr(builder,
+        "%s: byte %" PRIu64 ": uncaught %s%s (requested=%" PRIu64 ", available=%" PRIu64
+        ", bounds=0 .. %" PRIu64 ")\n", "");
+    format = LLVMBuildSelect(builder, cod_llvm_is_bounds(state, category), bounds_format, format, "");
+  }
+  LLVMValueRef args[] = {LLVMConstInt(i32, 2, 0), format, source, offset, name,
+      qualification, requested, available, available};
+  LLVMBuildCall2(builder, LLVMGlobalGetValueType(printer), printer, args, state->bounds_words ? 9 : 5, "");
   cod_llvm_finish_failure(state, owner, terminal, next);
   LLVMPositionBuilderAtEnd(builder, unnamed);
 }
@@ -627,7 +649,7 @@ static void cod_llvm_report_uncaught(cod_llvm_construction *state, LLVMValueRef 
     LLVMValueRef site, LLVMValueRef owner, LLVMValueRef requested, LLVMValueRef available,
     bool terminal, LLVMBasicBlockRef next) {
   LLVMValueRef printer = cod_llvm_diagnostic_printer(state);
-  cod_llvm_report_named_failure(state, printer, category, site, owner, terminal, next);
+  cod_llvm_report_named_failure(state, printer, category, site, owner, requested, available, terminal, next);
   if (state->unit_count == 1)
     cod_llvm_report_failure(state, printer, category, site, owner, requested, available, terminal, next);
   else cod_llvm_report_unit_failure(state, printer, category, site, owner, requested, available, terminal, next);
@@ -2137,8 +2159,10 @@ static bool cod_llvm_measure_units(const cod_llvm_command_unit *units, size_t co
 
 static bool cod_llvm_collect_exception_name(cod_llvm_construction *state, const cod_llvm_command_unit *unit,
     uint64_t site_base, cod_llvm_command command) {
-  if (!state->owned_outcomes || !unit->source_name || !*unit->source_name ||
-      command.a < 256 || command.a >= COD_LLVM_FIRST_FATAL_CATEGORY ||
+  const bool bounds = command.a == COD_LLVM_EXCEPTION_index_out_of_bounds;
+  const bool category_valid = bounds ? state->bounds_words >= COD_LLVM_COMPACT_BOUNDS_WORDS :
+      state->owned_outcomes && command.a >= 256 && command.a < COD_LLVM_FIRST_FATAL_CATEGORY;
+  if (!category_valid || !unit->source_name || !*unit->source_name ||
       command.b >= unit->source_size || command.c == 0 || command.c > unit->literal_count || command.d ||
       state->exception_name_count == state->exception_name_capacity) return false;
   const cod_llvm_literal_spelling name = unit->literals[command.c - 1];

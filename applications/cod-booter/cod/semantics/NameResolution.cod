@@ -605,6 +605,7 @@ export func intrinsic_array_family() -> UInt8 { return 69:UInt8 }
 export func static_array_literal_binding() -> UInt8 { return 70:UInt8 }
 export func layout_nbytes_spelling() -> UInt8 { return 71:UInt8 }
 export func layout_alignment_spelling() -> UInt8 { return 72:UInt8 }
+export func raised_call_operand() -> UInt8 { return 73:UInt8 }
 export func static_text_owner() -> UInt64 { return no_node() - 1:UInt64 }
 
 export func bound_dbmr_publication(names:const NameBindings in B, at:UInt64) -> bool where {const owner B} {
@@ -2793,6 +2794,17 @@ func resolve_constructing_throw(source:const SourceBytes in S, nodes:const ExprN
     resolve_record_fields(source, nodes, bindings, work, state, at, syntax.fields, false);
 }
 
+func remember_raised_call(nodes:const ExprNodes in N, bindings:NameBindings in B,
+    operand:UInt64, revision:UInt64, used:UInt64) -> void where {const owner N, owner B} {
+    val use <- ungrouped(nodes, revision, used, operand);
+    ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    if (bindings[use].kind == 0:UInt8 &&
+        direct_invocation(nodes, revision, used, use, call) == DirectInvocationReady &&
+        bindings[ungrouped(nodes, revision, used, call.callee)].kind == ordinary_selection()) {
+        (bindings[use].kind <- raised_call_operand()):void
+    };
+}
+
 export func has_exception_parent(nodes:const ExprNodes in N, bindings:const NameBindings in B,
                                  form:UInt64, revision:UInt64, used:UInt64) -> bool where {const owner N, const owner B} {
     ref declaration = make DeclarationSites {
@@ -4203,6 +4215,9 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     at); return; };
                 (RaiseValue { val operand <- exception_value, }) -> {
                     resolve_child_expression(source, nodes, bindings, work, state, at, operand);
+                    if (state.diagnostic == 0:UInt8) {
+                        remember_raised_call(nodes, bindings, operand.index, state.syntax_revision, state.syntax_used)
+                    };
                     return;
                 };
                 (NullLiteral { val owner_name <- owner_name, }) -> {
