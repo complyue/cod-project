@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Verify visit-vector growth through published rows
+
+<a id="k-visit-vector-prefix-20261205"></a>
+**K-VISIT-VECTOR-PREFIX-20261205.** Audit W18 traced [insertion and indexed reads](https://github.com/complyue/cod-project/blob/208a7d1433d4e8c03302bee71e97d5cd2f268b84/applications/cod-booter/cod/graph/ModuleIndex.cod#L150) and the [bundled filled growth operation](https://github.com/complyue/cod-project/blob/208a7d1433d4e8c03302bee71e97d5cd2f268b84/cod/library/reuse/vector/__modu__.cod#L73). Under the [delegated booter architecture](#h-compiler-layers-20261122), [module graph r113](applications/cod-booter/docs/ModuleGraph.md#checking-growth-of-the-module-visit-vector) qualifies acceptance by the initialized prefix, logical membership and publication on success. A future private raw path must preserve backing readiness, owner/manager selection and failure order. The existing filled operation still initializes every slot.
+
 ## 2026-12-05 — Compose package lookup and diagnostic paths in CoD
 
 <a id="k-cod-package-path-composition-20261205"></a>
