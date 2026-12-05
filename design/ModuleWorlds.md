@@ -678,7 +678,7 @@ For example, a receiver may use A, define local C, and declare type disjoint A, 
 
 ## Type-level programming through mixin
 
-The [quoted option guard](TypeLevelProgramming.md#selecting-ordinary-statements-with-an-option) applies in an ordinary module, including a bundled library. The compiler reads the entire source and binds and checks the statements selected for the artifact. This first bootstrap use works independently of mixin instantiation.
+The [quoted option guard](TypeLevelProgramming.md#selecting-ordinary-statements-with-an-option) applies in an ordinary module, including a bundled library. The type-level expression takes the parsed `CodeBlock` as an argument. The compiler reads the entire source and binds and checks the statements selected for the artifact. This first bootstrap use works independently of mixin instantiation.
 
 A mixin takes effect in the receiving module’s world. In the production design, type-level programs use the graph established by ordinary module analysis and can contribute to the final fused world. The [standalone design](TypeLevelProgramming.md) describes the [evaluation engine](TypeLevelProgramming.md#type-evaluation-engine), [module parameters and nominal identity](TypeLevelProgramming.md#module-parameters-and-nominal-identity), [prefix projections](TypeLevelProgramming.md#product-kinds-and-prefix-projections), and [proposed equations](TypeLevelProgramming.md#quoted-expressions-and-proposed-equation-blocks).
 
