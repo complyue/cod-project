@@ -1,8 +1,10 @@
 # CoD exception control and regional cleanup
 
-Design revision: 167 · Recorded: 2026-12-05 · Status: confirmed bounded exception, lifecycle, scope, defer and return contracts; full-scope control and live lexical input contracts; current implementation availability is recorded in the source capability reference.
+Design revision: 168 · Recorded: 2026-12-05 · Status: confirmed bounded exception, lifecycle, scope, defer and return contracts; full-scope control and live lexical input contracts; current implementation availability is recorded in the source capability reference.
 
 ## Design authority
+
+R168 records the unchecked [slice-construction failure](DesignAuthorityRegistry.md#p-873). R167 is **continued** for bounds reports over a successfully constructed domain. [User decision](../CHANGELOG.md#h-zero-slice-step-20261205)
 
 R167 applies the [range/slice split](DesignAuthorityRegistry.md#p-872) to [logical index bounds](#logical-index-bounds). R166 is **continued** for the original coordinate, public domain and zero-based shorthand. A fully bounded slice represents a stepped domain. [User decision](../CHANGELOG.md#h-range-slice-split-20261205)
 
@@ -169,6 +171,7 @@ For currently implemented categories, the [compiler descriptors](../cod/lang_exc
 | BackingIOError | Unchecked | Filesystem I/O fault during acquisition or growth of private DBMR backing |
 | RegionCapacityExceededError | Unchecked | Category/vocabulary; source regional construction remains outside the current compiler slice |
 | InvalidCapacityError | Unchecked | Category/vocabulary; source regional construction remains outside the current compiler slice |
+| InvalidSliceStepError | Unchecked | Design contract for an explicit zero step during slice construction |
 | IndexOutOfBoundsError | Unchecked | Bounds checks for indexed access. Cause-link absence uses ordinary pointer rules. |
 | UnexpectedCaseError | Unchecked, freshly constructed by an explicit throwing catch-all arm | Design only |
 | MissingReturnError | Unchecked | Required-value fallthrough |
@@ -880,6 +883,8 @@ The current source compiler exposes `--no-bounds-checks` for an entire compiled 
 Acceptance requires default no-throws invocation, optional catch with normal cleanup, empty/boundary accesses, preserved operand effects, consistent read/write/view behavior, proven check elision, and an explicit opt-out affecting only its chosen bounds checks. Opt-out acceptance must not assert a particular result from invalid unchecked execution. Current capability evidence must distinguish implemented source/native indexing paths from the remaining acceptance scope.
 
 ### Logical index bounds
+
+In a sheet reader, `throw IndexOutOfBoundsError(row, first ..= last by advance)` first prepares the row and its domain. If `advance` evaluates to zero, constructing the domain raises `InvalidSliceStepError` before the enclosing throw. Callers can catch this canonical unchecked error from `std:exceptions` using ordinary exception handling and cleanup. [Slice construction](RangedForAndGenerators.md#intervals-and-stepped-selections)
 
 A library can write `throw IndexOutOfBoundsError(index, bounds)` with the offending index and either a `Range` or a fully bounded `Slice` describing the valid axis. An open slice requires the library to resolve its omitted endpoints first. Evaluate the two operands once in written order. Preserve the index, start, stop and endpoint convention, along with the slice’s step when present. The report gives the offending value and both limits in the public coordinates of the failed operation. For example, if the valid indices are 1, 3 and 5, the error can report `4` against `1 ..= 5 by 2`. For a dense interval, constructing the bounds requires only its coordinates. A caller inspecting or reporting the failure after unwinding sees the original values, even if cleanup has changed the container.
 
