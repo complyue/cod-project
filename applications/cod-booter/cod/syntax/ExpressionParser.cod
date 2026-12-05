@@ -3155,8 +3155,18 @@ func parse_postfix(source:const SourceBytes in S, tokens:const Tokens in T,
 
 func prefix_end(source:const SourceBytes in S, tokens:const Tokens in T, first:UInt64, past:UInt64) -> UInt64
     where {const owner S, const owner T} {
+    val op:UInt8 <- 0:UInt8;
+    val digits <- first;
     for (at in first .. past) {
-        if (punct_at(source, tokens, at, past) != EXCLAMATION && !not_word(source, tokens[at])) return at;
+        (op <- punct_at(source, tokens, at, past)):void;
+        if (op == MINUS) {
+            digits <- at + 1:UInt64;
+            # An adjacent sign belongs to the literal, including its type annotation.
+            if (digits < past && tokens[at].past == tokens[digits].first &&
+                (tokens[digits].kind == integer_literal() || tokens[digits].kind == real_literal())) return at
+        } else {
+            if (op != PLUS && op != EXCLAMATION && !not_word(source, tokens[at])) return at
+        }
     };
     return past;
 }
@@ -3166,6 +3176,23 @@ func append_negation(nodes:ExprNodes in A, result:ParseResult in R, first:UInt64
     append_syntax_node(nodes, result, first, syntax_past(nodes, result.used, operand), make Negation {
         operand <- make NodeId { revision <- result.revision; index <- operand; };
     });
+}
+
+# Prefix arithmetic has the same written operand and callable name as an ordinary call.
+func append_arithmetic_prefix(nodes:ExprNodes in A, result:ParseResult in R,
+    first:UInt64, past:UInt64, operand:UInt64) -> void where {owner A, owner R} {
+    append_syntax_node(nodes, result, first, past, make NameReference {});
+    if (result.diagnostic != 0:UInt8) return;
+    val callee <- result.root;
+    val finish <- syntax_past(nodes, result.used, operand);
+    append_argument(nodes, result, syntax_first(nodes, result.used, operand), finish, no_node(), operand, false, no_node());
+    if (result.diagnostic != 0:UInt8) return;
+    val argument <- result.root;
+    append_syntax_node(nodes, result, first, finish, make Call {
+        callee <- make NodeId { revision <- result.revision; index <- callee; };
+        argument_tail <- make NodeId { revision <- result.revision; index <- argument; };
+        opening <- first;
+    })
 }
 
 func parse_prefix(source:const SourceBytes in S, tokens:const Tokens in T,
@@ -3180,10 +3207,16 @@ func parse_prefix(source:const SourceBytes in S, tokens:const Tokens in T,
     if (result.diagnostic != 0:UInt8) return;
     val prefix <- primary;
     val operand <- no_node();
+    val op:UInt8 <- 0:UInt8;
     for (unused in first .. primary) {
         prefix <- prefix - 1:UInt64;
         operand <- result.root;
-        append_negation(nodes, result, tokens[prefix].first, operand);
+        (op <- punct_at(source, tokens, prefix, past)):void;
+        if (op == PLUS || op == MINUS) {
+            append_arithmetic_prefix(nodes, result, tokens[prefix].first, tokens[prefix].past, operand)
+        } else {
+            append_negation(nodes, result, tokens[prefix].first, operand)
+        };
         if (result.diagnostic != 0:UInt8) return;
     };
 }

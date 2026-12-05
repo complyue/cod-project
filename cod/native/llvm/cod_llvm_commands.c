@@ -546,6 +546,7 @@ static void cod_llvm_report_failure(cod_llvm_construction *state, LLVMValueRef p
     [COD_LLVM_FAULT_ADD] = {"u64 addition overflow\n", "byte %" PRIu64 ": u64 addition overflow\n"},
     [COD_LLVM_FAULT_MULTIPLY] = {"u64 multiplication overflow\n", "byte %" PRIu64 ": u64 multiplication overflow\n"},
     [COD_LLVM_FAULT_SUBTRACT] = {"u64 subtraction overflow\n", "byte %" PRIu64 ": u64 subtraction overflow\n"},
+    [COD_LLVM_FAULT_I64_NEGATE] = {"i64 subtraction overflow\n", "byte %" PRIu64 ": i64 subtraction overflow\n"},
     [COD_LLVM_FAULT_ZERO_DIVISOR] = {"division by zero\n", "byte %" PRIu64 ": division by zero\n"},
     [COD_LLVM_FAULT_INVALID_NATIVE] = {"invalid native provider status\n", "byte %" PRIu64 ": invalid native provider status\n"},
     [COD_LLVM_FAULT_BYTE_ADD] = {"u8 addition overflow\n", "byte %" PRIu64 ": u8 addition overflow\n"},
@@ -1779,6 +1780,30 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
         LLVMValueRef value = LLVMBuildTrunc(builder, cod_llvm_read_word(state, b), type, "");
         LLVMBuildStore(builder, value, cod_llvm_read_address(state, a));
       }
+      return true;
+    }
+    case COD_LLVM_NEGATE_WORD: {
+      if (a >= slots || b >= slots || d >= slots || (c != 0 && c != 32 && c != 64)) return false;
+      LLVMValueRef input = cod_llvm_read_word(state, b);
+      LLVMValueRef status = cod_llvm_word(state, 0);
+      LLVMValueRef result;
+      if (c == 0) {
+        LLVMValueRef minimum = cod_llvm_word(state, UINT64_C(1) << 63);
+        LLVMValueRef overflow = LLVMBuildICmp(builder, LLVMIntEQ, input, minimum, "");
+        status = LLVMBuildSelect(builder, overflow, cod_llvm_word(state, cod_llvm_fatal_category(COD_LLVM_FAULT_I64_NEGATE)),
+                                 status, "");
+        result = LLVMBuildNeg(builder, input, "");
+      } else {
+        LLVMContextRef context = state->session->context;
+        LLVMTypeRef bits = c == 32 ? LLVMInt32TypeInContext(context) : state->word;
+        LLVMTypeRef real = c == 32 ? LLVMFloatTypeInContext(context) : LLVMDoubleTypeInContext(context);
+        if (c == 32) input = LLVMBuildTrunc(builder, input, bits, "");
+        LLVMValueRef negated = LLVMBuildFNeg(builder, LLVMBuildBitCast(builder, input, real, ""), "");
+        result = LLVMBuildBitCast(builder, negated, bits, "");
+        if (c == 32) result = LLVMBuildZExt(builder, result, state->word, "");
+      }
+      cod_llvm_write_word(state, a, result);
+      cod_llvm_write_word(state, d, status);
       return true;
     }
     case COD_LLVM_ADVANCE_WORDS: {

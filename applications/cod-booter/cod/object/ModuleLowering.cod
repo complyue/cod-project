@@ -1,4 +1,5 @@
-using "./NativeCommands.cod" { compact_bounds_failure, copy_bounds_failure, store_bounds_failure, load_bounds_failure, bounds_words, pending_bounds, call_bounds };
+using "./NativeCommands.cod" { compact_bounds_failure, copy_bounds_failure, store_bounds_failure, load_bounds_failure, bounds_words, pending_bounds, call_bounds, negate_word };
+using "./../semantics/OperandChecking.cod" { builtin_prefix_operation, negation_float_width };
 using "./InitializationChecking.cod" publish_initialization_commands;
 using "./DbmrObjectPlan.cod" { DbmrRecipes, DbmrOperationPlan, DbmrOperationPlans, first_dbmr_operation, prepare_dbmr_operations };
 using "./NativeCommands.cod" { NativeCommand, DbmrSchemaIds, dbmr_open, dbmr_publish };
@@ -2131,6 +2132,19 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
         plan.diagnostic <- invalid_native_module();
         return;
     };
+    val prefix <- builtin_prefix_operation(facts, at);
+    if (prefix != 0:UInt64) {
+        val operand <- ordinary_argument_value(nodes, state.syntax_used, state.syntax_revision, first_argument);
+        lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, operand);
+        if (!state.live || plan.diagnostic != 0:UInt8) return;
+        if (prefix == 1:UInt64) { emit(code, plan, copy_word(), slot(at), slot(operand)) }
+        else {
+            val width <- negation_float_width(facts, at);
+            command(code, plan, negate_word(), slot(at), slot(operand), width, arithmetic_fault());
+            if (width == 0:UInt64) { route_arithmetic_fault(code, plan, state, first) }
+        };
+        return
+    };
     if (arithmetic_call_kind(facts, at) == builtin_arithmetic_call()) {
         val second <- links[first_argument].next;
         ref binary = make BinarySites {
@@ -2529,6 +2543,11 @@ func lower_arithmetic(code:NativeCommands in C, plan:NativePlan in P, state:Lowe
                       operator_at:UInt64)
     -> void where {owner C, owner P, owner R} {
     command(code, plan, opcode, output, left, right, arithmetic_fault());
+    route_arithmetic_fault(code, plan, state, operator_at)
+}
+
+func route_arithmetic_fault(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    operator_at:UInt64) -> void where {owner C, owner P, owner R} {
     val ready <- new_block(plan);
     val failed <- new_block(plan);
     command(code, plan, branch_equal(), arithmetic_fault(), 0:UInt64, ready, failed);

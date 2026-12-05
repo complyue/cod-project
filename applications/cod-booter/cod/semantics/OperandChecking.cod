@@ -507,6 +507,23 @@ export func arithmetic_call_kind(facts:const OperandFacts in F, at:UInt64) -> UI
     return if (code >= 2:UInt64) { 2:UInt64 } else { code }
 }
 
+func prefix_plus_code() -> UInt64 { return 7:UInt64 }
+func prefix_minus_code() -> UInt64 { return 8:UInt64 }
+
+export func builtin_prefix_operation(facts:const OperandFacts in F, at:UInt64) -> UInt64 where {const owner F} {
+    val code <- facts[at].operation_checks / 16777216:UInt64 % 256:UInt64;
+    return if (code == prefix_plus_code()) { 1:UInt64 } else {
+        if (code == prefix_minus_code()) { 2:UInt64 } else { 0:UInt64 }
+    }
+}
+
+export func negation_float_width(facts:const OperandFacts in F, at:UInt64) -> UInt64 where {const owner F} {
+    val kind <- scalar_representation(facts, at);
+    return if (kind == scalar_f32()) { 32:UInt64 } else {
+        if (kind == scalar_f64()) { 64:UInt64 } else { 0:UInt64 }
+    }
+}
+
 export func builtin_arithmetic_operation(facts:const OperandFacts in F, at:UInt64) -> ArithmeticOperation
     where {const owner F} {
     val code <- facts[at].operation_checks / 16777216:UInt64 % 256:UInt64;
@@ -11198,13 +11215,14 @@ func arithmetic_signature(nodes:const ExprNodes in N, links:const NameWork in L,
         failure != no_node() || !fixed_value_clauses(nodes, callable.signature, used, revision, false) ||
         !callable_formals(nodes, revision, used, definition, first) || first >= used) return false;
     val second <- links[first].next;
-    if (second >= used || links[second].next != no_node() || facts[definition].reception != independent_value())
-        return false;
+    if ((second != no_node() && (second >= used || links[second].next != no_node())) ||
+        facts[definition].reception != independent_value()) return false;
     val result <- facts[definition].kind;
     if (unsigned_rank(result) == 0:UInt8 && result != independent_product_bits()) return false;
     ref left = make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
     ref right = make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
-    if (!arithmetic_formal(facts, first, left) || !arithmetic_formal(facts, second, right)) return false;
+    if (!arithmetic_formal(facts, first, left) ||
+        (second != no_node() && !arithmetic_formal(facts, second, right))) return false;
     signature.left.kind <- left.kind;
     signature.left.module <- left.module;
     signature.left.identity <- left.identity;
@@ -11380,8 +11398,10 @@ func arithmetic_applicability(facts:const OperandFacts in F, at:UInt64, formal:c
 func consider_arithmetic(facts:const OperandFacts in F, left:UInt64, right:UInt64,
     first:const OperatorOperand in A, second:const OperatorOperand in B, definition:UInt64, row:InterfaceRow,
     choices:ArithmeticChoices in R) -> void where {const owner F, const owner A, const owner B, owner R} {
+    if ((right == no_node()) != (second.kind == 0:UInt8)) return;
     val left_match <- arithmetic_applicability(facts, left, first);
-    val right_match <- arithmetic_applicability(facts, right, second);
+    # A unary signature has no right operand to rank.
+    val right_match <- if (right == no_node()) { 2:UInt8 } else { arithmetic_applicability(facts, right, second) };
     if (left_match == 0:UInt8 || right_match == 0:UInt8) return;
     val position <- 2:UInt64 * ((left_match - 1:UInt8):UInt64) + ((right_match - 1:UInt8):UInt64);
     if (choices[position].definition != no_node() || choices[position].interface != (no_node()):InterfaceRow) {
@@ -11496,6 +11516,31 @@ func prepare_arithmetic_operand(nodes:const ExprNodes in N, facts:OperandFacts i
     return 0:UInt8
 }
 
+func check_builtin_prefix_arithmetic(nodes:const ExprNodes in N, links:const NameWork in L,
+    facts:OperandFacts in F, at:UInt64, operand:UInt64, operation:UInt8, used:UInt64, revision:UInt64)
+    -> UInt8 where {const owner N, const owner L, owner F} {
+    if (operation != 1:UInt8 && operation != 2:UInt8) return wrong_argument_count();
+    if (facts[operand].kind == unresolved_integer()) {
+        # The builtin fallback has no peer to determine the numeral's type.
+        val literal <- ungrouped(nodes, revision, used, operand);
+        val magnitude <- facts[operand].value_bits;
+        val selected <- default_integer_kind(links, links[literal].numeric_defaults, magnitude, false);
+        if (selected == 0:UInt8) return no_numeric_default_fits();
+        val problem <- write_integer_operand(facts, operand, selected, magnitude, false);
+        if (problem != 0:UInt8) return problem
+    };
+    val kind <- facts[operand].kind;
+    val backing <- scalar_representation(facts, operand);
+    if (kind == opaque_brand_type() ||
+        (backing != scalar_i64() && !(operation == 2:UInt8 && floating_scalar(backing))))
+        return wrong_operand_type();
+    val diagnostic <- require_typed_bits(nodes, facts, operand, kind);
+    if (diagnostic != 0:UInt8) return diagnostic;
+    set_bits_result(facts, at, operand);
+    set_arithmetic_call(facts, at, if (operation == 1:UInt8) { prefix_plus_code() } else { prefix_minus_code() });
+    return 0:UInt8
+}
+
 func check_arithmetic_use(nodes:const ExprNodes in N, names:const NameBindings in B,
     links:const NameWork in L, selected:const SelectedExports in E, facts:OperandFacts in F,
     interfaces:const ModuleInterfaces in I, published:UInt64, at:UInt64, callee:UInt64,
@@ -11503,8 +11548,9 @@ func check_arithmetic_use(nodes:const ExprNodes in N, names:const NameBindings i
     used:UInt64, revision:UInt64) -> UInt8 where {const owner N, const owner B, const owner L, const owner E, owner F, const owner I, const owner P} {
     val left <- binary.left_operand;
     val right <- binary.right_operand;
-    if (left >= at || right >= at) return invalid_operand_tree();
-    if (facts[left].kind == never_result() || facts[right].kind == never_result()) {
+    val unary <- right == no_node();
+    if (left >= at || (!unary && right >= at)) return invalid_operand_tree();
+    if (facts[left].kind == never_result() || (!unary && facts[right].kind == never_result())) {
         set_result(facts, at, never_result());
         return 0:UInt8
     };
@@ -11561,6 +11607,10 @@ func check_arithmetic_use(nodes:const ExprNodes in N, names:const NameBindings i
         predecessor, used, revision, choice);
     if (diagnostic != 0:UInt8) return diagnostic;
     if (choice.definition == no_node() && choice.interface == (no_node()):InterfaceRow) {
+        if (unary) {
+            diagnostic <- check_builtin_prefix_arithmetic(nodes, links, facts, at, left, operation, used, revision);
+            return if (diagnostic != 0:UInt8 && previous) { missing_preceding_operator() } else { diagnostic }
+        };
         diagnostic <- check_numeric_expression(nodes, facts, at, binary);
         if (diagnostic != 0:UInt8) return if (previous) { missing_preceding_operator() } else { diagnostic };
         if (first_argument != no_node()) { set_arithmetic_call(facts, at, (operation:UInt64) + 1:UInt64) };
@@ -11598,8 +11648,10 @@ func check_arithmetic_use(nodes:const ExprNodes in N, names:const NameBindings i
     };
     diagnostic <- prepare_arithmetic_operand(nodes, facts, left, first_argument, parts.left);
     if (diagnostic != 0:UInt8) return diagnostic;
-    diagnostic <- prepare_arithmetic_operand(nodes, facts, right, second_argument, parts.right);
-    if (diagnostic != 0:UInt8) return diagnostic;
+    if (!unary) {
+        diagnostic <- prepare_arithmetic_operand(nodes, facts, right, second_argument, parts.right);
+        if (diagnostic != 0:UInt8) return diagnostic
+    };
     set_arithmetic_call(facts, at, selected_arithmetic_call());
     set_arithmetic_copies(facts, at, (if (parts.left.kind == prepared_product_argument()) { 1:UInt8 } else { 0:UInt8 }) +
         (if (parts.right.kind == prepared_product_argument()) { 2:UInt8 } else { 0:UInt8 }));
@@ -11613,15 +11665,17 @@ func check_written_arithmetic(nodes:const ExprNodes in N, names:const NameBindin
     where {const owner N, const owner B, const owner L, const owner E, owner F, const owner I} {
     ref first = make UInt64 { no_node() };
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
-    if (!first_sequence_entry(nodes, revision, used, tail, ArgumentSequence, first) ||
-        first >= used || links[first].next >= used || links[links[first].next].next != no_node())
+    if (!first_sequence_entry(nodes, revision, used, tail, ArgumentSequence, first) || first >= used)
         return wrong_argument_count();
     val second <- links[first].next;
+    val unary <- second == no_node();
+    if (!unary && (second >= used || links[second].next != no_node())) return wrong_argument_count();
     val left <- ordinary_argument_value(nodes, used, revision, first);
-    val right <- ordinary_argument_value(nodes, used, revision, second);
-    if (checked_ref_argument(nodes, first) || checked_ref_argument(nodes, second) ||
+    val right <- if (unary) { no_node() } else { ordinary_argument_value(nodes, used, revision, second) };
+    if (checked_ref_argument(nodes, first) ||
         inspect_sequence_entry(nodes, revision, used, first, entry) != ArgumentSequence || entry.item != left ||
-        inspect_sequence_entry(nodes, revision, used, second, entry) != ArgumentSequence || entry.item != right)
+        (!unary && (checked_ref_argument(nodes, second) ||
+            inspect_sequence_entry(nodes, revision, used, second, entry) != ArgumentSequence || entry.item != right)))
         return wrong_operand_type();
     ref binary = make BinarySites {
         left_operand <- left; right_operand <- right; operator_at <- syntax_first(nodes, used, callee);
@@ -14805,11 +14859,21 @@ func check_integer_operand(names:const NameBindings in B, links:const NameWork i
     };
     if (context == Int32FormalContext) { (kind <- scalar_i32()):void };
     if (context == (AnnotatedIntegerContext:IntegerContext)) { (kind <- declared_scalar(links[at].scalar_backing)):void };
-    if (context == (NoIntegerContext:IntegerContext) && links[at].numeric_defaults != no_node()) {
-        val selected <- integer_default_backing(links, links[at].numeric_defaults, magnitude, negative);
-        if (selected == 0:UInt8) return no_numeric_default_fits();
-        (kind <- declared_scalar(selected)):void
+    if (context == (NoIntegerContext:IntegerContext)) {
+        kind <- default_integer_kind(links, links[at].numeric_defaults, magnitude, negative);
+        if (kind == 0:UInt8) return no_numeric_default_fits()
     };
+    return write_integer_operand(facts, at, kind, magnitude, negative)
+}
+
+func default_integer_kind(links:const NameWork in L, defaults:UInt64, magnitude:UInt64, negative:bool)
+    -> UInt8 where {const owner L} {
+    if (defaults == no_node()) return scalar_i64();
+    return declared_scalar(integer_default_backing(links, defaults, magnitude, negative))
+}
+
+func write_integer_operand(facts:OperandFacts in F, at:UInt64, kind:UInt8, magnitude:UInt64, negative:bool)
+    -> UInt8 where {owner F} {
     val backing <- interface_scalar(kind);
     if (floating_scalar(kind)) {
         val width <- floating_width(kind);

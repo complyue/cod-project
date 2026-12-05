@@ -173,6 +173,7 @@ export data InterfacePayload =
     CheckedTextWriter { target_module:UInt64, target_identity:UInt64, out_of_memory:bool, } |
     SumInterface {} |
     ArithmeticFamily { predecessor:InterfaceRow, operation:UInt8, } |
+    # A zero right kind records a single-argument method.
     ArithmeticMethod { left:OperatorOperand, right:OperatorOperand, fixed_context:bool, entry_admitted:bool, } |
     NamedValueMethod { formal_kind:UInt8, entry_admitted:bool, operator_lookup:bool, } |
     ConstructorReference { defining_module:UInt64, declaration:UInt64, } |

@@ -2737,7 +2737,7 @@ class Parser {
     }
     // Group before attaching a sign. With Julia precedence and e = 2,
     // -2^e negates 2^e (-4), while (-2)^e squares -2 (4).
-    if (take("-") || take("!") || take("not")) {
+    if (take("-") || take("+") || take("!") || take("not")) {
       auto operand = expression(unary_precedence, attachment, owner_projection);
       if (token.text == "-") {
         auto *literal = operand.get();
