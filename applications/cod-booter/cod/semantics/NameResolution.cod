@@ -6224,19 +6224,23 @@ func publication_restricted_formal(nodes:const ExprNodes in N, work:const NameWo
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     ref first = make UInt64 { no_node() };
     ref syntax = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal };
+    ref type_parameter = make UInt64 { no_node() };
+    val generic <- false;
     val method <- definition;
     val parameter <- no_node();
     for (unused in 0:UInt64 .. used) {
         if (parameter != no_node()) {
             if (inspect_formal(nodes, revision, used, parameter, syntax) == OrdinaryFormal &&
                 (syntax.mode == OwningRegionFormal ||
-                 (syntax.mode == PointerFormal && formal_raw_target(nodes, revision, used, parameter))))
+                 (!generic && syntax.mode == PointerFormal && formal_raw_target(nodes, revision, used, parameter))))
                 return parameter;
             (parameter <- work[parameter].next):void
         } else {
             if (method == no_node()) return no_node();
             if (inspect_callable(nodes, revision, used, method, callable) == ModuleCallable &&
                 signature_formals(nodes, revision, used, callable.signature, first)) {
+                generic <- find_signature_clause(nodes, revision, used, callable.signature, TypeSignatureClause, type_parameter) &&
+                    type_parameter != no_node();
                 (parameter <- first):void
             };
             (method <- work[method].next_method):void

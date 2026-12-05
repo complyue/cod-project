@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Fit bounded array offers inside checked generic bodies
+
+<a id="k-generic-bounded-array-fit-20261204"></a>
+**K-GENERIC-BOUNDED-ARRAY-FIT-20261204.** An imported generic method can fit a readonly erased offer against an array member selected by its concrete type arguments. The checked call retains the actual owner and the donor's bound. The emitter uses the same alignment and fit operations as a concrete case. The linked workload checks `VectorCells[VisitSlot, VisitId]` and byte backing at both pointer widths, including an absent donor, an empty request, a padded subextent and an oversized count. Withdrawing and returning a fitted donor from the managed generic claim remain open. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#generic-named-array-members) · [P-858](design/DesignAuthorityRegistry.md#p-858)
+
 ## 2026-12-04 — Select a checked generic fitted result for a managed miss
 
 <a id="k-checked-generic-fitted-miss-20261204"></a>

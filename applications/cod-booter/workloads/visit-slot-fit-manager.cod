@@ -1,0 +1,11 @@
+using "reuse/vector" VectorCells;
+
+export data FitManager[E, I] { marker:UInt64 }
+
+export func fit_bytes(manager:const FitManager[E, I] in O, raw ptr offered:const void in O,
+    count:UInt64, miss:UInt64) -> UInt64 where {E, I, const owner O} {
+    case offered:VectorCells[E, I](count) of {
+        null -> { return miss };
+        raw ptr fitted -> { return fitted.nbytes }
+    }
+}

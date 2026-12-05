@@ -15,8 +15,8 @@ using "./../graph/ModuleExportStorage.cod" {
     InterfacePayload { ConstructorField }, AggregateStorage { NonBitsAggregate }
 };
 using "./../semantics/DeclarationTypes.cod" DeclaredType;
-using "./../semantics/GenericTypes.cod" { Products, TypeCategory { BitsNominal } };
-using "./../semantics/GenericBodyChecking.cod" { GenericBodyOperations, GenericBodyOperation { TransferGenericValue, ReturnGenericLayout, ReturnGenericArrayLayout } };
+using "./../semantics/GenericTypes.cod" { Products, TypeKey, TypeCategory { BitsNominal } };
+using "./../semantics/GenericBodyChecking.cod" { GenericBodyOperations, GenericBodyOperation { TransferGenericValue, ReturnGenericLayout, ReturnGenericArrayLayout, SelectGenericArrayFit } };
 using "./../semantics/NameResolution.cod" { NameWork, record_type, named_region_schema, array_type, builtin_void, builtin_u8, builtin_u64, closed_product_binding };
 using "./../semantics/NameResolution.cod" TypeAssertionSelection { FittedArrayHead };
 using "./../semantics/NativeDeclarations.cod" {
@@ -932,15 +932,26 @@ func prepare_generic_aggregates(operations:const GenericBodyOperations in O, use
                 }
             };
             ReturnGenericArrayLayout { val element <-, } -> {
-                nominal.kind <- element.type_kind;
-                nominal.defining_module <- if (element.module == prefixes.module) { 0:UInt64 } else { (element.module) };
-                nominal.identity <- element.identity;
-                if (!read_array_element_layout(nominal, layouts, interfaces, prefixes.imported, graph)) return false;
-                (plans[first + at] <- make GenericArrayLayout { stride <- graph.size32; alignment <- graph.align32 }):void
+                if (!plan_generic_array_layout(element, nominal, graph, layouts, interfaces, prefixes, plans, first + at)) return false
+            };
+            SelectGenericArrayFit { val element <-, } -> {
+                if (!plan_generic_array_layout(element, nominal, graph, layouts, interfaces, prefixes, plans, first + at)) return false
             };
             _ -> {}
         }
     };
+    return true
+}
+
+func plan_generic_array_layout(element:const TypeKey in E, nominal:DeclaredType in N, graph:BackedLayout in G,
+    layouts:const AggregateFacts in L, interfaces:const ModuleInterfaces in I, prefixes:const LayoutPrefixes in B,
+    plans:ObjectAggregateSites in P, at:UInt64) -> bool
+    where {const owner E, owner N, owner G, const owner L, const owner I, const owner B, owner P} {
+    nominal.kind <- element.type_kind;
+    nominal.defining_module <- if (element.module == prefixes.module) { 0:UInt64 } else { (element.module) };
+    nominal.identity <- element.identity;
+    if (!read_array_element_layout(nominal, layouts, interfaces, prefixes.imported, graph)) return false;
+    (plans[at] <- make GenericArrayLayout { stride <- graph.size32; alignment <- graph.align32 }):void;
     return true
 }
 

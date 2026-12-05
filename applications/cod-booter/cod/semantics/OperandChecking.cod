@@ -22,7 +22,7 @@ using "./../graph/ModuleExportStorage.cod" {
     RecipeResultMode { ValueRecipe, PointerRecipe },
     InterfacePayload { GenericCallable, GenericProduct, GenericArray, RecipeApplication, RecipeParameter, RecipeTypeParameter, RecipeBuiltin, RecipeNominal,
         RecipeOwner, RecipeFormal, RecipeResult, RecipeReturnNull,
-        RecipeBodyMake, RecipeBodyRawTarget, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyEnd },
+        RecipeBodyMake, RecipeBodyRawTarget, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyFitCase, RecipeBodyExtentReturn, RecipeBodyEnd },
 };
 using "./GenericTypes.cod" { Products, ArrayMembers, TypeKeys, TypeKey, MemberFields,
     TypeCategory { UnknownType, BitsNominal, NonBitsNominal, ScalarType, ConcreteArrayType, ConcreteProductType }, matches_member_application };
@@ -12957,7 +12957,7 @@ func generic_call_signature(interfaces:const ModuleInterfaces in I, header:UInt6
     };
     for (row in header + 1:UInt64 .. past) {
         if (signature.body == no_node() && (case interfaces[row:InterfaceRow].payload of {
-            RecipeBodyMake -> true; RecipeBodyRawTarget -> true; RecipeBodyLayoutReturn -> true; RecipeBodyCountedLayoutReturn -> true; RecipeBodyStore -> true; RecipeBodyReturn -> true; RecipeBodyCase -> true; RecipeBodyEnd -> true; _ -> false
+            RecipeBodyMake -> true; RecipeBodyRawTarget -> true; RecipeBodyLayoutReturn -> true; RecipeBodyCountedLayoutReturn -> true; RecipeBodyStore -> true; RecipeBodyReturn -> true; RecipeBodyCase -> true; RecipeBodyFitCase -> true; RecipeBodyExtentReturn -> true; RecipeBodyEnd -> true; _ -> false
         })) { (signature.body <- row):void };
         case interfaces[row:InterfaceRow].payload of {
             RecipeResult -> {
@@ -13031,10 +13031,14 @@ func check_generic_actual(nodes:const ExprNodes in N, facts:const OperandFacts i
     val role <- no_node();
     val readonly <- false;
     val by_value <- false;
+    val raw <- false;
     case interfaces[formal:InterfaceRow].payload of {
-        RecipeFormal { val mode <-, val owner <- owner_role, val access <- readonly, } -> {
-            if (mode != ValueFormal && mode != ReferenceFormal && mode != ExplicitValueFormal)
+        RecipeFormal { val mode <-, val owner <- owner_role, val access <- readonly, val raw_target <-, } -> {
+            if (if (raw_target) { mode != PointerFormal || !access } else {
+                mode != ValueFormal && mode != ReferenceFormal && mode != ExplicitValueFormal
+            })
                 return unsupported_generic_type();
+            raw <- raw_target;
             role <- owner;
             readonly <- access;
             (by_value <- mode == ExplicitValueFormal || (mode == ValueFormal && owner == no_node())):void
@@ -13043,7 +13047,12 @@ func check_generic_actual(nodes:const ExprNodes in N, facts:const OperandFacts i
     };
     val term <- formal + 1:UInt64;
     if (term >= past) return invalid_operand_tree();
-    if (case interfaces[term:InterfaceRow].payload of { RecipeApplication -> true; _ -> false }) {
+    if (raw) {
+        if (!(case interfaces[term:InterfaceRow].payload of {
+            RecipeBuiltin { val kind <-, } -> kind == builtin_void(); _ -> false
+        })) return unsupported_generic_type();
+        if (facts[operand].kind != erased_extent() || facts[operand].reception != nullable_ptr()) return wrong_operand_type()
+    } else { if (case interfaces[term:InterfaceRow].payload of { RecipeApplication -> true; _ -> false }) {
         # This profile takes the tuple from a prepared receiver. A matching
         # further receiver must use that same canonical member.
         if (facts[operand].kind != generic_member_loan() || facts[operand].identity != anchor ||
@@ -13055,8 +13064,8 @@ func check_generic_actual(nodes:const ExprNodes in N, facts:const OperandFacts i
         if (!scalar_generic_term(interfaces, first, past, term, products, arguments, anchor, key))
             return unsupported_generic_type();
         if (!generic_prepared_type(facts, operand, key)) return wrong_operand_type()
-    };
-    if (facts[operand].target_presence != present_target() || facts[operand].reservation != no_node())
+    } };
+    if ((!raw && facts[operand].target_presence != present_target()) || facts[operand].reservation != no_node())
         return unproved_nonnull_borrow();
     if (by_value) {
         return if (role == no_node() && facts[operand].kind != generic_member_loan()) { 0:UInt8 } else { unsupported_generic_type() }
@@ -13078,6 +13087,11 @@ func check_generic_actual(nodes:const ExprNodes in N, facts:const OperandFacts i
 
 func prepare_generic_argument(facts:OperandFacts in F, interfaces:const ModuleInterfaces in I,
     argument:UInt64, operand:UInt64, formal:UInt64) -> UInt8 where {owner F, const owner I} {
+    if (case interfaces[formal:InterfaceRow].payload of { RecipeFormal { val raw_target <-, } -> raw_target; _ -> false }) {
+        copy_fact(facts, argument, operand);
+        (facts[argument].target_readonly <- 1:UInt8):void;
+        return 0:UInt8
+    };
     ref receipt = make bool { false };
     case interfaces[formal:InterfaceRow].payload of {
         RecipeFormal { val mode <-, val owner_role <-, } -> {
