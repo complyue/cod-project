@@ -3208,7 +3208,7 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     val measured <- with_source(opened) (source, lines) => {
         if (!check_publication(source, staged, staged_names, graph_used, staged_interfaces,
                                  module, named_count, interface_count, sizes[0:UInt64]) ||
-            !measure_unit_material(staged_commands, command_count, staged_count, graph_bytes, visit_rows, visit_count, graph_used,
+            !measure_unit_material(staged_commands, command_count, staged_count, graph_bytes, index.visits, visit_count, graph_used,
                 previous_interfaces, interface_first, graph_used, staged_interfaces, interface_count,
                 key_first, key_past, exception_plans, sizes[0:UInt64]))
             { continue ScratchFailed; };
@@ -3283,7 +3283,7 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
         if (!publish_names(table, source, staged, staged_names, staged_interfaces, exports, interfaces,
             named_count, interface_count, export_first, interface_first)) { continue ScratchFailed };
         if (!publish_unit_material(table, source, staged_commands, exception_plans, commands, literals,
-            interfaces, interface_past, visit_rows, visit_count, graph_used, module, key_first, key_past,
+            interfaces, interface_past, index.visits, visit_count, graph_used, module, key_first, key_past,
             command_count, staged_count, command_first, literal_first)) { continue ScratchFailed };
         continue Complete
     };
@@ -3719,7 +3719,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             continue bind_graph_module(source, lines, diagnostic, nodes, selected, progress, binding_workspace, staged_commands, command_allowance,
                 staged_interfaces, generic_bodies, generic_operations, generic_arguments, generic_counts, generic_units, checked_methods, method_count, published_arguments, published_fields,
                 builtin_spellings, builtins, graph_bytes, exports, spelling_size, export_count,
-                visits, visit_count, units, initializers, initializer_used, dbmr_schemas, dbmr_schema_used,
+                index.visits, visit_count, units, initializers, initializer_used, dbmr_schemas, dbmr_schema_used,
                 defaults, default_count, interfaces, interface_count,
                 graph_bytes, key_first, key_past, spelling_size, target_layouts, run)
         };

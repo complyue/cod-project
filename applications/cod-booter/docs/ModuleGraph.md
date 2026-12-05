@@ -716,6 +716,8 @@ Verify the unedited scalar leaf through both source commands and exercise direct
 
 The growth call through the index's borrowed record retains the selected vector and the allocation capability of its actual owner. Published callable rows carry placement requirements independently of the completed ordinary or scoped outcomes needed by their callers. A failed reservation preserves the previous backing and logical length. The visit marks the reserved cell before extending the published prefix. After child work, the caller uses the current vector and saved `VisitId`. [Logical indexed transfer](../../../design/RegionalOwnership.md#logical-indexed-transfer)
 
+Source callbacks for binding and publication capture the placement-aware index loan and select its visit field inside the callback. Graph construction installs that field once. Growth replaces the vector's backing cells, so the callbacks can borrow the vector again from the same index.
+
 Verify a copied nonempty alternative, the spare `Vacant` tail and an allocation or path-association failure before a new row becomes visible. Run the production graph routes to check reuse of a canonical key and artifact preservation after refusal.
 
 ### Checking an initialized fixed byte-array reference
