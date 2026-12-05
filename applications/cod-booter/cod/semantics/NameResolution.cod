@@ -207,7 +207,7 @@ export enum TypeAssertionSelection:UInt8 {
 
 export enum IntegerContext:UInt8 {
     NoIntegerContext, PeerIntegerContext, DeclaredIntegerResult, Int32FormalContext, AnnotatedIntegerContext,
-    ArrayElementIntegerContext,
+    NumericChoiceContext,
 }
 
 export data NameWorkSlot {
@@ -220,6 +220,7 @@ export data NameWorkSlot {
     published_extent_function:bool,
     arithmetic_method:UInt8,
     arithmetic_use:bool,
+    selected_arithmetic:bool,
     integer_context:IntegerContext,
     numeric_defaults:UInt64,
     static_array_context:UInt64,
@@ -1871,8 +1872,8 @@ export func mark_integer_context(nodes:const ExprNodes in N, work:NameWork in W,
     if (case nodes[literal:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
             IntegerLiteral -> true;
-            DecimalLiteral -> context == (ArrayElementIntegerContext:IntegerContext);
-            EnumInteger -> context == (DeclaredIntegerResult:IntegerContext) || context == (ArrayElementIntegerContext:IntegerContext) ||
+            DecimalLiteral -> context == (NumericChoiceContext:IntegerContext);
+            EnumInteger -> context == (DeclaredIntegerResult:IntegerContext) || context == (NumericChoiceContext:IntegerContext) ||
                 context == (Int32FormalContext:IntegerContext) || context == (AnnotatedIntegerContext:IntegerContext);
             _ -> false
         };
@@ -1947,7 +1948,7 @@ func remember_null_guard_read(nodes:const ExprNodes in N, bindings:const NameBin
 }
 
 func resolve_list(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
-                   work:NameWork in W, state:NameState in R, tail:UInt64, inline_actuals:bool, literal_elements:bool,
+                   work:NameWork in W, state:NameState in R, tail:UInt64, inline_actuals:bool, defer_numerals:bool,
                    call_actuals:bool) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
     if (tail == no_node()) return;
@@ -1969,15 +1970,17 @@ func resolve_list(source:const SourceBytes in S, nodes:const ExprNodes in N, bin
             return;
         };
         bindings[item].scope <- state.scope_node;
-        if (literal_elements) {
+        if (defer_numerals) {
             mark_integer_context(nodes, work, entry.item, state.syntax_used, state.syntax_revision,
-                ArrayElementIntegerContext:IntegerContext)
+                NumericChoiceContext:IntegerContext)
         };
         if (inline_actuals && kind == ArgumentSequence) {
             if (!state.repeated && !state.loop_arm && !state.here_group && state.delayed == no_node()) {
                 (state.region_actual <- entry.item):void
             };
-            mark_integer_context(nodes, work, entry.item, state.syntax_used, state.syntax_revision, (PeerIntegerContext:IntegerContext));
+            if (!defer_numerals) {
+                mark_integer_context(nodes, work, entry.item, state.syntax_used, state.syntax_revision, (PeerIntegerContext:IntegerContext))
+            };
             if (selected_inline_sum(source, nodes, bindings, work, state, entry.item, false)) {
                 (state.inline_field_input <- entry.item):void
             }
@@ -4160,8 +4163,11 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                 };
                 (ArithmeticExpression { val operands <- operands, }) -> {
                     resolve_arithmetic_use(source, nodes, bindings, work, state, at);
-                    mark_integer_context(nodes, work, operands.left_operand.index, state.syntax_used, state.syntax_revision, (PeerIntegerContext:IntegerContext));
-                    mark_integer_context(nodes, work, operands.right_operand.index, state.syntax_used, state.syntax_revision, (PeerIntegerContext:IntegerContext));
+                    {{
+                        val context <- if (work[at].arithmetic_use) { NumericChoiceContext:IntegerContext } else { PeerIntegerContext:IntegerContext };
+                        mark_integer_context(nodes, work, operands.left_operand.index, state.syntax_used, state.syntax_revision, context);
+                        mark_integer_context(nodes, work, operands.right_operand.index, state.syntax_used, state.syntax_revision, context)
+                    }};
                     resolve_binary_operands(source, nodes, bindings, work, state, at, operands);
                     return;
                 };
@@ -4188,7 +4194,7 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     if (resolve_array_literal_head(source, nodes, bindings, work, state, at, target)) {
                         if (state.diagnostic == 0:UInt8) {
                             mark_integer_context(nodes, work, index.index, at, state.syntax_revision,
-                                ArrayElementIntegerContext:IntegerContext);
+                                NumericChoiceContext:IntegerContext);
                             resolve_child_expression(source, nodes, bindings, work, state, at, index)
                         };
                         return
@@ -4420,13 +4426,19 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                             (work[callee.index].type_selection <- (FittedArrayHead:TypeAssertionSelection)):void
                         };
                     }};
-                    resolve_list(source, nodes, bindings, work, state, arguments.index,
-                        bindings[callee.index].kind == callable_binding() ||
-                            arithmetic_name(source, nodes, callee.index) != 0:UInt8 ||
-                            named_operator_at(nodes, callee.index) != no_node() ||
-                            (bindings[callee.index].kind == ordinary_selection() &&
-                             work[bindings[callee.index].declaration].selected_sum_argument_call != no_node()), false,
-                        bindings[callee.index].kind == callable_binding());
+                    {{
+                        val definition <- bindings[callee.index].declaration;
+                        val selected_arithmetic <- (bindings[callee.index].kind == ordinary_selection() &&
+                            work[callee.index].selected_arithmetic) ||
+                            (definition < state.syntax_used && work[definition].arithmetic_method != 0:UInt8);
+                        resolve_list(source, nodes, bindings, work, state, arguments.index,
+                            bindings[callee.index].kind == callable_binding() ||
+                                arithmetic_name(source, nodes, callee.index) != 0:UInt8 ||
+                                named_operator_at(nodes, callee.index) != no_node() ||
+                                (bindings[callee.index].kind == ordinary_selection() &&
+                                 work[bindings[callee.index].declaration].selected_sum_argument_call != no_node()), selected_arithmetic,
+                            bindings[callee.index].kind == callable_binding())
+                    }};
                     return;
                 };
                 (EmptyCall { val callee <- callee, }) -> {
@@ -6937,6 +6949,8 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         work[at].array_use <- with_regional_array_initializer(work[at].array_use, false);
         work[at].array_use <- with_host_argument_projection(work[at].array_use, false);
         work[at].selected_constructor <- selected[at:AstRow].constructor_selection != no_node();
+        work[at].selected_arithmetic <- selected[at:AstRow].kind == callable_export() &&
+            selected[at:AstRow].shape == arithmetic_family_shape();
         work[at].selected_sum_argument_call <- no_node();
         if (selected[at:AstRow].kind == callable_export() || selected[at:AstRow].kind == generic_callable_export()) {
             (work[at].selected_sum_argument_call <- selected_sum_argument_header(nodes, interfaces,
@@ -6945,6 +6959,8 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
             if ((work[at].module_kind == callable_export() || work[at].module_kind == generic_callable_export()) &&
                 project_checked_resource(selections, selected_used, work[at].module_selection,
                     tree.revision, tree.used, true, candidate)) {
+                work[at].selected_arithmetic <- candidate.kind == callable_export() &&
+                    candidate.shape == arithmetic_family_shape();
                 (work[at].selected_sum_argument_call <- selected_sum_argument_header(nodes, interfaces,
                     published, candidate, tree.used, tree.revision, declarations_only)):void
             }

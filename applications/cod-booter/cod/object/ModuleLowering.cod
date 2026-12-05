@@ -47,7 +47,7 @@ using "./AggregateObjectPlan.cod" {
         ProjectBitsField, ProjectRecordField, ConstructArray, IndexArray, ReplaceBits, GenericOperationCopy, GenericOperationLayout, GenericRecordFieldLayout, GenericRecordLayout, GenericArrayLayout, GenericManagedArrayLayout, GenericElementRead, GenericElementTransfer, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField, MeasureRawLayout, FitArrayExtent, FitFixedExtent
     }
 };
-using "./../semantics/OperandChecking.cod" { unsigned_conversion_extent, scalar_representation, unresolved_integer };
+using "./../semantics/OperandChecking.cod" { unsigned_conversion_extent, scalar_representation, unresolved_integer, unresolved_decimal };
 using "./../semantics/OperandChecking.cod" { integer_conversion, enum_assertion_check, predicate_assertion_check, allocation_before_initializers, IntegerConversion { NoIntegerCheck } };
 using "./../semantics/OperandChecking.cod" { membership_plan, discarded_result_mode };
 using "./../semantics/OperandChecking.cod" MembershipPlan { KnownNonmember, KnownMember, PresentMember, ConstructorMember };
@@ -1244,7 +1244,10 @@ func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
     } else {
         if (facts[argument].reception == independent_value()) {
             lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, actual);
-            if (state.live) { emit(code, plan, copy_word(), slot(argument), slot(actual)); } else {}
+            if (state.live) {
+                val value <- extend_arithmetic_operand(facts, code, plan, actual, facts[argument].arithmetic_argument_kind);
+                emit(code, plan, copy_word(), slot(argument), value)
+            }
         } else {
             lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, actual);
             if (state.live && checked_ref_argument(nodes, argument) && facts[actual].reception == nullable_ptr()) {
@@ -2601,12 +2604,13 @@ func lower_augmented_transfer(
 func lower_arithmetic_operand(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64,
-    words:UInt64, layout:UInt64) -> UInt64
+    words:UInt64, layout:UInt64, formal:UInt8) -> UInt64
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
         owner C, owner P, owner R} {
     if (words == 0:UInt64) {
         lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, at);
-        return slot(at)
+        if (!state.live || plan.diagnostic != 0:UInt8) return no_node();
+        return extend_arithmetic_operand(facts, code, plan, at, formal)
     };
     lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, at);
     if (!state.live || plan.diagnostic != 0:UInt8) return no_node();
@@ -2637,10 +2641,10 @@ func lower_selected_arithmetic(nodes:const ExprNodes in N, names:const NameBindi
         }
     };
     val first <- lower_arithmetic_operand(nodes, names, links, interfaces, facts, sites,
-        code, plan, state, left, left_words, left_layout);
+        code, plan, state, left, left_words, left_layout, facts[at].arithmetic_left_kind);
     if (!state.live || plan.diagnostic != 0:UInt8) return;
     val second <- lower_arithmetic_operand(nodes, names, links, interfaces, facts, sites,
-        code, plan, state, right, right_words, right_layout);
+        code, plan, state, right, right_words, right_layout, facts[at].arithmetic_right_kind);
     if (!state.live || plan.diagnostic != 0:UInt8) return;
     val take <- bits_call_words(state, at);
     val destination <- no_node();
@@ -2661,8 +2665,9 @@ func lower_selected_arithmetic(nodes:const ExprNodes in N, names:const NameBindi
 func extend_arithmetic_operand(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
     operand:UInt64, result:UInt8) -> UInt64 where {const owner F, owner C, owner P} {
     val input <- slot(operand);
+    if (result != scalar_f32() && result != scalar_f64()) return input;
     val kind <- scalar_representation(facts, operand);
-    if (result == kind || (result != scalar_f32() && result != scalar_f64())) return input;
+    if (result == kind) return input;
     val converted <- new_slot(plan);
     val binary32 <- if (kind == scalar_f32()) { 1:UInt64 } else { 0:UInt64 };
     val width <- if (result == scalar_f32()) { 32:UInt64 } else { 64:UInt64 };
@@ -6900,7 +6905,8 @@ func lower_group(nodes:const ExprNodes in N, names:const NameBindings in B, link
                  facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                  plan:NativePlan in P, state:LoweringState in R, at:UInt64, inside:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
-    if (facts[inside].kind == unresolved_integer() && facts[at].constant_value != 0:UInt8) {
+    if ((facts[inside].kind == unresolved_integer() || facts[inside].kind == unresolved_decimal()) &&
+        facts[at].constant_value != 0:UInt8) {
         emit(code, plan, word_constant(), slot(at), facts[at].value_bits);
         return
     };
