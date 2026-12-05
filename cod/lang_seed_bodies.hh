@@ -8033,6 +8033,32 @@ class BodyExtraction {
       return result;
     }
 
+    CheckedOperation slice_value(const Expression &source) {
+      const auto operands = source.selector_operands();
+      std::array<Type, 3> types{Type::void_type, Type::void_type, Type::void_type};
+      for (size_t field = 0; field < operands.size(); ++field) {
+        if (!operands[field]) continue;
+        const auto &operand = ordinary_operand(*operands[field], OperandUse::ordinary_argument);
+        if (operand.type == Type::never) return abrupt_place();
+        expect(fixed_integer(field == 2 ? operand.type : brand_backing(operand.type)) &&
+                   operand.type.kind != Type::opaque_brand, operands[field]->at,
+               field == 2 ? "Slice step requires an integer advance" : "Slice endpoint requires an integer coordinate");
+        types[field] = operand.type;
+      }
+      if (operands[0] && operands[1]) {
+        const auto coordinate = widens(types[0], types[1]) ? types[1] : types[0];
+        expect(widens(types[0], coordinate) && widens(types[1], coordinate), source.at,
+               "bounded Slice endpoints require a common integer coordinate type");
+        types[0] = coordinate;
+        types[1] = coordinate;
+      }
+      if (operands[2]) record_exception_departure(ExceptionCategory::invalid_slice_step);
+      CheckedOperation result;
+      result.type = extraction_.nominal_layouts_.slice_type(types);
+      bind_bits_result(result.type, result);
+      return result;
+    }
+
     CheckedOperation throw_bounds_error(const Expression &source) {
       expect(source.children.size() == 2 && !source.has_here_body() &&
           std::ranges::none_of(source.children, [](const auto &argument) {
@@ -8045,11 +8071,14 @@ class BodyExtraction {
       if (index.type == Type::never) return result;
       const auto &domain = ordinary_operand(*source.children[1], OperandUse::ordinary_argument);
       if (domain.type == Type::never) return result;
-      if (declarations().bounded_range(domain.type)) {
+      const bool slice = declarations().slice_value(domain.type);
+      if (slice || declarations().bounded_range(domain.type)) {
         const auto &fields = declarations().schemas.at(domain.type.identity).fields;
+        expect(!slice || (fields[0].type != Type::boolean && fields[1].type != Type::boolean),
+               source.children[1]->at, "resolve an open Slice before using it as index bounds");
         takes_value(index, fields[0].type, source.children[0]->at);
         takes_payload(domain, domain.type, source.children[1]->at);
-        result.bounds_failure = Failure::range;
+        result.bounds_failure = slice ? Failure::slice : Failure::range;
         extraction_.range_failures_ = true;
       } else {
         takes_value(index, Type::uint64, source.children[0]->at);
@@ -11314,7 +11343,7 @@ class BodyExtraction {
         return bind_conditional_arms(expr, returning, discard_iteration_result, discard_statement_guard, result_context);
       }
       case Kind::range_value: return bounded_range(expr);
-      case Kind::slice_value: implementation_gap(expr.at, "seed does not yet represent Slice values");
+      case Kind::slice_value: return slice_value(expr);
       case Kind::range_for: {
         auto header = prepare_range_bounds(expr);
         if (header.type == Type::never) return header;

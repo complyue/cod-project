@@ -6254,7 +6254,8 @@ class LLVMEmission {
       return sequence(expr.children, projection, discard);
     }
     case K::range_value:
-      return emit_bounded_range(expr, fact, discard);
+    case K::slice_value:
+      return emit_selector(expr, fact, discard);
     case K::range_for: {
       auto *first = emit_expression(*expr.children[0]);
       if (!reachable()) return nullptr;
@@ -6715,7 +6716,7 @@ class LLVMEmission {
     default: throw std::logic_error("unchecked expression reached LLVM emission");
     }
   }
-  llvm::Value *emit_bounded_range(const Expression &expr, const CheckedOperation &fact, bool discard) {
+  llvm::Value *emit_selector(const Expression &expr, const CheckedOperation &fact, bool discard) {
     if (fact.type == Type::never) {
       for (const auto &operand : expr.children) {
         emit_expression(*operand, Projection::value, true);
@@ -6724,16 +6725,27 @@ class LLVMEmission {
       return nullptr;
     }
     const auto &fields = program_->schemas.at(fact.type.identity).fields;
-    auto *start = native_scalar_argument(*expr.children[0], fields[0].type);
-    if (!reachable()) return nullptr;
-    auto *stop = native_scalar_argument(*expr.children[1], fields[1].type);
-    if (!reachable()) return nullptr;
+    const auto operands = expr.selector_operands();
+    const bool slice = expr.kind == Expression::Kind::slice_value;
+    const size_t inclusive_field = slice ? 3 : 2;
+    std::array<llvm::Value *, 3> values{};
+    for (size_t field = 0; field < inclusive_field; ++field) {
+      values[field] = operands[field] ? native_scalar_argument(*operands[field], fields[field].type) : b_.getFalse();
+      if (!reachable()) return nullptr;
+    }
+    if (slice && operands[2]) {
+      auto *valid = block("slice.step.valid"), *zero = block("slice.step.zero");
+      b_.CreateCondBr(b_.CreateIsNull(values[2]), zero, valid);
+      b_.SetInsertPoint(zero);
+      fail_path(ExceptionCategory::invalid_slice_step, operands[2]->at);
+      b_.SetInsertPoint(valid);
+    }
     if (discard) return empty_scalar();
     auto *layout = product_layout(fact.type.identity);
-    auto *address = slot(layout, "range.value");
-    b_.CreateStore(start, b_.CreateStructGEP(layout, address, 0));
-    b_.CreateStore(stop, b_.CreateStructGEP(layout, address, 1));
-    b_.CreateStore(b_.getInt1(expr.text == "..="), b_.CreateStructGEP(layout, address, 2));
+    auto *address = slot(layout, "selector.value");
+    for (size_t field = 0; field < inclusive_field; ++field)
+      b_.CreateStore(values[field], b_.CreateStructGEP(layout, address, field));
+    b_.CreateStore(b_.getInt1(expr.text == "..="), b_.CreateStructGEP(layout, address, inclusive_field));
     return address;
   }
 
@@ -6754,7 +6766,8 @@ class LLVMEmission {
     llvm::Value *stop = nullptr;
     llvm::Value *range = nullptr;
     auto location = std::optional<NamedExceptionSite>{};
-    if (kind == CheckedOperation::BoundsFailure::range) {
+    const bool slice = kind == CheckedOperation::BoundsFailure::slice;
+    if (slice || kind == CheckedOperation::BoundsFailure::range) {
       auto *address = emit_aggregate_source(domain);
       if (!reachable()) return;
       const auto schema_id = checked_.at(&domain).type.identity;
@@ -6765,13 +6778,15 @@ class LLVMEmission {
         return b_.CreateIntCast(bits, b_.getInt64Ty(), signed_bound(fields[field].type));
       };
       stop = word_at(1);
-      auto *inclusive = b_.CreateLoad(b_.getInt1Ty(), b_.CreateStructGEP(layout, address, 2));
-      const auto base = COD_LANG_BOUNDS_RANGE | COD_LANG_BOUNDS_STEP_FREE |
+      auto *inclusive = b_.CreateLoad(b_.getInt1Ty(), b_.CreateStructGEP(layout, address, slice ? 3 : 2));
+      const auto step_format = slice ? (signed_bound(fields[2].type) ? COD_LANG_BOUNDS_SIGNED_STEP : 0) :
+          COD_LANG_BOUNDS_STEP_FREE;
+      const auto base = COD_LANG_BOUNDS_RANGE | step_format |
           (signed_bound(index_type) ? COD_LANG_BOUNDS_SIGNED_INDEX : 0) |
           (signed_bound(fields[0].type) ? COD_LANG_BOUNDS_SIGNED_COORDINATE : 0);
       auto *format = b_.CreateSelect(inclusive, integer(base | COD_LANG_BOUNDS_INCLUSIVE), integer(base));
       range = b_.CreateInsertValue(llvm::UndefValue::get(bounds_range_), word_at(0), 0);
-      range = b_.CreateInsertValue(range, integer(0), 1);
+      range = b_.CreateInsertValue(range, slice ? word_at(2) : integer(0), 1);
       range = b_.CreateInsertValue(range, format, 2);
       location = NamedExceptionSite{category, source.text};
     } else {

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Construct slices and report stepped logical bounds
+
+<a id="k-stepped-logical-bounds-20261205"></a>
+**K-STEPPED-LOGICAL-BOUNDS-20261205.** The seed and checked booter construct integer slices and preserve their written step in bounded index failures, including through a saved local. The indexed sheet retains backing row 100 and reports its logical domain as `101 ..= 120 by 2`. An explicit zero step raises canonical unchecked `InvalidSliceStepError` before the enclosing throw, even in an empty or open slice and under either bounds-check setting. The linked controls retain the original step and endpoints after cleanup and preserve an earlier operand failure. [Bootstrap profile](applications/cod-booter/docs/CompilerPipeline.md#logical-index-bounds) · [P-873](design/DesignAuthorityRegistry.md#p-873)
+
 ## 2026-12-05 — Return on terminal package probe outcomes
 
 <a id="k-terminal-package-probes-20261205"></a>
