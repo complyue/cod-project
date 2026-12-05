@@ -212,6 +212,8 @@ export data InterfacePayload =
     RecipeBodyWord { binding:UInt64, extent_part:RecipeExtentPart, literal:UInt64, } |
     RecipeBodyU64Assertion { binding:UInt64, } |
     RecipeBodyWordProjection { binding:UInt64, field:UInt64, array_count:bool, } |
+    RecipeBodyWordLocal { binding:UInt64, } |
+    RecipeBodyBoundsRaise { source_offset:UInt64, } |
     RecipeBodyFitCase { binding:UInt64, } |
     RecipeBodyExtentReturn { binding:UInt64, } |
     RecipeBodyRefArm { binding:UInt64, owner_role:UInt64, readonly:bool, } |
@@ -325,6 +327,8 @@ export func begins_generic_body(rows:const ModuleInterfaces in I, site:UInt64) -
         RecipeBodyIndexedTransfer -> true;
         RecipeBodyIndexedReturn -> true;
         RecipeBodyCompare -> true;
+        RecipeBodyWordLocal -> true;
+        RecipeBodyBoundsRaise -> true;
         RecipeBodyFitCase -> true;
         RecipeBodyExtentReturn -> true;
         RecipeBodyEnd -> true;

@@ -791,7 +791,7 @@ proc publish_names(strings:StringTable in G, source:const SourceBytes in S, expo
     return true
 }
 
-func publish_dbmr_field_name(interfaces:const ModuleInterfaces in G, prefix:UInt64,
+func publish_interface_spelling(interfaces:const ModuleInterfaces in G, prefix:UInt64,
     literals:NativeLiteralRanges in G, row:UInt64, at:UInt64) -> bool where {owner G} {
     if (row >= prefix || interfaces[row:InterfaceRow].name_first >= interfaces[row:InterfaceRow].name_past)
         return false;
@@ -815,14 +815,14 @@ proc publish_dbmr_literals(commands:NativeCommands in G, command_index:UInt64, i
         return true
     };
     if (commands[command_index].opcode == dbmr_shape()) {
-        if (!publish_dbmr_field_name(interfaces, interface_past, literals, commands[command_index].b, at)) return false;
+        if (!publish_interface_spelling(interfaces, interface_past, literals, commands[command_index].b, at)) return false;
         commands[command_index].b <- index;
         return true
     };
-    if (!publish_dbmr_field_name(interfaces, interface_past, literals, commands[command_index].a, at)) return false;
+    if (!publish_interface_spelling(interfaces, interface_past, literals, commands[command_index].a, at)) return false;
     commands[command_index].a <- index;
     if (commands[command_index].opcode == dbmr_member()) {
-        if (!publish_dbmr_field_name(interfaces, interface_past, literals, commands[command_index].b, at + 1:UInt64)) return false;
+        if (!publish_interface_spelling(interfaces, interface_past, literals, commands[command_index].b, at + 1:UInt64)) return false;
         (commands[command_index].b <- index + 1:UInt64):void
     };
     return true
@@ -879,7 +879,18 @@ proc publish_unit_material(strings:StringTable in G, source:const SourceBytes in
             }
         } };
     };
-    for (i in count .. staged_count) { (commands[command_first + i] <- staged[i]):void };
+    for (i in count .. staged_count) {
+        commands[command_first + i] <- staged[i];
+        if (staged[i].opcode == exception_name()) {
+            if (literal_index >= literals.size || staged[i].a != index_out_of_bounds_identity() ||
+                staged[i].d == 0:UInt64 ||
+                !publish_interface_spelling(interfaces, interface_past, literals, staged[i].c, literal_index))
+                return false;
+            (literal_index <- literal_index + 1:UInt64):void;
+            commands[command_first + i].c <- staged[i].d;
+            (commands[command_first + i].d <- 0:UInt64):void
+        };
+    };
     return true
 }
 
@@ -3060,7 +3071,7 @@ proc reserve_generic_method_arguments(objects:ObjectPublications in G, needed:UI
 }
 
 func copy_generic_units(bodies:const GenericObjectBodies in F, staged:const NativeUnitRows in F,
-    count:UInt64, command_first:UInt64, literal_past:UInt64,
+    count:UInt64, command_first:UInt64, literal_first:UInt64,
     units:NativeUnitRows in G, unit_first:UInt64, methods:GenericMethodEntries in G, method_first:UInt64,
     operations:const GenericBodyOperations in F, field_operations:GenericBodyOperations in G,
     fields_first:UInt64, staged_arguments:const TypeKeys in F, argument_count:UInt64,
@@ -3073,7 +3084,8 @@ func copy_generic_units(bodies:const GenericObjectBodies in F, staged:const Nati
     for (at in 0:UInt64 .. count) {
         write_unit_row(units, unit_first + at,
             command_first + staged[at].command_first, command_first + staged[at].command_past,
-            literal_past, literal_past, staged[at].name_first, staged[at].name_past,
+            literal_first + staged[at].literal_first, literal_first + staged[at].literal_past,
+            staged[at].name_first, staged[at].name_past,
             staged[at].source_size, staged[at].labels, staged[at].slots);
         published <- method_first + at;
         methods[published].key.interface_row <- bodies[at].method.key.interface_row;
@@ -3151,7 +3163,10 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     val interface_past <- add_span(interface_first, 0:UInt64, interface_count, no_node());
     val ordinary_past <- add_span(command_first, 0:UInt64, command_count, no_node());
     val command_past <- add_span(command_first, 0:UInt64, staged_count, no_node());
-    val literal_past <- add_span(literal_first, 0:UInt64, sizes[0:UInt64].literals, no_node());
+    val ordinary_literal_past <- add_span(literal_first, 0:UInt64, sizes[0:UInt64].literals, no_node());
+    val generic_literals <- if (generic.count == 0:UInt64) { 0:UInt64 }
+        else { (generic_units[generic.count - 1:UInt64].literal_past) };
+    val literal_past <- add_span(ordinary_literal_past, 0:UInt64, generic_literals, no_node());
     val has_commands <- command_count != 0:UInt64;
     val private_first <- add_span(objects.unit_used, 0:UInt64, if (has_commands) { 1:UInt64 } else { 0:UInt64 }, no_node());
     val unit_past <- add_span(private_first, 0:UInt64, generic.count, no_node());
@@ -3211,10 +3226,10 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     };
     if (retained != Complete) return retained;
     if (has_commands) {
-        write_unit_row(units, objects.unit_used, command_first, ordinary_past, literal_first, literal_past, key_first, key_past,
+        write_unit_row(units, objects.unit_used, command_first, ordinary_past, literal_first, ordinary_literal_past, key_first, key_past,
                        sizes[0:UInt64].source_bytes, progress[0:UInt64].labels, progress[0:UInt64].slots);
     };
-    if (!copy_generic_units(generic_bodies, generic_units, generic.count, command_first, literal_past,
+    if (!copy_generic_units(generic_bodies, generic_units, generic.count, command_first, ordinary_literal_past,
         units, private_first, objects.methods, objects.method_used, generic_operations, objects.method_fields, fields_first,
         generic_arguments, generic.argument_used, objects.method_arguments, argument_first))
         return ScratchFailed;
