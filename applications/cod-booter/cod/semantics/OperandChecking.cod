@@ -1229,6 +1229,11 @@ func compatible_operand_nominal(facts:const OperandFacts in F, operand:UInt64, k
         (facts[operand].identity == identity && facts[operand].identity_module == module);
 }
 
+func record_loan_operand(facts:const OperandFacts in F, at:UInt64) -> bool where {const owner F} {
+    return (facts[at].kind == source_product_loan() || facts[at].kind == product_kind()) &&
+        facts[at].reception == borrowed_ref()
+}
+
 func same_operand_type(facts:const OperandFacts in F, left:UInt64, right:UInt64) -> bool where {const owner F} {
     if (facts[left].kind == source_array_loan() && facts[right].kind == source_array_loan() &&
         facts[left].array_intrinsic && facts[right].array_intrinsic) {
@@ -4129,8 +4134,9 @@ func receipt_loan_signature(nodes:const ExprNodes in N, links:const NameWork in 
                     }
                 }
             } else {
-                if (scalar_input) {
-                    if (reception != local_place() && (procedure_call || reception != borrowed_ref())) return false
+                if (scalar_input || selector_abstraction(kind)) {
+                    if (reception != local_place() && (!scalar_input || procedure_call || reception != borrowed_ref()))
+                        return false
                 } else {
                     nullable_sum <- !procedure_call && kind == source_sum_target() &&
                         reception == nullable_ptr() && facts[parameter].target_readonly != 0:UInt8;
@@ -4446,8 +4452,11 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
         mark_storage_locator_operand(facts, argument);
         return record_owner_argument(nodes, facts, owners, formal, facts[operand].owner, argument, invocation)
     };
+    val fixed_record_loan <- source_only && has_fixed_value_signature(facts, definition) &&
+        formal == first && facts[formal].target_readonly != 0:UInt8;
     if (operand < used && (facts[operand].kind == source_product_loan() ||
-        (mixed_aggregate_loan && kind == source_product_loan() && facts[operand].kind == product_kind()))) {
+        ((mixed_aggregate_loan || fixed_record_loan) &&
+            kind == source_product_loan() && facts[operand].kind == product_kind()))) {
         val forwarded <- names[operand].kind == formal_binding() && facts[operand].identity_module != 0:UInt64;
         val indexed <- operand < cases.size && facts[operand].selection == operand &&
             (case cases[operand] of {
@@ -5071,15 +5080,17 @@ func admitted_value_type(names:const NameBindings in B, selected:const SelectedE
         imported_enum_selection(names, selected, annotation) != no_node())
 }
 
-func declared_readonly_array_formal(nodes:const ExprNodes in N, names:const NameBindings in B,
-    formal:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B} {
+func declared_readonly_value_family_loan(nodes:const ExprNodes in N, names:const NameBindings in B,
+    formal:UInt64, used:UInt64, revision:UInt64, receiver:bool) -> bool where {const owner N, const owner B} {
     ref syntax = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal; };
     ref binding = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
     };
     return inspect_formal(nodes, revision, used, formal, syntax) == OrdinaryFormal && syntax.mode == ReferenceFormal &&
         inspect_binding(nodes, revision, used, syntax.binding, binding) == TypedBinding && binding.readonly &&
-        intrinsic_array_application(names, binding.target_type) && binding.owner_name < used &&
+        (intrinsic_array_application(names, binding.target_type) ||
+            (receiver && names[binding.target_type].kind == record_type())) &&
+        binding.owner_name < used &&
         owner_constraint_syntax(nodes, names[binding.owner_name].declaration) == ReadonlyOwnerConstraint
 }
 
@@ -5104,12 +5115,14 @@ func source_value_signature(nodes:const ExprNodes in N, names:const NameBindings
     val formal <- no_node();
     val annotation <- no_node();
     if (!callable_formals(nodes, revision, used, definition, formal)) return false;
+    val receiver <- formal;
     for (unused in 0:UInt64 .. used) {
         if (formal == no_node()) return true;
         annotation <- independent_formal_type(nodes, formal, used, revision);
         if (!admitted_value_type(names, selected, annotation, used) &&
             !(annotation < used && selector_abstraction(names[annotation].kind)) &&
-            !declared_readonly_array_formal(nodes, names, formal, used, revision)) return false;
+            !declared_readonly_value_family_loan(nodes, names, formal, used, revision, formal == receiver))
+            return false;
         (formal <- links[formal].next):void
     };
     return false
@@ -5141,7 +5154,9 @@ func supported_value_method(nodes:const ExprNodes in N, links:const NameWork in 
     for (unused in 0:UInt64 .. used) {
         if (formal == no_node()) return true;
         if (inspect_formal(nodes, revision, used, formal, sites) != OrdinaryFormal ||
-            !((sites.mode == ReferenceFormal && readonly_intrinsic_array_formal(nodes, facts, formal)) ||
+            !((sites.mode == ReferenceFormal && (readonly_intrinsic_array_formal(nodes, facts, formal) ||
+                (formal == first && record_loan_operand(facts, formal) && facts[formal].target_readonly != 0:UInt8 &&
+                 owner_constraint_syntax(nodes, facts[formal].owner) == ReadonlyOwnerConstraint))) ||
               ((sites.mode == ValueFormal || sites.mode == ExplicitValueFormal) &&
                 (scalar_kind(facts[formal].kind) || selector_abstraction(facts[formal].kind)) &&
                 facts[formal].reception == local_place())))
@@ -5151,6 +5166,17 @@ func supported_value_method(nodes:const ExprNodes in N, links:const NameWork in 
     return false
 }
 
+func same_value_family_type(facts:const OperandFacts in F, left:UInt64, right:UInt64) -> bool
+    where {const owner F} {
+    # Signature completion and body checking can use different place facts
+    # for the same borrowed record. Ranking compares their nominal type.
+    if (record_loan_operand(facts, left) && record_loan_operand(facts, right)) {
+        return facts[left].identity == facts[right].identity &&
+            facts[left].identity_module == facts[right].identity_module
+    };
+    return same_operand_type(facts, left, right)
+}
+
 func same_value_signature(links:const NameWork in L, facts:const OperandFacts in F,
                           left:UInt64, right:UInt64, used:UInt64) -> bool
     where {const owner L, const owner F} {
@@ -5158,7 +5184,7 @@ func same_value_signature(links:const NameWork in L, facts:const OperandFacts in
     val b <- right;
     for (unused in 0:UInt64 .. used) {
         if (a == no_node() || b == no_node()) return a == b;
-        if (!same_operand_type(facts, a, b)) return false;
+        if (!same_value_family_type(facts, a, b)) return false;
         a <- links[a].next;
         (b <- links[b].next):void
     };
@@ -5273,7 +5299,7 @@ func exact_value_match(facts:const OperandFacts in F, actual:UInt64, formal:UInt
     if (facts[actual].kind == unresolved_array_literal()) return true;
     return if (facts[actual].kind == unresolved_integer()) {
         fits_builtin_integer_formal(facts, actual, formal)
-    } else { same_operand_type(facts, actual, formal) }
+    } else { same_value_family_type(facts, actual, formal) }
 }
 
 func value_applicability(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
@@ -5313,7 +5339,7 @@ func value_applicability(nodes:const ExprNodes in N, links:const NameWork in L, 
                 } else { return (InapplicableValue:ValueApplicability) }
             }
         } else {
-            if (!same_operand_type(facts, actual, formal) && !supplies_enum_backing(facts, actual, facts[formal].kind) &&
+            if (!same_value_family_type(facts, actual, formal) && !supplies_enum_backing(facts, actual, facts[formal].kind) &&
                 !(facts[actual].kind == c_string_kind() && facts[formal].kind == string_kind())) {
                 # An unrepresented whole-type adaptation can still affect selection.
                 if (!widens_unsigned(facts[actual].kind, facts[formal].kind) &&

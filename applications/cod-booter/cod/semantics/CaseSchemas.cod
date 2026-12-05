@@ -1668,8 +1668,20 @@ func prepare_product_indexed_call(nodes:const ExprNodes in N, names:const NameBi
     val place <- if (destination == no_node()) { at } else { destination };
     if (!inspect_index_selection(nodes, revision, used, place, index)) return;
     val receiver <- ungrouped(nodes, revision, at, index.target);
-    if (receiver < at && closed_product_receiver(names, facts, receiver) != no_node()) {
-        mark_indexed_call(nodes, work, at, revision, used, call.arguments, destination)
+    if (receiver >= at) return;
+    if (closed_product_receiver(names, facts, receiver) != no_node()) {
+        mark_indexed_call(nodes, work, at, revision, used, call.arguments, destination);
+        return
+    };
+    if (destination != no_node() || names[call.callee].kind != callable_binding()) return;
+    val origin <- names[receiver].declaration;
+    if ((names[receiver].kind == formal_binding() || names[receiver].kind == local_binding()) && origin <= receiver &&
+        (case facts[origin] of {
+            InlineProductFormal { val c_storage <-, } -> !c_storage;
+            ConstructedProductReference -> true;
+            _ -> false
+        })) {
+        mark_indexed_call(nodes, work, at, revision, used, call.arguments, no_node())
     }
 }
 
