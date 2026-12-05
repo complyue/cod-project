@@ -5,6 +5,7 @@
 
 #include "lang_text_literal.h"
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <compare>
 #include <filesystem>
@@ -439,6 +440,15 @@ struct Expression {
   std::shared_ptr<Form> definition = {};
   bool preceding_operator = false;
   bool indexed_transfer_syntax = false;
+  enum SelectorField : unsigned { selector_start = 1, selector_stop = 2, selector_step = 4 };
+  unsigned selector_fields = 0;
+  std::array<const Expression *, 3> selector_operands() const {
+    std::array<const Expression *, 3> operands{};
+    size_t child = 0;
+    for (size_t field = 0; field < operands.size(); ++field)
+      if (selector_fields & (1u << field)) operands[field] = children.at(child++).get();
+    return operands;
+  }
   bool lexical_symbol_call = false;
   bool fixed_binding = false;
   bool read_only = false;
@@ -2858,13 +2868,19 @@ class Parser {
   Expr selector_value(const Token &token, Expr start, HereAttachment attachment, bool owner_projection) {
     using K = Expression::Kind;
     auto selector = make(start ? K::range_value : K::slice_value, token);
-    if (start) selector->children.push_back(std::move(start));
+    if (start) {
+      selector->selector_fields |= Expression::selector_start;
+      selector->children.push_back(std::move(start));
+    }
     if (is("by") || is(",") || is(")") || is("]") || is("}") || is(";") || peek().kind == TokenKind::end)
       selector->kind = K::slice_value;
-    else
+    else {
+      selector->selector_fields |= Expression::selector_stop;
       selector->children.push_back(expression(range_precedence + 1, attachment, owner_projection));
+    }
     if (take("by")) {
       selector->kind = K::slice_value;
+      selector->selector_fields |= Expression::selector_step;
       selector->children.push_back(expression(range_precedence + 1, attachment, owner_projection));
     }
     return finish(std::move(selector));

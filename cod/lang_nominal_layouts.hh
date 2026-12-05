@@ -413,6 +413,29 @@ public:
     return {Type::product, "RangeValue", id};
   }
 
+  Type slice_type(const std::array<Type, 3> &types) {
+    // An absent endpoint or default advance has a fieldless public value.
+    // Internally its unused slot is one bit, distinct from admitted integer types.
+    const auto storage_type = [](const Type &type) -> Type {
+      return type == Type::void_type ? Type::boolean : type;
+    };
+    for (const auto id : program_.slice_schemas) {
+      const auto &fields = program_.schemas.at(id).fields;
+      if (fields[0].type == storage_type(types[0]) && fields[1].type == storage_type(types[1]) &&
+          fields[2].type == storage_type(types[2]))
+        return {Type::product, "SliceValue", id};
+    }
+    const auto &form = intrinsic_slice_family();
+    const auto id = program_.schemas.size();
+    CheckedSchema schema{&form, {}, true};
+    for (size_t field = 0; field < types.size(); ++field)
+      schema.fields.push_back({&form.parameters[field], storage_type(types[field]), PlaceKind::value});
+    schema.fields.push_back({&form.parameters[3], Type::boolean, PlaceKind::value});
+    program_.schemas.push_back(std::move(schema));
+    program_.slice_schemas.push_back(id);
+    return {Type::product, "SliceValue", id};
+  }
+
   // Declaration collection stages rows together with the ordinary declarations
   // in the current module. Only its layout pass can publish those identities.
   Type expand(const Type &type, const Location &at, Members &pending) {

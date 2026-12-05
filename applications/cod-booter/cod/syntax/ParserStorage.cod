@@ -1159,10 +1159,10 @@ export func local_resource_name(nodes:const ExprNodes in N, revision:UInt64, use
     return selection.local;
 }
 
-export data BoundedRangeSites { start:UInt64, stop:UInt64, stop_inclusive:bool, }
+export data SelectorSites { start:UInt64, stop:UInt64, step:UInt64, stop_inclusive:bool, }
 
-export func inspect_bounded_range(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
-    sites:BoundedRangeSites in R) -> bool where {const owner N, owner R} {
+export func inspect_selector(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    sites:SelectorSites in R) -> bool where {const owner N, owner R} {
     if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
@@ -1170,6 +1170,14 @@ export func inspect_bounded_range(nodes:const ExprNodes in N, revision:UInt64, u
                 if (!published_syntax_id(nodes, revision, at, start) || !published_syntax_id(nodes, revision, at, stop)) return false;
                 sites.start <- start.index;
                 sites.stop <- stop.index;
+                sites.step <- no_node();
+                sites.stop_inclusive <- stop_inclusive;
+                return true
+            };
+            SliceExpression { val start <-, val stop <-, val step <-, val stop_inclusive <-, } -> {
+                if (!optional_syntax_link(nodes, revision, at, start, sites.start) ||
+                    !optional_syntax_link(nodes, revision, at, stop, sites.stop) ||
+                    !optional_syntax_link(nodes, revision, at, step, sites.step)) return false;
                 sites.stop_inclusive <- stop_inclusive;
                 return true
             };

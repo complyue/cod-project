@@ -5,8 +5,9 @@ using "./NativeCommands.cod" {
     compact_bounds_failure, range_bounds_failure, copy_bounds_failure, store_bounds_failure, load_bounds_failure,
     bounds_words, pending_bounds, call_bounds, negate_word, sign_extend_i32,
 };
-using "./../syntax/ParserStorage.cod" { BoundedRangeSites, inspect_bounded_range, ExprPayload { BoundedRangeExpression } };
-using "./../semantics/OperandChecking.cod" { bounded_range_value, signed_integer_kind, scalar_i32 };
+using "./../syntax/ParserStorage.cod" { SelectorSites, inspect_selector, ExprPayload { BoundedRangeExpression, SliceExpression } };
+using "./../semantics/OperandChecking.cod" { selector_value, slice_value, signed_integer_kind, scalar_i32 };
+using "./../graph/ModuleExports.cod" invalid_slice_step_identity;
 using "./../semantics/OperandChecking.cod" { builtin_prefix_operation, negation_float_width };
 using "./InitializationChecking.cod" publish_initialization_commands;
 using "./DbmrObjectPlan.cod" { DbmrRecipes, DbmrOperationPlan, DbmrOperationPlans, first_dbmr_operation, prepare_dbmr_operations };
@@ -3809,11 +3810,12 @@ func lower_binding(nodes:const ExprNodes in N, names:const NameBindings in B, li
                    plan:NativePlan in P, state:LoweringState in R, at:UInt64, binding:const LocalBindingSites in I) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R, const owner I} {
     val initializer <- binding.initializer;
-    if (facts[at].kind == bounded_range_value()) {
+    if (selector_value(facts[at].kind)) {
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, initializer);
         if (!state.live || plan.diagnostic != 0:UInt8) return;
-        emit(code, plan, allocate_words(), slot(at), range_value_words());
-        for (word in 0:UInt64 .. range_value_words()) {
+        val words <- selector_value_words(facts[at].kind);
+        emit(code, plan, allocate_words(), slot(at), words);
+        for (word in 0:UInt64 .. words) {
             emit(code, plan, store_target(), descriptor_word(code, plan, slot(at), word),
                 descriptor_load(code, plan, slot(initializer), word))
         };
@@ -5232,36 +5234,64 @@ func lower_fitted_initializer(nodes:const ExprNodes in N, names:const NameBindin
         16:UInt64, stride, layout, packed, no_node(), layout != no_node())
 }
 
-func range_value_words() -> UInt64 { return 3:UInt64 }
+func selector_value_words(kind:UInt8) -> UInt64 {
+    return if (kind == slice_value()) { 4:UInt64 } else { 3:UInt64 }
+}
 
-# The interval retains its two coordinates and endpoint convention.
-func lower_bounded_range(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+func lower_selector(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
         owner C, owner P, owner R} {
-    ref range = make BoundedRangeSites { start <- no_node(); stop <- no_node(); stop_inclusive <- false; };
-    if (!inspect_bounded_range(nodes, state.syntax_revision, state.syntax_used, at, range)) {
+    ref selector = make SelectorSites { start <- no_node(); stop <- no_node(); step <- no_node(); stop_inclusive <- false; };
+    if (!inspect_selector(nodes, state.syntax_revision, state.syntax_used, at, selector)) {
         plan.diagnostic <- invalid_native_module();
         return
     };
-    lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, range.start);
-    if (!state.live || plan.diagnostic != 0:UInt8) return;
-    lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, range.stop);
-    if (!state.live || plan.diagnostic != 0:UInt8) return;
-    emit(code, plan, allocate_words(), slot(at), range_value_words());
+    val start <- selector.start;
+    val stop <- selector.stop;
+    val step <- selector.step;
+    if (start != no_node()) {
+        lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, start);
+        if (!state.live || plan.diagnostic != 0:UInt8) return
+    };
+    if (stop != no_node()) {
+        lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, stop);
+        if (!state.live || plan.diagnostic != 0:UInt8) return
+    };
+    if (step != no_node()) {
+        lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, step);
+        if (!state.live || plan.diagnostic != 0:UInt8) return;
+        guard_word(code, plan, state, slot(step), true, invalid_slice_step_identity(),
+            syntax_first(nodes, state.syntax_used, step))
+    };
+    val kind <- facts[at].kind;
+    emit(code, plan, allocate_words(), slot(at), selector_value_words(kind));
     val word <- new_slot(plan);
-    read_range_word(facts, code, plan, range.start, word);
+    read_selector_word(facts, code, plan, start, word);
     emit(code, plan, store_target(), slot(at), word);
-    read_range_word(facts, code, plan, range.stop, word);
+    read_selector_word(facts, code, plan, stop, word);
     emit(code, plan, store_target(), descriptor_word(code, plan, slot(at), 1:UInt64), word);
+    if (kind == slice_value()) {
+        read_selector_word(facts, code, plan, step, word);
+        emit(code, plan, store_target(), descriptor_word(code, plan, slot(at), 3:UInt64), word)
+    };
     val signed_coordinate <- signed_integer_kind(facts[at].range_coordinate) ||
-        signed_integer_kind(scalar_representation(facts, range.start)) ||
-        signed_integer_kind(scalar_representation(facts, range.stop));
-    val format <- 33:UInt64 + (if (range.stop_inclusive) { 2:UInt64 } else { 0:UInt64 }) +
-        (if (signed_coordinate) { 4:UInt64 } else { 0:UInt64 });
+        (start != no_node() && signed_integer_kind(scalar_representation(facts, start))) ||
+        (stop != no_node() && signed_integer_kind(scalar_representation(facts, stop)));
+    val signed_step <- step != no_node() && signed_integer_kind(scalar_representation(facts, step));
+    val format <- 1:UInt64 + (if (selector.stop_inclusive) { 2:UInt64 } else { 0:UInt64 }) +
+        (if (signed_coordinate) { 4:UInt64 } else { 0:UInt64 }) +
+        (if (signed_step) { 8:UInt64 } else { 0:UInt64 }) +
+        (if (kind == slice_value()) { 0:UInt64 } else { 32:UInt64 });
     emit(code, plan, word_constant(), word, format);
     emit(code, plan, store_target(), descriptor_word(code, plan, slot(at), 2:UInt64), word)
+}
+
+func read_selector_word(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
+    operand:UInt64, output:UInt64) -> void where {const owner F, owner C, owner P} {
+    if (operand == no_node()) { emit(code, plan, word_constant(), output, 0:UInt64) }
+    else { read_range_word(facts, code, plan, operand, output) }
 }
 
 func read_range_word(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
@@ -5297,8 +5327,8 @@ func lower_raise_value(nodes:const ExprNodes in N, names:const NameBindings in B
     val index <- ordinary_argument_value(nodes, state.syntax_used, state.syntax_revision, first);
     val domain <- ordinary_argument_value(nodes, state.syntax_used, state.syntax_revision, call.arguments);
     if (index >= constructor || domain >= constructor) { plan.diagnostic <- invalid_native_module(); return };
-    val uses_range <- facts[domain].kind == bounded_range_value();
-    if (uses_range || facts[domain].kind == never_result()) {
+    val uses_selector <- selector_value(facts[domain].kind);
+    if (uses_selector || facts[domain].kind == never_result()) {
         lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, index);
         if (!state.live || plan.diagnostic != 0:UInt8) return;
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, domain)
@@ -5311,7 +5341,7 @@ func lower_raise_value(nodes:const ExprNodes in N, names:const NameBindings in B
     command(code, plan, exception_name(), index_out_of_bounds_identity(), source_offset,
         syntax_first(nodes, state.syntax_used, name), syntax_past(nodes, state.syntax_used, name));
     plan.exception_names <- plan.exception_names + 1:UInt64;
-    if (!uses_range) {
+    if (!uses_selector) {
         raise_compact_bounds(code, plan, state, slot(first), slot(call.arguments), source_offset);
         return
     };
@@ -5320,7 +5350,9 @@ func lower_raise_value(nodes:const ExprNodes in N, names:const NameBindings in B
     read_range_word(facts, code, plan, index, payload);
     emit(code, plan, copy_word(), payload + 1:UInt64, descriptor_load(code, plan, slot(domain), 1:UInt64));
     emit(code, plan, copy_word(), payload + 2:UInt64, descriptor_load(code, plan, slot(domain), 0:UInt64));
-    emit(code, plan, word_constant(), payload + 3:UInt64, 0:UInt64);
+    if (facts[domain].kind == slice_value()) {
+        emit(code, plan, copy_word(), payload + 3:UInt64, descriptor_load(code, plan, slot(domain), 3:UInt64))
+    } else { emit(code, plan, word_constant(), payload + 3:UInt64, 0:UInt64) };
     emit(code, plan, copy_word(), payload + 4:UInt64, descriptor_load(code, plan, slot(domain), 2:UInt64));
     val signed_index <- if (signed_integer_kind(scalar_representation(facts, index))) { 16:UInt64 } else { 0:UInt64 };
     source_failure(code, plan, index_out_of_bounds_identity(), source_offset);
@@ -6928,7 +6960,7 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
     val declaration <- names[at].declaration;
     val captured <- captured_place(code, plan, state, at);
-    if (facts[at].kind == bounded_range_value()) {
+    if (selector_value(facts[at].kind)) {
         if (captured == no_node()) { emit(code, plan, copy_word(), slot(at), slot(declaration)) }
         else { emit(code, plan, load_target(), slot(at), captured) };
         return
@@ -7040,7 +7072,7 @@ func lower_group(nodes:const ExprNodes in N, names:const NameBindings in B, link
         facts[at].kind == null_literal() || facts[at].kind == source_sum_target() || facts[at].kind == independent_sum_bits() ||
         facts[at].kind == source_product_loan() || facts[at].kind == independent_product_bits() ||
         facts[at].kind == generic_member_loan() || facts[at].kind == source_array_loan() || facts[at].kind == source_handle_loan() ||
-        facts[at].kind == typed_raw_target() || extent_descriptor(facts[at].kind) || facts[at].kind == bounded_range_value()) {
+        facts[at].kind == typed_raw_target() || extent_descriptor(facts[at].kind) || selector_value(facts[at].kind)) {
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, inside);
         if (state.live) { emit(code, plan, copy_word(), slot(at), slot(inside)) };
         return
@@ -7894,7 +7926,11 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                     return;
                 };
                 (BoundedRangeExpression) -> {
-                    lower_bounded_range(nodes, names, links, interfaces, facts, sites, code, plan, state, at);
+                    lower_selector(nodes, names, links, interfaces, facts, sites, code, plan, state, at);
+                    return
+                };
+                (SliceExpression) -> {
+                    lower_selector(nodes, names, links, interfaces, facts, sites, code, plan, state, at);
                     return
                 };
                 (NameReference) -> {

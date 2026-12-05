@@ -225,7 +225,7 @@ struct CheckedOperation {
   bool enum_decode = false;
   bool check_c_string = false;
   bool check_predicate_assertion = false;
-  enum class BoundsFailure { none, compact, range };
+  enum class BoundsFailure { none, compact, range, slice };
   BoundsFailure bounds_failure = BoundsFailure::none;
   struct TextAllocation {
     enum Kind { text, builder_snapshot, builder, text_slice } kind;
@@ -405,6 +405,19 @@ inline const Form &intrinsic_range_family() {
     form.at = {"<intrinsic>"};
     form.name = "RangeValue";
     for (const auto *name : {"start", "stop", "stop_inclusive"})
+      form.parameters.push_back({name, Type::void_type, form.at, false, {}});
+    return form;
+  }();
+  return definition;
+}
+
+inline const Form &intrinsic_slice_family() {
+  static const Form definition = [] {
+    Form form{};
+    form.kind = Form::Kind::data;
+    form.at = {"<intrinsic>"};
+    form.name = "SliceValue";
+    for (const auto *name : {"start", "stop", "step", "stop_inclusive"})
       form.parameters.push_back({name, Type::void_type, form.at, false, {}});
     return form;
   }();
@@ -732,9 +745,13 @@ struct CheckedProgram {
   }
   std::deque<CheckedSchema> schemas;
   std::vector<size_t> range_schemas;
+  std::vector<size_t> slice_schemas;
   bool range_failures = false;
   bool bounded_range(const Type &type) const {
     return type.kind == Type::product && schemas.at(type.identity).source == &intrinsic_range_family();
+  }
+  bool slice_value(const Type &type) const {
+    return type.kind == Type::product && schemas.at(type.identity).source == &intrinsic_slice_family();
   }
   std::vector<const Form *> brand_definitions;
   std::vector<ProductTemplate> product_templates;

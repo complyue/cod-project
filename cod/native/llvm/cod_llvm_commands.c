@@ -568,6 +568,12 @@ static void cod_llvm_report_failure(cod_llvm_construction *state, LLVMValueRef p
         cod_llvm_word(state, cod_llvm_fatal_category(fault)), "");
     format = LLVMBuildSelect(builder, matches, fault_format, format, "");
   }
+  LLVMValueRef slice_step_format = LLVMBuildGlobalStringPtr(builder, offset
+      ? "byte %" PRIu64 ": uncaught std:exceptions::InvalidSliceStepError\n"
+      : "uncaught std:exceptions::InvalidSliceStepError\n", "");
+  LLVMValueRef invalid_slice_step = LLVMBuildICmp(builder, LLVMIntEQ, category,
+      cod_llvm_word(state, COD_LLVM_EXCEPTION_invalid_slice_step), "");
+  format = LLVMBuildSelect(builder, invalid_slice_step, slice_step_format, format, "");
   if (state->bounds_words) {
     LLVMValueRef headline = LLVMBuildGlobalStringPtr(builder, offset
         ? "byte %" PRIu64 ": uncaught IndexOutOfBoundsError"
