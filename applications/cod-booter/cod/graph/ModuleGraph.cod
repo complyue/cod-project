@@ -1,5 +1,6 @@
 using "./../object/NativeCommands.cod" { dbmr_shape, dbmr_definition, dbmr_field, dbmr_member };
 using "./ModuleExportStorage.cod" BackedLayout;
+using "./ModuleExports.cod" index_out_of_bounds_identity;
 using "./../semantics/NameResolution.cod" named_value_export;
 using "./../semantics/OperandChecking.cod" { ordinary_value_family_rows, append_ordinary_value_families };
 using "./../semantics/OperandChecking.cod" { operand_has_omitted_result };
@@ -604,6 +605,11 @@ func measure_exception_name(command:const NativeCommand in C, keys:const SourceB
     staged:const ModuleInterfaces in L, local_count:UInt64, local_key_first:UInt64, local_key_past:UInt64,
     source_size:UInt64, plan:ExceptionNamePlan in P) -> bool
     where {const owner C, const owner G, const owner L, owner P} {
+    if (command.a == index_out_of_bounds_identity()) {
+        if (command.b >= source_size || command.c >= command.d || command.d > source_size) return false;
+        plan.bytes <- command.d - command.c;
+        return true
+    };
     if (command.a < 256:UInt64 || command.b >= source_size || (command.c >= command.d && (command.c != 0:UInt64 || command.d != 0:UInt64)) ||
         command.d > source_size || local_key_first >= local_key_past ||
         local_key_past > key_used || key_used > keys.size ||
@@ -851,7 +857,11 @@ proc publish_unit_material(strings:StringTable in G, source:const SourceBytes in
             (commands[command_first + i].d <- literal_index - literal_first):void
         } else {
             if (staged[i].opcode == exception_name()) {
-                if (!retain_exception_name(strings, source, staged[i].c, staged[i].d, plans, name_index, span)) return false;
+                if (staged[i].a == index_out_of_bounds_identity()) {
+                    if (!retain_spelling(strings, source, staged[i].c, staged[i].d, span)) return false
+                } else {
+                    if (!retain_exception_name(strings, source, staged[i].c, staged[i].d, plans, name_index, span)) return false
+                };
                 literals[literal_index].first <- span.first;
                 literals[literal_index].past <- span.past;
                 literal_index <- literal_index + 1:UInt64;
