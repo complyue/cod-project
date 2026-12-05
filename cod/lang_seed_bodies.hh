@@ -6833,7 +6833,7 @@ class BodyExtraction {
       binding.adaptive_array_target = !receiving && !value && !nullable && named_array(declarations(), type) &&
           (placement == OwnerPlacement::region || (!placement && body_.instance.frame.owners.contains(owner)));
       if (!receiving && !value && !null && initial->view && !initial->prepared_reference &&
-          (regional_array || body_.instance.frame.region_controllers.contains(owner))) {
+          placement == OwnerPlacement::region) {
         const auto &selection = ungrouped_expression(input);
         const auto &selected = body_.instance.operations.at(&selection);
         if (text_type(type) || regional_array ||
