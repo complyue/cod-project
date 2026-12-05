@@ -204,6 +204,8 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: a type default can use only earlier type parameters\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 255)
         fputs(": error: cyclic nominal type defaults\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 217)
+        fputs(": error: expected an ordinary CodeBlock in the quoted statement\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 42)
         fputs(": error: expected ']' after the subscript expression\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 43)
@@ -776,6 +778,7 @@ static int finish_command(const char *input, cod_native_status result, compiler_
 typedef struct {
     uint64_t graph_capacity;
     uint64_t string_limit;
+    bool no_bounds_checks;
 } graph_limits;
 
 static cod_native_status check_declarations(const char *source, cod_booter_diagnostic_sink *diagnostic,
@@ -785,7 +788,7 @@ static cod_native_status check_declarations(const char *source, cod_booter_diagn
     cod_native_loan destination;
     const cod_native_Path_borrow input = {(uint64_t)(uintptr_t)source, argument_owner.owner};
     const cod_native_DiagnosticDestination_borrow record = diagnostic_record(diagnostic, &destination);
-    return cod_native_check_cli_entry(&input, &record, limits.graph_capacity, limits.string_limit, &argument_owner, &destination, status);
+    return cod_native_check_cli_entry(&input, &record, limits.graph_capacity, limits.string_limit, limits.no_bounds_checks, &argument_owner, &destination, status);
 }
 
 static cod_native_status generate_providers(const char *source, const char *directory, cod_booter_diagnostic_sink *diagnostic,
@@ -798,7 +801,7 @@ static cod_native_status generate_providers(const char *source, const char *dire
     const cod_native_Path_borrow input = {(uint64_t)(uintptr_t)source, input_owner.owner};
     const cod_native_Path_borrow target = {(uint64_t)(uintptr_t)directory, output_owner.owner};
     const cod_native_DiagnosticDestination_borrow record = diagnostic_record(diagnostic, &destination);
-    return cod_native_providers_cli_entry(&input, &target, &record, limits.graph_capacity, limits.string_limit,
+    return cod_native_providers_cli_entry(&input, &target, &record, limits.graph_capacity, limits.string_limit, limits.no_bounds_checks,
                                           &input_owner, &output_owner, &destination, status);
 }
 
@@ -811,7 +814,7 @@ static cod_native_status compile(const char *source, const char *object, cod_boo
     const size_t output_size = strlen(object);
     const cod_native_text output = {(const uint8_t *)object, output_size, output_size + 1};
     const cod_native_DiagnosticDestination_borrow record = diagnostic_record(diagnostic, &destination);
-    return cod_native_compile_cli_entry(&input, &output, &record, limits.graph_capacity, limits.string_limit,
+    return cod_native_compile_cli_entry(&input, &output, &record, limits.graph_capacity, limits.string_limit, limits.no_bounds_checks,
                                         &argument_owner, &destination, status);
 }
 
@@ -897,7 +900,7 @@ static cod_native_status compile_hosted(const char *source, const char *object, 
     const size_t output_size = strlen(object);
     const cod_native_text output = {(const uint8_t *)object, output_size, output_size + 1};
     const cod_native_DiagnosticDestination_borrow record = diagnostic_record(diagnostic, &destination);
-    return cod_native_hosted_cli_entry(&input, &output, &target, &capture, &record, limits.graph_capacity, limits.string_limit,
+    return cod_native_hosted_cli_entry(&input, &output, &target, &capture, &record, limits.graph_capacity, limits.string_limit, limits.no_bounds_checks,
                                        &input_owner, &staging_owner, &capture_owner, &destination, status);
 }
 
@@ -1206,6 +1209,8 @@ int main(int argc, char **argv) {
                 fputs("cod-booter: --string-table-cap requires one positive entry count with optional K, M or B\n", stderr);
                 return 64;
             }
+        } else if (strcmp(argv[index], "--no-bounds-checks") == 0) {
+            limits.no_bounds_checks = true;
         } else {
             if (count == sizeof(arguments) / sizeof(arguments[0])) {
                 count = 0;
@@ -1221,7 +1226,7 @@ int main(int argc, char **argv) {
               "       cod-booter [OPTIONS] --check-declarations SOURCE\n"
               "       cod-booter [OPTIONS] --emit-c-provider SOURCE DIRECTORY\n"
               "       cod-booter [OPTIONS] --run SOURCE [NATIVE_INPUT] [-- ARGUMENTS...]\n"
-              "options: --max-diagnostics N, --graph-capacity N, --string-table-cap N\n", stderr);
+              "options: --max-diagnostics N, --graph-capacity N, --string-table-cap N, --no-bounds-checks\n", stderr);
         return 64;
     }
     if (!limits.graph_capacity) limits.graph_capacity = UINT64_C(2147483648);

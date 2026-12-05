@@ -1,5 +1,5 @@
 using "ASCII" ASCII {
-    LF, CR, EXCLAMATION, DOUBLE_QUOTE, PERCENT, AMPERSAND, LEFT_PAREN, RIGHT_PAREN, ASTERISK, PLUS,
+    LF, CR, EXCLAMATION, DOUBLE_QUOTE, APOSTROPHE, PERCENT, AMPERSAND, LEFT_PAREN, RIGHT_PAREN, ASTERISK, PLUS,
     COMMA, MINUS, PERIOD, SLASH, DIGIT_0, DIGIT_9,
     COLON, SEMICOLON, LESS_THAN, EQUAL, GREATER_THAN, UPPER_A, UPPER_F, LEFT_BRACKET, BACKSLASH,
     RIGHT_BRACKET, UNDERSCORE, LOWER_A, LOWER_F, LOWER_N, LOWER_R, LOWER_T, LOWER_U, LEFT_BRACE,
@@ -249,7 +249,8 @@ func follows_braced_if(source:const SourceBytes in S, tokens:const Tokens in T,
     val punct <- punct_at(source, tokens, next, past);
     if (kind != identifier() && kind != symbol_name() && kind != integer_literal() &&
         kind != real_literal() && kind != quoted_text() &&
-        punct != LEFT_BRACE && punct != LEFT_PAREN && punct != MINUS && punct != EXCLAMATION) return false;
+        punct != LEFT_BRACE && punct != LEFT_PAREN && punct != MINUS && punct != EXCLAMATION &&
+        punct != APOSTROPHE) return false;
     # A postfix or binary operation wrapping the conditional still needs a separator.
     return case nodes[expression:AstRow] of {
         Occupied { val syntax <- node, } -> {
@@ -356,6 +357,79 @@ func parse_block_item(source:const SourceBytes in S, tokens:const Tokens in T,
     return result.diagnostic == 0:UInt8;
 }
 
+func quoted_body_open(source:const SourceBytes in S, tokens:const Tokens in T,
+    first:UInt64, past:UInt64) -> UInt64 where {const owner S, const owner T} {
+    val punct <- 0:UInt8;
+    for (at in first .. past) {
+        punct <- punct_at(source, tokens, at, past);
+        if (punct == APOSTROPHE || punct == RIGHT_BRACE) return no_node();
+        if (punct == LEFT_BRACE && punct_at(source, tokens, at + 1:UInt64, past) == APOSTROPHE) return at
+    };
+    return no_node()
+}
+
+func quoted_tail(source:const SourceBytes in S, tokens:const Tokens in T,
+    first:UInt64, past:UInt64) -> UInt64 where {const owner S, const owner T} {
+    val punct <- 0:UInt8;
+    for (at in first .. past) {
+        punct <- punct_at(source, tokens, at, past);
+        if (punct == APOSTROPHE) return at;
+        if (punct == RIGHT_BRACE) return no_node()
+    };
+    return no_node()
+}
+
+func parse_quoted_items(source:const SourceBytes in S, tokens:const Tokens in T,
+    nodes:ExprNodes in A, result:ParseResult in R, past:UInt64, previous:UInt64) -> bool
+    where {const owner S, const owner T, owner A, owner R} {
+    val last <- previous;
+    result.root <- previous;
+    for (unused in result.next .. past) {
+        if (result.next >= past) return true;
+        if (punct_at(source, tokens, result.next, past) == APOSTROPHE) {
+            if (!parse_quoted_statements(source, tokens, nodes, result, past, last)) return false
+        } else {
+            if (!parse_block_item(source, tokens, nodes, result, past, last, OrdinaryBlockItem:BlockItemMode))
+                return false
+        };
+        last <- result.root
+    };
+    return result.next == past
+}
+
+func parse_quoted_statements(source:const SourceBytes in S, tokens:const Tokens in T,
+    nodes:ExprNodes in A, result:ParseResult in R, past:UInt64, previous:UInt64) -> bool
+    where {const owner S, const owner T, owner A, owner R} {
+    val start <- result.next;
+    val opening <- quoted_body_open(source, tokens, start + 1:UInt64, past);
+    val closing <- if (opening < past) { closing_token(tokens, opening, past) } else { no_node() };
+    if (closing >= past || closing <= opening + 1:UInt64 ||
+        punct_at(source, tokens, closing - 1:UInt64, past) != APOSTROPHE) {
+        result.diagnostic <- 217:UInt8;
+        if (!recover_syntax(source, tokens, nodes, result, start, past, BlockItemRole)) return false;
+        val broken_open <- result.root;
+        append_block_item(nodes, result, syntax_first(nodes, result.used, broken_open),
+            syntax_past(nodes, result.used, broken_open), previous, broken_open);
+        return !result.exhausted
+    };
+    result.next <- opening + 2:UInt64;
+    if (!parse_quoted_items(source, tokens, nodes, result, closing - 1:UInt64, previous)) return false;
+    val tail <- quoted_tail(source, tokens, closing + 1:UInt64, past);
+    if (tail >= past) {
+        val last <- result.root;
+        result.next <- closing + 1:UInt64;
+        result.diagnostic <- 217:UInt8;
+        if (!recover_syntax(source, tokens, nodes, result, result.next, past, BlockItemRole)) return false;
+        val broken_close <- result.root;
+        append_block_item(nodes, result, syntax_first(nodes, result.used, broken_close),
+            syntax_past(nodes, result.used, broken_close), last, broken_close);
+        return !result.exhausted
+    };
+    result.next <- tail + 1:UInt64;
+    if (punct_at(source, tokens, result.next, past) == SEMICOLON) { (result.next <- result.next + 1:UInt64):void };
+    return true
+}
+
 func finish_block(source:const SourceBytes in S, tokens:const Tokens in T,
                   nodes:ExprNodes in A, result:ParseResult in R,
                   past:UInt64, first:UInt64, last:UInt64, scoped:bool) -> void
@@ -402,7 +476,9 @@ func parse_braced_items(source:const SourceBytes in S, tokens:const Tokens in T,
             };
             return
         };
-        if (!parse_block_item(source, tokens, nodes, result, past, last, mode)) return;
+        if (mode == (OrdinaryBlockItem:BlockItemMode) && punct_at(source, tokens, result.next, past) == APOSTROPHE) {
+            if (!parse_quoted_statements(source, tokens, nodes, result, past, last)) return
+        } else { if (!parse_block_item(source, tokens, nodes, result, past, last, mode)) return };
         last <- result.root;
     };
     (result.diagnostic <- expected_block_close()):void;

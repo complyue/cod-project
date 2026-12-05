@@ -58,6 +58,7 @@ export data NativeInitializer { ordinal:UInt64, retained:bool, actor_outcomes:bo
 export array NativeInitializers[UInt64]:NativeInitializer;
 
 export data NativePlan {
+    no_bounds_checks:bool,
     retains_startup:bool,
     split_startup:bool,
     startup_frame_words:UInt64,
