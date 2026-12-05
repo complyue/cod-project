@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Read growth guards and prefix bounds in generic bodies
+
+<a id="k-generic-growth-control-20261204"></a>
+**K-GENERIC-GROWTH-CONTROL-20261204.** A checked generic vector body can compare its requested count with the current named array size and bound a prefix copy by the vector's independent `UInt64` length. The selected array and length are read through the actual owner using its backing format. The linked `VisitSlot` and `VisitId` controls cover no-op capacity checks, forced movement, copies bounded by initialized length, and preserving refusal at both widths. Constructing and publishing the staged retired extent in the complete generic body remains open. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#generic-named-array-members) · [P-858](design/DesignAuthorityRegistry.md#p-858)
+
 ## 2026-12-04 — Specialize fitted claims reached from generic bodies
 
 <a id="k-generic-managed-array-dependency-20261204"></a>

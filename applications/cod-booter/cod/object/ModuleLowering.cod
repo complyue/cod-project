@@ -56,7 +56,7 @@ using "./../semantics/AggregateSchemas.cod" AggregateFacts;
 using "./../semantics/GenericTypes.cod" Products;
 using "./../semantics/GenericBodyChecking.cod" {
     GenericPlace, GenericWord, GenericIndexedPlace, GenericObjectBodies, GenericBodyOperations, GenericBodyOperation {
-        AllocateGenericProduct, RetainGenericLoan, ConstructGenericManagedArray, BindGenericPointer, TransferGenericValue, AccessGenericOffer, RunGenericRange, TransferGenericElement, SelectGenericComparison, SelectGenericPointer, SelectGenericArrayFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
+        AllocateGenericProduct, RetainGenericLoan, ConstructGenericManagedArray, BindGenericPointer, TransferGenericValue, AccessGenericOffer, ReadGenericControlWord, RunGenericRange, TransferGenericElement, SelectGenericComparison, SelectGenericPointer, SelectGenericArrayFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
     },
 };
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFacts;
@@ -5908,6 +5908,16 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
                 };
                 lower_generic_transfer(code, plan, state, frame, destination, input, words, recipe)
             };
+            ReadGenericControlWord { val slot <-, val input <-, val array_count <-, } -> {
+                operand <- lower_generic_place(code, plan, state, frame, input);
+                target <- frame.base + slot;
+                if (array_count) {
+                    emit(code, plan, copy_word(), target, descriptor_load(code, plan, operand, 0:UInt64))
+                } else {
+                    controller <- generic_controller(frame, input.owner_formal);
+                    transfer_record_scalar(code, plan, state, operand, target, controller, input.scalar_bytes, false)
+                }
+            };
             RunGenericRange { val index <-, val lower <-, val upper <-, val continuation <- past, } -> {
                 lower_generic_range(operations, code, plan, state, frame, index, lower, upper, next, continuation);
                 (next <- continuation):void
@@ -5920,12 +5930,11 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
                     _ -> { plan.diagnostic <- invalid_native_module(); return }
                 }
             };
-            SelectGenericComparison { val left <-, val right <-, val unequal <-, val consequent <-, val continuation <- past, } -> {
+            SelectGenericComparison { val left <-, val right <-, val relation <-, val consequent <-, val continuation <- past, } -> {
                 target <- new_slot(plan);
                 operand <- lower_generic_word(code, plan, frame, left);
                 recipe <- lower_generic_word(code, plan, frame, right);
-                command(code, plan, compare_words(), target, operand, recipe,
-                    if (unequal) { unequal_words() } else { equal_words() });
+                command(code, plan, compare_words(), target, operand, recipe, native_relation(relation));
                 lower_generic_branches(operations, code, plan, state, frame, target, no_node(), no_node(),
                     next, consequent, continuation);
                 (next <- continuation):void
