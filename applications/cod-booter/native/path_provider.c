@@ -96,70 +96,34 @@ cod_native_status cod_native_prepare_child_impl(cod_native_PathOwner_borrow loan
     return COD_NATIVE_OK;
 }
 
-typedef struct {
-    const uint8_t *base;
-    size_t count;
-} path_bytes;
-
-static path_bytes bounded_path(const uint8_t *base, uint64_t count, uint64_t first, uint64_t past) {
-    if (!base || first >= past || past > count || past > (uint64_t)PTRDIFF_MAX)
-        return (path_bytes){0};
-    return (path_bytes){base + (size_t)first, (size_t)(past - first)};
+static const char *candidate_path(const uint8_t *bytes, uint64_t count, uint64_t used) {
+    if (!bytes || !used || used >= count || used >= (uint64_t)PTRDIFF_MAX ||
+        bytes[0] != '/' || bytes[used] != 0 || memchr(bytes, 0, (size_t)used)) return NULL;
+    return (const char *)bytes;
 }
 
-static int join_module_path(path_bytes root, path_bytes module, char **joined) {
-    if (!root.count || root.base[0] != '/' || !module.count || module.base[0] == '/' ||
-        memchr(root.base, 0, root.count) || memchr(module.base, 0, module.count))
-        return EINVAL;
-    const size_t separator = root.base[root.count - 1] == '/' ? 0 : 1;
-    const size_t limit = PTRDIFF_MAX - separator - 1;
-    if (module.count > limit || root.count > limit - module.count) return EOVERFLOW;
-    char *path = malloc(root.count + separator + module.count + 1);
-    if (!path) return ENOMEM;
-    memcpy(path, root.base, root.count);
-    if (separator) path[root.count] = '/';
-    memcpy(path + root.count + separator, module.base, module.count);
-    path[root.count + separator + module.count] = 0;
-    *joined = path;
-    return 0;
-}
-
-static uint64_t module_path_result(cod_booter_path_owner *destination, path_bytes root, path_bytes module) {
-    char *path = NULL;
-    const int error = join_module_path(root, module, &path);
-    if (error) return (uint64_t)error;
-    uint64_t result;
-    if (destination) {
-        result = (uint64_t)(destination->state == COD_BOOTER_PATH_EMPTY
-            ? publish_canonical(destination, path) : EINVAL);
-    } else {
-        struct stat info;
-        if (lstat(path, &info) == 0) result = 0;
-        else if (errno == ENOENT || errno == ENOTDIR) result = UINT64_MAX;
-        else result = (uint64_t)errno;
+cod_native_status cod_native_probe_candidate_path_impl(
+    cod_native_probe_candidate_path_view0 candidate, uint64_t used, uint64_t *result) {
+    const char *path = candidate_path(cod_native_probe_candidate_path_view0_data(candidate), candidate.count, used);
+    if (!path) {
+        *result = EINVAL;
+        return COD_NATIVE_OK;
     }
-    free(path);
-    return result;
-}
-
-cod_native_status cod_native_probe_package_module_impl(
-    cod_native_probe_package_module_view0 root, uint64_t root_first, uint64_t root_past,
-    cod_native_probe_package_module_view3 module, uint64_t first, uint64_t past, uint64_t *result) {
-    *result = module_path_result(NULL,
-        bounded_path(cod_native_probe_package_module_view0_data(root), root.count, root_first, root_past),
-        bounded_path(cod_native_probe_package_module_view3_data(module), module.count, first, past));
+    struct stat info;
+    if (lstat(path, &info) == 0) *result = 0;
+    else if (errno == ENOENT || errno == ENOTDIR) *result = UINT64_MAX;
+    else *result = (uint64_t)errno;
     return COD_NATIVE_OK;
 }
 
-cod_native_status cod_native_prepare_package_module_impl(
-    cod_native_PathOwner_borrow loan, cod_native_prepare_package_module_view1 root, uint64_t root_first,
-    uint64_t root_past, cod_native_prepare_package_module_view4 module, uint64_t first, uint64_t past,
-    uint64_t *result) {
+cod_native_status cod_native_prepare_candidate_path_impl(
+    cod_native_PathOwner_borrow loan, cod_native_prepare_candidate_path_view1 candidate,
+    uint64_t used, uint64_t *result) {
     cod_booter_path_owner *destination = path_owner(loan);
     if (!destination) return COD_NATIVE_BOUNDARY_ERROR;
-    *result = module_path_result(destination,
-        bounded_path(cod_native_prepare_package_module_view1_data(root), root.count, root_first, root_past),
-        bounded_path(cod_native_prepare_package_module_view4_data(module), module.count, first, past));
+    const char *path = candidate_path(cod_native_prepare_candidate_path_view1_data(candidate), candidate.count, used);
+    *result = (uint64_t)(path && destination->state == COD_BOOTER_PATH_EMPTY
+        ? publish_canonical(destination, path) : EINVAL);
     return COD_NATIVE_OK;
 }
 

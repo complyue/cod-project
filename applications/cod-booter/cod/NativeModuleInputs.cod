@@ -45,14 +45,10 @@ export proc bundled_directory_use(
     return use_bundled_directory(directory) (path) => { continue work(path) }
 }
 
-# The probe reports max u64 for an absent entry, zero for a directory entry,
-# and an OS error otherwise. Canonicalization happens after selection.
-export func "C" probe_package_module(
-    root:const SourceBytes in R, root_first:UInt64, root_past:UInt64,
-    module:const SourceBytes in M, first:UInt64, past:UInt64)
-    -> UInt64 where {const owner R, const owner M};
+# The candidate has a terminator at used. The probe observes the directory entry
+# itself and returns max u64 when absent. Canonicalization follows selection.
+export func "C" probe_candidate_path(path:const SourceBytes in B, used:UInt64)
+    -> UInt64 where {const owner B};
 
-export func "C" prepare_package_module(
-    handle destination:PathOwner in D, root:const SourceBytes in R,
-    root_first:UInt64, root_past:UInt64, module:const SourceBytes in M, first:UInt64, past:UInt64)
-    -> UInt64 where {owner D, const owner R, const owner M};
+export func "C" prepare_candidate_path(handle destination:PathOwner in D,
+    path:const SourceBytes in B, used:UInt64) -> UInt64 where {owner D, const owner B};

@@ -1,0 +1,48 @@
+using "./../SourceStorage.cod" SourceBytes;
+
+export func path_prefix_size(base:const SourceBytes in B, first:UInt64, past:UInt64)
+    -> UInt64 where {const owner B} {
+    if (first >= past || past > base.size || base[first] != 47:UInt8) return 0:UInt64;
+    val count <- past - first;
+    if (base[past - 1:UInt64] == 47:UInt8) return count;
+    if (count == 18446744073709551615:UInt64) return 0:UInt64;
+    return count + 1:UInt64
+}
+
+export func joined_path_length(base:const SourceBytes in B, first:UInt64, past:UInt64,
+    tail:const SourceBytes in T, start:UInt64, end:UInt64) -> UInt64 where {const owner B, const owner T} {
+    val prefix <- path_prefix_size(base, first, past);
+    if (prefix == 0:UInt64 || prefix == 18446744073709551615:UInt64 ||
+        start >= end || end > tail.size || tail[start] == 47:UInt8) return 0:UInt64;
+    val length <- end - start;
+    if (length > 18446744073709551614:UInt64 - prefix) return 0:UInt64;
+    for (at in first .. past) { if (base[at] == 0:UInt8) return 0:UInt64 };
+    for (at in start .. end) { if (tail[at] == 0:UInt8) return 0:UInt64 };
+    return prefix + length
+}
+
+# The caller has measured these same spans and provided space for the resulting bytes.
+export func write_path_prefix(output:SourceBytes in O, base:const SourceBytes in B, first:UInt64, past:UInt64)
+    -> UInt64 where {owner O, const owner B} {
+    for (at in first .. past) { output[at - first] <- base[at] };
+    val prefix <- past - first;
+    if (base[past - 1:UInt64] != 47:UInt8) {
+        output[prefix] <- 47:UInt8;
+        (prefix <- prefix + 1:UInt64):void
+    };
+    return prefix
+}
+
+export func write_path_tail(output:SourceBytes in O, prefix:UInt64, tail:const SourceBytes in T,
+    start:UInt64, end:UInt64) -> void where {owner O, const owner T} {
+    for (at in start .. end) { output[prefix + (at - start)] <- tail[at] };
+    return
+}
+
+export func write_joined_path(output:SourceBytes in O, base:const SourceBytes in B, first:UInt64, past:UInt64,
+    tail:const SourceBytes in T, start:UInt64, end:UInt64) -> void
+    where {owner O, const owner B, const owner T} {
+    val prefix <- write_path_prefix(output, base, first, past);
+    write_path_tail(output, prefix, tail, start, end);
+    return
+}
