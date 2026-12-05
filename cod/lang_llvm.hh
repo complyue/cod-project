@@ -6428,6 +6428,15 @@ class LLVMEmission {
         if (!read) return target;
         return discard ? empty_scalar() : load_place(target, expr);
       }
+      if (fact.product_field && (program_->bounded_range(fact.operand_type) ||
+                                program_->slice_value(fact.operand_type))) {
+        auto *selected = emit_aggregate_source(*expr.children.front());
+        if (!reachable()) return nullptr;
+        auto *layout = product_layout(fact.operand_type.identity);
+        auto *field = b_.CreateStructGEP(layout, selected, *fact.product_field);
+        if (!read && fact.view) return field;
+        return discard ? empty_scalar() : pack(b_.CreateLoad(native_type(fact.type), field), fact.type);
+      }
       if (fact.operand_type.kind == Type::region_schema) {
         const auto selected = select_region_root(expr, projection);
         if (!reachable()) return nullptr;

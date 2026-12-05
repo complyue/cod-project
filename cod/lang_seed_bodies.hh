@@ -2328,6 +2328,7 @@ class BodyExtraction {
       result.read_only = source.read_only;
       result.fixed_binding = source.fixed_binding;
       result.view = source.view;
+      result.selector_field = source.selector_field;
       result.independent_bits_result = source.independent_bits_result;
       if (source.independent_bits_result) result.operand_type = source.operand_type;
       result.nullable_view = source.nullable_view;
@@ -2340,7 +2341,8 @@ class BodyExtraction {
     }
 
     static CheckedOperation grouped_result(const CheckedOperation &source) {
-      if (scalar_type(source.type) && !source.nullable_view && source.readiness != PayloadReadiness::raw_slot) {
+      if (scalar_type(source.type) && !source.selector_field &&
+          !source.nullable_view && source.readiness != PayloadReadiness::raw_slot) {
         CheckedOperation projected;
         projected.type = source.type;
         return projected;
@@ -8676,6 +8678,27 @@ class BodyExtraction {
       if (base.readiness == PayloadReadiness::raw_slot && base.type.kind != Type::product)
         implementation_gap(expr.at, "field selection from a raw non-product place");
       const auto placement = [&](size_t owner) { return facts.owner_placement(owner); };
+      const bool slice = program.slice_value(base.type);
+      if (slice || program.bounded_range(base.type)) {
+        const auto &schema = program.schemas.at(base.type.identity);
+        const auto index = product_field(schema, expr);
+        const auto &field_type = schema.fields[index].type;
+        if (slice && index < 3 && field_type == Type::boolean)
+          implementation_gap(expr.at, "selector fieldless alternatives are outside the seed profile");
+        if (base.view) {
+          auto op = product_field_operand(program, expr, base, placement);
+          op.selector_field = true;
+          return op;
+        }
+        CheckedOperation op;
+        op.type = field_type;
+        op.operand_type = base.type;
+        op.product_field = index;
+        op.read_only = true;
+        op.selector_field = true;
+        op.independent_bits_result = true;
+        return op;
+      }
       if (base.type.kind == Type::sum) return sum_field_operand(program, expr, base, placement);
       return product_field_operand(program, expr, base, placement);
     }

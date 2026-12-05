@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Read and replace concrete selector values
+
+<a id="k-readonly-selector-fields-20261205"></a>
+**K-READONLY-SELECTOR-FIELDS-20261205.** Both bootstrap compilers read the supplied fields of concrete integer selectors. The linked sheet controls preserve row brands, signed advances and readonly loans through forwarding. Complete compatible replacements update the saved storage, and zero-step construction leaves it intact. Both bounds settings preserve the original signed endpoints and step in a bounds report. Direct and forwarded writable field access and incompatible replacements receive located diagnostics. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#logical-index-bounds) · [P-874](design/DesignAuthorityRegistry.md#p-874)
+
 ## 2026-12-05 — Make builtin range and slice fields readonly
 
 <a id="h-readonly-selector-fields-20261205"></a>
