@@ -412,7 +412,7 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
                 (commands <- add_commands(commands, add_commands(30:UInt64, add_commands(copy, copy)))):void
             };
             ConstructArray { val fill <-, val layout <-, val reuser <-, } -> {
-                commands <- add_commands(commands, if (reuser == no_node()) { 136:UInt64 } else { 64:UInt64 });
+                commands <- add_commands(commands, if (reuser == no_node()) { 136:UInt64 } else { 72:UInt64 });
                 if (fill != no_node() && layout != no_node()) {
                     copy <- copy_command_count(plans, layout);
                     copy <- add_commands(copy, copy);

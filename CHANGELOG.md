@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Prepare the managed array's owner and manager before its count
+
+<a id="k-managed-preparation-order-20261204"></a>
+**K-MANAGED-PREPARATION-ORDER-20261204.** Managed array construction selects its owner and manager before the count. Both compilers retain the original manager under the live regional controller across count effects. The linked control rebinds the supplying root and forces a backing move during the count. The subsequent claim withdraws from the original manager at both pointer widths. Count failure preserves both donors. Scoped inheritance of the manager through further construction remains open. [Managed backing construction](design/ConstructionAndAcquisition.md#managed-backing-construction)
+
 ## 2026-12-04 — Carry checked array shapes through managed construction
 
 <a id="k-checked-typed-managed-claim-20261204"></a>

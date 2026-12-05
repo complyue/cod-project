@@ -2555,15 +2555,14 @@ func check_prepared_array_construction(nodes:const ExprNodes in N, names:const N
         if (type_identity_id == no_node() || type_identity(names, selected, requested) != type_identity_id ||
             type_module(names, selected, requested, 0:UInt64) != type_module_id) return unproved_operand()
     };
-    if (facts[length].kind == never_result()) { set_result(facts, at, never_result()); return 0:UInt8 };
+    if ((reuser != no_node() && facts[reuser].kind == never_result()) || facts[length].kind == never_result()) {
+        set_result(facts, at, never_result());
+        return 0:UInt8
+    };
     val diagnostic <- if (facts[length].kind == unresolved_integer()) {
         complete_integer_operand(facts, length, scalar_u64())
     } else { require_widening_u64(nodes, facts, length) };
     if (diagnostic != 0:UInt8) return diagnostic;
-    if (reuser != no_node() && facts[reuser].kind == never_result()) {
-        set_result(facts, at, never_result());
-        return 0:UInt8
-    };
     if (!raw) {
         if (facts[fill].kind == never_result()) { set_result(facts, at, never_result()); return 0:UInt8 };
         if (element_kind != 0:UInt8) {
@@ -15109,7 +15108,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 if (reuser != no_node()) {
                     if (!fitted_array_element(element)) return unsupported_product_layout();
                     actual_owner <- owner_site;
-                    if (facts[length].kind != never_result() && facts[reuser].kind != never_result()) {
+                    if (facts[reuser].kind != never_result()) {
                         array_problem <- check_managed_reuser(nodes, names, links, facts, at, claim, reuser, member, used, revision);
                         if (array_problem != 0:UInt8) return array_problem;
                         actual_owner <- facts[reuser].owner;

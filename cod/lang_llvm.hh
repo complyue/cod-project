@@ -894,20 +894,6 @@ class LLVMEmission {
     b_.SetInsertPoint(fits);
   }
 
-  llvm::Value *claim_managed_array(const Expression &expr, const CheckedOperation &fact, llvm::Value *count) {
-    if (!fact.callee) {
-      emit_expression(*expr.construction_reuser);
-      if (reachable()) throw std::logic_error("managed acquisition without its checked call");
-      return nullptr;
-    }
-    std::vector<llvm::Value *> owners;
-    auto *manager = prepare_argument(expr, 0, &owners);
-    if (!reachable()) return nullptr;
-    const auto method = program_->instances.at(*fact.callee).method;
-    auto *outcome = native_call(expr, methods_.at(method), method, {manager, pack(count, Type::uint64)}, nullptr, owners);
-    return view_address(propagate(outcome));
-  }
-
   llvm::Value *initialize_managed_array(const Expression &expr, const ArrayStorageLayout &layout,
                                         const Type &element, llvm::Value *capability, llvm::Value *selection,
                                         llvm::Value *requested, llvm::Value *fill_value) {
@@ -938,15 +924,25 @@ class LLVMEmission {
   llvm::Value *emit_array_construction(const Expression &expr, bool discard, llvm::Value *regional_owner = nullptr) {
     const auto &length = *expr.children.front();
     const auto &fill = *expr.children.back();
+    const auto &fact = checked_.at(&expr);
+    llvm::Value *manager = nullptr;
+    std::vector<llvm::Value *> owners;
+    if (expr.construction_reuser) {
+      if (fact.callee) manager = prepare_argument(expr, 0, &owners);
+      else emit_expression(*expr.construction_reuser, Projection::target);
+      if (!reachable()) return nullptr;
+    }
     auto *count_value = emit_expression(length);
     if (!reachable()) return nullptr;
-    const auto &fact = checked_.at(&expr);
     const auto &element = program_->arrays.at(fact.operand_type.identity).element;
     const StorageFormat length_format{checked_.at(&length).type};
     auto *count = convert(count_value, length_format.type(), Type::uint64);
     llvm::Value *selection = nullptr;
     if (expr.construction_reuser) {
-      selection = claim_managed_array(expr, fact, count);
+      if (!manager || owners.empty()) throw std::logic_error("managed acquisition lacks a prepared regional manager");
+      const auto method = program_->instances.at(*fact.callee).method;
+      auto *outcome = native_call(expr, methods_.at(method), method, {manager, pack(count, Type::uint64)}, nullptr, owners);
+      selection = view_address(propagate(outcome));
       if (!reachable()) return nullptr;
     }
     llvm::Value *fill_value = nullptr;

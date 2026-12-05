@@ -2456,7 +2456,9 @@ class BodyExtraction {
       const bool ordinary_borrow = method_ && !parameter.owner.empty() &&
           (mode == ArgumentMode::borrowed_read || mode == ArgumentMode::borrowed_ref);
       const bool ordinary_loan_transport = ordinary_borrow && transports_ordinary_loan(*method_);
-      if (((ordinary_loan_transport && type.kind == Type::product) ||
+      const bool fitted_result_transport = ordinary_borrow && ordinary_loan_callable(*method_) &&
+          method_->result.fitted_extent();
+      if ((((ordinary_loan_transport || fitted_result_transport) && type.kind == Type::product) ||
            (ordinary_borrow && !slot && type.kind == Type::array && ordinary_loan_callable(*method_))) &&
           owner_placement(owner) == OwnerPlacement::region)
         body_.instance.frame.inputs.back().regional_loan_owner = owner;
@@ -6108,8 +6110,6 @@ class BodyExtraction {
       const auto &count = *expr.children.front();
       const auto &fill = *expr.children.back();
       if (raw_array_fill(fill)) op.readiness = PayloadReadiness::raw_elements;
-      if (std::get<OperandCompletion>(bind_array_operand(count, Type::uint64, true, nullptr)) == OperandCompletion::abrupt)
-        return abrupt_place(std::move(op));
       const auto &actual = ordinary_operand(manager, OperandUse::ordinary_argument);
       if (actual.type == Type::never) return abrupt_place(std::move(op));
       const auto owner = single_owner(actual, manager.at);
@@ -6125,6 +6125,8 @@ class BodyExtraction {
       op.arguments = {bind_ordinary_argument(claim, 0, manager, actual, true, false, false, loans),
                       {ArgumentMode::value, Type::uint64}};
       op.argument_sources = std::vector<const Expression *>{&manager, &count};
+      if (std::get<OperandCompletion>(bind_array_operand(count, Type::uint64, true, nullptr)) == OperandCompletion::abrupt)
+        return abrupt_place(std::move(op));
       const auto callee = extraction_.demand_direct_body(method, manager.at, std::move(loans.placements));
       BoundCall edge{&expr, callee, call_allocators(claim, loans)};
       edge.replay = replay_inputs(manager.at, false);

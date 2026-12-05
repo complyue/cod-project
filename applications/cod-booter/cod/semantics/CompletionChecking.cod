@@ -689,18 +689,10 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
     val reuser <- inspect_managed_array_construction(nodes, revision, used, at, construction);
     if (reuser != no_node()) {
-        inherit_context(sites, at, construction.contents, guard, incoming, replacing);
         inherit_context(sites, at, reuser, guard, incoming, replacing);
-        ref fill = make SequenceEntry { previous <- no_node(); item <- no_node() };
-        ref count = make SequenceEntry { previous <- no_node(); item <- no_node() };
-        if (inspect_sequence_entry(nodes, revision, used, construction.contents, fill) == ArgumentSequence &&
-            inspect_sequence_entry(nodes, revision, used, fill.previous, count) == ArgumentSequence) {
-            if (facts[count.item].kind == never_result()) {
-                (sites[reuser].event <- skipped_operand()):void
-            };
-            if (facts[reuser].kind == never_result()) {
-                (sites[fill.item].event <- skipped_operand()):void
-            }
+        inherit_context(sites, at, construction.contents, guard, incoming, replacing);
+        if (facts[reuser].kind == never_result()) {
+            (sites[construction.contents].event <- skipped_operand()):void
         };
         return
     };
@@ -1498,7 +1490,7 @@ func operands_can_complete(nodes:const ExprNodes in N, sites:const CompletionSit
     if (reuser != no_node()) {
         if (!can_continue(sites, reuser)) return false;
         if (include_managed_fill) return can_continue(sites, construction.contents);
-        # The claim enters after the count and manager, before the fill.
+        # Claim entry follows manager and count preparation and precedes the fill.
         ref fill = make SequenceEntry { previous <- no_node(); item <- no_node(); };
         return inspect_sequence_entry(nodes, revision, used, construction.contents, fill) == ArgumentSequence &&
             can_continue(sites, fill.previous)
