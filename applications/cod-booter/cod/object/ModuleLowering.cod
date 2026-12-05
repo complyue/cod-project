@@ -36,7 +36,7 @@ using "./AggregateObjectPlan.cod" {
         DeliverBitsResult, SnapshotBitsReturn, ReceiveBitsCall, AdditionCopies, SnapshotProductArgument, SnapshotProductLocal,
         ConstructReferenceRecord, ReadProductRootReceiver, RetainRecordLoan, ReceiveBackedProduct, ProjectStoredReference,
         InitializeStoredReference, InitializeBitsField, ReceiveBitsFields, ReceiveBitsField,
-        ProjectBitsField, ProjectRecordField, ConstructArray, IndexArray, ReplaceBits, GenericOperationCopy, GenericOperationLayout, GenericOfferLayout, GenericArrayLayout, GenericManagedArrayLayout, GenericElementTransfer, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField, MeasureRawLayout, FitArrayExtent, FitFixedExtent
+        ProjectBitsField, ProjectRecordField, ConstructArray, IndexArray, ReplaceBits, GenericOperationCopy, GenericOperationLayout, GenericRecordFieldLayout, GenericRecordLayout, GenericArrayLayout, GenericManagedArrayLayout, GenericElementTransfer, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField, MeasureRawLayout, FitArrayExtent, FitFixedExtent
     }
 };
 using "./../semantics/OperandChecking.cod" { unsigned_conversion_extent, scalar_representation, unresolved_integer };
@@ -56,7 +56,7 @@ using "./../semantics/AggregateSchemas.cod" AggregateFacts;
 using "./../semantics/GenericTypes.cod" Products;
 using "./../semantics/GenericBodyChecking.cod" {
     GenericPlace, GenericWord, GenericIndexedPlace, GenericObjectBodies, GenericBodyOperations, GenericBodyOperation {
-        AllocateGenericProduct, RetainGenericLoan, ConstructGenericManagedArray, BindGenericPointer, TransferGenericValue, AccessGenericOffer, ReadGenericControlWord, RunGenericRange, TransferGenericElement, SelectGenericComparison, SelectGenericPointer, SelectGenericArrayFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
+        AllocateGenericProduct, AllocateGenericRecord, TransferGenericOffer, EraseGenericArray, StoreGenericRecordPointer, RetainGenericLoan, ConstructGenericManagedArray, BindGenericPointer, TransferGenericValue, AccessGenericOffer, ReadGenericControlWord, RunGenericRange, TransferGenericElement, SelectGenericComparison, SelectGenericPointer, SelectGenericArrayFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
     },
 };
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFacts;
@@ -4834,23 +4834,28 @@ func lower_array_erasure(nodes:const ExprNodes in N, names:const NameBindings in
     if (!state.live || plan.diagnostic != 0:UInt8) return;
     val controller <- extent_region_controller(facts, code, plan, state, facts[at].owner);
     if (plan.diagnostic != 0:UInt8) return;
+    assemble_array_offer(code, plan, slot(at), slot(operand), controller, stride)
+}
+
+func assemble_array_offer(code:NativeCommands in C, plan:NativePlan in P,
+    result:UInt64, array:UInt64, controller:UInt64, stride:UInt64) -> void where {owner C, owner P} {
     val offset <- new_slot(plan);
     val count <- new_slot(plan);
     val header <- new_slot(plan);
     val bytes <- new_slot(plan);
-    command(code, plan, region_locator(), offset, controller, slot(operand), 0:UInt64);
-    emit(code, plan, load_target(), count, slot(operand));
+    command(code, plan, region_locator(), offset, controller, array, 0:UInt64);
+    emit(code, plan, load_target(), count, array);
     # Construction proved this count fits the original contiguous allocation.
     if (stride == 1:UInt64) {
         emit(code, plan, word_constant(), header, 16:UInt64);
         command(code, plan, checked_add(), bytes, count, header, arithmetic_fault())
     } else {
         val factor <- new_slot(plan);
-        emit(code, plan, load_target(), header, descriptor_word(code, plan, slot(operand), 1:UInt64));
+        emit(code, plan, load_target(), header, descriptor_word(code, plan, array, 1:UInt64));
         emit(code, plan, word_constant(), factor, stride);
         measure_array_extent(code, plan, bytes, count, factor, header)
     };
-    assemble_extent(code, plan, slot(at), offset, bytes)
+    assemble_extent(code, plan, result, offset, bytes)
 }
 
 # Fit an aligned selection against the original bounded offer. A whole
@@ -5885,6 +5890,64 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
                 val size32 <-, val align32 <-, val size64 <-, val align64 <-, } ->
                 lower_generic_allocation(code, plan, state, frame, slot, words, owner_role, source_offset,
                     size32, align32, size64, align64);
+            AllocateGenericRecord { val slot <-, val owner_formal <-, val source_offset <-, } -> {
+                case state.aggregates[frame.copy_first + at] of {
+                    GenericRecordLayout { val size32 <-, val align32 <-, val size64 <-, val align64 <-, } -> {
+                        controller <- generic_controller(frame, owner_formal);
+                        if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+                        target <- frame.base + slot;
+                        reserve_backed_record(code, plan, state, target, controller, size32, align32, size64, align64, source_offset):void;
+                        command(code, plan, region_locator(), target, controller, target, 0:UInt64)
+                    };
+                    _ -> { plan.diagnostic <- invalid_native_module(); return }
+                }
+            };
+            TransferGenericOffer { val place <-, val selection <-, val store <-, } -> {
+                case state.aggregates[frame.copy_first + at] of {
+                    GenericRecordFieldLayout { val offset32 <-, val offset64 <-, } -> {
+                        controller <- generic_controller(frame, place.receiver.owner_formal);
+                        if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+                        operand <- lower_generic_place(code, plan, state, frame, place.receiver);
+                        width <- new_slot(plan);
+                        target <- new_slot(plan);
+                        command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
+                        graph_field_address(code, plan, state, target, operand, width, offset32, offset64);
+                        if (store) {
+                            store_regional_extent(code, plan, state, target, width, frame.base + selection, no_node())
+                        } else {
+                            load_regional_extent(code, plan, state, frame.base + selection, width, target)
+                        }
+                    };
+                    _ -> { plan.diagnostic <- invalid_native_module(); return }
+                }
+            };
+            EraseGenericArray { val input <-, val selection <-, } -> {
+                case state.aggregates[frame.copy_first + at] of {
+                    GenericArrayLayout { val stride <-, } -> {
+                        controller <- generic_controller(frame, input.owner_formal);
+                        if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+                        operand <- lower_generic_place(code, plan, state, frame, input);
+                        assemble_array_offer(code, plan, frame.base + selection, operand, controller, stride)
+                    };
+                    _ -> { plan.diagnostic <- invalid_native_module(); return }
+                }
+            };
+            StoreGenericRecordPointer { val place <-, val input <-, } -> {
+                case state.aggregates[frame.copy_first + at] of {
+                    GenericRecordFieldLayout { val offset32 <-, val offset64 <-, } -> {
+                        controller <- generic_controller(frame, place.receiver.owner_formal);
+                        if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+                        operand <- lower_generic_place(code, plan, state, frame, place.receiver);
+                        recipe <- lower_generic_place(code, plan, state, frame, input);
+                        width <- new_slot(plan);
+                        target <- new_slot(plan);
+                        command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
+                        graph_field_address(code, plan, state, target, operand, width, offset32, offset64);
+                        access_graph_reference(code, plan, state, target, recipe, controller, width, 0:UInt64, 0:UInt64, true)
+                    };
+                    _ -> { plan.diagnostic <- invalid_native_module(); return }
+                }
+            };
             RetainGenericLoan { val slot <-, val input <-, } -> {
                 operand <- lower_generic_place(code, plan, state, frame, input);
                 controller <- generic_controller(frame, input.owner_formal);
@@ -5947,7 +6010,7 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
             };
             AccessGenericOffer { val receiver <-, val owner_formal <-, val selection <-, val clear <-, } -> {
                 case state.aggregates[frame.copy_first + at] of {
-                    GenericOfferLayout { val offset32 <-, val offset64 <-, } ->
+                    GenericRecordFieldLayout { val offset32 <-, val offset64 <-, } ->
                         lower_generic_offer(code, plan, state, frame, receiver, owner_formal, selection, clear, offset32, offset64);
                     _ -> { plan.diagnostic <- invalid_native_module(); return }
                 }
