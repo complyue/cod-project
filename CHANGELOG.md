@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Specialize fitted claims reached from generic bodies
+
+<a id="k-generic-managed-array-dependency-20261204"></a>
+**K-GENERIC-MANAGED-ARRAY-DEPENDENCY-20261204.** An imported generic procedure can acquire a named array through the bundled private fitted provider. The defining recipe records the selected claim and array type. Specialization completes the concrete fitted dependency before the caller and shares its ordinal with a direct use of the same ordered type arguments. The caller retains the selected manager, propagates acquisition failure and initializes either fitted or fresh backing through the ordinary array path. The linked VisitSlot control fills the replacement and copies its original prefix at both pointer widths, including a forced move and a preserving refusal. The full staged handoff in the generic growth body, ordinary vector indexing and scoped inherited manager selection remain open. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#generic-named-array-members) · [Managed backing construction](design/ConstructionAndAcquisition.md#managed-backing-construction)
+
 ## 2026-12-04 — Retain named array field loans in checked generic bodies
 
 <a id="k-generic-array-field-loans-20261204"></a>

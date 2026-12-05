@@ -102,7 +102,7 @@ using "./NameResolution.cod" { source_call_scalar, source_place_scalar, declares
     builtin_string, builtin_c_string, text_type,
     variadic_method_formal, unprovided_callable_promise, unsupported_ordinary_construction, unsupported_reference_slot_formal,
     local_sum_value_type,
-    generic_type_binding, generic_array_binding, closed_array_binding, array_application_binding, generic_constructor_binding, generic_method_binding,
+    generic_type_binding, generic_array_binding, applied_array_binding, closed_array_binding, array_application_binding, generic_constructor_binding, generic_method_binding,
     named_region_schema,
 };
 using "./../graph/ModuleExports.cod" {
@@ -2718,6 +2718,9 @@ func prepare_source_array_construction(nodes:const ExprNodes in N, names:const N
             reject_declaration(report, reuser, unsupported_ordinary_construction());
             return false
         };
+        # An open array application belongs to the defining generic recipe.
+        # The selected member is available only at specialization.
+        if (names[requested].kind == applied_array_binding()) return true;
         (views[at] <- make PendingManagedArrayConstruction { inputs <- inputs; reuser <- reuser; claim <- claim }):void;
         return true
     };
@@ -2803,9 +2806,10 @@ func seal_named_array_schema(members:const ConcreteMembers in M, aggregate:const
 
 # The requested array supplies the ordered binders of the private recipe.
 # A body summarized as a lone null return needs no emitted claim entry.
-func select_generic_fitted_claim(rows:const ModuleInterfaces in I, prefix:UInt64, header:UInt64,
+export func select_generic_fitted_claim(rows:const ModuleInterfaces in I, prefix:UInt64, header:UInt64,
     member:const ArrayMember in A, module:UInt64, manager:DeclaredType in M, recipe:ManagedClaimRecipe in M) -> bool
     where {const owner I, const owner A, owner M} {
+    if (header >= prefix || prefix > rows.size) return false;
     val count <- rows[header:InterfaceRow].entry_count;
     if (count >= prefix - header) return false;
     val first <- header + 1:UInt64;

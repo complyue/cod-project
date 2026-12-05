@@ -61,10 +61,10 @@ func prove_initialization(code:const NativeCommands in C, plan:const NativePlan 
     return check_initialization(operations, rejected, result)
 }
 
-func publish_commands(code:NativeCommands in C, plan:NativePlan in P) -> void
+export func publish_initialization_commands(code:NativeCommands in C, first:UInt64, plan:NativePlan in P) -> void
     where {owner C, owner P} {
-    val next <- 0:UInt64;
-    for (at in 0:UInt64 .. plan.used) {
+    val next <- first;
+    for (at in first .. plan.used) {
         if (!local_binding_fact(code[at].opcode) && code[at].opcode != require_initialized_place()) {
             if (initialization_access(code[at].opcode)) { code[at].c <- 0:UInt64; (code[at].d <- 0:UInt64):void; } else {};
             if (code[at].opcode == write_flow_flag()) { (code[at].opcode <- word_constant()):void; } else {};
@@ -95,7 +95,7 @@ export func check_native_initialization(code:NativeCommands in C, plan:NativePla
     if (plan.used > code.size) return false;
     if (plan.initialization_obligations && (!plan.initialization_notes || !prove_initialization(code, plan, result)))
         return false;
-    if (plan.initialization_notes) { publish_commands(code, plan) };
+    if (plan.initialization_notes) { publish_initialization_commands(code, 0:UInt64, plan) };
     result.diagnostic <- 0:UInt8;
     return true
 }

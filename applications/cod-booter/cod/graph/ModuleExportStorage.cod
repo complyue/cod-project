@@ -184,7 +184,7 @@ export data InterfacePayload =
     ClosedMemberTerm { marker:UInt64, } |
     GenericCallable {
         parameters:UInt64, constructor_of:UInt64, function_form:bool, null_initialization:bool,
-        method_exit:GenericMethodExit, source_bytes:UInt64,
+        method_exit:GenericMethodExit, source_bytes:UInt64, managed_sites:UInt64,
     } |
     RecipeBodyOperand { binding:UInt64, field:UInt64, owner_role:UInt64, } |
     RecipeBodyOfferField {
@@ -195,6 +195,7 @@ export data InterfacePayload =
     RecipeBodyLayoutReturn { binding:UInt64, alignment:bool, } |
     RecipeBodyCountedLayoutReturn { binding:UInt64, source_offset:UInt64, } |
     RecipeBodyRetain { binding:UInt64, source:UInt64, field:UInt64, } |
+    RecipeBodyManagedArray { binding:UInt64, claim:UInt64, owner_role:UInt64, source_offset:UInt64, raw:bool, } |
     RecipeBodyMake { binding:UInt64, owner_role:UInt64, source_offset:UInt64, } |
     RecipeBodyInitialize { field:UInt64, transfer:bool, } |
     RecipeBodyStore { binding:UInt64, field:UInt64, } |
@@ -303,6 +304,7 @@ export type InterfaceRow =: UInt64
 export func begins_generic_body(rows:const ModuleInterfaces in I, site:UInt64) -> bool where {const owner I} {
     return case rows[site:InterfaceRow].payload of {
         RecipeBodyRetain -> true;
+        RecipeBodyManagedArray -> true;
         RecipeBodyMake -> true;
         RecipeBodyOfferField -> true;
         RecipeBodyRawTarget -> true;
