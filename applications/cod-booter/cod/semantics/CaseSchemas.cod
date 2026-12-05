@@ -67,7 +67,7 @@ using "./../graph/ModuleExportStorage.cod" {
     AggregateStorage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate, UnprovedAggregate },
     RecipeResultMode { ReferenceRecipe },
     generic_callable_interface,
-    InterfacePayload { GenericCallable, RecipeFormal, RecipeResult, RecipeTypeParameter, ConstructorField, RebindableArrayField, RawArrayField, RawExtentField, RecordReferenceField, CheckedPlacementSignature, RecipeField, RecipeRequiredRoot }, ArrayReadCompletion { NoArrayRead }
+    InterfacePayload { GenericCallable, RecipeFormal, RecipeResult, RecipeTypeParameter, ConstructorField, RebindableArrayField, RawArrayField, RawExtentField, RecordReferenceField, RecipeField, RecipeRequiredRoot }, ArrayReadCompletion { NoArrayRead }
 };
 
 export data ConstructorCaseFact =

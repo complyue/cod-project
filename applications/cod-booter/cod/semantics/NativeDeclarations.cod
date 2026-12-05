@@ -126,7 +126,7 @@ using "./../graph/ModuleExportStorage.cod" {
     CallableUseProofs, checked_callable_context,
     ModuleInterfaceRow, ModuleInterfaces, find_interface, write_interface_header, enum_type, sum_type, checked_aggregate_storage,
     array_length_family_interface, source_text_family_interface, text_writer_family_interface, ScopedRoutineContracts, native_here_offer_count,
-    InterfacePayload { NoInterfacePayload, CheckedTextReceiver, CheckedLocalTextRoutine, CheckedSourceLoanSignature, CheckedNiladicProcedureSignature, CheckedTextWriter, CheckedPlacementSignature, CheckedReadonlyProductSignature, NativeHereOffers }, constructor_type,
+    InterfacePayload { NoInterfacePayload, CheckedTextReceiver, CheckedLocalTextRoutine, CheckedSourceLoanSignature, CheckedNiladicProcedureSignature, CheckedTextWriter, CheckedReadonlyProductSignature, NativeHereOffers }, constructor_type,
     AggregateStorage { UnprovedAggregate, CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate },
 };
 using "./DeclarationTypes.cod" { DeclaredType, describe_type, type_module, type_identity, interior_nul_in_c_string,
@@ -1209,7 +1209,7 @@ func check_constructor_arguments(nodes:const ExprNodes in N, names:const NameBin
         aggregate_storage <- UnprovedAggregate; exception_schema <- OrdinarySchema; field_mode <- ValueFormal;
         scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- NoArrayRead; source_numeric_fault <- false; source_writer <- NoSourceWriter; object_view <- make NoCallableObjectView {};
         array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
-        closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; no_user_nominal_exit <- false;
+        closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; placement_signature <- false; no_user_nominal_exit <- false;
         array_slot_failures <- make ByteArrayFailures {
             bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
         }
@@ -5225,7 +5225,7 @@ func check_local_here(nodes:const ExprNodes in N, names:const NameBindings in B,
         aggregate_storage <- UnprovedAggregate; exception_schema <- OrdinarySchema; field_mode <- ValueFormal;
         scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- NoArrayRead; source_numeric_fault <- false; source_writer <- NoSourceWriter; object_view <- make NoCallableObjectView {};
         array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
-        closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; no_user_nominal_exit <- false;
+        closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; placement_signature <- false; no_user_nominal_exit <- false;
         array_slot_failures <- make ByteArrayFailures {
             bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
         }
@@ -7211,7 +7211,7 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
             exception_schema <- OrdinarySchema; field_mode <- ValueFormal;
             scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- NoArrayRead; source_numeric_fault <- false; source_writer <- NoSourceWriter; object_view <- make NoCallableObjectView {};
             array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
-            closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; no_user_nominal_exit <- false;
+            closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; placement_signature <- false; no_user_nominal_exit <- false;
             array_slot_failures <- make ByteArrayFailures {
                 bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
             }
@@ -8559,6 +8559,7 @@ export func source_text_routine_signature(nodes:const ExprNodes in N, names:cons
             builder <- is_lexical_builder(nodes, names, marker, revision, used);
             if (!builder && (!binding.readonly ||
                 (names[marker].kind != builtin_string() && names[marker].kind != array_type() &&
+                 names[marker].kind != closed_product_binding() &&
                  imported_kind(names, selected, marker) != array_export() &&
                  (!describe_type(nodes, names, selected, marker, 0:UInt64, revision, used, type) ||
                   !checked_bits_record(interfaces, published, aggregate, type))))) return false
@@ -9169,8 +9170,8 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
                     loan_header <- find_interface(contracts, start, defining_module, at);
                     if (loan_header != (no_node()):InterfaceRow &&
                         (contracts[loan_header].interface_kind == ordinary_value_family_interface() ||
-                            (case contracts[loan_header].payload of {
-                                CheckedPlacementSignature -> true; CheckedReadonlyProductSignature -> true; _ -> false
+                            contracts[loan_header].placement_signature || (case contracts[loan_header].payload of {
+                                CheckedReadonlyProductSignature -> true; _ -> false
                             }))) { (ordinary <- false):void }
                 };
                 source_handle <- ordinary &&

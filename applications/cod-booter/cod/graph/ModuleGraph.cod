@@ -1,3 +1,4 @@
+using "reuse/vector" vector;
 using "./../object/NativeCommands.cod" { dbmr_shape, dbmr_definition, dbmr_field, dbmr_member };
 using "./ModuleExportStorage.cod" BackedLayout;
 using "./ModuleExports.cod" index_out_of_bounds_identity;
@@ -205,7 +206,7 @@ using "./../object/NativeCommands.cod" {
 };
 using "./../StringTable.cod" { StringTable, StringSpan, intern_string, string_span, no_string };
 using "./ModuleIndex.cod" {
-    Visits, VisitId, VisitFailure, ModuleIndex, KeyLookup, no_visit, lookup_path, insert_visit, visit_has_membership, visit_rejection, mark_failed_visit, growth_capacity,
+    VisitId, VisitSlot, visit_at, VisitFailure, ModuleIndex, KeyLookup, no_visit, lookup_path, insert_visit, visit_has_membership, visit_rejection, mark_failed_visit, growth_capacity,
     mark_checked,
     earliest_profile_stop, mark_structural_only, VariadicProfileStop, structural_visit_dependency,
     VisitSlot { StructuralOnly }, ModuleSelectionRanges, CanonicalKeyRange, checked_module_key, published_module_key, checked_module_selections,
@@ -417,7 +418,7 @@ proc reserve_interfaces(ref var rows:ModuleInterfaces in G, used:UInt64, capacit
         exception_schema <- OrdinarySchema; field_mode <- ValueFormal;
         scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- NoArrayRead; source_numeric_fault <- false; source_writer <- NoSourceWriter; object_view <- make NoCallableObjectView {};
         array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
-        closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; no_user_nominal_exit <- false;
+        closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; placement_signature <- false; no_user_nominal_exit <- false;
         array_slot_failures <- make ByteArrayFailures {
             bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
         }
@@ -603,7 +604,7 @@ func valid_exception_header(rows:const ModuleInterfaces in I, head:UInt64) -> bo
 # Resolve each displayed exception name against the selected header before publication.
 # The plan carries source and graph ranges that remain valid across table growth.
 func measure_exception_name(command:const NativeCommand in C, keys:const SourceBytes in G,
-    visits:const Visits in G, visit_count:UInt64, key_used:UInt64,
+    visits:const vector[VisitSlot, VisitId] in G, visit_count:UInt64, key_used:UInt64,
     published:const ModuleInterfaces in G, prefix:UInt64, spelling_used:UInt64,
     staged:const ModuleInterfaces in L, local_count:UInt64, local_key_first:UInt64, local_key_past:UInt64,
     source_size:UInt64, plan:ExceptionNamePlan in P) -> bool
@@ -688,7 +689,7 @@ func has_text_spelling(opcode:UInt8) -> bool {
 }
 
 func measure_unit_material(commands:const NativeCommands in F, command_count:UInt64, staged_count:UInt64,
-    keys:const SourceBytes in G, visits:const Visits in G, visit_count:UInt64, key_used:UInt64,
+    keys:const SourceBytes in G, visits:const vector[VisitSlot, VisitId] in G, visit_count:UInt64, key_used:UInt64,
     interfaces:const ModuleInterfaces in G, prefix:UInt64, spelling_used:UInt64,
     staged:const ModuleInterfaces in F, local_count:UInt64, key_first:UInt64, key_past:UInt64,
     plans:ExceptionNamePlans in M, size:PublicationSize in M) -> bool
@@ -804,7 +805,7 @@ func publish_interface_spelling(interfaces:const ModuleInterfaces in G, prefix:U
 }
 
 proc publish_dbmr_literals(commands:NativeCommands in G, command_index:UInt64, interfaces:const ModuleInterfaces in G,
-    interface_past:UInt64, visits:const Visits in G, visit_count:UInt64, key_used:UInt64,
+    interface_past:UInt64, visits:const vector[VisitSlot, VisitId] in G, visit_count:UInt64, key_used:UInt64,
     module:UInt64, key_first:UInt64, key_past:UInt64, literals:NativeLiteralRanges in G,
     first:UInt64, at:UInt64) -> bool where {owner G} {
     val index <- at - first + 1:UInt64;
@@ -834,7 +835,7 @@ proc publish_dbmr_literals(commands:NativeCommands in G, command_index:UInt64, i
 proc publish_unit_material(strings:StringTable in G, source:const SourceBytes in S,
     staged:const NativeCommands in F, plans:const ExceptionNamePlans in M,
     commands:NativeCommands in G, literals:NativeLiteralRanges in G, interfaces:const ModuleInterfaces in G,
-    interface_past:UInt64, visits:const Visits in G, visit_count:UInt64, key_used:UInt64,
+    interface_past:UInt64, visits:const vector[VisitSlot, VisitId] in G, visit_count:UInt64, key_used:UInt64,
     module:UInt64, key_first:UInt64, key_past:UInt64,
     count:UInt64, staged_count:UInt64, command_first:UInt64, literal_first:UInt64)
     -> bool where {const owner S, const owner F, const owner M, owner G} {
@@ -2219,7 +2220,7 @@ proc report_symbol_binder(source:const SourceBytes in S, lines:const SourceLines
     selections:const CheckedSelections in W, selected_used:UInt64, used:UInt64, revision:UInt64, binder:UInt64,
     catalog:const SourceBytes in B, builtins:const ModuleExports in B,
     keys:const SourceBytes in G, key_used:UInt64, key_first:UInt64, key_past:UInt64,
-    visits:const Visits in G, visit_count:UInt64, spellings:const SourceBytes in G, spelling_size:UInt64,
+    visits:const vector[VisitSlot, VisitId] in G, visit_count:UInt64, spellings:const SourceBytes in G, spelling_size:UInt64,
     published:const ModuleExports in G, export_count:UInt64, default_count:UInt64, run:DiagnosticRuns in G)
     -> CompilerStatus where {const owner S, owner D, const owner N, const owner W, const owner B, owner G} {
     if (binder >= used || binder >= work.size || key_used > keys.size ||
@@ -2444,7 +2445,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
                        entries:const GenericMethodEntries in G, method_count:UInt64, published_arguments:const TypeKeys in G, published_fields:const GenericBodyOperations in G,
                        catalog_spellings:const SourceBytes in B, catalog_exports:const ModuleExports in B,
                        spellings:const SourceBytes in G, published:const ModuleExports in G, spelling_size:UInt64, export_count:UInt64,
-                       visits:const Visits in G, visit_count:UInt64, units:const NativeUnitRows in G,
+                       visits:const vector[VisitSlot, VisitId] in G, visit_count:UInt64, units:const NativeUnitRows in G,
                        initializers:const NativeInitializers in G, initializer_used:UInt64,
                        dbmr_schemas:const DbmrSchemaIds in G, dbmr_schema_used:UInt64,
                        published_defaults:const DefaultExportRefs in G, published_default_count:UInt64,
@@ -3074,7 +3075,7 @@ func generic_unit_size(interfaces:const ModuleInterfaces in I, limit:UInt64, hea
 }
 
 func locate_generic_units(interfaces:const ModuleInterfaces in G, published:UInt64,
-    local:const ModuleInterfaces in L, local_count:UInt64, visits:const Visits in G,
+    local:const ModuleInterfaces in L, local_count:UInt64, visits:const vector[VisitSlot, VisitId] in G,
     visit_count:UInt64, key_used:UInt64, key_first:UInt64, key_past:UInt64,
     bodies:const GenericObjectBodies in W, count:UInt64, units:NativeUnitRows in W)
     -> bool where {const owner G, const owner L, owner W} {
@@ -3193,7 +3194,7 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     if (generic.count != 0:UInt64) { (staged_count <- generic_units[generic.count - 1:UInt64].command_past):void };
     const val interface_first <- published.interface_used;
     const ref visit_rows = index.visits;
-    const val visit_count <- index.used;
+    const val visit_count <- index.visits.length;
     const ref previous_interfaces = published.interfaces;
     const val graph_used <- strings.used;
     const ref graph_bytes = strings.bytes;
@@ -3497,7 +3498,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
         progress[0:UInt64].function_base <- objects.function_used;
         const val export_count <- published.export_used;
         const val default_count <- published.default_used;
-        const val visit_count <- index.used;
+        const val visit_count <- index.visits.length;
         const val interface_count <- published.interface_used;
         const val spelling_size <- strings.used;
         const ref visits = index.visits;
@@ -3653,7 +3654,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             exception_schema <- OrdinarySchema; field_mode <- ValueFormal;
             scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- NoArrayRead; source_numeric_fault <- false; source_writer <- NoSourceWriter; object_view <- make NoCallableObjectView {};
             array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
-            closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; no_user_nominal_exit <- false;
+            closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; placement_signature <- false; no_user_nominal_exit <- false;
             array_slot_failures <- make ByteArrayFailures {
                 bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
             }
@@ -3860,7 +3861,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
                     };
                 } else {
                     dependency <- selected[edges[edge].site:AstRow].dependency_module;
-                    if (dependency > index.used) return ScratchFailed;
+                    if (dependency > index.visits.length) return ScratchFailed;
                     if (dependency != 0:UInt64 && structural_visit_dependency(index.visits, (dependency - 1:UInt64):VisitId)) {
                         (progress[0:UInt64].structural_dependency <- true):void
                     }
@@ -3886,7 +3887,7 @@ func rejected_after(delivered:CompilerStatus) -> CompilerStatus {
 }
 
 export proc complete_graph_profile(handle diagnostic:DiagnosticDestination in D,
-    visits:const Visits in G,
+    visits:const vector[VisitSlot, VisitId] in G,
                                    keys:const SourceBytes in G, used:UInt64, key_used:UInt64,
                                    interface_used:UInt64, run:DiagnosticRuns in G) -> CompilerStatus where {owner D,
                                        owner G} {
@@ -3895,7 +3896,7 @@ export proc complete_graph_profile(handle diagnostic:DiagnosticDestination in D,
         stopped)) return ScratchFailed;
     if (stopped == no_node()) return Complete;
     ref unrelated = make SourcePosition { line <- 0:UInt64; column <- 0:UInt64 };
-    return case visits[(stopped):VisitId] of {
+    return case visit_at(visits, (stopped):VisitId) of {
         (StructuralOnly { val first <- key_first, val past <- key_past, val pending <- stop, }) -> {
             rejected_after(report_stored_rejection(diagnostic, module_binding_failed(), 130:UInt8, pending.first,
                 pending.past, unrelated, keys, first, past, run))
@@ -4045,7 +4046,7 @@ proc visit_child(handle parent_path:Path in P, handle entry:PathOwner in A,
         val child_id <- match_key.id;
         ref child_failure = make VisitFailure { rejection <- 0:UInt8; finding <- no_node() };
         if (child_id != no_visit()) {
-            if ((child_id:UInt64) >= index.used) return 8:UInt8;
+            if ((child_id:UInt64) >= index.visits.length) return 8:UInt8;
             if (child_id == 0:VisitId && entry_target(strings.bytes, match_key.first, match_key.past)) return 22:UInt8;
             if (visit_rejection(index.visits, child_id, child_failure)) {
                 edges[edge].finding <- child_failure.finding;
@@ -4083,7 +4084,7 @@ proc visit_child(handle parent_path:Path in P, handle entry:PathOwner in A,
         selected[site].dependency_module <- module;
         if (kind == SourceRelative) {
             ref key = make CanonicalKeyRange { first <- 0:UInt64; past <- 0:UInt64 };
-            if (!published_module_key(index.visits, index.used, strings.used, module, key)) return 8:UInt8;
+            if (!published_module_key(index.visits, index.visits.length, strings.used, module, key)) return 8:UInt8;
             (selected[site].permits_private <- namespace_descendant(
                 strings.bytes, import_first, import_past, key.first, key.past)):void
         };

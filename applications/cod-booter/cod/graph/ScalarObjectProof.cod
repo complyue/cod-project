@@ -1,3 +1,4 @@
+using "reuse/vector" vector;
 using "./ModuleExportStorage.cod" ExportRow;
 using "./../syntax/ParserStorage.cod" {
     AstRow, ExprNodes, AstSlot { Occupied }, ExprPayload { NameReference, ReturnValue },
@@ -23,7 +24,7 @@ using "./ModuleExportStorage.cod" {
     ReceiverImportCheck { ReceiverCallablesReady, OtherReceiverResource, NamedPredecessorReady },
     CallableObjectView { PublishedObjectView }, InterfaceCallableKind { CheckedFunction }, write_object_view
 }
-using "./ModuleIndex.cod" { Visits, VisitId, VisitSlot { Checked }, VisitObject { CompletedVisitObject } }
+using "./ModuleIndex.cod" { VisitId, VisitSlot, visit_at, VisitSlot { Checked }, VisitObject { CompletedVisitObject } }
 using "./ModuleExports.cod" {
     SelectedExports, CheckedSelections, CheckedSelection { SelectedResource }, StagedExportUses,
     callable_export, ordinary_callable_shape, array_slot_callable_shape, compare_selected_bindings,
@@ -68,10 +69,10 @@ export func primitive_definition_namespace(source:const SourceBytes in S,
     return true
 }
 
-func completed_primitive_namespace(visits:const Visits in G, used:UInt64, module:UInt64) -> bool
+func completed_primitive_namespace(visits:const vector[VisitSlot, VisitId] in G, used:UInt64, module:UInt64) -> bool
     where {const owner G} {
-    if (module == 0:UInt64 || module > used || used > visits.size) return false;
-    return case visits[(module - 1:UInt64):VisitId] of {
+    if (module == 0:UInt64 || module > used || used > visits.length) return false;
+    return case visit_at(visits, (module - 1:UInt64):VisitId) of {
         Checked { val primitive <- primitive_namespace, } -> primitive;
         _ -> false
     }
@@ -81,7 +82,7 @@ func completed_primitive_namespace(visits:const Visits in G, used:UInt64, module
 # spelling, no extension on the selected family and no unchecked lookup edge.
 export func primitive_receiver_namespace(source:const SourceBytes in S, nodes:const ExprNodes in N,
     names:const NameBindings in B, links:const NameWork in L, dependencies:const SelectedExports in E,
-    visits:const Visits in G, visit_used:UInt64, used:UInt64, revision:UInt64) -> bool
+    visits:const vector[VisitSlot, VisitId] in G, visit_used:UInt64, used:UInt64, revision:UInt64) -> bool
     where {const owner S, const owner N, const owner B, const owner L, const owner E, const owner G} {
     if (!primitive_names(source, nodes, used) || used > names.size ||
         used > links.size || used > dependencies.size) return false;
@@ -257,14 +258,14 @@ export data ObjectExportSite {
     declaration:UInt64,
 }
 
-func completed_callable_context(visits:const Visits in G, module:UInt64) -> bool where {const owner G} {
-    return case visits[(module - 1:UInt64):VisitId] of {
+func completed_callable_context(visits:const vector[VisitSlot, VisitId] in G, module:UInt64) -> bool where {const owner G} {
+    return case visit_at(visits, (module - 1:UInt64):VisitId) of {
         Checked { val structural <- inherited_structural, } -> !structural;
         _ -> false
     }
 }
 
-func published_callable_context(visits:const Visits in G, interfaces:const ModuleInterfaces in G, first:UInt64, past:UInt64,
+func published_callable_context(visits:const vector[VisitSlot, VisitId] in G, interfaces:const ModuleInterfaces in G, first:UInt64, past:UInt64,
     limit:UInt64, site:const ObjectExportSite in P, visit_used:UInt64)
     -> UInt64 where {const owner G, const owner P} {
     if (first > past || past > limit || limit > interfaces.size) return no_node();
@@ -301,19 +302,19 @@ func published_callable_context(visits:const Visits in G, interfaces:const Modul
     return if (header == past) { (found) } else { no_node() }
 }
 
-func incoming_callable_context(visits:const Visits in G, exports:const ModuleExports in G,
+func incoming_callable_context(visits:const vector[VisitSlot, VisitId] in G, exports:const ModuleExports in G,
     interfaces:const ModuleInterfaces in G, limits:const ObjectPrefixes in L,
     site:const ObjectExportSite in E) -> UInt64
     where {const owner G, const owner L, const owner E} {
     if (site.publisher == 0:UInt64 || site.publisher > limits.visits ||
-        limits.visits > visits.size || site.row >= limits.exports ||
+        limits.visits > visits.length || site.row >= limits.exports ||
         limits.exports > exports.size || site.defining_module == 0:UInt64 ||
         site.defining_module > limits.visits || site.declaration == no_node()) return no_node();
     if (exports[site.row].publishing_module != site.publisher ||
         exports[site.row].origin_module != site.defining_module ||
         exports[site.row].identity != site.declaration || exports[site.row].kind != callable_export() ||
         exports[site.row].shape != site.shape) return no_node();
-    return case visits[(site.publisher - 1:UInt64):VisitId] of {
+    return case visit_at(visits, (site.publisher - 1:UInt64):VisitId) of {
         Checked {
             val export_first <- exports_first, val named_past <- private_past,
             val first <- interfaces_first, val past <- interfaces_past,
@@ -344,14 +345,14 @@ func verified_scalar_ordinal(interfaces:const ModuleInterfaces in G, units:const
     return if (interfaces[header:InterfaceRow].native_function == expected) { (expected) } else { no_node() }
 }
 
-export func completed_scalar_ordinal(visits:const Visits in G, interfaces:const ModuleInterfaces in G,
+export func completed_scalar_ordinal(visits:const vector[VisitSlot, VisitId] in G, interfaces:const ModuleInterfaces in G,
     units:const NativeUnitRows in G, limits:const ObjectPrefixes in P, module:UInt64, definition:UInt64)
     -> UInt64 where {const owner G, const owner P} {
-    if (module == 0:UInt64 || module > limits.visits || limits.visits > visits.size ||
+    if (module == 0:UInt64 || module > limits.visits || limits.visits > visits.length ||
         limits.units > units.size || definition == no_node()) return no_node();
     val header <- (find_interface(interfaces, limits.interfaces, module, definition)):UInt64;
     if (header == no_node()) return no_node();
-    return case visits[(module - 1:UInt64):VisitId] of {
+    return case visit_at(visits, (module - 1:UInt64):VisitId) of {
         Checked { val first <- key_first, val past <- key_past, val primitive <- primitive_namespace,
                   val interfaces_first <- interfaces_first, val interfaces_past <- interfaces_past,
                   val object <- object, } -> {
@@ -375,7 +376,7 @@ func callable_view_shape(shape:UInt8, executable:bool) -> bool {
 }
 
 func prepare_callable_use(view:const ObjectExportSite in E, mode:ModuleSelectionMode,
-    executable:bool, native_scope:UInt64, primitive_receiver:bool, visits:const Visits in G, exports:const ModuleExports in G,
+    executable:bool, native_scope:UInt64, primitive_receiver:bool, visits:const vector[VisitSlot, VisitId] in G, exports:const ModuleExports in G,
     interfaces:const ModuleInterfaces in G, units:const NativeUnitRows in G, limits:const ObjectPrefixes in L,
     proof:CallableUseProofs in P, row:UInt64, site:AstRow, revision:UInt64)
     -> bool where {const owner E, const owner G, const owner L, owner P} {
@@ -416,7 +417,7 @@ func same_callable_contexts(proof:const CallableUseProofs in P, left:UInt64, rig
 export func prepare_callable_uses(source:const SourceBytes in S, catalog:const SourceBytes in B,
     spellings:const SourceBytes in G, spelling_used:UInt64, selections:const CheckedSelections in F, selected_used:UInt64,
     used:UInt64, revision:UInt64, module:UInt64, executable:bool, primitive_receiver:bool,
-    visits:const Visits in G, exports:const ModuleExports in G, interfaces:const ModuleInterfaces in G,
+    visits:const vector[VisitSlot, VisitId] in G, exports:const ModuleExports in G, interfaces:const ModuleInterfaces in G,
     units:const NativeUnitRows in G, limits:const ObjectPrefixes in L,
     proof:CallableUseProofs in P, work:NameWork in W, problem:UInt64 in R)
     -> bool where {const owner S, const owner B, const owner F, const owner G, const owner L,
