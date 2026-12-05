@@ -13,7 +13,7 @@ using "./../graph/ModuleExportStorage.cod" {
     RecipeExtentPart, RecipeExtentPart { NoExtentPart, ExtentBytes, PrefixBytes, LeftoverBytes },
     RecipeResultMode { ValueRecipe, PointerRecipe, FittedRecipe },
     InterfacePayload { RecipeParameter, RecipeApplication, RecipeTypeParameter, RecipeBuiltin, RecipeNominal,
-        RecipeFormal, RecipeOwner, RecipeResult, RecipeBodyOperand, RecipeBodyOfferField, RecipeBodyRawTarget, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyMake, RecipeBodyInitialize, RecipeBodyStore,
+        RecipeFormal, RecipeOwner, RecipeResult, RecipeBodyOperand, RecipeBodyOfferField, RecipeBodyRawTarget, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyRetain, RecipeBodyMake, RecipeBodyInitialize, RecipeBodyStore,
         RecipeBodyCase, RecipeBodyCompare, RecipeBodyWord, RecipeBodyRange, RecipeBodyIndexedTransfer, RecipeBodyIndex, RecipeBodyFitCase, RecipeBodyExtentReturn, RecipeBodyReturn, RecipeBodyRefArm, RecipeBodyEnd },
 };
 
@@ -49,6 +49,7 @@ export data GenericPlace {
     indirect:bool,
     address:bool,
     nullable_field:bool,
+    array_reference_field:bool,
 }
 
 export data GenericWord { input:UInt64, extent_part:RecipeExtentPart, literal:UInt64, }
@@ -68,6 +69,7 @@ export data GenericBodyOperation =
         slot:UInt64, words:UInt64, owner_role:UInt64, source_offset:UInt64,
         size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64,
     } |
+    RetainGenericArray { slot:UInt64, input:GenericPlace, } |
     BindGenericPointer { destination:GenericPlace, input:GenericPlace, } |
     TransferGenericValue { destination:GenericPlace, input:GenericPlace, type:TypeKey, words:UInt64, } |
     RunGenericRange { index:UInt64, lower:GenericWord, upper:GenericWord, past:UInt64, } |
@@ -253,7 +255,7 @@ func owner_formal(values:const BodyValues in V, count:UInt64, role:UInt64) -> UI
 
 func read_body_place(products:const Products in M, fields:const MemberFields in M,
     values:BodyValues in V, count:UInt64,
-    binding:UInt64, field:UInt64, result:BodyValue in R) -> bool
+    binding:UInt64, field:UInt64, retain_array:bool, result:BodyValue in R) -> bool
     where {const owner M, owner V, owner R} {
     val slot <- body_binding(values, count, binding);
     if (slot == no_node()) return false;
@@ -272,7 +274,10 @@ func read_body_place(products:const Products in M, fields:const MemberFields in 
     val selected <- find_member_field(fields, products[member].first_field, field);
     if (selected == no_node() || !project_body_field(fields[selected], result)) return false;
     result.field <- selected;
-    if (result.origin != no_node() && (result.mode == ReferenceFormal || result.mode == PointerFormal)) {
+    val controller <- result.owner_formal;
+    val backed_array <- result.category == ConcreteArrayType && result.mode == ReferenceFormal &&
+        controller != no_node() && (retain_array || values[controller].layout_owner);
+    if (!backed_array && result.origin != no_node() && (result.mode == ReferenceFormal || result.mode == PointerFormal)) {
         (values[result.origin].lexical_fields <- true):void
     };
     return true
@@ -287,7 +292,7 @@ func read_body_operand(rows:const ModuleInterfaces in I, products:const Products
     return case rows[row:InterfaceRow].payload of {
         RecipeBodyOperand { val binding <-, val field <-, val owner_role <-, } -> {
             if (binding != no_node()) {
-                if (!read_body_place(products, fields, values, cursor.values, binding, field, result)) return false;
+                if (!read_body_place(products, fields, values, cursor.values, binding, field, false, result)) return false;
                 check_link_role(cursor, result);
                 return true
             };
@@ -332,10 +337,13 @@ func record_generic_place(fields:const MemberFields in F, value:const BodyValue 
     prepared.indirect <- false;
     prepared.address <- false;
     prepared.nullable_field <- field != no_node() && value.mode == PointerFormal;
+    prepared.array_reference_field <- field != no_node() && value.mode == ReferenceFormal && value.category == ConcreteArrayType;
     if (value.raw_target != (NotRaw:RawBodyTarget)) return false;
     if (value.slot == no_node()) return !destination;
     if (field != no_node()) {
         if (field >= fields.size || fields[field].object_offset == no_node()) return false;
+        if (prepared.array_reference_field &&
+            (fields[field].backed.align32 == 0:UInt64 || fields[field].backed.align64 == 0:UInt64)) return false;
         prepared.offset <- fields[field].object_offset;
         if (fields[field].backed.align32 != 0:UInt64) {
             prepared.offset32 <- fields[field].backed.offset32;
@@ -355,10 +363,10 @@ func record_generic_store(fields:const MemberFields in F, destination:const Body
     if (cursor.operations >= operations.size) return false;
     ref target = make GenericPlace { slot <- no_node(); offset <- no_node();
         offset32 <- no_node(); offset64 <- no_node(); scalar_bytes <- 0:UInt64;
-        owner_formal <- no_node(); indirect <- false; address <- false; nullable_field <- false };
+        owner_formal <- no_node(); indirect <- false; address <- false; nullable_field <- false; array_reference_field <- false };
     ref operand = make GenericPlace { slot <- no_node(); offset <- no_node();
         offset32 <- no_node(); offset64 <- no_node(); scalar_bytes <- 0:UInt64;
-        owner_formal <- no_node(); indirect <- false; address <- false; nullable_field <- false };
+        owner_formal <- no_node(); indirect <- false; address <- false; nullable_field <- false; array_reference_field <- false };
     if (!record_generic_place(fields, destination, target, true) || !record_generic_place(fields, input, operand, false))
         return false;
     if (transfer) {
@@ -386,7 +394,7 @@ func record_generic_return(fields:const MemberFields in F, input:const BodyValue
     if (cursor.operations >= operations.size) return false;
     ref operand = make GenericPlace { slot <- no_node(); offset <- no_node();
         offset32 <- no_node(); offset64 <- no_node(); scalar_bytes <- 0:UInt64;
-        owner_formal <- no_node(); indirect <- false; address <- false; nullable_field <- false };
+        owner_formal <- no_node(); indirect <- false; address <- false; nullable_field <- false; array_reference_field <- false };
     if (!record_generic_place(fields, input, operand, false)) return false;
     operations[cursor.operations] <- make ReturnGenericPointer { input <- operand };
     (cursor.operations <- cursor.operations + 1:UInt64):void;
@@ -394,6 +402,7 @@ func record_generic_return(fields:const MemberFields in F, input:const BodyValue
 }
 
 func same_body_type(left:const BodyValue in L, right:const BodyValue in R) -> bool where {const owner L, const owner R} {
+    if (left.category == ConcreteArrayType) return right.category == ConcreteArrayType && left.identity == right.identity;
     return left.category == right.category && left.type_kind == right.type_kind &&
         left.identity == right.identity && (left.category == ConcreteProductType || left.module == right.module)
 }
@@ -415,6 +424,32 @@ func writable_body_role(rows:const ModuleInterfaces in I, first:UInt64, past:UIn
             (case rows[row:InterfaceRow].payload of { RecipeOwner { val readonly <-, } -> !readonly; _ -> false })) return true
     };
     return false
+}
+
+func retain_body_array(fields:const MemberFields in F, values:BodyValues in V,
+    cursor:BodyCursor in C, operations:GenericBodyOperations in P, binding:UInt64, input:const BodyValue in A) -> bool
+    where {const owner F, owner V, owner C, owner P, const owner A} {
+    if (input.category != ConcreteArrayType || input.mode != ReferenceFormal ||
+        input.owner_formal == no_node() || cursor.values >= values.size) return false;
+    val output <- cursor.values;
+    if (cursor.emit_operations) {
+        if (cursor.operations >= operations.size) return false;
+        ref selected = make GenericPlace { slot <- no_node(); offset <- no_node();
+            offset32 <- no_node(); offset64 <- no_node(); scalar_bytes <- 0:UInt64;
+            owner_formal <- no_node(); indirect <- false; address <- false;
+            nullable_field <- false; array_reference_field <- false };
+        if (!record_generic_place(fields, input, selected, false)) return false;
+        operations[cursor.operations] <- make RetainGenericArray { slot <- output; input <- selected };
+        (cursor.operations <- cursor.operations + 1:UInt64):void
+    };
+    copy_body_value(input, values[output]);
+    values[output].binding <- binding;
+    values[output].can_rebind <- false;
+    values[output].field_place <- false;
+    cursor.values <- output + 1:UInt64;
+    if (cursor.values > cursor.slots) { (cursor.slots <- cursor.values):void };
+    (values[input.owner_formal].layout_owner <- true):void;
+    return true
 }
 
 func finish_body_make(rows:const ModuleInterfaces in I, products:const Products in M,
@@ -524,7 +559,7 @@ func finish_body_case(rows:const ModuleInterfaces in I, products:const Products 
     val records <- cursor.emit_operations;
     ref selected = make GenericPlace { slot <- no_node(); offset <- no_node();
         offset32 <- no_node(); offset64 <- no_node(); scalar_bytes <- 0:UInt64;
-        owner_formal <- no_node(); indirect <- false; address <- false; nullable_field <- false };
+        owner_formal <- no_node(); indirect <- false; address <- false; nullable_field <- false; array_reference_field <- false };
     if (records) {
         if (branch >= operations.size || !record_generic_place(fields, subject, selected, false)) return false;
         (cursor.operations <- branch + 1:UInt64):void
@@ -906,7 +941,7 @@ func read_body_index(rows:const ModuleInterfaces in I, products:const Products i
     val slot <- no_node();
     case rows[term:InterfaceRow].payload of {
         RecipeBodyIndex { val binding <-, val source_offset <-, val cast_offset <-, } -> {
-            slot <- body_binding(values, cursor.formals, binding);
+            slot <- body_binding(values, cursor.values, binding);
             selection.source_offset <- source_offset;
             (selection.cast_offset <- cast_offset):void
         };
@@ -1072,6 +1107,10 @@ func finish_body_block(rows:const ModuleInterfaces in I, products:const Products
         cursor.next <- row + 1:UInt64;
         case rows[row:InterfaceRow].payload of {
             RecipeBodyEnd -> { return true };
+            RecipeBodyRetain { val binding <-, val source <-, val field <-, } -> {
+                if (!read_body_place(products, fields, values, cursor.values, source, field, true, input) ||
+                    !retain_body_array(fields, values, cursor, operations, binding, input)) return false
+            };
             RecipeBodyMake { val binding <-, val owner_role <-, val source_offset <-, } -> {
                 if (!finish_body_make(rows, products, arrays, arguments, fields, values, cursor, operations, binding, owner_role, source_offset))
                     return false
@@ -1148,7 +1187,7 @@ func finish_body_block(rows:const ModuleInterfaces in I, products:const Products
                 (cursor.normal <- false):void
             };
             RecipeBodyStore { val binding <-, val field <-, } -> {
-                if (!read_body_place(products, fields, values, cursor.values, binding, field, destination) ||
+                if (!read_body_place(products, fields, values, cursor.values, binding, field, false, destination) ||
                     !destination.can_rebind ||
                     !read_body_operand(rows, products, fields, values, cursor, input) ||
                     !can_bind_field(destination, input)) return false;

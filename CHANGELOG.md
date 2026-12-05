@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Retain named array field loans in checked generic bodies
+
+<a id="k-generic-array-field-loans-20261204"></a>
+**K-GENERIC-ARRAY-FIELD-LOANS-20261204.** A checked generic body can bind a fixed local loan to a ready named array formal or required array field under a regional owner. The local retains the original selection and checked index domain. Rebinding the field uses the actual owner's graph format. The linked `VisitSlot` workload tests both widths, copying the original rows after rebinding the field to a different ready array. It also checks prior movement, preserving capacity refusal and rejection of a different owner. Managed construction inside the generic growth body remains open. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#generic-named-array-members) · [Managed backing construction](design/ConstructionAndAcquisition.md#managed-backing-construction)
+
 ## 2026-12-04 — Retain regional growth handoffs in the seed
 
 <a id="k-seed-generic-growth-handoff-20261204"></a>

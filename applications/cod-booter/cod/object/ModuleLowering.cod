@@ -55,7 +55,7 @@ using "./../semantics/AggregateSchemas.cod" AggregateFacts;
 using "./../semantics/GenericTypes.cod" Products;
 using "./../semantics/GenericBodyChecking.cod" {
     GenericPlace, GenericWord, GenericIndexedPlace, GenericObjectBodies, GenericBodyOperations, GenericBodyOperation {
-        AllocateGenericProduct, BindGenericPointer, TransferGenericValue, AccessGenericOffer, RunGenericRange, TransferGenericElement, SelectGenericComparison, SelectGenericPointer, SelectGenericArrayFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
+        AllocateGenericProduct, RetainGenericArray, BindGenericPointer, TransferGenericValue, AccessGenericOffer, RunGenericRange, TransferGenericElement, SelectGenericComparison, SelectGenericPointer, SelectGenericArrayFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
     },
 };
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFacts;
@@ -5559,9 +5559,10 @@ func lower_generic_place(code:NativeCommands in C, plan:NativePlan in P, state:L
     val base <- if (place.address) { (generic_reference(code, plan, state, binding, controller, false)):UInt64 } else { binding };
     if (place.offset == no_node()) return base;
     val field <- new_slot(plan);
-    if (place.indirect && place.nullable_field) {
+    if (place.indirect && (place.nullable_field || place.array_reference_field)) {
+        val extent <- if (place.array_reference_field) { 16:UInt64 } else { 1:UInt64 };
         access_record_reference(code, plan, state, base, field, no_node(), controller,
-            place.offset, place.offset32, place.offset64, 1:UInt64, 1:UInt64, 1:UInt64, true);
+            place.offset, place.offset32, place.offset64, extent, extent, extent, place.nullable_field);
         return field
     };
     record_field_address(code, plan, state, field, base, controller, place.offset, place.offset32, place.offset64);
@@ -5610,12 +5611,12 @@ func lower_generic_pointer_store(code:NativeCommands in C, plan:NativePlan in P,
     frame:const GenericFrame in F, destination:const GenericPlace in A, input:const GenericPlace in A)
     -> void where {owner C, owner P, owner R, const owner F, const owner A} {
     val operand <- lower_generic_place(code, plan, state, frame, input);
-    if (destination.nullable_field) {
+    if (destination.nullable_field || destination.array_reference_field) {
         val controller <- generic_controller(frame, destination.owner_formal);
         val base <- generic_reference(code, plan, state, frame.base + destination.slot, controller, false);
         val field <- new_slot(plan);
         access_record_reference(code, plan, state, base, field, operand, controller,
-            destination.offset, destination.offset32, destination.offset64, 0:UInt64, 0:UInt64, 0:UInt64, true);
+            destination.offset, destination.offset32, destination.offset64, 0:UInt64, 0:UInt64, 0:UInt64, destination.nullable_field);
         return
     };
     val target <- lower_generic_place(code, plan, state, frame, destination);
@@ -5841,6 +5842,11 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
                 val size32 <-, val align32 <-, val size64 <-, val align64 <-, } ->
                 lower_generic_allocation(code, plan, state, frame, slot, words, owner_role, source_offset,
                     size32, align32, size64, align64);
+            RetainGenericArray { val slot <-, val input <-, } -> {
+                operand <- lower_generic_place(code, plan, state, frame, input);
+                controller <- generic_controller(frame, input.owner_formal);
+                emit(code, plan, copy_word(), frame.base + slot, generic_reference(code, plan, state, operand, controller, true))
+            };
             BindGenericPointer { val destination <-, val input <-, } ->
                 lower_generic_pointer_store(code, plan, state, frame, destination, input);
             TransferGenericValue { val destination <-, val input <-, val words <-, } -> {
