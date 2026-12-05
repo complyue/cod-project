@@ -416,7 +416,9 @@ The linked visit-vector construction creates the Reuse root, reserves the initia
 
 ### Closed generic reference fields in checked schemas
 
-An ordinary record or named region can declare a required reference to a closed generic product such as `ref visits:vector[VisitSlot, VisitId]`. The aggregate layout contributes one offset at the actual owner's width. Generic member completion checks the type arguments from the defining family. The field interface retains its mode, access and defining type term, so an importing module can use the enclosing record's completed layout. Initialization and projection of these fields require their own checked operations.
+An ordinary record or named region can declare a required reference to a closed generic product such as `ref visits:vector[VisitSlot, VisitId]`. The aggregate layout contributes one offset at the actual owner's width. Generic member completion checks the type arguments from the defining family. The field interface retains its mode, access and defining type term, so an importing module can use the enclosing record's completed layout.
+
+The checked booter initializes and rebinds a required closed product field in a placed local record under the same regional owner. A field read retains the completed member type, selected target and access. An earlier borrow keeps that target after the field is rebound, including after backing movement. A direct selection or a local borrow can receive the bundled vector's indexed operation. The seed also retains the region and offset when an ordinary local `ref` is initialized from the field. Initialization and projection against imported field definitions, and direct initialization of the complete fresh visit workspace, remain open.
 
 ### Checking a direct named region acquisition
 

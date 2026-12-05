@@ -6563,7 +6563,8 @@ class BodyExtraction {
       } else {
         check_slot(bindings, target, expr.at);
         const auto &binding = bindings.at(*target.binding);
-        if (!binding.regional_case_record && !binding.adaptive_array_target) native_slot = target.binding;
+        if (!binding.regional_case_record && !binding.adaptive_array_target && !binding.retained_regional_target)
+          native_slot = target.binding;
         op.regional_storage = destination.regional_storage;
       }
       return op;
@@ -6946,11 +6947,11 @@ class BodyExtraction {
         const bool retained_selection = selection.kind == Kind::name && selected.binding &&
             (body_.instance.bindings.at(*selected.binding).retained_regional_target ||
              body_.instance.bindings.at(*selected.binding).regional_case_record);
-        const bool fixed_reference_field = fixed && !nullable &&
-            (type.kind == Type::array || extraction_.reference_product(type)) &&
+        const bool regional_reference_field = !nullable &&
+            ((fixed && type.kind == Type::array) || extraction_.reference_product(type)) &&
             selection.kind == Kind::field && selected.product_field && selected.regional_storage;
         binding.retained_regional_target = text_type(type) || regional_array || borrowed_bits_result ||
-            retained_selection || fixed_reference_field ||
+            retained_selection || regional_reference_field ||
             (selection.kind == Kind::make_object && type.kind == Type::product && selected.regional_storage);
       }
       if (initial && initial->readiness != PayloadReadiness::ready) {
