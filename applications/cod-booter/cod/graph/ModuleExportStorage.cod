@@ -149,6 +149,8 @@ export func matches_object_call(proof:const CallableUseProofs in F, row:UInt64, 
 
 export enum GenericMethodExit:UInt8 { UnprovedMethodBody, EmptyMethodBody, NullMethodResult, FieldOperationsBody, }
 
+export enum RecipeExtentPart:UInt8 { NoExtentPart, ExtentBytes, PrefixBytes, LeftoverBytes, }
+
 export enum RecipeResultMode:UInt8 { ValueRecipe, ReferenceRecipe, PointerRecipe, FittedRecipe, }
 
 export data OperatorOperand {
@@ -185,6 +187,10 @@ export data InterfacePayload =
         method_exit:GenericMethodExit, source_bytes:UInt64,
     } |
     RecipeBodyOperand { binding:UInt64, field:UInt64, owner_role:UInt64, } |
+    RecipeBodyOfferField {
+        binding:UInt64, receiver:UInt64, field:UInt64, ordinal:UInt64,
+        readonly:bool, fixed:bool, clear:bool, owner_role:UInt64,
+    } |
     RecipeBodyRawTarget { binding:UInt64, owner_role:UInt64, } |
     RecipeBodyLayoutReturn { binding:UInt64, alignment:bool, } |
     RecipeBodyCountedLayoutReturn { binding:UInt64, source_offset:UInt64, } |
@@ -193,6 +199,8 @@ export data InterfacePayload =
     RecipeBodyStore { binding:UInt64, field:UInt64, } |
     RecipeBodyReturn {} |
     RecipeBodyCase {} |
+    RecipeBodyCompare { unequal:bool, } |
+    RecipeBodyWord { binding:UInt64, extent_part:RecipeExtentPart, literal:UInt64, } |
     RecipeBodyFitCase { binding:UInt64, } |
     RecipeBodyExtentReturn { binding:UInt64, } |
     RecipeBodyRefArm { binding:UInt64, owner_role:UInt64, readonly:bool, } |
@@ -288,6 +296,24 @@ export data ModuleInterfaceRow {
     no_user_nominal_exit:bool,
 }
 export type InterfaceRow =: UInt64
+export func begins_generic_body(rows:const ModuleInterfaces in I, site:UInt64) -> bool where {const owner I} {
+    return case rows[site:InterfaceRow].payload of {
+        RecipeBodyMake -> true;
+        RecipeBodyOfferField -> true;
+        RecipeBodyRawTarget -> true;
+        RecipeBodyLayoutReturn -> true;
+        RecipeBodyCountedLayoutReturn -> true;
+        RecipeBodyStore -> true;
+        RecipeBodyReturn -> true;
+        RecipeBodyCase -> true;
+        RecipeBodyCompare -> true;
+        RecipeBodyFitCase -> true;
+        RecipeBodyExtentReturn -> true;
+        RecipeBodyEnd -> true;
+        _ -> false
+    }
+}
+
 export array ModuleInterfaces[InterfaceRow]:ModuleInterfaceRow;
 
 export func native_here_offer_count(row:const ModuleInterfaceRow in R) -> UInt64 where {const owner R} {

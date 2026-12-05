@@ -55,12 +55,13 @@ func publish_replacement(vector:vector[UInt8, UInt64] in O, staged:SavedExtent i
 }
 
 # Withdraw the single donor only when the requested array fits the entire offer.
-proc claim_vector_cells(manager:Offers in O, count:UInt64) -> raw ptr VectorCells[UInt8, UInt64] in O where {owner O} {
+proc claim_vector_cells(manager:Offers in O, count:UInt64) -> raw ptr VectorCells[E, I] in O where {E, I, owner O} {
     raw ptr offered = manager.donor;
-    case offered:VectorCells[UInt8, UInt64](count) of {
+    case offered:VectorCells[E, I](count) of {
         null -> { return null in O }
         raw ptr fitted -> {
-            if (fitted.nbytes != bytes(offered)) return null in O;
+            if (fitted.prefix.nbytes != 0:UInt64) return null in O;
+            if (fitted.leftover.nbytes != 0:UInt64) return null in O;
             (manager.donor = null in O):void;
             return fitted
         }

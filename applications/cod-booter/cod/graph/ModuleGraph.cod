@@ -1491,7 +1491,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
             child_return <- no_node(); action <- no_node(); action_body <- no_node(); normal_test <- no_node()
         });
         checked <- analyze_bound_operands(source, nodes, selected, names, work, interfaces, interface_count,
-            spellings, spelling_used, progress[0:UInt64].identity, facts, owners, views, cases, members, entries, method_count, published_arguments, published_fields,
+            local_types, type_prefix, spellings, spelling_used, progress[0:UInt64].identity, facts, owners, views, cases, members, entries, method_count, published_arguments, published_fields,
             generic_bodies, generic_operations, generic_arguments, generic_counts, progress[0:UInt64].function_base + used, omitted_void, result);
         if (checked && text.size != 0:UInt64) { collect_text_outcomes(interfaces, facts, text, used) };
         checked <- checked && analyze_bound_declaration_completion(
@@ -1860,6 +1860,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
                                 spellings:const SourceBytes in G, spelling_used:UInt64,
                                     interfaces:const ModuleInterfaces in G,
                                 interface_count:UInt64, aggregate_facts:const AggregateFacts in A,
+                                local:const ModuleInterfaces in J, local_count:UInt64,
                                 views:SuppliedViews in H, routines:ScopedRoutineContracts in H,
                                     text_outcomes:ScopedTextOutcomes in H,
                                 members:const ConcreteMembers in M, cases:const ConstructorCaseFacts in C,
@@ -1873,7 +1874,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
                                 operands:OperandCheckResult in H, returns:ReturnRecovery in H,
                                 ref var recovery:CompletionRecoverySites in H, state:CompletionRecovery in H,
                                 result:ModuleBindingResult in R)
-    -> bool where {const owner S, const owner V, owner W, const owner G, const owner A, owner H, const owner M, const owner C, owner R} {
+    -> bool where {const owner S, const owner V, owner W, const owner G, const owner A, const owner J, owner H, const owner M, const owner C, owner R} {
     val used <- result.frontend.tree.used;
     val revision <- result.frontend.tree.revision;
     val demands <- if (executable) { 0:UInt64 } else { used };
@@ -1907,7 +1908,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
         child_return <- no_node(); action <- no_node(); action_body <- no_node(); normal_test <- no_node()
     });
     val operands_ready <- check_module_operands(source, nodes, result.frontend.tree, names, work, selected, module,
-        facts, interfaces, interface_count, spellings, spelling_used, owners, fields, views,
+        facts, interfaces, interface_count, spellings, spelling_used, local, local_count, owners, fields, views,
         members.products, members.arrays, members.arguments, members.fields, cases, demand, entries, method_count, published_arguments, published_fields, generic_bodies,
         generic_operations, generic_arguments, generic_counts, method_base, omitted_void, operands, returns);
     if (!operands_ready) {
@@ -2706,7 +2707,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         val exception_checked <- false;
         try {
             (exception_checked <- check_graph_exception_body(source, nodes, selected, names, work, spellings,
-                spelling_size, published_interfaces, interface_count, aggregate_facts, views, routines, text,
+                spelling_size, published_interfaces, interface_count, aggregate_facts, staged_interfaces, native_prefix, views, routines, text,
                 members, cases, progress[0:UInt64].identity, constructed, caught_field, first_imported_text, native, ambient_handles,
                 constructions, fields, facts, owners, sites, entries, method_count, published_arguments, published_fields,
                 generic_bodies, generic_operations, generic_arguments, generic_counts,
@@ -2761,7 +2762,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         if (checked_unit != Complete) return checked_unit;
         operands.regional_roles <- operands.regional_roles || result.has_regional_roles;
         operands.array_placement <- operands.array_placement || result.has_array_placement;
-        if (!locate_generic_units(published_interfaces, visits, visit_count, key_used, generic_bodies, generic_counts.count, generic_units)) return ScratchFailed;
+        if (!locate_generic_units(published_interfaces, interface_count, staged_interfaces, native_prefix,
+            visits, visit_count, key_used, key_first, key_past, generic_bodies, generic_counts.count, generic_units)) return ScratchFailed;
         finish_text_writer_contracts(nodes, names, work, views, facts, sites, used, revision);
         if (formatter != no_node()) {
             ref demand = make DeclarationDemands(0:UInt64, make DeclarationDemand {
@@ -2977,19 +2979,37 @@ func write_unit_row(units:NativeUnitRows in G, at:UInt64, command_first:UInt64, 
     return;
 }
 
-func locate_generic_units(interfaces:const ModuleInterfaces in G, visits:const Visits in G,
-    visit_count:UInt64, key_used:UInt64, bodies:const GenericObjectBodies in W, count:UInt64, units:NativeUnitRows in W) -> bool where {const owner G, owner W} {
+func generic_unit_size(interfaces:const ModuleInterfaces in I, limit:UInt64, header:UInt64) -> UInt64
+    where {const owner I} {
+    if (header >= limit) return no_node();
+    return case interfaces[header:InterfaceRow].payload of {
+        GenericCallable { val source_bytes <-, } -> source_bytes;
+        _ -> no_node()
+    }
+}
+
+func locate_generic_units(interfaces:const ModuleInterfaces in G, published:UInt64,
+    local:const ModuleInterfaces in L, local_count:UInt64, visits:const Visits in G,
+    visit_count:UInt64, key_used:UInt64, key_first:UInt64, key_past:UInt64,
+    bodies:const GenericObjectBodies in W, count:UInt64, units:NativeUnitRows in W)
+    -> bool where {const owner G, const owner L, owner W} {
     ref key = make CanonicalKeyRange { first <- 0:UInt64; past <- 0:UInt64 };
     val header <- no_node();
+    val size <- no_node();
     for (at in 0:UInt64 .. count) {
         header <- bodies[at].method.key.interface_row;
-        if (!checked_module_key(visits, visit_count, key_used, interfaces[header:InterfaceRow].defining_module, key)) return false;
-        units[at].name_first <- key.first;
-        units[at].name_past <- key.past;
-        case interfaces[header:InterfaceRow].payload of {
-            GenericCallable { val source_bytes <-, } -> { (units[at].source_size <- source_bytes):void };
-            _ -> { return false }
-        }
+        if (header < published) {
+            if (!checked_module_key(visits, visit_count, key_used, interfaces[header:InterfaceRow].defining_module, key)) return false;
+            size <- generic_unit_size(interfaces, published, header);
+            units[at].name_first <- key.first;
+            (units[at].name_past <- key.past):void
+        } else {
+            size <- generic_unit_size(local, local_count, header - published);
+            units[at].name_first <- key_first;
+            (units[at].name_past <- key_past):void
+        };
+        if (size == no_node()) return false;
+        (units[at].source_size <- size):void
     };
     return true
 }
@@ -3572,7 +3592,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
                 };
                 body <- make GenericBodyPlan {
                     allocation <- no_node(); first_operation <- 0:UInt64; past_operation <- 0:UInt64;
-                    formals <- 0:UInt64; slots <- 0:UInt64; placements <- 0:UInt64; fields_past <- 0:UInt64; storage_role <- no_node(); emit_operations <- true
+                    formals <- 0:UInt64; slots <- 0:UInt64; placements <- 0:UInt64; fields_past <- 0:UInt64; storage_role <- no_node(); emit_operations <- true; fitted_result <- false
                 };
                 valid <- false
             });
