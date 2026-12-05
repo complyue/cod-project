@@ -1607,7 +1607,7 @@ func prepare_product_indexed_read(nodes:const ExprNodes in N, names:const NameBi
     val declaration <- names[receiver].declaration;
     if (declaration >= receiver) return;
     if (case facts[declaration] of { ProductMemberLocal -> true; ProductMemberFormal -> true; _ -> false }) {
-        mark_indexed_read_call(work, at)
+        mark_indexed_read_call(nodes, work, at, revision, used, call.arguments)
     }
 }
 

@@ -24,7 +24,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
     OwnerQualifiedType, RawExtentCasePattern, ReturnVoid, ScopeSyntax, Transfer,
     CatchBinding, CatchClause, CatchHandler, FinallyClause, OwningRegionBinding, ProtectedBlock,
 };
-using "./NameResolution.cod" { builtin_u8, builtin_u64, builtin_bool, inspect_checked_invocation };
+using "./NameResolution.cod" { builtin_u8, builtin_u64, builtin_bool, inactive_indexed_argument, inspect_checked_invocation };
 using "./../syntax/ParserStorage.cod" BinarySyntax { ArithmeticBinary, ComparisonBinary, IdentityBinary };
 using "./../syntax/ParserStorage.cod" ArithmeticOperation { Addition };
 using "./../syntax/ParserStorage.cod" ComparisonRelation { Equal };
@@ -821,6 +821,9 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
     ref sequence = make SequenceEntry { previous <- no_node(); item <- no_node(); };
     val role <- inspect_sequence_entry(nodes, revision, used, at, sequence);
     if (role == ModuleSequence || role == BlockSequence || role == ArgumentSequence || role == ClauseSequence) {
+        # The direct array path supplies context to its written operands.
+        # An unused call argument must not overwrite that context.
+        if (role == ArgumentSequence && inactive_indexed_argument(links, at)) return;
         inherit_context(sites, at, sequence.previous, guard, incoming, replacing);
         inherit_context(sites, at, sequence.item, guard, incoming, replacing);
         if (sites[at].event == tracked_block_sequence()) {
