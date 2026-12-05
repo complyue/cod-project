@@ -2848,6 +2848,30 @@ class BodyExtraction {
       return {};
     }
 
+    static std::optional<std::array<CallNumeral, 2>> arithmetic_numeral_pair(
+        const Expression &expr, std::string_view operation) {
+      if (expr.children.size() != 2 ||
+          (operation != "+" && operation != "-" && operation != "*" && operation != "/" && operation != "%"))
+        return {};
+      const auto left = bare_numeral(*expr.children[0]);
+      const auto right = bare_numeral(*expr.children[1]);
+      if (!left || !right) return {};
+      return std::array{*left, *right};
+    }
+
+    CheckedOperation builtin_arithmetic_pair(const Expression &expr, std::string_view operation,
+                                              const std::array<CallNumeral, 2> &numerals) {
+      const auto kind = common_numeric_default(expr, numerals, [&](const Type &type) {
+        return integral(type) || (operation != "%" && floating(type));
+      });
+      expect(kind.has_value(), expr.at, "arithmetic operands do not fit one eligible numeric default");
+      for (size_t i = 0; i < numerals.size(); ++i) {
+        const auto &source = *expr.children[i];
+        remember(source, prepared_numeral(source, numerals[i], *kind));
+      }
+      return scalar_operation(expr, {*kind, *kind}, operation);
+    }
+
     template<typename Bind>
     std::optional<ScalarOperands> bind_builtin_comparison(const Expression &expr, Bind bind) {
       if (expr.children.size() != 2 || !builtin_comparison(expr.text)) return {};
@@ -2882,6 +2906,8 @@ class BodyExtraction {
         return logical_operation(expr, left.type, right.type);
       }
       require_scalar_builtin(expr);
+      if (const auto pair = arithmetic_numeral_pair(expr, expr.text))
+        return builtin_arithmetic_pair(expr, expr.text, *pair);
       if (const auto inputs = bind_builtin_comparison(expr, [&](const Expression &input) -> BoundOperand {
             return &extract(input);
           }))
@@ -4331,9 +4357,11 @@ class BodyExtraction {
         }
         std::vector<Type> types;
         CallNumerals numerals;
+        const auto pair = arithmetic_numeral_pair(expr, operation);
         for (size_t i = 0; i < expr.children.size(); ++i) {
           const auto &source = expr.children[i];
-          if (const auto literal = bare_numeral(*source); literal && (!candidates.empty() || builtin_comparison(operation))) {
+          const auto literal = pair ? std::optional{(*pair)[i]} : bare_numeral(*source);
+          if (literal && (pair || !candidates.empty() || builtin_comparison(operation))) {
             numerals.emplace(i, *literal);
             operands.push_back(nullptr);
             types.emplace_back(Type::integer);
@@ -4359,6 +4387,7 @@ class BodyExtraction {
           return !matches_fixed_inputs(declarations(), extraction_.method(id), types, true, &expr, unresolved);
         });
         if (candidates.empty()) {
+          if (pair) return builtin_arithmetic_pair(expr, operation, *pair);
           for (const auto &[ordinal, numeral] : numerals) {
             const auto &source = *expr.children[ordinal];
             if (builtin_comparison(operation) && types.size() == 2 && numerals.size() == 1 &&
@@ -5647,12 +5676,15 @@ class BodyExtraction {
       return floating(element) && floating_literal_bits(*std::get<const Expression *>(numeral), element).has_value();
     }
 
-    Type array_numeric_default(const Expression &expr, std::span<const CallNumeral> numerals) const {
+    template<typename Admits>
+    std::optional<Type> common_numeric_default(const Expression &expr, std::span<const CallNumeral> numerals,
+                                               Admits admits) const {
       const bool real = std::ranges::any_of(numerals, [](const auto &numeral) {
         return std::holds_alternative<const Expression *>(numeral);
       });
       const auto fits = [&](const Type &type) {
-        return std::ranges::all_of(numerals, [&](const auto &numeral) { return fits_array_numeral(numeral, type); });
+        return admits(type) &&
+            std::ranges::all_of(numerals, [&](const auto &numeral) { return fits_array_numeral(numeral, type); });
       };
       const auto &policies = names().numeric_defaults;
       const auto next = std::ranges::upper_bound(policies, expr.at.span.first, {},
@@ -5660,12 +5692,16 @@ class BodyExtraction {
       if (next != policies.begin()) {
         const auto &choices = std::prev(next)->choices;
         if (const auto chosen = std::ranges::find_if(choices, fits); chosen != choices.end()) return *chosen;
-        if (!real || std::ranges::any_of(choices, floating))
-          fail(expr.at, "array elements do not fit one eligible numeric default");
+        if (!real || std::ranges::any_of(choices, floating)) return {};
       }
       const Type fallback = real ? Type::float64 : Type::integer;
-      expect(fits(fallback), expr.at, "array elements do not fit one default numeric type");
-      return fallback;
+      return fits(fallback) ? std::optional{fallback} : std::nullopt;
+    }
+
+    Type array_numeric_default(const Expression &expr, std::span<const CallNumeral> numerals) const {
+      const auto chosen = common_numeric_default(expr, numerals, [](const Type &) { return true; });
+      expect(chosen.has_value(), expr.at, "array elements do not fit one eligible numeric default");
+      return *chosen;
     }
 
     static bool accepts_array_element(const Type &from, const Type &to) {
@@ -10176,6 +10212,8 @@ class BodyExtraction {
                "seed needs a unary or binary scalar operand");
         if (!grouped) {
           require_scalar_builtin(expr);
+          if (const auto pair = arithmetic_numeral_pair(expr, expr.text))
+            return &remember(expr, builtin_arithmetic_pair(expr, expr.text, *pair), false, use);
           if (const auto comparison = bind_builtin_comparison(expr, [&](const Expression &input) {
                 return bind_scalar_value(input, recipes);
               }))
