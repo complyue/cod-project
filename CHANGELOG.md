@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Dispatch prefix arithmetic in the checked booter
+
+<a id="k-checked-prefix-arithmetic-20261205"></a>
+**K-CHECKED-PREFIX-ARITHMETIC-20261205.** The booter prepares prefix `+` and `-` as ordinary single-argument calls. A fixed family can contain both unary and binary methods and preserve their arity through imports and predecessor views. The ColumnDelta controls verify prefix, explicit and binary calls, renamed selection, predecessor delegation and once-only operand evaluation. The linked builtins preserve signed overflow, floating signed zero, adjacent signed numerals and the written site's numeric defaults. The seed also reads prefix `+`. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#array-size-and-fixed-arithmetic-views) · [P-862](design/DesignAuthorityRegistry.md#p-862)
+
 ## 2026-12-05 — Carry bounded index domains through native outcomes
 
 <a id="k-native-bounded-index-outcomes-20261205"></a>

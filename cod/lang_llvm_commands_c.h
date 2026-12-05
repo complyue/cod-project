@@ -49,7 +49,7 @@ typedef enum cod_llvm_command_kind {
   COD_LLVM_DBMR_FIELD, COD_LLVM_DBMR_MEMBER, COD_LLVM_DBMR_OPEN, COD_LLVM_DBMR_PUBLISH,
   COD_LLVM_ARRAY_LITERAL, COD_LLVM_ARRAY_LITERAL_ELEMENT, COD_LLVM_ARRAY_LITERAL_TEXT,
   COD_LLVM_BOUNDS_COMPACT, COD_LLVM_BOUNDS_COPY, COD_LLVM_BOUNDS_STORE, COD_LLVM_BOUNDS_LOAD,
-  COD_LLVM_BOUNDS_RANGE
+  COD_LLVM_BOUNDS_RANGE, COD_LLVM_NEGATE_WORD
 } cod_llvm_command_kind;
 
 /* DBMR_SCHEMA defines both immutable width descriptors under module-wide ID a.
@@ -199,6 +199,9 @@ typedef enum cod_llvm_actor_completion_operation {
 #define COD_LLVM_COMPACT_BOUNDS_WORDS 2u
 #define COD_LLVM_MAX_BOUNDS_WORDS 5u
 
+/* NEGATE_WORD writes a from b. Format c is 0 for signed Int64, or the
+   floating-point width (32 or 64). Slot d receives arithmetic status. */
+
 /* DEFER_RECORD writes the allocated record to a, takes a constant word
    count in b and writes the failure category to c. DEFER_FREE uses a. */
 
@@ -226,7 +229,7 @@ typedef enum cod_llvm_fatal_reason {
   COD_LLVM_FAULT_ZERO_DIVISOR, COD_LLVM_FAULT_INVALID_NATIVE,
   COD_LLVM_FAULT_BYTE_ADD, COD_LLVM_FAULT_BYTE_MULTIPLY, COD_LLVM_FAULT_BYTE_SUBTRACT,
   COD_LLVM_FAULT_U32_ADD, COD_LLVM_FAULT_U32_MULTIPLY, COD_LLVM_FAULT_U32_SUBTRACT,
-  COD_LLVM_FAULT_COUNT
+  COD_LLVM_FAULT_I64_NEGATE, COD_LLVM_FAULT_COUNT
 } cod_llvm_fatal_reason;
 
 #define COD_LLVM_INVALID_NATIVE_CATEGORY (UINT64_MAX - COD_LLVM_FAULT_INVALID_NATIVE)
