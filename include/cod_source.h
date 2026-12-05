@@ -69,28 +69,22 @@ static inline void cod_source_release(cod_source_revision *source) {
   free(source);
 }
 
+typedef struct cod_source_file {
 #ifdef _WIN32
-static inline uint64_t cod_source_file_size(const BY_HANDLE_FILE_INFORMATION *info) {
-  return ((uint64_t)info->nFileSizeHigh << 32) | info->nFileSizeLow;
-}
+  HANDLE handle;
 #else
-static inline int cod_source_same_mtime(const struct stat *before, const struct stat *after) {
-#if defined(__APPLE__) && (!defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE))
-  return before->st_mtimespec.tv_sec == after->st_mtimespec.tv_sec &&
-         before->st_mtimespec.tv_nsec == after->st_mtimespec.tv_nsec;
-#elif !defined(__APPLE__) && defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200809L
-  return before->st_mtim.tv_sec == after->st_mtim.tv_sec && before->st_mtim.tv_nsec == after->st_mtim.tv_nsec;
-#else
-  return before->st_mtime == after->st_mtime;
+  int descriptor;
 #endif
-}
-#endif
+} cod_source_file;
 
-static inline cod_source_status cod_source_read_file(cod_source_revision *source, const char *path,
+typedef struct cod_source_file_info {
+  size_t size;
+  uint64_t modified_high;
+  uint64_t modified_low;
+} cod_source_file_info;
+
+static inline cod_source_status cod_source_file_open(const char *path, cod_source_file *file,
                                                       unsigned long *system_error) {
-  unsigned char *bytes = NULL;
-  size_t size = 0;
-  cod_source_status result = COD_SOURCE_OK;
 #ifdef _WIN32
   const int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
   if (!length) {
@@ -105,82 +99,135 @@ static inline cod_source_status cod_source_read_file(cod_source_revision *source
     free(filename);
     return COD_SOURCE_SYSTEM_ERROR;
   }
-  HANDLE file = CreateFileW(filename, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                            NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
-  if (file == INVALID_HANDLE_VALUE) *system_error = GetLastError();
+  file->handle = CreateFileW(filename, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                             NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+  if (file->handle == INVALID_HANDLE_VALUE) *system_error = GetLastError();
   free(filename);
-  if (file == INVALID_HANDLE_VALUE) return COD_SOURCE_SYSTEM_ERROR;
-
-  BY_HANDLE_FILE_INFORMATION info, after;
-  if (GetFileType(file) != FILE_TYPE_DISK) result = COD_SOURCE_NOT_REGULAR;
-  else if (!GetFileInformationByHandle(file, &info)) result = COD_SOURCE_SYSTEM_ERROR;
-  else if (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) result = COD_SOURCE_NOT_REGULAR;
-  else if (cod_source_file_size(&info) > (uintmax_t)PTRDIFF_MAX) result = COD_SOURCE_TOO_LARGE;
-  else {
-    size = (size_t)cod_source_file_size(&info);
-    if (size && !(bytes = (unsigned char *)malloc(size))) result = COD_SOURCE_NO_MEMORY;
-    for (size_t offset = 0; result == COD_SOURCE_OK && offset < size;) {
-      const size_t remaining = size - offset;
-      const DWORD requested = (DWORD)(remaining > (size_t)INT32_MAX ? (size_t)INT32_MAX : remaining);
-      DWORD received = 0;
-      if (!ReadFile(file, bytes + offset, requested, &received, NULL)) {
-        result = GetLastError() == ERROR_HANDLE_EOF ? COD_SOURCE_CHANGED : COD_SOURCE_SYSTEM_ERROR;
-      } else if (!received) result = COD_SOURCE_CHANGED;
-      else offset += received;
-    }
-    if (result == COD_SOURCE_OK) {
-      if (!GetFileInformationByHandle(file, &after)) result = COD_SOURCE_SYSTEM_ERROR;
-      else if (cod_source_file_size(&after) != size || CompareFileTime(&info.ftLastWriteTime, &after.ftLastWriteTime))
-        result = COD_SOURCE_CHANGED;
-    }
-  }
-  if (result == COD_SOURCE_SYSTEM_ERROR) *system_error = GetLastError();
-  CloseHandle(file);
+  if (file->handle == INVALID_HANDLE_VALUE) return COD_SOURCE_SYSTEM_ERROR;
 #else
-  /* Reject a FIFO without waiting for a writer. Check and read the same file. */
+  /* Reject a FIFO without waiting for a writer. Inspect and read the same file. */
   int flags = O_RDONLY | O_NONBLOCK;
 #ifdef O_CLOEXEC
   flags |= O_CLOEXEC;
 #endif
-  int file;
-  do { file = open(path, flags); } while (file < 0 && errno == EINTR);
-  if (file < 0) {
+  do { file->descriptor = open(path, flags); } while (file->descriptor < 0 && errno == EINTR);
+  if (file->descriptor < 0) {
     *system_error = (unsigned long)errno;
     return COD_SOURCE_SYSTEM_ERROR;
   }
 #ifndef O_CLOEXEC
-  if (fcntl(file, F_SETFD, FD_CLOEXEC) == -1) {
+  if (fcntl(file->descriptor, F_SETFD, FD_CLOEXEC) == -1) {
     *system_error = (unsigned long)errno;
-    close(file);
+    close(file->descriptor);
     return COD_SOURCE_SYSTEM_ERROR;
   }
 #endif
+#endif
+  return COD_SOURCE_OK;
+}
 
-  struct stat info, after;
-  if (fstat(file, &info) != 0) result = COD_SOURCE_SYSTEM_ERROR;
-  else if (!S_ISREG(info.st_mode)) result = COD_SOURCE_NOT_REGULAR;
-  else if (info.st_size < 0 || (uintmax_t)info.st_size > (uintmax_t)PTRDIFF_MAX) result = COD_SOURCE_TOO_LARGE;
-  else {
-    size = (size_t)info.st_size;
-    if (size && !(bytes = (unsigned char *)malloc(size))) result = COD_SOURCE_NO_MEMORY;
-    for (size_t offset = 0; result == COD_SOURCE_OK && offset < size;) {
-      const ssize_t received = read(file, bytes + offset, size - offset);
-      if (received < 0) {
-        if (errno != EINTR) result = COD_SOURCE_SYSTEM_ERROR;
-      } else if (!received) result = COD_SOURCE_CHANGED;
-      else offset += (size_t)received;
-    }
-    if (result == COD_SOURCE_OK) {
-      if (fstat(file, &after) != 0) result = COD_SOURCE_SYSTEM_ERROR;
-      else if (after.st_size != info.st_size || !cod_source_same_mtime(&info, &after)) result = COD_SOURCE_CHANGED;
+static inline void cod_source_file_close(cod_source_file file) {
+#ifdef _WIN32
+  CloseHandle(file.handle);
+#else
+  close(file.descriptor);
+#endif
+}
+
+static inline cod_source_status cod_source_file_inspect(cod_source_file file, cod_source_file_info *metadata,
+                                                         unsigned long *system_error) {
+#ifdef _WIN32
+  BY_HANDLE_FILE_INFORMATION info;
+  if (GetFileType(file.handle) != FILE_TYPE_DISK) return COD_SOURCE_NOT_REGULAR;
+  if (!GetFileInformationByHandle(file.handle, &info)) {
+    *system_error = GetLastError();
+    return COD_SOURCE_SYSTEM_ERROR;
+  }
+  if (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) return COD_SOURCE_NOT_REGULAR;
+  const uint64_t size = ((uint64_t)info.nFileSizeHigh << 32) | info.nFileSizeLow;
+  if (size > (uintmax_t)PTRDIFF_MAX) return COD_SOURCE_TOO_LARGE;
+  metadata->size = (size_t)size;
+  metadata->modified_high = info.ftLastWriteTime.dwHighDateTime;
+  metadata->modified_low = info.ftLastWriteTime.dwLowDateTime;
+#else
+  struct stat info;
+  if (fstat(file.descriptor, &info) != 0) {
+    *system_error = (unsigned long)errno;
+    return COD_SOURCE_SYSTEM_ERROR;
+  }
+  if (!S_ISREG(info.st_mode)) return COD_SOURCE_NOT_REGULAR;
+  if (info.st_size < 0 || (uintmax_t)info.st_size > (uintmax_t)PTRDIFF_MAX) return COD_SOURCE_TOO_LARGE;
+  metadata->size = (size_t)info.st_size;
+#if defined(__APPLE__) && (!defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE))
+  metadata->modified_high = (uint64_t)info.st_mtimespec.tv_sec;
+  metadata->modified_low = (uint64_t)info.st_mtimespec.tv_nsec;
+#elif !defined(__APPLE__) && defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200809L
+  metadata->modified_high = (uint64_t)info.st_mtim.tv_sec;
+  metadata->modified_low = (uint64_t)info.st_mtim.tv_nsec;
+#else
+  metadata->modified_high = (uint64_t)info.st_mtime;
+  metadata->modified_low = 0;
+#endif
+#endif
+  return COD_SOURCE_OK;
+}
+
+static inline cod_source_status cod_source_file_read(cod_source_file file, unsigned char *buffer, size_t capacity,
+                                                      size_t *received, unsigned long *system_error) {
+#ifdef _WIN32
+  const DWORD requested = (DWORD)(capacity > (size_t)INT32_MAX ? (size_t)INT32_MAX : capacity);
+  DWORD count = 0;
+  if (!ReadFile(file.handle, buffer, requested, &count, NULL)) {
+    const DWORD error = GetLastError();
+    if (error != ERROR_HANDLE_EOF) {
+      *system_error = error;
+      return COD_SOURCE_SYSTEM_ERROR;
     }
   }
-  if (result == COD_SOURCE_SYSTEM_ERROR) *system_error = (unsigned long)errno;
-  close(file);
+  *received = (size_t)count;
+#else
+  ssize_t count;
+  do { count = read(file.descriptor, buffer, capacity); } while (count < 0 && errno == EINTR);
+  if (count < 0) {
+    *system_error = (unsigned long)errno;
+    return COD_SOURCE_SYSTEM_ERROR;
+  }
+  *received = (size_t)count;
 #endif
+  return COD_SOURCE_OK;
+}
+
+static inline cod_source_status cod_source_read_file(cod_source_revision *source, const char *path,
+                                                      unsigned long *system_error) {
+  cod_source_file file;
+  cod_source_status result = cod_source_file_open(path, &file, system_error);
+  if (result != COD_SOURCE_OK) return result;
+
+  unsigned char *bytes = NULL;
+  cod_source_file_info before, after;
+  result = cod_source_file_inspect(file, &before, system_error);
+  if (result == COD_SOURCE_OK) {
+    if (before.size && !(bytes = (unsigned char *)malloc(before.size))) result = COD_SOURCE_NO_MEMORY;
+    for (size_t offset = 0; result == COD_SOURCE_OK && offset < before.size;) {
+      size_t received;
+      result = cod_source_file_read(file, bytes + offset, before.size - offset, &received, system_error);
+      if (result == COD_SOURCE_OK) {
+        if (!received) result = COD_SOURCE_CHANGED;
+        else offset += received;
+      }
+    }
+    if (result == COD_SOURCE_OK) {
+      result = cod_source_file_inspect(file, &after, system_error);
+      if (result == COD_SOURCE_OK &&
+          (after.size != before.size || after.modified_high != before.modified_high ||
+           after.modified_low != before.modified_low))
+        result = COD_SOURCE_CHANGED;
+    }
+  }
+  cod_source_file_close(file);
   if (result == COD_SOURCE_OK) {
     source->view.bytes = bytes;
-    source->view.size = size;
+    source->view.size = before.size;
   } else free(bytes);
   return result;
 }
@@ -225,19 +272,25 @@ static inline cod_source_status cod_source_index_lines(cod_source_revision *sour
   return COD_SOURCE_OK;
 }
 
+static inline cod_source_revision *cod_source_create(void) {
+  cod_source_revision *source = (cod_source_revision *)malloc(sizeof(*source));
+  if (source) {
+    const cod_source_view empty = {NULL, 0, NULL, 0};
+    const cod_region_storage empty_storage = {NULL, 0, 0, NULL, NULL, 0};
+    source->view = empty;
+    source->line_storage = empty_storage;
+  }
+  return source;
+}
+
 /* Read a regular file by UTF-8 path into owned bytes. */
 static inline cod_source_revision *cod_source_open_bytes(const char *path, cod_source_error *error) {
-  error->status = COD_SOURCE_OK;
   error->system_error = 0;
-  cod_source_revision *source = (cod_source_revision *)malloc(sizeof(*source));
+  cod_source_revision *source = cod_source_create();
   if (!source) {
     error->status = COD_SOURCE_NO_MEMORY;
     return NULL;
   }
-  cod_source_view empty = {NULL, 0, NULL, 0};
-  source->view = empty;
-  cod_region_storage empty_storage = {NULL, 0, 0, NULL, NULL, 0};
-  source->line_storage = empty_storage;
   error->status = cod_source_read_file(source, path, &error->system_error);
   if (error->status == COD_SOURCE_OK) return source;
   cod_source_release(source);

@@ -24,7 +24,7 @@ using "std:exceptions" { OutOfMemoryError, RegionCapacityExceededError };
 using "./../NativeSource.cod" {
     Path, PathOwner, PathNotReadyException, PathStorageException, SourceRevision, SourceOpenException, prepare_root, prepare_child,
 };
-using "./../NativeSourceUse.cod" with_source;
+using "./../NativeSourceUse.cod" { with_source, prepare_source_revision };
 using "./../packages/ModulePaths.cod" {
     classify_module_path, module_target_length, write_module_target, entry_target, namespace_descendant,
     ModulePathKind { InvalidPath, SourceRelative },
@@ -3969,7 +3969,8 @@ export proc compile_graph(handle input:Path in A, handle diagnostic:DiagnosticDe
                           published:ModulePublications in G, objects:ObjectPublications in G, run:DiagnosticRuns in G)
     -> CompilerStatus where {const owner A, owner D, const owner B, owner G} {
     try {
-        own handle opened:SourceRevision <- make own handle SourceRevision(input);
+        own handle opened:SourceRevision <- make own handle SourceRevision();
+        prepare_source_revision(opened, input);
         own handle canonical:PathOwner <- make own handle PathOwner();
         val prepared <- prepare_root(canonical, input);
         if (prepared != 0:UInt64) {
@@ -4080,7 +4081,8 @@ proc visit_child(handle parent_path:Path in P, handle entry:PathOwner in A,
             if (depth >= 128:UInt64) return 9:UInt8;
             handle child_path:Path = make handle Path() in owner_path;
             # Opening the source leaves this PathOwner and the string table unchanged.
-            own handle child_source:SourceRevision <- make own handle SourceRevision(child_path);
+            own handle child_source:SourceRevision <- make own handle SourceRevision();
+            prepare_source_revision(child_source, child_path);
             val revision <- index.next_revision;
             val inserted <- insert_visit(owner_path, false, strings, index, match_key);
             if (inserted == Rejected) return 22:UInt8;

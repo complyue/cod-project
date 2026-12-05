@@ -48,10 +48,7 @@ cod_native_status cod_native_source_index_fill_impl(cod_native_SourceRevision_bo
       {(cod_native_source_index_fill_row1 *)source->line_storage.bytes,
        source->line_storage.used / sizeof(cod_source_span)},
   };
-  if (run(loan, &arrays, value) != COD_NATIVE_HERE_VALUE) return COD_NATIVE_BOUNDARY_ERROR;
-  source->view.lines = (const cod_source_span *)source->line_storage.bytes;
-  source->view.line_count = arrays.array1.count;
-  return COD_NATIVE_OK;
+  return run(loan, &arrays, value) == COD_NATIVE_HERE_VALUE ? COD_NATIVE_OK : COD_NATIVE_BOUNDARY_ERROR;
 }
 
 int cod_native_source_use_validate_impl(cod_native_SourceRevision_borrow revision,

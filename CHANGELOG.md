@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Acquire editable booter source revisions in CoD
+
+<a id="k-cod-editable-source-acquisition-20261205"></a>
+**K-COD-EDITABLE-SOURCE-ACQUISITION-20261205.** CoD owns the file during the read, compares the opened file's metadata before and after filling an owned buffer, and publishes the revision after building the matching line index. The C++ seed keeps its reader using the same native file operations. On Linux the object-built booter retains the original parser and import diagnostics after truncation, completes short reads across EINTR, and preserves prior providers and objects on acquisition or index allocation failure. Hosted package resolution and the dependency depth boundary pass on an 8 MiB stack. Direct mapping of immutable input remains a separate part of the host input work. [Source revision profile](applications/cod-booter/docs/ModuleGraph.md#acquiring-an-indexed-source-revision-in-cod) · [P-859](design/DesignAuthorityRegistry.md#p-859)
+
 ## 2026-12-05 — Dispatch sheet reads with ranges and slices
 
 <a id="k-sheet-selector-dispatch-20261205"></a>
