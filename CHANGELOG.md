@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Report both logical bounds and the offending index
+
+<a id="h-logical-index-bounds-20261204"></a>
+**H-LOGICAL-INDEX-BOUNDS-20261204.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) asked that `IndexOutOfBoundsError` report both limits and the value outside them, so a business container or a future `julia.cod` library can use the same error in its own coordinates. The user selected an ordinary CoD range as the second operand and kept `(index, length)` as shorthand for `0 .. length`. [P-871](design/DesignAuthorityRegistry.md#p-871) generalizes the [former index-and-length report](https://github.com/complyue/cod-project/blob/95115cae5b0129314fa350c888839862ffa35e05/design/ExceptionControl.md#unchecked-bounds-exceptions-and-optional-checks).
+
 ## 2026-12-04 — Retain quoted guard statements in bootstrap
 
 <a id="k-bootstrap-quoted-guard-reader-20261204"></a>

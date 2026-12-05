@@ -2,9 +2,11 @@
 
 <a id="collections-and-builtin-containers"></a>
 
-Design revision 53 · 2026-12-04 · Source design draft
+Design revision 54 · 2026-12-04 · Source design draft
 
 ## Design authority
+
+R54 applies [P-871](DesignAuthorityRegistry.md#p-871) to library indexing. R53 is **continued** for the zero-based vector. Other containers can raise the same error with a bounded range in their public coordinates. [User decision](../CHANGELOG.md#h-logical-index-bounds-20261204)
 
 R53 qualifies the [vector bounds guard](TypeLevelProgramming.md#bootstrap-and-production-compilers) under [P-870](DesignAuthorityRegistry.md#p-870). R52 is **continued** for the logical index domain and the default bounds failure. The bootstrap vector keeps this check under either option setting. [User decision](../CHANGELOG.md#h-type-level-compiler-roles-20261204)
 
@@ -437,6 +439,8 @@ After a collection receiver, commas inside brackets separate positional argument
 | Indexed reference binding (下标引用绑定) | `m[r, c] = target` | `([]=)(m, target, r, c)` |
 
 An **indexed read method** implements `([])`. Its declared result determines whether the caller receives a value or can borrow a place. Reserve *field getter* and *field setter* for named field accessors such as a computed `x.size`.
+
+A method that rejects a coordinate can raise `IndexOutOfBoundsError(index, bounds)` with the public range for that axis. A window onto a sheet can therefore report its first and last exposed row while the backing sheet is larger. The zero-based vector can use `IndexOutOfBoundsError(index, length)`. [Logical index bounds](ExceptionControl.md#logical-index-bounds)
 
 For `m[1 ..= 6 by 2, 3]` the indexed read method receives a range with start 1, written inclusive bound 6 and step 2, followed by the scalar 3. Its last visited row is 5. For `m[.. by -1, 3]` the first selector has two absent bounds and an explicit step of −1. The overload can distinguish a scalar, a bounded progression and an axis-relative selector, and use the coordinate and step types in method selection. The actual numbers and endpoint policy are available to the selected body. The [literal type contract](RangedForAndGenerators.md#concrete-types-of-range-and-slice-literals) gives both selectors concrete ADT identities before overload selection.
 
