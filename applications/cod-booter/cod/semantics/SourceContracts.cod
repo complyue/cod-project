@@ -657,8 +657,8 @@ func lexical_array_allocation(names:const NameBindings in B, facts:const Operand
     views:const SuppliedViews in V, at:UInt64) -> bool
     where {const owner B, const owner F, const owner V} {
     return case views[at] of {
-        PreparedArrayConstruction { val placement <-, val owner_site <-, } ->
-            placement == no_node() && owner_site == names[at].scope && allocated_source_array(facts, at);
+        PreparedArrayConstruction { val placement <-, val owner_site <-, val reuser <-, } ->
+            reuser == no_node() && placement == no_node() && owner_site == names[at].scope && allocated_source_array(facts, at);
         _ -> false
     }
 }

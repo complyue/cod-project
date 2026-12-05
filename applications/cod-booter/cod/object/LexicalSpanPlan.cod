@@ -90,8 +90,8 @@ func exposed_span_definition(nodes:const ExprNodes in N, at:UInt64, definition:U
 func ready_span_array(places:const ObjectAggregateSites in A, at:UInt64) -> bool where {const owner A} {
     if (at >= places.size) return false;
     return case places[at] of {
-        ConstructArray { val fill <-, val layout <-, val c_layout <-, } ->
-            fill != no_node() && layout == no_node() && c_layout == no_node();
+        ConstructArray { val fill <-, val layout <-, val c_layout <-, val reuser <-, } ->
+            reuser == no_node() && fill != no_node() && layout == no_node() && c_layout == no_node();
         _ -> false
     }
 }
