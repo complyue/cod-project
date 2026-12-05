@@ -1,18 +1,38 @@
 using "./NameResolution.cod" { NameBindings, ordinary_selection, record_type, builtin_bool, builtin_u8, builtin_u32, builtin_u64 };
 using "./../graph/ModuleExports.cod" {
     SelectedExports, exception_type_export, nominal_exception_export, exception_root_identity,
-        error_root_identity,
+        error_root_identity, index_out_of_bounds_identity,
 };
 using "./../graph/ModuleExportStorage.cod" ExceptionSchema {
     OrdinarySchema, CheckedExceptionSchema, UncheckedExceptionSchema
 };
 using "./../syntax/ParserStorage.cod" {
     AstRow, ExprNodes, DeclarationSites, inspect_declaration, no_node, DeclarationSyntax { NominalRecord },
+    SequenceEntry, inspect_sequence_entry, SequenceSyntax { ArgumentSequence },
 };
 
 # Module zero identifies the builtin exception catalog. User definitions keep
 # the identity assigned by their defining module through every publication.
 export data ExceptionType { defining_module:UInt64, declaration:UInt64, checked:bool, }
+
+export func bounds_constructor_callee(names:const NameBindings in B, selected:const SelectedExports in E,
+    head:UInt64) -> bool where {const owner B, const owner E} {
+    if (head >= names.size || names[head].kind != ordinary_selection()) return false;
+    val bound <- names[head].declaration;
+    return bound < selected.size && selected[bound:AstRow].kind == exception_type_export() &&
+        selected[bound:AstRow].origin_module == 0:UInt64 &&
+        selected[bound:AstRow].identity == index_out_of_bounds_identity()
+}
+
+export func first_bounds_argument(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
+    tail:UInt64) -> UInt64 where {const owner N} {
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    if (inspect_sequence_entry(nodes, revision, used, tail, entry) != ArgumentSequence) return no_node();
+    val first <- entry.previous;
+    if (inspect_sequence_entry(nodes, revision, used, first, entry) != ArgumentSequence ||
+        entry.previous != no_node()) return no_node();
+    return first
+}
 
 export func exception_payload_width(kind:UInt8) -> UInt64 {
     if (kind == builtin_u64()) return 8:UInt64;

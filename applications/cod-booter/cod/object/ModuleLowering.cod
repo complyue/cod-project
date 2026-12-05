@@ -19,7 +19,8 @@ using "./../semantics/OperandChecking.cod" {
 using "./../semantics/OperandChecking.cod" { has_byte_place, uses_c_record_storage };
 using "./../semantics/OperandChecking.cod" { is_raw_array_element, array_slot_alias };
 using "./../semantics/OperandChecking.cod" { selected_arithmetic_call, builtin_arithmetic_call, builtin_arithmetic_operation, ordinary_argument_value };
-using "./../semantics/OperandChecking.cod" { authored_bounds_call, first_bounds_argument };
+using "./../semantics/OperandChecking.cod" authored_bounds_call;
+using "./../semantics/ExceptionTypes.cod" first_bounds_argument;
 using "./../providers" ABIStorageRows;
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./../syntax/ParserStorage.cod" { ReservationInitializerSites, inspect_reservation_initializer, AssertionSites, inspect_type_assertion };
@@ -61,7 +62,7 @@ using "./../semantics/GenericBodyChecking.cod" {
     GenericPlace, GenericWord, GenericIndexedPlace, GenericElementSource,
     GenericElementSource { IndexedElementSource, BorrowedElementSource },
     GenericObjectBodies, GenericBodyOperations, GenericBodyOperation {
-        AllocateGenericProduct, AllocateGenericRecord, TransferGenericOffer, EraseGenericArray, StoreGenericRecordPointer, RetainGenericLoan, ConstructGenericManagedArray, BindGenericPointer, TransferGenericValue, AccessGenericOffer, ReadGenericControlWord, RunGenericRange, TransferGenericElement, ReturnGenericElement, SelectGenericComparison, SelectGenericPointer, SelectGenericArrayFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
+        AllocateGenericProduct, AllocateGenericRecord, TransferGenericOffer, EraseGenericArray, StoreGenericRecordPointer, RetainGenericLoan, ConstructGenericManagedArray, BindGenericPointer, TransferGenericValue, AccessGenericOffer, ReadGenericControlWord, SaveGenericWord, RaiseGenericBounds, RunGenericRange, TransferGenericElement, ReturnGenericElement, SelectGenericComparison, SelectGenericPointer, SelectGenericArrayFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
     },
 };
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFacts;
@@ -6068,6 +6069,19 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
                     transfer_record_scalar(code, plan, state, operand, target, controller, input.scalar_bytes, false)
                 }
             };
+            SaveGenericWord { val slot <-, val input <-, } -> {
+                operand <- lower_generic_word(code, plan, frame, input);
+                emit(code, plan, copy_word(), frame.base + slot, operand)
+            };
+            RaiseGenericBounds { val index <-, val count <-, val source_offset <-, val name_row <-, } -> {
+                operand <- lower_generic_word(code, plan, frame, index);
+                target <- lower_generic_word(code, plan, frame, count);
+                plan.exception_names <- plan.exception_names + 1:UInt64;
+                # Publication resolves the defining row to this unit's literal.
+                command(code, plan, exception_name(), index_out_of_bounds_identity(), source_offset,
+                    name_row, plan.exception_names);
+                raise_compact_bounds(code, plan, state, operand, target, source_offset)
+            };
             RunGenericRange { val index <-, val lower <-, val upper <-, val continuation <- past, } -> {
                 lower_generic_range(operations, code, plan, state, frame, index, lower, upper, next, continuation);
                 (next <- continuation):void
@@ -10315,11 +10329,14 @@ func lower_generic_units(bodies:const GenericObjectBodies in G, operations:const
         labels <- 0:UInt64; slots <- slot(0:UInt64); diagnostic <- 0:UInt8; node <- no_node();
         initialization_notes <- false; initialization_obligations <- false
     };
+    val literals <- 0:UInt64;
     for (at in 0:UInt64 .. count) {
         units[at].command_first <- plan.used;
+        units[at].literal_first <- literals;
         plan.function_base <- bodies[at].method.ordinal;
         plan.labels <- 0:UInt64;
         plan.slots <- slot(0:UInt64);
+        plan.exception_names <- 0:UInt64;
         plan.initialization_notes <- false;
         plan.initialization_obligations <- false;
         lower_generic_method(operations, bodies, at, copy_first, code, plan, state);
@@ -10327,6 +10344,8 @@ func lower_generic_units(bodies:const GenericObjectBodies in G, operations:const
         if (plan.initialization_obligations) { ordinary.diagnostic <- invalid_native_module(); return false };
         if (plan.initialization_notes) { publish_initialization_commands(code, units[at].command_first, plan) };
         units[at].command_past <- plan.used;
+        literals <- literals + plan.exception_names;
+        units[at].literal_past <- literals;
         units[at].labels <- plan.labels;
         (units[at].slots <- plan.slots):void
     };

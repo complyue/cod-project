@@ -194,7 +194,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
     ArithmeticExpression, ComparisonExpression, Negation, Conjunction, Disjunction
 };
 using "./../syntax/ParserStorage.cod" { completion_syntax, CompletionSyntax { ReturnCompletion, ContinueCompletion } };
-using "./ExceptionTypes.cod" { ExceptionType, resolve_exception_type };
+using "./ExceptionTypes.cod" { ExceptionType, resolve_exception_type, bounds_constructor_callee, first_bounds_argument };
 using "./DeclarationDemand.cod" { DeclarationDemands, needs_body_check, needs_signature_check, published_local_family };
 using "./NativeDeclarations.cod" SuppliedView { BoundHandleSymbolRead, AmbientHandleSymbolRead, BoundHandleSymbolInstallation,
     ScalarSymbolRead, ScalarSymbolInstallation, BoundHostProcessExit, BoundHostWorkingDirectory, BoundRuntimeActorDone };
@@ -5310,16 +5310,6 @@ export func authored_bounds_call(names:const NameBindings in B, facts:const Oper
         facts[at].identity == index_out_of_bounds_identity()
 }
 
-export func first_bounds_argument(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
-    tail:UInt64) -> UInt64 where {const owner N} {
-    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
-    if (inspect_sequence_entry(nodes, revision, used, tail, entry) != ArgumentSequence) return no_node();
-    val first <- entry.previous;
-    if (inspect_sequence_entry(nodes, revision, used, first, entry) != ArgumentSequence ||
-        entry.previous != no_node()) return no_node();
-    return first
-}
-
 func check_bounds_argument(nodes:const ExprNodes in N, facts:OperandFacts in F,
     revision:UInt64, used:UInt64, argument:UInt64) -> UInt8 where {const owner N, owner F} {
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
@@ -5355,11 +5345,7 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
         const owner H, const owner C, const owner I, owner R} {
     if (names[at].kind == raised_call_operand()) {
         val head <- ungrouped(nodes, revision, used, callee);
-        val bound <- names[head].declaration;
-        if (names[head].kind == ordinary_selection() && bound < selected.size &&
-            selected[bound:AstRow].kind == exception_type_export() &&
-            selected[bound:AstRow].origin_module == 0:UInt64 &&
-            selected[bound:AstRow].identity == index_out_of_bounds_identity())
+        if (bounds_constructor_callee(names, selected, head))
             return check_bounds_constructor(nodes, facts, at, arguments, used, revision);
     };
     if (facts[callee].kind == function_value_result()) {

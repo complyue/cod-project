@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Enforce the bundled vector's logical length in bootstrap
+
+<a id="k-bundled-vector-logical-bounds-20261205"></a>
+**K-BUNDLED-VECTOR-LOGICAL-BOUNDS-20261205.** The bundled read and value-transfer methods raise `IndexOutOfBoundsError(index, length)` before lending or changing a slot outside the logical length. The checked generic recipe saves the two independent words and carries the defining throw site and spelling into its object unit. Both bootstrap compilers retain the guard under either builtin bounds setting. The linked `VisitSlot` controls preserve revision 17 in the second backing slot after a rejected read or write and accept a valid read and write at both backing widths. The ModuleIndex migration and the general bounded-range constructor remain open. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#quoted-statement-guards-in-bootstrap) · [P-870](design/DesignAuthorityRegistry.md#p-870) · [P-871](design/DesignAuthorityRegistry.md#p-871)
+
 ## 2026-12-05 — Raise authored zero-based bounds errors in the checked booter
 
 <a id="k-checked-authored-bounds-errors-20261205"></a>

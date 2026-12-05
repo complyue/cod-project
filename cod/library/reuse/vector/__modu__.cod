@@ -1,3 +1,5 @@
+using "std:exceptions" IndexOutOfBoundsError;
+
 export array VectorCells[T, I = UInt32][I]:T
 
 export data SavedExtent { raw ptr span:void }
@@ -131,4 +133,24 @@ proc append_managed(destination:WorkList[UInt8] in O, source:const WorkList[UInt
 export proc append_from(destination:WorkList[UInt8] in O, source:const WorkList[UInt8] in O,
     capacity:UInt64) -> UInt64 where {owner O:VectorStore} {
     return append_managed(destination, source, capacity)
+}
+
+export func ([])(table:const vector[E, I] in O, id:I) -> const E in O
+    where {E, I, const owner O} {
+    'unless (opt "no-bounds-checks") {'
+        val index <- id:UInt64;
+        val length <- table.length;
+        if (index >= length) { throw IndexOutOfBoundsError(index, length) }
+    '}'
+    return table.cells[id]
+}
+
+export func ([]<-)(table:vector[E, I] in O, value:const E in S, id:I) -> void
+    where {E, I, owner O, const owner S} {
+    'unless (opt "no-bounds-checks") {'
+        val index <- id:UInt64;
+        val length <- table.length;
+        if (index >= length) { throw IndexOutOfBoundsError(index, length) }
+    '}'
+    (table.cells[id] <- value):void
 }
