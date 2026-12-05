@@ -4552,28 +4552,36 @@ func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, link
     reuser:UInt64, claim:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
         owner C, owner P, owner R} {
-    lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, length);
-    if (!state.live || plan.diagnostic != 0:UInt8) return;
     val owner_site <- facts[at].allocation_owner;
     val view <- no_node();
-    val selection <- no_node();
-    val presence <- no_node();
+    val manager <- no_node();
+    val manager_controller <- no_node();
     if (reuser != no_node()) {
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, reuser);
         if (!state.live || plan.diagnostic != 0:UInt8) return;
-        if (facts[at].call_definition != claim) { plan.diagnostic <- invalid_native_module(); return };
-        view <- new_slot(plan);
-        prepare_storage_owner_view(nodes, facts, code, plan, state, owner_site, view);
-        if (plan.diagnostic != 0:UInt8) return;
+        if (facts[at].call_definition == claim) {
+            view <- new_slot(plan);
+            prepare_storage_owner_view(nodes, facts, code, plan, state, owner_site, view);
+            if (plan.diagnostic != 0:UInt8) return;
+            manager_controller <- descriptor_load(code, plan, view, 0:UInt64);
+            manager <- new_slot(plan);
+            command(code, plan, region_locator(), manager, manager_controller, slot(reuser), 0:UInt64)
+        }
+    };
+    lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, length);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    val selection <- no_node();
+    val presence <- no_node();
+    if (reuser != no_node()) {
+        if (manager == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+        if (!storage_locator_operand(facts, at)) {
+            val extent <- new_slot(plan);
+            emit(code, plan, word_constant(), extent, 0:UInt64);
+            command(code, plan, region_address(), manager, manager_controller, manager, extent)
+        };
         selection <- new_slot(plan);
         presence <- new_slot(plan);
         emit(code, plan, allocate_words(), selection, fitted_descriptor_words());
-        val manager <- slot(reuser);
-        if (storage_locator_operand(facts, at)) {
-            manager <- new_slot(plan);
-            emit(code, plan, copy_word(), manager, slot(reuser));
-            retain_storage_address(facts, code, plan, state, owner_site, manager)
-        };
         emit(code, plan, pass_argument(), manager, 0:UInt64);
         emit(code, plan, pass_argument(), view, 0:UInt64);
         emit(code, plan, pass_argument(), slot(length), 0:UInt64);
