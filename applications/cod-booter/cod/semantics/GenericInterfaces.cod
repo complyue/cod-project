@@ -51,7 +51,7 @@ using "./../graph/ModuleExportStorage.cod" {
         RecipeRequiredRoot,
         RecipeFormal, RecipeField, RecipeResult, RecipeBuiltin, RecipeNominal, RecipeTypeParameter, RecipeApplication,
         RecipeNullInitializer, RecipeReturnNull,
-        RecipeBodyOperand, RecipeBodyOfferField, RecipeBodyRawTarget, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyRetain, RecipeBodyManagedArray, RecipeBodyMake, RecipeBodyMakeOffer, RecipeBodyNominalField, RecipeBodyNominalStore, RecipeBodyInitialize, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyRefArm, RecipeBodyEnd, RecipeBodyFitCase, RecipeBodyExtentReturn, RecipeBodyCompare, RecipeBodyWord, RecipeBodyWordProjection, RecipeBodyRange, RecipeBodyIndexedTransfer, RecipeBodyIndexedReturn, RecipeBodyIndex },
+        RecipeBodyOperand, RecipeBodyOfferField, RecipeBodyRawTarget, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyRetain, RecipeBodyManagedArray, RecipeBodyMake, RecipeBodyMakeOffer, RecipeBodyNominalField, RecipeBodyNominalStore, RecipeBodyInitialize, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyRefArm, RecipeBodyEnd, RecipeBodyFitCase, RecipeBodyExtentReturn, RecipeBodyCompare, RecipeBodyWord, RecipeBodyU64Assertion, RecipeBodyWordProjection, RecipeBodyRange, RecipeBodyIndexedTransfer, RecipeBodyIndexedReturn, RecipeBodyIndex },
 };
 
 data RecipeWriter {
@@ -837,19 +837,21 @@ func append_body_store(source:const SourceBytes in S, nodes:const ExprNodes in N
     val direct <- discarded_operand(nodes, writer, at);
     val rebind <- if (direct == no_node() && has_successor) { at } else { direct };
     val shape <- inspect_assignment(nodes, writer.revision, writer.used, rebind, assignment);
-    if (shape == PlaceTransfer) {
+    ref index = make IndexSites { target <- no_node(); index <- no_node() };
+    if (shape == PlaceTransfer &&
+        inspect_index_selection(nodes, writer.revision, writer.used, assignment.destination, index)) {
         if (!append_recipe(interfaces, writer, rebind, 0:UInt64, 0:UInt64, make RecipeBodyIndexedTransfer {}) ||
             !append_body_index(source, nodes, names, selected, work, interfaces, writer, assignment.destination))
             return false;
         val input <- ungrouped(nodes, writer.revision, writer.used, assignment.input);
-        ref index = make IndexSites { target <- no_node(); index <- no_node() };
         if (inspect_index_selection(nodes, writer.revision, writer.used, input, index))
             return append_body_index(source, nodes, names, selected, work, interfaces, writer, input);
         return append_body_operand(source, nodes, names, work, interfaces, writer, input)
     };
-    if (shape != PlaceRebind) return false;
+    if (shape != PlaceRebind && shape != PlaceTransfer) return false;
     ref place = make BodyPlaceSites { binding <- no_node(); field <- no_node() };
     if (!body_place(source, nodes, names, work, writer, assignment.destination, place) || place.field == no_node()) {
+        if (shape != PlaceRebind) return false;
         ref field = make OfferFieldSites {
             receiver <- no_node(); field <- no_node(); ordinal <- no_node(); readonly <- false; fixed <- false
         };
@@ -864,7 +866,7 @@ func append_body_store(source:const SourceBytes in S, nodes:const ExprNodes in N
         })
     };
     return append_recipe(interfaces, writer, rebind, 0:UInt64, 0:UInt64, make RecipeBodyStore {
-        binding <- place.binding; field <- place.field
+        binding <- place.binding; field <- place.field; transfer <- shape == PlaceTransfer
     }) && append_body_operand(source, nodes, names, work, interfaces, writer, assignment.input)
 }
 
@@ -999,6 +1001,16 @@ func append_body_control_word(source:const SourceBytes in S, nodes:const ExprNod
     where {const owner S, const owner N, const owner B, const owner L, owner I, owner W} {
     val at <- ungrouped(nodes, writer.revision, writer.used, operand);
     if (append_body_word(source, nodes, names, interfaces, writer, at)) return true;
+    ref assertion = make AssertionSites { operand <- no_node(); annotation <- no_node() };
+    if (inspect_type_assertion(nodes, writer.revision, writer.used, at, assertion) &&
+        names[assertion.annotation].kind == builtin_u64()) {
+        val input <- ungrouped(nodes, writer.revision, writer.used, assertion.operand);
+        if (input >= writer.used || (names[input].kind != formal_binding() && names[input].kind != loop_index()))
+            return false;
+        return append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyU64Assertion {
+            binding <- names[input].declaration
+        })
+    };
     ref member = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
     if (!inspect_field_selection(nodes, writer.revision, writer.used, at, member)) return false;
     ref place = make BodyPlaceSites { binding <- no_node(); field <- no_node() };
