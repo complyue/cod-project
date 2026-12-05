@@ -1363,8 +1363,12 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, lin
     val form <- parameter.mode;
     val fixed <- formal_binding_is_fixed(nodes, revision, used, formal);
     val fixed_value <- fixed && form == ExplicitValueFormal && binding.owner_name == no_node();
-    if (fixed && !fixed_value && (form != ReferenceFormal || binding.owner_name >= used ||
-        !source_place_scalar(names[binding.target_type].kind))) return unproved_operand();
+    if (fixed && !fixed_value) {
+        if (form != ReferenceFormal || binding.owner_name >= used) return unproved_operand();
+        if (!source_place_scalar(names[binding.target_type].kind) &&
+            !(formal < cases.size && (case cases[formal] of { ArrayFieldRecordFormal -> true; _ -> false })))
+            return unproved_operand()
+    };
     if (formal < cases.size) {
         case cases[formal] of {
             RegionParameter { val schema <-, } -> {

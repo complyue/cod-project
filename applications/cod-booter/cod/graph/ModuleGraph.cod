@@ -3180,7 +3180,7 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
                    staged_commands:const NativeCommands in F, generic_bodies:const GenericObjectBodies in F,
                    generic_units:const NativeUnitRows in F, generic_operations:const GenericBodyOperations in F,
                    generic_arguments:const TypeKeys in F, generic:const GenericObjectCounts in F,
-                   strings:StringTable in G, index:ModuleIndex in G,
+                   strings:StringTable in G, const index:ModuleIndex in G,
                    published:ModulePublications in G, objects:ObjectPublications in G,
                    id:VisitId, const val key_first:UInt64, const val key_past:UInt64)
     -> CompilerStatus where {const owner S, const owner R, const owner F, owner G} {
@@ -3484,7 +3484,7 @@ proc stage_runtime_exports(strings:StringTable in G, progress:ModuleProgressRows
 proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:DiagnosticDestination in D,
     nodes:const ExprNodes in F, selected:SelectedExports in F, progress:ModuleProgressRows in F,
     builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B,
-    strings:StringTable in G, index:ModuleIndex in G, packages:PackageInputs in G,
+    strings:StringTable in G, const index:ModuleIndex in G, packages:PackageInputs in G,
     published:ModulePublications in G, objects:ObjectPublications in G,
     id:VisitId, const val key_first:UInt64, const val key_past:UInt64, capacity:UInt64, command_allowance:UInt64,
     failure:VisitFailure in R, target:ABITypeLayouts in G, run:DiagnosticRuns in G) -> CompilerStatus
