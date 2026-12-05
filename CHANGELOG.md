@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Transfer named array prefixes through checked generic calls
+
+<a id="k-generic-vector-prefix-20261204"></a>
+**K-GENERIC-VECTOR-PREFIX-20261204.** A checked generic call can take the ordered type arguments from a ready named array loan. A generic range with indexed value transfers checks the canonical array and index types, prepares each actual owner independently, and uses the ordinary element layout, numeric conversion and bounds behavior. The linked vector growth probe copies actual `VisitSlot` rows on both pointer widths and across both mixed-width orders. It observes preserving capacity refusal, completed writes before a bounds failure, and the explicit `UInt32` index conversion on default-axis byte arrays. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#generic-named-array-members) · [P-858](design/DesignAuthorityRegistry.md#p-858)
+
 ## 2026-12-04 — Use the bundled generic claim for managed arrays
 
 <a id="k-checked-generic-managed-donor-20261204"></a>

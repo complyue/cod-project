@@ -1,3 +1,4 @@
+using "./NameResolution.cod" type_parameter_binding;
 using "./../NativeLLVM.cod" llvm_decimal_bits;
 using "./../syntax/ParserStorage.cod" ExprPayload { DecimalLiteral };
 using "./NameResolution.cod" { builtin_f32, builtin_f64 };
@@ -843,6 +844,10 @@ func check_type_assertion(source:const SourceBytes in S, nodes:const ExprNodes i
                           at:UInt64, used:UInt64, revision:UInt64, assertion:const AssertionSites in Q, report:DeclaredExpressionResult in R) -> bool
     where {const owner S, const owner N, const owner B, const owner E, owner W, const owner P, const owner I, const owner Q, owner R} {
     val operand <- assertion.operand;
+    val scope <- names[at].scope;
+    # The generic body checks this assertion with the selected type arguments.
+    if (scope < used && names[scope].template_body &&
+        names[assertion.annotation].kind == type_parameter_binding()) return true;
     ref actual = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- 0:UInt64; };
     # Operand checking establishes that a fit candidate has a bounded extent.
     if (work[at].type_selection == FittedArrayHead || work[at].type_selection == FixedAggregateFit ||
