@@ -19,7 +19,7 @@ using "./../graph/ModuleExports.cod" { arithmetic_family_shape, named_value_fami
 using "./../syntax/ParserStorage.cod" ExprPayload {
     IntegerLiteral, TypedIntegerLiteral, DecimalLiteral, NameReference, Call, EmptyCall, PrecedingArithmetic, PrecedingNamedMethod,
     ReturnValue, ReturnVoid, BlockSyntax, ScopeSyntax,
-    SymbolReference, SymbolicInvocation, HereInvocation, HereSupply, NamedArgument, ContinueValue, ContinueVoid, BreakValue, BreakVoid, RangeLoop,
+    SymbolReference, SymbolicInvocation, HereInvocation, HereSupply, NamedArgument, ContinueValue, ContinueVoid, BreakValue, BreakVoid, RangeLoop, BoundedRangeExpression, SliceExpression,
     Parenthesized, Transfer, Rebind, InitializerTransfer, InitializerRebind, NamedConstruction, ManagedConstruction,
     BooleanLiteral, EnumInteger, Negation, Conjunction, Disjunction, ArithmeticExpression, ComparisonExpression, ReferenceIdentity, Concatenation,
     IndexSelection, BracketSelection, StaticArrayLiteral, FieldSelection, DiscardedExpression, Conditional, ReturningCondition, TextLiteral, InitializeReservation,
@@ -3630,6 +3630,15 @@ func resolve_child_expression(source:const SourceBytes in S, nodes:const ExprNod
     resolve_expression(source, nodes, bindings, work, state, child.index);
 }
 
+func resolve_selector_operand(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    bindings:NameBindings in B, work:NameWork in W, state:NameState in R, parent:UInt64,
+    operand:const NodeLink in O) -> void where {const owner S, const owner N, owner B, owner W, owner R, const owner O} {
+    case operand of {
+        LinkTo { val child <- node, } -> { resolve_child_expression(source, nodes, bindings, work, state, parent, child) };
+        NoLink -> {}
+    }
+}
+
 func resolve_array_literal_head(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
     work:NameWork in W, state:NameState in R, at:UInt64, target:const NodeId in C) -> bool
     where {const owner S, const owner N, owner B, owner W, owner R, const owner C} {
@@ -4337,6 +4346,20 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                 (IntegerLiteral) -> { (work[at].numeric_defaults <- state.numeric_defaults):void; return };
                 (EnumInteger) -> { (work[at].numeric_defaults <- state.numeric_defaults):void; return };
                 (DecimalLiteral) -> { (work[at].numeric_defaults <- state.numeric_defaults):void; return };
+                (BoundedRangeExpression { val start <-, val stop <-, }) -> {
+                    resolve_child_expression(source, nodes, bindings, work, state, at, start);
+                    if (state.diagnostic != 0:UInt8) return;
+                    resolve_child_expression(source, nodes, bindings, work, state, at, stop);
+                    return
+                };
+                (SliceExpression { val start <-, val stop <-, val step <-, }) -> {
+                    resolve_selector_operand(source, nodes, bindings, work, state, at, start);
+                    if (state.diagnostic != 0:UInt8) return;
+                    resolve_selector_operand(source, nodes, bindings, work, state, at, stop);
+                    if (state.diagnostic != 0:UInt8) return;
+                    resolve_selector_operand(source, nodes, bindings, work, state, at, step);
+                    return
+                };
                 (RangeLoop) -> {
                     resolve_range(source, nodes, bindings, work, state, at);
                     return;

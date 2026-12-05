@@ -1698,9 +1698,22 @@ void cod_lang_report_index_bounds(uint64_t index, uint64_t stop, uint64_t start,
     format_bound_number(requested, sizeof(requested), index, (format & COD_LANG_BOUNDS_SIGNED_INDEX) != 0);
     format_bound_number(first, sizeof(first), start, signed_coordinate);
     format_bound_number(last, sizeof(last), stop, signed_coordinate);
+    const char *delimiter = format & COD_LANG_BOUNDS_INCLUSIVE ? "..=" : "..";
+    if (format & COD_LANG_BOUNDS_STEP_FREE) {
+        fprintf(stderr, " (requested=%s, bounds=%s %s %s)\n", requested, first, delimiter, last);
+        return;
+    }
     format_bound_number(advance, sizeof(advance), step, (format & COD_LANG_BOUNDS_SIGNED_STEP) != 0);
-    fprintf(stderr, " (requested=%s, bounds=%s %s %s by %s)\n", requested, first,
-            format & COD_LANG_BOUNDS_INCLUSIVE ? "..=" : "..", last, advance);
+    fprintf(stderr, " (requested=%s, bounds=%s %s %s by %s)\n", requested, first, delimiter, last, advance);
+}
+
+void cod_lang_uncaught_index_range(const char *name, uint64_t site, uint64_t index,
+                                   uint64_t stop, uint64_t start, uint64_t step, uint64_t format) {
+    print_site(site);
+    fprintf(stderr, "uncaught %s", name ? name : COD_LANG_EXCEPTION_MODULE "::IndexOutOfBoundsError");
+    cod_lang_report_index_bounds(index, stop, start, step, format);
+    cod_lang_exception_finish();
+    exit(70);
 }
 
 static void print_exception(const char *prefix, const struct cod_cause *value) {

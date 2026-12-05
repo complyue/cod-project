@@ -204,6 +204,8 @@ export data ExprPayload =
     | AllMembers { opening:UInt64, }
     | ChosenMembers { items:NodeId, opening:UInt64, }
     | ChosenMember { previous:NodeLink, member:NodeId, }
+    | BoundedRangeExpression { start:NodeId, stop:NodeId, stop_inclusive:bool, }
+    | SliceExpression { start:NodeLink, stop:NodeLink, step:NodeLink, stop_inclusive:bool, }
     | RangeHeader { index_binding:NodeId, lower:NodeId, upper:NodeId, }
     | RangeLoop { header:NodeId, body:NodeId, empty:NodeLink, }
     | TypeMembership { operand:NodeId, target:NodeId, }
@@ -1155,6 +1157,26 @@ export func local_resource_name(nodes:const ExprNodes in N, revision:UInt64, use
     if (inspect_module_selection(nodes, revision, used, at, selection) != (SelectionReady:SelectionSyntax))
         return no_node();
     return selection.local;
+}
+
+export data BoundedRangeSites { start:UInt64, stop:UInt64, stop_inclusive:bool, }
+
+export func inspect_bounded_range(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    sites:BoundedRangeSites in R) -> bool where {const owner N, owner R} {
+    if (at >= used || at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            BoundedRangeExpression { val start <-, val stop <-, val stop_inclusive <-, } -> {
+                if (!published_syntax_id(nodes, revision, at, start) || !published_syntax_id(nodes, revision, at, stop)) return false;
+                sites.start <- start.index;
+                sites.stop <- stop.index;
+                sites.stop_inclusive <- stop_inclusive;
+                return true
+            };
+            _ -> false
+        };
+        Vacant -> false
+    }
 }
 
 export data RangeBounds { index_binding:UInt64, lower:UInt64, upper:UInt64, }

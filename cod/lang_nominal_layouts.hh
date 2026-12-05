@@ -396,6 +396,23 @@ private:
 public:
   NominalLayouts(CheckedProgram &program, Members &completed) : program_(program), completed_(completed) {}
 
+  Type range_type(const Type &coordinate) {
+    for (const auto id : program_.range_schemas) {
+      const auto &fields = program_.schemas.at(id).fields;
+      if (fields[0].type == coordinate)
+        return {Type::product, "RangeValue", id};
+    }
+    const auto &form = intrinsic_range_family();
+    const auto id = program_.schemas.size();
+    program_.schemas.push_back({&form, {
+        {&form.parameters[0], coordinate, PlaceKind::value},
+        {&form.parameters[1], coordinate, PlaceKind::value},
+        {&form.parameters[2], Type::boolean, PlaceKind::value},
+    }, true});
+    program_.range_schemas.push_back(id);
+    return {Type::product, "RangeValue", id};
+  }
+
   // Declaration collection stages rows together with the ordinary declarations
   // in the current module. Only its layout pass can publish those identities.
   Type expand(const Type &type, const Location &at, Members &pending) {

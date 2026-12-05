@@ -32,7 +32,7 @@ using "./ParserStorage.cod" ExprPayload {
         CEntryDefinition,
     ArgumentItem, NamedArgument, SymbolReference, SymbolicInvocation, HereInvocation, HereSupply, HereReceiver,
     PrecedingArithmetic, PrecedingNamedMethod,
-    RangeHeader, RangeLoop, Parenthesized, Transfer, AugmentedTransfer, Rebind,
+    RangeHeader, RangeLoop, BoundedRangeExpression, SliceExpression, Parenthesized, Transfer, AugmentedTransfer, Rebind,
     InitializerTransfer, InitializerRebind,
     NamedConstruction, ManagedConstruction, ExceptionConstruction, ReserveStorage, PositionalInitializer, BracedInitializer,
     OwnerRootView, OwnerRootRename,
@@ -1089,7 +1089,7 @@ func parse_range(source:const SourceBytes in S, tokens:const Tokens in T,
     val index <- result.root;
     if (result.next >= past || !in_word(source, tokens[result.next])) { result.diagnostic <- expected_range_header(); return; } else {};
     result.next <- result.next + 1:UInt64;
-    parse_expression_at(source, tokens, nodes, result, past, 1:UInt8);
+    parse_expression_at(source, tokens, nodes, result, past, range_binding() + 1:UInt8);
     if (result.diagnostic != 0:UInt8) return;
     val lower <- result.root;
     val separator <- result.next;
@@ -3244,7 +3244,12 @@ func parse_expression_operand(source:const SourceBytes in S, tokens:const Tokens
                               nodes:ExprNodes in A, result:ParseResult in R,
                               past:UInt64, minimum:UInt8) -> void
     where {const owner S, const owner T, owner A, owner R} {
-    parse_prefix(source, tokens, nodes, result, past);
+    val delimiter <- range_delimiter(source, tokens, result.next, past);
+    if (delimiter != 0:UInt8 && minimum <= range_binding()) {
+        val written <- result.next;
+        result.next <- written + 1:UInt64;
+        parse_selector_tail(source, tokens, nodes, result, past, no_node(), written, delimiter == 2:UInt8)
+    } else { parse_prefix(source, tokens, nodes, result, past) };
     if (result.diagnostic != 0:UInt8) return;
     parse_binary(source, tokens, nodes, result, past, minimum);
     if (result.diagnostic != 0:UInt8 || minimum != 1:UInt8) return;
@@ -3446,12 +3451,76 @@ func parse_predicate_assertion(source:const SourceBytes in S, tokens:const Token
 }
 
 func equality_binding() -> UInt8 { return 3:UInt8 }
+func range_binding() -> UInt8 { return 5:UInt8 }
+
+func range_delimiter(source:const SourceBytes in S, tokens:const Tokens in T, first:UInt64, past:UInt64)
+    -> UInt8 where {const owner S, const owner T} {
+    if (first >= past || tokens[first].kind != punctuation()) return 0:UInt8;
+    if (punct_pair_at(source, tokens, first, past, PERIOD, PERIOD)) return 1:UInt8;
+    val low <- tokens[first].first;
+    if (tokens[first].past - low == 3:UInt64 &&
+        source[low] == PERIOD && source[low + 1:UInt64] == PERIOD && source[low + 2:UInt64] == EQUAL)
+        return 2:UInt8;
+    return 0:UInt8
+}
+
+func parse_selector_tail(source:const SourceBytes in S, tokens:const Tokens in T,
+    nodes:ExprNodes in A, result:ParseResult in R, past:UInt64, start:UInt64, delimiter:UInt64,
+    inclusive:bool) -> void where {const owner S, const owner T, owner A, owner R} {
+    val first <- if (start == no_node()) { (tokens[delimiter].first) } else { syntax_first(nodes, result.used, start) };
+    val end <- tokens[delimiter].past;
+    val stop <- no_node();
+    val next <- result.next;
+    val written_punct <- punct_at(source, tokens, next, past);
+    if (next < past && !by_word(source, tokens[next]) && written_punct != COMMA && written_punct != RIGHT_PAREN &&
+        written_punct != RIGHT_BRACKET && written_punct != RIGHT_BRACE && written_punct != SEMICOLON) {
+        parse_expression_at(source, tokens, nodes, result, past, range_binding() + 1:UInt8);
+        if (result.diagnostic != 0:UInt8) return;
+        stop <- result.root;
+        (end <- syntax_past(nodes, result.used, stop)):void
+    };
+    val advance <- no_node();
+    if (result.next < past && by_word(source, tokens[result.next])) {
+        result.next <- result.next + 1:UInt64;
+        parse_expression_at(source, tokens, nodes, result, past, range_binding() + 1:UInt8);
+        if (result.diagnostic != 0:UInt8) return;
+        advance <- result.root;
+        (end <- syntax_past(nodes, result.used, advance)):void
+    };
+    if (start != no_node() && stop != no_node() && advance == no_node()) {
+        append_syntax_node(nodes, result, first, end, make BoundedRangeExpression {
+            start <- make NodeId { revision <- result.revision; index <- start };
+            stop <- make NodeId { revision <- result.revision; index <- stop };
+            stop_inclusive <- inclusive
+        });
+        return
+    };
+    ref lower = make NoLink {};
+    ref upper = make NoLink {};
+    ref step = make NoLink {};
+    if (start != no_node()) {
+        lower = make LinkTo { node <- make NodeId { revision <- result.revision; index <- start } };
+        {}
+    };
+    if (stop != no_node()) {
+        upper = make LinkTo { node <- make NodeId { revision <- result.revision; index <- stop } };
+        {}
+    };
+    if (advance != no_node()) {
+        step = make LinkTo { node <- make NodeId { revision <- result.revision; index <- advance } };
+        {}
+    };
+    append_syntax_node(nodes, result, first, end, make SliceExpression {
+        start <- lower; stop <- upper; step <- step; stop_inclusive <- inclusive
+    })
+}
 
 enum FixedInfixOperation:UInt8 {
     NoFixedInfix,
     AddInfix, SubtractInfix, MultiplyInfix, DivideInfix, RemainderInfix,
     EqualInfix, UnequalInfix, LessInfix, AtMostInfix, GreaterInfix, AtLeastInfix,
     IsInfix, IsNotInfix, MembershipInfix, ConcatenateInfix, AndInfix, OrInfix,
+    HalfOpenRangeInfix, InclusiveRangeInfix,
 }
 
 data FixedInfix { operation:FixedInfixOperation, first:UInt64, past:UInt64 }
@@ -3494,19 +3563,24 @@ func classify_fixed_infix(source:const SourceBytes in S, tokens:const Tokens in 
         return select_infix(infix, (OrInfix:FixedInfixOperation), 1:UInt8);
     if (and_word(source, tokens[first]) || punct_pair_at(source, tokens, first, past, AMPERSAND, AMPERSAND)) # &&
         return select_infix(infix, (AndInfix:FixedInfixOperation), 2:UInt8);
+    val delimiter <- range_delimiter(source, tokens, first, past);
+    if (delimiter == 1:UInt8)
+        return select_infix(infix, (HalfOpenRangeInfix:FixedInfixOperation), range_binding());
+    if (delimiter == 2:UInt8)
+        return select_infix(infix, (InclusiveRangeInfix:FixedInfixOperation), range_binding());
     val predicate <- fixed_comparison(source, tokens, first, past);
     if (predicate != (NoFixedInfix:FixedInfixOperation)) {
         val equality <- predicate == (EqualInfix:FixedInfixOperation) || predicate == (UnequalInfix:FixedInfixOperation);
         return select_infix(infix, predicate, if (equality) { equality_binding() } else { 4:UInt8 })
     };
     if (punct_pair_at(source, tokens, first, past, PLUS, PLUS)) # ++
-        return select_infix(infix, (ConcatenateInfix:FixedInfixOperation), 5:UInt8);
+        return select_infix(infix, (ConcatenateInfix:FixedInfixOperation), 6:UInt8);
     val op <- punct_at(source, tokens, first, past);
-    if (op == PLUS) return select_infix(infix, (AddInfix:FixedInfixOperation), 5:UInt8);
-    if (op == MINUS) return select_infix(infix, (SubtractInfix:FixedInfixOperation), 5:UInt8);
-    if (op == ASTERISK) return select_infix(infix, (MultiplyInfix:FixedInfixOperation), 6:UInt8);
-    if (op == SLASH) return select_infix(infix, (DivideInfix:FixedInfixOperation), 6:UInt8);
-    if (op == PERCENT) return select_infix(infix, (RemainderInfix:FixedInfixOperation), 6:UInt8);
+    if (op == PLUS) return select_infix(infix, (AddInfix:FixedInfixOperation), 6:UInt8);
+    if (op == MINUS) return select_infix(infix, (SubtractInfix:FixedInfixOperation), 6:UInt8);
+    if (op == ASTERISK) return select_infix(infix, (MultiplyInfix:FixedInfixOperation), 7:UInt8);
+    if (op == SLASH) return select_infix(infix, (DivideInfix:FixedInfixOperation), 7:UInt8);
+    if (op == PERCENT) return select_infix(infix, (RemainderInfix:FixedInfixOperation), 7:UInt8);
     return 0:UInt8
 }
 
@@ -3555,6 +3629,23 @@ func parse_infix(source:const SourceBytes in S, tokens:const Tokens in T,
                 operand <- make NodeId { revision <- result.revision; index <- left };
                 target <- make NodeId { revision <- result.revision; index <- target };
             });
+        return result.diagnostic == 0:UInt8
+    };
+    if (operation == (HalfOpenRangeInfix:FixedInfixOperation) || operation == (InclusiveRangeInfix:FixedInfixOperation)) {
+        if (case nodes[left:AstRow] of {
+            Occupied { val syntax <- node, } -> case syntax.payload of {
+                BoundedRangeExpression -> true;
+                SliceExpression -> true;
+                _ -> false
+            };
+            _ -> false
+        }) {
+            result.next <- infix.first;
+            result.diagnostic <- expected_range_header();
+            return false
+        };
+        parse_selector_tail(source, tokens, nodes, result, past, left, infix.first,
+            operation == (InclusiveRangeInfix:FixedInfixOperation));
         return result.diagnostic == 0:UInt8
     };
     parse_expression_at(source, tokens, nodes, result, past, binding + 1:UInt8);
