@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Keep the vector bounds check in bootstrap and assign quoted evaluation to production
+
+<a id="h-type-level-compiler-roles-20261204"></a>
+**H-TYPE-LEVEL-COMPILER-ROLES-20261204.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) chose to skip the quoted type-level text during bootstrap parsing. Seed and booter keep the enclosed ordinary CoD and always enforce the vector’s logical bounds. The existing builtin index option keeps its own behavior. The production compiler in `e-wrks/cod` owns the systematic design of the HLVM that runs CoD functors produced by parsing quoted `'...'` programs. [P-870](design/DesignAuthorityRegistry.md#p-870) continues the production semantics of the [vector option guard](https://github.com/complyue/cod-project/blob/e30f94222c708e3924e7d66c3977079511cad1c9/design/TypeLevelProgramming.md#selecting-ordinary-statements-with-an-option) and the [earlier decision on callable granularity](#h-type-evaluation-callable-granularity-20261130).
+
 ## 2026-12-04 — Select the vector’s logical bounds guard at the type level
 
 <a id="h-type-level-option-guards-20261204"></a>
