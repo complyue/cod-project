@@ -6631,6 +6631,17 @@ class LLVMEmission {
       emit_rethrow(expr, fact);
       return nullptr;
     case K::raise: {
+      if (fact.throws_bounds_error) {
+        const auto &source = ungrouped_expression(*expr.children.front());
+        auto *index = native_scalar_argument(*source.children[0], Type::uint64);
+        if (!reachable()) return nullptr;
+        auto *length = native_scalar_argument(*source.children[1], Type::uint64);
+        if (!reachable()) return nullptr;
+        save_abrupt(outcome(empty_scalar(), integer(exception_id(ExceptionCategory::index_out_of_bounds)),
+                           integer(site(expr.at)), null_pointer(), index, length));
+        b_.CreateBr(control_->exit);
+        return nullptr;
+      }
       const auto *construction = expr.annotation ? &expr : nullptr;
       if (!construction && expr.children.size() == 1) {
         const auto &source = ungrouped_expression(*expr.children.front());

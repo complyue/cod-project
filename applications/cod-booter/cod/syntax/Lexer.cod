@@ -1,6 +1,6 @@
 using "ASCII";
 using "ASCII" ASCII {
-    EXCLAMATION, DOUBLE_QUOTE, DOLLAR, AMPERSAND, LEFT_PAREN, RIGHT_PAREN, ASTERISK, PLUS, COMMA, PERCENT,
+    EXCLAMATION, DOUBLE_QUOTE, DOLLAR, AMPERSAND, APOSTROPHE, LEFT_PAREN, RIGHT_PAREN, ASTERISK, PLUS, COMMA, PERCENT,
     MINUS, PERIOD, SLASH, DIGIT_0, DIGIT_2, DIGIT_3, DIGIT_4, DIGIT_6, DIGIT_8, DIGIT_9, COLON,
     SEMICOLON, LESS_THAN, GREATER_THAN, AT, UPPER_A, UPPER_C, UPPER_E, UPPER_Z, LEFT_BRACKET,
     BACKSLASH, RIGHT_BRACKET, UNDERSCORE, LOWER_A, LOWER_E, LOWER_F, LOWER_U, LOWER_Z, LEFT_BRACE,
@@ -696,7 +696,7 @@ export func scan_token(source:const SourceBytes in S, first:UInt64,
         return;
     };
     token.kind <- if (byte == LEFT_PAREN || byte == RIGHT_PAREN || byte == LEFT_BRACKET || byte == RIGHT_BRACKET ||
-        byte == LEFT_BRACE || byte == RIGHT_BRACE || byte == COMMA || byte == SEMICOLON) {
+        byte == LEFT_BRACE || byte == RIGHT_BRACE || byte == COMMA || byte == SEMICOLON || byte == APOSTROPHE) {
         punctuation()
     } else { unsupported_byte() };
     token.past <- start + 1:UInt64;

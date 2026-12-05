@@ -210,7 +210,7 @@ inline std::vector<Token> tokenize(const std::shared_ptr<const IndexedSource> &r
       continue;
     }
     ++cursor;
-    if (std::string_view("(){}[];,").find(c) == std::string_view::npos)
+    if (std::string_view("(){}[];,'").find(c) == std::string_view::npos)
       emit_error(offset, "unsupported character in CoD source");
     else emit(TokenKind::punctuation, std::string(1, c), offset);
   }
@@ -771,6 +771,7 @@ class Parser {
   static constexpr size_t recursion_limit = 1024;
   size_t recursion_ = 0;
   std::map<const Expression *, size_t> depths_;
+  std::vector<Expr> quoted_blocks_;
   std::vector<size_t> closing_delimiter_;
   struct ParseControls {
     bool parsing_handoff = false;
@@ -2974,9 +2975,26 @@ class Parser {
     }
     return left;
   }
-  Expr block(bool initializer = false, bool allow_positional = false) {
+  void append_quoted_statements(Expression &block) {
+    expect("'");
+    while (!is("{") || !is("'", 1)) {
+      if (is("'") || is("}") || peek().kind == TokenKind::end)
+        fail(peek().at, "expected a quoted CodeBlock");
+      ++cursor_;
+    }
+    quoted_blocks_.push_back(this->block(false, false, true));
+    while (!take("'")) {
+      if (is("}") || peek().kind == TokenKind::end)
+        fail(peek().at, "expected the closing quote after a CodeBlock");
+      ++cursor_;
+    }
+    for (auto &statement : quoted_blocks_.back()->children)
+      block.children.push_back(std::move(statement));
+  }
+
+  Expr block(bool initializer = false, bool allow_positional = false, bool quoted = false) {
     const ParseEntry entry(recursion_, peek().at, "a block");
-    return finish(block_impl(initializer, allow_positional));
+    return finish(block_impl(initializer, allow_positional, quoted));
   }
   bool starts_block_item() const {
     switch (peek().kind) {
@@ -2984,17 +3002,33 @@ class Parser {
     case TokenKind::string:
       return true;
     case TokenKind::punctuation:
-      return is("{") || is("(") || is("-") || is("!");
+      return is("{") || is("(") || is("-") || is("!") || is("'");
     default:
       return false;
     }
   }
-  Expr block_impl(bool initializer, bool allow_positional) {
+  bool quoted_block_close(bool quoted) const {
+    return quoted && is("'") && is("}", 1);
+  }
+
+  Expr block_impl(bool initializer, bool allow_positional, bool quoted) {
     auto result = make(Expression::Kind::block, expect("{"));
     result->scoped = is("{") && peek().at.span.first == result->at.span.past;
     if (initializer && result->scoped) fail(result->at, "use an ordinary initializer block after make");
     if (result->scoped) expect("{");
-    while (!take("}")) {
+    if (quoted) expect("'");
+    while (true) {
+      if (quoted_block_close(quoted)) {
+        expect("'");
+        expect("}");
+        break;
+      }
+      if (!quoted && take("}")) break;
+      if (quoted && is("}")) {
+        record_fault({peek().at, "expected quote before the end of the CodeBlock"});
+        expect("}");
+        return result;
+      }
       if (peek().kind == TokenKind::end) {
         record_fault({peek().at, "unterminated scope"});
         return result;
@@ -3003,6 +3037,11 @@ class Parser {
       const auto reports_before_item = reports_.size();
       const auto saved = controls_;
       try {
+        if (!initializer && is("'")) {
+          append_quoted_statements(*result);
+          take(";");
+          continue;
+        }
         auto label = initializer && starts_field_initializer() ? construction_label() : Expr{};
         result->children.push_back(!initializer && is("assert") ? predicate_assertion() :
             expression(0, HereAttachment::immediate, true, std::move(label)));
@@ -3030,7 +3069,7 @@ class Parser {
         if (allow_positional) result->initializer_syntax = Expression::InitializerSyntax::statements;
         continue;
       }
-      if (is("}")) continue;
+      if (is("}") || quoted_block_close(quoted)) continue;
       if (!initializer && result->children.back()->kind == Expression::Kind::pointer_group && is("return"))
         continue;
       if (!initializer &&

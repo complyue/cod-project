@@ -224,6 +224,7 @@ struct CheckedOperation {
   bool enum_decode = false;
   bool check_c_string = false;
   bool check_predicate_assertion = false;
+  bool throws_bounds_error = false;
   struct TextAllocation {
     enum Kind { text, builder_snapshot, builder, text_slice } kind;
     unsigned builder_inputs = 0;

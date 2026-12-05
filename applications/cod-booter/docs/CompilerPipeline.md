@@ -269,6 +269,12 @@ A semicolon may prefix any direct arm, including the first. A single separator c
 
 Use a wildcard arm with explicit `fallthrough` to run an action and resume matching. Both compilers link the direct terminal form in an ordinary single-brace arm over scalar bits or an admitted live non-null scalar place. A subject such as `case (flag) of` reads readable scalar bits at entry. A subject that selects a place retains that place, and later arms can observe updates to it. A reachable arm that can change the place before resuming may reopen earlier literal exclusions. A direct fallthrough following a proved abrupt prefix contributes no resumed path. Ordinary failure and cleanup follow their lexical destinations. [Short case heads](../../../design/DomainLanguageDesign.md#short-case-heads-and-arm-separators) · [Direct case items](../../../design/DomainLanguageDesign.md#case-body-items)
 
+### Quoted statement guards in bootstrap
+
+The seed and checked booter recognize the quoted delimiters around an ordinary statement guard. They skip the wrapper and parse the enclosed statements once in their surrounding scope. This applies to imported generic bodies and all booter output routes. An ordinary syntax error or unresolved name in the body is diagnosed under either option setting. The booter separately honors `--no-bounds-checks` for generated builtin array checks.
+
+The seed accepts `throw IndexOutOfBoundsError(index, length)` with two positional unsigned count operands. The operands run in order. A caught throw follows ordinary cleanup, and an escaping throw reports the original site, index and logical length. The checked booter's authored throw and the bundled vector guard still need delivery. [Bootstrap readers](../../../design/TypeLevelProgramming.md#bootstrap-and-production-compilers) · [Bounds failure policy](../../../design/ExceptionControl.md#unchecked-bounds-exceptions-and-optional-checks)
+
 <a id="array-size-and-fixed-addition-views"></a>
 ### Array size and fixed arithmetic views
 

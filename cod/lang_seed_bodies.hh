@@ -7813,11 +7813,36 @@ class BodyExtraction {
       return result;
     }
 
+    bool bounds_error_operand(const Expression &operand) const {
+      if (operand.kind != Kind::call || visible_local(operand.text) || visible_here_formal(operand.text))
+        return false;
+      const auto selected = names().types.find(operand.text);
+      return selected != names().types.end() && selected->second.kind == Type::exception &&
+          selected->second.identity == exception_id(ExceptionCategory::index_out_of_bounds);
+    }
+
+    CheckedOperation throw_bounds_error(const Expression &source) {
+      expect(source.children.size() == 2 && !source.has_here_body() &&
+          std::ranges::none_of(source.children, [](const auto &argument) {
+            return argument->spread || argument->checked_ref_argument || argument->kind == Kind::named_argument;
+          }), source.at, "IndexOutOfBoundsError requires two positional UInt64 operands");
+      auto result = abrupt_place();
+      result.throws_bounds_error = true;
+      for (const auto &argument : source.children) {
+        const auto &value = ordinary_operand(*argument, OperandUse::ordinary_argument);
+        if (value.type == Type::never) return result;
+        takes_value(value, Type::uint64, argument->at);
+      }
+      record_exception_departure(ExceptionCategory::index_out_of_bounds);
+      return result;
+    }
+
     CheckedOperation throw_exception(const Expression &expr) {
       if (expr.annotation) return exception_construction(expr);
       if (!expr.children.empty()) {
         const auto &source = ungrouped_expression(*expr.children.front());
         if (expr.children.size() == 1 && (source.kind == Kind::make_exception || source.kind == Kind::call)) {
+          if (bounds_error_operand(source)) return throw_bounds_error(source);
           if (const auto *initializer = plain_throw_initializer(source)) {
             remember(source, exception_construction(source, nullptr, initializer));
             return abrupt_place();
@@ -8091,7 +8116,9 @@ class BodyExtraction {
           return OwningOperandUse{&expr, nullptr, {}, id};
         }
       }
-      const auto kind = ungrouped_expression(*expr.children.front()).kind;
+      const auto &operand = ungrouped_expression(*expr.children.front());
+      if (expr.kind == Kind::raise && bounds_error_operand(operand)) return {};
+      const auto kind = operand.kind;
       const bool region = kind == Kind::make_region;
       const bool protected_result = kind == Kind::try_scope;
       const bool exception_source = protected_result || kind == Kind::call || kind == Kind::make_exception;

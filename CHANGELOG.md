@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Retain quoted guard statements in bootstrap
+
+<a id="k-bootstrap-quoted-guard-reader-20261204"></a>
+**K-BOOTSTRAP-QUOTED-GUARD-READER-20261204.** The seed and checked booter readers skip a quoted statement wrapper and parse the ordinary body in place. Bodies bind and run under both artifact option settings, including in a generic vector method imported from another module. The booter's array lowering separately honors `--no-bounds-checks`. The seed emits explicit `throw IndexOutOfBoundsError(index, length)` with the ordered operands and the normal bounds failure and cleanup. The checked booter's authored throw and bundled vector operator remain open. [Bootstrap contract](design/TypeLevelProgramming.md#bootstrap-and-production-compilers)
+
 ## 2026-12-04 — Keep the vector bounds check in bootstrap and assign quoted evaluation to production
 
 <a id="h-type-level-compiler-roles-20261204"></a>

@@ -5109,6 +5109,7 @@ func lower_fitted_initializer(nodes:const ExprNodes in N, names:const NameBindin
 
 func guard_array_index(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
     array_word:UInt64, index:UInt64, source_offset:UInt64) -> void where {owner C, owner P, owner R} {
+    if (plan.no_bounds_checks) return;
     val count <- new_slot(plan);
     val in_bounds <- new_slot(plan);
     emit(code, plan, load_target(), count, array_word);
@@ -10227,6 +10228,7 @@ func lower_generic_units(bodies:const GenericObjectBodies in G, operations:const
     code:NativeCommands in C, ordinary:NativePlan in P, state:LoweringState in R) -> bool
     where {owner G, owner C, owner P, owner R} {
     ref plan = make NativePlan {
+        no_bounds_checks <- ordinary.no_bounds_checks;
         split_startup <- false; startup_frame_words <- 0:UInt64;
         retains_startup <- false; startup_functions <- 0:UInt64;
         here_outcomes <- false; actor_outcomes <- false; exception_names <- 0:UInt64; used <- ordinary.used; functions <- 1:UInt64; function_base <- 0:UInt64;
