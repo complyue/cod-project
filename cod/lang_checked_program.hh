@@ -476,8 +476,8 @@ struct CheckedInput {
   bool binding_slot = false;
   // An ordinary regional loan carries an offset paired with this owner input.
   std::optional<size_t> regional_loan_owner = {};
-  // A scalar view may be direct or may carry a locator for this owner role.
-  std::optional<size_t> adaptive_scalar_owner = {};
+  // A bits view may be direct or may carry a locator for this owner role.
+  std::optional<size_t> adaptive_bits_owner = {};
   // Named array loans use one body across stable and regional backing.
   std::optional<size_t> adaptive_array_owner = {};
   bool operator==(const CheckedInput &) const = default;

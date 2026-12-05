@@ -838,10 +838,14 @@ func append_body_store(source:const SourceBytes in S, nodes:const ExprNodes in N
     val rebind <- if (direct == no_node() && has_successor) { at } else { direct };
     val shape <- inspect_assignment(nodes, writer.revision, writer.used, rebind, assignment);
     if (shape == PlaceTransfer) {
-        return append_recipe(interfaces, writer, rebind, 0:UInt64, 0:UInt64, make RecipeBodyIndexedTransfer {}) &&
-            append_body_index(source, nodes, names, selected, work, interfaces, writer, assignment.destination) &&
-            append_body_index(source, nodes, names, selected, work, interfaces, writer,
-                ungrouped(nodes, writer.revision, writer.used, assignment.input))
+        if (!append_recipe(interfaces, writer, rebind, 0:UInt64, 0:UInt64, make RecipeBodyIndexedTransfer {}) ||
+            !append_body_index(source, nodes, names, selected, work, interfaces, writer, assignment.destination))
+            return false;
+        val input <- ungrouped(nodes, writer.revision, writer.used, assignment.input);
+        ref index = make IndexSites { target <- no_node(); index <- no_node() };
+        if (inspect_index_selection(nodes, writer.revision, writer.used, input, index))
+            return append_body_index(source, nodes, names, selected, work, interfaces, writer, input);
+        return append_body_operand(source, nodes, names, work, interfaces, writer, input)
     };
     if (shape != PlaceRebind) return false;
     ref place = make BodyPlaceSites { binding <- no_node(); field <- no_node() };

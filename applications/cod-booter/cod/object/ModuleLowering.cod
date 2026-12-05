@@ -56,7 +56,9 @@ using "./../graph/ModuleExportStorage.cod" { RecipeExtentPart, RecipeExtentPart 
 using "./../semantics/AggregateSchemas.cod" AggregateFacts;
 using "./../semantics/GenericTypes.cod" Products;
 using "./../semantics/GenericBodyChecking.cod" {
-    GenericPlace, GenericWord, GenericIndexedPlace, GenericObjectBodies, GenericBodyOperations, GenericBodyOperation {
+    GenericPlace, GenericWord, GenericIndexedPlace, GenericElementSource,
+    GenericElementSource { IndexedElementSource, BorrowedElementSource },
+    GenericObjectBodies, GenericBodyOperations, GenericBodyOperation {
         AllocateGenericProduct, AllocateGenericRecord, TransferGenericOffer, EraseGenericArray, StoreGenericRecordPointer, RetainGenericLoan, ConstructGenericManagedArray, BindGenericPointer, TransferGenericValue, AccessGenericOffer, ReadGenericControlWord, RunGenericRange, TransferGenericElement, ReturnGenericElement, SelectGenericComparison, SelectGenericPointer, SelectGenericArrayFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
     },
 };
@@ -5821,16 +5823,27 @@ func lower_generic_element(code:NativeCommands in C, plan:NativePlan in P, state
 }
 
 func lower_generic_element_transfer(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
-    frame:const GenericFrame in F, destination:const GenericIndexedPlace in A, source:const GenericIndexedPlace in A,
+    frame:const GenericFrame in F, destination:const GenericIndexedPlace in A, source:const GenericElementSource in A,
     stride:UInt64, layout:UInt64, destination_max:UInt64, source_max:UInt64) -> void
     where {owner C, owner P, owner R, const owner F, const owner A} {
     val target <- lower_generic_element(code, plan, state, frame, destination, destination_max, stride);
     if (target == no_node()) return;
-    val input <- lower_generic_element(code, plan, state, frame, source, source_max, stride);
+    val input <- no_node();
+    val source_owner <- no_node();
+    case source of {
+        IndexedElementSource { val place <-, } -> {
+            input <- lower_generic_element(code, plan, state, frame, place, source_max, stride);
+            (source_owner <- place.owner_formal):void
+        };
+        BorrowedElementSource { val loan <-, } -> {
+            input <- lower_generic_place(code, plan, state, frame, loan);
+            (source_owner <- loan.owner_formal):void
+        }
+    };
     if (input == no_node()) return;
     if (layout != no_node()) {
         copy_bits_between_placements(code, plan, state, target, input, layout,
-            generic_controller(frame, destination.owner_formal), generic_controller(frame, source.owner_formal));
+            generic_controller(frame, destination.owner_formal), generic_controller(frame, source_owner));
         return
     };
     val bits <- new_slot(plan);

@@ -12973,6 +12973,9 @@ func check_imported_array_length(nodes:const ExprNodes in N, interfaces:const Mo
 
 data GenericCallSignature {
     count:UInt64,
+    formal_count:UInt64,
+    second_formal:UInt64,
+    third_formal:UInt64,
     result:UInt64,
     null_return:UInt64,
     body:UInt64,
@@ -13079,6 +13082,11 @@ func generic_call_signature(interfaces:const ModuleInterfaces in I, header:UInt6
             (signature.body <- row):void
         };
         case interfaces[row:InterfaceRow].payload of {
+            RecipeFormal -> {
+                if (signature.formal_count == 1:UInt64) { (signature.second_formal <- row):void };
+                if (signature.formal_count == 2:UInt64) { (signature.third_formal <- row):void };
+                (signature.formal_count <- signature.formal_count + 1:UInt64):void
+            };
             RecipeResult -> {
                 if (signature.result != no_node()) return false;
                 (signature.result <- row):void
@@ -13352,9 +13360,12 @@ func check_generic_call(nodes:const ExprNodes in N, names:const NameBindings in 
     where {const owner N, const owner B, const owner L, owner F, const owner I, const owner M, owner W} {
     if (header >= past || past > interfaces.size) return invalid_operand_tree();
     ref signature = make GenericCallSignature {
-        count <- 0:UInt64; result <- no_node(); null_return <- no_node(); body <- no_node(); exit <- UnprovedMethodBody; function_form <- false
+        count <- 0:UInt64; formal_count <- 0:UInt64; second_formal <- no_node(); third_formal <- no_node();
+        result <- no_node(); null_return <- no_node(); body <- no_node(); exit <- UnprovedMethodBody; function_form <- false
     };
     if (!generic_call_signature(interfaces, header, past, signature)) return unsupported_generic_type();
+    val indexed_transfer <- selected_indexed_transfer(links, at);
+    if (indexed_transfer && signature.formal_count != 3:UInt64) return wrong_argument_count();
     if (object && signature.exit != FieldOperationsBody) return unsupported_generic_type();
     if (!signature.function_form && is_function(nodes, enclosing_callable(nodes, names, names[at].scope)))
         return procedure_call_in_function();
@@ -13371,9 +13382,15 @@ func check_generic_call(nodes:const ExprNodes in N, names:const NameBindings in 
     val operand <- no_node();
     val diagnostic <- 0:UInt8;
     val abrupt <- false;
-    for (formal in first .. past) {
-        if (case interfaces[formal:InterfaceRow].payload of { RecipeFormal -> true; _ -> false }) {
+    val formal <- no_node();
+    for (row in first .. past) {
+        if (case interfaces[row:InterfaceRow].payload of { RecipeFormal -> true; _ -> false }) {
             if (argument == no_node()) return wrong_argument_count();
+            formal <- if (!indexed_transfer) { row } else {
+                if (row == signature.second_formal) { (signature.third_formal) } else {
+                    if (row == signature.third_formal) { (signature.second_formal) } else { row }
+                }
+            };
             operand <- ordinary_argument_value(nodes, used, revision, argument);
             if (operand >= at || checked_ref_argument(nodes, argument)) return unsupported_generic_type();
             if (!abrupt) {
@@ -13392,7 +13409,7 @@ func check_generic_call(nodes:const ExprNodes in N, names:const NameBindings in 
                     }
                 }
             };
-            (argument <- links[argument].next):void
+            (argument <- next_written_argument(links, first_argument, argument, indexed_transfer)):void
         }
     };
     if (argument != no_node()) return wrong_argument_count();

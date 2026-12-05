@@ -125,7 +125,7 @@ using "./../syntax/ParserInput.cod" ParseResult;
 using "./../syntax/ParserStorage.cod" PublicView { DefaultPublic };
 using "./../graph/ModuleExports.cod" {
     SelectedExport, SelectedExports, record_export, enum_member_export, exception_type_export,
-    builder_storage_export, lexical_builder_export, lexical_result_export, callable_export, ordinary_callable_shape,
+    builder_storage_export, lexical_builder_export, lexical_result_export, callable_export, generic_callable_export, ordinary_callable_shape,
     CheckedSelections, CheckedSelection { SelectedResource },
     find_selected_name, checked_lexical_selection_kind, project_checked_resource, symbol_export,
     array_export, enum_export, sum_export, abstract_type_export, nominal_exception_export,
@@ -137,7 +137,7 @@ using "./../graph/ModuleExports.cod" {
 using "./../object/NativeCommands.cod" { host_entry_module_path_selector, host_launcher_executable_selector,
     host_entry_module_dir_selector, host_project_root_selector };
 using "./../graph/ModuleExportStorage.cod" {
-    enum_type, sum_type, constructor_type, ModuleInterfaces, find_interface, array_length_family_interface, published_region_schema,
+    enum_type, sum_type, constructor_type, ModuleInterfaces, find_interface, array_length_family_interface, generic_callable_interface, published_region_schema,
     FamilyMembership { UnprovedMembership, PromiseOnly, FixedMethods, VariadicMethod },
 };
 using "./../graph/ModuleExportStorage.cod" InterfaceCallableKind { NoCallableKind, CheckedFunction };
@@ -4837,11 +4837,15 @@ func selected_sum_argument_header(nodes:const ExprNodes in N, interfaces:const M
     published:UInt64, selected:const SelectedExport in E, used:UInt64, revision:UInt64, source_only:bool) -> UInt64
     where {const owner N, const owner I, const owner E} {
     val module <- selected.origin_module;
-    if (selected.kind != callable_export() || selected.shape != ordinary_callable_shape() ||
+    val generic <- selected.kind == generic_callable_export();
+    if ((!generic && (selected.kind != callable_export() || selected.shape != ordinary_callable_shape())) ||
         selected.checked != 0:UInt8 || module == 0:UInt64 || module != selected.dependency_module)
         return no_node();
     val head <- (find_interface(interfaces, published, module, selected.identity)):UInt64;
     if (head == no_node() || !direct_source_using(nodes, selected.selection_site, used, revision)) return no_node();
+    if (generic) {
+        return if (interfaces[head:InterfaceRow].interface_kind == generic_callable_interface()) { head } else { no_node() }
+    };
     val count <- interfaces[head:InterfaceRow].entry_count;
     if (count >= published - head || interfaces[head:InterfaceRow].interface_kind != callable_binding() ||
         interfaces[head:InterfaceRow].membership != FixedMethods || interfaces[head:InterfaceRow].owner_role != no_node() ||
@@ -6829,11 +6833,11 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         work[at].array_use <- with_host_argument_projection(work[at].array_use, false);
         work[at].selected_constructor <- selected[at:AstRow].constructor_selection != no_node();
         work[at].selected_sum_argument_call <- no_node();
-        if (selected[at:AstRow].kind == callable_export()) {
+        if (selected[at:AstRow].kind == callable_export() || selected[at:AstRow].kind == generic_callable_export()) {
             (work[at].selected_sum_argument_call <- selected_sum_argument_header(nodes, interfaces,
                 published, selected[at:AstRow], tree.used, tree.revision, declarations_only)):void
         } else {
-            if (work[at].module_kind == callable_export() &&
+            if ((work[at].module_kind == callable_export() || work[at].module_kind == generic_callable_export()) &&
                 project_checked_resource(selections, selected_used, work[at].module_selection,
                     tree.revision, tree.used, true, candidate)) {
                 (work[at].selected_sum_argument_call <- selected_sum_argument_header(nodes, interfaces,

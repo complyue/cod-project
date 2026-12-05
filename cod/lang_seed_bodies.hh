@@ -2473,8 +2473,9 @@ class BodyExtraction {
            (ordinary_borrow && !slot && type.kind == Type::array && ordinary_loan_callable(*method_))) &&
           owner_placement(owner) == OwnerPlacement::region)
         body_.instance.frame.inputs.back().regional_loan_owner = owner;
-      if (ordinary_loan_transport && scalar_type(type) && !body_.input_placements.empty())
-        body_.instance.frame.inputs.back().adaptive_scalar_owner = owner;
+      const bool ordinary_bits_sum = type.kind == Type::sum && declarations().bits_payload(type) && !slot;
+      if (ordinary_loan_transport && (ordinary_bits_sum || (scalar_type(type) && !body_.input_placements.empty())))
+        body_.instance.frame.inputs.back().adaptive_bits_owner = owner;
       if (ordinary_borrow && !slot && ordinary_loan_callable(*method_) && named_array(declarations(), type) &&
           !body_.instance.frame.inputs.back().regional_loan_owner) {
         body_.instance.frame.inputs.back().adaptive_array_owner = owner;
@@ -14115,7 +14116,7 @@ class BodyExtraction {
         const auto &binding = body.instance.bindings.at(body.instance.storage.at(input.place).binding);
         if (!binding.native_reference_slot || binding.array_selection_slot) continue;
         input.regional_loan_owner.reset();
-        input.adaptive_scalar_owner.reset();
+        input.adaptive_bits_owner.reset();
         input.adaptive_array_owner.reset();
       }
       body.instance.complete = true;
