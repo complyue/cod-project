@@ -1151,7 +1151,8 @@ class Parser {
     if (op.kind == TokenKind::punctuation && op.text == "[") {
       expect("]");
       if (take("<-")) op.text = "[]<-";
-      else { expect("="); op.text = "[]="; }
+      else if (take("=")) op.text = "[]=";
+      else op.text = "[]";
     } else if (!operation_token(op)) {
       fail(op.at, "expected an operator name");
     }
@@ -2718,9 +2719,10 @@ class Parser {
       arguments(*expr, !pipeline_operand);
       return expr;
     }
+    const bool indexed_operator = is("[", 1) && is("]", 2) &&
+        ((is(")", 3) && is("(", 4)) || ((is("=", 3) || is("<-", 3)) && is(")", 4)));
     if (is("(") && ((is(")", 2) && operation_token(tokens_[cursor_ + 1])) ||
-        (is("is", 1) && is("not", 2) && is(")", 3)) ||
-        (is("[", 1) && is("]", 2) && (is("=", 3) || is("<-", 3)) && is(")", 4)))) {
+        (is("is", 1) && is("not", 2) && is(")", 3)) || indexed_operator)) {
       auto expr = make(Expression::Kind::call, lexical_name());
       arguments(*expr, !pipeline_operand);
       return expr;
@@ -2893,6 +2895,7 @@ class Parser {
         left = finish(std::move(typed));
       } else if (is("[")) {
         auto index = make(Expression::Kind::index, expect("["));
+        index->text = "[]";
         index->children.push_back(std::move(left));
         bracket_operands(*index);
         left = finish(std::move(index));

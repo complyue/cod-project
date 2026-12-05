@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Route fixed seed indexed reads through ordinary calls
+
+<a id="k-seed-fixed-indexed-read-20261204"></a>
+**K-SEED-FIXED-INDEXED-READ-20261204.** The seed admits a fixed free `([])` method for a known product receiver. Bracket reads and explicit calls use the selected ordinary family. Receiver preparation preserves the original loan across selector effects. A borrowed regional result keeps its selection through return cleanup and local reference binding. The linked `VisitSlot` case distinguishes the original 17 from the replacement 29 after moving the owner at both widths. Checked booter indexing and the remaining receiver and write dispatch are open. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#generic-named-array-members) · [Index families](design/DesignAuthorityRegistry.md#d-30-index-families)
+
 ## 2026-12-04 — Use the bundled vector for generic filled growth
 
 <a id="k-bundled-filled-vector-growth-20261204"></a>
