@@ -1,12 +1,14 @@
 using "./../semantics/NameResolution.cod" numeric_brand_type;
 using "./../semantics/DeclarationTypes.cod" brand_backing;
-using "./../semantics/OperandChecking.cod" { arithmetic_call_kind, arithmetic_copy_modes };
+using "./../semantics/OperandChecking.cod" {
+    arithmetic_call_kind, arithmetic_copy_modes, arithmetic_left_owner, arithmetic_right_owner, ordinary_argument_value,
+};
 using "./../providers" ABIStorageRows;
 using "./ObjectRecordLayouts.cod" c_record_layout;
 using "./../syntax/ParserStorage.cod" {
     ExprNodes, FieldSelectionSites, inspect_field_selection, AssertionSites, inspect_bounded_erasure, inspect_type_assertion,
     ReservationInitializerSites, inspect_reservation_initializer, DirectCallSites, inspect_invocation,
-    InvocationSyntax { OrdinaryInvocation }, SequenceEntry, inspect_sequence_entry, SequenceSyntax { ArgumentSequence },
+    InvocationSyntax { OrdinaryInvocation }, SequenceEntry, inspect_sequence_entry, first_sequence_entry, SequenceSyntax { ArgumentSequence },
     BinarySites, inspect_binary, BinarySyntax { ArithmeticBinary },
     ArithmeticOperation { Addition }, ComparisonRelation { Equal }, no_node,
 };
@@ -1225,6 +1227,9 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
     val left_layout <- no_node();
     val right_layout <- no_node();
     val result_words <- 0:UInt64;
+    val snapshots <- false;
+    ref written_operator = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    ref first_operand = make UInt64 { no_node() };
     ref assertion = make AssertionSites { operand <- no_node(); annotation <- no_node() };
     ref fitted = make ReservationInitializerSites { destination <- no_node(); arguments <- no_node() };
     ref fit_call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
@@ -1339,8 +1344,19 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                     if (words == 0:UInt64) return at;
                     (plans[at] <- make ReceiveBitsCall { words <- words }):void
                 };
-                if (arithmetic_call_kind(facts, at) == selected_arithmetic_call() && arithmetic_copy_modes(facts, at) != 0:UInt8 &&
-                    inspect_binary(nodes, revision, used, at, binary) == ArithmeticBinary) {
+                snapshots <- false;
+                if (arithmetic_call_kind(facts, at) == selected_arithmetic_call() && arithmetic_copy_modes(facts, at) != 0:UInt64) {
+                    snapshots <- inspect_binary(nodes, revision, used, at, binary) == ArithmeticBinary;
+                    if (!snapshots && (arithmetic_left_owner(facts, at) != 0:UInt8 || arithmetic_right_owner(facts, at) != 0:UInt8)) {
+                        if (inspect_invocation(nodes, revision, used, at, written_operator) != OrdinaryInvocation ||
+                            !first_sequence_entry(nodes, revision, used, written_operator.arguments, ArgumentSequence, first_operand) ||
+                            first_operand >= used || links[first_operand].next >= used) return at;
+                        binary.left_operand <- ordinary_argument_value(nodes, used, revision, first_operand);
+                        binary.right_operand <- ordinary_argument_value(nodes, used, revision, links[first_operand].next);
+                        (snapshots <- true):void
+                    }
+                };
+                if (snapshots) {
                     result_words <- case plans[at] of { ReceiveBitsCall { val words <-, } -> words; _ -> 0:UInt64 };
                     left_words <- 0:UInt64;
                     right_words <- 0:UInt64;

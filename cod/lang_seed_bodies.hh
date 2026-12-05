@@ -1249,13 +1249,33 @@ class BodyExtraction {
            reference_aggregate(*method.result.type) || method.result.type->kind == Type::array)));
   }
 
+  static bool arithmetic_operation_name(std::string_view operation) {
+    return operation == "+" || operation == "-" || operation == "*" ||
+           operation == "/" || operation == "%";
+  }
+
   static bool fixed_eager_method(const CheckedProgram &program, const CheckedMethod &method) {
-    return eager_operation(method.operation) && !method.source->c_linkage && method.here.empty() &&
-        method.type_parameters.empty() && method.input_owners().empty() &&
-        std::ranges::all_of(method.input_parameters(), [](const auto &parameter) {
-          return argument_mode(parameter) == ArgumentMode::value && !parameter.variadic &&
-              !parameter.automatic_conversion && !parameter.selects_caller_place();
-        }) && std::ranges::all_of(method.parameters, [&](const auto &type) { return program.bits_payload(type); });
+    if (!eager_operation(method.operation) || method.source->c_linkage || !method.here.empty() ||
+        !method.type_parameters.empty()) return false;
+    const auto inputs = method.input_parameters();
+    const auto &owners = method.input_owners();
+    const bool arithmetic = arithmetic_operation_name(method.operation);
+    for (size_t i = 0; i < inputs.size(); ++i) {
+      const auto &parameter = inputs[i];
+      const auto &type = method.parameters[i];
+      if (parameter.variadic || parameter.automatic_conversion || parameter.selects_caller_place()) return false;
+      if (argument_mode(parameter) == ArgumentMode::value) {
+        if (!program.bits_payload(type)) return false;
+      } else if (!arithmetic || argument_mode(parameter) != ArgumentMode::borrowed_ref ||
+                 !parameter.read_only || parameter.not_init_ref || parameter.owner.empty() ||
+                 type.kind != Type::product || program.builder_type(type)) {
+        return false;
+      }
+    }
+    return std::ranges::all_of(owners, [&](const auto &owner) {
+      return owner.read_only && !owner.root && !owner.explicit_parameter &&
+          std::ranges::find(inputs, owner.name, &Parameter::owner) != inputs.end();
+    });
   }
 
   void require_callable_body(size_t method_id, const Location &at, bool allow_omitted_void) const {
@@ -2335,7 +2355,8 @@ class BodyExtraction {
     static bool ordinary_loan_callable(const CheckedMethod &method) {
       return !method.source->c_linkage && !method.source->symbolic && !method.scope_inputs &&
           !method.product_initializer && !method.sum_initializer && !method.exception_initializer &&
-          (method.operation.empty() || method.operation == "[]" || method.operation == "[]<-") && method.here.empty();
+          (method.operation.empty() || method.operation == "[]" || method.operation == "[]<-" ||
+           arithmetic_operation_name(method.operation)) && method.here.empty();
     }
 
     static bool regional_bits_loan_result(const CheckedProgram &program, const CheckedMethod &method) {
@@ -2349,7 +2370,8 @@ class BodyExtraction {
       return ordinary_loan_callable(method) && method.result.type &&
           (method.operation == "[]" || regional_bits_loan_result(program, method) ||
            (method.result.mode == ResultMode::value &&
-            (scalar_type(*method.result.type) || *method.result.type == Type::void_type)));
+            (scalar_type(*method.result.type) || *method.result.type == Type::void_type ||
+             (arithmetic_operation_name(method.operation) && program.bits_payload(*method.result.type)))));
     }
 
     static bool reference_aggregate_loan(const CheckedProgram &program, const Parameter &parameter,
@@ -2850,8 +2872,7 @@ class BodyExtraction {
 
     static std::optional<std::array<CallNumeral, 2>> arithmetic_numeral_pair(
         const Expression &expr, std::string_view operation) {
-      if (expr.children.size() != 2 ||
-          (operation != "+" && operation != "-" && operation != "*" && operation != "/" && operation != "%"))
+      if (expr.children.size() != 2 || !arithmetic_operation_name(operation))
         return {};
       const auto left = bare_numeral(*expr.children[0]);
       const auto right = bare_numeral(*expr.children[1]);
@@ -3489,7 +3510,7 @@ class BodyExtraction {
 
     std::optional<Type> preferred_eager_builtin(const Expression &expr, std::string_view operation,
         std::span<const size_t> methods, const std::vector<Type> &actuals, const CallNumerals *numerals) const {
-      if (operation != "+" && operation != "-" && operation != "*" && operation != "/" && operation != "%")
+      if (!arithmetic_operation_name(operation))
         return {};
       const auto &program = declarations();
       const auto literal_at = [&](size_t i) {
@@ -4342,7 +4363,7 @@ class BodyExtraction {
           (expr.preceding_operator || !visible_local(expr.text))) {
         expect(!expr.has_here_body() && std::ranges::none_of(expr.children, [](const auto &argument) {
           return argument->spread || argument->checked_ref_argument || argument->kind == Kind::named_argument;
-        }), expr.at, "seed needs positional value operands for an eager operator");
+        }), expr.at, "seed needs positional operands for an eager operator");
         std::vector<size_t> candidates;
         if (selected) {
           expect(!selected->symbol && selected->declarations.empty(), expr.at,
@@ -4351,7 +4372,7 @@ class BodyExtraction {
             const auto &candidate = extraction_.method(id);
             if (candidate.parameters.size() != expr.children.size()) continue;
             expect(fixed_eager_method(declarations(), candidate), expr.at,
-                   "seed needs fixed finite-bits operator inputs");
+                   "seed needs fixed value or readonly record inputs for an arithmetic operator");
             candidates.push_back(id);
           }
         }

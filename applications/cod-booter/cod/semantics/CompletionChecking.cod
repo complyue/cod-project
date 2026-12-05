@@ -1,7 +1,10 @@
 using "./NameResolution.cod" { owned_region_binding, region_identity, callable_binding, bound_dbmr_publication };
 using "./OperandChecking.cod" { region_consumption_link, region_publication_retry };
 using "./OperandChecking.cod" { checks_text_assertion, operand_text_intrinsic, authored_bounds_call };
-using "./OperandChecking.cod" { case_item_status, case_match_kind, case_body_use, case_end_reachability, arithmetic_call_kind };
+using "./OperandChecking.cod" {
+    case_item_status, case_match_kind, case_body_use, case_end_reachability, arithmetic_call_kind,
+    arithmetic_left_owner, arithmetic_right_owner,
+};
 using "./OperandChecking.cod" { array_bounds_checked, has_byte_place, has_local_handle_loan, has_scoped_aggregate_loan, raw_layout_use, raw_layout_counted };
 using "./OperandChecking.cod" array_slot_loan;
 using "./OperandChecking.cod" bound_host_working_directory;
@@ -2116,6 +2119,42 @@ func consuming_entry_blocks_use(nodes:const ExprNodes in N, names:const NameBind
         call, sites[at].incoming_handler, used, revision)
 }
 
+func check_arithmetic_loan_entry(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, facts:const OperandFacts in F, views:const SuppliedViews in V,
+    sites:const CompletionSites in X, at:UInt64, arguments:UInt64, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner B, const owner L, const owner F, const owner V, const owner X} {
+    val left_role <- arithmetic_left_owner(facts, at);
+    val right_role <- arithmetic_right_owner(facts, at);
+    if (left_role == 0:UInt8 && right_role == 0:UInt8) return 0:UInt8;
+    val left <- no_node();
+    val right <- no_node();
+    if (arguments != no_node()) {
+        ref first = make UInt64 { no_node() };
+        if (!first_sequence_entry(nodes, revision, used, arguments, ArgumentSequence, first) || first >= at)
+            return invalid_completion_tree();
+        val second <- links[first].next;
+        left <- ordinary_argument_value(nodes, used, revision, first);
+        if (second < at) { (right <- ordinary_argument_value(nodes, used, revision, second)):void }
+    } else {
+        ref binary = make BinarySites {
+            left_operand <- no_node(); right_operand <- no_node(); operator_at <- 0:UInt64;
+            arithmetic <- Addition; relation <- Equal
+        };
+        if (inspect_binary(nodes, revision, used, at, binary) != ArithmeticBinary)
+            return invalid_completion_tree();
+        left <- binary.left_operand;
+        (right <- binary.right_operand):void
+    };
+    if ((left_role != 0:UInt8 && left >= at) || (right_role != 0:UInt8 && right >= at))
+        return invalid_completion_tree();
+    if ((left_role != 0:UInt8 && requires_live_consumed_region(nodes, names, links, facts, views,
+            sites, at, facts[left].owner, used, revision)) ||
+        (right_role == 2:UInt8 && requires_live_consumed_region(nodes, names, links, facts, views,
+            sites, at, facts[right].owner, used, revision)))
+        return unproved_region_after_entry();
+    return 0:UInt8
+}
+
 func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
                  facts:const OperandFacts in F, views:const SuppliedViews in H,
                  demand:const DeclarationDemands in D, constructions:const ExceptionConstructionFacts in E,
@@ -2290,6 +2329,9 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     if (arithmetic_call_kind(facts, at) != 0:UInt8) {
         if (sites[at].registration != no_node() || sites[at].delayed_action != no_node() ||
             sites[at].supplied_body != no_node()) return unproved_deferred_error();
+        val loan_issue <- check_arithmetic_loan_entry(nodes, names, links, facts, views, sites,
+            at, call.arguments, used, revision);
+        if (loan_issue != 0:UInt8) return loan_issue;
         val method <- facts[at].imported_arithmetic;
         if (method != (no_node():InterfaceRow)) {
             if ((method:UInt64) >= published) return invalid_completion_tree();

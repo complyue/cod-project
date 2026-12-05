@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Pass readonly record loans to eager arithmetic methods
+
+<a id="k-borrowed-arithmetic-operands-20261205"></a>
+**K-BORROWED-ARITHMETIC-OPERANDS-20261205.** Ordinary readonly record operands pass through fixed arithmetic families in the seed and checked booter. Infix and explicit calls preserve the first selection before preparing the second operand. Imported, renamed and preceding views retain their owner roles. Linked controls force backing movement at both pointer widths and retain the original operand after handled refusal. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#array-size-and-fixed-arithmetic-views) · [P-862](design/DesignAuthorityRegistry.md#p-862)
+
 ## 2026-12-05 — Verify visit-vector growth through published rows
 
 <a id="k-visit-vector-prefix-20261205"></a>
