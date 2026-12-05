@@ -2775,7 +2775,7 @@ class LLVMEmission {
     using K = Expression::Kind;
     for (size_t i = 0; i < expr.children.size(); ++i)
       collect_cleanup(*expr.children[i], scope, only_resource_effects,
-                      nested_iteration || (expr.kind == K::range_for && i >= 2));
+                      nested_iteration || (expr.kind == K::range_for && i >= expr.range_body_index()));
     if (expr.kind == K::effect && !nested_iteration) {
       const auto effect = checked_.operations->find(&expr);
       if (effect != checked_.operations->end()) {
@@ -3732,7 +3732,7 @@ class LLVMEmission {
           !program_->symbols.at(*effect->second.symbol).region_resource())
         symbols.insert(*effect->second.symbol);
     }
-    const size_t children = expr.kind == K::range_for ? 2 : expr.children.size();
+    const size_t children = expr.kind == K::range_for ? expr.range_body_index() : expr.children.size();
     for (size_t i = 0; i < children; ++i) collect_effects(*expr.children[i], symbols);
   }
   struct SavedEffect {
@@ -6257,6 +6257,7 @@ class LLVMEmission {
     case K::slice_value:
       return emit_selector(expr, fact, discard);
     case K::range_for: {
+      if (expr.range_uses_selector) return emit_selector_loop(expr, fact);
       auto *first = emit_expression(*expr.children[0]);
       if (!reachable()) return nullptr;
       auto *last = emit_expression(*expr.children[1]);
@@ -6716,6 +6717,62 @@ class LLVMEmission {
     default: throw std::logic_error("unchecked expression reached LLVM emission");
     }
   }
+  llvm::Value *emit_selector_loop(const Expression &expr, const CheckedOperation &fact) {
+    const auto &source = *expr.children.front();
+    auto *address = emit_aggregate_source(source);
+    if (!reachable()) return nullptr;
+    const auto &type = checked_.at(&source).type;
+    const auto &fields = program_->schemas.at(type.identity).fields;
+    const bool slice = program_->slice_value(type);
+    auto *layout = product_layout(type.identity);
+    const auto word = [&](unsigned field) {
+      auto *value = b_.CreateLoad(native_type(fields[field].type), b_.CreateStructGEP(layout, address, field));
+      return b_.CreateIntCast(value, b_.getInt64Ty(), signed_bound(fields[field].type));
+    };
+    auto *start = word(0), *stop = word(1);
+    auto *step = slice ? word(2) : integer(1);
+    const auto inclusive_field = slice ? 3 : 2;
+    auto *inclusive = b_.CreateLoad(b_.getInt1Ty(), b_.CreateStructGEP(layout, address, inclusive_field));
+    auto *descending = slice && signed_bound(fields[2].type) ? b_.CreateICmpSLT(step, integer(0)) : b_.getFalse();
+    auto *magnitude = b_.CreateSelect(descending, b_.CreateNeg(step), step);
+    const auto less = [&](llvm::Value *a, llvm::Value *c) {
+      return signed_bound(fields[0].type) ? b_.CreateICmpSLT(a, c) : b_.CreateICmpULT(a, c);
+    };
+    auto *away = b_.CreateSelect(descending, less(start, stop), less(stop, start));
+    auto *enters = b_.CreateAnd(b_.CreateNot(away), b_.CreateOr(inclusive, b_.CreateICmpNE(start, stop)));
+    // With the chosen order, the unsigned distance fits even between signed extrema.
+    auto *distance = b_.CreateSelect(descending, b_.CreateSub(start, stop), b_.CreateSub(stop, start));
+    auto *remaining = slot(b_.getInt64Ty(), "range.remaining");
+    auto *cursor = slot(b_.getInt64Ty(), "range.cursor");
+    b_.CreateStore(distance, remaining);
+    b_.CreateStore(start, cursor);
+
+    auto *body = block("range.body"), *empty = block("range.empty"), *done = block("range.done");
+    b_.CreateCondBr(enters, body, empty);
+    b_.SetInsertPoint(body);
+    auto *current = load(cursor);
+    auto *bits = b_.CreateIntCast(current, native_type(fact.operand_type), false);
+    store_incoming(*fact.place, pack(bits, fact.operand_type));
+    iteration(*expr.children[expr.range_body_index()], true);
+    if (reachable()) {
+      auto *left = load(remaining);
+      auto *within = b_.CreateSelect(inclusive, b_.CreateICmpULE(magnitude, left),
+                                     b_.CreateICmpULT(magnitude, left));
+      auto *advance = block("range.advance");
+      b_.CreateCondBr(within, advance, done);
+      b_.SetInsertPoint(advance);
+      b_.CreateStore(b_.CreateSub(left, magnitude), remaining);
+      b_.CreateStore(b_.CreateAdd(current, step), cursor);
+      b_.CreateBr(body);
+    }
+    b_.SetInsertPoint(empty);
+    if (expr.range_has_empty_arm()) iteration(*expr.children[expr.range_body_index() + 1], true);
+    if (reachable()) b_.CreateBr(done);
+    b_.SetInsertPoint(done);
+    if (fact.type == Type::never) { b_.CreateUnreachable(); return nullptr; }
+    return empty_scalar();
+  }
+
   llvm::Value *emit_selector(const Expression &expr, const CheckedOperation &fact, bool discard) {
     if (fact.type == Type::never) {
       for (const auto &operand : expr.children) {

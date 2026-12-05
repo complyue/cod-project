@@ -2103,12 +2103,23 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
       return true;
     case COD_LLVM_COMPARE: {
       const LLVMIntPredicate predicates[] = {
-        LLVMIntEQ, LLVMIntNE, LLVMIntULT, LLVMIntULE, LLVMIntUGT, LLVMIntUGE
+        LLVMIntEQ, LLVMIntNE, LLVMIntULT, LLVMIntULE, LLVMIntUGT, LLVMIntUGE, LLVMIntSLT, LLVMIntSLE
       };
       if (a >= slots || b >= slots || c >= slots || d >= sizeof(predicates) / sizeof(predicates[0])) return false;
       LLVMValueRef comparison = LLVMBuildICmp(builder, predicates[d], cod_llvm_read_word(state, b),
           cod_llvm_read_word(state, c), "");
       cod_llvm_write_word(state, a, LLVMBuildZExt(builder, comparison, state->word, ""));
+      return true;
+    }
+    case COD_LLVM_WRAP_ADD:
+    case COD_LLVM_WRAP_SUBTRACT:
+    case COD_LLVM_WORD_AND: {
+      if (a >= slots || b >= slots || c >= slots || d) return false;
+      LLVMValueRef left = cod_llvm_read_word(state, b), right = cod_llvm_read_word(state, c);
+      LLVMValueRef value = command.opcode == COD_LLVM_WRAP_ADD ? LLVMBuildAdd(builder, left, right, "")
+          : command.opcode == COD_LLVM_WRAP_SUBTRACT ? LLVMBuildSub(builder, left, right, "")
+          : LLVMBuildAnd(builder, left, right, "");
+      cod_llvm_write_word(state, a, value);
       return true;
     }
     case COD_LLVM_ADD:

@@ -3174,7 +3174,7 @@ func resolve_range(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
                    work:NameWork in W, state:NameState in R, at:UInt64) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
     ref loop = make RangeSites { header <- no_node(); body <- no_node(); empty <- no_node(); };
-    ref bounds = make RangeBounds { index_binding <- no_node(); lower <- no_node(); upper <- no_node(); };
+    ref bounds = make RangeBounds { index_binding <- no_node(); lower <- no_node(); upper <- no_node(); selector <- no_node(); };
     if (!inspect_range_loop(nodes, state.syntax_revision, state.syntax_used, at, loop) ||
         !inspect_range_header(nodes, state.syntax_revision, state.syntax_used, loop.header, bounds)) {
         reject_name(state, at, invalid_module_tree());
@@ -3182,9 +3182,13 @@ func resolve_range(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     };
     val header <- loop.header;
     bindings[header].scope <- state.scope_node;
-    resolve_expression(source, nodes, bindings, work, state, bounds.lower);
-    if (state.diagnostic != 0:UInt8) return;
-    resolve_expression(source, nodes, bindings, work, state, bounds.upper);
+    if (bounds.selector != no_node()) {
+        resolve_expression(source, nodes, bindings, work, state, bounds.selector)
+    } else {
+        resolve_expression(source, nodes, bindings, work, state, bounds.lower);
+        if (state.diagnostic != 0:UInt8) return;
+        resolve_expression(source, nodes, bindings, work, state, bounds.upper)
+    };
     if (state.diagnostic != 0:UInt8) return;
 
     val used <- state.used;

@@ -3,7 +3,7 @@ using "./NativeCommands.cod" { checked_i64_add, checked_i64_subtract, checked_i6
 using "./../semantics/OperandChecking.cod" { scalar_i64, scalar_f32, scalar_f64 };
 using "./NativeCommands.cod" {
     compact_bounds_failure, range_bounds_failure, copy_bounds_failure, store_bounds_failure, load_bounds_failure,
-    bounds_words, pending_bounds, call_bounds, negate_word, sign_extend_i32,
+    bounds_words, pending_bounds, call_bounds, negate_word, sign_extend_i32, wrap_add, wrap_subtract, word_and,
 };
 using "./../syntax/ParserStorage.cod" { SelectorSites, inspect_selector, ExprPayload { BoundedRangeExpression, SliceExpression } };
 using "./../semantics/OperandChecking.cod" { selector_value, slice_value, signed_integer_kind, scalar_i32 };
@@ -103,7 +103,7 @@ using "./../syntax/ParserStorage.cod" {
     inspect_case, CaseSites, case_pattern, is_scope_block, completion_operand,
     reserves_storage, ungrouped, checked_ref_argument, region_holder_access, RegionHolderAccess { NotRegionHolder },
     completion_syntax, CompletionSyntax { ReturnCompletion, ContinueCompletion },
-    RangeSites, RangeBounds, inspect_range_loop, inspect_range_header, less_words,
+    RangeSites, RangeBounds, inspect_range_loop, inspect_range_header, less_words, signed_less_words, signed_at_most_words,
     inspect_logical, LogicalSites, equal_words,
 };
 using "./../syntax/ParserStorage.cod" BinarySyntax { ArithmeticBinary, ComparisonBinary, IdentityBinary, InvalidBinary };
@@ -3286,11 +3286,15 @@ func lower_range(nodes:const ExprNodes in N, names:const NameBindings in B, link
                  plan:NativePlan in P, state:LoweringState in R, at:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
     ref loop = make RangeSites { header <- no_node(); body <- no_node(); empty <- no_node(); };
-    ref bounds = make RangeBounds { index_binding <- no_node(); lower <- no_node(); upper <- no_node(); };
+    ref bounds = make RangeBounds { index_binding <- no_node(); lower <- no_node(); upper <- no_node(); selector <- no_node(); };
     if (!inspect_range_loop(nodes, state.syntax_revision, state.syntax_used, at, loop) ||
         !inspect_range_header(nodes, state.syntax_revision, state.syntax_used, loop.header, bounds)) {
         plan.diagnostic <- invalid_native_module();
         return;
+    };
+    if (bounds.selector != no_node()) {
+        lower_selector_loop(nodes, names, links, interfaces, facts, sites, code, plan, state, loop, bounds.selector);
+        return
     };
     val start <- bounds.lower;
     val limit <- bounds.upper;
@@ -3344,6 +3348,113 @@ func lower_range(nodes:const ExprNodes in N, names:const NameBindings in B, link
         if (empty_continues) { finish_block(code, plan, state, done); } else {};
     } else {};
     if (body_continues || empty_continues) { position(code, plan, state, done); } else {};
+}
+
+func lower_selector_loop(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, loop:const RangeSites in Lp,
+    selector:UInt64) -> void where {const owner N, const owner B, const owner L, const owner EC, const owner F,
+        const owner S, owner C, owner P, owner R, const owner Lp} {
+    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, selector);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    val descriptor <- slot(selector);
+    val item <- slot(loop.header);
+    val coordinate <- scalar_representation(facts, loop.header);
+    val narrow <- coordinate == scalar_i32();
+    val index <- if (narrow) { new_slot(plan) } else { item };
+    val stop <- descriptor_load(code, plan, descriptor, 1:UInt64);
+    val format <- descriptor_load(code, plan, descriptor, 2:UInt64);
+    emit(code, plan, load_target(), index, descriptor);
+
+    val zero <- new_slot(plan);
+    val one <- new_slot(plan);
+    val test <- new_slot(plan);
+    val mask <- new_slot(plan);
+    val step <- new_slot(plan);
+    val magnitude <- new_slot(plan);
+    val remaining <- new_slot(plan);
+    val ascending <- new_block(plan);
+    val ordered <- new_block(plan);
+    val body <- new_block(plan);
+    val done <- new_block(plan);
+    val empty <- if (loop.empty == no_node()) { done } else { new_block(plan) };
+    val relation <- if (signed_integer_kind(coordinate)) {
+        signed_at_most_words()
+    } else { at_most_words() };
+    emit(code, plan, word_constant(), zero, 0:UInt64);
+    emit(code, plan, word_constant(), one, 1:UInt64);
+    if (facts[selector].kind == slice_value()) {
+        val signed_step <- new_block(plan);
+        val descending <- new_block(plan);
+        val descending_ready <- new_block(plan);
+        emit(code, plan, copy_word(), step, descriptor_load(code, plan, descriptor, 3:UInt64));
+        emit(code, plan, word_constant(), mask, 8:UInt64);
+        command(code, plan, word_and(), test, format, mask, 0:UInt64);
+        command(code, plan, branch_equal(), test, 0:UInt64, ascending, signed_step);
+        position(code, plan, state, signed_step);
+        command(code, plan, compare_words(), test, step, zero, signed_less_words());
+        command(code, plan, branch_equal(), test, 0:UInt64, ascending, descending);
+        position(code, plan, state, descending);
+        command(code, plan, compare_words(), test, stop, index, relation);
+        command(code, plan, branch_equal(), test, 0:UInt64, empty, descending_ready);
+        position(code, plan, state, descending_ready);
+        command(code, plan, wrap_subtract(), magnitude, zero, step, 0:UInt64);
+        command(code, plan, wrap_subtract(), remaining, index, stop, 0:UInt64);
+        finish_block(code, plan, state, ordered)
+    } else {
+        emit(code, plan, copy_word(), step, one);
+        finish_block(code, plan, state, ascending)
+    };
+    position(code, plan, state, ascending);
+    val ready <- new_block(plan);
+    command(code, plan, compare_words(), test, index, stop, relation);
+    command(code, plan, branch_equal(), test, 0:UInt64, empty, ready);
+    position(code, plan, state, ready);
+    emit(code, plan, copy_word(), magnitude, step);
+    # Once the endpoints are ordered, their unsigned difference fits in a word.
+    command(code, plan, wrap_subtract(), remaining, stop, index, 0:UInt64);
+    finish_block(code, plan, state, ordered);
+
+    position(code, plan, state, ordered);
+    val exclusive <- new_block(plan);
+    val adjust <- new_block(plan);
+    emit(code, plan, word_constant(), mask, 2:UInt64);
+    command(code, plan, word_and(), test, format, mask, 0:UInt64);
+    command(code, plan, branch_equal(), test, 0:UInt64, exclusive, body);
+    position(code, plan, state, exclusive);
+    command(code, plan, branch_equal(), remaining, 0:UInt64, empty, adjust);
+    position(code, plan, state, adjust);
+    command(code, plan, wrap_subtract(), remaining, remaining, one, 0:UInt64);
+    finish_block(code, plan, state, body);
+
+    position(code, plan, state, body);
+    if (narrow) {
+        # Distance arithmetic uses a sign-extended cursor. The binding supplies Int32 bits.
+        emit(code, plan, word_constant(), mask, 4294967295:UInt64);
+        command(code, plan, word_and(), item, index, mask, 0:UInt64)
+    };
+    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, loop.body);
+    if (plan.diagnostic != 0:UInt8) return;
+    val body_continues <- state.live;
+    if (body_continues) {
+        val advance <- new_block(plan);
+        # The step is taken only if the next coordinate stays inside the interval.
+        command(code, plan, compare_words(), test, magnitude, remaining, at_most_words());
+        command(code, plan, branch_equal(), test, 0:UInt64, done, advance);
+        position(code, plan, state, advance);
+        command(code, plan, wrap_add(), index, index, step, 0:UInt64);
+        command(code, plan, wrap_subtract(), remaining, remaining, magnitude, 0:UInt64);
+        finish_block(code, plan, state, body)
+    };
+    val empty_continues <- empty == done;
+    if (empty != done) {
+        position(code, plan, state, empty);
+        lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, loop.empty);
+        if (plan.diagnostic != 0:UInt8) return;
+        empty_continues <- state.live;
+        if (empty_continues) { finish_block(code, plan, state, done) }
+    };
+    if (body_continues || empty_continues) { position(code, plan, state, done) }
 }
 
 func lower_handlers(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,

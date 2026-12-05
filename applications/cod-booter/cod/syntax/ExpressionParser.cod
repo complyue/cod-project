@@ -32,7 +32,7 @@ using "./ParserStorage.cod" ExprPayload {
         CEntryDefinition,
     ArgumentItem, NamedArgument, SymbolReference, SymbolicInvocation, HereInvocation, HereSupply, HereReceiver,
     PrecedingArithmetic, PrecedingNamedMethod,
-    RangeHeader, RangeLoop, BoundedRangeExpression, SliceExpression, Parenthesized, Transfer, AugmentedTransfer, Rebind,
+    RangeHeader, SelectorRangeHeader, RangeLoop, BoundedRangeExpression, SliceExpression, Parenthesized, Transfer, AugmentedTransfer, Rebind,
     InitializerTransfer, InitializerRebind,
     NamedConstruction, ManagedConstruction, ExceptionConstruction, ReserveStorage, PositionalInitializer, BracedInitializer,
     OwnerRootView, OwnerRootRename,
@@ -60,6 +60,7 @@ using "./ParserStorage.cod" ArithmeticOperation {
     Addition, Subtraction, Multiplication, Division, Remainder
 };
 using "./ParserStorage.cod" ComparisonRelation { Equal, Unequal, Less, AtMost, Greater, AtLeast };
+using "./ParserStorage.cod" { SelectorSites, inspect_selector };
 using "./ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./ParserStorage.cod" NodeLink { NoLink, LinkTo };
 using "./ParserStorage.cod" NameSyntax { OrdinaryName };
@@ -1089,21 +1090,34 @@ func parse_range(source:const SourceBytes in S, tokens:const Tokens in T,
     val index <- result.root;
     if (result.next >= past || !in_word(source, tokens[result.next])) { result.diagnostic <- expected_range_header(); return; } else {};
     result.next <- result.next + 1:UInt64;
-    parse_expression_at(source, tokens, nodes, result, past, range_binding() + 1:UInt8);
-    if (result.diagnostic != 0:UInt8) return;
-    val lower <- result.root;
-    val separator <- result.next;
-    if (!punct_pair_at(source, tokens, separator, past, PERIOD, PERIOD)) { result.diagnostic <- expected_range_header(); return; } else {};
-    result.next <- separator + 1:UInt64;
     parse_expression_at(source, tokens, nodes, result, past, 1:UInt8);
     if (result.diagnostic != 0:UInt8) return;
-    val upper <- result.root;
-    if (punct_at(source, tokens, result.next, past) != RIGHT_PAREN) { result.diagnostic <- expected_close(); return; } else {};
-    append_syntax_node(nodes, result, syntax_first(nodes, result.used, index), tokens[result.next].past, make RangeHeader {
-        index_binding <- make NodeId { revision <- result.revision; index <- index; };
-        lower <- make NodeId { revision <- result.revision; index <- lower; };
-        upper <- make NodeId { revision <- result.revision; index <- upper; };
-    });
+    val domain <- result.root;
+    if (punct_at(source, tokens, result.next, past) != RIGHT_PAREN) { result.diagnostic <- expected_close(); return; };
+    val header_first <- syntax_first(nodes, result.used, index);
+    val header_past <- tokens[result.next].past;
+    ref selector = make SelectorSites { start <- no_node(); stop <- no_node(); step <- no_node(); stop_inclusive <- false; };
+    if (domain + 1:UInt64 == result.used &&
+        inspect_selector(nodes, result.revision, result.used, domain, selector) &&
+        selector.start != no_node() && selector.stop != no_node() && selector.step == no_node() &&
+        !selector.stop_inclusive) {
+        # The just-built half-open expression has no other consumer. Keep the compact loop header.
+        (nodes[domain:AstRow] <- make Occupied {
+            node <- make ExprNode {
+                span <- make SourceSpan { first <- header_first; past <- header_past };
+                payload <- make RangeHeader {
+                    index_binding <- make NodeId { revision <- result.revision; index <- index };
+                    lower <- make NodeId { revision <- result.revision; index <- selector.start };
+                    upper <- make NodeId { revision <- result.revision; index <- selector.stop }
+                }
+            }
+        }):void
+    } else {
+        append_syntax_node(nodes, result, header_first, header_past, make SelectorRangeHeader {
+            index_binding <- make NodeId { revision <- result.revision; index <- index };
+            selector <- make NodeId { revision <- result.revision; index <- domain }
+        })
+    };
     if (result.diagnostic != 0:UInt8) return;
     val header <- result.root;
     result.next <- result.next + 1:UInt64;
