@@ -129,10 +129,16 @@ struct VisibleSumConstructor {
 };
 
 struct CasePattern {
-  enum class Kind { any, null, code, present };
+  enum class Kind { any, null, code, present, slice };
   Kind kind = Kind::any;
   std::uint64_t code = 0;
   std::optional<SumConstructor> constructor = {};
+  struct Slice {
+    unsigned supplied;
+    bool stop_inclusive;
+    std::array<const Expression *, 3> bindings{};
+  };
+  std::shared_ptr<const Slice> slice_pattern = {};
 };
 
 enum class PayloadReadiness { ready, raw_elements, raw_slot };

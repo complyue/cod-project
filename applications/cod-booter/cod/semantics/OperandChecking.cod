@@ -93,10 +93,11 @@ using "./../syntax/ParserStorage.cod" InvocationSyntax { InvalidCallSyntax };
 using "./../syntax/ParserStorage.cod" GuardClauseSyntax { HandlerClause, CleanupClause, InvalidGuardClause };
 using "./../syntax/ParserStorage.cod" CasePatternSyntax {
     AnyCaseTarget, NullCaseTarget, FalseCaseTarget, TrueCaseTarget, NamedCaseMember, ConstructorCaseTarget, ReferenceCaseTarget,
-    IntegerCaseTarget, ValueCaseTarget, RawExtentCaseTarget,
+    IntegerCaseTarget, ValueCaseTarget, RawExtentCaseTarget, SliceCaseTarget,
 };
 using "./../syntax/ParserStorage.cod" {
-    inspect_integer_case, IntegerCaseSites, ArrayLiteralSites, inspect_array_brackets, ExprPayload { EnumInteger, IndexSelection },
+    inspect_integer_case, IntegerCaseSites, SliceCaseSites, inspect_slice_case, ArrayLiteralSites, inspect_array_brackets,
+    ExprPayload { EnumInteger, IndexSelection },
 };
 using "./../syntax/ParserStorage.cod" SequenceSyntax {
     ModuleSequence, ClauseSequence, EnumSequence, InvalidSequence
@@ -10507,7 +10508,7 @@ func initialize_case_coverage(nodes:const ExprNodes in N, names:const NameBindin
     val present <- selected_target_presence(facts, subject);
     coverage.absent <- present != present_target();
     if (present == absent_target()) return true;
-    if (fixed_integer_kind(kind) || selector_abstraction(kind)) {
+    if (fixed_integer_kind(kind) || selector_abstraction(kind) || kind == slice_value()) {
         # A word-sized domain cannot be exhausted by the available syntax rows.
         val count <- if (kind == scalar_u8()) { 256:UInt64 } else { no_node() };
         coverage.total <- count;
@@ -10810,6 +10811,62 @@ func prepare_value_case(nodes:const ExprNodes in N, names:const NameBindings in 
     return 0:UInt8
 }
 
+func prepare_slice_case_field(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, selected:const SelectedExports in E, facts:OperandFacts in F,
+    subject:UInt64, field:UInt64, advance:bool, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner B, const owner L, const owner E, owner F} {
+    if (field == no_node()) return 0:UInt8;
+    ref receiver = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    val form <- inspect_binding(nodes, revision, used, field, receiver);
+    if (form != TypedBinding && form != BareBinding) return invalid_operand_tree();
+    if (form == BareBinding && facts[subject].kind != slice_value()) return unsupported_case_pattern();
+    val kind <- if (advance) { (facts[subject].selector_advance) } else { (facts[subject].range_coordinate) };
+    val backing <- if (advance) { 0:UInt8 } else { (facts[subject].scalar_backing) };
+    val identity <- if (advance) { no_node() } else { (facts[subject].identity) };
+    val module <- if (advance) { 0:UInt64 } else { (facts[subject].identity_module) };
+    if (form == TypedBinding) {
+        val target <- receiver.target_type;
+        if (target >= used || receiver.owner_name != no_node()) return invalid_operand_tree();
+        val brand <- selected_brand_kind(names, selected, target);
+        if (brand == 0:UInt8) {
+            kind <- declared_scalar(names[target].kind);
+            backing <- 0:UInt8;
+            identity <- no_node();
+            (module <- 0:UInt64):void
+        } else {
+            kind <- brand;
+            backing <- links[target].scalar_backing;
+            identity <- type_identity(names, selected, target);
+            (module <- type_module(names, selected, target, 0:UInt64)):void
+        }
+    };
+    if (!fixed_integer_kind(kind) && (kind != numeric_brand_type() || !fixed_integer_kind(declared_scalar(backing))))
+        return unsupported_case_pattern();
+    set_fact(facts, field, kind, local_place(), names[field].scope, identity, 0:UInt8);
+    facts[field].scalar_backing <- backing;
+    facts[field].identity_module <- module;
+    return 0:UInt8
+}
+
+func prepare_slice_case(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    selected:const SelectedExports in E, facts:OperandFacts in F, subject:UInt64, pattern:UInt64,
+    used:UInt64, revision:UInt64) -> UInt8 where {const owner N, const owner B, const owner L, const owner E, owner F} {
+    val kind <- facts[subject].kind;
+    if (kind != slice_value() && kind != never_result() && !accepts_selector(slice_value(), kind))
+        return impossible_case_type();
+    ref match = make SliceCaseSites {
+        start <- no_node(); stop <- no_node(); step <- no_node(); supplied <- 0:UInt8; stop_inclusive <- false
+    };
+    if (!inspect_slice_case(nodes, revision, used, pattern, match)) return invalid_operand_tree();
+    val start_issue <- prepare_slice_case_field(nodes, names, links, selected, facts, subject, match.start, false, used, revision);
+    if (start_issue != 0:UInt8) return start_issue;
+    val stop_issue <- prepare_slice_case_field(nodes, names, links, selected, facts, subject, match.stop, false, used, revision);
+    if (stop_issue != 0:UInt8) return stop_issue;
+    return prepare_slice_case_field(nodes, names, links, selected, facts, subject, match.step, true, used, revision)
+}
+
 func prepare_selector_value_case(nodes:const ExprNodes in N, names:const NameBindings in B,
     links:const NameWork in L, selected:const SelectedExports in E, facts:OperandFacts in F,
     subject:UInt64, pattern:UInt64, used:UInt64, revision:UInt64) -> UInt8
@@ -10911,6 +10968,11 @@ func prepare_case_pattern(source:const SourceBytes in S, nodes:const ExprNodes i
         facts[pattern].reception <- borrowed_ref();
         facts[pattern].target_presence <- present_target();
         return 0:UInt8
+    };
+    if (mode == SliceCaseTarget) {
+        val slice_issue <- prepare_slice_case(nodes, names, links, selected, facts, subject, pattern, used, revision);
+        if (slice_issue == 0:UInt8) { (member <- pattern):void };
+        return slice_issue
     };
     if (mode == ValueCaseTarget) {
         if (selector_abstraction(facts[subject].kind)) {
@@ -11153,7 +11215,7 @@ proc check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
         !(kind == source_product_loan() && facts[subject].reception == nullable_ptr() && subject < cases.size &&
           (case cases[subject] of { StoredProductReference { val nullable <-, } -> nullable; _ -> false })) &&
         !(kind == generic_member_loan() && facts[subject].reception == nullable_ptr()) &&
-        !fixed_integer_kind(kind) && !selector_abstraction(kind))
+        !fixed_integer_kind(kind) && !selector_abstraction(kind) && kind != slice_value())
         return operand_problem(report, at, unsupported_case_subject());
     val imported_enum <- kind == scalar_enum() && facts[subject].identity_module != 0:UInt64;
     if (imported_enum && borrowed &&
@@ -11261,7 +11323,8 @@ proc check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
                 at, subject, arm.pattern, mode, member, used, revision);
             if (diagnostic != 0:UInt8)
                 return operand_problem(report,
-                    if (direct_case_receiver(mode) || mode == IntegerCaseTarget) { (arm.pattern) } else { at }, diagnostic);
+                    if (direct_case_receiver(mode) || mode == IntegerCaseTarget || mode == SliceCaseTarget) { (arm.pattern) }
+                    else { at }, diagnostic);
             if (reached) { match_case_arm(facts, coverage, subject, expression, member, mode); } else {};
             context <- enter_case_context(facts, outer, expression);
             if (!check_operand_range(source, nodes, names, links, selected, facts, interfaces, published, spellings, spelling_used, owners, fields,

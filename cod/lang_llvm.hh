@@ -5669,6 +5669,55 @@ class LLVMEmission {
     result->addIncoming(matches, present);
     return pack(result, Type::boolean);
   }
+  bool slice_pattern_accepts(const CasePattern::Slice &pattern, size_t schema) const {
+    const auto &fields = program_->schemas.at(schema).fields;
+    for (size_t field = 0; field < pattern.bindings.size(); ++field) {
+      const bool supplied = fields[field].type != Type::boolean;
+      if (supplied != bool(pattern.supplied & (1u << field))) return false;
+      const auto *binding = pattern.bindings[field];
+      if (binding && checked_.at(binding).type != fields[field].type) return false;
+    }
+    return true;
+  }
+
+  void receive_slice_pattern(const CasePattern::Slice &pattern, size_t schema, llvm::Value *address,
+                             llvm::BasicBlock *matched, llvm::BasicBlock *next) {
+    auto *layout = product_layout(schema);
+    auto *inclusive = b_.CreateLoad(b_.getInt1Ty(), b_.CreateStructGEP(layout, address, 3));
+    auto *receive = block("slice.pattern.fields");
+    b_.CreateCondBr(b_.CreateICmpEQ(inclusive, b_.getInt1(pattern.stop_inclusive)), receive, next);
+    b_.SetInsertPoint(receive);
+    for (size_t field = 0; field < pattern.bindings.size(); ++field) {
+      if (const auto *site = pattern.bindings[field]) {
+        const auto &binding = checked_.at(site);
+        auto *bits = b_.CreateLoad(native_type(binding.type), b_.CreateStructGEP(layout, address, field));
+        store_incoming(*binding.place, pack(bits, binding.type));
+      }
+    }
+    b_.CreateBr(matched);
+  }
+
+  void test_slice_pattern(const CasePattern::Slice &pattern, const Type &subject, llvm::Value *value,
+                          llvm::BasicBlock *matched, llvm::BasicBlock *next) {
+    if (program_->slice_value(subject)) {
+      if (slice_pattern_accepts(pattern, subject.identity))
+        receive_slice_pattern(pattern, subject.identity, value, matched, next);
+      else b_.CreateBr(next);
+      return;
+    }
+    auto *address = view_address(value);
+    auto *dispatch = b_.CreateSwitch(b_.CreateExtractValue(value, 1), next);
+    for (const auto schema : program_->slice_schemas) {
+      if (!slice_pattern_accepts(pattern, schema)) continue;
+      const Type member{Type::product, {}, schema};
+      auto *test = block("slice.pattern.policy");
+      dispatch->addCase(b_.getInt32(tag(member)), test);
+      b_.SetInsertPoint(test);
+      auto *payload = b_.CreateStructGEP(selector_snapshot_layout(member), address, 1);
+      receive_slice_pattern(pattern, schema, payload, matched, next);
+    }
+  }
+
   llvm::Value *emit_case(const Expression &expr, const Type &subject_type, bool borrowed, bool may_be_null,
                          bool reaches_end, bool result_view, bool projects, Projection projection, bool discard) {
     using K = Expression::Kind;
@@ -5718,6 +5767,9 @@ class LLVMEmission {
       case P::present:
         if (may_be_null) b_.CreateCondBr(b_.CreateIsNotNull(selected), selected_arm, next);
         else b_.CreateBr(selected_arm);
+        break;
+      case P::slice:
+        test_slice_pattern(*pattern.slice_pattern, subject_type, selected, selected_arm, next);
         break;
       case P::code:
         if (may_be_null) {
@@ -6203,8 +6255,8 @@ class LLVMEmission {
                result.case_reaches_end, result.view, result.scalar_value_join};
         const auto &[kind, identity, borrowed, nullable, reaches_end, result_view, projects] = layout;
         const Type type{kind, {}, identity};
-        return emit_case(expr, type, borrowed && !program_->selector_abstraction(type), nullable,
-                         reaches_end, result_view, projects, projection, discard);
+        const bool selects_place = program_->slice_value(type) || (borrowed && !program_->selector_abstraction(type));
+        return emit_case(expr, type, selects_place, nullable, reaches_end, result_view, projects, projection, discard);
       }
     }
     case K::case_break: case K::case_fallthrough: {

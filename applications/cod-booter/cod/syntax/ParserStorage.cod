@@ -156,6 +156,7 @@ export data ExprPayload =
     | MemberCasePattern {}
     | ReferenceCasePattern { binding:NodeId, }
     | ValueCasePattern { binding:NodeId, }
+    | SliceCasePattern { start:NodeLink, stop:NodeLink, step:NodeLink, supplied:UInt8, stop_inclusive:bool, }
     | ConstructorCasePattern { constructor:NodeId, receivers:NodeLink, }
     | CaseValueReceiver { previous:NodeLink, destination:NodeId, selected_field:NodeLink, transfer_at:UInt64, }
     | CaseArm { pattern:NodeLink, guard:NodeLink, body:NodeId, arrow:UInt64, }
@@ -3143,7 +3144,7 @@ export func inspect_index_selection(nodes:const ExprNodes in N, revision:UInt64,
 
 export enum CasePatternSyntax:UInt8 {
     InvalidCasePattern, AnyCaseTarget, NullCaseTarget, FalseCaseTarget, TrueCaseTarget,
-    NamedCaseMember, ConstructorCaseTarget, ReferenceCaseTarget, IntegerCaseTarget, ValueCaseTarget, RawExtentCaseTarget,
+    NamedCaseMember, ConstructorCaseTarget, ReferenceCaseTarget, IntegerCaseTarget, ValueCaseTarget, RawExtentCaseTarget, SliceCaseTarget,
 }
 
 export data IntegerCaseSites { magnitude:UInt64, negative:bool, annotation:UInt64, }
@@ -3158,6 +3159,27 @@ export func inspect_integer_case(nodes:const ExprNodes in N, revision:UInt64, us
                 sites.magnitude <- magnitude;
                 sites.negative <- negative;
                 return true
+            };
+            _ -> false
+        };
+        Vacant -> false
+    }
+}
+
+export data SliceCaseSites { start:UInt64, stop:UInt64, step:UInt64, supplied:UInt8, stop_inclusive:bool, }
+
+export func inspect_slice_case(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
+    at:UInt64, sites:SliceCaseSites in R) -> bool where {const owner N, owner R} {
+    if (at >= used || at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            SliceCasePattern { val start <-, val stop <-, val step <-, val supplied <-, val stop_inclusive <-, } -> {
+                if (!optional_syntax_link(nodes, revision, at, start, sites.start) ||
+                    !optional_syntax_link(nodes, revision, at, stop, sites.stop) ||
+                    !optional_syntax_link(nodes, revision, at, step, sites.step)) return false;
+                sites.supplied <- supplied;
+                sites.stop_inclusive <- stop_inclusive;
+                true
             };
             _ -> false
         };
@@ -3219,6 +3241,7 @@ export func case_pattern(nodes:const ExprNodes in N, used:UInt64, at:UInt64) -> 
                 (ReferenceCasePattern) -> { ReferenceCaseTarget:CasePatternSyntax };
                 (RawExtentCasePattern) -> { RawExtentCaseTarget:CasePatternSyntax };
                 (ValueCasePattern) -> { ValueCaseTarget:CasePatternSyntax };
+                (SliceCasePattern) -> { SliceCaseTarget:CasePatternSyntax };
                 (_) -> { InvalidCasePattern:CasePatternSyntax };
             }
         };

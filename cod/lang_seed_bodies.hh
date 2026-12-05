@@ -8974,7 +8974,7 @@ class BodyExtraction {
             (extraction_.reference_product(subject.type) &&
              owner_placement(*subject.owners.begin()).has_value()))));
       expect(sum || enumeration || subject.type == Type::boolean || fixed_integer(subject.type) || borrowed ||
-             declarations().selector_abstraction(subject.type),
+             declarations().selector_abstraction(subject.type) || declarations().slice_value(subject.type),
              expr.at, "seed needs a scalar, sum, selector or an admitted borrowed case subject");
       BoundCase input{&expr, {}};
       input.nullable_subject = subject.targets.contains(null_target);
@@ -9031,6 +9031,7 @@ class BodyExtraction {
       case P::null: return unmatched_null;
       case P::any: return unmatched_null || !covers_present_case_values(scan);
       case P::present: return !covers_present_case_values(scan);
+      case P::slice: return !scan.covers_present;
       case P::code: return !scan.covers_present && !scan.covered.contains(pattern.code);
       }
       throw std::logic_error("unrepresented bound case pattern");
@@ -9049,6 +9050,7 @@ class BodyExtraction {
       case P::any: return std::exchange(remaining, {});
       case P::null: return {{}, std::exchange(remaining.nullable, false)};
       case P::present: return {std::exchange(remaining.present, {}), false};
+      case P::slice: break;
       case P::code:
         if (remaining.present.erase(pattern.code)) return {{pattern.code}, false};
         return {};
@@ -9124,7 +9126,7 @@ class BodyExtraction {
       if (pattern.kind == CasePattern::Kind::any) scan.catch_all = true;
       else if (pattern.kind == CasePattern::Kind::null) scan.covers_null = true;
       else if (pattern.kind == CasePattern::Kind::present) scan.covers_present = true;
-      else scan.covered.insert(pattern.code);
+      else if (pattern.kind == CasePattern::Kind::code) scan.covered.insert(pattern.code);
     }
 
     Type selector_pattern_type(const Type &written, const Location &at) {
@@ -9147,6 +9149,32 @@ class BodyExtraction {
       return resolve_annotation(written, at);
     }
 
+    std::shared_ptr<CasePattern::Slice> bind_slice_case(const Expression &arm, const Type &subject) {
+      const auto &program = declarations();
+      const bool concrete = program.slice_value(subject);
+      expect(concrete || (program.selector_abstraction(subject) &&
+                          subject.identity != program.selector_abstractions.range),
+             arm.at, "a mirrored slice pattern needs a Slice or AxisSelector subject");
+      auto pattern = std::make_shared<CasePattern::Slice>(CasePattern::Slice{
+          arm.selector_fields, arm.text == "..="});
+      size_t written = 0;
+      for (size_t field = 0; field < pattern->bindings.size(); ++field) {
+        if (!(arm.selector_fields & (1u << field))) continue;
+        const auto &binding = *arm.case_bindings.at(written++);
+        if (binding.declaration_kind.empty()) continue;
+        if (!binding.annotation && !concrete)
+          implementation_gap(binding.at, "an untyped slice field binding on an abstract selector");
+        const auto type = binding.annotation ? resolve_annotation(*binding.annotation, binding.at)
+                                             : program.schemas.at(subject.identity).fields[field].type;
+        expect(fixed_integer(brand_backing(type)) && type.kind != Type::opaque_brand,
+               binding.at, "a slice field pattern needs an integer type with its declared brand");
+        const auto local = declare(binding.at, binding.text, type, true, false, binding.fixed_binding, 0);
+        remember(binding, place_operand(body_.instance, local));
+        pattern->bindings[field] = &binding;
+      }
+      return pattern;
+    }
+
     CaseHeader bind_case_header(CaseScan &scan, const Expression &arm) {
       expect(arm.kind == Kind::case_arm && (arm.children.size() == 1 || arm.children.size() == 2),
              arm.at, "seed needs a case arm with a body");
@@ -9155,7 +9183,7 @@ class BodyExtraction {
         expect(ordinary_block(body) && !body.children.empty() && body.children.back()->direct_case_fallthrough,
                arm.at, "seed needs direct terminal fallthrough in an ordinary case arm");
       }
-      const bool direct_receiver = !arm.receiving && !arm.case_bindings.empty();
+      const bool direct_receiver = !arm.slice_case_pattern && !arm.receiving && !arm.case_bindings.empty();
       std::optional<Type> selector_member;
       CasePattern pattern;
       if (direct_receiver && declarations().selector_abstraction(scan.subject_type)) {
@@ -9168,7 +9196,8 @@ class BodyExtraction {
         expect(declarations().conforms_to(*selector_member, scan.subject_type), binding.at,
                "the concrete selector pattern cannot match this abstraction");
         pattern = {CasePattern::Kind::code, selector_member->identity};
-      } else if (direct_receiver) pattern = {CasePattern::Kind::present};
+      } else if (arm.slice_case_pattern) pattern = {CasePattern::Kind::slice};
+      else if (direct_receiver) pattern = {CasePattern::Kind::present};
       else if (arm.integer_case_pattern) {
         const auto literal = arm.annotation ? resolve_annotation(*arm.annotation, arm.at) : scan.subject_type;
         pattern = bind_integer_case_pattern(declarations(), scan.subject_type, literal, arm);
@@ -9177,7 +9206,9 @@ class BodyExtraction {
       const auto first_local = body_.instance.bindings.size();
       std::vector<size_t> payload_fields;
       scopes_.emplace_back();
-      if (selector_member) {
+      if (arm.slice_case_pattern) {
+        pattern.slice_pattern = bind_slice_case(arm, scan.subject_type);
+      } else if (selector_member) {
         const auto &binding = *arm.case_bindings.front();
         const auto local = declare(binding.at, binding.text, *selector_member, true, binding.read_only,
                                    binding.fixed_binding, 0);
