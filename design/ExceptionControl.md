@@ -1,8 +1,10 @@
 # CoD exception control and regional cleanup
 
-Design revision: 166 · Recorded: 2026-12-04 · Status: confirmed bounded exception, lifecycle, scope, defer and return contracts; full-scope control and live lexical input contracts; current implementation availability is recorded in the source capability reference.
+Design revision: 167 · Recorded: 2026-12-05 · Status: confirmed bounded exception, lifecycle, scope, defer and return contracts; full-scope control and live lexical input contracts; current implementation availability is recorded in the source capability reference.
 
 ## Design authority
+
+R167 applies the [range/slice split](DesignAuthorityRegistry.md#p-872) to [logical index bounds](#logical-index-bounds). R166 is **continued** for the original coordinate, public domain and zero-based shorthand. A fully bounded slice represents a stepped domain. [User decision](../CHANGELOG.md#h-range-slice-split-20261205)
 
 R166 generalizes the [bounds error report](#logical-index-bounds) under [P-871](DesignAuthorityRegistry.md#p-871). R165 is **continued** for the vector’s zero-based logical range, checked indexing policy and ordinary propagation. Libraries can pass the offending index and a bounded CoD range in their own coordinates. The existing index-and-length form denotes the zero-based half-open range. [User decision](../CHANGELOG.md#h-logical-index-bounds-20261204)
 
@@ -879,9 +881,9 @@ Acceptance requires default no-throws invocation, optional catch with normal cle
 
 ### Logical index bounds
 
-A library can write `throw IndexOutOfBoundsError(index, bounds)` with the offending index and an ordinary bounded CoD range. Evaluate the two operands once in written order. Preserve the index and the range’s `start`, `stop`, `stop_inclusive` and `step` according to their coordinate and advance types. The report gives the offending value and both limits in the public coordinates of the failed operation. For a stepped or descending domain, it retains the direction and step. A caller inspecting or reporting the failure after unwinding sees the original values, even if cleanup has changed the container.
+A library can write `throw IndexOutOfBoundsError(index, bounds)` with the offending index and either a `Range` or a fully bounded `Slice` describing the valid axis. An open slice requires the library to resolve its omitted endpoints first. Evaluate the two operands once in written order. Preserve the index, start, stop and endpoint convention, along with the slice’s step when present. The report gives the offending value and both limits in the public coordinates of the failed operation. For example, if the valid indices are 1, 3 and 5, the error can report `4` against `1 ..= 5 by 2`. For a dense interval, constructing the bounds requires only its coordinates. A caller inspecting or reporting the failure after unwinding sees the original values, even if cleanup has changed the container.
 
-`IndexOutOfBoundsError(index, length)` remains shorthand for the same failure with `0 .. length` as its domain. Builtin array and pack checks and the vector's logical check can use this form. A compiler can encode zero and the default step implicitly for that case. The general form needs enough information to recover the supplied range.
+`IndexOutOfBoundsError(index, length)` remains shorthand for the same failure with `0 .. length` as its domain. Builtin array and pack checks and the vector's logical check can use this form. A compiler can encode the zero lower bound and the exclusive stop convention implicitly in the shorthand. The general form preserves the supplied bounds, including whether they describe an interval or a stepped selection.
 
 For example, a sheet view exposes rows 101 through 120 inclusive. Its method writes `throw IndexOutOfBoundsError(row, first ..= last)` with all three coordinates of type `SheetRow`. Asking for row 100 reports `100` against `101 ..= 120` even though that row exists in the backing sheet. A one-based library can likewise report `0` against `1 ..= 3`, and a signed axis can report `-4` against `-3 ..= 2`. A zero-length vector reports the empty interval `0 .. 0`. Reporting an inclusive maximum uses its actual value, with no need to form its successor. Both constructors raise the same unchecked category. [Collection index domains](CollectionsAndBuiltinContainers.md#indexing-terminology) · [Range endpoints](RangedForAndGenerators.md#concrete-types-of-range-and-slice-literals)
 
