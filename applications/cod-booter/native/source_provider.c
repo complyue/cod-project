@@ -145,16 +145,18 @@ cod_native_status cod_native_source_file_received_impl(cod_native_SourceFile_bor
   return COD_NATIVE_OK;
 }
 
-cod_native_status cod_native_source_changed_error_impl(uint64_t *result) {
+cod_native_status cod_native_source_changed_error_impl(cod_native_SourceFile_borrow loan, uint64_t *result) {
+  if (!selected_file(loan)) return COD_NATIVE_BOUNDARY_ERROR;
   *result = source_error_number((cod_source_error){COD_SOURCE_CHANGED, 0});
   return COD_NATIVE_OK;
 }
 
-cod_native_status cod_native_publish_source_revision_impl(cod_native_SourceRevision_borrow loan) {
+cod_native_status cod_native_publish_source_revision_impl(cod_native_SourceRevision_borrow loan, uint64_t *result) {
   cod_source_revision *revision = selected_revision(loan);
   if (!revision || !revision->line_storage.bytes || revision->view.lines) return COD_NATIVE_BOUNDARY_ERROR;
   revision->view.lines = (const cod_source_span *)revision->line_storage.bytes;
   revision->view.line_count = revision->line_storage.used / sizeof(cod_source_span);
+  *result = 0;
   return COD_NATIVE_OK;
 }
 

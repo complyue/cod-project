@@ -57,7 +57,7 @@ proc fill_source_bytes(handle file:SourceFile in F, handle revision:SourceRevisi
             read_error <- read_source_bytes(file, revision, offset);
             if (read_error == 0:UInt64) {
                 val received <- source_file_received(file);
-                if (received == 0:UInt64) { (read_error <- source_changed_error()):void }
+                if (received == 0:UInt64) { (read_error <- source_changed_error(file)):void }
                 else { (offset <- offset + received):void }
             }
         }};
@@ -82,15 +82,15 @@ proc read_editable_source(handle revision:SourceRevision in S, handle path:Path 
     val rechecked <- inspect_source_file(file);
     if (rechecked != 0:UInt64) return rechecked;
     if (source_file_size(file) != size || source_file_modified_high(file) != modified_high ||
-        source_file_modified_low(file) != modified_low) return source_changed_error();
+        source_file_modified_low(file) != modified_low) return source_changed_error(file);
     return 0:UInt64
 }
 
 export proc prepare_source_revision(handle revision:SourceRevision in S, handle path:Path in P)
-    throws SourceOpenException where {owner S, const owner P} {
+    -> void throws SourceOpenException where {owner S, const owner P} {
     val read_error <- read_editable_source(revision, path);
     if (read_error != 0:UInt64) { throw SourceOpenException { os_error <- read_error } };
     val index_error <- build_source_index(revision);
     if (index_error != 0:UInt64) { throw SourceOpenException { os_error <- index_error } };
-    publish_source_revision(revision)
+    publish_source_revision(revision):void
 }

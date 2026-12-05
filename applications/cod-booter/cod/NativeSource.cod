@@ -26,8 +26,8 @@ export proc "C" allocate_source_bytes(handle revision:SourceRevision in S, size:
 export proc "C" read_source_bytes(handle file:SourceFile in F, handle revision:SourceRevision in S, offset:UInt64)
     -> UInt64 where {owner F, owner S};
 export proc "C" source_file_received(handle file:SourceFile in F) -> UInt64 where {const owner F};
-export proc "C" source_changed_error() -> UInt64;
-export proc "C" publish_source_revision(handle revision:SourceRevision in S) where {owner S};
+export proc "C" source_changed_error(handle file:SourceFile in F) -> UInt64 where {const owner F};
+export proc "C" publish_source_revision(handle revision:SourceRevision in S) -> UInt64 where {owner S};
 
 export func "C" source_index_bytes(
     here work(ref bytes:const SourceBytes in S) -> CompilerStatus,
