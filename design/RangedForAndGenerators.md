@@ -1,8 +1,10 @@
 # Ranged for-loops and synchronous generators
 
-Design revision: 32 · Recorded: 2026-12-05 · Status: selected generator/feedback syntax and checked forwarding; remaining scope, effect proofs and transport pending.
+Design revision: 33 · Recorded: 2026-12-05 · Status: selected generator/feedback syntax and checked forwarding; remaining scope, effect proofs and transport pending.
 
 ## Design authority
+
+R33 specifies [readonly builtin selector fields](DesignAuthorityRegistry.md#p-874). R32 is **continued** for typed reads, once-only construction and the zero-step exception. Whole-value replacement follows the ordinary rules for writable storage. [User decision](../CHANGELOG.md#h-readonly-selector-fields-20261205)
 
 R32 records [P-873](DesignAuthorityRegistry.md#p-873) for failure during slice construction. R31 is **continued** for literal classification and operand order. [User decision](../CHANGELOG.md#h-zero-slice-step-20261205)
 
@@ -94,6 +96,10 @@ Both uses visit 1, 3 and 5. Even an empty bounded slice retains its written endp
 | `m[.., j]` | `SliceValue[omitted, omitted, default]` on the first axis | The axis supplies both bounds and its default advance. |
 | `m[.. by -1, j]` | `SliceValue[omitted, omitted, Int64]` on the first axis | The axis supplies both bounds for reverse traversal. |
 | `m[lo .., j]` for `lo:UInt32(Row)` | `SliceValue[UInt32(Row), omitted, default]` on the first axis | The written start retains its row unit. |
+
+The fields of builtin `RangeValue` and `SliceValue` are readonly after construction. This includes each supplied endpoint, `stop_inclusive` and any supplied `step`. A loan of a field retains readonly access through forwarding. A value copy such as `val stride <- rows.step` has independent storage. Each library-defined conformer of `AxisSelector` retains its declared field-access rules.
+
+For a saved sheet selection, `rows.step <- 1:Int64` is a compile-time error even when `rows` is writable. To change the stride, use a whole-value transfer such as `rows <- first ..= last by next_step` with the same concrete slice type. The store takes place after construction succeeds. If `next_step` is zero, construction raises `InvalidSliceStepError` and the store is skipped. [Value storage](RegionalOwnership.md#val-locals-and-parameters) · [Zero-step rule](#intervals-and-stepped-selections)
 
 A `RangeValue` exposes `start`, `stop` and `stop_inclusive`. It has no step field or step type parameter. For either builtin value with both endpoints supplied, establish a common coordinate type using the existing identity and whole-type lossless rules. Preserve named units. If there is no unique coordinate type, the source must disambiguate it. For example, `1:SheetRow .. 4:SheetRow` supplies two branded coordinates. An annotated sibling or the receiving collection cannot brand a bare numeral. [Numeric brands](ScalarUnitsAndIndexTypes.md#numeric-and-opaque-brands)
 
