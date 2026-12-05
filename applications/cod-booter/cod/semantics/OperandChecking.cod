@@ -11205,7 +11205,8 @@ data ArithmeticChoice {
     left_kind:UInt8,
     right_kind:UInt8,
     builtin_kind:UInt8,
-    builtin_shadowed:bool,
+    builtin_shadows:UInt64,
+    enumerate_builtins:bool,
     competing:bool,
 }
 
@@ -11470,15 +11471,18 @@ func consider_arithmetic(facts:const OperandFacts in F, left:UInt64, right:UInt6
     if (left_match == 0:UInt8 || right_match == 0:UInt8) return 0:UInt8;
     val rank <- if (left_match == 2:UInt8 && right_match == 2:UInt8) { 2:UInt8 } else { 1:UInt8 };
     if (verify) {
-        if (rank == best.rank && (definition != best.definition || row != best.interface) &&
+        if (rank == best.rank && (definition != best.definition || row != best.interface ||
+            first.kind != best.left_kind || second.kind != best.right_kind) &&
             (rank == 2:UInt8 ||
              !more_specific_arithmetic(facts, left, right, best.left_kind, best.right_kind, first.kind, second.kind)))
             return ambiguous_value_call();
         return 0:UInt8
     };
-    if ((definition != no_node() || row != (no_node():InterfaceRow)) &&
-        first.kind == best.builtin_kind && (right == no_node() || second.kind == best.builtin_kind))
-        { (best.builtin_shadowed <- true):void };
+    if ((definition != no_node() || row != (no_node():InterfaceRow)) && builtin_numeric_kind(first.kind) &&
+        (right == no_node() || first.kind == second.kind)) {
+        val bit <- literal_element_bit(first.kind):UInt64;
+        (best.builtin_shadows <- with_operand_flag(best.builtin_shadows, bit, true)):void
+    };
     if (rank >= best.rank) { (best.competing <- rank == best.rank):void };
     if (rank > best.rank || (rank == 1:UInt8 && best.rank == rank &&
         more_specific_arithmetic(facts, left, right, first.kind, second.kind, best.left_kind, best.right_kind))) {
@@ -11537,15 +11541,42 @@ func scan_arithmetic_methods(nodes:const ExprNodes in N, links:const NameWork in
     return 0:UInt8
 }
 
-func consider_typed_builtin(facts:const OperandFacts in F, left:UInt64, right:UInt64,
+func builtin_arithmetic_width(index:UInt64) -> UInt8 {
+    return case index of {
+        0:UInt64 -> scalar_u8();
+        1:UInt64 -> scalar_u32();
+        2:UInt64 -> scalar_u64();
+        3:UInt64 -> scalar_i64();
+        4:UInt64 -> scalar_f32();
+        _ -> scalar_f64()
+    }
+}
+
+func consider_arithmetic_builtins(facts:const OperandFacts in F, left:UInt64, right:UInt64, operation:UInt8,
     best:ArithmeticChoice in R, verify:bool) -> UInt8 where {const owner F, owner R} {
-    if (best.builtin_kind == 0:UInt8 || best.builtin_shadowed) return 0:UInt8;
-    ref first = make OperatorOperand { kind <- best.builtin_kind; module <- 0:UInt64; identity <- 0:UInt64 };
-    ref second = make OperatorOperand {
-        kind <- if (right == no_node()) { 0:UInt8 } else { best.builtin_kind };
-        module <- 0:UInt64; identity <- 0:UInt64
+    if (!best.enumerate_builtins && best.builtin_kind == 0:UInt8) return 0:UInt8;
+    ref first = make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
+    ref second = make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
+    val unary <- right == no_node();
+    val count <- if (best.enumerate_builtins) { 6:UInt64 } else { 1:UInt64 };
+    val kind <- 0:UInt8;
+    val bit <- 0:UInt64;
+    val admitted <- false;
+    val problem <- 0:UInt8;
+    for (index in 0:UInt64 .. count) {
+        kind <- if (best.enumerate_builtins) { builtin_arithmetic_width(index) } else { best.builtin_kind };
+        admitted <- if (unary) {
+            kind == scalar_i64() || (operation == 2:UInt8 && floating_scalar(kind))
+        } else { operation != 5:UInt8 || !floating_scalar(kind) };
+        bit <- literal_element_bit(kind):UInt64;
+        if (admitted && best.builtin_shadows / bit % 2:UInt64 == 0:UInt64) {
+            first.kind <- kind;
+            second.kind <- if (unary) { 0:UInt8 } else { kind };
+            problem <- consider_arithmetic(facts, left, right, first, second, no_node(), (no_node()):InterfaceRow, best, verify);
+            if (problem != 0:UInt8) return problem
+        }
     };
-    return consider_arithmetic(facts, left, right, first, second, no_node(), (no_node()):InterfaceRow, best, verify)
+    return 0:UInt8
 }
 
 export func selected_arithmetic_call() -> UInt8 { return 1:UInt8 }
@@ -11581,15 +11612,8 @@ func prepare_arithmetic_operand(nodes:const ExprNodes in N, facts:OperandFacts i
         if (uses_c_record_storage(facts, actual)) return unsupported_product_layout();
         return check_bits_field_value(facts, actual, product, binds_local_storage(nodes, actual))
     };
-    if (facts[actual].kind == unresolved_integer()) {
-        val issue <- write_integer_operand(facts, actual, formal.kind, facts[actual].value_bits,
-            facts[actual].identity != 0:UInt64);
-        if (issue != 0:UInt8) return issue
-    };
-    if (facts[actual].kind == unresolved_decimal()) {
-        val decimal_issue <- finish_arithmetic_decimal(facts, actual, formal.kind);
-        if (decimal_issue != 0:UInt8) return decimal_issue
-    };
+    val literal_issue <- finish_arithmetic_numeral(facts, actual, formal.kind);
+    if (literal_issue != 0:UInt8) return literal_issue;
     val diagnostic <- require_typed_bits(nodes, facts, actual, facts[actual].kind);
     if (diagnostic != 0:UInt8) return diagnostic;
     if (argument != no_node()) {
@@ -11605,6 +11629,13 @@ func finish_arithmetic_decimal(facts:OperandFacts in F, at:UInt64, kind:UInt8) -
     set_result(facts, at, kind);
     facts[at].value_bits <- bits;
     facts[at].constant_value <- 1:UInt8;
+    return 0:UInt8
+}
+
+func finish_arithmetic_numeral(facts:OperandFacts in F, at:UInt64, kind:UInt8) -> UInt8 where {owner F} {
+    if (facts[at].kind == unresolved_integer())
+        return write_integer_operand(facts, at, kind, facts[at].value_bits, facts[at].identity != 0:UInt64);
+    if (facts[at].kind == unresolved_decimal()) return finish_arithmetic_decimal(facts, at, kind);
     return 0:UInt8
 }
 
@@ -11728,21 +11759,37 @@ func check_arithmetic_use(nodes:const ExprNodes in N, names:const NameBindings i
     ref choice = make ArithmeticChoice {
         definition <- no_node(); interface <- (no_node()):InterfaceRow;
         rank <- 0:UInt8; left_kind <- 0:UInt8; right_kind <- 0:UInt8; competing <- false;
-        builtin_kind <- typed_arithmetic_builtin(facts, left, right, operation); builtin_shadowed <- false;
+        builtin_kind <- typed_arithmetic_builtin(facts, left, right, operation);
+        builtin_shadows <- 0:UInt64; enumerate_builtins <- false;
     };
     val diagnostic <- scan_arithmetic_methods(nodes, links, facts, interfaces, published, left, right, family,
         predecessor, used, revision, choice, false);
     if (diagnostic != 0:UInt8) return diagnostic;
-    diagnostic <- consider_typed_builtin(facts, left, right, choice, false);
+    # The ordinary builtin alone takes its existing contextual route.
+    # Against a declaration, each applicable builtin width is a candidate.
+    val left_literal <- unconstrained_arithmetic_operand(facts, left);
+    val right_literal <- !unary && unconstrained_arithmetic_operand(facts, right);
+    choice.enumerate_builtins <- choice.rank != 0:UInt8 && (left_literal || right_literal) &&
+        (left_literal || builtin_numeric_kind(facts[left].kind)) &&
+        (unary || right_literal || builtin_numeric_kind(facts[right].kind));
+    diagnostic <- consider_arithmetic_builtins(facts, left, right, operation, choice, false);
     if (diagnostic != 0:UInt8) return diagnostic;
     if (choice.competing) {
         diagnostic <- scan_arithmetic_methods(nodes, links, facts, interfaces, published, left, right, family,
             predecessor, used, revision, choice, true);
         if (diagnostic != 0:UInt8) return diagnostic;
-        diagnostic <- consider_typed_builtin(facts, left, right, choice, true);
+        diagnostic <- consider_arithmetic_builtins(facts, left, right, operation, choice, true);
         if (diagnostic != 0:UInt8) return diagnostic
     };
     if (choice.definition == no_node() && choice.interface == (no_node():InterfaceRow)) {
+        if (choice.enumerate_builtins) {
+            diagnostic <- finish_arithmetic_numeral(facts, left, choice.left_kind);
+            if (diagnostic != 0:UInt8) return diagnostic;
+            if (!unary) {
+                diagnostic <- finish_arithmetic_numeral(facts, right, choice.right_kind);
+                if (diagnostic != 0:UInt8) return diagnostic
+            }
+        };
         if (unary) {
             diagnostic <- check_builtin_prefix_arithmetic(nodes, links, facts, at, left, operation, used, revision);
             return if (diagnostic != 0:UInt8 && previous) { missing_preceding_operator() } else { diagnostic }
@@ -15224,7 +15271,7 @@ func array_numerals_fit(evidence:const ArrayLiteralEvidence in E, backing:UInt8)
         (!evidence.has_negative || integer_literal_fits(evidence.largest_negative, true, backing)))
 }
 
-func array_element_bit(kind:UInt8) -> UInt32 {
+func literal_element_bit(kind:UInt8) -> UInt32 {
     if (kind == scalar_u8()) return 1:UInt32;
     if (kind == scalar_u32()) return 2:UInt32;
     if (kind == scalar_u64()) return 4:UInt32;
@@ -15242,7 +15289,7 @@ func array_candidate_bit(evidence:const ArrayLiteralEvidence in E, head:UInt8, e
     if ((head != 0:UInt8 && head != expected) ||
         (evidence.typed != 0:UInt8 && !accepts_numeric_widening(evidence.typed, expected)) ||
         !array_numerals_fit(evidence, interface_scalar(expected))) return 0:UInt32;
-    return array_element_bit(expected)
+    return literal_element_bit(expected)
 }
 
 func array_literal_element_types(evidence:const ArrayLiteralEvidence in E, head:UInt8) -> UInt32
@@ -15256,7 +15303,7 @@ func array_literal_element_types(evidence:const ArrayLiteralEvidence in E, head:
 
 func array_literal_argument_problem(facts:const OperandFacts in F, literal:UInt64, element:UInt8, backing:UInt8) -> UInt8
     where {const owner F} {
-    val bit <- array_element_bit(element);
+    val bit <- literal_element_bit(element);
     if (bit == 0:UInt32 || facts[literal].array_literal_elements / bit % 2:UInt32 == 0:UInt32) return wrong_operand_type();
     val count <- facts[literal].value_bits;
     if (count != 0:UInt64 && !positive_integer_fits(count - 1:UInt64, backing)) return array_literal_index_limit();

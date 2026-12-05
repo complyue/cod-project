@@ -3461,37 +3461,86 @@ class BodyExtraction {
       return true;
     }
 
-    bool typed_eager_builtin_wins(const Expression &expr, std::string_view operation,
-                                   std::span<const size_t> methods, const std::vector<Type> &actuals) const {
-      if (!std::ranges::all_of(actuals, [](const Type &type) { return integral(type) || floating(type); }) ||
-          (operation != "+" && operation != "-" && operation != "*" && operation != "/" && operation != "%"))
-        return false;
-      const auto builtin = eager_types(operation, actuals);
-      if (!builtin.error.empty()) return false;
-      const auto same_builtin_types = [&](const std::vector<Type> &types) {
-        return std::ranges::all_of(types, [&](const Type &type) { return type == builtin.operand; });
+    std::optional<Type> preferred_eager_builtin(const Expression &expr, std::string_view operation,
+        std::span<const size_t> methods, const std::vector<Type> &actuals, const CallNumerals *numerals) const {
+      if (operation != "+" && operation != "-" && operation != "*" && operation != "/" && operation != "%")
+        return {};
+      const auto &program = declarations();
+      const auto literal_at = [&](size_t i) {
+        return numerals && numerals->contains(i);
       };
-      // An exact declaration shadows this builtin in the visible family.
-      // Any declared method exact on the actuals also outranks a widening builtin.
-      for (const auto id : methods) {
-        const auto &method = extraction_.method(id);
-        if (same_builtin_types(method.parameters) || std::ranges::equal(method.parameters, actuals)) return false;
-      }
-      if (same_builtin_types(actuals)) return true;
+      for (size_t i = 0; i < actuals.size(); ++i)
+        if (!literal_at(i) && !integral(actuals[i]) && !floating(actuals[i])) return {};
 
-      bool dominates_all = true;
-      for (const auto id : methods) {
-        const auto &method = extraction_.method(id);
-        const bool method_is_narrower = std::ranges::all_of(method.parameters,
-            [&](const Type &type) { return widens(type, builtin.operand); });
-        if (method_is_narrower) return false;
-        const bool builtin_is_narrower = std::ranges::all_of(method.parameters,
-            [&](const Type &type) { return widens(builtin.operand, type); });
-        dominates_all = dominates_all && builtin_is_narrower;
+      struct BuiltinMatch { Type width; bool exact; };
+      std::vector<BuiltinMatch> builtins;
+      const auto add_builtin = [&](const Type &width) {
+        const bool shadows = std::ranges::any_of(methods, [&](size_t id) {
+          return std::ranges::all_of(extraction_.method(id).parameters, [&](const Type &formal) { return formal == width; });
+        });
+        if (shadows) return;
+        bool exact = true;
+        for (size_t i = 0; i < actuals.size(); ++i) {
+          if (literal_at(i)) {
+            const auto &literal = numerals->at(i);
+            if (!fits_numeric_formal(literal, width)) return;
+            if (const auto *decimal = std::get_if<const Expression *>(&literal);
+                decimal && !floating_literal_bits(**decimal, width)) return;
+          } else {
+            if (!widens(actuals[i], width)) return;
+            exact &= actuals[i] == width;
+          }
+        }
+        builtins.push_back({width, exact});
+      };
+      if (numerals) {
+        for (const auto kind : {Type::uint8, Type::uint32, Type::uint64, Type::integer, Type::float32, Type::float64}) {
+          const Type width{kind};
+          const auto allowed = eager_types(operation, std::vector<Type>(actuals.size(), width));
+          if (allowed.error.empty()) add_builtin(width);
+        }
+      } else {
+        const auto builtin = eager_types(operation, actuals);
+        if (builtin.error.empty()) add_builtin(builtin.operand);
       }
-      if (!dominates_all)
-        fail(expr.at, "ambiguous builtin and declared methods for " + overload_name(expr, extraction_.method(methods.front())));
-      return true;
+      if (builtins.empty()) return {};
+
+      const auto matches_exactly = [&](size_t id) {
+        return matches_fixed_inputs(program, extraction_.method(id), actuals, false, &expr, numerals);
+      };
+      const bool exact = std::ranges::any_of(builtins, &BuiltinMatch::exact) ||
+                         std::ranges::any_of(methods, matches_exactly);
+      std::erase_if(builtins, [&](const BuiltinMatch &candidate) { return exact && !candidate.exact; });
+      if (builtins.empty()) return {};
+
+      const auto preferred = [&](auto left_at, auto right_at) {
+        bool narrower = false;
+        for (size_t i = 0; i < actuals.size(); ++i) {
+          if (literal_at(i)) continue;
+          if (!widens(left_at(i), right_at(i))) return false;
+          narrower |= left_at(i) != right_at(i);
+        }
+        return narrower;
+      };
+      const auto formal_at = [&](size_t id) {
+        return [&, id](size_t i) -> const Type & { return extraction_.method(id).parameters[i]; };
+      };
+      const auto width_at = [](const Type &width) {
+        return [&width](size_t) -> const Type & { return width; };
+      };
+      for (const auto &candidate : builtins) {
+        const auto all_builtins = std::ranges::all_of(builtins, [&](const BuiltinMatch &other) {
+          return candidate.width == other.width || preferred(width_at(candidate.width), width_at(other.width));
+        });
+        if (all_builtins && std::ranges::all_of(methods, [&](size_t id) {
+              return (exact && !matches_exactly(id)) || preferred(width_at(candidate.width), formal_at(id));
+            })) return candidate.width;
+      }
+      for (const auto id : methods)
+        if ((!exact || matches_exactly(id)) && std::ranges::all_of(builtins, [&](const BuiltinMatch &candidate) {
+              return preferred(formal_at(id), width_at(candidate.width));
+            })) return {};
+      fail(expr.at, "ambiguous builtin and declared methods for " + overload_name(expr, extraction_.method(methods.front())));
     }
 
     static const Expression &written_argument(const Expression &argument) {
@@ -4321,8 +4370,13 @@ class BodyExtraction {
             fail(expr.at, "no applicable predecessor for '" + expr.text + "'");
           return scalar_operation(expr, types, operation);
         }
-        if (!unresolved && typed_eager_builtin_wins(expr, operation, candidates, types))
+        if (const auto builtin = preferred_eager_builtin(expr, operation, candidates, types, unresolved)) {
+          for (const auto &[ordinal, numeral] : numerals) {
+            const auto &source = *expr.children[ordinal];
+            types[ordinal] = remember(source, prepared_numeral(source, numeral, *builtin)).type;
+          }
           return scalar_operation(expr, types, operation);
+        }
         operator_method = rank_overload(extraction_.declarations_, expr, selected->methods.front(),
                                         std::move(candidates), types, unresolved);
         const auto &method = extraction_.method(*operator_method);
