@@ -5,7 +5,6 @@ using "./../NativeSource.cod" {
 };
 using "./../NativeModuleInputs.cod" {
     DirectoryStorageException, BundledDirectory, BundledDirectoryException, bundled_directory_use,
-    probe_package_module, prepare_package_module,
 };
 using "./../NativeDiagnostics.cod" {
     DiagnosticDestination, DiagnosticRuns, diagnostic_budget_full, PackageDiagnosticKind,
@@ -20,12 +19,13 @@ using "./PackageDiagnostics.cod" {
 using "./../SourceStorage.cod" SourceBytes;
 using "std:text-storage" { utf8_size, utf8_byte };
 using "./ModulePaths.cod" { module_target_length, write_module_target };
+using "./PathComposition.cod" { joined_path_length, write_joined_path };
 using "./../syntax/ParserStorage.cod" no_node;
 using "./PackageInputs.cod" { PackageInputs, PackageSourceRoots };
 using "./../StringTable.cod" StringTable;
 using "./LoadPackageInputs.cod" load_package_inputs;
 using "./PackageModuleResolution.cod" {
-    probe_package_roots, absent_module,
+    probe_package_roots, probe_module_entry, prepare_module_entry, absent_module,
     PackageResolution { MissingModule, SearchFailed, AmbiguousModule, PackageModule },
 };
 
@@ -94,37 +94,6 @@ proc load_for_edge(
     }
 }
 
-func claim_length(
-    root:const SourceBytes in R, first:UInt64, past:UInt64,
-    spelling:const SourceBytes in F, start:UInt64, end:UInt64)
-    -> UInt64 where {const owner R, const owner F} {
-    if (first >= past || past > root.size || root[first] != 47:UInt8 ||
-        start >= end || end > spelling.size || spelling[start] == 47:UInt8)
-        return 0:UInt64;
-    for (at in first .. past) { if (root[at] == 0:UInt8) return 0:UInt64 };
-    for (at in start .. end) { if (spelling[at] == 0:UInt8) return 0:UInt64 };
-    val separator <- if (root[past - 1:UInt64] == 47:UInt8) { 0:UInt64 } else { 1:UInt64 };
-    val prefix <- past - first;
-    val name <- end - start;
-    val limit <- 18446744073709551615:UInt64 - separator;
-    if (name > limit || prefix > limit - name) return 0:UInt64;
-    return prefix + separator + name
-}
-
-func write_claim(
-    target:SourceBytes in T, root:const SourceBytes in R, first:UInt64, past:UInt64,
-    spelling:const SourceBytes in F, start:UInt64, end:UInt64)
-    -> void where {owner T, const owner R, const owner F} {
-    for (at in first .. past) { (target[at - first] <- root[at]):void };
-    val next <- past - first;
-    if (root[past - 1:UInt64] != 47:UInt8) {
-        target[next] <- 47:UInt8;
-        (next <- next + 1:UInt64):void
-    };
-    for (at in start .. end) { (target[next + (at - start)] <- spelling[at]):void };
-    return
-}
-
 proc report_claims(
     handle opened:SourceRevision in S, handle diagnostic:DiagnosticDestination in D,
     kind:PackageDiagnosticKind, keys:const SourceBytes in G,
@@ -135,14 +104,14 @@ proc report_claims(
                               const owner E, const owner L, const owner R} {
     val start <- edge.spelling_first;
     val end <- spelling.size;
-    val left_length <- claim_length(left, left_first, left_past, spelling, start, end);
-    val right_length <- claim_length(right, right_first, right_past, spelling, start, end);
+    val left_length <- joined_path_length(left, left_first, left_past, spelling, start, end);
+    val right_length <- joined_path_length(right, right_first, right_past, spelling, start, end);
     if (left_length == 0:UInt64 || right_length == 0:UInt64) return ScratchFailed;
     try {
         ref candidate = make SourceBytes(left_length, 0:UInt8);
         ref other = make SourceBytes(right_length, 0:UInt8);
-        write_claim(candidate, left, left_first, left_past, spelling, start, end);
-        write_claim(other, right, right_first, right_past, spelling, start, end);
+        write_joined_path(candidate, left, left_first, left_past, spelling, start, end);
+        write_joined_path(other, right, right_first, right_past, spelling, start, end);
         return report_package_path(opened, diagnostic, kind, 0:UInt64, edge.first, edge.past,
             keys, edge.importer_first, edge.importer_past, spelling, start, edge.spelling_past, candidate, other, run)
     } catch (error:const OutOfMemoryError) {
@@ -167,7 +136,7 @@ proc finish_package_lookup(
     val start <- edge.spelling_first;
     val end <- spelling.size;
     val length <- bundle.size;
-    val probe <- probe_package_module(bundle, 0:UInt64, length, spelling, start, end);
+    val probe <- probe_module_entry(bundle, 0:UInt64, length, spelling, start, end);
     if (probe != 0:UInt64 && probe != absent_module())
         return lookup_failure(report_package_issue(
             opened, diagnostic, PackageLookupFailure, probe, keys, spelling, edge, run));
@@ -181,12 +150,12 @@ proc finish_package_lookup(
             if (shadow != Complete) return shadow;
             if (diagnostic_budget_full(run)) return DiagnosticsIncomplete
         };
-        error <- prepare_package_module(destination, paths, first, past, spelling, start, end)
+        error <- prepare_module_entry(destination, paths, first, past, spelling, start, end)
     } else {
         if (probe == absent_module())
             return lookup_failure(report_package_issue(
                 opened, diagnostic, PackageMissing, 0:UInt64, keys, spelling, edge, run));
-        error <- prepare_package_module(destination, bundle, 0:UInt64, length, spelling, start, end)
+        error <- prepare_module_entry(destination, bundle, 0:UInt64, length, spelling, start, end)
     };
     if (error != 0:UInt64) return lookup_failure(report_package_issue(
         opened, diagnostic, PackageLookupFailure, error, keys, spelling, edge, run));
@@ -232,7 +201,7 @@ proc prepare_resolved_module(
 
 proc resolve_bundled_module(handle destination:PathOwner in P, bundle:const SourceBytes in B,
     module:const SourceBytes in M) -> CompilerStatus where {owner P, const owner B, const owner M} {
-    val prepared <- prepare_package_module(destination, bundle, 0:UInt64, bundle.size, module, 0:UInt64, module.size);
+    val prepared <- prepare_module_entry(destination, bundle, 0:UInt64, bundle.size, module, 0:UInt64, module.size);
     return if (prepared == 0:UInt64) { Complete } else { OpenFailed }
 }
 

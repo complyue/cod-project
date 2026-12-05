@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Compose package lookup and diagnostic paths in CoD
+
+<a id="k-cod-package-path-composition-20261205"></a>
+**K-COD-PACKAGE-PATH-COMPOSITION-20261205.** A shared bounded CoD join supplies package probes, selected paths, staging discovery and claim text. Native lookup receives the completed spelling. The hosted compiler checks nested importer-relative and logical selection, symlink and dangling claims, ambiguity, bundled fallback and output preservation on rejection. [Implementation profile](applications/cod-booter/docs/ModuleGraph.md#using-bundled-filesystem-paths) · [P-864](design/DesignAuthorityRegistry.md#p-864)
+
 ## 2026-12-05 — Choose one numeric default for a builtin arithmetic pair
 
 <a id="k-common-arithmetic-numeric-defaults-20261205"></a>
