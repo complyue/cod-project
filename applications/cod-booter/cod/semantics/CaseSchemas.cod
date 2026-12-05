@@ -4341,9 +4341,13 @@ func prepare_indexed_sum_formal_copy(nodes:const ExprNodes in N, names:const Nam
         names[input].kind != formal_binding()) return false;
     val formal <- names[input].declaration;
     if (formal >= input) return false;
-    ref source = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
+    val source_module <- 0:UInt64;
+    val source_identity <- no_node();
     case facts[formal] of {
-        CaseSumFormal { val nullable <-, val value_type <-, } | !nullable -> { (source <- value_type):void };
+        CaseSumFormal { val nullable <-, val value_type <-, } | !nullable -> {
+            source_module <- value_type.defining_module;
+            (source_identity <- value_type.identity):void
+        };
         _ -> { return false }
     };
     ref loan = make IndexedCaseLoan {
@@ -4355,7 +4359,7 @@ func prepare_indexed_sum_formal_copy(nodes:const ExprNodes in N, names:const Nam
             target) == (NoLexicalArray:LexicalArrayAccess) &&
         !describe_indexed_case_loan(nodes, names, selected, interfaces, published, destination,
             used, revision, sum_type(), ReferenceFormal, loan, target)) return false;
-    if (target.identity != source.identity || target.defining_module != source.defining_module) return false;
+    if (target.identity != source_identity || target.defining_module != source_module) return false;
     remember_indexed_aggregate_destination(nodes, facts, destination, transfer, input, loan, target);
     return true
 }

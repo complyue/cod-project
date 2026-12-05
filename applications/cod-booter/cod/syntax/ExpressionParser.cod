@@ -3173,7 +3173,8 @@ func append_transfer(nodes:ExprNodes in A, result:ParseResult in R, operands:con
         append_argument(nodes, result, index_first, syntax_past(nodes, result.used, indexed.index),
             result.root, indexed.index, false, index_first);
         if (result.diagnostic != 0:UInt8) return;
-        (arguments = make LinkTo { node <- make NodeId { revision <- result.revision; index <- result.root } }):void
+        arguments = make LinkTo { node <- make NodeId { revision <- result.revision; index <- result.root } };
+        {}
     };
     append_syntax_node(nodes, result, first, past, make Transfer {
         operands <- operands; indexed_callee <- callee; indexed_arguments <- arguments
