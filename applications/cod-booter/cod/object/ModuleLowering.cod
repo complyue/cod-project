@@ -1,3 +1,4 @@
+using "./InitializationChecking.cod" publish_initialization_commands;
 using "./DbmrObjectPlan.cod" { DbmrRecipes, DbmrOperationPlan, DbmrOperationPlans, first_dbmr_operation, prepare_dbmr_operations };
 using "./NativeCommands.cod" { NativeCommand, DbmrSchemaIds, dbmr_open, dbmr_publish };
 using "./NativeCommands.cod" { array_literal, array_literal_element, array_literal_text };
@@ -35,7 +36,7 @@ using "./AggregateObjectPlan.cod" {
         DeliverBitsResult, SnapshotBitsReturn, ReceiveBitsCall, AdditionCopies, SnapshotProductArgument, SnapshotProductLocal,
         ConstructReferenceRecord, ReadProductRootReceiver, RetainRecordLoan, ReceiveBackedProduct, ProjectStoredReference,
         InitializeStoredReference, InitializeBitsField, ReceiveBitsFields, ReceiveBitsField,
-        ProjectBitsField, ProjectRecordField, ConstructArray, IndexArray, ReplaceBits, GenericOperationCopy, GenericOperationLayout, GenericOfferLayout, GenericArrayLayout, GenericElementTransfer, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField, MeasureRawLayout, FitArrayExtent, FitFixedExtent
+        ProjectBitsField, ProjectRecordField, ConstructArray, IndexArray, ReplaceBits, GenericOperationCopy, GenericOperationLayout, GenericOfferLayout, GenericArrayLayout, GenericManagedArrayLayout, GenericElementTransfer, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField, MeasureRawLayout, FitArrayExtent, FitFixedExtent
     }
 };
 using "./../semantics/OperandChecking.cod" { unsigned_conversion_extent, scalar_representation, unresolved_integer };
@@ -55,7 +56,7 @@ using "./../semantics/AggregateSchemas.cod" AggregateFacts;
 using "./../semantics/GenericTypes.cod" Products;
 using "./../semantics/GenericBodyChecking.cod" {
     GenericPlace, GenericWord, GenericIndexedPlace, GenericObjectBodies, GenericBodyOperations, GenericBodyOperation {
-        AllocateGenericProduct, RetainGenericArray, BindGenericPointer, TransferGenericValue, AccessGenericOffer, RunGenericRange, TransferGenericElement, SelectGenericComparison, SelectGenericPointer, SelectGenericArrayFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
+        AllocateGenericProduct, RetainGenericLoan, ConstructGenericManagedArray, BindGenericPointer, TransferGenericValue, AccessGenericOffer, RunGenericRange, TransferGenericElement, SelectGenericComparison, SelectGenericPointer, SelectGenericArrayFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
     },
 };
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFacts;
@@ -4582,14 +4583,8 @@ func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, link
         };
         selection <- new_slot(plan);
         presence <- new_slot(plan);
-        emit(code, plan, allocate_words(), selection, fitted_descriptor_words());
-        emit(code, plan, pass_argument(), manager, 0:UInt64);
-        emit(code, plan, pass_argument(), view, 0:UInt64);
-        emit(code, plan, pass_argument(), slot(length), 0:UInt64);
-        emit(code, plan, pass_argument(), selection, 0:UInt64);
         val callee <- if (facts[at].object_callee == no_node()) { plan.function_base + claim } else { (facts[at].object_callee) };
-        command(code, plan, invoke_function(), callee, presence, call_category(), call_site());
-        propagate_invocation_failure(code, plan, state, presence, no_node());
+        invoke_managed_claim(code, plan, state, callee, manager, view, slot(length), selection, presence)
     };
     val fill_value <- no_node();
     if (fill != no_node()) {
@@ -4689,6 +4684,18 @@ func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, link
         stride, alignment, data_offset, layout, c_layout, packed_byte, false, false);
     finish_block(code, plan, state, ready);
     position(code, plan, state, ready)
+}
+
+func invoke_managed_claim(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    callee:UInt64, manager:UInt64, view:UInt64, count:UInt64, selection:UInt64, presence:UInt64)
+    -> void where {owner C, owner P, owner R} {
+    emit(code, plan, allocate_words(), selection, fitted_descriptor_words());
+    emit(code, plan, pass_argument(), manager, 0:UInt64);
+    emit(code, plan, pass_argument(), view, 0:UInt64);
+    emit(code, plan, pass_argument(), count, 0:UInt64);
+    emit(code, plan, pass_argument(), selection, 0:UInt64);
+    command(code, plan, invoke_function(), callee, presence, call_category(), call_site());
+    propagate_invocation_failure(code, plan, state, presence, no_node())
 }
 
 func initialize_managed_storage(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
@@ -5559,8 +5566,8 @@ func lower_generic_place(code:NativeCommands in C, plan:NativePlan in P, state:L
     val base <- if (place.address) { (generic_reference(code, plan, state, binding, controller, false)):UInt64 } else { binding };
     if (place.offset == no_node()) return base;
     val field <- new_slot(plan);
-    if (place.indirect && (place.nullable_field || place.array_reference_field)) {
-        val extent <- if (place.array_reference_field) { 16:UInt64 } else { 1:UInt64 };
+    if (place.indirect && (place.nullable_field || place.required_reference_extent != 0:UInt64)) {
+        val extent <- if (place.nullable_field) { 1:UInt64 } else { (place.required_reference_extent) };
         access_record_reference(code, plan, state, base, field, no_node(), controller,
             place.offset, place.offset32, place.offset64, extent, extent, extent, place.nullable_field);
         return field
@@ -5611,7 +5618,7 @@ func lower_generic_pointer_store(code:NativeCommands in C, plan:NativePlan in P,
     frame:const GenericFrame in F, destination:const GenericPlace in A, input:const GenericPlace in A)
     -> void where {owner C, owner P, owner R, const owner F, const owner A} {
     val operand <- lower_generic_place(code, plan, state, frame, input);
-    if (destination.nullable_field || destination.array_reference_field) {
+    if (destination.nullable_field || destination.required_reference_extent != 0:UInt64) {
         val controller <- generic_controller(frame, destination.owner_formal);
         val base <- generic_reference(code, plan, state, frame.base + destination.slot, controller, false);
         val field <- new_slot(plan);
@@ -5824,6 +5831,42 @@ func lower_generic_offer(code:NativeCommands in C, plan:NativePlan in P, state:L
     }
 }
 
+func lower_generic_managed_array(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    frame:const GenericFrame in F, manager:const GenericPlace in A, fill:const GenericPlace in A,
+    result:UInt64, count:UInt64, owner_formal:UInt64, callee:UInt64, source_offset:UInt64, raw:bool,
+    stride:UInt64, alignment:UInt64, layout:UInt64, words:UInt64)
+    -> void where {owner C, owner P, owner R, const owner F, const owner A} {
+    val controller <- generic_controller(frame, owner_formal);
+    if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+    val selected_manager <- lower_generic_place(code, plan, state, frame, manager);
+    val locator <- generic_reference(code, plan, state, selected_manager, controller, true);
+    val view <- new_slot(plan);
+    val unused_chain <- new_slot(plan);
+    emit(code, plan, word_constant(), unused_chain, 0:UInt64);
+    write_storage_owner_view(code, plan, view, controller, unused_chain);
+    val selection <- new_slot(plan);
+    val present <- new_slot(plan);
+    invoke_managed_claim(code, plan, state, callee, locator, view, frame.base + count, selection, present);
+    val initial <- no_node();
+    if (!raw) {
+        val target <- lower_generic_place(code, plan, state, frame, fill);
+        initial <- target;
+        if (layout != no_node()) {
+            initial <- new_slot(plan);
+            emit(code, plan, allocate_words(), initial, words);
+            copy_bits_between_placements(code, plan, state, initial, target, layout,
+                no_node(), generic_controller(frame, fill.owner_formal))
+        } else { if (fill.address) {
+            initial <- new_slot(plan);
+            emit(code, plan, if (stride == 1:UInt64) { load_byte() } else { load_target() }, initial, target)
+        } }
+    };
+    val storage <- new_slot(plan);
+    initialize_managed_storage(code, plan, state, storage, selection, present, view, frame.base + count, initial, source_offset,
+        stride, alignment, 16:UInt64, layout, no_node(), stride == 1:UInt64, layout != no_node());
+    command(code, plan, region_locator(), frame.base + result, controller, storage, 0:UInt64)
+}
+
 func lower_generic_operations(operations:const GenericBodyOperations in O,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, frame:const GenericFrame in F,
     first:UInt64, past:UInt64) -> void where {const owner O, owner C, owner P, owner R, const owner F} {
@@ -5842,10 +5885,19 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
                 val size32 <-, val align32 <-, val size64 <-, val align64 <-, } ->
                 lower_generic_allocation(code, plan, state, frame, slot, words, owner_role, source_offset,
                     size32, align32, size64, align64);
-            RetainGenericArray { val slot <-, val input <-, } -> {
+            RetainGenericLoan { val slot <-, val input <-, } -> {
                 operand <- lower_generic_place(code, plan, state, frame, input);
                 controller <- generic_controller(frame, input.owner_formal);
                 emit(code, plan, copy_word(), frame.base + slot, generic_reference(code, plan, state, operand, controller, true))
+            };
+            ConstructGenericManagedArray { val slot <-, val manager <-, val count <-, val fill <-, val raw <-, val owner_formal <-,
+                val callee <-, val source_offset <-, } -> {
+                case state.aggregates[frame.copy_first + at] of {
+                    GenericManagedArrayLayout { val stride <-, val alignment <-, val layout <-, val words <-, } ->
+                        lower_generic_managed_array(code, plan, state, frame, manager, fill, slot, count, owner_formal,
+                            callee, source_offset, raw, stride, alignment, layout, words);
+                    _ -> { plan.diagnostic <- invalid_native_module(); return }
+                }
             };
             BindGenericPointer { val destination <-, val input <-, } ->
                 lower_generic_pointer_store(code, plan, state, frame, destination, input);
@@ -10054,8 +10106,12 @@ func lower_generic_units(bodies:const GenericObjectBodies in G, operations:const
         plan.function_base <- bodies[at].method.ordinal;
         plan.labels <- 0:UInt64;
         plan.slots <- slot(0:UInt64);
+        plan.initialization_notes <- false;
+        plan.initialization_obligations <- false;
         lower_generic_method(operations, bodies, at, copy_first, code, plan, state);
         if (plan.diagnostic != 0:UInt8) { ordinary.diagnostic <- plan.diagnostic; return false };
+        if (plan.initialization_obligations) { ordinary.diagnostic <- invalid_native_module(); return false };
+        if (plan.initialization_notes) { publish_initialization_commands(code, units[at].command_first, plan) };
         units[at].command_past <- plan.used;
         units[at].labels <- plan.labels;
         (units[at].slots <- plan.slots):void

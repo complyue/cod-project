@@ -18,7 +18,7 @@ using "./../graph/ModuleExportStorage.cod" {
 };
 using "./../semantics/DeclarationTypes.cod" DeclaredType;
 using "./../semantics/GenericTypes.cod" { Products, TypeKey, TypeCategory { BitsNominal } };
-using "./../semantics/GenericBodyChecking.cod" { GenericBodyOperations, GenericBodyOperation { AccessGenericOffer, TransferGenericValue, TransferGenericElement, ReturnGenericLayout, ReturnGenericArrayLayout, SelectGenericArrayFit } };
+using "./../semantics/GenericBodyChecking.cod" { GenericBodyOperations, GenericBodyOperation { AccessGenericOffer, ConstructGenericManagedArray, TransferGenericValue, TransferGenericElement, ReturnGenericLayout, ReturnGenericArrayLayout, SelectGenericArrayFit } };
 using "./../semantics/NameResolution.cod" { NameWork, record_type, named_region_schema, array_type, builtin_void, builtin_u8, builtin_u32, builtin_u64, closed_product_binding };
 using "./../semantics/NameResolution.cod" TypeAssertionSelection { FittedArrayHead };
 using "./../semantics/NativeDeclarations.cod" {
@@ -118,6 +118,7 @@ export data ObjectAggregateOperation =
     GenericOfferLayout { offset32:UInt64, offset64:UInt64, } |
     GenericElementTransfer { stride:UInt64, layout:UInt64, destination_max:UInt64, source_max:UInt64, } |
     GenericArrayLayout { stride:UInt64, alignment:UInt64, } |
+    GenericManagedArrayLayout { stride:UInt64, alignment:UInt64, layout:UInt64, words:UInt64, } |
     CopyProduct { first:UInt64, past:UInt64, commands:UInt64, backed_size:UInt64, backed_align:UInt64, } |
     CopySum { first:UInt64, past:UInt64, commands:UInt64, backed_size:UInt64, backed_align:UInt64, } |
     CopyAlternative { first:UInt64, past:UInt64, } |
@@ -447,6 +448,12 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
             GenericElementTransfer { val layout <-, } -> {
                 if (layout != no_node()) {
                     (commands <- add_commands(commands, copy_command_count(plans, layout))):void
+                }
+            };
+            GenericManagedArrayLayout { val layout <-, } -> {
+                if (layout != no_node()) {
+                    copy <- copy_command_count(plans, layout);
+                    (commands <- add_commands(commands, add_commands(copy, add_commands(copy, copy)))):void
                 }
             };
             GenericOperationCopy { val layout <-, } -> {
@@ -913,6 +920,7 @@ func prepare_generic_aggregates(operations:const GenericBodyOperations in O, use
     };
     val recipe <- no_node();
     val bytes <- 0:UInt64;
+    val words <- 0:UInt64;
     val destination_max <- 0:UInt64;
     val source_max <- 0:UInt64;
     for (at in 0:UInt64 .. used) {
@@ -965,6 +973,22 @@ func prepare_generic_aggregates(operations:const GenericBodyOperations in O, use
             AccessGenericOffer { val module <-, val record <-, val field <-, val ordinal <-, } -> {
                 if (!plan_generic_offer_layout(layouts, interfaces, prefixes, plans, graph,
                     first + at, module, record, field, ordinal)) return false
+            };
+            ConstructGenericManagedArray { val element <-, val raw <-, } -> {
+                nominal.kind <- element.type_kind;
+                nominal.defining_module <- if (element.module == prefixes.module) { 0:UInt64 } else { (element.module) };
+                nominal.identity <- element.identity;
+                if (!read_array_element_layout(nominal, layouts, interfaces, prefixes.imported, graph)) return false;
+                recipe <- no_node();
+                words <- 0:UInt64;
+                if (!raw && nominal.kind == sum_type()) {
+                    recipe <- copy_layout(nominal, interfaces, local_types, prefixes, plans);
+                    words <- object_extent(nominal, layouts, interfaces, prefixes.imported);
+                    if (recipe == no_node() || words == 0:UInt64) return false
+                };
+                (plans[first + at] <- make GenericManagedArrayLayout {
+                    stride <- graph.size32; alignment <- graph.align32; layout <- recipe; words <- words
+                }):void
             };
             SelectGenericArrayFit { val element <-, } -> {
                 if (!plan_generic_array_layout(element, nominal, graph, layouts, interfaces, prefixes, plans, first + at)) return false
