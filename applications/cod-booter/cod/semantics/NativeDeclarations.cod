@@ -1698,10 +1698,6 @@ export data SuppliedView =
     PendingArrayConstruction { inputs:ArrayConstructionInputs, } |
     ManagedVectorClaim { definition:UInt64, } |
     PendingManagedArrayConstruction { inputs:ArrayConstructionInputs, reuser:UInt64, claim:UInt64, } |
-    PreparedManagedArrayConstruction {
-        requested:UInt64, placement:UInt64, length:UInt64, fill:UInt64, owner_site:UInt64,
-        member:UInt64, reuser:UInt64, claim:UInt64,
-    } |
     BoundGenericCall { header:UInt64, past:UInt64, arguments:UInt64, } |
     SuppliedArrayView { type_module:UInt64, type_identity:UInt64, owner_role:UInt64, body:UInt64, readonly:bool, byte_elements:bool,
         index_module:UInt64, index_identity:UInt64, index_backing:UInt8,
@@ -1768,7 +1764,8 @@ export data SuppliedView =
         owner_site:UInt64, type_module:UInt64, type_identity:UInt64, element:ArraySlotElement,
         array_member:UInt64,
         element_module:UInt64, element_identity:UInt64, c_record:bool,
-        index_module:UInt64, index_identity:UInt64, index_backing:UInt8, } |
+        index_module:UInt64, index_identity:UInt64, index_backing:UInt8,
+        reuser:UInt64, claim:UInt64, } |
     EmptySumArrayFill { construction:UInt64, sum:UInt64, arm:UInt64, } |
     PreparedByteFunction { enum_result:bool, completion:ArrayReadCompletion, } |
     PreparedScalarLiteral { kind:UInt8, } |
@@ -2638,7 +2635,7 @@ func prepare_ordinary_array_construction(nodes:const ExprNodes in N, names:const
         c_record <- kind == record_type() && declared_c_layout(aggregate, contracts, published, element_module, element_identity);
         index_module <- index.defining_module;
         index_identity <- index.identity;
-        index_backing <- index.backing
+        index_backing <- index.backing; reuser <- no_node(); claim <- no_node()
     };
     return true
 }
@@ -2789,7 +2786,7 @@ func seal_named_array_schema(members:const ConcreteMembers in M, aggregate:const
 }
 
 func prepare_completed_array_construction(views:SuppliedViews in V, at:UInt64,
-    inputs:const ArrayConstructionInputs in S, report:NativeDeclarationResult in R) -> bool
+    inputs:const ArrayConstructionInputs in S, reuser:UInt64, claim:UInt64, report:NativeDeclarationResult in R) -> bool
     where {owner V, const owner S, owner R} {
     return case views[inputs.requested] of {
         CheckedArrayMember { val member <-, val schema <-, } -> {
@@ -2802,7 +2799,8 @@ func prepare_completed_array_construction(views:SuppliedViews in V, at:UInt64,
                 owner_site <- inputs.owner_site; type_module <- 0:UInt64; type_identity <- no_node(); array_member <- member;
                 element <- schema.element; element_module <- schema.element_module; element_identity <- schema.element_identity;
                 c_record <- schema.c_record; index_module <- schema.index.defining_module;
-                index_identity <- schema.index.identity; index_backing <- schema.index.backing
+                index_identity <- schema.index.identity; index_backing <- schema.index.backing;
+                reuser <- reuser; claim <- claim
             }):void;
             true
         };
@@ -2824,27 +2822,12 @@ export func complete_named_array_operands(members:const ConcreteMembers in M, ag
                     return false
             };
             PendingArrayConstruction { val inputs <-, } -> {
-                if (!prepare_completed_array_construction(views, at, inputs, report)) return false
+                if (!prepare_completed_array_construction(views, at, inputs, no_node(), no_node(), report))
+                    return false
             };
             PendingManagedArrayConstruction { val inputs <-, val reuser <-, val claim <-, } -> {
-                case views[inputs.requested] of {
-                    CheckedArrayMember { val member <-, val schema <-, } -> {
-                        if (schema.element != (ByteArrayElement:ArraySlotElement) || schema.index.identity != no_node() ||
-                            schema.index.backing != builtin_u64()) {
-                            reject_declaration(report, reuser, unsupported_ordinary_construction());
-                            return false
-                        };
-                        (views[at] <- make PreparedManagedArrayConstruction {
-                            requested <- inputs.requested; placement <- inputs.placement;
-                            length <- inputs.length; fill <- inputs.fill; owner_site <- inputs.owner_site;
-                            member <- member; reuser <- reuser; claim <- claim
-                        }):void
-                    };
-                    _ -> {
-                        reject_declaration(report, inputs.requested, unsupported_ordinary_construction());
-                        return false
-                    }
-                }
+                if (!prepare_completed_array_construction(views, at, inputs, reuser, claim, report))
+                    return false
             };
             _ -> {}
         }
@@ -2877,7 +2860,9 @@ export func first_array_slot_work(views:const SuppliedViews in V, used:UInt64) -
     if (used > views.size) return no_node();
     for (at in 0:UInt64 .. used) {
         case views[at] of {
-            PreparedArrayConstruction -> { return at };
+            PreparedArrayConstruction { val reuser <-, } -> {
+                if (reuser == no_node()) return at
+            };
             ArraySlotFormal { val aliases_slot <- slot, val element <-, } -> {
                 if (aliases_slot || element == (EnumArrayElement:ArraySlotElement)) return at
             };
@@ -2891,7 +2876,7 @@ export func prepared_array_construction(views:const SuppliedViews in V, at:UInt6
     where {const owner V} {
     if (at >= views.size) return false;
     return case views[at] of {
-        PreparedArrayConstruction -> true;
+        PreparedArrayConstruction { val reuser <-, } -> reuser == no_node();
         _ -> false
     }
 }
@@ -7279,7 +7264,6 @@ export func prepare_object_array_operands(nodes:const ExprNodes in N, names:cons
         if (is_array_construction(work, at) &&
             !(case views[at] of {
                 PreparedArrayConstruction { val member <- array_member, } -> member != no_node();
-                PreparedManagedArrayConstruction -> true;
                 _ -> false
             }) &&
             (!inspect_array_source(nodes, revision, used, at, construction, reuser) ||

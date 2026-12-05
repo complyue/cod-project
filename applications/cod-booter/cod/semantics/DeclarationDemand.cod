@@ -44,7 +44,7 @@ using "./CaseSchemas.cod" {
     }
 };
 using "./CaseSchemas.cod" ConstructorCaseFact { DirectRegionAcquisition, PublishedRegionAcquisition, RegionPublication, RegionLocalAcquisition, RegionRootField };
-using "./NativeDeclarations.cod" SuppliedView { PreparedManagedArrayConstruction };
+using "./NativeDeclarations.cod" SuppliedView { PreparedArrayConstruction };
 using "./NativeDeclarations.cod" SuppliedView { BoundNamedValueCall };
 using "./NameResolution.cod" named_value_method;
 using "./DeclarationTypes.cod" { uses_scalar_brand, selected_brand_kind, DeclaredType, describe_type };
@@ -592,15 +592,17 @@ export func discover_declaration_demand(
         if (scope >= used || (!names[scope].template_body && !uninstantiated_method(names[scope].kind))) {
             if (site < views.size) {
                 case views[site] of {
-                    PreparedManagedArrayConstruction { val claim <-, } -> {
-                        if (scope >= used || !require_receipt_body(demand, claim, count, receipt_count, used) ||
-                            !require_receipt_body(demand, scope, count, receipt_count, used)) {
-                            problem <- site;
-                            return false
-                        };
-                        demand[site].callee <- claim;
-                        demand[site].next_call <- demand[scope].first_call;
-                        (demand[scope].first_call <- site):void
+                    PreparedArrayConstruction { val claim <-, } -> {
+                        if (claim != no_node()) {
+                            if (scope >= used || !require_receipt_body(demand, claim, count, receipt_count, used) ||
+                                !require_receipt_body(demand, scope, count, receipt_count, used)) {
+                                problem <- site;
+                                return false
+                            };
+                            demand[site].callee <- claim;
+                            demand[site].next_call <- demand[scope].first_call;
+                            (demand[scope].first_call <- site):void
+                        }
                     };
                     _ -> {}
                 }

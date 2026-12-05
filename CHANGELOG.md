@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Carry checked array shapes through managed construction
+
+<a id="k-checked-typed-managed-claim-20261204"></a>
+**K-CHECKED-TYPED-MANAGED-CLAIM-20261204.** A concrete private fitted claim in the checked booter retains the completed array member. Managed and ordinary construction share element layout, index identity and preparation for aggregate fills and reads. The linked isolated-bundle workload uses the actual `VisitSlot` and `VisitId`. It checks empty and populated donor hits, the original manager after root rebinding, a borrowed fill across a forced move, and a preserving capacity refusal at both owner widths. Checked generic claim instantiation and the full scoped manager binding remain open. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#generic-named-array-members) · [P-858](design/DesignAuthorityRegistry.md#p-858)
+
 ## 2026-12-04 — Translate a generic fitted array claim in the seed
 
 <a id="k-seed-typed-managed-claim-20261204"></a>

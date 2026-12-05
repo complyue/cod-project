@@ -45,7 +45,7 @@ using "./NativeDeclarations.cod" SuppliedView {
     PreparedNativeSourceHere, PreparedSynchronousLoanHere, SourceLoanProcedureCall
 };
 using "./NativeDeclarations.cod" SuppliedView { OrdinaryHereCall };
-using "./NativeDeclarations.cod" SuppliedView { PreparedManagedArrayConstruction };
+using "./NativeDeclarations.cod" SuppliedView { PreparedArrayConstruction };
 using "./../syntax/ParserStorage.cod" inspect_managed_array_construction;
 using "./NativeDeclarations.cod" { has_prepared_native_loans, has_object_native_call, prepared_native_scalars_only,
     prepared_deferred_handle_owner, prepared_synchronous_group, checked_native_supplier_owner, mixed_native_here_call,
@@ -2155,7 +2155,10 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     if (delayed && (facts[at].call_definition < used || bound_dbmr_publication(names, at)) &&
         region_consumption_link(facts, at) != no_node())
         return unproved_region_after_entry();
-    val managed <- at < views.size && (case views[at] of { PreparedManagedArrayConstruction -> true; _ -> false });
+    val managed <- at < views.size && (case views[at] of {
+        PreparedArrayConstruction { val reuser <-, } -> reuser != no_node();
+        _ -> false
+    });
     val synchronous_array_allocation <- delayed && sites[at].registration == no_node() &&
         sites[at].delayed_action == no_node() && allocated_source_array(facts, at) &&
         region_holder_access(nodes, facts[at].allocation_owner) == WritableRegionHolder &&
