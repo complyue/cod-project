@@ -54,7 +54,7 @@ using "./../semantics/AggregateSchemas.cod" AggregateFacts;
 using "./../semantics/GenericTypes.cod" Products;
 using "./../semantics/GenericBodyChecking.cod" {
     GenericPlace, GenericObjectBodies, GenericBodyOperations, GenericBodyOperation {
-        AllocateGenericProduct, BindGenericPointer, TransferGenericValue, SelectGenericPointer, ReturnGenericPointer, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
+        AllocateGenericProduct, BindGenericPointer, TransferGenericValue, SelectGenericPointer, SelectGenericArrayFit, ReturnGenericPointer, ReturnGenericScalar, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
     },
 };
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFacts;
@@ -4963,12 +4963,18 @@ func lower_array_fit(nodes:const ExprNodes in N, names:const NameBindings in B, 
     if (!state.live || plan.diagnostic != 0:UInt8) return;
     lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, count.item);
     if (!state.live || plan.diagnostic != 0:UInt8) return;
+    select_array_extent_fit(code, plan, state, slot(at), slot(cast.operand), slot(count.item), stride, alignment_bytes)
+}
+
+func select_array_extent_fit(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    result:UInt64, extent:UInt64, count:UInt64, stride:UInt64, alignment_bytes:UInt64)
+    -> void where {owner C, owner P, owner R} {
     if (stride == 0:UInt64) { plan.diagnostic <- invalid_native_module(); return };
     val header <- new_slot(plan);
     val alignment <- new_slot(plan);
     emit(code, plan, word_constant(), header, 16:UInt64);
     emit(code, plan, word_constant(), alignment, alignment_bytes);
-    select_extent_fit(code, plan, state, slot(at), slot(cast.operand), slot(count.item), stride, header, alignment)
+    select_extent_fit(code, plan, state, result, extent, count, stride, header, alignment)
 }
 
 func lower_fixed_extent_fit(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
@@ -5676,11 +5682,10 @@ func lower_generic_transfer(code:NativeCommands in C, plan:NativePlan in P, stat
     transfer_record_scalar(code, plan, state, target, value, controller, destination.scalar_bytes, true)
 }
 
-func lower_generic_selection(operations:const GenericBodyOperations in O,
+func lower_generic_branches(operations:const GenericBodyOperations in O,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, frame:const GenericFrame in F,
-    subject:const GenericPlace in A, reception:UInt64, first:UInt64, present:UInt64, past:UInt64)
-    -> void where {const owner O, owner C, owner P, owner R, const owner F, const owner A} {
-    val target <- lower_generic_place(code, plan, state, frame, subject);
+    target:UInt64, reception:UInt64, controller:UInt64, first:UInt64, present:UInt64, past:UInt64)
+    -> void where {const owner O, owner C, owner P, owner R, const owner F} {
     val missing <- new_block(plan);
     val found <- new_block(plan);
     val join <- new_block(plan);
@@ -5690,8 +5695,10 @@ func lower_generic_selection(operations:const GenericBodyOperations in O,
     val missing_continues <- state.live;
     if (state.live) { finish_block(code, plan, state, join) };
     position(code, plan, state, found);
-    val retained <- generic_reference(code, plan, state, target, generic_controller(frame, subject.owner_formal), true);
-    emit(code, plan, copy_word(), frame.base + reception, retained);
+    if (reception != no_node()) {
+        val retained <- generic_reference(code, plan, state, target, controller, true);
+        emit(code, plan, copy_word(), frame.base + reception, retained)
+    };
     lower_generic_operations(operations, code, plan, state, frame, present, past);
     val found_continues <- state.live;
     if (state.live) { finish_block(code, plan, state, join) };
@@ -5726,9 +5733,22 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
                 lower_generic_transfer(code, plan, state, frame, destination, input, words, recipe)
             };
             SelectGenericPointer { val subject <-, val reception <-, val present <-, val continuation <- past, } -> {
-                lower_generic_selection(operations, code, plan, state, frame, subject, reception,
-                    next, present, continuation);
+                target <- lower_generic_place(code, plan, state, frame, subject);
+                lower_generic_branches(operations, code, plan, state, frame, target, reception,
+                    generic_controller(frame, subject.owner_formal), next, present, continuation);
                 (next <- continuation):void
+            };
+            SelectGenericArrayFit { val offer <-, val count <-, val reception <-, val present <-, val continuation <- past, } -> {
+                case state.aggregates[frame.copy_first + at] of {
+                    GenericArrayLayout { val stride <-, val alignment <-, } -> {
+                        target <- frame.base + reception;
+                        select_array_extent_fit(code, plan, state, target, frame.base + offer, frame.base + count, stride, alignment);
+                        lower_generic_branches(operations, code, plan, state, frame, target, no_node(), no_node(),
+                            next, present, continuation);
+                        (next <- continuation):void
+                    };
+                    _ -> { plan.diagnostic <- invalid_native_module(); return }
+                }
             };
             ReturnGenericLayout { val owner_formal <-, } -> {
                 case state.aggregates[frame.copy_first + at] of {
@@ -5758,6 +5778,15 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
                     };
                     _ -> { plan.diagnostic <- invalid_native_module(); return };
                 }
+            };
+            ReturnGenericScalar { val input <-, } -> {
+                emit(code, plan, copy_word(), returned_word(), frame.base + input);
+                finish_block(code, plan, state, state.return_target)
+            };
+            ReturnGenericExtentBytes { val input <-, } -> {
+                emit(code, plan, load_target(), returned_word(),
+                    descriptor_word(code, plan, frame.base + input, extent_bytes_word()));
+                finish_block(code, plan, state, state.return_target)
             };
             ReturnGenericPointer { val input <-, } -> {
                 operand <- lower_generic_place(code, plan, state, frame, input);
