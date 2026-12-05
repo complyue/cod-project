@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Use the bundled vector for generic filled growth
+
+<a id="k-bundled-filled-vector-growth-20261204"></a>
+**K-BUNDLED-FILLED-VECTOR-GROWTH-20261204.** The bundled `reuse/vector` module exports the generic `grow_filled` procedure. The tracked `vector[VisitSlot, VisitId]` workload imports this implementation directly and exercises the captured manager, the initialized prefix and the live and retired extents. Both widths pass donor reuse after root rebinding, forced relocation, and separate bookkeeping and replacement refusals. Ordinary vector indexing remains a prerequisite to migrating the visit table. [Workload](applications/cod-booter/workloads/generic-visit-growth.cod) · [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#generic-named-array-members)
+
 ## 2026-12-04 — Stage and publish the old extent in generic filled growth
 
 <a id="k-generic-filled-growth-handoff-20261204"></a>
