@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Check closed generic reference fields in workspace schemas
+
+<a id="k-checked-closed-workspace-field-20261205"></a>
+**K-CHECKED-CLOSED-WORKSPACE-FIELD-20261205.** The checked booter completes the defining member type for a required closed product reference in a record or named region. The field reserves one owner-format offset and publishes the defining type term with its access. A linked probe for `vector[VisitSlot, VisitId]` measures the same padded record layout locally and through an import at both widths. An invalid axis receives a diagnostic at the field. Field initialization and projection, the checked construction-local binder and the ModuleIndex cutover remain open. [Compiler profile](applications/cod-booter/docs/ModuleGraph.md#closed-generic-reference-fields-in-checked-schemas)
+
 ## 2026-12-05 — Bind the fresh workspace owner during seed construction
 
 <a id="k-seed-construction-local-owner-20261205"></a>
