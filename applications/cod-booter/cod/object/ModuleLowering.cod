@@ -4559,7 +4559,7 @@ func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, link
     if (reuser != no_node()) {
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, reuser);
         if (!state.live || plan.diagnostic != 0:UInt8) return;
-        if (facts[at].call_definition == claim) {
+        if (claim != no_node() && facts[at].call_definition == claim) {
             view <- new_slot(plan);
             prepare_storage_owner_view(nodes, facts, code, plan, state, owner_site, view);
             if (plan.diagnostic != 0:UInt8) return;
@@ -4572,7 +4572,7 @@ func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, link
     if (!state.live || plan.diagnostic != 0:UInt8) return;
     val selection <- no_node();
     val presence <- no_node();
-    if (reuser != no_node()) {
+    if (claim != no_node()) {
         if (manager == no_node()) { plan.diagnostic <- invalid_native_module(); return };
         if (!storage_locator_operand(facts, at)) {
             val extent <- new_slot(plan);
@@ -4655,7 +4655,7 @@ func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, link
         plan.diagnostic <- native_unsupported();
         return
     };
-    if (reuser != no_node()) {
+    if (claim != no_node()) {
         initialize_managed_storage(code, plan, state, target, selection, presence, view, count, fill_value, first,
             backed_stride, backed_alignment, data_offset, layout, c_layout, packed_byte, packed_bits);
         return

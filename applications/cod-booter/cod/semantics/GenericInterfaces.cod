@@ -22,11 +22,11 @@ using "./../syntax/ParserStorage.cod" {
     FormalSyntax { OrdinaryFormal }, FormalMode { ValueFormal, ReferenceFormal },
     CallableSyntax { ModuleCallable },
     SignatureSyntax { SignatureHead, TypeSignatureClause, OwnerSignatureClause, ValueResultClause, BorrowedResultClause,
-        PointerResultClause },
+        PointerResultClause, FittedResultClause },
 };
 using "./NameResolution.cod" {
     NameBindings, NameWork, builtin_type_kind, type_parameter_binding, type_application_binding, product_application_binding,
-    generic_product_binding, generic_array_binding, intrinsic_array_family, builtin_u32, closed_array_binding, closed_product_binding,
+    generic_product_binding, generic_array_binding, array_application_binding, intrinsic_array_family, builtin_u32, closed_array_binding, closed_product_binding,
     generic_method_binding, generic_constructor_binding, owner_binding, layout_nbytes_spelling, layout_alignment_spelling,
     unsupported_generic_export, formal_binding, lexical_owner, local_binding, find_named_field, record_type, ordinary_selection,
 };
@@ -38,7 +38,7 @@ using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow,
     ModuleInterfaces, write_payload_row, recipe_entry, generic_product_interface, generic_array_interface,
     generic_callable_interface, closed_member_term_interface, published_region_root,
-    RecipeResultMode { ValueRecipe, ReferenceRecipe, PointerRecipe },
+    RecipeResultMode { ValueRecipe, ReferenceRecipe, PointerRecipe, FittedRecipe },
     GenericMethodExit { UnprovedMethodBody, EmptyMethodBody, NullMethodResult, FieldOperationsBody },
     InterfacePayload { NoInterfacePayload, GenericProduct, GenericArray, GenericCallable, ClosedMemberTerm, RecipeParameter, RecipeOwner,
         RecipeRequiredRoot,
@@ -358,6 +358,8 @@ func append_result_recipe(nodes:const ExprNodes in N, names:const NameBindings i
     if (!inspect_type_annotation(nodes, writer.revision, writer.used, syntax.annotation, binding) ||
         (binding.owner_name != no_node() && names[binding.owner_name].kind != owner_binding())) return false;
     val owner <- if (binding.owner_name == no_node()) { no_node() } else { (names[binding.owner_name].declaration) };
+    if (mode == FittedRecipe && (owner == no_node() || syntax.readonly ||
+        !array_application_binding(names[binding.target_type].kind))) return false;
     if (!append_recipe(interfaces, writer, site, 0:UInt64, 0:UInt64, make RecipeResult {
         mode <- mode; owner_role <- owner; readonly <- syntax.readonly;
     })) return false;
@@ -736,7 +738,7 @@ func seal_callable_recipe(nodes:const ExprNodes in N, interfaces:ModuleInterface
 }
 
 func stage_callable_recipe(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
-    work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, site:UInt64) -> bool
+    work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, site:UInt64, fitted_claim:UInt64) -> bool
     where {const owner S, const owner N, const owner B, const owner E, const owner L, owner I, owner W} {
     val constructor_of <- if (names[site].kind == generic_constructor_binding()) {
         (names[site].declaration)
@@ -793,10 +795,17 @@ func stage_callable_recipe(source:const SourceBytes in S, nodes:const ExprNodes 
             if (shape == OwnerSignatureClause) {
                 if (!append_owner(nodes, interfaces, writer, clause, syntax.annotation, syntax.readonly)) return false
             } else {
-                if (result || (shape != ValueResultClause && shape != BorrowedResultClause && shape != PointerResultClause))
-                    return false;
-                mode <- if (shape == ValueResultClause) { ValueRecipe }
-                    else { if (shape == BorrowedResultClause) { ReferenceRecipe } else { PointerRecipe } };
+                if (result) return false;
+                mode <- case shape of {
+                    ValueResultClause -> ValueRecipe;
+                    BorrowedResultClause -> ReferenceRecipe;
+                    PointerResultClause -> PointerRecipe;
+                    FittedResultClause -> {
+                        if (site != fitted_claim || callable.function_form || constructor_of != no_node()) return false;
+                        FittedRecipe
+                    };
+                    _ -> { return false }
+                };
                 if (!append_result_recipe(nodes, names, selected, work, interfaces, writer, clause, syntax, mode)) return false;
                 (result <- true):void
             }
@@ -811,7 +820,7 @@ func stage_callable_recipe(source:const SourceBytes in S, nodes:const ExprNodes 
 export func stage_generic_interfaces(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
     work:const NameWork in L, interfaces:ModuleInterfaces in I, imported:const ModuleInterfaces in G,
     spellings:const SourceBytes in G, published:UInt64, report:NativeDeclarationResult in R,
-    used:UInt64, revision:UInt64, module:UInt64, start:UInt64, closed_applications:bool) -> UInt64
+    used:UInt64, revision:UInt64, module:UInt64, start:UInt64, closed_applications:bool, fitted_claim:UInt64) -> UInt64
     where {const owner S, const owner N, const owner B, const owner E, const owner L, owner I, const owner G, owner R} {
     ref writer = make RecipeWriter { revision <- revision; used <- used; module <- module; next <- start; exhausted <- false };
     val kind <- 0:UInt8;
@@ -827,7 +836,7 @@ export func stage_generic_interfaces(source:const SourceBytes in S, nodes:const 
         } else {
             if ((kind == generic_constructor_binding() || kind == generic_method_binding()) &&
                 names[site].declaration != no_node()) {
-                stage_callable_recipe(source, nodes, names, selected, work, interfaces, writer, site)
+                stage_callable_recipe(source, nodes, names, selected, work, interfaces, writer, site, fitted_claim)
             } else {
                 if (closed_applications) {
                     stage_closed_member_formal(nodes, names, selected, work, interfaces, writer, site)

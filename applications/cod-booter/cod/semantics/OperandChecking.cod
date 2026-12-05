@@ -2602,15 +2602,22 @@ func check_prepared_array_construction(nodes:const ExprNodes in N, names:const N
 
 func check_managed_reuser(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     facts:OperandFacts in F, at:UInt64, claim:UInt64, reuser:UInt64, member:UInt64,
-    used:UInt64, revision:UInt64) -> UInt8 where {const owner N, const owner B, const owner L, owner F} {
-    if (claim >= used || reuser >= at || facts[claim].kind != fitted_extent() ||
-        facts[claim].reception != nullable_ptr() || facts[claim].array_member != member)
-        return unproved_call_target();
+    generic_manager:const DeclaredType in T, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner B, const owner L, owner F, const owner T} {
+    if (claim >= used || reuser >= at) return unproved_call_target();
     val scope <- enclosing_callable(nodes, names, names[at].scope);
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     if (inspect_callable(nodes, revision, used, scope, callable) != ModuleCallable || callable.function_form ||
         inspect_callable(nodes, revision, used, claim, callable) != ModuleCallable)
         return unproved_call_target();
+    if (generic_manager.kind != 0:UInt8) {
+        if (!private_region_callable(nodes, names, links, claim, used, revision)) return unproved_call_target();
+        if (facts[reuser].reception != borrowed_ref() || facts[reuser].identity != generic_manager.identity ||
+            facts[reuser].identity_module != generic_manager.defining_module) return wrong_operand_type();
+        return if (facts[reuser].target_readonly != 0:UInt8) { expected_writable_place() } else { 0:UInt8 }
+    };
+    if (facts[claim].kind != fitted_extent() || facts[claim].reception != nullable_ptr() ||
+        facts[claim].array_member != member) return unproved_call_target();
     ref first = make UInt64 { no_node() };
     if (!signature_formals(nodes, revision, used, callable.signature, first) || first >= used)
         return unproved_call_target();
@@ -15096,7 +15103,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 val requested <-, val placement <-, val length <-, val fill <-, val owner_site <-,
                 val module <- type_module, val identity <- type_identity, val member <- array_member, val element <-,
                 val element_module <-, val declared_element <- element_identity, val c_record <-,
-                val index_module <-, val index_identity <-, val index_backing <-, val reuser <-, val claim <-,
+                val index_module <-, val index_identity <-, val index_backing <-, val reuser <-, val claim <-, val generic_manager <-,
             } -> {
                 if (element == ProductArrayElement) {
                     if (declared_element == no_node() || (element_module == 0:UInt64 && declared_element >= used))
@@ -15109,7 +15116,8 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     if (!fitted_array_element(element)) return unsupported_product_layout();
                     actual_owner <- owner_site;
                     if (facts[reuser].kind != never_result()) {
-                        array_problem <- check_managed_reuser(nodes, names, links, facts, at, claim, reuser, member, used, revision);
+                        array_problem <- check_managed_reuser(nodes, names, links, facts, at, claim, reuser, member,
+                            generic_manager, used, revision);
                         if (array_problem != 0:UInt8) return array_problem;
                         actual_owner <- facts[reuser].owner;
                         if (placement != no_node() && actual_owner != owner_site)
@@ -15125,7 +15133,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                         element_module, declared_element, false, reuser);
                     if (array_problem != 0:UInt8 || facts[length].kind == never_result() || facts[reuser].kind == never_result())
                         return array_problem;
-                    facts[at].call_definition <- claim;
+                    if (generic_manager.kind == 0:UInt8) { (facts[at].call_definition <- claim):void };
                     facts[at].allocation_owner <- actual_owner;
                     facts[at].array_index_module <- index_module;
                     facts[at].array_index_identity <- index_identity;

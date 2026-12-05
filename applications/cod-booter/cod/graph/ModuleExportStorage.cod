@@ -149,7 +149,7 @@ export func matches_object_call(proof:const CallableUseProofs in F, row:UInt64, 
 
 export enum GenericMethodExit:UInt8 { UnprovedMethodBody, EmptyMethodBody, NullMethodResult, FieldOperationsBody, }
 
-export enum RecipeResultMode:UInt8 { ValueRecipe, ReferenceRecipe, PointerRecipe, }
+export enum RecipeResultMode:UInt8 { ValueRecipe, ReferenceRecipe, PointerRecipe, FittedRecipe, }
 
 export data OperatorOperand {
     kind:UInt8, module:UInt64, identity:UInt64,
