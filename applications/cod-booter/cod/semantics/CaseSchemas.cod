@@ -64,6 +64,7 @@ using "./../graph/ModuleExportStorage.cod" {
     ModuleInterfaces, find_interface, published_region_schema, published_region_root, sum_type, enum_type, constructor_type, generic_product_interface, checked_aggregate_storage,
     AggregateStorage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate, UnprovedAggregate },
     RecipeResultMode { ReferenceRecipe },
+    generic_callable_interface,
     InterfacePayload { GenericCallable, RecipeFormal, RecipeResult, RecipeTypeParameter, ConstructorField, RebindableArrayField, RawArrayField, RawExtentField, RecordReferenceField, CheckedPlacementSignature, RecipeField, RecipeRequiredRoot }, ArrayReadCompletion { NoArrayRead }
 };
 
@@ -2879,20 +2880,51 @@ func mark_direct_writer_loan(names:const NameBindings in B, facts:ConstructorCas
     };
 }
 
+# A bound constructor names its concrete sum before call argument checking.
+# Generic formal substitution still checks that exact type and access.
+func bound_sum_constructor_type(names:const NameBindings in B, selected:const SelectedExports in E,
+    work:const NameWork in W, interfaces:const ModuleInterfaces in G, published:UInt64,
+    requested:UInt64, used:UInt64, type:DeclaredType in T) -> bool
+    where {const owner B, const owner E, const owner W, const owner G, owner T} {
+    if (names[requested].kind != constructor_type()) return false;
+    val arm <- names[requested].declaration;
+    type.kind <- sum_type();
+    if (arm < used) {
+        type.defining_module <- 0:UInt64;
+        type.identity <- work[arm].declaring_sum;
+        return type.identity != no_node()
+    };
+    val chosen <- selected[requested:AstRow].constructor_selection;
+    if (chosen >= used) return false;
+    val head <- selected[chosen:AstRow].sum_head;
+    if (head >= published || interfaces[head:InterfaceRow].interface_kind != sum_type()) return false;
+    type.defining_module <- interfaces[head:InterfaceRow].defining_module;
+    type.identity <- interfaces[head:InterfaceRow].declaration;
+    return true
+}
+
 func prepare_imported_sum_arguments(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, work:const NameWork in W,
-    interfaces:const ModuleInterfaces in G, published:UInt64,
+    interfaces:const ModuleInterfaces in G, published:UInt64, aggregate:const AggregateFacts in A,
     facts:ConstructorCaseFacts in F, call:UInt64, header:UInt64, first_argument:UInt64,
     first:UInt64 in P, used:UInt64, revision:UInt64, report:DeclaredExpressionResult in R) -> bool
     where {const owner N, const owner B, const owner E, const owner W, const owner G,
-        owner F, owner P, owner R} {
+        const owner A, owner F, owner P, owner R} {
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
     val argument <- first_argument;
     val input <- no_node();
     val lexical_owner <- names[call].scope;
-    val has_record <- interfaces[header:InterfaceRow].native_function == no_node() && interfaces[header:InterfaceRow].owner_count == 3:UInt64;
+    val generic <- interfaces[header:InterfaceRow].interface_kind == generic_callable_interface();
+    val has_record <- !generic && interfaces[header:InterfaceRow].native_function == no_node() &&
+        interfaces[header:InterfaceRow].owner_count == 3:UInt64;
+    val count <- if (generic) { used } else { (interfaces[header:InterfaceRow].entry_count) };
     ref expected = make DeclaredType { kind <- sum_type(); defining_module <- 0:UInt64; identity <- no_node() };
-    for (row in header + 1:UInt64 .. header + 1:UInt64 + interfaces[header:InterfaceRow].entry_count) {
+    ref syntax = make ConstructionSites {
+        requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
+        initializer <- no_node(); contents <- no_node()
+    };
+    val row <- header + 1:UInt64;
+    for (position in 0:UInt64 .. count) {
         if (argument >= call ||
             inspect_sequence_entry(nodes, revision, used, argument, entry) != ArgumentSequence) return true;
         input <- entry.item;
@@ -2901,16 +2933,26 @@ func prepare_imported_sum_arguments(nodes:const ExprNodes in N, names:const Name
         };
         if (work[input].inline_sum_initializer) {
             if (input >= argument || lexical_owner >= used || names[input].scope != lexical_owner ||
-                checked_ref_argument(nodes, argument) || !readonly_sum_loan_parameter(interfaces, published, row))
+                checked_ref_argument(nodes, argument))
                 return case_problem(report, input, unsupported_bits_construction());
-            expected.defining_module <- interfaces[row:InterfaceRow].type_module;
-            expected.identity <- interfaces[row:InterfaceRow].type_identity;
+            if (generic) {
+                if (!aggregate_initializer_syntax(nodes, names, input, call, revision, syntax) ||
+                    !bound_sum_constructor_type(names, selected, work, interfaces, published, syntax.requested, used, expected) ||
+                    !case_bits_type(expected, aggregate, interfaces, published))
+                    return case_problem(report, input, unsupported_bits_construction())
+            } else {
+                if (!readonly_sum_loan_parameter(interfaces, published, row))
+                    return case_problem(report, input, unsupported_bits_construction());
+                expected.defining_module <- interfaces[row:InterfaceRow].type_module;
+                (expected.identity <- interfaces[row:InterfaceRow].type_identity):void
+            };
             if (!prepare_bits_construction(nodes, names, selected, work, interfaces, published, facts,
                 input, argument, expected, used, revision, report)) return false;
             facts[call] <- make ImportedFreshSumInvocation {};
             if (first == no_node()) { (first <- call):void }
         };
-        (argument <- work[argument].next):void
+        argument <- work[argument].next;
+        (row <- row + 1:UInt64):void
     };
     return true
 }
@@ -2939,7 +2981,7 @@ func prepare_aggregate_loan_arguments(nodes:const ExprNodes in N, names:const Na
             imported_header <- work[names[invocation.callee].declaration].selected_sum_argument_call;
             if (imported_header < published &&
                 first_sequence_entry(nodes, revision, used, invocation.arguments, ArgumentSequence, argument) &&
-                !prepare_imported_sum_arguments(nodes, names, selected, work, interfaces, published,
+                !prepare_imported_sum_arguments(nodes, names, selected, work, interfaces, published, aggregate,
                     facts, call, imported_header, argument, first, used, revision, report)) return false
         };
         if (invokes &&
@@ -3524,23 +3566,11 @@ func prepare_lexical_sum_reference(nodes:const ExprNodes in N, names:const NameB
     if (input >= at || lexical_owner >= used || names[input].scope != lexical_owner ||
         !aggregate_initializer_syntax(nodes, names, input, at, revision, syntax))
         return case_problem(report, input, unsupported_bits_construction());
-    if (names[syntax.requested].kind != constructor_type())
-        return case_problem(report, syntax.requested, unselected_case_constructor());
     ref type = make DeclaredType {
         kind <- sum_type(); defining_module <- 0:UInt64; identity <- no_node();
     };
-    val arm <- names[syntax.requested].declaration;
-    if (arm < used) {
-        (type.identity <- work[arm].declaring_sum):void
-    } else {
-        val chosen <- selected[syntax.requested:AstRow].constructor_selection;
-        if (chosen >= used) return case_problem(report, syntax.requested, unselected_case_constructor());
-        val head <- selected[chosen:AstRow].sum_head;
-        if (head >= published || interfaces[head:InterfaceRow].interface_kind != sum_type())
-            return case_problem(report, syntax.requested, unselected_case_constructor());
-        type.defining_module <- interfaces[head:InterfaceRow].defining_module;
-        (type.identity <- interfaces[head:InterfaceRow].declaration):void
-    };
+    if (!bound_sum_constructor_type(names, selected, work, interfaces, published, syntax.requested, used, type))
+        return case_problem(report, syntax.requested, unselected_case_constructor());
     if (!case_bits_type(type, aggregate, interfaces, published))
         return case_problem(report, input, unsupported_bits_construction());
     ref binding = make BindingSites {

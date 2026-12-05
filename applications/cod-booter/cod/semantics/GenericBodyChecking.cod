@@ -67,6 +67,10 @@ export data GenericIndexedPlace {
     cast_offset:UInt64,
 }
 
+export data GenericElementSource =
+    IndexedElementSource { place:GenericIndexedPlace, } |
+    BorrowedElementSource { loan:GenericPlace, };
+
 export data GenericNominalPlace {
     receiver:GenericPlace, module:UInt64, record:UInt64, field:UInt64, ordinal:UInt64,
 }
@@ -90,7 +94,7 @@ export data GenericBodyOperation =
     TransferGenericValue { destination:GenericPlace, input:GenericPlace, type:TypeKey, words:UInt64, } |
     ReadGenericControlWord { slot:UInt64, input:GenericPlace, array_count:bool, } |
     RunGenericRange { index:UInt64, lower:GenericWord, upper:GenericWord, past:UInt64, } |
-    TransferGenericElement { destination:GenericIndexedPlace, source:GenericIndexedPlace, element:TypeKey, } |
+    TransferGenericElement { destination:GenericIndexedPlace, source:GenericElementSource, element:TypeKey, } |
     ReturnGenericElement { input:GenericIndexedPlace, element:TypeKey, } |
     SelectGenericComparison { left:GenericWord, right:GenericWord, relation:ComparisonRelation, consequent:UInt64, past:UInt64, } |
     SelectGenericPointer { subject:GenericPlace, reception:UInt64, present:UInt64, past:UInt64, } |
@@ -1171,33 +1175,53 @@ func finish_body_indexed_transfer(rows:const ModuleInterfaces in I, products:con
         index <- make GenericWord { input <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- 0:UInt64 };
         domain <- make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node() }
     };
-    ref source = make GenericIndexedPlace {
-        array_slot <- no_node(); owner_formal <- no_node();
-        field_offset <- no_node(); field_offset32 <- no_node(); field_offset64 <- no_node();
-        source_offset <- 0:UInt64; cast_offset <- no_node();
-        index <- make GenericWord { input <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- 0:UInt64 };
-        domain <- make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node() }
-    };
     if (!read_body_index(rows, products, arrays, arguments, fields, values, cursor, destination, array, typed, true)) return false;
-    val left <- array.identity;
-    if (!read_body_index(rows, products, arrays, arguments, fields, values, cursor, source, array, typed, false)) return false;
-    val right <- array.identity;
-    val category <- arrays[left].element.category;
-    val kind <- arrays[left].element.type_kind;
-    val module <- arrays[left].element.module;
-    val identity <- arrays[left].element.identity;
-    if (category != arrays[right].element.category || kind != arrays[right].element.type_kind ||
-        module != arrays[right].element.module || identity != arrays[right].element.identity ||
-        !((category == ScalarType && (kind == builtin_u8() || kind == builtin_u64())) ||
+    if (cursor.next >= cursor.past) return false;
+    const ref element = arrays[array.identity].element;
+    val category <- element.category;
+    val kind <- element.type_kind;
+    val module <- element.module;
+    val identity <- element.identity;
+    if (!((category == ScalarType && (kind == builtin_u8() || kind == builtin_u64())) ||
           (category == BitsNominal && kind == sum_type()))) return false;
-    if (cursor.emit_operations) {
-        if (cursor.operations >= operations.size) return false;
-        operations[cursor.operations] <- make TransferGenericElement {
-            destination <- destination; source <- source;
-            element <- make TypeKey { category <- category; type_kind <- kind; module <- module; identity <- identity }
+    if (cursor.emit_operations && cursor.operations >= operations.size) return false;
+    if (case rows[cursor.next:InterfaceRow].payload of { RecipeBodyIndex -> true; _ -> false }) {
+        ref source = make GenericIndexedPlace {
+            array_slot <- no_node(); owner_formal <- no_node();
+            field_offset <- no_node(); field_offset32 <- no_node(); field_offset64 <- no_node();
+            source_offset <- 0:UInt64; cast_offset <- no_node();
+            index <- make GenericWord { input <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- 0:UInt64 };
+            domain <- make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node() }
         };
-        (cursor.operations <- cursor.operations + 1:UInt64):void
+        if (!read_body_index(rows, products, arrays, arguments, fields, values, cursor, source, array, typed, false)) return false;
+        const ref supplied = arrays[array.identity].element;
+        if (category != supplied.category || kind != supplied.type_kind ||
+            module != supplied.module || identity != supplied.identity) return false;
+        if (cursor.emit_operations) {
+            (operations[cursor.operations] <- make TransferGenericElement {
+                destination <- destination; source <- make IndexedElementSource { place <- source };
+                element <- element
+            }):void
+        }
+    } else {
+        if (!read_body_operand(rows, products, fields, values, cursor, false, typed) ||
+            typed.mode != ReferenceFormal || typed.field != no_node() || typed.owner_formal == no_node() ||
+            typed.raw_target != (NotRaw:RawBodyTarget) || typed.category != category ||
+            typed.type_kind != kind || typed.module != module || typed.identity != identity) return false;
+        values[typed.owner_formal].placement_owner <- true;
+        if (cursor.emit_operations) {
+            ref loan = make GenericPlace { slot <- no_node(); offset <- no_node();
+                offset32 <- no_node(); offset64 <- no_node(); scalar_bytes <- 0:UInt64;
+                owner_formal <- no_node(); indirect <- false; address <- false; nullable_field <- false;
+                required_reference_extent <- 0:UInt64 };
+            if (!record_generic_place(fields, typed, loan, false, false)) return false;
+            (operations[cursor.operations] <- make TransferGenericElement {
+                destination <- destination; source <- make BorrowedElementSource { loan <- loan };
+                element <- element
+            }):void
+        }
     };
+    if (cursor.emit_operations) { (cursor.operations <- cursor.operations + 1:UInt64):void };
     return true
 }
 

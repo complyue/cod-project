@@ -4976,7 +4976,7 @@ class LLVMEmission {
     auto *kind = b_.CreateSelect(b_.CreateIsNull(place.region), direct, b_.getInt32(0));
     return b_.CreateInsertValue(word, kind, 1);
   }
-  llvm::Value *pack_scalar_loan(llvm::Value *address, const Expression &source) {
+  llvm::Value *pack_bits_loan(llvm::Value *address, const Expression &source) {
     const auto &fact = checked_.at(&source);
     auto *direct = pack_view(address, source);
     if (fact.owners.size() != 1) return direct;
@@ -4991,7 +4991,8 @@ class LLVMEmission {
       }
     }
     const auto owner = *fact.owners.begin();
-    if (fact.regional_storage || (region_controllers_ && region_controllers_->contains(owner)))
+    if (fact.regional_storage || fact.regional_borrowed_result ||
+        (region_controllers_ && region_controllers_->contains(owner)))
       return b_.CreateInsertValue(empty_scalar(), regional_locator(selected_owner(source), address), 0);
     return direct;
   }
@@ -5123,7 +5124,7 @@ class LLVMEmission {
       value = checked_address(value, child, child.at);
     if (save_selection && argument.mode == ArgumentMode::borrowed_handle) value = snapshot_native_handle(value);
     if (text_type(argument.type)) return pack_view(check_selected_target(value), argument.type);
-    if (formal && formal->adaptive_scalar_owner) return pack_scalar_loan(check_selected_target(value), child);
+    if (formal && formal->adaptive_bits_owner) return pack_bits_loan(check_selected_target(value), child);
     return pack_view(check_selected_target(value), child);
   }
   std::vector<llvm::Value *> prepare_arguments(const Expression &expr, llvm::Value *first_place = nullptr,
@@ -7010,7 +7011,7 @@ class LLVMEmission {
         b_.CreateStore(owner_identities_.at(*input.regional_loan_owner), loan.controller);
         b_.CreateStore(b_.CreateExtractValue(arguments_[i], 0), loan.offset);
         binding.regional_loan = loan;
-      } else if (const auto owner_role = input.adaptive_scalar_owner ? input.adaptive_scalar_owner : input.adaptive_array_owner) {
+      } else if (const auto owner_role = input.adaptive_bits_owner ? input.adaptive_bits_owner : input.adaptive_array_owner) {
         auto loan = make_regional_loan(declaration);
         loan.may_be_direct = true;
         // A zero tag identifies an owner-base locator in this private loan.
@@ -7051,7 +7052,7 @@ class LLVMEmission {
         b_.CreateStore(b_.CreateExtractValue(arguments_[i], 0), header->second);
         continue;
       }
-      if (input.binding_slot || input.regional_loan_owner || input.adaptive_scalar_owner || input.adaptive_array_owner) continue;
+      if (input.binding_slot || input.regional_loan_owner || input.adaptive_bits_owner || input.adaptive_array_owner) continue;
       if (input.mode == ArgumentMode::owning_exception) {
         auto *layout = exception_input_layout();
         auto *carrier = view_address(arguments_[i]);

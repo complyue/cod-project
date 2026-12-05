@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Copy borrowed elements in generic indexed transfers
+
+<a id="k-generic-borrowed-indexed-transfer-20261204"></a>
+**K-GENERIC-BORROWED-INDEXED-TRANSFER-20261204.** The checked booter specializes an indexed destination with a borrowed element from the method signature. The seed keeps a prepared finite-bits sum loan under its actual owner through later argument effects. The linked `VisitSlot` controls distinguish 29 and 17 when a selector moves and rebinds the receiver's backing. They also cover independent backing widths, fresh sum arguments and caught refusal. The bundled vector's logical-length guard still gates the ModuleIndex migration. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#generic-named-array-members) · [Index families](design/DesignAuthorityRegistry.md#d-30-index-families)
+
 ## 2026-12-04 — Prepare fixed indexed value transfers in written order
 
 <a id="k-fixed-indexed-value-transfer-20261204"></a>
