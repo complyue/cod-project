@@ -82,7 +82,7 @@ export func generic_callable_interface() -> UInt8 { return 44:UInt8 }
 export func recipe_entry() -> UInt8 { return 45:UInt8 }
 export func source_text_family_interface() -> UInt8 { return 46:UInt8 }
 export func text_writer_family_interface() -> UInt8 { return 47:UInt8 }
-export func addition_family_interface() -> UInt8 { return 48:UInt8 }
+export func arithmetic_family_interface() -> UInt8 { return 48:UInt8 }
 export func closed_member_term_interface() -> UInt8 { return 49:UInt8 }
 export func generic_array_interface() -> UInt8 { return 50:UInt8 }
 export func named_region_interface() -> UInt8 { return 51:UInt8 }
@@ -173,8 +173,8 @@ export data InterfacePayload =
     CheckedObjectCallExit { out_of_memory:bool, invalid_slice:bool, numeric_fault:bool, bounds:bool, } |
     CheckedTextWriter { target_module:UInt64, target_identity:UInt64, out_of_memory:bool, } |
     SumInterface {} |
-    AdditionFamily { predecessor:InterfaceRow, } |
-    AdditionMethod { left:OperatorOperand, right:OperatorOperand, fixed_context:bool, entry_admitted:bool, } |
+    ArithmeticFamily { predecessor:InterfaceRow, operation:UInt8, } |
+    ArithmeticMethod { left:OperatorOperand, right:OperatorOperand, fixed_context:bool, entry_admitted:bool, } |
     NamedValueMethod { formal_kind:UInt8, entry_admitted:bool, operator_lookup:bool, } |
     ConstructorReference { defining_module:UInt64, declaration:UInt64, } |
     ConstructorInterface { sum_module:UInt64, sum_declaration:UInt64, } |

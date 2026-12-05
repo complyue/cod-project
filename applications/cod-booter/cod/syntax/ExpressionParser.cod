@@ -31,7 +31,7 @@ using "./ParserStorage.cod" ExprPayload {
     CallableDefinition, CallablePromise, ScopedProcedureDefinition, ProcedureActivation, CProviderDeclaration,
         CEntryDefinition,
     ArgumentItem, NamedArgument, SymbolReference, SymbolicInvocation, HereInvocation, HereSupply, HereReceiver,
-    PrecedingAddition, PrecedingNamedMethod,
+    PrecedingArithmetic, PrecedingNamedMethod,
     RangeHeader, RangeLoop, Parenthesized, Transfer, AugmentedTransfer, Rebind,
     InitializerTransfer, InitializerRebind,
     NamedConstruction, ManagedConstruction, ExceptionConstruction, ReserveStorage, PositionalInitializer, BracedInitializer,
@@ -55,6 +55,7 @@ using "./ParserStorage.cod" { LocalMode, ReturningMode, ArithmeticOperation, Com
 };
 using "./ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, PointerLocal, ExceptionLocal, RawPointerLocal };
 using "./ParserStorage.cod" ReturningMode { InferredReturnMode, ValueReturnMode, ReferenceReturnMode, PointerReturnMode };
+using "./Lexer.cod" eager_arithmetic_code;
 using "./ParserStorage.cod" ArithmeticOperation {
     Addition, Subtraction, Multiplication, Division, Remainder
 };
@@ -1850,10 +1851,10 @@ export func parse_callable(source:const SourceBytes in S, tokens:const Tokens in
     };
 }
 
-func parenthesized_addition(source:const SourceBytes in S, tokens:const Tokens in T,
+func parenthesized_arithmetic(source:const SourceBytes in S, tokens:const Tokens in T,
     at:UInt64, past:UInt64) -> bool where {const owner S, const owner T} {
     return punct_at(source, tokens, at, past) == LEFT_PAREN &&
-        punct_at(source, tokens, at + 1:UInt64, past) == PLUS &&
+        eager_arithmetic_code(punct_at(source, tokens, at + 1:UInt64, past)) != 0:UInt8 &&
         punct_at(source, tokens, at + 2:UInt64, past) == RIGHT_PAREN
 }
 
@@ -1867,13 +1868,13 @@ func parse_primary(source:const SourceBytes in S, tokens:const Tokens in T,
         parse_brackets(source, tokens, nodes, result, past, no_node());
         return
     };
-    if (default_word(source, tokens[at]) && parenthesized_addition(source, tokens, at + 1:UInt64, past)) {
+    if (default_word(source, tokens[at]) && parenthesized_arithmetic(source, tokens, at + 1:UInt64, past)) {
         if (punct_at(source, tokens, at + 4:UInt64, past) != LEFT_PAREN) {
             result.diagnostic <- expected_operand();
             return
         };
         append_syntax_node(nodes, result, first, tokens[at + 3:UInt64].past,
-            make PrecedingAddition { operator_at <- tokens[at + 2:UInt64].first });
+            make PrecedingArithmetic { operator_at <- tokens[at + 2:UInt64].first });
         result.next <- at + 4:UInt64;
         return
     };
@@ -1892,7 +1893,7 @@ func parse_primary(source:const SourceBytes in S, tokens:const Tokens in T,
         parse_resource_name(source, tokens, nodes, result, past):void;
         return
     };
-    if (parenthesized_addition(source, tokens, at, past) &&
+    if (parenthesized_arithmetic(source, tokens, at, past) &&
         punct_at(source, tokens, at + 3:UInt64, past) == LEFT_PAREN) {
         append_syntax_node(nodes, result, tokens[at + 1:UInt64].first,
             tokens[at + 1:UInt64].past, make NameReference {});
