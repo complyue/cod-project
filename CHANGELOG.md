@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Bind the fresh workspace owner during seed construction
+
+<a id="k-seed-construction-local-owner-20261205"></a>
+**K-SEED-CONSTRUCTION-LOCAL-OWNER-20261205.** The seed translates straight-line fresh-region initialization with a construction-local owner and intervening local declarations. The linked VisitSlot vector uses its actual Reuse root, retains it through a backing move and grows after acquisition at both widths. A capacity refusal releases the unfinished region once. Earlier initialized roots can be read through the binder, and a premature root read receives a located stop. The full booter IR and C providers match the #243 baseline. Checked binder support and ModuleIndex integration remain open. [Compiler profile](applications/cod-booter/docs/ModuleGraph.md#locally-named-owners-during-seed-construction) · [Construction contract](design/ConstructionAndAcquisition.md#construction-local-owner-and-helper-initialization)
+
 ## 2026-12-05 — Enforce the bundled vector's logical length in bootstrap
 
 <a id="k-bundled-vector-logical-bounds-20261205"></a>

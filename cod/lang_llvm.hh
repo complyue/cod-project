@@ -4456,6 +4456,8 @@ class LLVMEmission {
     fail_path(ExceptionCategory::unsound_runtime_typing, make.at);
     b_.SetInsertPoint(ready);
     auto *owner = load(prepared);
+    if (fact.construction_binder_slot)
+      b_.CreateStore(owner, storage_.at(*fact.construction_binder_slot));
 
     Control construction{control_, block("region.abandoned")};
     control_ = &construction;
@@ -6714,6 +6716,11 @@ class LLVMEmission {
                     : b_.CreateStructGEP(layout, row, index);
     };
     for (const auto &initializer : expr.initializer_items()) {
+      if (expr.kind == Expression::Kind::make_region && initializer->kind == Expression::Kind::pointer_group) {
+        emit_expression(*initializer, Projection::value, true);
+        if (!reachable()) return;
+        continue;
+      }
       const auto &input = *initializer->children.back();
       const auto &write = checked_.at(initializer.get());
       const auto index = *write.product_field;

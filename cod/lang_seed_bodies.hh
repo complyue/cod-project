@@ -706,8 +706,15 @@ class BodyExtraction {
     size_t place, protected_depth;
     bool deferred_input = false;
   };
+  struct ConstructingRegion {
+    std::string name;
+    Type schema;
+    size_t owner, slot;
+    std::set<size_t> ready;
+  };
   struct LexicalContext {
     std::vector<LexicalScope> scopes_{1};
+    std::vector<ConstructingRegion> constructing_regions_;
     std::map<std::string, HereFormal> here_;
     SymbolBindings supplied_;
     ReplayPaths replay_paths_ = std::vector{ReplayPath{}};
@@ -2141,6 +2148,20 @@ class BodyExtraction {
              at, "exception holder has been moved");
     }
 
+    const ConstructingRegion *constructing_region(const std::string &name) const {
+      for (const auto &region : std::views::reverse(constructing_regions_))
+        if (region.name == name) return &region;
+      return nullptr;
+    }
+
+    void require_ready_root(size_t owner, size_t root, const Location &at) const {
+      for (const auto &region : constructing_regions_)
+        if (region.owner == owner) {
+          expect(region.ready.contains(root), at, "read of an uninitialized region root");
+          return;
+        }
+    }
+
     size_t named_owner(const std::string &name, const Location &at, bool from_supplier = false,
                        bool allocate = false) {
       if (name == "static") {
@@ -2152,6 +2173,8 @@ class BodyExtraction {
       const bool supplier_context = from_supplier || delayed_supplier_body();
       if (name.empty() || name == "here")
         return supplier_context ? capture_outer_owner(body_.outline->supplier, 0, at) : 0;
+      if (!from_supplier)
+        if (const auto *region = constructing_region(name)) return region->owner;
       if (const auto *binding = from_supplier ? nullptr : find(name)) {
         const auto *local = std::get_if<Local>(binding);
         if (local && local->place && exception_holders_.contains(*local->place)) {
@@ -2491,6 +2514,8 @@ class BodyExtraction {
     }
 
     CheckedOperation name(const Expression &expr) {
+      expect(!constructing_region(expr.text), expr.at,
+             "use a construction-local region to place storage or select an initialized root");
       const auto *binding = find(expr.text);
       if (!binding) {
         if (const auto outer = lookup_outer(expr.text, &Outline::visible)) {
@@ -4753,7 +4778,7 @@ class BodyExtraction {
         record_exception_departure(ExceptionCategory::type_assertion_failed);
         return op;
       }
-      const auto order = region_initializers(roots, expr);
+      const auto order = product_initializers(roots, expr);
 
       bool file_backed = false;
       for (const auto &option : expr.region_options()) {
@@ -4780,16 +4805,43 @@ class BodyExtraction {
         record_exception_departure(ExceptionCategory::disk_space_exhausted);
         record_exception_departure(ExceptionCategory::backing_io);
       }
-      const auto items = expr.initializer_items();
-      for (size_t i = 0; i < order.size(); ++i) {
-        const auto ordinal = order[i];
-        const auto &root = roots.fields[ordinal];
-        if (!bind_product_field(*items[i], root, ordinal, FieldPlacement{{}, true}, binding))
-          return abrupt_place(std::move(op));
+      std::optional<size_t> owner;
+      scopes_.emplace_back();
+      if (!expr.owner_name.empty()) {
+        require_local_name(owners(), expr.at, expr.owner_name);
+        auto loan_type = op.type;
+        loan_type.owned = false;
+        owner = body_.instance.bindings.size() + 1;
+        const auto local = add_local(body_, expr.owner_name, loan_type, true, false, true, *owner);
+        op.construction_binder_slot = *local.place;
+        body_.instance.frame.region_controllers.emplace(*owner, *local.place);
+        constructing_regions_.push_back({expr.owner_name, schema, *owner, *local.place, {}});
+        // The binder has no ordinary first-class value or outlined capture.
+        scopes_.back().names.emplace(expr.owner_name, ExpiredDeferredBinding{});
       }
+      const auto bound = bind_region_initializers(expr, roots, order, owner, binding);
+      if (owner) constructing_regions_.pop_back();
+      scopes_.pop_back();
+      if (!bound) return abrupt_place(std::move(op));
       require_field_coverage(expr, std::set(order.begin(), order.end()).size() == roots.fields.size(),
                              "seed needs an initializer for each region root", binding);
       return op;
+    }
+
+    bool bind_region_initializers(const Expression &expr, const CheckedSchema &roots, std::span<const size_t> order,
+                                  std::optional<size_t> owner, ConstructionBinding *binding) {
+      size_t next = 0;
+      for (const auto &item : expr.initializer_items()) {
+        if (item->kind == Kind::pointer_group) {
+          if (extract(*item).type == Type::never) return false;
+          continue;
+        }
+        const auto ordinal = order[next++];
+        if (!bind_product_field(*item, roots.fields[ordinal], ordinal, FieldPlacement{owner, true}, binding))
+          return false;
+        if (owner) constructing_regions_.back().ready.insert(ordinal);
+      }
+      return true;
     }
 
     static void require_region_result(const Expression &source, const CheckedOperation &value, const Type &type,
@@ -5294,7 +5346,9 @@ class BodyExtraction {
       if (selected->storage != PlaceKind::reference || selected->type != required.type ||
           selected->source->raw_target || (!required.readonly_target() && selected->readonly_target()))
         fail(expr.at, "owner root '" + *source_name + "' must supply the required type, reference mode and target access");
-      return {region.target->identity, static_cast<size_t>(selected - fields.begin())};
+      const auto ordinal = static_cast<size_t>(selected - fields.begin());
+      require_ready_root(owner, ordinal, expr.at);
+      return {region.target->identity, ordinal};
     }
 
     CheckedOperation make_product(const Expression &expr, const Type &type, AggregateTarget target,
@@ -8430,8 +8484,22 @@ class BodyExtraction {
     }
 
     std::optional<CheckedOperation> instance_root(const Expression &expr) const {
-      if (!method_ || !method_->structural_owner) return {};
       const auto &base = *expr.children.front();
+      const auto &region_use = ungrouped_expression(base);
+      if (region_use.kind == Kind::name) {
+        if (const auto *region = constructing_region(region_use.text)) {
+          CheckedOperation borrower;
+          borrower.type = owned_region_type(region->schema);
+          borrower.type.owned = false;
+          borrower.view = true;
+          borrower.place = region->slot;
+          borrower.owners.insert(region->owner);
+          auto root = stored_field(declarations(), extraction_.owner_facts(body_), expr, borrower);
+          require_ready_root(region->owner, *root.product_field, expr.at);
+          return root;
+        }
+      }
+      if (!method_ || !method_->structural_owner) return {};
       const auto &owner = *method_->structural_owner;
       if (base.kind != Kind::name || base.text != owners().at(owner.role).name) return {};
       const auto &root = required_instance_root(owner.schema, expr.at);
