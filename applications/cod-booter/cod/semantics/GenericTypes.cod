@@ -95,11 +95,14 @@ export data ArrayMember {
     element:TypeKey,
 }
 export array ArrayMembers[UInt64]:ArrayMember;
+export data ImportedProductField { site:UInt64, term:UInt64, member:UInt64, }
+export array ImportedProductFields[InterfaceRow]:ImportedProductField;
 export data ConcreteMembers {
     const ref products:Products,
     const ref arrays:ArrayMembers,
     const ref arguments:TypeKeys,
     const ref fields:MemberFields,
+    const ref imported_fields:ImportedProductFields,
 }
 
 export func find_member_field(fields:const MemberFields in M, first:UInt64, declaration:UInt64)

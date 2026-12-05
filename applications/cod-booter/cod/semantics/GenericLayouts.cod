@@ -829,6 +829,22 @@ export func complete_generic_constructions(names:const NameBindings in B, schema
             }
         }
     };
+    val term <- no_node();
+    for (field in 0:UInt64 .. members.imported_fields.size) {
+        term <- members.imported_fields[field:InterfaceRow].term;
+        if (term != no_node()) {
+            cursor.next <- term + 1:UInt64;
+            cursor.past <- cursor.next + imported[term:InterfaceRow].entry_count;
+            if (!read_type(names, schemas, imported, local, imported, ranges, members, layouts, active_defaults, cursor, result, 0:UInt64) ||
+                cursor.next != cursor.past || result.category != ConcreteProductType || !members.products[result.identity].complete) {
+                if (layouts.exhausted) return false;
+                report.diagnostic <- if (layouts.cyclic_default) { 255:UInt8 } else { 159:UInt8 };
+                report.node <- members.imported_fields[field:InterfaceRow].site;
+                return false
+            };
+            (members.imported_fields[field:InterfaceRow].member <- result.identity):void
+        }
+    };
     return apply_constructor_requests(local, local_count, imported, imported_count, module,
         members, layouts, requests, selected, object_layout, views, report)
 }
