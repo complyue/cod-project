@@ -1556,20 +1556,20 @@ func at_braced_case_body(source:const SourceBytes in S, tokens:const Tokens in T
 }
 
 func parse_slice_case_field(source:const SourceBytes in S, tokens:const Tokens in T,
-    nodes:ExprNodes in A, result:ParseResult in R, past:UInt64, binding:NodeLink in B) -> void
-    where {const owner S, const owner T, owner A, owner R, owner B} {
+    nodes:ExprNodes in A, result:ParseResult in R, past:UInt64) -> UInt64
+    where {const owner S, const owner T, owner A, owner R} {
     val at <- result.next;
     if (slice_case_wildcard(source, tokens, at, past)) {
-        (result.next <- at + 1:UInt64):void;
-        return
+        result.next <- at + 1:UInt64;
+        return no_node()
     };
     if (at >= past || !val_word(source, tokens[at])) {
-        (result.diagnostic <- unsupported_case_pattern()):void;
-        return
+        result.diagnostic <- unsupported_case_pattern();
+        return no_node()
     };
     result.next <- at + 1:UInt64;
-    if (!parse_binding_name(source, tokens, nodes, result, past, false, false, false)) return;
-    (binding <- make LinkTo { node <- make NodeId { revision <- result.revision; index <- result.root } }):void
+    if (!parse_binding_name(source, tokens, nodes, result, past, false, false, false)) return no_node();
+    return result.root
 }
 
 func parse_slice_case_pattern(source:const SourceBytes in S, tokens:const Tokens in T,
@@ -1581,8 +1581,12 @@ func parse_slice_case_pattern(source:const SourceBytes in S, tokens:const Tokens
     ref step = make NoLink {};
     val has_start <- range_delimiter(source, tokens, result.next, close) == 0:UInt8;
     if (has_start) {
-        parse_slice_case_field(source, tokens, nodes, result, close, start);
-        if (result.diagnostic != 0:UInt8) return
+        val written_start <- parse_slice_case_field(source, tokens, nodes, result, close);
+        if (result.diagnostic != 0:UInt8) return;
+        if (written_start != no_node()) {
+            start = make LinkTo { node <- make NodeId { revision <- result.revision; index <- written_start } };
+            {}
+        }
     };
     val delimiter <- range_delimiter(source, tokens, result.next, close);
     if (delimiter == 0:UInt8) {
@@ -1593,14 +1597,22 @@ func parse_slice_case_pattern(source:const SourceBytes in S, tokens:const Tokens
     val has_stop <- result.next < close && !by_word(source, tokens[result.next]);
     if (has_stop) {
         if (has_start) { (result.diagnostic <- unsupported_case_pattern()):void; return };
-        parse_slice_case_field(source, tokens, nodes, result, close, stop);
-        if (result.diagnostic != 0:UInt8) return
+        val written_stop <- parse_slice_case_field(source, tokens, nodes, result, close);
+        if (result.diagnostic != 0:UInt8) return;
+        if (written_stop != no_node()) {
+            stop = make LinkTo { node <- make NodeId { revision <- result.revision; index <- written_stop } };
+            {}
+        }
     };
     val has_step <- result.next < close && by_word(source, tokens[result.next]);
     if (has_step) {
         result.next <- result.next + 1:UInt64;
-        parse_slice_case_field(source, tokens, nodes, result, close, step);
-        if (result.diagnostic != 0:UInt8) return
+        val written_step <- parse_slice_case_field(source, tokens, nodes, result, close);
+        if (result.diagnostic != 0:UInt8) return;
+        if (written_step != no_node()) {
+            step = make LinkTo { node <- make NodeId { revision <- result.revision; index <- written_step } };
+            {}
+        }
     };
     val supplied <- (if (has_start) { 1:UInt8 } else { 0:UInt8 }) +
         (if (has_stop) { 2:UInt8 } else { 0:UInt8 }) + (if (has_step) { 4:UInt8 } else { 0:UInt8 });
@@ -3093,7 +3105,8 @@ func parse_brackets(source:const SourceBytes in S, tokens:const Tokens in T,
     ref first_element = make NoLink {};
     if (tail != no_node()) {
         elements = make LinkTo { node <- make NodeId { revision <- result.revision; index <- tail } };
-        (first_element <- make LinkTo { node <- make NodeId { revision <- result.revision; index <- operand_entry } }):void
+        first_element = make LinkTo { node <- make NodeId { revision <- result.revision; index <- operand_entry } };
+        {}
     };
     if (base == no_node()) {
         append_syntax_node(nodes, result, first, tokens[close].past,
@@ -3101,7 +3114,8 @@ func parse_brackets(source:const SourceBytes in S, tokens:const Tokens in T,
     } else {
         ref callee = make NoLink {};
         if (indexed_callee != no_node()) {
-            (callee <- make LinkTo { node <- make NodeId { revision <- result.revision; index <- indexed_callee } }):void
+            callee = make LinkTo { node <- make NodeId { revision <- result.revision; index <- indexed_callee } };
+            {}
         };
         append_syntax_node(nodes, result, first, tokens[close].past, make BracketSelection {
             target <- make NodeId { revision <- result.revision; index <- base };
