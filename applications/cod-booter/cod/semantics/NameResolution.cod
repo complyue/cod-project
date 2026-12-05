@@ -5250,10 +5250,6 @@ func register_callables(source:const SourceBytes in S, nodes:const ExprNodes in 
                     reject_name(state, name, unproved_module_binding());
                     return
                 };
-                if (!sites.function_form) {
-                    reject_name(state, name, unproved_module_binding());
-                    return
-                };
                 register_arithmetic_method(source, nodes, bindings, work, state, name, form, found, predecessor, operation)
             } else { if (named_predecessor != (no_node():InterfaceRow)) {
                 if (!sites.function_form || module_item_publication(nodes, state.syntax_used, item)) {

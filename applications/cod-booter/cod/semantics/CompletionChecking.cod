@@ -116,7 +116,7 @@ using "./../graph/ModuleExports.cod" {
     type_assertion_failed_identity, io_exception_identity, inexact_identity, assertion_failed_identity, text_byte_export, text_size_export, text_slice_export, builder_append_export,
 };
 using "./ExceptionTypes.cod" exception_type_covers;
-using "./../graph/ModuleExportStorage.cod" InterfaceRow;
+using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces };
 using "./../graph/ModuleExportStorage.cod" ArrayReadCompletion {
     NoArrayRead, CheckedArrayRead, ArrayReadMayFailBounds
 };
@@ -2120,8 +2120,9 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
                  facts:const OperandFacts in F, views:const SuppliedViews in H,
                  demand:const DeclarationDemands in D, constructions:const ExceptionConstructionFacts in E,
                  sites:CompletionSites in X, at:UInt64, used:UInt64, revision:UInt64, text:const ScopedTextOutcomes in Q,
-                 root_postpon_first:UInt64) -> UInt8
-    where {const owner N, const owner B, const owner L, const owner F, const owner H, const owner D, const owner E, owner X, const owner Q} {
+                 root_postpon_first:UInt64, interfaces:const ModuleInterfaces in I, published:UInt64) -> UInt8
+    where {const owner N, const owner B, const owner L, const owner F, const owner H, const owner D, const owner E, owner X,
+        const owner Q, const owner I} {
     val prefix <- sites[at].destination;
     if (prefix != no_node()) { (sites[at].destination <- no_node()):void }
     if (sites[at].event == skipped_operand()) {
@@ -2289,7 +2290,14 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     if (arithmetic_call_kind(facts, at) != 0:UInt8) {
         if (sites[at].registration != no_node() || sites[at].delayed_action != no_node() ||
             sites[at].supplied_body != no_node()) return unproved_deferred_error();
-        return 0:UInt8
+        val method <- facts[at].imported_arithmetic;
+        if (method != (no_node():InterfaceRow)) {
+            if ((method:UInt64) >= published) return invalid_completion_tree();
+            return check_call_completion(nodes, names, links, facts, sites, at,
+                interfaces[method].failure_module, interfaces[method].failure_identity,
+                interfaces[method].failure_checked, used, revision)
+        };
+        if (facts[at].call_definition == no_node()) return 0:UInt8
     };
     if (sites[at].registration != no_node() && call.arguments != no_node() &&
         has_expired_region_loan(nodes, names, links, facts, call.arguments,
@@ -3749,9 +3757,10 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
                                     constructions:const ExceptionConstructionFacts in E,
                                     sites:CompletionSites in X, prefixes:DrainPrefixes in J,
                                     recovery:CompletionRecoverySites in P,
-                                    state:CompletionRecovery in A, report:CompletionCheckResult in R) -> bool
+                                    state:CompletionRecovery in A, report:CompletionCheckResult in R,
+                                    interfaces:const ModuleInterfaces in I, published:UInt64) -> bool
     where {const owner N, const owner T, const owner B, const owner L, const owner F, const owner H, const owner Q,
-           const owner D, const owner E, owner X, owner J, owner P, owner A, owner R} {
+           const owner D, const owner E, owner X, owner J, owner P, owner A, owner R, const owner I} {
     val recovering <- recovery.size != 0:UInt64;
     val can_recover <- recovering || state.remaining != 0:UInt64;
     val first <- 0:UInt64;
@@ -3820,7 +3829,7 @@ export func check_module_completion(nodes:const ExprNodes in N, tree:const Parse
                 if (at < demand.size && demand[at].slot_body) { (slot_bodies <- true):void };
                 report.diagnostic <- check_event(
                     nodes, names, links, facts, views, demand, constructions, sites, at, tree.used, tree.revision, text,
-                    root_postpon_first);
+                    root_postpon_first, interfaces, published);
                 if (root_postpon_first != no_node() && at < root_postpon_first &&
                     state.root_prefix_oldest == no_node() && sites[tree.root].last_defer != no_node()) {
                     (state.root_prefix_oldest <- sites[tree.root].last_defer):void

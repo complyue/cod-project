@@ -321,6 +321,7 @@ export data OperandFact {
     word_offset:UInt64,
     last_initializer:UInt64,
     call_definition:UInt64,
+    imported_arithmetic:InterfaceRow,
     object_callee:UInt64,
     allocation_owner:UInt64,
     here_owner:UInt64,
@@ -9019,7 +9020,9 @@ export func append_arithmetic_interfaces(nodes:const ExprNodes in N, names:const
     val prior <- (no_node()):InterfaceRow;
     val row <- (no_node()):InterfaceRow;
     val previous <- 0:UInt64;
+    val failure <- no_node();
     ref parts = make ArithmeticSignature {
+        function_form <- false; failure <- no_node();
         left <- make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
         right <- make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
     };
@@ -9046,6 +9049,16 @@ export func append_arithmetic_interfaces(nodes:const ExprNodes in N, names:const
                         publish_nominal_identity(facts, method, module, interfaces[row])
                     };
                     interfaces[row].native_function <- if (base == no_node()) { no_node() } else { base + method };
+                    interfaces[row].callable_kind <- if (parts.function_form) {
+                        CheckedFunction:InterfaceCallableKind
+                    } else { CheckedProcedure:InterfaceCallableKind };
+                    failure <- parts.failure;
+                    interfaces[row].failure_identity <- no_node();
+                    if (failure != no_node()) {
+                        interfaces[row].failure_identity <- facts[failure].identity;
+                        interfaces[row].failure_module <- facts[failure].identity_module;
+                        (interfaces[row].failure_checked <- facts[failure].checked_exception):void
+                    };
                     interfaces[row].payload <- make ArithmeticMethod {
                         left <- parts.left; right <- parts.right;
                         fixed_context <- has_arithmetic_fixed_context(facts, method); entry_admitted <- true
@@ -9081,7 +9094,6 @@ export func append_arithmetic_interfaces(nodes:const ExprNodes in N, names:const
             write_interface_header(interfaces[row], module, family, arithmetic_family_interface(),
                 0:UInt8, next - header - 1:UInt64);
             interfaces[row].membership <- (FixedMethods:FamilyMembership);
-            interfaces[row].callable_kind <- (CheckedFunction:InterfaceCallableKind);
             (interfaces[row].payload <- make ArithmeticFamily { predecessor <- prior; operation <- links[family].arithmetic_method }):void
         }
     };
@@ -11179,6 +11191,8 @@ func numeric_rank(facts:const OperandFacts in F, at:UInt64) -> UInt8 where {cons
 data ArithmeticSignature {
     left:OperatorOperand,
     right:OperatorOperand,
+    function_form:bool,
+    failure:UInt64,
 }
 
 data ArithmeticChoice {
@@ -11210,9 +11224,9 @@ func arithmetic_signature(nodes:const ExprNodes in N, links:const NameWork in L,
     ref first = make UInt64 { no_node() };
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
     ref failure = make UInt64 { no_node() };
-    if (inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable || !callable.function_form ||
+    if (inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable ||
         !find_signature_clause(nodes, revision, used, callable.signature, ThrowsSignatureClause, failure) ||
-        failure != no_node() || !fixed_value_clauses(nodes, callable.signature, used, revision, false) ||
+        !fixed_value_clauses(nodes, callable.signature, used, revision, false) ||
         !callable_formals(nodes, revision, used, definition, first) || first >= used) return false;
     val second <- links[first].next;
     if ((second != no_node() && (second >= used || links[second].next != no_node())) ||
@@ -11229,6 +11243,8 @@ func arithmetic_signature(nodes:const ExprNodes in N, links:const NameWork in L,
     signature.right.kind <- right.kind;
     signature.right.module <- right.module;
     signature.right.identity <- right.identity;
+    signature.function_form <- callable.function_form;
+    signature.failure <- failure;
     return true
 }
 
@@ -11243,6 +11259,7 @@ func has_arithmetic_signature(nodes:const ExprNodes in N, links:const NameWork i
     where {const owner N, const owner L, const owner F, const owner A, const owner B} {
     val method <- family;
     ref parts = make ArithmeticSignature {
+        function_form <- false; failure <- no_node();
         left <- make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
         right <- make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
     };
@@ -11260,6 +11277,7 @@ func check_arithmetic_signatures(nodes:const ExprNodes in N, links:const NameWor
     where {const owner N, const owner L, const owner F, owner R} {
     val method <- family;
     ref parts = make ArithmeticSignature {
+        function_form <- false; failure <- no_node();
         left <- make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
         right <- make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
     };
@@ -11421,6 +11439,7 @@ func consider_local_arithmetic_methods(nodes:const ExprNodes in N, links:const N
     left:UInt64, right:UInt64, family:UInt64, used:UInt64, revision:UInt64, choices:ArithmeticChoices in R) -> bool
     where {const owner N, const owner L, const owner F, owner R} {
     ref parts = make ArithmeticSignature {
+        function_form <- false; failure <- no_node();
         left <- make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
         right <- make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
     };
@@ -11620,15 +11639,19 @@ func check_arithmetic_use(nodes:const ExprNodes in N, names:const NameBindings i
         set_arithmetic_fixed_context(facts, owner_method, false)
     };
     ref parts = make ArithmeticSignature {
+        function_form <- false; failure <- no_node();
         left <- make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
         right <- make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
     };
     if (choice.definition < used) {
         if (!arithmetic_signature(nodes, links, facts, choice.definition, used, revision, parts))
             return invalid_operand_tree();
+        if (!parts.function_form && is_function(nodes, owner_method)) return procedure_call_in_function();
         copy_fact(facts, at, choice.definition);
         facts[at].call_definition <- choice.definition
     } else {
+        if (interfaces[choice.interface].callable_kind == CheckedProcedure && is_function(nodes, owner_method))
+            return procedure_call_in_function();
         case interfaces[choice.interface].payload of {
             ArithmeticMethod { val a <- left, val b <- right, val fixed_context <-, val entry_admitted <-, } -> {
                 if (!entry_admitted || (receiver_change && !fixed_context)) return unresolved_operator_context();
@@ -11644,6 +11667,7 @@ func check_arithmetic_use(nodes:const ExprNodes in N, names:const NameBindings i
         set_fact(facts, at, interfaces[choice.interface].result_kind, independent_value(),
             no_node(), interfaces[choice.interface].type_identity, 0:UInt8);
         facts[at].identity_module <- interfaces[choice.interface].type_module;
+        facts[at].imported_arithmetic <- choice.interface;
         facts[at].object_callee <- interfaces[choice.interface].native_function
     };
     diagnostic <- prepare_arithmetic_operand(nodes, facts, left, first_argument, parts.left);
@@ -17889,6 +17913,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         facts[at].word_offset <- 0:UInt64;
         facts[at].last_initializer <- no_node();
         facts[at].call_definition <- no_node();
+        facts[at].imported_arithmetic <- (no_node()):InterfaceRow;
         facts[at].object_callee <- no_node();
         facts[at].allocation_owner <- no_node();
         facts[at].generic_operand <- (NoGenericOperand:GenericOperand);

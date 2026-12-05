@@ -6351,20 +6351,23 @@ func prepare_local_calls(nodes:const ExprNodes in N, names:const NameBindings in
             };
             if (names[callee].kind == c_operation() || names[callee].kind == callable_binding() || names[callee].kind == c_entry()) {
                 definition <- names[callee].declaration;
-                if ((names[callee].kind != callable_binding() || work[definition].next_method ==
-                    no_node()) &&
-                    !check_callable_permissions(nodes, names, at,
-                        checked_callable_kind(is_function(nodes, definition)), report))
-                    return false;
-                record_local_call_result(nodes, names, work, selected, at, definition, used, revision);
-                if (names[callee].kind == c_operation()) {
-                    prepare_native_loan_call(nodes, names, selected, work, views, definition, at,
-                        invocation.arguments, used, revision);
-                    if (native_here_parameter(nodes, definition, used, revision) != no_node()) {
-                        work[at].expects_here <- 1:UInt8;
-                        if (emit_object && !check_native_operation_call(nodes, names, selected, contracts, published,
-                            work, views, at, invocation, used, revision, report)) return false
-                    }
+                # Arithmetic permissions and results belong to the selected method.
+                if (work[definition].arithmetic_method == 0:UInt8) {
+                    if ((names[callee].kind != callable_binding() || work[definition].next_method ==
+                        no_node()) &&
+                        !check_callable_permissions(nodes, names, at,
+                            checked_callable_kind(is_function(nodes, definition)), report))
+                        return false;
+                    record_local_call_result(nodes, names, work, selected, at, definition, used, revision);
+                    if (names[callee].kind == c_operation()) {
+                        prepare_native_loan_call(nodes, names, selected, work, views, definition, at,
+                            invocation.arguments, used, revision);
+                        if (native_here_parameter(nodes, definition, used, revision) != no_node()) {
+                            work[at].expects_here <- 1:UInt8;
+                            if (emit_object && !check_native_operation_call(nodes, names, selected, contracts, published,
+                                work, views, at, invocation, used, revision, report)) return false
+                        }
+                    };
                 };
             } else {};
         } else {

@@ -1522,7 +1522,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
             generic_bodies, generic_operations, generic_arguments, generic_counts, progress[0:UInt64].function_base + used, omitted_void, result);
         if (checked && text.size != 0:UInt64) { collect_text_outcomes(interfaces, facts, text, used) };
         checked <- checked && analyze_bound_declaration_completion(
-            nodes, names, work, facts, views, demand, text, constructions, sites, result);
+            nodes, names, work, facts, views, demand, text, constructions, sites, result, interfaces, interface_count);
         checked <- checked && check_startup_places(nodes, names, work, facts, sites, result);
         (checked <- checked && finish_graph_omitted_void(nodes, omitted_void, sites, demand, facts, result, used)):void
     };
@@ -2005,7 +2005,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
             handler <- no_node(); catch_binding <- no_node(); first_clause <- no_node(); owning_drain <- false
         });
     val events_ready <- check_module_completion(nodes, result.frontend.tree, names, work, facts, views, demand,
-        text_outcomes, plans, sites, prefixes, recovery, state, completion);
+        text_outcomes, plans, sites, prefixes, recovery, state, completion, interfaces, interface_count);
     if (!events_ready && state.resume_after < used) {
         try {
             reserve_completion_recovery(recovery, used)
@@ -2016,7 +2016,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
         };
         prepare_completion_scopes(names, demand, recovery, state, used);
         events_ready <- check_module_completion(nodes, result.frontend.tree, names, work, facts, views, demand,
-            text_outcomes, plans, sites, prefixes, recovery, state, completion)
+            text_outcomes, plans, sites, prefixes, recovery, state, completion, interfaces, interface_count)
     };
     if (!events_ready) {
         if (recovery.size != 0:UInt64) {
@@ -3612,6 +3612,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             case_exclusion_next <- no_node(); case_exit_link <- no_node(); case_exit_tail <- no_node();
             owner <- no_node(); identity <- 0:UInt64; reservation <- no_node(); product_words <- 0:UInt64; product_field <- no_node();
             word_offset <- 0:UInt64; last_initializer <- no_node(); call_definition <- no_node(); object_callee <- no_node();
+            imported_arithmetic <- (no_node()):InterfaceRow;
             generic_operand <- NoGenericOperand;
             allocation_owner <- no_node(); here_owner <- no_node();
             owner_requirement <- NoOwnerRequirement; owner_chain <- no_node(); owner_use_next <- no_node();
