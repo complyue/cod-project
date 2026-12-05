@@ -154,7 +154,7 @@ export enum RecipeExtentPart:UInt8 { NoExtentPart, ExtentBytes, PrefixBytes, Lef
 export enum RecipeResultMode:UInt8 { ValueRecipe, ReferenceRecipe, PointerRecipe, FittedRecipe, }
 
 export data OperatorOperand {
-    kind:UInt8, module:UInt64, identity:UInt64,
+    kind:UInt8, owner_role:UInt8, module:UInt64, identity:UInt64,
 }
 
 export data InterfacePayload =

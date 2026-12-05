@@ -549,10 +549,18 @@ func set_arithmetic_call(facts:OperandFacts in F, at:UInt64, code:UInt64) -> voi
 }
 
 export func arithmetic_copy_modes(facts:const OperandFacts in F, at:UInt64) -> UInt64 where {const owner F} {
-    return facts[at].operation_checks / 4294967296:UInt64 % 256:UInt64
+    return facts[at].operation_checks / 4294967296:UInt64 % 4:UInt64
 }
 
-func set_arithmetic_copies(facts:OperandFacts in F, at:UInt64, code:UInt64) -> void where {owner F} {
+export func arithmetic_left_owner(facts:const OperandFacts in F, at:UInt64) -> UInt8 where {const owner F} {
+    return (facts[at].operation_checks / 17179869184:UInt64 % 4:UInt64):UInt8
+}
+
+export func arithmetic_right_owner(facts:const OperandFacts in F, at:UInt64) -> UInt8 where {const owner F} {
+    return (facts[at].operation_checks / 68719476736:UInt64 % 4:UInt64):UInt8
+}
+
+func set_arithmetic_inputs(facts:OperandFacts in F, at:UInt64, code:UInt64) -> void where {owner F} {
     (facts[at].operation_checks <- with_operand_code(facts[at].operation_checks, 4294967296:UInt64, code)):void
 }
 
@@ -1655,6 +1663,10 @@ func check_formals(nodes:const ExprNodes in N, names:const NameBindings in B, li
             WritableLocalProductFormal -> true;
             _ -> false
         })) {
+            require_owner(facts, owner_site, OwnerPlacement:OwnerRequirement);
+            mark_storage_locator_operand(facts, formal)
+        };
+        if (links[definition].arithmetic_method != 0:UInt8 && arithmetic_record_loan(facts, formal)) {
             require_owner(facts, owner_site, OwnerPlacement:OwnerRequirement);
             mark_storage_locator_operand(facts, formal)
         };
@@ -9030,8 +9042,8 @@ export func append_arithmetic_interfaces(nodes:const ExprNodes in N, names:const
     val failure <- no_node();
     ref parts = make ArithmeticSignature {
         function_form <- false; failure <- no_node();
-        left <- make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
-        right <- make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
+        left <- make OperatorOperand { kind <- 0:UInt8; owner_role <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
+        right <- make OperatorOperand { kind <- 0:UInt8; owner_role <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
     };
     for (family in 0:UInt64 .. used) {
         if (links[family].arithmetic_method != 0:UInt8 && names[family].declaration == family) {
@@ -9044,10 +9056,10 @@ export func append_arithmetic_interfaces(nodes:const ExprNodes in N, names:const
                 if (method < used) {
                     if (next >= interfaces.size ||
                         !arithmetic_signature(nodes, links, facts, method, used, revision, parts)) return no_node();
-                    if (parts.left.kind == prepared_product_argument() && parts.left.module == 0:UInt64) {
+                    if ((parts.left.kind == prepared_product_argument() || parts.left.owner_role != 0:UInt8) && parts.left.module == 0:UInt64) {
                         (parts.left.module <- module):void
                     };
-                    if (parts.right.kind == prepared_product_argument() && parts.right.module == 0:UInt64) {
+                    if ((parts.right.kind == prepared_product_argument() || parts.right.owner_role != 0:UInt8) && parts.right.module == 0:UInt64) {
                         (parts.right.module <- module):void
                     };
                     row <- next:InterfaceRow;
@@ -11214,8 +11226,22 @@ data ArithmeticChoice {
     competing:bool,
 }
 
-func arithmetic_formal(facts:const OperandFacts in F, formal:UInt64, output:OperatorOperand in O)
+func arithmetic_record_loan(facts:const OperandFacts in F, formal:UInt64) -> bool where {const owner F} {
+    return !has_value_product(facts, formal) &&
+        (facts[formal].kind == product_kind() || facts[formal].kind == source_product_loan()) &&
+        facts[formal].reception == borrowed_ref() && facts[formal].target_readonly == 1:UInt8 &&
+        !uses_c_record_storage(facts, formal)
+}
+
+func arithmetic_formal(facts:const OperandFacts in F, formal:UInt64, owner_role:UInt8, output:OperatorOperand in O)
     -> bool where {const owner F, owner O} {
+    if (arithmetic_record_loan(facts, formal) && storage_locator_operand(facts, formal)) {
+        output.kind <- source_product_loan();
+        output.module <- facts[formal].identity_module;
+        output.identity <- facts[formal].identity;
+        output.owner_role <- owner_role;
+        return true
+    };
     if (has_value_product(facts, formal)) {
         output.kind <- prepared_product_argument();
         output.module <- facts[formal].identity_module;
@@ -11238,23 +11264,28 @@ func arithmetic_signature(nodes:const ExprNodes in N, links:const NameWork in L,
     ref failure = make UInt64 { no_node() };
     if (inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable ||
         !find_signature_clause(nodes, revision, used, callable.signature, ThrowsSignatureClause, failure) ||
-        !fixed_value_clauses(nodes, callable.signature, used, revision, false) ||
+        !fixed_value_clauses(nodes, callable.signature, used, revision, true) ||
         !callable_formals(nodes, revision, used, definition, first) || first >= used) return false;
     val second <- links[first].next;
     if ((second != no_node() && (second >= used || links[second].next != no_node())) ||
         facts[definition].reception != independent_value()) return false;
     val result <- facts[definition].kind;
     if (!builtin_numeric_kind(result) && result != independent_product_bits()) return false;
-    ref left = make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
-    ref right = make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
-    if (!arithmetic_formal(facts, first, left) ||
-        (second != no_node() && !arithmetic_formal(facts, second, right))) return false;
+    ref left = make OperatorOperand { kind <- 0:UInt8; owner_role <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
+    ref right = make OperatorOperand { kind <- 0:UInt8; owner_role <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
+    if (!arithmetic_formal(facts, first, 1:UInt8, left)) return false;
+    if (second != no_node()) {
+        val role <- if (left.owner_role != 0:UInt8 && facts[first].owner == facts[second].owner) { 1:UInt8 } else { 2:UInt8 };
+        if (!arithmetic_formal(facts, second, role, right)) return false
+    };
     signature.left.kind <- left.kind;
     signature.left.module <- left.module;
     signature.left.identity <- left.identity;
+    signature.left.owner_role <- left.owner_role;
     signature.right.kind <- right.kind;
     signature.right.module <- right.module;
     signature.right.identity <- right.identity;
+    signature.right.owner_role <- right.owner_role;
     signature.function_form <- callable.function_form;
     signature.failure <- failure;
     return true
@@ -11262,7 +11293,8 @@ func arithmetic_signature(nodes:const ExprNodes in N, links:const NameWork in L,
 
 func same_operator_operand(left:const OperatorOperand in L, right:const OperatorOperand in R) -> bool
     where {const owner L, const owner R} {
-    return left.kind == right.kind && left.module == right.module && left.identity == right.identity
+    return left.kind == right.kind && left.module == right.module && left.identity == right.identity &&
+        left.owner_role == right.owner_role
 }
 
 func has_arithmetic_signature(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
@@ -11272,8 +11304,8 @@ func has_arithmetic_signature(nodes:const ExprNodes in N, links:const NameWork i
     val method <- family;
     ref parts = make ArithmeticSignature {
         function_form <- false; failure <- no_node();
-        left <- make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
-        right <- make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
+        left <- make OperatorOperand { kind <- 0:UInt8; owner_role <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
+        right <- make OperatorOperand { kind <- 0:UInt8; owner_role <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
     };
     for (unused in 0:UInt64 .. used) {
         if (method >= used) return false;
@@ -11290,8 +11322,8 @@ func check_arithmetic_signatures(nodes:const ExprNodes in N, links:const NameWor
     val method <- family;
     ref parts = make ArithmeticSignature {
         function_form <- false; failure <- no_node();
-        left <- make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
-        right <- make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
+        left <- make OperatorOperand { kind <- 0:UInt8; owner_role <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
+        right <- make OperatorOperand { kind <- 0:UInt8; owner_role <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
     };
     for (unused in 0:UInt64 .. used) {
         if (method == no_node()) return true;
@@ -11426,6 +11458,11 @@ func arithmetic_numeral_fits(facts:const OperandFacts in F, at:UInt64, kind:UInt
 func arithmetic_applicability(facts:const OperandFacts in F, at:UInt64, formal:const OperatorOperand in P)
     -> UInt8 where {const owner F, const owner P} {
     val kind <- facts[at].kind;
+    if (formal.owner_role != 0:UInt8) {
+        return if ((kind == product_kind() || kind == source_product_loan()) &&
+            facts[at].reception == borrowed_ref() && facts[at].owner != no_node() && !uses_c_record_storage(facts, at) &&
+            facts[at].identity_module == formal.module && facts[at].identity == formal.identity) { 2:UInt8 } else { 0:UInt8 }
+    };
     if (formal.kind == prepared_product_argument()) {
         return if ((kind == independent_product_bits() || kind == source_product_loan() || kind == product_kind() ||
             kind == received_product()) && facts[at].identity_module == formal.module &&
@@ -11475,6 +11512,7 @@ func consider_arithmetic(facts:const OperandFacts in F, left:UInt64, right:UInt6
     val left_match <- arithmetic_applicability(facts, left, first);
     val right_match <- if (right == no_node()) { 2:UInt8 } else { arithmetic_applicability(facts, right, second) };
     if (left_match == 0:UInt8 || right_match == 0:UInt8) return 0:UInt8;
+    if (second.owner_role == 1:UInt8 && facts[left].owner != facts[right].owner) return 0:UInt8;
     val rank <- if (left_match == 2:UInt8 && right_match == 2:UInt8) { 2:UInt8 } else { 1:UInt8 };
     if (verify) {
         if (rank == best.rank && (definition != best.definition || row != best.interface ||
@@ -11506,8 +11544,8 @@ func scan_local_arithmetic(nodes:const ExprNodes in N, links:const NameWork in L
     -> UInt8 where {const owner N, const owner L, const owner F, owner R} {
     ref parts = make ArithmeticSignature {
         function_form <- false; failure <- no_node();
-        left <- make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
-        right <- make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
+        left <- make OperatorOperand { kind <- 0:UInt8; owner_role <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
+        right <- make OperatorOperand { kind <- 0:UInt8; owner_role <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
     };
     val method <- local;
     val diagnostic <- 0:UInt8;
@@ -11561,8 +11599,8 @@ func builtin_arithmetic_width(index:UInt64) -> UInt8 {
 func consider_arithmetic_builtins(facts:const OperandFacts in F, left:UInt64, right:UInt64, operation:UInt8,
     best:ArithmeticChoice in R, verify:bool) -> UInt8 where {const owner F, owner R} {
     if (!best.enumerate_builtins && best.builtin_kind == 0:UInt8) return 0:UInt8;
-    ref first = make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
-    ref second = make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
+    ref first = make OperatorOperand { kind <- 0:UInt8; owner_role <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
+    ref second = make OperatorOperand { kind <- 0:UInt8; owner_role <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
     val unary <- right == no_node();
     val count <- if (best.enumerate_builtins) { 6:UInt64 } else { 1:UInt64 };
     val kind <- 0:UInt8;
@@ -11612,6 +11650,13 @@ func bound_arithmetic(source:const SourceBytes in S, nodes:const ExprNodes in N,
 func prepare_arithmetic_operand(nodes:const ExprNodes in N, facts:OperandFacts in F, actual:UInt64,
     argument:UInt64, formal:const OperatorOperand in P) -> UInt8
     where {const owner N, owner F, const owner P} {
+    if (formal.owner_role != 0:UInt8) {
+        val owner_site <- facts[actual].owner;
+        if (owner_site >= facts.size) return unproved_owner();
+        require_owner(facts, owner_site, OwnerPlacement:OwnerRequirement);
+        if (argument != no_node()) { copy_fact(facts, argument, actual) };
+        return 0:UInt8
+    };
     if (formal.kind == prepared_product_argument()) {
         ref product = make DeclaredType { kind <- record_type(); defining_module <- formal.module; identity <- formal.identity; };
         if (argument != no_node()) return prepare_value_product_argument(nodes, facts, argument, actual, product);
@@ -11810,8 +11855,8 @@ func check_arithmetic_use(nodes:const ExprNodes in N, names:const NameBindings i
     };
     ref parts = make ArithmeticSignature {
         function_form <- false; failure <- no_node();
-        left <- make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
-        right <- make OperatorOperand { kind <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
+        left <- make OperatorOperand { kind <- 0:UInt8; owner_role <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
+        right <- make OperatorOperand { kind <- 0:UInt8; owner_role <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
     };
     if (choice.definition < used) {
         if (!arithmetic_signature(nodes, links, facts, choice.definition, used, revision, parts))
@@ -11828,9 +11873,11 @@ func check_arithmetic_use(nodes:const ExprNodes in N, names:const NameBindings i
                 parts.left.kind <- a.kind;
                 parts.left.module <- a.module;
                 parts.left.identity <- a.identity;
+                parts.left.owner_role <- a.owner_role;
                 parts.right.kind <- b.kind;
                 parts.right.module <- b.module;
-                (parts.right.identity <- b.identity):void
+                parts.right.identity <- b.identity;
+                (parts.right.owner_role <- b.owner_role):void
             };
             _ -> { return invalid_operand_tree() }
         };
@@ -11849,8 +11896,10 @@ func check_arithmetic_use(nodes:const ExprNodes in N, names:const NameBindings i
     set_arithmetic_call(facts, at, selected_arithmetic_call());
     facts[at].arithmetic_left_kind <- parts.left.kind;
     facts[at].arithmetic_right_kind <- parts.right.kind;
-    set_arithmetic_copies(facts, at, (if (parts.left.kind == prepared_product_argument()) { 1:UInt8 } else { 0:UInt8 }) +
-        (if (parts.right.kind == prepared_product_argument()) { 2:UInt8 } else { 0:UInt8 }));
+    val copy_left <- if (parts.left.kind == prepared_product_argument()) { 1:UInt64 } else { 0:UInt64 };
+    val copy_right <- if (parts.right.kind == prepared_product_argument()) { 2:UInt64 } else { 0:UInt64 };
+    set_arithmetic_inputs(facts, at, copy_left + copy_right +
+        (parts.left.owner_role:UInt64) * 4:UInt64 + (parts.right.owner_role:UInt64) * 16:UInt64);
     return 0:UInt8
 }
 

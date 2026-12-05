@@ -12,7 +12,7 @@ using "./../semantics/NameResolution.cod" { builtin_f32, builtin_f64 };
 using "./../semantics/NameResolution.cod" { static_array_literal_binding, static_text_owner };
 using "./../semantics/OperandChecking.cod" { owning_region_argument, region_consumption_link };
 using "./../semantics/OperandChecking.cod" { checks_text_assertion, has_writable_text_place, operand_text_intrinsic };
-using "./../semantics/OperandChecking.cod" { arm_result_mode, case_item_status, case_match_kind, case_guard_behavior, case_resume_mode, case_end_reachability, arithmetic_call_kind, arithmetic_copy_modes };
+using "./../semantics/OperandChecking.cod" { arm_result_mode, case_item_status, case_match_kind, case_guard_behavior, case_resume_mode, case_end_reachability, arithmetic_call_kind, arithmetic_copy_modes, arithmetic_left_owner, arithmetic_right_owner };
 using "./NativeCommands.cod" { host_arguments, host_argument_count, host_argument_at, host_process_exit, host_path, host_working_directory, actor_completion, request_actor_completion,
     pending_actor_completion, called_actor_completion };
 using "./../syntax/ParserStorage.cod" { earlier_region_option, ExprPayload { IndexSelection } };
@@ -2161,6 +2161,16 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
         lower_binary(nodes, names, links, interfaces, facts, sites, code, plan, state, at, binary, false);
         return
     };
+    if (arithmetic_call_kind(facts, at) == selected_arithmetic_call() &&
+        (arithmetic_left_owner(facts, at) != 0:UInt8 || arithmetic_right_owner(facts, at) != 0:UInt8)) {
+        val borrowed_second <- links[first_argument].next;
+        val borrowed_left <- ordinary_argument_value(nodes, state.syntax_used, state.syntax_revision, first_argument);
+        val borrowed_right <- if (borrowed_second == no_node()) { no_node() }
+            else { ordinary_argument_value(nodes, state.syntax_used, state.syntax_revision, borrowed_second) };
+        lower_selected_arithmetic(nodes, names, links, interfaces, facts, sites, code, plan, state, at,
+            borrowed_left, borrowed_right);
+        return
+    };
     prepare_arguments(nodes, names, links, interfaces, facts, sites, code, plan, state, first_argument,
         selected_indexed_transfer(links, at));
     if (!state.live || plan.diagnostic != 0:UInt8) return;
@@ -2604,9 +2614,24 @@ func lower_augmented_transfer(
 func lower_arithmetic_operand(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64,
-    words:UInt64, layout:UInt64, formal:UInt8) -> UInt64
+    words:UInt64, layout:UInt64, formal:UInt8, owner_role:UInt8) -> UInt64
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
         owner C, owner P, owner R} {
+    if (owner_role != 0:UInt8) {
+        val origin <- facts[at].owner;
+        if (lexical_record_place(facts, state, at) || lexical_record_projection(facts, state, at) ||
+            moving_array_owner(state, origin)) {
+            plan.node <- at;
+            plan.diagnostic <- native_unsupported();
+            return no_node()
+        };
+        lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, at);
+        if (!state.live || plan.diagnostic != 0:UInt8) return no_node();
+        val target <- new_slot(plan);
+        storage_operation(code, plan, copy_word(), target, slot(at), facts[at].reservation, at);
+        retain_storage_address(facts, code, plan, state, origin, target);
+        return target
+    };
     if (words == 0:UInt64) {
         lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, at);
         if (!state.live || plan.diagnostic != 0:UInt8) return no_node();
@@ -2640,12 +2665,29 @@ func lower_selected_arithmetic(nodes:const ExprNodes in N, names:const NameBindi
             _ -> { plan.diagnostic <- invalid_native_module(); return }
         }
     };
+    val left_role <- arithmetic_left_owner(facts, at);
+    val right_role <- arithmetic_right_owner(facts, at);
     val first <- lower_arithmetic_operand(nodes, names, links, interfaces, facts, sites,
-        code, plan, state, left, left_words, left_layout, facts[at].arithmetic_left_kind);
+        code, plan, state, left, left_words, left_layout, facts[at].arithmetic_left_kind, left_role);
     if (!state.live || plan.diagnostic != 0:UInt8) return;
-    val second <- lower_arithmetic_operand(nodes, names, links, interfaces, facts, sites,
-        code, plan, state, right, right_words, right_layout, facts[at].arithmetic_right_kind);
-    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    val first_view <- no_node();
+    if (left_role != 0:UInt8) {
+        first_view <- new_slot(plan);
+        prepare_storage_owner_view(nodes, facts, code, plan, state, facts[left].owner, first_view)
+    };
+    if (plan.diagnostic != 0:UInt8) return;
+    val second <- no_node();
+    val second_view <- no_node();
+    if (right != no_node()) {
+        second <- lower_arithmetic_operand(nodes, names, links, interfaces, facts, sites,
+            code, plan, state, right, right_words, right_layout, facts[at].arithmetic_right_kind, right_role);
+        if (!state.live || plan.diagnostic != 0:UInt8) return;
+        if (right_role == 2:UInt8) {
+            second_view <- new_slot(plan);
+            prepare_storage_owner_view(nodes, facts, code, plan, state, facts[right].owner, second_view)
+        }
+    };
+    if (plan.diagnostic != 0:UInt8) return;
     val take <- bits_call_words(state, at);
     val destination <- no_node();
     if (take != 0:UInt64) {
@@ -2653,7 +2695,9 @@ func lower_selected_arithmetic(nodes:const ExprNodes in N, names:const NameBindi
         emit(code, plan, allocate_words(), destination, take)
     };
     emit(code, plan, pass_argument(), first, 0:UInt64);
-    emit(code, plan, pass_argument(), second, 0:UInt64);
+    if (first_view != no_node()) { emit(code, plan, pass_argument(), first_view, 0:UInt64) };
+    if (second != no_node()) { emit(code, plan, pass_argument(), second, 0:UInt64) };
+    if (second_view != no_node()) { emit(code, plan, pass_argument(), second_view, 0:UInt64) };
     if (destination != no_node()) { emit(code, plan, pass_argument(), destination, 0:UInt64) };
     val target <- if (facts[at].object_callee != no_node()) { (facts[at].object_callee) }
         else { plan.function_base + facts[at].call_definition };
