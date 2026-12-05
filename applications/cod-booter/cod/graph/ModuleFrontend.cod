@@ -56,7 +56,7 @@ using "./../SourceStorage.cod" SourceBytes;
 using "./../semantics/DeclarationDemand.cod" { DeclarationDemand, DeclarationDemands, bound_source_body };
 using "./../syntax" { FrontendResult, ParseResult };
 using "./ModuleExports.cod" {
-    SelectedExports, exception_type_export, error_root_identity, CheckedSelections, symbol_export,
+    SelectedExports, exception_type_export, error_root_identity, CheckedSelections, symbol_export, sum_export,
     niladic_void_procedure_symbol_shape,
 };
 using "./../semantics/NameResolution.cod" {
@@ -79,7 +79,7 @@ using "./../semantics/NativeDeclarations.cod" {
 using "./../semantics/AggregateSchemas.cod" AggregateFacts;
 using "./ModuleExportStorage.cod" {
     ReceiverImportCheck { ReceiverCallablesReady, NamedPredecessorReady },
-    ModuleInterfaces, find_interface, generic_recipe_arity,
+    ModuleInterfaces, find_interface, generic_recipe_arity, sum_type,
 };
 using "./../semantics/ExceptionPayload.cod" { CaughtFieldUses, CaughtFieldUse { NoCaughtField } };
 using "./../semantics/ExceptionConstructionFacts.cod" ExceptionConstructionFacts;
@@ -670,6 +670,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
     val array <- false;
     val static_result <- false;
     val product <- false;
+    val sum <- false;
     val annotation <- no_node();
     val selection <- no_node();
     val shape <- OtherSignatureSyntax;
@@ -755,10 +756,14 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
             text <- text_type(bindings[marker].kind);
             array <- intrinsic_array_application(bindings, marker);
             product <- bindings[marker].kind == record_type() || product_application_binding(bindings[marker].kind);
+            selection <- bindings[marker].declaration;
+            sum <- bindings[marker].kind == sum_type() ||
+                (bindings[marker].kind == ordinary_selection() && selection < used &&
+                 selected[selection:AstRow].kind == sum_export());
             static_result <- (text || array) &&
                 bindings[target.owner_name].kind == static_owner_binding();
             if (!bindings[at].object_body_deferred &&
-                ((!text && !product && !array && !source_place_scalar(bindings[marker].kind) &&
+                ((!text && !product && !array && !sum && !source_place_scalar(bindings[marker].kind) &&
                   (emit_object || bindings[at].declaration == no_node() ||
                   !is_lexical_builder(nodes, bindings, marker, revision, used))) ||
                  (emit_object && bindings[at].declaration != no_node()))) {
@@ -770,7 +775,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
                 binding_diagnostic(nodes, result, module_binding_failed(), 101:UInt8, at);
                 return false;
             } else {};
-            if (static_result || array) { (result.requires_operand_checks <- true):void };
+            if (static_result || array || sum) { (result.requires_operand_checks <- true):void };
         } else {};
         if (inspect_catch_binding(nodes, revision, used, at, caught) && caught.annotation != no_node()) {
             annotation <- caught.annotation;

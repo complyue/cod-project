@@ -39,8 +39,8 @@ using "./../syntax/ParserStorage.cod" {
     SequenceEntry, inspect_sequence_entry, SequenceSyntax { ArgumentSequence, BlockSequence, CaseReceiverSequence, FormalSequence },
     FieldSelectionSites, inspect_field_selection, name_syntax, NameSyntax { OrdinaryName },
     CallableSites, inspect_callable, CallableSyntax { ModuleCallable, LexicalCallable },
-    SignatureSites, inspect_signature, find_signature_clause, explicit_value_result_type, is_function,
-    SignatureSyntax { SignatureHead, OwningRegionResultClause, ValueResultClause, StructuralOwnerSignatureClause },
+    SignatureSites, inspect_signature, find_signature_clause, explicit_value_result_type, inspect_type_annotation, is_function,
+    SignatureSyntax { SignatureHead, OwningRegionResultClause, ValueResultClause, BorrowedResultClause, StructuralOwnerSignatureClause },
     completion_operand, completion_syntax,
     ProtectedSites, inspect_protected, GuardClauseSites, inspect_guard_clause, GuardClauseSyntax { CleanupClause },
     CompletionSyntax { ReturnCompletion }, DeferSites, inspect_defer,
@@ -71,7 +71,7 @@ export data ConstructorCaseFact =
         array_member:UInt64, value_type:DeclaredType, count:UInt64,
     } |
     DirectCaseSubject { expression:UInt64, formal:UInt64, count:UInt64, } |
-    ValueCaseSubject { expression:UInt64, value_type:DeclaredType, count:UInt64, } |
+    ValueCaseSubject { expression:UInt64, value_type:DeclaredType, count:UInt64, borrowed:bool, } |
     FieldLoanCaseSubject { expression:UInt64, receiver:UInt64, count:UInt64, } |
     ReceiptCaseSubject { expression:UInt64, receipt:UInt64, arm:UInt64, count:UInt64, } |
     CaseSumFormal { definition:UInt64, owner_site:UInt64, readonly:bool, nullable:bool, value_type:DeclaredType, } |
@@ -100,6 +100,7 @@ export data ConstructorCaseFact =
     CaseSumReceipt { receipt:UInt64, arm:UInt64, value_type:DeclaredType, } |
     CaseSumProjection { receiver:UInt64, field:UInt64, ordinal:UInt64, receipt:UInt64, arm:UInt64, record:DeclaredType, value_type:DeclaredType, } |
     BitsValueResult { value_type:DeclaredType, } |
+    BorrowedSumType { value_type:DeclaredType, } |
     BitsReturnSnapshot { value_type:DeclaredType, } |
     IndexedAggregateLoan {
         consumer:UInt64, array:UInt64, index:UInt64, owner_site:UInt64, array_module:UInt64, array_type:UInt64,
@@ -287,8 +288,8 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const 
             inspect_index_selection(nodes, revision, used, at, index) ||
             case_pattern(nodes, used, at) == ConstructorCaseTarget)
             return true;
-        if (product_value_type(names, selected, explicit_value_result_type(nodes, revision, used, at), used))
-            return true;
+        if (product_value_type(names, selected, explicit_value_result_type(nodes, revision, used, at), used) ||
+            borrowed_sum_annotation(nodes, names, selected, used, revision, at) != no_node()) return true;
         if (inspect_field_selection(nodes, revision, used, at, field) &&
             (names[field.field].kind == size_member_spelling() ||
              inspect_field_selection(nodes, revision, used, field.receiver, field))) return true;
@@ -1571,6 +1572,69 @@ func prepare_borrowed_field_sum_case(source:const SourceBytes in S, nodes:const 
     return true
 }
 
+func borrowed_sum_annotation(nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, used:UInt64, revision:UInt64, clause:UInt64) -> UInt64 where {const owner N, const owner B, const owner E} {
+    ref signature = make SignatureSites {
+        previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
+    };
+    ref target = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    if (clause >= used || inspect_signature(nodes, revision, used, clause, signature) != BorrowedResultClause ||
+        !inspect_type_annotation(nodes, revision, used, signature.annotation, target) || target.owner_name >= used)
+        return no_node();
+    val marker <- target.target_type;
+    if (names[marker].kind == sum_type()) return marker;
+    val selection <- names[marker].declaration;
+    return if (names[marker].kind == ordinary_selection() && selection < used &&
+        selected[selection:AstRow].kind == sum_export()) { marker } else { no_node() }
+}
+
+# Retain the declared case domain. The operand checker still checks the call,
+# the actual owner and the borrowing operation at their written sites.
+func prepare_borrowed_sum_use(nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, interfaces:const ModuleInterfaces in G, published:UInt64,
+    facts:ConstructorCaseFacts in F, at:UInt64, used:UInt64, revision:UInt64) -> void
+    where {const owner N, const owner B, const owner E, const owner G, owner F} {
+    if (!(case facts[at] of { NoConstructorCase -> true; _ -> false })) return;
+    ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    if (direct_invocation(nodes, revision, used, at, call) != DirectInvocationReady) return;
+    val site <- names[call.callee].declaration;
+    if (site >= used) return;
+    if (names[call.callee].kind == callable_binding()) {
+        case facts[site] of {
+            BorrowedSumType { val sum <- value_type, } -> {
+                (facts[at] <- make BorrowedSumType { value_type <- sum }):void
+            };
+            _ -> {}
+        };
+        return
+    };
+    if (names[call.callee].kind != ordinary_selection() || selected[site:AstRow].kind != callable_export() ||
+        selected[site:AstRow].shape != ordinary_callable_shape()) return;
+    val header <- find_interface(interfaces, published, selected[site:AstRow].origin_module, selected[site:AstRow].identity);
+    if (header:UInt64 >= published || interfaces[header].result_kind != sum_type() ||
+        interfaces[header].owner_role >= interfaces[header].entry_count ||
+        checked_aggregate_storage(interfaces, published, interfaces[header].type_module,
+            interfaces[header].type_identity, sum_type()) != CoDBitsAggregate) return;
+    (facts[at] <- make BorrowedSumType {
+        value_type <- make DeclaredType {
+            kind <- sum_type(); defining_module <- interfaces[header].type_module; identity <- interfaces[header].type_identity
+        }
+    }):void
+}
+
+func borrowed_sum_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
+    facts:const ConstructorCaseFacts in F, expression:UInt64, used:UInt64, revision:UInt64) -> UInt64
+    where {const owner N, const owner B, const owner F} {
+    val input <- ungrouped(nodes, revision, used, expression);
+    if (input >= used) return no_node();
+    val site <- if (names[input].kind == local_binding() && names[input].declaration < input) {
+        (names[input].declaration)
+    } else { input };
+    return case facts[site] of { BorrowedSumType -> site; _ -> no_node() }
+}
+
 func prepare_value_sum_case(source:const SourceBytes in S, nodes:const ExprNodes in N,
     names:const NameBindings in B, selected:const SelectedExports in E, work:NameWork in W,
     spellings:const SourceBytes in G, spelling_used:UInt64, interfaces:const ModuleInterfaces in G,
@@ -1579,33 +1643,43 @@ func prepare_value_sum_case(source:const SourceBytes in S, nodes:const ExprNodes
     -> bool where {const owner S, const owner N, const owner B, const owner E, owner W,
         const owner G, const owner A, owner F, const owner C, owner R} {
     val subject <- choice.subject;
-    ref invocation = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
-    if (direct_invocation(nodes, revision, used, subject, invocation) != DirectInvocationReady) return true;
-    val callee <- invocation.callee;
-    val site <- names[callee].declaration;
-    if (site >= used) return true;
+    val loan <- borrowed_sum_expression(nodes, names, facts, subject, used, revision);
     ref type = make DeclaredType { kind <- sum_type(); defining_module <- 0:UInt64; identity <- no_node() };
-    if (names[callee].kind == callable_binding()) {
-        case facts[site] of {
-            BitsValueResult { val result <- value_type, } -> {
-                if (result.kind != sum_type()) return true;
+    if (loan != no_node()) {
+        case facts[loan] of {
+            BorrowedSumType { val result <- value_type, } -> {
                 type.defining_module <- result.defining_module;
                 (type.identity <- result.identity):void
             };
             _ -> { return true }
         }
     } else {
-        if (names[callee].kind != ordinary_selection() || selected[site:AstRow].kind != callable_export() ||
-            selected[site:AstRow].shape != ordinary_callable_shape() ||
-            selected[site:AstRow].dependency_module != selected[site:AstRow].origin_module) return true;
-        val header <- (find_interface(interfaces, published, selected[site:AstRow].origin_module, selected[site:AstRow].identity)):UInt64;
-        # This supplies the declared result domain. The checked invocation
-        # must still produce its independent value.
-        if (header >= published || interfaces[header:InterfaceRow].result_kind != sum_type() ||
-            (interfaces[header:InterfaceRow].array_read_completion == NoArrayRead &&
-             (interfaces[header:InterfaceRow].native_function == no_node() || interfaces[header:InterfaceRow].has_here != 0:UInt8))) return true;
-        type.defining_module <- interfaces[header:InterfaceRow].type_module;
-        (type.identity <- interfaces[header:InterfaceRow].type_identity):void
+        ref invocation = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+        if (direct_invocation(nodes, revision, used, subject, invocation) != DirectInvocationReady) return true;
+        val callee <- invocation.callee;
+        val site <- names[callee].declaration;
+        if (site >= used) return true;
+        if (names[callee].kind == callable_binding()) {
+            case facts[site] of {
+                BitsValueResult { val result <- value_type, } -> {
+                    if (result.kind != sum_type()) return true;
+                    type.defining_module <- result.defining_module;
+                    (type.identity <- result.identity):void
+                };
+                _ -> { return true }
+            }
+        } else {
+            if (names[callee].kind != ordinary_selection() || selected[site:AstRow].kind != callable_export() ||
+                selected[site:AstRow].shape != ordinary_callable_shape() ||
+                selected[site:AstRow].dependency_module != selected[site:AstRow].origin_module) return true;
+            val header <- (find_interface(interfaces, published, selected[site:AstRow].origin_module, selected[site:AstRow].identity)):UInt64;
+            # The operand checker still requires the prepared call's result.
+            if (header >= published || interfaces[header:InterfaceRow].result_kind != sum_type() ||
+                (interfaces[header:InterfaceRow].array_read_completion == NoArrayRead &&
+                 (interfaces[header:InterfaceRow].native_function == no_node() || interfaces[header:InterfaceRow].has_here != 0:UInt8))) return true;
+            type.defining_module <- interfaces[header:InterfaceRow].type_module;
+            (type.identity <- interfaces[header:InterfaceRow].type_identity):void
+        }
     };
     if (!case_bits_type(type, aggregate, interfaces, published))
         return case_problem(report, subject, unproved_sum_subject());
@@ -1614,7 +1688,7 @@ func prepare_value_sum_case(source:const SourceBytes in S, nodes:const ExprNodes
     if (!prepare_case_arms(source, nodes, names, selected, work, spellings, spelling_used,
         interfaces, published, aggregate, facts, at, subject, choice.items, type, used, revision, count, report))
         return false;
-    facts[at] <- make ValueCaseSubject { expression <- subject; value_type <- type; count <- count };
+    facts[at] <- make ValueCaseSubject { expression <- subject; value_type <- type; count <- count; borrowed <- loan != no_node() };
     work[at].case_schema_prepared <- true;
     return true
 }
@@ -4366,6 +4440,7 @@ export func needs_constructor_case_plan(nodes:const ExprNodes in N, names:const 
              inspect_signature(nodes, revision, used, at, signature) == StructuralOwnerSignatureClause) ||
             (names[at].declaration > at && names[at].declaration < used &&
              inspect_signature(nodes, revision, used, at, signature) == OwningRegionResultClause)) return true;
+        if (borrowed_sum_annotation(nodes, names, selected, used, revision, at) != no_node()) return true;
         type_at <- explicit_value_result_type(nodes, revision, used, at);
         if (type_at < used && (names[type_at].kind == sum_type() ||
             product_value_type(names, selected, type_at, used))) return true;
@@ -4436,6 +4511,18 @@ func prepare_bits_value_result(nodes:const ExprNodes in N, names:const NameBindi
     ref result = make UInt64 { no_node() };
     if (!find_signature_clause(nodes, revision, used, callable.signature, ValueResultClause, result)) return true;
     val annotation <- explicit_value_result_type(nodes, revision, used, result);
+    if (result == no_node()) {
+        if (!find_signature_clause(nodes, revision, used, callable.signature, BorrowedResultClause, result)) return true;
+        val target <- borrowed_sum_annotation(nodes, names, selected, used, revision, result);
+        if (target == no_node()) return true;
+        ref sum = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
+        if (!describe_type(nodes, names, selected, target, 0:UInt64, revision, used, sum) ||
+            sum.kind != sum_type() || !case_bits_type(sum, aggregate, interfaces, published))
+            return case_problem(report, target, unproved_sum_subject());
+        facts[definition] <- make BorrowedSumType { value_type <- sum };
+        if (first == no_node()) { (first <- definition):void };
+        return true
+    };
     if (annotation >= used || (names[annotation].kind != sum_type() &&
         !product_value_type(names, selected, annotation, used))) return true;
     ref type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node(); };
@@ -4557,6 +4644,7 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
     ref field = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
     ref indexed = make IndexSites { target <- no_node(); index <- no_node() };
     val transfer <- PlaceTransfer;
+    val borrowed_sum <- no_node();
     ref element = make DeclaredType { kind <- record_type(); defining_module <- 0:UInt64; identity <- no_node() };
     val sum <- false;
     ref returned = make UInt64 { no_node() };
@@ -4631,6 +4719,12 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
                             at, returned,
                             schema, used, revision, report)) return false
                     };
+                    BorrowedSumType { val type <- value_type, } -> {
+                        if (describe_prepared_bits_element(nodes, names, facts, ungrouped(nodes, revision, at, returned), used, revision,
+                            type.kind, fill_loan, fill_type) != (NoLexicalArray:LexicalArrayAccess)) {
+                            remember_indexed_aggregate_loan(nodes, facts, at, fill_loan, fill_type, false)
+                        }
+                    };
                     BitsValueResult { val type <- value_type, } -> {
                         if (aggregate_initializer_syntax(nodes, names, returned, at, revision, construction) &&
                             !prepare_bits_construction(nodes, names, selected, work, interfaces, published, facts,
@@ -4688,28 +4782,40 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
             };
             _ -> {}
         };
+        prepare_borrowed_sum_use(nodes, names, selected, interfaces, published, facts, at, used, revision);
         if (!prepare_sum_case(source, nodes, names, selected, work, spellings, spelling_used,
             interfaces, published, aggregate, facts, at, used, revision, report)) return false;
         if (work[at].case_schema_prepared && first == no_node()) { (first <- at):void };
         if (inspect_local_binding(nodes, revision, used, at, local) && local.initializer < at) {
             if (local.mode == ReferenceLocal) {
-                prepare_stored_element_reference(nodes, names, selected, facts, local, at, used, revision);
-                prepare_asserted_element_reference(nodes, facts, local, at, used, revision);
-                local_sum <- prepared_sum_loan(views, work, local.initializer);
-                if (local_sum != no_node()) {
-                    remember_sum_loan(facts, at, local_sum);
-                    if (first == no_node()) { (first <- at):void }
+                borrowed_sum <- borrowed_sum_expression(nodes, names, facts, local.initializer, used, revision);
+                if (borrowed_sum != no_node()) {
+                    case facts[borrowed_sum] of {
+                        BorrowedSumType { val sum <- value_type, } -> {
+                            (facts[at] <- make BorrowedSumType { value_type <- sum }):void
+                        };
+                        _ -> {}
+                    };
+                    if (first == no_node()) { (first <- at):void };
                 } else {
-                    if (work[local.initializer].inline_sum_initializer) {
-                        if (!prepare_lexical_sum_reference(nodes, names, selected, work, interfaces, published,
-                            aggregate, facts, at, local, used, revision, report)) return false;
+                    prepare_stored_element_reference(nodes, names, selected, facts, local, at, used, revision);
+                    prepare_asserted_element_reference(nodes, facts, local, at, used, revision);
+                    local_sum <- prepared_sum_loan(views, work, local.initializer);
+                    if (local_sum != no_node()) {
+                        remember_sum_loan(facts, at, local_sum);
                         if (first == no_node()) { (first <- at):void }
                     } else {
-                        if (!prepare_lexical_bits_array(nodes, names, views, facts, at, local, used, revision) &&
-                            !prepare_product_reference(source, nodes, names, selected, work, spellings, spelling_used,
-                                interfaces, published, aggregate, views, facts, at, local, used, revision, report)) return false;
-                        if (first == no_node() &&
-                            (case facts[at] of { ConstructedProductReference -> true; _ -> false })) { (first <- at):void }
+                        if (work[local.initializer].inline_sum_initializer) {
+                            if (!prepare_lexical_sum_reference(nodes, names, selected, work, interfaces, published,
+                                aggregate, facts, at, local, used, revision, report)) return false;
+                            if (first == no_node()) { (first <- at):void }
+                        } else {
+                            if (!prepare_lexical_bits_array(nodes, names, views, facts, at, local, used, revision) &&
+                                !prepare_product_reference(source, nodes, names, selected, work, spellings, spelling_used,
+                                    interfaces, published, aggregate, views, facts, at, local, used, revision, report)) return false;
+                            if (first == no_node() &&
+                                (case facts[at] of { ConstructedProductReference -> true; _ -> false })) { (first <- at):void }
+                        }
                     }
                 }
             } else {

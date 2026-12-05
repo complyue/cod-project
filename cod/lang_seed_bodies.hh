@@ -2319,9 +2319,16 @@ class BodyExtraction {
           (method.operation.empty() || method.operation == "[]") && method.here.empty();
     }
 
-    static bool transports_ordinary_loan(const CheckedMethod &method) {
-      return ordinary_loan_callable(method) && method.result.type &&
+    static bool regional_bits_loan_result(const CheckedProgram &program, const CheckedMethod &method) {
+      const auto &result = method.result;
+      return result.type && result.borrowed() && program.bits_payload(*result.type) &&
           (method.operation == "[]" ||
+           (result.mode == ResultMode::borrowed_ref && result.type->kind == Type::sum));
+    }
+
+    static bool transports_ordinary_loan(const CheckedProgram &program, const CheckedMethod &method) {
+      return ordinary_loan_callable(method) && method.result.type &&
+          (method.operation == "[]" || regional_bits_loan_result(program, method) ||
            (method.result.mode == ResultMode::value &&
             (scalar_type(*method.result.type) || *method.result.type == Type::void_type)));
     }
@@ -2382,7 +2389,7 @@ class BodyExtraction {
       exit.regional_borrowed_result = method_ && ordinary_loan_callable(*method_) &&
           owner_placement(owner) == OwnerPlacement::region &&
           ((contract.mode == ResultMode::borrowed_ref && contract.type->kind == Type::array) ||
-           (method_->operation == "[]" && declarations().bits_payload(*contract.type)));
+           regional_bits_loan_result(declarations(), *method_));
     }
 
     static void check_borrowed_result(const ResultContract &contract, size_t owner,
@@ -2458,7 +2465,7 @@ class BodyExtraction {
       const auto local = add_input(declarations(), body_, parameter, type, mode, owner, method_ && method_->product_initializer);
       const bool ordinary_borrow = method_ && !parameter.owner.empty() &&
           (mode == ArgumentMode::borrowed_read || mode == ArgumentMode::borrowed_ref);
-      const bool ordinary_loan_transport = ordinary_borrow && transports_ordinary_loan(*method_);
+      const bool ordinary_loan_transport = ordinary_borrow && transports_ordinary_loan(declarations(), *method_);
       const bool fitted_result_transport = ordinary_borrow && ordinary_loan_callable(*method_) &&
           method_->result.fitted_extent();
       if ((((ordinary_loan_transport || fitted_result_transport) && type.kind == Type::product) ||
@@ -3850,15 +3857,15 @@ class BodyExtraction {
       const bool array_result = result_owner && target.result.mode == ResultMode::borrowed_ref &&
           target.result.type && target.result.type->kind == Type::array;
       const bool static_array_result = array_result && owner == static_literal_owner && target.result.read_only;
-      const bool indexed_region_result = result_owner && target.operation == "[]" && target.result.borrowed() &&
-          program.bits_payload(*target.result.type) && facts.owner_placement(owner) == OwnerPlacement::region;
+      const bool bits_region_result = result_owner && regional_bits_loan_result(program, target) &&
+          facts.owner_placement(owner) == OwnerPlacement::region;
       if (argument.type.kind == Type::raw_extent || (result_owner && target.result.fitted_extent()) ||
-          indexed_region_result || (array_result && !static_array_result)) {
+          bits_region_result || (array_result && !static_array_result)) {
         expect(!deferred && !target.source->c_linkage && target.here.empty() &&
                facts.owner_placement(owner) == OwnerPlacement::region, at,
                "seed needs a synchronous bounded extent or array result in a selected region");
         loans.placements.emplace(input_owner(loan.role), OwnerPlacement::region);
-        if (array_result || indexed_region_result) {
+        if (array_result || bits_region_result) {
           expect(ordinary_loan_callable(target), at, "seed needs an ordinary call for a regional borrowed result");
           loans.regional_borrowed_result = true;
         }
@@ -3880,7 +3887,7 @@ class BodyExtraction {
         loans.placements.emplace(input_owner(loan.role), *placement);
       } else if (!deferred && argument.type.kind == Type::product && program.bits_payload(argument.type) &&
                  (argument.mode == ArgumentMode::borrowed_read || argument.mode == ArgumentMode::borrowed_ref) &&
-                 transports_ordinary_loan(target) && facts.owner_placement(owner) == OwnerPlacement::region) {
+                 transports_ordinary_loan(program, target) && facts.owner_placement(owner) == OwnerPlacement::region) {
         loans.placements.emplace(input_owner(loan.role), OwnerPlacement::region);
       } else if (target.result.type && text_type(*target.result.type) &&
                  target.result.owner == role.name && !role.read_only) {

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Keep borrowed finite-bits rows across return cleanup
+
+<a id="k-borrowed-visit-row-20261204"></a>
+**K-BORROWED-VISIT-ROW-20261204.** The seed and checked booter carry an admitted ordinary `VisitSlot` result under its actual owner. Return preparation keeps the row's locator through cleanup. Later reference rebinding updates the local slot while existing aliases keep their selected row. The linked workloads distinguish 17 and 29 at both backing widths and cover a canceled result after cleanup refusal. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#generic-named-array-members) · [Borrowed results](design/RegionalOwnership.md#owner-qualified-reference-arguments)
+
 ## 2026-12-04 — Check explicit calls to fixed free indexed reads
 
 <a id="k-checked-explicit-indexed-read-20261204"></a>

@@ -2182,14 +2182,16 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
         return
     };
     if (result_area != no_node()) { emit(code, plan, copy_word(), slot(at), result_area) };
-    if (facts[at].kind == source_array_loan()) {
+    if (facts[at].kind == source_array_loan() ||
+        (facts[at].kind == source_sum_target() && storage_locator_operand(facts, at))) {
         val owner_site <- facts[at].owner;
         if (moving_array_owner(state, owner_site)) {
             plan.node <- at;
             plan.diagnostic <- native_unsupported();
             return
         };
-        resolve_storage_address(facts, code, plan, state, owner_site, slot(at), 16:UInt64)
+        val extent <- if (facts[at].kind == source_array_loan()) { 16:UInt64 } else { 1:UInt64 };
+        resolve_storage_address(facts, code, plan, state, owner_site, slot(at), extent)
     }
 }
 
@@ -2351,7 +2353,15 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
     val declaration <- names[place].declaration;
     val regional_text <- rebind && immutable_text_kind(facts[place].kind) &&
         region_controller(state, facts[place].owner) != no_node();
-    if (rebind && (retained_record_loan(state, declaration) || regional_text)) {
+    val retained_sum <- false;
+    if (rebind && facts[place].kind == source_sum_target() && declaration < place) {
+        ref sum_binding = make LocalBindingSites {
+            binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false
+        };
+        retained_sum <- inspect_local_binding(nodes, state.syntax_revision, state.syntax_used, declaration, sum_binding) &&
+            retained_region_extent(nodes, facts, state, declaration, sum_binding) != 0:UInt64
+    };
+    if (rebind && (retained_record_loan(state, declaration) || regional_text || retained_sum)) {
         val captured_record <- captured_place(code, plan, state, place);
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
         if (!state.live || plan.diagnostic != 0:UInt8) return;
@@ -3645,6 +3655,8 @@ func retained_region_extent(nodes:const ExprNodes in N, facts:const OperandFacts
     if (input >= state.aggregates.size) return 0:UInt64;
     val source_kind <- facts[at].kind;
     val selection <- facts[input].selection;
+    if (source_kind == source_sum_target() && selection < facts.size &&
+        storage_locator_operand(facts, selection)) return 1:UInt64;
     if ((source_kind == source_product_loan() || source_kind == source_sum_target()) &&
         selection < state.aggregates.size && (case state.aggregates[selection] of {
             IndexArray -> true;
@@ -6484,7 +6496,8 @@ func save_return_word(facts:const OperandFacts in F, code:NativeCommands in C, p
     state:LoweringState in R, result:UInt64, site:UInt64, destination:UInt64, prepared:UInt64) -> void
     where {const owner F, owner C, owner P, owner R} {
     emit(code, plan, copy_word(), destination, prepared);
-    if (facts[result].kind == source_array_loan()) {
+    if (facts[result].kind == source_array_loan() ||
+        (facts[result].kind == source_sum_target() && facts[result].reception == borrowed_ref())) {
         val owner_site <- facts[result].owner;
         if (moving_array_owner(state, owner_site)) {
             plan.node <- site;
