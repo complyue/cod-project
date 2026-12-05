@@ -4,7 +4,8 @@ using "./../syntax/ParserStorage.cod" { AstRow, integer_type_first, integer_type
 using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ExportRow, checked_aggregate_storage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord }, SourceWriter { AggregateWriter } };
 using "./../syntax/ParserStorage.cod" ResourceNature { OrdinaryResource };
 using "./../SourceStorage.cod" SourceBytes;
-using "./../SourceAccess.cod" { len, same_bytes };
+using "./../SourceAccess.cod" len;
+using "./../syntax/Lexer.cod" same_resource_name;
 using "./../syntax/Lexer.cod" { operator_past, bottom_spelling };
 using "ASCII" ASCII {
     UPPER_C, UPPER_F, UPPER_I, UPPER_S, UPPER_U, LOWER_A, LOWER_B, LOWER_D, LOWER_E, LOWER_G, LOWER_I,
@@ -898,7 +899,7 @@ func is_raw_fill(source:const SourceBytes in S, nodes:const ExprNodes in N,
 
 export func same_name(source:const SourceBytes in S, nodes:const ExprNodes in N, left:UInt64, right:UInt64) -> bool
     where {const owner S, const owner N} {
-    return same_bytes(source, spelling_start(nodes, left), spelling_end(source, nodes, left),
+    return same_resource_name(source, spelling_start(nodes, left), spelling_end(source, nodes, left),
                       source, spelling_start(nodes, right), spelling_end(source, nodes, right));
 }
 

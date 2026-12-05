@@ -7,7 +7,7 @@ using "ASCII" ASCII {
     PIPE, RIGHT_BRACE
 };
 using "./../SourceStorage.cod" { SourceBytes, Token };
-using "./../SourceAccess.cod" len;
+using "./../SourceAccess.cod" { len, same_bytes };
 using "std:text-storage" { utf8_size, utf8_byte }
 
 export func end_of_source() -> UInt8 { return 0:UInt8; }
@@ -490,6 +490,19 @@ func skip_trivia(source:const SourceBytes in S, first:UInt64, past:UInt64) -> UI
         if (!comment && !whitespace(byte)) return at;
     };
     return past;
+}
+
+func indexed_read_name(source:const SourceBytes in S, first:UInt64, past:UInt64) -> bool
+    where {const owner S} {
+    if (first >= past || past > len(source) || past - first < 2:UInt64 || source[first] != LEFT_BRACKET) return false;
+    val close <- skip_trivia(source, first + 1:UInt64, past);
+    return close == past - 1:UInt64 && source[close] == RIGHT_BRACKET
+}
+
+export func same_resource_name(left:const SourceBytes in L, first:UInt64, past:UInt64,
+    right:const SourceBytes in R, other_first:UInt64, other_past:UInt64) -> bool where {const owner L, const owner R} {
+    return same_bytes(left, first, past, right, other_first, other_past) ||
+        (indexed_read_name(left, first, past) && indexed_read_name(right, other_first, other_past))
 }
 
 func name_end(source:const SourceBytes in S, first:UInt64, past:UInt64) -> UInt64 where {const owner S} {

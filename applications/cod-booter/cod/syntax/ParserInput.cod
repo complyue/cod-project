@@ -425,12 +425,26 @@ export func parse_module_name(source:const SourceBytes in S, tokens:const Tokens
     return parse_identifier(source, tokens, nodes, result, past, expected_name());
 }
 
+export func parenthesized_indexed_read(source:const SourceBytes in S, tokens:const Tokens in T,
+    at:UInt64, past:UInt64) -> bool where {const owner S, const owner T} {
+    return punct_at(source, tokens, at, past) == LEFT_PAREN &&
+        punct_at(source, tokens, at + 1:UInt64, past) == LEFT_BRACKET &&
+        punct_at(source, tokens, at + 2:UInt64, past) == RIGHT_BRACKET &&
+        punct_at(source, tokens, at + 3:UInt64, past) == RIGHT_PAREN
+}
+
 export func parse_resource_name(source:const SourceBytes in S, tokens:const Tokens in T,
                         nodes:ExprNodes in A, result:ParseResult in R, past:UInt64) -> bool
     where {const owner S, const owner T, owner A, owner R} {
     val at <- result.next;
     if (punct_at(source, tokens, at, past) != LEFT_PAREN)
         return parse_module_name(source, tokens, nodes, result, past);
+    if (parenthesized_indexed_read(source, tokens, at, past)) {
+        append_syntax_node(nodes, result, tokens[at + 1:UInt64].first,
+            tokens[at + 2:UInt64].past, make NameReference {});
+        result.next <- at + 4:UInt64;
+        return result.diagnostic == 0:UInt8
+    };
     val operator <- at + 1:UInt64;
     val accepted <- punct_at(source, tokens, operator, past) == PLUS ||
         punct_pair_at(source, tokens, operator, past, PLUS, PLUS) ||
