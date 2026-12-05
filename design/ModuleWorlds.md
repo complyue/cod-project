@@ -1,8 +1,10 @@
 # Module worlds and flat TLS bindings
 
-Design revision: 118 · Recorded: 2026-12-04 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
+Design revision: 119 · Recorded: 2026-12-04 · Status: module-world contract; implementation evidence refers to the preserved source-compiler baseline.
 
 ## Design authority
+
+Revision 119 identifies [CoD functors as the production execution form](TypeLevelProgramming.md#bootstrap-and-production-compilers) under [P-870](DesignAuthorityRegistry.md#p-870). R118 is **continued** for production option selection and the module-world context. The bootstrap readers retain the ordinary guard body under either option setting. [User decision](../CHANGELOG.md#h-type-level-compiler-roles-20261204)
 
 Revision 118 introduces the [artifact option guard](TypeLevelProgramming.md#selecting-ordinary-statements-with-an-option) for ordinary statements under [P-869](DesignAuthorityRegistry.md#p-869). R117 is **continued** for module selection and defining identity. An imported library method uses the option of the artifact containing it. [User decision](../CHANGELOG.md#h-type-level-option-guards-20261204)
 
@@ -678,9 +680,9 @@ For example, a receiver may use A, define local C, and declare type disjoint A, 
 
 ## Type-level programming through mixin
 
-The [quoted option guard](TypeLevelProgramming.md#selecting-ordinary-statements-with-an-option) applies in an ordinary module, including a bundled library. The type-level expression takes the parsed `CodeBlock` as an argument. The compiler reads the entire source and binds and checks the statements selected for the artifact. This first bootstrap use works independently of mixin instantiation.
+The [quoted option guard](TypeLevelProgramming.md#selecting-ordinary-statements-with-an-option) applies in an ordinary module, including a bundled library. The type-level expression takes the parsed `CodeBlock` as an argument. The production compiler reads the entire source and binds and checks the statements selected for the artifact. In the seed and booter, the reader skips the quoted fragments and the ordinary statements enter the containing method unconditionally.
 
-A mixin takes effect in the receiving module’s world. In the production design, type-level programs use the graph established by ordinary module analysis and can contribute to the final fused world. The [standalone design](TypeLevelProgramming.md) describes the [evaluation engine](TypeLevelProgramming.md#type-evaluation-engine), [module parameters and nominal identity](TypeLevelProgramming.md#module-parameters-and-nominal-identity), [prefix projections](TypeLevelProgramming.md#product-kinds-and-prefix-projections), and [proposed equations](TypeLevelProgramming.md#quoted-expressions-and-proposed-equation-blocks).
+A mixin takes effect in the receiving module’s world. In `e-wrks/cod`, the type-level HLVM runs CoD functors produced from quoted programs. These programs use the graph established by ordinary module analysis and can contribute to the final fused world. The [standalone design](TypeLevelProgramming.md) describes the [evaluation engine](TypeLevelProgramming.md#type-evaluation-engine), [module parameters and nominal identity](TypeLevelProgramming.md#module-parameters-and-nominal-identity), [prefix projections](TypeLevelProgramming.md#product-kinds-and-prefix-projections), and [proposed equations](TypeLevelProgramming.md#quoted-expressions-and-proposed-equation-blocks).
 
 ## Vocabulary modules establish shared identities
 
