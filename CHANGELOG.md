@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Make builtin range and slice fields readonly
+
+<a id="h-readonly-selector-fields-20261205"></a>
+**H-READONLY-SELECTOR-FIELDS-20261205.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) confirmed “认同只读字段” for builtin range and slice values. A sheet reader changes the stride in writable storage by constructing and assigning a complete slice. Construction can fail before the replacement is stored. [P-874](design/DesignAuthorityRegistry.md#p-874) extends the [existing selector contract](https://github.com/complyue/cod-project/blob/3e22725af225d13539d5695d0d11a5b612663066/design/RangedForAndGenerators.md#concrete-types-of-range-and-slice-literals).
+
 ## 2026-12-05 — Iterate saved ranges and bounded slices
 
 <a id="k-saved-selector-iteration-20261205"></a>
