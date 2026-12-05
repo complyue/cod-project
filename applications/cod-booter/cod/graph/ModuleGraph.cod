@@ -1723,6 +1723,7 @@ data HostCallSite {
     first_caller:UInt64,
     next_call:UInt64,
     next_caller:UInt64,
+    next_selector_caller:UInt64,
     caller:UInt64,
     requirement:UInt64,
     unentered_after:UInt64,
@@ -1738,10 +1739,11 @@ func close_host_requirements(calls:HostCallSites in C, used:UInt64) -> void wher
     };
     val edge <- no_node();
     val caller <- no_node();
+    val site <- no_node();
     val actor <- false;
     # Each activation contributes its host requirement and, at most once more,
     # newly acquired Actor completion to the already recorded caller edges.
-    for (step in 0:UInt64 .. 4:UInt64 * used) {
+    for (step in 0:UInt64 .. 6:UInt64 * used) {
         if (edge == no_node()) {
             case pop_back(pending) of {
                 (null) -> { return };
@@ -1751,13 +1753,14 @@ func close_host_requirements(calls:HostCallSites in C, used:UInt64) -> void wher
                 }
             }
         } else {
-            caller <- calls[edge].caller;
+            site <- if (edge < used) { edge } else { edge - used };
+            caller <- calls[site].caller;
             if (calls[caller].requirement == no_node() || (actor && !calls[caller].actor)) {
-                if (calls[caller].requirement == no_node()) { (calls[caller].requirement <- edge):void };
+                if (calls[caller].requirement == no_node()) { (calls[caller].requirement <- site):void };
                 if (actor) { (calls[caller].actor <- true):void };
                 push_back(pending, caller)
             };
-            (edge <- calls[edge].next_caller):void
+            (edge <- if (edge < used) { (calls[site].next_caller) } else { (calls[site].next_selector_caller) }):void
         }
     }
 }
@@ -1770,6 +1773,7 @@ func enter_required_calls(calls:HostCallSites in C, facts:const OperandFacts in 
     push_back(pending, root);
     val edge <- no_node();
     val callee <- no_node();
+    val slice_method <- no_node();
     for (step in 0:UInt64 .. used + used) {
         if (edge == no_node()) {
             case pop_back(pending) of {
@@ -1781,6 +1785,11 @@ func enter_required_calls(calls:HostCallSites in C, facts:const OperandFacts in 
             if (!calls[callee].entered && calls[callee].requirement != no_node()) {
                 calls[callee].entered <- true;
                 push_back(pending, callee)
+            };
+            slice_method <- facts[edge].selector_slice_callee;
+            if (slice_method < used && !calls[slice_method].entered && calls[slice_method].requirement != no_node()) {
+                calls[slice_method].entered <- true;
+                push_back(pending, slice_method)
             };
             (edge <- calls[edge].next_call):void
         }
@@ -1798,6 +1807,7 @@ proc check_host_invocations(nodes:const ExprNodes in N, tree:const ParseResult i
     val root <- tree.root;
     ref calls = make HostCallSites(used, make HostCallSite {
         first_call <- no_node(); first_caller <- no_node(); next_call <- no_node(); next_caller <- no_node();
+        next_selector_caller <- no_node();
         caller <- no_node(); requirement <- no_node(); unentered_after <- no_node(); entered <- false; actor <- false
     });
     ref handlers = make UInt64 { no_node() };
@@ -1809,6 +1819,7 @@ proc check_host_invocations(nodes:const ExprNodes in N, tree:const ParseResult i
     val projection <- false;
     val actor <- false;
     val callee <- no_node();
+    val alternate <- no_node();
     val caller <- no_node();
     # A completed bottom prefix makes only the following item in that
     # activation unreachable. Its written nested callable bodies are checked
@@ -1843,7 +1854,12 @@ proc check_host_invocations(nodes:const ExprNodes in N, tree:const ParseResult i
                     calls[at].next_call <- calls[caller].first_call;
                     calls[caller].first_call <- at;
                     calls[at].next_caller <- calls[callee].first_caller;
-                    (calls[callee].first_caller <- at):void
+                    calls[callee].first_caller <- at;
+                    alternate <- facts[at].selector_slice_callee;
+                    if (alternate < used) {
+                        calls[at].next_selector_caller <- calls[alternate].first_caller;
+                        (calls[alternate].first_caller <- at + used):void
+                    }
                 }
             }
         }
@@ -1872,7 +1888,9 @@ proc check_host_invocations(nodes:const ExprNodes in N, tree:const ParseResult i
     active_actor <- calls[root].actor;
     for (at in 0:UInt64 .. root) {
         caller <- calls[at].caller;
-        if (caller < used && calls[caller].entered && calls[facts[at].call_definition].actor &&
+        alternate <- facts[at].selector_slice_callee;
+        if (caller < used && calls[caller].entered &&
+            (calls[facts[at].call_definition].actor || (alternate < used && calls[alternate].actor)) &&
             (sites[at].supplied_body < used || cleanup_invocation(sites, at))) return at;
         if (calls[at].requirement != no_node() && !calls[at].entered) {
             omit_unentered_host_callable(facts, at)
@@ -3613,7 +3631,8 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             case_excluded_at <- no_node(); case_exclusion_member <- no_node(); case_exclusion_previous <- no_node();
             case_exclusion_next <- no_node(); case_exit_link <- no_node(); case_exit_tail <- no_node();
             owner <- no_node(); identity <- 0:UInt64; reservation <- no_node(); product_words <- 0:UInt64; product_field <- no_node();
-            word_offset <- 0:UInt64; last_initializer <- no_node(); call_definition <- no_node(); object_callee <- no_node();
+            word_offset <- 0:UInt64; last_initializer <- no_node(); call_definition <- no_node();
+            selector_slice_callee <- no_node(); selector_dispatch_argument <- no_node(); object_callee <- no_node();
             imported_arithmetic <- (no_node()):InterfaceRow;
             arithmetic_left_kind <- 0:UInt8; arithmetic_right_kind <- 0:UInt8; arithmetic_argument_kind <- 0:UInt8;
             generic_operand <- NoGenericOperand;

@@ -1720,6 +1720,41 @@ func pass_prepared_operand(code:NativeCommands in C, plan:NativePlan in P, word:
     if (chain != no_node()) { emit(code, plan, pass_argument(), slot(chain), 0:UInt64); };
 }
 
+func invoke_selector_method(links:const NameWork in L, code:NativeCommands in C, plan:NativePlan in P,
+    call:UInt64, first:UInt64, definition:UInt64, used:UInt64) -> void
+    where {const owner L, owner C, owner P} {
+    val argument <- first;
+    for (unused in 0:UInt64 .. used) {
+        if (argument == no_node()) {
+            command(code, plan, invoke_function(), plan.function_base + definition, slot(call), call_category(), call_site());
+            return
+        };
+        emit(code, plan, pass_argument(), slot(argument), 0:UInt64);
+        (argument <- links[argument].next):void
+    };
+    (plan.diagnostic <- invalid_native_module()):void
+}
+
+func invoke_selector_dispatch(links:const NameWork in L, facts:const OperandFacts in F, code:NativeCommands in C,
+    plan:NativePlan in P, state:LoweringState in R, call:UInt64, first:UInt64) -> void
+    where {const owner L, const owner F, owner C, owner P, owner R} {
+    val shape <- descriptor_load(code, plan, slot(facts[call].selector_dispatch_argument), 4:UInt64);
+    val mask <- new_slot(plan);
+    emit(code, plan, word_constant(), mask, 255:UInt64);
+    command(code, plan, word_and(), shape, shape, mask, 0:UInt64);
+    val slice_path <- new_block(plan);
+    val range_path <- new_block(plan);
+    val joined <- new_block(plan);
+    command(code, plan, branch_equal(), shape, slice_value():UInt64, slice_path, range_path);
+    position(code, plan, state, slice_path);
+    invoke_selector_method(links, code, plan, call, first, facts[call].selector_slice_callee, state.syntax_used);
+    finish_block(code, plan, state, joined);
+    position(code, plan, state, range_path);
+    invoke_selector_method(links, code, plan, call, first, facts[call].call_definition, state.syntax_used);
+    finish_block(code, plan, state, joined);
+    position(code, plan, state, joined);
+}
+
 func guard_word(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
                 word:UInt64, zero_fails:bool, category:UInt64, source_at:UInt64) -> void
     where {owner C, owner P, owner R} {
@@ -2191,6 +2226,11 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
     prepare_arguments(nodes, names, links, interfaces, facts, sites, code, plan, state, first_argument,
         selected_indexed_transfer(links, at));
     if (!state.live || plan.diagnostic != 0:UInt8) return;
+    if (facts[at].selector_slice_callee != no_node()) {
+        invoke_selector_dispatch(links, facts, code, plan, state, at, first_argument);
+        propagate_invocation_failure(code, plan, state, slot(at), no_node());
+        return
+    };
     if (!symbolic && runtime_actor_done_interface(interfaces, links[at].imported_interface)) {
         if (!plan.actor_outcomes || state.actor_target == no_node() || state.in_actor_cleanup) {
             plan.node <- at;
@@ -3018,7 +3058,8 @@ func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, l
     val mode <- case_match_kind(facts, arm);
     val pattern <- syntax.pattern;
     val pattern_kind <- case_pattern(nodes, state.syntax_used, pattern);
-    val loads_target <- case_loads_discriminator(facts, arm) &&
+    val selector <- selector_abstraction(facts[subject].kind) && pattern < state.syntax_used && selector_value(facts[pattern].kind);
+    val loads_target <- !selector && case_loads_discriminator(facts, arm) &&
         (facts[subject].reception != independent_value() || facts[subject].kind == independent_sum_bits());
     val test_presence <- loads_target && case_discriminator_may_be_absent(facts, arm);
     val next <- if (mode != misses_case_arm() || test_presence) { new_block(plan) } else { no_node() };
@@ -3054,16 +3095,22 @@ func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, l
     val resumes <- mode == tests_case_arm();
     if (resumes) {
         val matched <- new_block(plan);
-        if (pattern_kind == NullCaseTarget || direct_case_receiver(pattern_kind)) {
+        if (selector) {
+            test_selector_member(facts, code, plan, state, slot(subject), pattern, matched, next);
+        } else { if (pattern_kind == NullCaseTarget || direct_case_receiver(pattern_kind)) {
             val absent <- if (pattern_kind == NullCaseTarget) { matched } else { next };
             val present <- if (pattern_kind == NullCaseTarget) { next } else { matched };
             command(code, plan, branch_on_flow_flag(), state.case_present_flag, 0:UInt64, absent, present);
         } else {
             command(code, plan, branch_equal(), discriminator, facts[pattern].value_bits, matched, next);
-        };
+        } };
         position(code, plan, state, matched);
     } else {};
-    if (pattern_kind == ReferenceCaseTarget || pattern_kind == RawExtentCaseTarget) {
+    if (selector) {
+        val kind <- facts[pattern].kind;
+        emit(code, plan, allocate_words(), slot(pattern), selector_value_words(kind));
+        copy_selector_words(code, plan, slot(pattern), slot(subject), kind)
+    } else { if (pattern_kind == ReferenceCaseTarget || pattern_kind == RawExtentCaseTarget) {
         if (lexical_record_projection(facts, state, subject)) {
             plan.node <- pattern;
             plan.diagnostic <- native_unsupported();
@@ -3081,7 +3128,7 @@ func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, l
                 read_case_place(facts, code, plan, state, slot(pattern), subject, pattern)
             }
         }
-    };
+    } };
     receive_case_bits(facts, state, code, plan, subject, pattern);
     val guard <- syntax.guard;
     if (guard != no_node()) {
@@ -5370,6 +5417,15 @@ func copy_selector_words(code:NativeCommands in C, plan:NativePlan in P,
     }
 }
 
+func selector_shape_word(facts:const OperandFacts in F, at:UInt64) -> UInt64 where {const owner F} {
+    val coordinate <- facts[at].range_coordinate;
+    val backing <- if (brand_type(coordinate)) { (facts[at].scalar_backing:UInt64) } else { 0:UInt64 };
+    return (facts[at].kind:UInt64) +
+        (facts[at].selector_endpoints:UInt64) * 256:UInt64 +
+        (facts[at].selector_advance:UInt64) * 65536:UInt64 +
+        (coordinate:UInt64) * 16777216:UInt64 + backing * 4294967296:UInt64
+}
+
 # The payload uses the same words as a saved concrete selector. Its type
 # evidence travels with the snapshot when a formal sees an abstraction.
 func snapshot_selector_argument(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
@@ -5383,17 +5439,30 @@ func snapshot_selector_argument(facts:const OperandFacts in F, code:NativeComman
         emit(code, plan, word_constant(), scratch, 0:UInt64);
         emit(code, plan, store_target(), descriptor_word(code, plan, descriptor, 3:UInt64), scratch)
     };
-    val shape <- (kind:UInt64) +
-        (facts[actual].selector_endpoints:UInt64) * 256:UInt64 +
-        (facts[actual].selector_advance:UInt64) * 65536:UInt64 +
-        (facts[actual].range_coordinate:UInt64) * 16777216:UInt64 +
-        (facts[actual].scalar_backing:UInt64) * 4294967296:UInt64;
-    emit(code, plan, word_constant(), scratch, shape);
+    emit(code, plan, word_constant(), scratch, selector_shape_word(facts, actual));
     emit(code, plan, store_target(), descriptor_word(code, plan, descriptor, 4:UInt64), scratch);
     emit(code, plan, word_constant(), scratch, facts[actual].identity_module);
     emit(code, plan, store_target(), descriptor_word(code, plan, descriptor, 5:UInt64), scratch);
     emit(code, plan, word_constant(), scratch, facts[actual].identity);
     emit(code, plan, store_target(), descriptor_word(code, plan, descriptor, 6:UInt64), scratch)
+}
+
+func test_selector_member(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
+    state:LoweringState in R, descriptor:UInt64, pattern:UInt64, matched:UInt64, next:UInt64) -> void
+    where {const owner F, owner C, owner P, owner R} {
+    val shape <- descriptor_load(code, plan, descriptor, 4:UInt64);
+    val branded <- brand_type(facts[pattern].range_coordinate);
+    val shape_match <- if (branded) { new_block(plan) } else { matched };
+    command(code, plan, branch_equal(), shape, selector_shape_word(facts, pattern), shape_match, next);
+    if (branded) {
+        position(code, plan, state, shape_match);
+        val module_match <- new_block(plan);
+        val module <- descriptor_load(code, plan, descriptor, 5:UInt64);
+        command(code, plan, branch_equal(), module, facts[pattern].identity_module, module_match, next);
+        position(code, plan, state, module_match);
+        val identity <- descriptor_load(code, plan, descriptor, 6:UInt64);
+        command(code, plan, branch_equal(), identity, facts[pattern].identity, matched, next)
+    }
 }
 
 func selector_coordinate_kind(facts:const OperandFacts in F, selector:UInt64) -> UInt8 where {const owner F} {

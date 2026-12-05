@@ -155,6 +155,11 @@ struct CheckedOperation {
   std::optional<HandlerInvocation> invokes_handler;
   bool publishes_effect = true;
   std::optional<size_t> callee;
+  struct SelectorDispatch {
+    size_t argument;
+    size_t slice_callee;
+  };
+  std::shared_ptr<const SelectorDispatch> selector_dispatch;
   // A named construction selects a body. An invocation reads its entry from
   // the prepared function value, with its ordinary arguments recorded below.
   std::optional<size_t> function_value_entry;

@@ -612,6 +612,8 @@ export func construction_region_binding() -> UInt8 { return 74:UInt8 }
 export func axis_selector_type() -> UInt8 { return 75:UInt8 }
 export func range_selector_type() -> UInt8 { return 76:UInt8 }
 export func slice_selector_type() -> UInt8 { return 77:UInt8 }
+export func bounded_range_member() -> UInt8 { return 78:UInt8 }
+export func bounded_slice_member() -> UInt8 { return 79:UInt8 }
 export func static_text_owner() -> UInt64 { return no_node() - 1:UInt64 }
 
 export func bound_dbmr_publication(names:const NameBindings in B, at:UInt64) -> bool where {const owner B} {
@@ -1481,7 +1483,19 @@ func resolve_template_application(source:const SourceBytes in S, nodes:const Exp
     val declaration <- no_node();
     val count <- type_list_count(nodes, tail);
     val array_family <- false;
-    if (intrinsic_array_spelling(source, nodes, name)) {
+    val first_byte <- spelling_start(nodes, name);
+    val past_byte <- spelling_end(source, nodes, name);
+    val selector <- if (found != no_node() || work[name].module_selection != no_node()) { 0:UInt8 }
+        else { if (source_spelling_is(source, first_byte, past_byte, "RangeValue")) { bounded_range_member() }
+        else { if (source_spelling_is(source, first_byte, past_byte, "SliceValue")) { bounded_slice_member() } else { 0:UInt8 } } };
+    if (selector != 0:UInt8) {
+        if (count != (if (selector == bounded_range_member()) { 1:UInt64 } else { 3:UInt64 })) {
+            reject_name(state, at, wrong_type_argument_count());
+            return
+        };
+        declaration <- name;
+        remember(bindings, name, name, selector)
+    } else { if (intrinsic_array_spelling(source, nodes, name)) {
         if (count == 0:UInt64 || count > 2:UInt64) {
             reject_name(state, at, wrong_type_argument_count());
             return
@@ -1533,11 +1547,11 @@ func resolve_template_application(source:const SourceBytes in S, nodes:const Exp
             array_family <- work[declaration].module_kind == generic_array_export();
             remember(bindings, name, declaration, ordinary_selection())
         }
-    } };
+    } } };
     val nested <- state.inside_type_argument;
     val closed <- !nested && state.generic_method == no_node() &&
         !generic_type_binding(bindings[state.scope_node].kind);
-    if (closed) {
+    if (closed && selector == 0:UInt8) {
         (state.has_closed_application <- true):void
     };
     val argument <- no_node();
@@ -1559,6 +1573,10 @@ func resolve_template_application(source:const SourceBytes in S, nodes:const Exp
     };
     if (argument != no_node()) {
         reject_name(state, at, invalid_module_tree());
+        return
+    };
+    if (selector != 0:UInt8) {
+        remember(bindings, at, declaration, selector);
         return
     };
     # Keep the defining template and the written arguments in this revision.

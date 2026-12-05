@@ -3666,9 +3666,15 @@ class BodyExtraction {
       return bare_numeral(source);
     }
 
+    struct SelectorOverload {
+      size_t argument;
+      size_t slice_method;
+    };
+
     size_t select_overload(const Expression &expr, const CheckedFamily &family,
                            std::vector<const CheckedOperation *> &operands,
-                           const CheckedOperation *prepared_first, const CheckedOperation &binding) {
+                           const CheckedOperation *prepared_first, const CheckedOperation &binding,
+                           std::optional<SelectorOverload> &dispatch) {
       auto candidates = overload_candidates(extraction_.declarations_, expr, family);
       // Common preparation makes the same view/access checks apply to every
       // candidate. Select from the types of the ordered, already extracted operands.
@@ -3705,10 +3711,48 @@ class BodyExtraction {
         operands[i] = &arg;
         types[i] = arg.type;
       }
-      const auto selected = rank_overload(extraction_.declarations_, expr, family.methods.front(), std::move(candidates),
-                                          types, numerals.empty() ? nullptr : &numerals,
-                                          literal_arrays.empty() ? nullptr : &literal_arrays);
+      const auto &selectors = declarations().selector_abstractions;
+      std::optional<size_t> axis;
+      for (size_t i = 0; i < types.size(); ++i) {
+        if (types[i].kind != Type::abstract_type || types[i].identity != selectors.axis) continue;
+        if (std::ranges::none_of(candidates, [&](size_t id) {
+              const auto &formal = extraction_.method(id).parameters[i];
+              return formal.kind == Type::abstract_type &&
+                  (formal.identity == selectors.range || formal.identity == selectors.slice);
+            })) continue;
+        if (axis) implementation_gap(expr.at, "dispatch from multiple abstract selector arguments");
+        axis = i;
+      }
+      const auto rank = [&] {
+        return rank_overload(extraction_.declarations_, expr, family.methods.front(), candidates, types,
+                             numerals.empty() ? nullptr : &numerals,
+                             literal_arrays.empty() ? nullptr : &literal_arrays);
+      };
+      if (axis) types[*axis] = {Type::abstract_type, "Range", selectors.range};
+      const auto selected = rank();
       const auto &method = extraction_.method(selected);
+      if (axis) {
+        types[*axis] = {Type::abstract_type, "Slice", selectors.slice};
+        const auto slice = rank();
+        if (slice != selected) {
+          const auto &alternative = extraction_.method(slice);
+          const auto independent = [&](const CheckedMethod &target) {
+            return !target.source->c_linkage && target.here.empty() && target.input_owners().empty() &&
+                target.type_parameters.empty() && target.result.type && target.result.mode == ResultMode::value &&
+                (scalar_type(*target.result.type) || *target.result.type == Type::void_type) &&
+                std::ranges::all_of(target.input_parameters(), [](const auto &parameter) {
+                  return argument_mode(parameter) == ArgumentMode::value;
+                });
+          };
+          expect(independent(method) && independent(alternative) && method.source->kind == alternative.source->kind &&
+                 method.result.type == alternative.result.type, expr.at,
+                 "selector overloads need a common independent call result in the seed");
+          for (size_t i = 0; i < types.size(); ++i) if (i != *axis)
+            expect(method.parameters[i] == alternative.parameters[i], expr.at,
+                   "selector overloads need the same preparation for the other arguments");
+          dispatch = SelectorOverload{*axis, slice};
+        }
+      }
       for (const auto &[i, numeral] : numerals)
         operands[i] = &remember(*expr.children[i], prepared_numeral(*expr.children[i], numeral, method.parameters[i]));
       for (const auto &[i, input] : literal_arrays)
@@ -4467,8 +4511,11 @@ class BodyExtraction {
         if (target.type == Type::never) return abrupt_write_target(expr);
         return explicit_text_transfer(expr, target, selected);
       }
+      std::optional<SelectorOverload> selector_overload;
       auto method_id = operator_method ? *operator_method : selected->methods.size() == 1 ? selected->methods.front() :
-          select_overload(expr, *selected, operands, prepared_first, op);
+          select_overload(expr, *selected, operands, prepared_first, op, selector_overload);
+      if (selector_overload && (deferred || region_receiver || expr.has_here_body()))
+        implementation_gap(expr.at, "a non-immediate selector dispatch");
       const auto &definition = extraction_.declarations_.method(method_id);
       expect(deferred || definition.result.owns_region() == region_receiver, expr.at,
              "an owning region result requires a direct owning declaration");
@@ -4534,14 +4581,19 @@ class BodyExtraction {
           }
           return prefix;
         }
-        op.arguments[i] = bind_ordinary_argument(target, i, source, arg, selected->methods.size() == 1,
-                                                 region_receiver, deferred, loans);
+        if (selector_overload && i == selector_overload->argument) {
+          ordinary_reference(parameters[i], source, arg);
+          op.arguments[i] = {ArgumentMode::value, arg.type};
+        } else {
+          op.arguments[i] = bind_ordinary_argument(target, i, source, arg, selected->methods.size() == 1,
+                                                   region_receiver, deferred, loans);
+        }
       }
       const auto callee = extraction_.demand_direct_body(method_id, expr.at, std::move(loans.placements));
       BoundCall edge{&expr, callee, {}};
       edge.deferred_to_supplier = deferred && supplied_group();
       edge.replay = replay_inputs(expr.at, deferred);
-      if (selected->methods.size() != 1) edge.family = selected;
+      if (!selector_overload && selected->methods.size() != 1) edge.family = selected;
       edge.owners = call_allocators(target, loans);
       if (!target.result.type) {
         if (edge.deferred_to_supplier) require_supplier_defer_arguments(expr, op);
@@ -4554,6 +4606,16 @@ class BodyExtraction {
           std::ranges::any_of(edge.replay, [](const ReplayInput &input) { return input.drain.has_value(); }));
       body_.calls.push_back(std::move(edge));
       op.callee = callee;
+      if (selector_overload) {
+        const auto method = selector_overload->slice_method;
+        extraction_.require_callable_body(method, expr.at, false);
+        const auto alternative = extraction_.demand_direct_body(method, expr.at, {});
+        BoundCall alternative_edge{&expr, alternative, {}};
+        alternative_edge.replay = replay_inputs(expr.at);
+        body_.calls.push_back(std::move(alternative_edge));
+        op.selector_dispatch = std::make_shared<CheckedOperation::SelectorDispatch>(
+            CheckedOperation::SelectorDispatch{selector_overload->argument, alternative});
+      }
       bind_ordinary_result(declarations(), target, loans, expr.at, op);
       prepare_here_arguments(expr, target, here_actuals, loans.owners, op, deferred);
       return op;
@@ -8911,8 +8973,9 @@ class BodyExtraction {
           (subject.owners.size() == 1 && (subject.type.kind == Type::array || subject.type.kind == Type::raw_extent ||
             (extraction_.reference_product(subject.type) &&
              owner_placement(*subject.owners.begin()).has_value()))));
-      expect(sum || enumeration || subject.type == Type::boolean || fixed_integer(subject.type) || borrowed,
-             expr.at, "seed needs a scalar, sum or an admitted borrowed case subject");
+      expect(sum || enumeration || subject.type == Type::boolean || fixed_integer(subject.type) || borrowed ||
+             declarations().selector_abstraction(subject.type),
+             expr.at, "seed needs a scalar, sum, selector or an admitted borrowed case subject");
       BoundCase input{&expr, {}};
       input.nullable_subject = subject.targets.contains(null_target);
       input.regional_subject = placement == OwnerPlacement::region ||
@@ -9064,6 +9127,26 @@ class BodyExtraction {
       else scan.covered.insert(pattern.code);
     }
 
+    Type selector_pattern_type(const Type &written, const Location &at) {
+      if (written.kind == Type::named && !names().types.contains(written.name)) {
+        const auto count = written.name == "RangeValue" ? 1u : written.name == "SliceValue" ? 3u : 0u;
+        if (count) {
+          expect(written.parameters.size() == count, at, "wrong number of selector type arguments");
+          std::array<Type, 3> fields;
+          for (size_t i = 0; i < count; ++i) {
+            fields[i] = resolve_annotation(written.parameters[i], at);
+            expect(fixed_integer(brand_backing(fields[i])) && fields[i].kind != Type::opaque_brand,
+                   at, "selector pattern needs integer fields with their declared brands");
+          }
+          if (count == 1) return extraction_.nominal_layouts_.range_type(fields.front());
+          expect(fields[0] == fields[1] && fixed_integer(fields[2]), at,
+                 "a bounded SliceValue pattern needs one coordinate type and an integer advance");
+          return extraction_.nominal_layouts_.slice_type(fields);
+        }
+      }
+      return resolve_annotation(written, at);
+    }
+
     CaseHeader bind_case_header(CaseScan &scan, const Expression &arm) {
       expect(arm.kind == Kind::case_arm && (arm.children.size() == 1 || arm.children.size() == 2),
              arm.at, "seed needs a case arm with a body");
@@ -9073,8 +9156,19 @@ class BodyExtraction {
                arm.at, "seed needs direct terminal fallthrough in an ordinary case arm");
       }
       const bool direct_receiver = !arm.receiving && !arm.case_bindings.empty();
+      std::optional<Type> selector_member;
       CasePattern pattern;
-      if (direct_receiver) pattern = {CasePattern::Kind::present};
+      if (direct_receiver && declarations().selector_abstraction(scan.subject_type)) {
+        const auto &binding = *arm.case_bindings.front();
+        expect(binding.declaration_kind == "val" && binding.annotation && binding.owner_name.empty(),
+               binding.at, "seed needs an explicitly typed value receiver for a selector match");
+        selector_member = selector_pattern_type(*binding.annotation, binding.at);
+        expect(declarations().bounded_range(*selector_member) || declarations().slice_value(*selector_member),
+               binding.at, "seed selector match needs a builtin concrete selector type");
+        expect(declarations().conforms_to(*selector_member, scan.subject_type), binding.at,
+               "the concrete selector pattern cannot match this abstraction");
+        pattern = {CasePattern::Kind::code, selector_member->identity};
+      } else if (direct_receiver) pattern = {CasePattern::Kind::present};
       else if (arm.integer_case_pattern) {
         const auto literal = arm.annotation ? resolve_annotation(*arm.annotation, arm.at) : scan.subject_type;
         pattern = bind_integer_case_pattern(declarations(), scan.subject_type, literal, arm);
@@ -9083,7 +9177,12 @@ class BodyExtraction {
       const auto first_local = body_.instance.bindings.size();
       std::vector<size_t> payload_fields;
       scopes_.emplace_back();
-      if (direct_receiver) {
+      if (selector_member) {
+        const auto &binding = *arm.case_bindings.front();
+        const auto local = declare(binding.at, binding.text, *selector_member, true, binding.read_only,
+                                   binding.fixed_binding, 0);
+        remember(binding, place_operand(body_.instance, local));
+      } else if (direct_receiver) {
         const auto &binding = *arm.case_bindings.front();
         const bool snapshot = binding.declaration_kind == "val";
         if (!snapshot) expect(scan.borrowed, binding.at, "seed needs a borrowed target for a ref pattern");
@@ -11690,13 +11789,22 @@ class BodyExtraction {
       const auto &callee = extraction_.bodies_.at(*op.callee);
       if (callee.outline || !tracks_call_completions(declarations(), extraction_.method(callee.instance.method))) return false;
       if (std::ranges::any_of(op.arguments, [&](const CheckedArgument &arg) {
-            return arg.mode != ArgumentMode::value || !declarations().bits_payload(arg.type);
+            return arg.mode != ArgumentMode::value ||
+                (!declarations().bits_payload(arg.type) && !declarations().selector_abstraction(arg.type));
           })) return false;
       if (op.type == Type::never && callee.instance.result.type != Type::never) return true;
       const CallCompletions::Subject target{*op.callee};
       record_call_failures(target);
       record_fatal_call_exit(target);
-      if (op.type != Type::never)
+      if (const auto &dispatch = op.selector_dispatch) {
+        const CallCompletions::Subject slice{dispatch->slice_callee};
+        record_call_failures(slice);
+        record_fatal_call_exit(slice);
+        auto slice_paths = replay_paths_;
+        require_exit(slice_paths, {slice, {{CallExit::normal}}});
+        require_exit(replay_paths_, {target, {{CallExit::normal}}});
+        replay_paths_ = join_replay_paths(std::move(replay_paths_), std::move(slice_paths));
+      } else if (op.type != Type::never)
         require_exit(replay_paths_, {target, {{CallExit::normal}}});
       return true;
     }
@@ -13134,6 +13242,7 @@ class BodyExtraction {
           if (!constructor.parent || constructor.source->kind != Form::Kind::function) routes.open.push_back(id);
         }
         if (operation.callee) depend(id, body_target(*operation.callee));
+        if (operation.selector_dispatch) depend(id, body_target(operation.selector_dispatch->slice_callee));
         // A function value needs no symbol capture, but its body may do native work.
         if (operation.function_value_operand && operation.type != Type::never) routes.open.push_back(id);
         if (operation.invokes_here) depend(id, slot(id, *operation.invokes_here));

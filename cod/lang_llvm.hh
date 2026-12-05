@@ -5023,6 +5023,10 @@ class LLVMEmission {
     return direct;
   }
 
+  llvm::StructType *selector_snapshot_layout(const Type &type) {
+    return llvm::StructType::get(b_.getInt1Ty(), inline_layout(type));
+  }
+
   llvm::Value *prepare_argument(const Expression &expr, size_t index,
                                 std::vector<llvm::Value *> *current_owners = nullptr, bool save_selection = false,
                                 llvm::AllocaInst *temporary_owner = nullptr) {
@@ -5081,8 +5085,10 @@ class LLVMEmission {
       if (program_->selector_abstraction(operand.type)) return emit_expression(child);
       auto *source = emit_aggregate_source(child);
       if (!reachable()) return nullptr;
-      auto *snapshot = slot(inline_layout(operand.type), "selector.argument");
-      b_.CreateCall(bits_transfer(operand.type), {snapshot, source});
+      auto *layout = selector_snapshot_layout(operand.type);
+      auto *snapshot = slot(layout, "selector.argument");
+      b_.CreateStore(b_.getInt1(program_->slice_value(operand.type)), b_.CreateStructGEP(layout, snapshot, 0));
+      b_.CreateCall(bits_transfer(operand.type), {b_.CreateStructGEP(layout, snapshot, 1), source});
       return pack_view(snapshot, operand.type);
     }
     if (argument.aggregate_value()) {
@@ -5236,6 +5242,14 @@ class LLVMEmission {
     }
     const auto arguments = prepare_arguments(expr, nullptr, &owners);
     if (!reachable()) return nullptr;
+    if (const auto &dispatch = call.selector_dispatch) {
+      auto *snapshot = view_address(arguments.at(dispatch->argument));
+      auto *slice = b_.CreateLoad(b_.getInt1Ty(), snapshot, "selector.is.slice");
+      auto *range_entry = methods_.at(program_->instances.at(*call.callee).method);
+      auto *slice_entry = methods_.at(program_->instances.at(dispatch->slice_callee).method);
+      auto *entry = b_.CreateSelect(slice, slice_entry, range_entry, "selector.entry");
+      return propagate(b_.CreateCall(range_entry->getFunctionType(), entry, arguments));
+    }
     std::vector<llvm::Value *> here_sites;
     auto *result = invoke(expr, arguments, &here_sites, owners);
     if (!here_sites.empty()) result = consume_here_transfer(result, here_sites, &checked_.at(&expr));
@@ -5713,6 +5727,10 @@ class LLVMEmission {
         }
         if (pattern.constructor) {
           b_.CreateCondBr(sum_tag_matches(selected, *pattern.constructor), selected_arm, next);
+        } else if (program_->selector_abstraction(subject_type)) {
+          const Type member{Type::product, {}, pattern.code};
+          auto *matches = b_.CreateICmpEQ(b_.CreateExtractValue(selected, 1), b_.getInt32(tag(member)));
+          b_.CreateCondBr(matches, selected_arm, next);
         } else {
           auto *payload = borrowed ? load_place(selected, subject) : selected;
           auto *bits = unpack(payload, subject_type);
@@ -5723,7 +5741,11 @@ class LLVMEmission {
       }
 
       b_.SetInsertPoint(selected_arm);
-      if (pattern.kind == P::present) {
+      if (pattern.kind == P::code && program_->selector_abstraction(subject_type)) {
+        const auto &binding = checked_.at(item.case_bindings.front().get());
+        auto *payload = b_.CreateStructGEP(selector_snapshot_layout(binding.type), view_address(selected), 1);
+        b_.CreateCall(bits_transfer(binding.type), {storage_.at(*binding.place), payload});
+      } else if (pattern.kind == P::present) {
         const auto &receiver = *item.case_bindings.front();
         const auto &binding = checked_.at(&receiver);
         if (binding.place) {
@@ -6180,7 +6202,9 @@ class LLVMEmission {
         const std::tuple<Type::Kind, size_t, bool, bool, bool, bool, bool> layout = std::tuple<Type::Kind, size_t, bool, bool, bool, bool, bool>{input.type.kind, input.type.identity, input.view, result.case_subject_may_be_null,
                result.case_reaches_end, result.view, result.scalar_value_join};
         const auto &[kind, identity, borrowed, nullable, reaches_end, result_view, projects] = layout;
-        return emit_case(expr, Type{kind, {}, identity}, borrowed, nullable, reaches_end, result_view, projects, projection, discard);
+        const Type type{kind, {}, identity};
+        return emit_case(expr, type, borrowed && !program_->selector_abstraction(type), nullable,
+                         reaches_end, result_view, projects, projection, discard);
       }
     }
     case K::case_break: case K::case_fallthrough: {
