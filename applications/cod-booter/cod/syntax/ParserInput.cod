@@ -425,12 +425,15 @@ export func parse_module_name(source:const SourceBytes in S, tokens:const Tokens
     return parse_identifier(source, tokens, nodes, result, past, expected_name());
 }
 
-export func parenthesized_indexed_read(source:const SourceBytes in S, tokens:const Tokens in T,
-    at:UInt64, past:UInt64) -> bool where {const owner S, const owner T} {
-    return punct_at(source, tokens, at, past) == LEFT_PAREN &&
-        punct_at(source, tokens, at + 1:UInt64, past) == LEFT_BRACKET &&
-        punct_at(source, tokens, at + 2:UInt64, past) == RIGHT_BRACKET &&
-        punct_at(source, tokens, at + 3:UInt64, past) == RIGHT_PAREN
+export func indexed_operator_close(source:const SourceBytes in S, tokens:const Tokens in T,
+    at:UInt64, past:UInt64) -> UInt64 where {const owner S, const owner T} {
+    if (punct_at(source, tokens, at, past) != LEFT_PAREN ||
+        punct_at(source, tokens, at + 1:UInt64, past) != LEFT_BRACKET ||
+        punct_at(source, tokens, at + 2:UInt64, past) != RIGHT_BRACKET) return no_node();
+    val close <- if (punct_pair_at(source, tokens, at + 3:UInt64, past, LESS_THAN, MINUS)) {
+        at + 4:UInt64
+    } else { at + 3:UInt64 };
+    return if (punct_at(source, tokens, close, past) == RIGHT_PAREN) { close } else { no_node() }
 }
 
 export func parse_resource_name(source:const SourceBytes in S, tokens:const Tokens in T,
@@ -439,10 +442,11 @@ export func parse_resource_name(source:const SourceBytes in S, tokens:const Toke
     val at <- result.next;
     if (punct_at(source, tokens, at, past) != LEFT_PAREN)
         return parse_module_name(source, tokens, nodes, result, past);
-    if (parenthesized_indexed_read(source, tokens, at, past)) {
+    val indexed_close <- indexed_operator_close(source, tokens, at, past);
+    if (indexed_close != no_node()) {
         append_syntax_node(nodes, result, tokens[at + 1:UInt64].first,
-            tokens[at + 2:UInt64].past, make NameReference {});
-        result.next <- at + 4:UInt64;
+            tokens[indexed_close - 1:UInt64].past, make NameReference {});
+        result.next <- indexed_close + 1:UInt64;
         return result.diagnostic == 0:UInt8
     };
     val operator <- at + 1:UInt64;

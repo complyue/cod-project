@@ -1259,7 +1259,8 @@ class BodyExtraction {
            !source.case_scan_scope && !source.symbolic &&
            (!method.interpretation || eager || method.string_place_transfer()) &&
            !method.sum_initializer && !method.exception_initializer &&
-           (method.operation.empty() || method.operation == "<-" || method.operation == "[]" || eager) &&
+           (method.operation.empty() || method.operation == "<-" || method.operation == "[]" ||
+            method.operation == "[]<-" || eager) &&
            method.type_parameters.empty() && source.captures.empty() &&
            (method.result.type ?
             ordinary_borrowed_result(method) || method.result.owns_region() ||
@@ -2316,7 +2317,7 @@ class BodyExtraction {
     static bool ordinary_loan_callable(const CheckedMethod &method) {
       return !method.source->c_linkage && !method.source->symbolic && !method.scope_inputs &&
           !method.product_initializer && !method.sum_initializer && !method.exception_initializer &&
-          (method.operation.empty() || method.operation == "[]") && method.here.empty();
+          (method.operation.empty() || method.operation == "[]" || method.operation == "[]<-") && method.here.empty();
     }
 
     static bool regional_bits_loan_result(const CheckedProgram &program, const CheckedMethod &method) {
@@ -3506,20 +3507,21 @@ class BodyExtraction {
 
     size_t select_overload(const Expression &expr, const CheckedFamily &family,
                            std::vector<const CheckedOperation *> &operands,
-                           const CheckedOperation *prepared_first = nullptr) {
+                           const CheckedOperation *prepared_first, const CheckedOperation &binding) {
       auto candidates = overload_candidates(extraction_.declarations_, expr, family);
       // Common preparation makes the same view/access checks apply to every
       // candidate. Select from the types of the ordered, already extracted operands.
       std::vector<Type> types;
       CallNumerals numerals;
       std::map<size_t, StaticArrayInputs> literal_arrays;
-      types.reserve(expr.children.size());
-      operands.reserve(expr.children.size());
+      types.resize(expr.children.size());
+      operands.resize(expr.children.size());
       if (prepared_first) {
-        operands.push_back(prepared_first);
-        types.push_back(prepared_first->type);
+        operands[0] = prepared_first;
+        types[0] = prepared_first->type;
       }
-      for (size_t i = types.size(); i < expr.children.size(); ++i) {
+      for (size_t written = prepared_first ? 1 : 0; written < expr.children.size(); ++written) {
+        const auto i = written_formal(&binding, written);
         const auto &source = *expr.children[i];
         const auto &site = ungrouped_expression(source);
         const auto head = static_array_element_head(site);
@@ -3532,19 +3534,15 @@ class BodyExtraction {
                    !fits_static_array(input, declarations().arrays.at(formal.identity));
           });
           literal_arrays.emplace(i, std::move(input));
-          operands.push_back(nullptr);
-          types.emplace_back();
           continue;
         }
         if (const auto numeral = argument_numeral(extraction_.declarations_, source, candidates, i)) {
           numerals.emplace(i, *numeral);
-          operands.push_back(nullptr);
-          types.emplace_back();
           continue;
         }
         const auto &arg = ordinary_operand(source, OperandUse::ordinary_argument);
-        operands.push_back(&arg);
-        types.push_back(arg.type);
+        operands[i] = &arg;
+        types[i] = arg.type;
       }
       const auto selected = rank_overload(extraction_.declarations_, expr, family.methods.front(), std::move(candidates),
                                           types, numerals.empty() ? nullptr : &numerals,
@@ -4161,14 +4159,23 @@ class BodyExtraction {
         return call_named_procedure(expr, deferred);
       }
       CheckedOperation op;
-      if (!expr.preceding_operator && expr.text == "[]<-" && expr.children.size() == 3) {
-        op = bind_indexed_place(expr).operation;
-        if (op.type == Type::never) return op;
-        const auto &input = *expr.children[2];
-        if (!implicit_scope_call(input))
-          return bind_write_source(declarations(), expr, std::move(op), bits_copy_operand(input));
-        prepare_scope_value(input, op.type);
-        return finish_indexed_write(std::move(op));
+      if (indexed_transfer(expr)) {
+        if (!prepared_first) prepared_first = prepare_indexed_receiver(expr);
+        if (!selects_free_indexed_operation(prepared_first)) {
+          op = bind_indexed_place(expr, nullptr, prepared_first).operation;
+          if (op.type == Type::never) return op;
+          const auto &input = *expr.children[1];
+          if (!implicit_scope_call(input))
+            return bind_write_source(declarations(), expr, std::move(op), bits_copy_operand(input));
+          prepare_scope_value(input, op.type);
+          return finish_indexed_write(std::move(op));
+        }
+        if (expr.indexed_transfer_syntax && expr.children.size() > 2) {
+          op.argument_order.push_back(0);
+          for (size_t selector = 2; selector < expr.children.size(); ++selector)
+            op.argument_order.push_back(selector);
+          op.argument_order.push_back(1);
+        }
       }
       if (!expr.preceding_operator)
         if (const auto *local = std::get_if<LocalProcedure>(find(expr.text)))
@@ -4280,7 +4287,7 @@ class BodyExtraction {
         return explicit_text_transfer(expr, target, selected);
       }
       auto method_id = operator_method ? *operator_method : selected->methods.size() == 1 ? selected->methods.front() :
-          select_overload(expr, *selected, operands, prepared_first);
+          select_overload(expr, *selected, operands, prepared_first, op);
       const auto &definition = extraction_.declarations_.method(method_id);
       expect(deferred || definition.result.owns_region() == region_receiver, expr.at,
              "an owning region result requires a direct owning declaration");
@@ -4304,10 +4311,12 @@ class BodyExtraction {
         std::vector<Type> actuals;
         actuals.reserve(parameters.size());
         if (operands.empty()) {
-          operands.reserve(parameters.size());
-          if (prepared_first) operands.push_back(prepared_first);
-          for (size_t i = operands.size(); i < expr.children.size(); ++i)
-            operands.push_back(&ordinary_operand(*expr.children[i], OperandUse::ordinary_argument));
+          operands.resize(parameters.size());
+          if (prepared_first) operands[0] = prepared_first;
+          for (size_t written = prepared_first ? 1 : 0; written < expr.children.size(); ++written) {
+            const auto i = written_formal(&op, written);
+            operands[i] = &ordinary_operand(*expr.children[i], OperandUse::ordinary_argument);
+          }
         }
         for (const auto *operand : operands) actuals.push_back(operand->type);
         method_id = extraction_.specialize(method_id, actuals, expr.at);
@@ -6291,13 +6300,18 @@ class BodyExtraction {
       return {std::move(place), {}};
     }
 
-    const CheckedOperation *prepare_indexed_read_receiver(const Expression &expr) {
+    static bool indexed_transfer(const Expression &expr) {
+      return expr.kind == Kind::call && !expr.preceding_operator && expr.text == "[]<-" &&
+          expr.children.size() >= 2;
+    }
+
+    const CheckedOperation *prepare_indexed_receiver(const Expression &expr) {
       const auto *selected = family(expr.text);
-      if (!selected || selected->operation != "[]") return nullptr;
+      if (!selected || selected->operation != expr.text) return nullptr;
       return &extract(*expr.children.front(), false, false, OperandUse::array_view);
     }
 
-    static bool selects_indexed_read(const CheckedOperation *receiver) {
+    static bool selects_free_indexed_operation(const CheckedOperation *receiver) {
       return receiver && receiver->type != Type::never && receiver->type.kind != Type::array;
     }
 
@@ -6305,10 +6319,9 @@ class BodyExtraction {
                                     const CheckedOperation *prepared_array = nullptr) {
       const bool writing = expr.kind == Kind::call;
       expect(expr.children.size() == (writing ? 3u : 2u), expr.at, "builtin array indexing requires one index");
-      const auto *selected = writing ? nullptr : family(expr.text);
-      // Admitted free indexed reads have product receivers. An array uses
-      // its intrinsic selection even with that free family in view.
-      if (!selected || selected->operation != "[]") confirm_intrinsic(expr, writing ? expr.text : "[]");
+      const auto *selected = family(expr.text);
+      // A builtin array uses its own selection with a free family in view.
+      if (!selected || selected->operation != expr.text) confirm_intrinsic(expr, writing ? expr.text : "[]");
       const auto &array = prepared_array ? *prepared_array
           : extract(*expr.children.front(), false, false, OperandUse::array_view);
       CheckedOperation op;
@@ -6336,7 +6349,7 @@ class BodyExtraction {
       // its complete destination before any source preparation.
       if (array.targets.contains(null_target)) record_exception_departure(ExceptionCategory::null_pointer);
 
-      const auto &selector = *expr.children[1];
+      const auto &selector = *expr.children[writing ? 2 : 1];
       if (const auto *literal = contextual_numeric_operand(selector, shape.index))
         return prepare_index(expr, std::move(op), *literal);
       if (recipes && scalar_recipe_site(selector)) {
@@ -6358,8 +6371,8 @@ class BodyExtraction {
     BoundOperand bind_indexed_read(const Expression &expr, std::vector<OperandRecipe> &recipes, OperandUse use) {
       if (const auto head = static_array_element_head(expr))
         return &remember(expr, static_array(expr, prepare_static_array(expr, head), nullptr), false, use);
-      const auto *receiver = prepare_indexed_read_receiver(expr);
-      if (selects_indexed_read(receiver))
+      const auto *receiver = prepare_indexed_receiver(expr);
+      if (selects_free_indexed_operation(receiver))
         return &remember(expr, call(expr, CallSite::value, receiver).value(), false, use);
       auto place = bind_indexed_place(expr, &recipes, receiver);
       if (!place.selector) return &remember(expr, std::move(place.operation), false, use);
@@ -9174,8 +9187,7 @@ class BodyExtraction {
     }
 
     static bool transfer_expression(const Expression &expr) {
-      return (expr.kind == Kind::transfer && expr.children.size() == 2) ||
-          (expr.kind == Kind::call && !expr.preceding_operator && expr.text == "[]<-" && expr.children.size() == 3);
+      return (expr.kind == Kind::transfer && expr.children.size() == 2) || indexed_transfer(expr);
     }
 
     bool c_string_assertion_site(const Expression &expr) const {
@@ -9302,7 +9314,10 @@ class BodyExtraction {
       std::optional<size_t> selector;
       const bool rebind = expr.kind == Kind::rebind;
       if (expr.kind == Kind::call) {
-        auto place = bind_indexed_place(expr, &recipes);
+        const auto *receiver = prepare_indexed_receiver(expr);
+        if (selects_free_indexed_operation(receiver))
+          return &remember(expr, call(expr, CallSite::value, receiver).value(), false, use);
+        auto place = bind_indexed_place(expr, &recipes, receiver);
         destination = std::move(place.operation);
         selector = place.selector;
       } else {
@@ -9345,7 +9360,7 @@ class BodyExtraction {
             : rebind ? reference_slot(expr, target) : transfer_target(expr, target);
       }
       if (destination.type == Type::never) return &remember(expr, std::move(destination));
-      const auto &input = *expr.children.back();
+      const auto &input = *expr.children[1];
       std::optional<size_t> pending_input;
       if (implicit_scope_call(input) && !scalar_type(destination.type)) {
         prepare_scope_value(input, destination.type);
@@ -10923,8 +10938,8 @@ class BodyExtraction {
       case Kind::array_literal: return static_array(expr, prepare_static_array(expr, {}), result_context);
       case Kind::index: {
         if (const auto head = static_array_element_head(expr)) return static_array(expr, prepare_static_array(expr, head), result_context);
-        const auto *receiver = prepare_indexed_read_receiver(expr);
-        if (selects_indexed_read(receiver)) return call(expr, CallSite::value, receiver).value();
+        const auto *receiver = prepare_indexed_receiver(expr);
+        if (selects_free_indexed_operation(receiver)) return call(expr, CallSite::value, receiver).value();
         return bind_indexed_place(expr, nullptr, receiver).operation;
       }
       case Kind::field:

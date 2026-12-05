@@ -24,7 +24,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
     OwnerQualifiedType, RawExtentCasePattern, ReturnVoid, ScopeSyntax, Transfer,
     CatchBinding, CatchClause, CatchHandler, FinallyClause, OwningRegionBinding, ProtectedBlock,
 };
-using "./NameResolution.cod" { builtin_u8, builtin_u64, builtin_bool, inactive_indexed_argument, inspect_checked_invocation };
+using "./NameResolution.cod" { builtin_u8, builtin_u64, builtin_bool, inactive_indexed_argument, inspect_checked_invocation, selected_indexed_call };
 using "./../syntax/ParserStorage.cod" BinarySyntax { ArithmeticBinary, ComparisonBinary, IdentityBinary };
 using "./../syntax/ParserStorage.cod" ArithmeticOperation { Addition };
 using "./../syntax/ParserStorage.cod" ComparisonRelation { Equal };
@@ -651,8 +651,8 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
     ref assignment = make AssignmentSites { destination <- no_node(); input <- no_node(); operator_at <- 0:UInt64; };
     val mode <- inspect_assignment(nodes, revision, used, at, assignment);
-    if (mode == PlaceTransfer || mode == PlaceRebind || mode == FieldTransfer ||
-        mode == FieldRebind || mode == AugmentedPlaceTransfer) {
+    if (!selected_indexed_call(links, at) && (mode == PlaceTransfer || mode == PlaceRebind || mode == FieldTransfer ||
+        mode == FieldRebind || mode == AugmentedPlaceTransfer)) {
         inherit_context(sites, at, assignment.destination, guard, incoming, replacing);
         inherit_context(sites, at, assignment.input, guard, incoming, replacing);
         if ((mode == AugmentedPlaceTransfer ||

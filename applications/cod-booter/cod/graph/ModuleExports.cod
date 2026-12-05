@@ -4,7 +4,7 @@ using "./../syntax/ParserStorage.cod" {
 };
 using "./../SourceStorage.cod" SourceBytes;
 using "./../SourceAccess.cod" same_bytes;
-using "./../syntax/Lexer.cod" { indexed_read_name, same_resource_name };
+using "./../syntax/Lexer.cod" { indexed_operator, IndexedOperator, IndexedOperator { NoIndexedOperator }, same_resource_name };
 using "./../syntax/ParserStorage.cod" {
     ExprNodes, len as syntax_len, no_node, selected_resource_name,
     ModuleSelectionSites, inspect_module_selection, BulkSelectionSites, inspect_bulk_selection,
@@ -81,24 +81,24 @@ func bounded_selection_spelling(
 func matches_selection_name(
     spelling:const SelectionSpelling in L, source:const SourceBytes in S,
     catalog:const SourceBytes in B, graph:const SourceBytes in G, graph_used:UInt64,
-    name:const SourceBytes in M, first:UInt64, past:UInt64, indexed:bool)
+    name:const SourceBytes in M, first:UInt64, past:UInt64, indexed:IndexedOperator)
     -> bool where {const owner L, const owner S, const owner B, const owner G, const owner M} {
-    if ((!indexed && (first >= past || past > name.size)) || graph_used > graph.size)
+    if ((indexed == NoIndexedOperator && (first >= past || past > name.size)) || graph_used > graph.size)
         return false;
     return case spelling of {
         (SourceSpelling { val range <- span, }) -> {
             range.first < range.past && range.past <= source.size &&
-                (if (indexed) { indexed_read_name(source, range.first, range.past) }
+                (if (indexed != NoIndexedOperator) { indexed_operator(source, range.first, range.past) == indexed }
                  else { same_resource_name(source, range.first, range.past, name, first, past) })
         };
         (CatalogSpelling { val range <- span, }) -> {
             range.first < range.past && range.past <= catalog.size &&
-                (if (indexed) { indexed_read_name(catalog, range.first, range.past) }
+                (if (indexed != NoIndexedOperator) { indexed_operator(catalog, range.first, range.past) == indexed }
                  else { same_resource_name(catalog, range.first, range.past, name, first, past) })
         };
         (GraphSpelling { val range <- span, }) -> {
             range.first < range.past && range.past <= graph_used &&
-                (if (indexed) { indexed_read_name(graph, range.first, range.past) }
+                (if (indexed != NoIndexedOperator) { indexed_operator(graph, range.first, range.past) == indexed }
                  else { same_resource_name(graph, range.first, range.past, name, first, past) })
         };
     }
@@ -109,13 +109,13 @@ export func selected_spelling_matches(
     catalog:const SourceBytes in B, graph:const SourceBytes in G, graph_used:UInt64,
     name:const SourceBytes in M, first:UInt64, past:UInt64)
     -> bool where {const owner L, const owner S, const owner B, const owner G, const owner M} {
-    return matches_selection_name(spelling, source, catalog, graph, graph_used, name, first, past, false)
+    return matches_selection_name(spelling, source, catalog, graph, graph_used, name, first, past, NoIndexedOperator)
 }
 
 func selected_name_matches(
     selections:const CheckedSelections in F, used:UInt64, index:UInt64, revision:UInt64,
     source:const SourceBytes in S, catalog:const SourceBytes in B, graph:const SourceBytes in G,
-    graph_used:UInt64, first:UInt64, past:UInt64, indexed:bool)
+    graph_used:UInt64, first:UInt64, past:UInt64, indexed:IndexedOperator)
     -> bool where {const owner F, const owner S, const owner B, const owner G} {
     if (index >= used || used > selections.size) return false;
     return case selections[index] of {
@@ -131,7 +131,7 @@ func selected_name_matches(
 export func find_selected_name(
     selections:const CheckedSelections in F, used:UInt64, revision:UInt64,
     source:const SourceBytes in S, catalog:const SourceBytes in B, graph:const SourceBytes in G,
-    graph_used:UInt64, first:UInt64, past:UInt64, indexed:bool)
+    graph_used:UInt64, first:UInt64, past:UInt64, indexed:IndexedOperator)
     -> UInt64 where {const owner F, const owner S, const owner B, const owner G} {
     if (used > selections.size) return no_node();
     for (index in 0:UInt64 .. used) {

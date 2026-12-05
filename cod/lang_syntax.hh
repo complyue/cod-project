@@ -438,6 +438,7 @@ struct Expression {
   std::unique_ptr<Expression> binding_name_error, annotation_error;
   std::shared_ptr<Form> definition = {};
   bool preceding_operator = false;
+  bool indexed_transfer_syntax = false;
   bool lexical_symbol_call = false;
   bool fixed_binding = false;
   bool read_only = false;
@@ -2949,6 +2950,12 @@ class Parser {
       assignment->text = "[]" + assignment->text;
       assignment->children = std::move(left->children);
       assignment->children.push_back(expression(0, attachment, owner_projection));
+      if (assignment->text == "[]<-") {
+        assignment->indexed_transfer_syntax = true;
+        // Keep the ordinary formal order. The checked call retains the
+        // written selector-before-source order for preparation.
+        std::rotate(assignment->children.begin() + 1, assignment->children.end() - 1, assignment->children.end());
+      }
       return assignment;
     }
     if (minimum == 0 && is("<-")) {
