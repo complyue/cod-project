@@ -5,6 +5,7 @@ using "./SourceStorage.cod" { SourceBytes, SourceLines };
 export handle type PathOwner;
 export handle type Path in PathOwner;
 export handle type SourceRevision;
+export handle type SourceFile;
 export handle type HostLaunchCapture;
 export data PathStorageException <: Exception { os_error:UInt64, }
 export data PathNotReadyException <: Exception { status:UInt64, }
@@ -12,8 +13,21 @@ export data SourceOpenException <: Exception { os_error:UInt64, }
 
 func "C" PathOwner() throws PathStorageException;
 func "C" Path() throws PathNotReadyException;
-func "C" SourceRevision(handle path:Path in A) throws SourceOpenException
+func "C" SourceRevision() throws SourceOpenException;
+func "C" SourceFile(handle path:Path in A) throws SourceOpenException
     where {const owner A};
+
+export proc "C" inspect_source_file(handle file:SourceFile in F) -> UInt64 where {owner F};
+export proc "C" source_file_size(handle file:SourceFile in F) -> UInt64 where {const owner F};
+export proc "C" source_file_modified_high(handle file:SourceFile in F) -> UInt64 where {const owner F};
+export proc "C" source_file_modified_low(handle file:SourceFile in F) -> UInt64 where {const owner F};
+export proc "C" allocate_source_bytes(handle revision:SourceRevision in S, size:UInt64)
+    -> UInt64 where {owner S};
+export proc "C" read_source_bytes(handle file:SourceFile in F, handle revision:SourceRevision in S, offset:UInt64)
+    -> UInt64 where {owner F, owner S};
+export proc "C" source_file_received(handle file:SourceFile in F) -> UInt64 where {const owner F};
+export proc "C" source_changed_error() -> UInt64;
+export proc "C" publish_source_revision(handle revision:SourceRevision in S) where {owner S};
 
 export func "C" source_index_bytes(
     here work(ref bytes:const SourceBytes in S) -> CompilerStatus,
