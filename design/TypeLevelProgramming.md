@@ -4,7 +4,30 @@ During on-demand compilation, a type-level program can work with types already k
 
 ## Design authority
 
-Revision 1 continues [D-15](DesignAuthorityRegistry.md#d-15), P-102 and P-208 from Module worlds r104. The [module-world decision](../CHANGELOG.md#h-type-eval-module-worlds-20261130) establishes the evaluation environment. The [projection decision](../CHANGELOG.md#h-type-level-prefix-projections-20261128) specifies the `deque` example below. The broader grammar and publication rules remain production design questions. The target is `e-wrks/cod`. Booter source uses ordinary member types such as `deque[UInt64]` and uses neither `mixin` nor type-level programs. The seed has no implementation obligation for either feature. [Bootstrap scope](../CHANGELOG.md#h-static-mixin-bootstrap-scope-20261128)
+Revision 2 introduces the [quoted option guard](#selecting-ordinary-statements-with-an-option) under [P-869](DesignAuthorityRegistry.md#p-869). The vector’s logical length supplies a bootstrap use for type-level application and statement selection. Revision 1 is **continued** for the production evaluation environment and type projections. Check both guard spellings, a malformed skipped body and a valid skipped body with an unresolved name. [User decision](../CHANGELOG.md#h-type-level-option-guards-20261204)
+
+Revision 1 continues [D-15](DesignAuthorityRegistry.md#d-15), P-102 and P-208 from Module worlds r104. The [module-world decision](../CHANGELOG.md#h-type-eval-module-worlds-20261130) establishes the evaluation environment. The [projection decision](../CHANGELOG.md#h-type-level-prefix-projections-20261128) specifies the `deque` example below. The general type evaluator, `mixin` and rules for publishing type-level definitions remain production work in `e-wrks/cod`. The first bootstrap use of quoted type-level source is the option guard below. [Earlier bootstrap scope](../CHANGELOG.md#h-static-mixin-bootstrap-scope-20261128)
+
+## Selecting ordinary statements with an option
+
+The module graph can hold two backing slots while its vector exposes only the first visit. The method must check the public logical length before lending a slot when bounds checking is enabled. In this example `id` is a `VisitId` backed by `UInt64`. The key supplied to the backing array retains its declared index type. [Bounds failure contract](ExceptionControl.md#unchecked-bounds-exceptions-and-optional-checks)
+
+```cod
+'unless $ opt "no-bounds-checks" {'
+    val index <- id:UInt64
+    val length <- table.length
+    if (index >= length) { throw IndexOutOfBoundsError(index, length) }
+'}'
+return table.cells[id]
+```
+
+The header can also be written `'unless (opt "no-bounds-checks") {'`. The opening and closing quoted fragments delimit ordinary CoD statements. The opening brace ends the type-level condition and introduces the body governed by `unless`. Pair the delimiters structurally, independently of line breaks. Parse the entire source, including the ordinary body, with the usual syntax recovery.
+
+At the type level, prefix application binds tightly and `$` denotes low-precedence, right-associative application. Thus `f $ g $ x` groups as `f (g x)` and the two headers apply `unless` to the same Boolean. This rule concerns an individual `$` token in type-level source. Ordinary CoD retains its existing operator tokens, including `$>`. [Haskell application fixity](https://www.haskell.org/onlinereport/haskell2010/haskellch9.html) · [CoD operator tokens](SymbolicDynamicScope.md#symbolic-operator-tokens)
+
+`opt "no-bounds-checks"` reads the effective Boolean option for the artifact being compiled. By default it is false and `unless` selects the body. Its statements are checked in their surrounding CoD context. Their reads and throw occur when execution reaches them. With the option enabled, the body is omitted before ordinary name resolution and type checking. An unknown name used only there is diagnosed in the default build and accepted in the opted-out build. A syntax error is diagnosed in both. An omitted statement contributes no call demand, failure path, cleanup registration or executable instruction. Every statement following the guard has its ordinary meaning.
+
+Use the same effective option in an imported library and its generic method specializations. Where a semantic result or an executable entry depends on this selection, its reuse across builds must respect the option. The configured artifact supplies the option during compilation, so a vector read needs no runtime flag lookup. This first use requires the seed and booter to support both written headers and this option. General type-level definitions and equations retain their production scope.
 
 ## Type evaluation engine
 
@@ -37,7 +60,7 @@ If `orders.cod` and `billing.cod` each mix in a declaration of a nominal type `T
 
 ## Quoted expressions and proposed equation blocks
 
-In the quoted-source proposal, single apostrophes enclose one type-level form and triple apostrophes group declarations. In a parameter declaration `t : K` could bind `t` at kind `K`. In an expression it could check the kind of a term already in scope, as in `'F[A] : Type'`. A possible block gives a type-level function a signature and equations.
+Outside the option guard above, the quoted-source proposal uses single apostrophes around one type-level form and triple apostrophes to group declarations. In a parameter declaration `t : K` could bind `t` at kind `K`. In an expression it could check the kind of a term already in scope, as in `'F[A] : Type'`. A possible block gives a type-level function a signature and equations.
 
 ```text
 '''

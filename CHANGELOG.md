@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Select the vector’s logical bounds guard at the type level
+
+<a id="h-type-level-option-guards-20261204"></a>
+**H-TYPE-LEVEL-OPTION-GUARDS-20261204.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) proposed quoted `unless (opt "no-bounds-checks")` and its low-precedence `$` application spelling, then chose “parse all source and check only selected CoD”. [P-869](design/DesignAuthorityRegistry.md#p-869) admits this first type-level bootstrap workload and narrows the [former production-only boundary](https://github.com/complyue/cod-project/blob/5420f121a55f0d8f19409f20536f3b1f33e8b888/design/TypeLevelProgramming.md#design-authority). The vector checks the logical length under the [ordinary bounds policy](https://github.com/complyue/cod-project/blob/5420f121a55f0d8f19409f20536f3b1f33e8b888/design/ExceptionControl.md#unchecked-bounds-exceptions-and-optional-checks) and supplies the requested index and that length to the canonical error. General type-level programming and mixin stay on the production roadmap.
+
 ## 2026-12-04 — Check the generic vector length comparison and store
 
 <a id="k-generic-vector-length-20261204"></a>
