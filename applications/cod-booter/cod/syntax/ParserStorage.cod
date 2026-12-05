@@ -207,6 +207,7 @@ export data ExprPayload =
     | BoundedRangeExpression { start:NodeId, stop:NodeId, stop_inclusive:bool, }
     | SliceExpression { start:NodeLink, stop:NodeLink, step:NodeLink, stop_inclusive:bool, }
     | RangeHeader { index_binding:NodeId, lower:NodeId, upper:NodeId, }
+    | SelectorRangeHeader { index_binding:NodeId, selector:NodeId, }
     | RangeLoop { header:NodeId, body:NodeId, empty:NodeLink, }
     | TypeMembership { operand:NodeId, target:NodeId, }
     | BoundedErasure { operand:NodeId, annotation:NodeId, }
@@ -1187,7 +1188,7 @@ export func inspect_selector(nodes:const ExprNodes in N, revision:UInt64, used:U
     }
 }
 
-export data RangeBounds { index_binding:UInt64, lower:UInt64, upper:UInt64, }
+export data RangeBounds { index_binding:UInt64, lower:UInt64, upper:UInt64, selector:UInt64, }
 export data RangeSites { header:UInt64, body:UInt64, empty:UInt64, }
 export enum LiteralRange:UInt8 { InvalidRange, DynamicRange, EmptyLiteralRange, NonemptyLiteralRange, }
 
@@ -1205,7 +1206,17 @@ export func inspect_range_header(nodes:const ExprNodes in N, revision:UInt64, us
                     bounds.index_binding <- binding.index;
                     bounds.lower <- lower.index;
                     bounds.upper <- upper.index;
+                    bounds.selector <- no_node();
                     return true;
+                };
+                SelectorRangeHeader { val binding <- index_binding, val selector <-, } -> {
+                    if (!published_syntax_id(nodes, revision, at, binding) ||
+                        !published_syntax_id(nodes, revision, at, selector)) return false;
+                    bounds.index_binding <- binding.index;
+                    bounds.lower <- no_node();
+                    bounds.upper <- no_node();
+                    bounds.selector <- selector.index;
+                    return true
                 };
                 (_) -> { false };
             }
@@ -3744,6 +3755,8 @@ export func less_words() -> UInt64 { return 2:UInt64; }
 export func at_most_words() -> UInt64 { return 3:UInt64; }
 export func greater_words() -> UInt64 { return 4:UInt64; }
 export func at_least_words() -> UInt64 { return 5:UInt64; }
+export func signed_less_words() -> UInt64 { return 6:UInt64 }
+export func signed_at_most_words() -> UInt64 { return 7:UInt64 }
 
 export func procedure_definition() -> UInt64 { return 0:UInt64; }
 export func function_definition() -> UInt64 { return 1:UInt64; }

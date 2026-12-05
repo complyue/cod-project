@@ -181,7 +181,7 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
     else if (diagnostic->stage == 4 && diagnostic->code == 183)
         fputs(": error: bottom type (`⊥`): never returns normally. Only scalar and void returns can be prepared in a bottom body\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 36)
-        fputs(": error: expected a range header of the form 'for (name in lower .. upper)'\n", stderr);
+        fputs(": error: expected a loop header of the form 'for (name in selector)'\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 37)
         fputs(": error: expected a native handle constructor argument list\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 38)
@@ -547,6 +547,8 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: region root is read before initialization\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 249)
         fputs(": error: resolve an open Slice before using it as index bounds\n", stderr);
+    else if (diagnostic->stage == 4 && diagnostic->code == 250)
+        fputs(": error: resolve an open Slice before iterating it\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 34)
         fputs(": error: operation requires immutable String or CString text\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 35)

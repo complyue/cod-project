@@ -454,6 +454,9 @@ struct Expression {
   bool read_only = false;
   bool scoped = false;
   bool trailing_here_body = false;
+  bool range_uses_selector = false;
+  size_t range_body_index() const { return range_uses_selector ? 1 : 2; }
+  bool range_has_empty_arm() const { return children.size() > range_body_index() + 1; }
   bool case_resumes = false;
   bool direct_case_fallthrough = false;
   bool case_breaks = false;
@@ -2611,9 +2614,12 @@ class Parser {
       auto expr = make(Expression::Kind::range_for, value_name());
       expect("in");
       auto domain = expression();
-      if (domain->kind != Expression::Kind::range_value || domain->text != ".." || domain->children.size() != 2)
-        fail(domain->at, "seed range loops require a half-open interval with the default step");
-      expr->children = std::move(domain->children);
+      if (domain->kind == Expression::Kind::range_value && domain->text == "..")
+        expr->children = std::move(domain->children);
+      else {
+        expr->range_uses_selector = true;
+        expr->children.push_back(std::move(domain));
+      }
       expect(")");
       expr->children.push_back(block());
       if (take("else")) expr->children.push_back(block());
@@ -3361,7 +3367,7 @@ class Parser {
     if (handoff && declaration)
       fail(expr.at, "a here-body variable declaration requires a nested explicit {{ ... }} scope");
     for (size_t i = 0; i < expr.children.size(); ++i) {
-      const bool loop_body = expr.kind == K::range_for && i >= 2;
+      const bool loop_body = expr.kind == K::range_for && i >= expr.range_body_index();
       const bool deferred_body = expr.kind == K::deferred && expr.children.front()->kind == K::block;
       const auto child_returning = deferred_body && returning != ReturnContext::module ? ReturnContext::deferred : returning;
       const bool case_item = expr.kind == K::case_expression && i != 0;

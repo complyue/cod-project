@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Iterate saved ranges and bounded slices
+
+<a id="k-saved-selector-iteration-20261205"></a>
+**K-SAVED-SELECTOR-ITERATION-20261205.** Both bootstrap compilers prepare a saved integer Range or fully bounded Slice once for an ordinary loop. The linked controls preserve branded coordinates, unsigned descent with a signed advance, signed and unsigned extrema, stop inclusion and the zero-iteration arm. Loop-body defers retain their enclosing scope, and a zero step bypasses both arms. The direct half-open UInt64 traversal keeps its existing lowering. [Bootstrap profile](applications/cod-booter/docs/CompilerPipeline.md#logical-index-bounds) · [P-872](design/DesignAuthorityRegistry.md#p-872)
+
 ## 2026-12-05 — Construct slices and report stepped logical bounds
 
 <a id="k-stepped-logical-bounds-20261205"></a>

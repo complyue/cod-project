@@ -10995,6 +10995,7 @@ class BodyExtraction {
     CheckedOperation prepare_range_bounds(const Expression &expr) {
       const auto &first = operand(expr, 0);
       if (first.type == Type::never) return operand_result(first);
+      if (expr.range_uses_selector) return selector_range_header(expr, first.type);
       const auto &last = operand(expr, 1);
       return range_header(expr, first.type, last.type);
     }
@@ -11005,6 +11006,18 @@ class BodyExtraction {
       CheckedOperation op;
       if (upper == Type::never) op.type = Type::never;
       else op.operand_type = lower;
+      return op;
+    }
+
+    CheckedOperation selector_range_header(const Expression &loop, const Type &type) const {
+      if (type == Type::never) return abrupt_place();
+      expect(declarations().bounded_range(type) || declarations().slice_value(type), loop.children[0]->at,
+             "range loop requires a Range or fully bounded Slice");
+      const auto &fields = declarations().schemas.at(type.identity).fields;
+      expect(fields[0].type != Type::boolean && fields[1].type != Type::boolean, loop.children[0]->at,
+             "resolve an open Slice before iterating it");
+      CheckedOperation op;
+      op.operand_type = fields[0].type;
       return op;
     }
 
@@ -11020,6 +11033,7 @@ class BodyExtraction {
           if (!ready) return PendingValue{std::move(bound), std::move(recipes)};
           completed = (*ready)->type;
         }
+        if (bound.site.range->range_uses_selector) return selector_range_header(*bound.site.range, *completed);
         if (bound.lower) return range_header(*bound.site.range, *bound.lower, *completed);
         if (*completed == Type::never) {
           CheckedOperation op;
@@ -11119,7 +11133,7 @@ class BodyExtraction {
       const auto &expr = *site.range;
       const bool outermost = !in_iteration();
       auto after_bounds = supplied_;
-      const auto count = range_count(expr, op.operand_type);
+      const auto count = expr.range_uses_selector ? std::nullopt : range_count(expr, op.operand_type);
       if (outermost) before_iterations_ = after_bounds;
       scopes_.emplace_back();
       op.place = declare(expr.at, expr.text, op.operand_type, true, true, true, 0).place;
@@ -11149,7 +11163,7 @@ class BodyExtraction {
     }
 
     CheckedOperation finish_range(RangeBlock state, bool empty_terminates = false) {
-      if (state.site.range->children.size() == 4) finish_range_arm(state, !empty_terminates);
+      if (state.site.range->range_has_empty_arm()) finish_range_arm(state, !empty_terminates);
       else replay_paths_ = !state.count || *state.count == 0 ? std::move(state.inputs) : ReplayPaths{};
       replay_paths_ = join_replay_paths(std::move(state.nonempty), std::move(replay_paths_));
       replay_departures_ = std::move(state.parent_departures);
@@ -11348,10 +11362,10 @@ class BodyExtraction {
         auto header = prepare_range_bounds(expr);
         if (header.type == Type::never) return header;
         auto state = begin_range_body({&expr, &expr}, std::move(header));
-        finish_range_body(state, extract(*expr.children[2], true).type);
-        if (expr.children.size() == 4) {
+        finish_range_body(state, extract(*expr.children[expr.range_body_index()], true).type);
+        if (expr.range_has_empty_arm()) {
           begin_empty_range_arm(state);
-          const bool empty_terminates = extract(*expr.children[3], true).type == Type::never;
+          const bool empty_terminates = extract(*expr.children[expr.range_body_index() + 1], true).type == Type::never;
           return finish_range(std::move(state), empty_terminates);
         }
         return finish_range(std::move(state));
@@ -12666,7 +12680,7 @@ class BodyExtraction {
 
     std::optional<CheckedOperation> start_range(RangeSite site, CheckedOperation header) {
       if (header.type == Type::never) return statement_result(remember_range(site, std::move(header)), false);
-      enter_block(*site.range->children[2], true, begin_range_body(site, std::move(header)));
+      enter_block(*site.range->children[site.range->range_body_index()], true, begin_range_body(site, std::move(header)));
       return {};
     }
 
@@ -12675,9 +12689,9 @@ class BodyExtraction {
       if (state.body_terminates.has_value())
         return &remember_range(site, finish_range(std::move(state), type == Type::never));
       finish_range_body(state, type);
-      if (site.range->children.size() == 3) return &remember_range(site, finish_range(std::move(state)));
+      if (!site.range->range_has_empty_arm()) return &remember_range(site, finish_range(std::move(state)));
       begin_empty_range_arm(state);
-      enter_block(*site.range->children[3], true, std::move(state));
+      enter_block(*site.range->children[site.range->range_body_index() + 1], true, std::move(state));
       return nullptr;
     }
 

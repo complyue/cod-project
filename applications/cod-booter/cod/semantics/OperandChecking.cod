@@ -75,7 +75,7 @@ using "./../syntax/ParserStorage.cod" { DirectInvocationSyntax { DirectInvocatio
 using "./../SourceStorage.cod" SourceBytes;
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./../syntax/ParserStorage.cod" ExprPayload {
-    IntegerLiteral, TypedIntegerLiteral, DecimalLiteral, CheckedTypeAssertion, NameReference, Call, EmptyCall, ReturnValue, ReturnVoid, RangeHeader, RangeLoop, BoundedRangeExpression, SliceExpression, Parenthesized,
+    IntegerLiteral, TypedIntegerLiteral, DecimalLiteral, CheckedTypeAssertion, NameReference, Call, EmptyCall, ReturnValue, ReturnVoid, RangeHeader, SelectorRangeHeader, RangeLoop, BoundedRangeExpression, SliceExpression, Parenthesized,
     BooleanLiteral, TextLiteral, NullLiteral, DiscardedExpression, BreakValue, BreakVoid, CaseFallthrough,
     CaseFailure, RaiseValue, RaisePending, NamedThrow, PredicateAssertion, ReturningCondition,
     ScopedProcedureDefinition, BindSymbolEffect, BlockItem,
@@ -1023,6 +1023,7 @@ func array_literal_needs_constant() -> UInt8 { return 245:UInt8 }
 func array_literal_needs_element_type() -> UInt8 { return 246:UInt8 }
 func array_literal_index_limit() -> UInt8 { return 247:UInt8 }
 func unresolved_slice_bounds() -> UInt8 { return 249:UInt8 }
+func unresolved_slice_iteration() -> UInt8 { return 250:UInt8 }
 export func expected_writable_place() -> UInt8 { return 7:UInt8; }
 export func unproved_nonnull_borrow() -> UInt8 { return 8:UInt8; }
 export func wrong_argument_count() -> UInt8 { return 9:UInt8; }
@@ -12187,8 +12188,22 @@ func check_comparison(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UI
 
 func check_range_header(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64, used:UInt64, revision:UInt64) -> UInt8
     where {const owner N, owner F} {
-    ref bounds = make RangeBounds { index_binding <- no_node(); lower <- no_node(); upper <- no_node(); };
+    ref bounds = make RangeBounds { index_binding <- no_node(); lower <- no_node(); upper <- no_node(); selector <- no_node(); };
     if (!inspect_range_header(nodes, revision, used, at, bounds)) return invalid_operand_tree();
+    val selector <- bounds.selector;
+    if (selector != no_node()) {
+        if (facts[selector].kind == never_result()) {
+            set_result(facts, at, never_result());
+            return 0:UInt8
+        };
+        if (!selector_value(facts[selector].kind)) return wrong_operand_type();
+        val coordinate <- facts[selector].range_coordinate;
+        if (coordinate == 0:UInt8) return unresolved_slice_iteration();
+        set_fact(facts, at, coordinate, independent_value(), no_node(), facts[selector].identity, 0:UInt8);
+        facts[at].identity_module <- facts[selector].identity_module;
+        facts[at].scalar_backing <- facts[selector].scalar_backing;
+        return 0:UInt8
+    };
     val lower <- bounds.lower;
     val upper <- bounds.upper;
     val diagnostic <- if (facts[lower].kind != never_result()) { require_bits(nodes, facts, lower) } else { 0:UInt8 };
@@ -12205,10 +12220,11 @@ func check_range_header(nodes:const ExprNodes in N, facts:OperandFacts in F, at:
 func check_range_result(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64, used:UInt64, revision:UInt64) -> UInt8
     where {const owner N, owner F} {
     ref loop = make RangeSites { header <- no_node(); body <- no_node(); empty <- no_node(); };
-    ref bounds = make RangeBounds { index_binding <- no_node(); lower <- no_node(); upper <- no_node(); };
+    ref bounds = make RangeBounds { index_binding <- no_node(); lower <- no_node(); upper <- no_node(); selector <- no_node(); };
     if (!inspect_range_loop(nodes, revision, used, at, loop) ||
         !inspect_range_header(nodes, revision, used, loop.header, bounds)) return invalid_operand_tree();
-    val shape <- if (facts[bounds.lower].constant_value != 0:UInt8 &&
+    val direct <- bounds.selector == no_node();
+    val shape <- if (direct && facts[bounds.lower].constant_value != 0:UInt8 &&
         facts[bounds.upper].constant_value != 0:UInt8) {
         if (facts[bounds.lower].value_bits < facts[bounds.upper].value_bits) {
             (NonemptyLiteralRange:LiteralRange)
@@ -12222,7 +12238,8 @@ func check_range_result(nodes:const ExprNodes in N, facts:OperandFacts in F, at:
         (EmptyLiteralRange) -> { empty_continues };
         (_) -> { body_continues || empty_continues };
     };
-    if (facts[bounds.lower].kind == never_result() || facts[bounds.upper].kind == never_result() || !continues) {
+    if (!continues || facts[loop.header].kind == never_result() ||
+        (direct && (facts[bounds.lower].kind == never_result() || facts[bounds.upper].kind == never_result()))) {
         set_result(facts, at, never_result());
     } else { only_void(facts, at); };
     return 0:UInt8;
@@ -16636,6 +16653,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 (BoundedRangeExpression) -> { return check_selector(nodes, facts, at, used, revision); };
                 (SliceExpression) -> { return check_selector(nodes, facts, at, used, revision); };
                 (RangeHeader) -> { return check_range_header(nodes, facts, at, used, revision); };
+                (SelectorRangeHeader) -> { return check_range_header(nodes, facts, at, used, revision); };
                 (RangeLoop) -> { return check_range_result(nodes, facts, at, used, revision); };
                 (BooleanLiteral) -> {
                     if (names[at].scope == no_node()) return 0:UInt8;
@@ -17815,9 +17833,10 @@ func collect_result_path(nodes:const ExprNodes in N, names:const NameBindings in
             shape != EmptyLiteralRange, shape != NonemptyLiteralRange);
         return
     };
-    ref bounds = make RangeBounds { index_binding <- no_node(); lower <- no_node(); upper <- no_node(); };
+    ref bounds = make RangeBounds { index_binding <- no_node(); lower <- no_node(); upper <- no_node(); selector <- no_node(); };
     if (inspect_range_header(nodes, revision, used, at, bounds)) {
-        append_result_path(paths, at, bounds.lower, bounds.upper);
+        if (bounds.selector != no_node()) { append_result_path(paths, at, bounds.selector, no_node()) }
+        else { append_result_path(paths, at, bounds.lower, bounds.upper) };
         return
     };
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
