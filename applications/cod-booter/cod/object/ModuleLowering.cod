@@ -35,7 +35,7 @@ using "./AggregateObjectPlan.cod" {
         DeliverBitsResult, SnapshotBitsReturn, ReceiveBitsCall, AdditionCopies, SnapshotProductArgument, SnapshotProductLocal,
         ConstructReferenceRecord, ReadProductRootReceiver, RetainRecordLoan, ReceiveBackedProduct, ProjectStoredReference,
         InitializeStoredReference, InitializeBitsField, ReceiveBitsFields, ReceiveBitsField,
-        ProjectBitsField, ProjectRecordField, ConstructArray, IndexArray, ReplaceBits, GenericOperationCopy, GenericOperationLayout, GenericOfferLayout, GenericArrayLayout, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField, MeasureRawLayout, FitArrayExtent, FitFixedExtent
+        ProjectBitsField, ProjectRecordField, ConstructArray, IndexArray, ReplaceBits, GenericOperationCopy, GenericOperationLayout, GenericOfferLayout, GenericArrayLayout, GenericElementTransfer, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField, MeasureRawLayout, FitArrayExtent, FitFixedExtent
     }
 };
 using "./../semantics/OperandChecking.cod" { unsigned_conversion_extent, scalar_representation, unresolved_integer };
@@ -50,12 +50,12 @@ using "./../semantics/OperandChecking.cod" requires_regional_owner;
 using "./../semantics/OperandChecking.cod" GenericOperand { GenericInvocation, GenericTemporary, GenericStorageInvocation };
 using "./NativeCommands.cod" { NativeUnitRow, NativeUnitRows };
 using "./LexicalSpanPlan.cod" { LexicalSpanPlan, prepare_lexical_span, place_lexical_records };
-using "./../graph/ModuleExportStorage.cod" RecipeExtentPart { NoExtentPart, ExtentBytes, PrefixBytes, LeftoverBytes };
+using "./../graph/ModuleExportStorage.cod" { RecipeExtentPart, RecipeExtentPart { NoExtentPart, ExtentBytes, PrefixBytes, LeftoverBytes } };
 using "./../semantics/AggregateSchemas.cod" AggregateFacts;
 using "./../semantics/GenericTypes.cod" Products;
 using "./../semantics/GenericBodyChecking.cod" {
-    GenericPlace, GenericWord, GenericObjectBodies, GenericBodyOperations, GenericBodyOperation {
-        AllocateGenericProduct, BindGenericPointer, TransferGenericValue, AccessGenericOffer, SelectGenericComparison, SelectGenericPointer, SelectGenericArrayFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
+    GenericPlace, GenericWord, GenericIndexedPlace, GenericObjectBodies, GenericBodyOperations, GenericBodyOperation {
+        AllocateGenericProduct, BindGenericPointer, TransferGenericValue, AccessGenericOffer, RunGenericRange, TransferGenericElement, SelectGenericComparison, SelectGenericPointer, SelectGenericArrayFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
     },
 };
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFacts;
@@ -5079,6 +5079,15 @@ func lower_fitted_initializer(nodes:const ExprNodes in N, names:const NameBindin
         16:UInt64, stride, layout, packed, no_node(), layout != no_node())
 }
 
+func guard_array_index(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    array_word:UInt64, index:UInt64, source_offset:UInt64) -> void where {owner C, owner P, owner R} {
+    val count <- new_slot(plan);
+    val in_bounds <- new_slot(plan);
+    emit(code, plan, load_target(), count, array_word);
+    command(code, plan, compare_words(), in_bounds, index, count, less_words());
+    guard_word(code, plan, state, in_bounds, true, index_out_of_bounds_identity(), source_offset)
+}
+
 func lower_array_index(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
@@ -5097,8 +5106,6 @@ func lower_array_index(nodes:const ExprNodes in N, names:const NameBindings in B
     };
     lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, index);
     if (!state.live || plan.diagnostic != 0:UInt8) return;
-    val count <- new_slot(plan);
-    val in_bounds <- new_slot(plan);
     val view <- slot(array);
     if (moving) {
         (view <- resolve_span_place(code, plan, state, facts, owner_site, slot(array), 16:UInt64)):void
@@ -5106,9 +5113,7 @@ func lower_array_index(nodes:const ExprNodes in N, names:const NameBindings in B
         view <- retained_view;
         resolve_storage_address(facts, code, plan, state, owner_site, view, 16:UInt64)
     } };
-    emit(code, plan, load_target(), count, view);
-    command(code, plan, compare_words(), in_bounds, slot(index), count, less_words());
-    guard_word(code, plan, state, in_bounds, true, index_out_of_bounds_identity(), syntax_first(nodes, state.syntax_used, at));
+    guard_array_index(code, plan, state, view, slot(index), syntax_first(nodes, state.syntax_used, at));
     if (moving) {
         val width <- if (byte_stride) { stride } else { stride * 8:UInt64 };
         val displacement <- new_slot(plan);
@@ -5710,18 +5715,93 @@ func lower_generic_branches(operations:const GenericBodyOperations in O,
 func lower_generic_word(code:NativeCommands in C, plan:NativePlan in P,
     frame:const GenericFrame in F, word:const GenericWord in W) -> UInt64
     where {owner C, owner P, const owner F, const owner W} {
-    if (word.input == no_node()) {
+    return lower_generic_word_parts(code, plan, frame.base, word.input, word.extent_part, word.literal)
+}
+
+func lower_generic_word_parts(code:NativeCommands in C, plan:NativePlan in P,
+    base:UInt64, input:UInt64, part:RecipeExtentPart, value:UInt64) -> UInt64 where {owner C, owner P} {
+    if (input == no_node()) {
         val literal <- new_slot(plan);
-        emit(code, plan, word_constant(), literal, word.literal);
+        emit(code, plan, word_constant(), literal, value);
         return literal
     };
-    val input <- frame.base + word.input;
-    return case word.extent_part of {
-        NoExtentPart -> { input };
-        ExtentBytes -> { descriptor_load(code, plan, input, extent_bytes_word()) };
-        PrefixBytes -> { descriptor_load(code, plan, input, fit_prefix_word()) };
-        LeftoverBytes -> { descriptor_load(code, plan, input, fit_suffix_word()) };
+    val word <- base + input;
+    return case part of {
+        NoExtentPart -> { word };
+        ExtentBytes -> { descriptor_load(code, plan, word, extent_bytes_word()) };
+        PrefixBytes -> { descriptor_load(code, plan, word, fit_prefix_word()) };
+        LeftoverBytes -> { descriptor_load(code, plan, word, fit_suffix_word()) };
     }
+}
+
+func lower_generic_range(operations:const GenericBodyOperations in O, code:NativeCommands in C,
+    plan:NativePlan in P, state:LoweringState in R, frame:const GenericFrame in F,
+    index:UInt64, lower:const GenericWord in W, upper:const GenericWord in W, first:UInt64, past:UInt64) -> void
+    where {const owner O, owner C, owner P, owner R, const owner F, const owner W} {
+    val start <- lower_generic_word(code, plan, frame, lower);
+    val limit <- lower_generic_word(code, plan, frame, upper);
+    val cursor <- frame.base + index;
+    val one <- new_slot(plan);
+    val condition <- new_slot(plan);
+    val test <- new_block(plan);
+    val body <- new_block(plan);
+    val done <- new_block(plan);
+    emit(code, plan, word_constant(), one, 1:UInt64);
+    emit(code, plan, copy_word(), cursor, start);
+    finish_block(code, plan, state, test);
+    position(code, plan, state, test);
+    command(code, plan, compare_words(), condition, cursor, limit, less_words());
+    command(code, plan, branch_equal(), condition, 0:UInt64, done, body);
+    position(code, plan, state, body);
+    lower_generic_operations(operations, code, plan, state, frame, first, past);
+    if (state.live) {
+        command(code, plan, checked_add(), cursor, cursor, one, arithmetic_fault());
+        finish_block(code, plan, state, test)
+    };
+    position(code, plan, state, done)
+}
+
+func lower_generic_element(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    frame:const GenericFrame in F, place:const GenericIndexedPlace in A, maximum:UInt64, stride:UInt64) -> UInt64
+    where {owner C, owner P, owner R, const owner F, const owner A} {
+    val controller <- generic_controller(frame, place.owner_formal);
+    if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return no_node() };
+    val index <- lower_generic_word_parts(code, plan, frame.base, place.index.input, place.index.extent_part, place.index.literal);
+    if (maximum != no_node()) {
+        val limit <- new_slot(plan);
+        val fits <- new_slot(plan);
+        emit(code, plan, word_constant(), limit, maximum);
+        command(code, plan, compare_words(), fits, index, limit, at_most_words());
+        guard_word(code, plan, state, fits, true, inexact_identity(), place.cast_offset)
+    };
+    val view <- new_slot(plan);
+    val header <- new_slot(plan);
+    emit(code, plan, word_constant(), header, 16:UInt64);
+    command(code, plan, region_address(), view, controller, frame.base + place.array_slot, header);
+    guard_array_index(code, plan, state, view, index, place.source_offset);
+    val data <- new_slot(plan);
+    val element <- new_slot(plan);
+    emit(code, plan, array_data(), data, view);
+    command(code, plan, advance_bytes(), element, data, index, stride);
+    return element
+}
+
+func lower_generic_element_transfer(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    frame:const GenericFrame in F, destination:const GenericIndexedPlace in A, source:const GenericIndexedPlace in A,
+    stride:UInt64, layout:UInt64, destination_max:UInt64, source_max:UInt64) -> void
+    where {owner C, owner P, owner R, const owner F, const owner A} {
+    val target <- lower_generic_element(code, plan, state, frame, destination, destination_max, stride);
+    if (target == no_node()) return;
+    val input <- lower_generic_element(code, plan, state, frame, source, source_max, stride);
+    if (input == no_node()) return;
+    if (layout != no_node()) {
+        copy_bits_between_placements(code, plan, state, target, input, layout,
+            generic_controller(frame, destination.owner_formal), generic_controller(frame, source.owner_formal));
+        return
+    };
+    val bits <- new_slot(plan);
+    emit(code, plan, if (stride == 1:UInt64) { load_byte() } else { load_target() }, bits, input);
+    emit(code, plan, if (stride == 1:UInt64) { store_byte() } else { store_target() }, target, bits)
 }
 
 func lower_generic_offer(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
@@ -5769,6 +5849,18 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
                     _ -> no_node()
                 };
                 lower_generic_transfer(code, plan, state, frame, destination, input, words, recipe)
+            };
+            RunGenericRange { val index <-, val lower <-, val upper <-, val continuation <- past, } -> {
+                lower_generic_range(operations, code, plan, state, frame, index, lower, upper, next, continuation);
+                (next <- continuation):void
+            };
+            TransferGenericElement { val destination <-, val source <-, } -> {
+                case state.aggregates[frame.copy_first + at] of {
+                    GenericElementTransfer { val stride <-, val layout <-, val destination_max <-, val source_max <-, } ->
+                        lower_generic_element_transfer(code, plan, state, frame, destination, source, stride, layout,
+                            destination_max, source_max);
+                    _ -> { plan.diagnostic <- invalid_native_module(); return }
+                }
             };
             SelectGenericComparison { val left <-, val right <-, val unequal <-, val consequent <-, val continuation <- past, } -> {
                 target <- new_slot(plan);

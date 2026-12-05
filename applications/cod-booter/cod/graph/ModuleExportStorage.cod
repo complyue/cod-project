@@ -199,6 +199,9 @@ export data InterfacePayload =
     RecipeBodyStore { binding:UInt64, field:UInt64, } |
     RecipeBodyReturn {} |
     RecipeBodyCase {} |
+    RecipeBodyRange { binding:UInt64, } |
+    RecipeBodyIndexedTransfer {} |
+    RecipeBodyIndex { binding:UInt64, source_offset:UInt64, cast_offset:UInt64, } |
     RecipeBodyCompare { unequal:bool, } |
     RecipeBodyWord { binding:UInt64, extent_part:RecipeExtentPart, literal:UInt64, } |
     RecipeBodyFitCase { binding:UInt64, } |
@@ -306,6 +309,8 @@ export func begins_generic_body(rows:const ModuleInterfaces in I, site:UInt64) -
         RecipeBodyStore -> true;
         RecipeBodyReturn -> true;
         RecipeBodyCase -> true;
+        RecipeBodyRange -> true;
+        RecipeBodyIndexedTransfer -> true;
         RecipeBodyCompare -> true;
         RecipeBodyFitCase -> true;
         RecipeBodyExtentReturn -> true;

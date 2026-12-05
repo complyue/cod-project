@@ -1,3 +1,5 @@
+using "./../semantics/NameResolution.cod" numeric_brand_type;
+using "./../semantics/DeclarationTypes.cod" brand_backing;
 using "./../semantics/OperandChecking.cod" { addition_call_kind, addition_copy_modes };
 using "./../providers" ABIStorageRows;
 using "./ObjectRecordLayouts.cod" c_record_layout;
@@ -16,8 +18,8 @@ using "./../graph/ModuleExportStorage.cod" {
 };
 using "./../semantics/DeclarationTypes.cod" DeclaredType;
 using "./../semantics/GenericTypes.cod" { Products, TypeKey, TypeCategory { BitsNominal } };
-using "./../semantics/GenericBodyChecking.cod" { GenericBodyOperations, GenericBodyOperation { AccessGenericOffer, TransferGenericValue, ReturnGenericLayout, ReturnGenericArrayLayout, SelectGenericArrayFit } };
-using "./../semantics/NameResolution.cod" { NameWork, record_type, named_region_schema, array_type, builtin_void, builtin_u8, builtin_u64, closed_product_binding };
+using "./../semantics/GenericBodyChecking.cod" { GenericBodyOperations, GenericBodyOperation { AccessGenericOffer, TransferGenericValue, TransferGenericElement, ReturnGenericLayout, ReturnGenericArrayLayout, SelectGenericArrayFit } };
+using "./../semantics/NameResolution.cod" { NameWork, record_type, named_region_schema, array_type, builtin_void, builtin_u8, builtin_u32, builtin_u64, closed_product_binding };
 using "./../semantics/NameResolution.cod" TypeAssertionSelection { FittedArrayHead };
 using "./../semantics/NativeDeclarations.cod" {
     SuppliedViews, SuppliedView { PreparedArrayConstruction, PreparedGenericConstruction, ObjectScalarIndex,
@@ -114,6 +116,7 @@ export data ObjectAggregateOperation =
     GenericOperationCopy { layout:UInt64, } |
     GenericOperationLayout { size32:UInt64, size64:UInt64, } |
     GenericOfferLayout { offset32:UInt64, offset64:UInt64, } |
+    GenericElementTransfer { stride:UInt64, layout:UInt64, destination_max:UInt64, source_max:UInt64, } |
     GenericArrayLayout { stride:UInt64, alignment:UInt64, } |
     CopyProduct { first:UInt64, past:UInt64, commands:UInt64, backed_size:UInt64, backed_align:UInt64, } |
     CopySum { first:UInt64, past:UInt64, commands:UInt64, backed_size:UInt64, backed_align:UInt64, } |
@@ -441,6 +444,11 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
     for (at in generic_first .. generic_first + generic_count) {
         commands <- add_commands(commands, 96:UInt64);
         case plans[at] of {
+            GenericElementTransfer { val layout <-, } -> {
+                if (layout != no_node()) {
+                    (commands <- add_commands(commands, copy_command_count(plans, layout))):void
+                }
+            };
             GenericOperationCopy { val layout <-, } -> {
                 copy <- copy_command_count(plans, layout);
                 copy <- add_commands(copy, copy);
@@ -892,10 +900,10 @@ func prepare_allocation(views:const SuppliedViews in V, layouts:const AggregateF
 
 # Generic operations use the same nominal copies as ordinary CoD operands.
 # The copied value is initialized in fresh storage owned by this call's allocator.
-func prepare_generic_aggregates(operations:const GenericBodyOperations in O, used:UInt64,
+func prepare_generic_aggregates(operations:const GenericBodyOperations in O, used:UInt64, work:const NameWork in W,
     interfaces:const ModuleInterfaces in I, local_types:const ModuleInterfaces in L, layouts:const AggregateFacts in A,
     prefixes:const LayoutPrefixes in B, first:UInt64, plans:ObjectAggregateSites in P) -> bool
-    where {const owner O, const owner I, const owner L, const owner A, const owner B, owner P} {
+    where {const owner O, const owner W, const owner I, const owner L, const owner A, const owner B, owner P} {
     if (used > operations.size || first > plans.size ||
         used > plans.size - first) return false;
     ref nominal = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
@@ -905,8 +913,27 @@ func prepare_generic_aggregates(operations:const GenericBodyOperations in O, use
     };
     val recipe <- no_node();
     val bytes <- 0:UInt64;
+    val destination_max <- 0:UInt64;
+    val source_max <- 0:UInt64;
     for (at in 0:UInt64 .. used) {
         case operations[at] of {
+            TransferGenericElement { val destination <-, val source <-, val element <-, } -> {
+                nominal.kind <- element.type_kind;
+                nominal.defining_module <- if (element.module == prefixes.module) { 0:UInt64 } else { (element.module) };
+                nominal.identity <- element.identity;
+                if (!read_array_element_layout(nominal, layouts, interfaces, prefixes.imported, graph)) return false;
+                recipe <- no_node();
+                if (nominal.kind == sum_type()) {
+                    recipe <- copy_layout(nominal, interfaces, local_types, prefixes, plans);
+                    if (recipe == no_node()) return false
+                };
+                destination_max <- generic_index_maximum(destination.domain.type_kind, destination.domain.module, destination.domain.identity, work, interfaces, prefixes);
+                source_max <- generic_index_maximum(source.domain.type_kind, source.domain.module, source.domain.identity, work, interfaces, prefixes);
+                if (destination_max == 0:UInt64 || source_max == 0:UInt64) return false;
+                (plans[first + at] <- make GenericElementTransfer {
+                    stride <- graph.size32; layout <- recipe; destination_max <- destination_max; source_max <- source_max
+                }):void
+            };
             TransferGenericValue { val type <-, } -> {
                 if (type.category == BitsNominal && type.type_kind != enum_type()) {
                     nominal.kind <- type.type_kind;
@@ -946,6 +973,20 @@ func prepare_generic_aggregates(operations:const GenericBodyOperations in O, use
         }
     };
     return true
+}
+
+func generic_index_maximum(kind:UInt8, defining_module:UInt64, identity:UInt64, work:const NameWork in W,
+    interfaces:const ModuleInterfaces in I, prefixes:const LayoutPrefixes in B) -> UInt64
+    where {const owner W, const owner I, const owner B} {
+    val backing <- kind;
+    if (backing == numeric_brand_type()) {
+        val module <- if (defining_module == prefixes.module) { 0:UInt64 } else { defining_module };
+        (backing <- brand_backing(work, interfaces, prefixes.imported, backing, module, identity)):void
+    };
+    if (backing == builtin_u64()) return no_node();
+    if (backing == builtin_u32()) return 4294967295:UInt64;
+    if (backing == builtin_u8()) return 255:UInt64;
+    return 0:UInt64
 }
 
 func plan_generic_offer_layout(layouts:const AggregateFacts in L, interfaces:const ModuleInterfaces in I,
@@ -1556,7 +1597,7 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             _ -> { return at }
         }
     };
-    if (!prepare_generic_aggregates(operations, operation_count, interfaces, local_types, layouts, prefixes, generic_first, plans))
+    if (!prepare_generic_aggregates(operations, operation_count, links, interfaces, local_types, layouts, prefixes, generic_first, plans))
         return used;
     return no_node()
 }
