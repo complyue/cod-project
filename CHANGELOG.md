@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Select a checked generic fitted result for a managed miss
+
+<a id="k-checked-generic-fitted-miss-20261204"></a>
+**K-CHECKED-GENERIC-FITTED-MISS-20261204.** The checked booter records the private generic fitted result and matches its defining family and ordered type binders against the requested array member. A verified null-only claim takes ordinary fresh allocation under the checked actual owner. The linked isolated bundle exercises a default-axis byte array and the real `VectorCells[VisitSlot, VisitId]` for both widths, including an empty raw array, borrowed fill after movement and capacity refusal. A donor-selecting generic body still receives a located limit at the managed use. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#generic-named-array-members) · [P-858](design/DesignAuthorityRegistry.md#p-858)
+
 ## 2026-12-04 — Prepare the managed array's owner and manager before its count
 
 <a id="k-managed-preparation-order-20261204"></a>

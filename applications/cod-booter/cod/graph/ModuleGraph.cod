@@ -134,7 +134,7 @@ using "./../semantics/NativeDeclarations.cod" { forwarded_array_reader, finish_a
 using "./../semantics/SourceContracts.cod" { finish_text_predicates, finish_closed_source_functions, object_exit_exports, complete_object_scoped_exits, publish_object_call_exits, finish_text_writer_contracts, finish_niladic_procedure };
 using "./../semantics/NativeDeclarations.cod" {
     ModulePublication, NativeDeclarationResult, prepare_module_calls, prepare_object_array_operands, check_module_interfaces,
-    complete_named_array_operands, prepare_managed_vector_claim,
+    complete_named_array_operands, prepare_managed_vector_claim, managed_vector_claim,
     publish_interfaces, first_source_handle_callable, first_byte_function, finish_byte_function, first_array_slot_work,
     finish_array_slot_body, first_source_call_profile, readonly_indexed_byte_reader, prepared_formatting_method,
     publish_module_exports, publish_namespace_bindings, has_object_native_interface, stage_object_native_interfaces, prepare_object_native_calls, SuppliedViews, SuppliedView { NoSuppliedView, CheckedReadonlyReader },
@@ -2527,14 +2527,15 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     val generic_prefix <- stage_generic_interfaces(source, nodes, names, selected, work, staged_interfaces,
         published_interfaces, spellings, interface_count, interface_report,
-        used, revision, progress[0:UInt64].identity, 0:UInt64, result.has_closed_application);
+        used, revision, progress[0:UInt64].identity, 0:UInt64, result.has_closed_application, managed_vector_claim(views, result.frontend.tree.root));
     if (generic_prefix == no_node() ||
         (result.has_closed_application &&
          !prepare_generic_constructions(nodes, names, selected, work, aggregate_facts, staged_interfaces,
              published_interfaces, interface_count, progress[0:UInt64].identity, generic_prefix,
              members, views, interface_report, used, revision, native)) ||
         (result.has_closed_application && !complete_named_array_operands(members, aggregate_facts, work,
-            published_interfaces, interface_count, progress[0:UInt64].identity, views, used, interface_report))) {
+            published_interfaces, interface_count, staged_interfaces, generic_prefix,
+            progress[0:UInt64].identity, views, used, interface_report))) {
         if (interface_report.diagnostic == 0:UInt8) {
             report_scratch_error(diagnostic, 1:UInt32);
             return ScratchFailed

@@ -592,16 +592,21 @@ export func discover_declaration_demand(
         if (scope >= used || (!names[scope].template_body && !uninstantiated_method(names[scope].kind))) {
             if (site < views.size) {
                 case views[site] of {
-                    PreparedArrayConstruction { val claim <-, } -> {
-                        if (claim != no_node()) {
-                            if (scope >= used || !require_receipt_body(demand, claim, count, receipt_count, used) ||
-                                !require_receipt_body(demand, scope, count, receipt_count, used)) {
+                    PreparedArrayConstruction { val claim <-, val reuser <-, val generic_manager <-, } -> {
+                        if (reuser != no_node()) {
+                            if (scope >= used || !require_receipt_body(demand, scope, count, receipt_count, used)) {
                                 problem <- site;
                                 return false
                             };
-                            demand[site].callee <- claim;
-                            demand[site].next_call <- demand[scope].first_call;
-                            (demand[scope].first_call <- site):void
+                            if (generic_manager.kind == 0:UInt8) {
+                                if (!require_receipt_body(demand, claim, count, receipt_count, used)) {
+                                    problem <- site;
+                                    return false
+                                };
+                                demand[site].callee <- claim;
+                                demand[site].next_call <- demand[scope].first_call;
+                                (demand[scope].first_call <- site):void
+                            }
                         }
                     };
                     _ -> {}
