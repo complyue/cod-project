@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Retain regional growth handoffs in the seed
+
+<a id="k-seed-generic-growth-handoff-20261204"></a>
+**K-SEED-GENERIC-GROWTH-HANDOFF-20261204.** A seed local loan for an eligible regional record keeps the actual controller and locator when the owner is supplied by a formal role. In a generic vector growth workload using `VisitSlot` and `VisitId`, the staged old backing and captured manager survive a forced move at both pointer widths. Capacity refusal preserves the previous vector, and every run releases the owner once. The checked booter still has a located limit for this bundled generic growth body. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#generic-named-array-members) · [Managed backing construction](design/ConstructionAndAcquisition.md#managed-backing-construction)
+
 ## 2026-12-04 — Transfer named array prefixes through checked generic calls
 
 <a id="k-generic-vector-prefix-20261204"></a>
