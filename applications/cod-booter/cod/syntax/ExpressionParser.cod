@@ -10,6 +10,7 @@ using "./ParserInput.cod" {
     exception_binder_width, expected_name, expected_type, parse_binding_name, parse_local_binding_name,
     parse_identifier, parse_named_type, punct_at, punct_pair_at, reset_parse_result, expected_c_linkage, closing_token,
     recover_syntax, recover_syntax_until, recover_block_separator, seed_lexical_reports, starts_postpon,
+    parenthesized_indexed_read, parse_resource_name,
 };
 using "./CallableSyntax.cod" { parse_callable_signature, parse_scoped_procedure_signature, expected_owner_clause };
 using "./Lexer.cod" { and_word, or_word, isa_word };
@@ -1884,6 +1885,11 @@ func parse_primary(source:const SourceBytes in S, tokens:const Tokens in T,
         val name <- result.root;
         append_syntax_node(nodes, result, first, syntax_past(nodes, result.used, name),
             make PrecedingNamedMethod { name <- make NodeId { revision <- result.revision; index <- name } });
+        return
+    };
+    if (parenthesized_indexed_read(source, tokens, at, past) &&
+        punct_at(source, tokens, at + 4:UInt64, past) == LEFT_PAREN) {
+        parse_resource_name(source, tokens, nodes, result, past):void;
         return
     };
     if (parenthesized_addition(source, tokens, at, past) &&

@@ -1382,6 +1382,7 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, lin
                 set_fact(facts, formal, generic_member_loan(), borrowed_ref(), owner_site, member, 0:UInt8);
                 facts[formal].product_words <- words;
                 require_owner(facts, owner_site, (OwnerPlacement:OwnerRequirement));
+                mark_storage_locator_operand(facts, formal);
                 facts[formal].selection <- formal;
                 facts[formal].case_flags <- with_operand_flag(facts[formal].case_flags, 64:UInt64, true);
                 (facts[formal].target_readonly <- if (readonly) { 1:UInt8 } else { 0:UInt8 }):void;
@@ -7280,7 +7281,7 @@ func checked_placement_parameters(contracts:const ModuleInterfaces in I, header:
                 return false;
             has_placement <- has_placement || contracts[parameter].regional_owner_required || contracts[parameter].storage_locator
         } else {
-            if (!native_scalar(kind) || contracts[parameter].native_reception != local_place() ||
+            if ((!native_scalar(kind) && !brand_type(kind)) || contracts[parameter].native_reception != local_place() ||
                 role != no_node() || contracts[parameter].regional_owner_required || contracts[parameter].storage_locator ||
                 contracts[parameter].native_passes_owner != 0:UInt8) return false
         };
@@ -7617,7 +7618,8 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
             contracts[header].has_here != 0:UInt8 ||
             (loan_kind != scalar_u64() && loan_kind != void_result()))
             return operand_problem(report, at, unsupported_imported_call());
-        if (placement_loan && !checked_placement_parameters(contracts, header_index, source_only))
+        if (placement_loan && (!checked_placement_parameters(contracts, header_index, source_only) ||
+            !valid_ordinary_nominal_rows(contracts, interface_count, header_index)))
             return operand_problem(report, at, unsupported_imported_call());
         if (readonly_product && (loan_count != 1:UInt64 || loan_kind != scalar_u64() ||
             contracts[header].callable_kind != CheckedFunction ||
@@ -9031,7 +9033,7 @@ func callable_has_placement_signature(nodes:const ExprNodes in N, links:const Na
         reception <- facts[formal].reception;
         has_record <- has_record || (kind != source_array_loan() && storage_locator_operand(facts, formal));
         has_array <- has_array || (kind == source_array_loan() && storage_locator_operand(facts, formal));
-        value_input <- reception == local_place() && native_scalar(kind);
+        value_input <- reception == local_place() && (native_scalar(kind) || brand_type(kind));
         record_signature <- record_signature && (value_input ||
             (reception == borrowed_ref() && (kind == product_kind() || kind == source_product_loan() || kind == generic_member_loan())));
         array_signature <- array_signature && (value_input ||

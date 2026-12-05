@@ -4,6 +4,7 @@ using "./../syntax/ParserStorage.cod" {
 };
 using "./../SourceStorage.cod" SourceBytes;
 using "./../SourceAccess.cod" same_bytes;
+using "./../syntax/Lexer.cod" same_resource_name;
 using "./../syntax/ParserStorage.cod" {
     ExprNodes, len as syntax_len, no_node, selected_resource_name,
     ModuleSelectionSites, inspect_module_selection, BulkSelectionSites, inspect_bulk_selection,
@@ -87,15 +88,15 @@ export func selected_spelling_matches(
     return case spelling of {
         (SourceSpelling { val range <- span, }) -> {
             range.first < range.past && range.past <= source.size &&
-                same_bytes(source, range.first, range.past, name, first, past)
+                same_resource_name(source, range.first, range.past, name, first, past)
         };
         (CatalogSpelling { val range <- span, }) -> {
             range.first < range.past && range.past <= catalog.size &&
-                same_bytes(catalog, range.first, range.past, name, first, past)
+                same_resource_name(catalog, range.first, range.past, name, first, past)
         };
         (GraphSpelling { val range <- span, }) -> {
             range.first < range.past && range.past <= graph_used &&
-                same_bytes(graph, range.first, range.past, name, first, past)
+                same_resource_name(graph, range.first, range.past, name, first, past)
         };
     }
 }
@@ -600,7 +601,7 @@ func resolve_selection_row(
             (dependency != 0:UInt64 ||
              (exports[at:ExportRow].module_first <= exports[at:ExportRow].module_past && exports[at:ExportRow].module_past <= spelling_size &&
               same_module_path(source, path_first, path_past, spellings, exports[at:ExportRow].module_first, exports[at:ExportRow].module_past)))) {
-            if (same_bytes(source, name_first, name_past, spellings, exports[at:ExportRow].name_first, exports[at:ExportRow].name_past)) {
+            if (same_resource_name(source, name_first, name_past, spellings, exports[at:ExportRow].name_first, exports[at:ExportRow].name_past)) {
                 if (syntax.symbolic == (exports[at:ExportRow].kind == symbol_export())) {
                     if (syntax.nature != OrdinaryResource &&
                         !matches_export_nature(exports, at, syntax.nature)) return wrong_export_kind();

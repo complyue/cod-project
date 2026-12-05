@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Check explicit calls to fixed free indexed reads
+
+<a id="k-checked-explicit-indexed-read-20261204"></a>
+**K-CHECKED-EXPLICIT-INDEXED-READ-20261204.** The checked booter resolves `([])` in declarations, direct imports and explicit calls. The ordinary placement signature carries a closed product loan alongside a branded scalar selector. The linked local and imported `vector[VisitSlot, VisitId]` reads produce 17 and 29 across relocation at both owner widths. Checked product brackets, borrowed row results and indexed transfers remain open for the visit table migration. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#generic-named-array-members) · [Index families](design/DesignAuthorityRegistry.md#d-30-index-families)
+
 ## 2026-12-04 — Route fixed seed indexed reads through ordinary calls
 
 <a id="k-seed-fixed-indexed-read-20261204"></a>
