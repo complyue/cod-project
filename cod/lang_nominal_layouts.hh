@@ -409,6 +409,7 @@ public:
         {&form.parameters[1], coordinate, PlaceKind::value},
         {&form.parameters[2], Type::boolean, PlaceKind::value},
     }, true});
+    program_.schemas.back().abstract_parent = program_.selector_abstractions.range;
     program_.range_schemas.push_back(id);
     return {Type::product, "RangeValue", id};
   }
@@ -431,6 +432,7 @@ public:
     for (size_t field = 0; field < types.size(); ++field)
       schema.fields.push_back({&form.parameters[field], storage_type(types[field]), PlaceKind::value});
     schema.fields.push_back({&form.parameters[3], Type::boolean, PlaceKind::value});
+    schema.abstract_parent = program_.selector_abstractions.slice;
     program_.schemas.push_back(std::move(schema));
     program_.slice_schemas.push_back(id);
     return {Type::product, "SliceValue", id};

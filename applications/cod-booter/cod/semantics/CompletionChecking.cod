@@ -575,6 +575,7 @@ func missing_scope_value() -> UInt8 { return 23:UInt8 }
 func unproved_scope_suffix() -> UInt8 { return 24:UInt8 }
 func incomplete_sum_constructor() -> UInt8 { return 25:UInt8 }
 func unproved_caught_place() -> UInt8 { return 26:UInt8 }
+func different_selector_call_failures() -> UInt8 { return 27:UInt8 }
 func unproved_deferred_region_lifetime() -> UInt8 { return 217:UInt8 }
 func unproved_region_after_entry() -> UInt8 { return 218:UInt8 }
 
@@ -2491,6 +2492,16 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         };
         val declaration <- sites[facts[at].call_definition].throws_clause;
         val definition <- facts[at].call_definition;
+        val slice_method <- facts[at].selector_slice_callee;
+        if (slice_method < used) {
+            val slice_declaration <- sites[slice_method].throws_clause;
+            if ((declaration == no_node()) != (slice_declaration == no_node()) ||
+                (declaration < used && (facts[declaration].identity_module != facts[slice_declaration].identity_module ||
+                    facts[declaration].identity != facts[slice_declaration].identity ||
+                    facts[declaration].checked_exception != facts[slice_declaration].checked_exception)))
+                return different_selector_call_failures();
+            if (requires_byte_completion(views, demand, slice_method)) return unproved_byte_completion()
+        };
         if (requires_byte_completion(views, demand, definition) &&
             (requires_byte_completion(views, demand, enclosing_callable(nodes, names, names[at].scope)) ||
              prepared_byte_function(views, definition, true))) {
@@ -2808,6 +2819,7 @@ data EscapingFailureEdge {
     first_use:UInt64,
     first_delayed:UInt64,
     next_use:UInt64,
+    next_selector_use:UInt64,
     caller:UInt64,
     origin:UInt64,
 }
@@ -3353,6 +3365,30 @@ func link_delayed_use(edges:EscapingFailureEdges in E, base:UInt64, definition:U
     (edges[base + definition].first_delayed <- at):void
 }
 
+# Both selected methods link back to the same source site. The second
+# link uses the other half of the use-ID space, with no second source row.
+func failure_use_site(use:UInt64, used:UInt64) -> UInt64 {
+    return if (use < used) { use } else { use - used }
+}
+
+func next_failure_use(edges:const EscapingFailureEdges in E, base:UInt64, use:UInt64, used:UInt64)
+    -> UInt64 where {const owner E} {
+    if (use < used) return edges[base + use].next_use;
+    return edges[base + use - used].next_selector_use
+}
+
+func link_selector_failure_use(edges:EscapingFailureEdges in E, base:UInt64, definition:UInt64,
+    site:UInt64, caller:UInt64, used:UInt64, delayed:bool) -> void where {owner E} {
+    if (delayed) {
+        edges[base + site].next_selector_use <- edges[base + definition].first_delayed;
+        (edges[base + definition].first_delayed <- site + used):void
+    } else {
+        edges[base + site].caller <- caller;
+        edges[base + site].next_selector_use <- edges[base + definition].first_use;
+        (edges[base + definition].first_use <- site + used):void
+    }
+}
+
 func collect_failure_edges(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     facts:const OperandFacts in F, sites:const CompletionSites in X, demand:const DeclarationDemands in D,
     recovery:const CompletionRecoverySites in P, edges:EscapingFailureEdges in E,
@@ -3360,10 +3396,11 @@ func collect_failure_edges(nodes:const ExprNodes in N, names:const NameBindings 
     -> void where {const owner N, const owner B, const owner L, const owner F, const owner X, const owner D, const owner P, owner E} {
     val definition <- no_node();
     val caller <- no_node();
+    val alternate <- no_node();
     for (at in 0:UInt64 .. used) {
         if (recovery_body_available(recovery, at) && (!array_summary || in_slot_summary(demand, sites, at, used))) {
             definition <- facts[at].call_definition;
-            if (definition != no_node() && recovery_body_available(recovery, definition) &&
+            if (definition != no_node() &&
                 (if (array_summary || category == unhandled_defer_identity()) {
                     invocation_reached(nodes, sites, at, used, revision)
                 }
@@ -3371,14 +3408,25 @@ func collect_failure_edges(nodes:const ExprNodes in N, names:const NameBindings 
                 (sites[at].registration != no_node() || ((array_summary || sites[at].replacing_try == no_node()) &&
                  matching_handler(nodes, links, facts, sites, at, 0:UInt64, category, 0:UInt8, used,
                      revision) == no_node()))) {
+                alternate <- facts[at].selector_slice_callee;
                 if (sites[at].registration != no_node() || sites[at].delayed_action != no_node()) {
-                    if (sites[at].event != enters_collecting_deferred_call()) { link_delayed_use(edges, base, definition, at) }
+                    if (sites[at].event != enters_collecting_deferred_call()) {
+                        if (recovery_body_available(recovery, definition)) { link_delayed_use(edges, base, definition, at) };
+                        if (alternate < used && recovery_body_available(recovery, alternate)) {
+                            link_selector_failure_use(edges, base, alternate, at, no_node(), used, true)
+                        }
+                    }
                 } else {
                     caller <- enclosing_callable(nodes, names, names[at].scope);
                     if (completion_body(nodes, caller, revision, used) != no_node()) {
-                        edges[base + at].caller <- caller;
-                        edges[base + at].next_use <- edges[base + definition].first_use;
-                        (edges[base + definition].first_use <- at):void
+                        if (recovery_body_available(recovery, definition)) {
+                            edges[base + at].caller <- caller;
+                            edges[base + at].next_use <- edges[base + definition].first_use;
+                            (edges[base + definition].first_use <- at):void
+                        };
+                        if (alternate < used && recovery_body_available(recovery, alternate)) {
+                            link_selector_failure_use(edges, base, alternate, at, caller, used, false)
+                        }
                     }
                 }
             }
@@ -3413,13 +3461,15 @@ func add_failure_callers(edges:const EscapingFailureEdges in E, reached:ReachedF
     val count <- pending;
     val use <- edges[base + definition].first_use;
     val caller <- no_node();
+    val site <- no_node();
     for (unused in 0:UInt64 .. reached.size) {
         if (use == no_node()) return count;
-        caller <- edges[base + use].caller;
-        if (independent_failure_path(proofs, caller, use)) {
+        site <- failure_use_site(use, reached.size);
+        caller <- edges[base + site].caller;
+        if (independent_failure_path(proofs, caller, site)) {
             (count <- enqueue_failure(reached, caller, count)):void
         };
-        use <- edges[base + use].next_use
+        use <- next_failure_use(edges, base, use, reached.size)
     };
     return count
 }
@@ -3443,7 +3493,7 @@ func check_delayed_failures(edges:const EscapingFailureEdges in E, reached:const
     for (item in 0:UInt64 .. count) {
         use <- edges[reached[item].order].first_delayed;
         if (use != no_node()) {
-            report.node <- use;
+            report.node <- failure_use_site(use, reached.size);
             report.diagnostic <- unproved_deferred_error();
             return false
         }
@@ -3459,7 +3509,8 @@ func check_escaping_failure_paths(nodes:const ExprNodes in N, names:const NameBi
     -> bool where {const owner N, const owner B, const owner L, const owner F, owner X, const owner H, const owner D,
         const owner Q, const owner P, owner R} {
     ref edges = make EscapingFailureEdges(used, make EscapingFailureEdge {
-        first_use <- no_node(); first_delayed <- no_node(); next_use <- no_node(); caller <- no_node(); origin <- no_node()
+        first_use <- no_node(); first_delayed <- no_node(); next_use <- no_node(); next_selector_use <- no_node();
+        caller <- no_node(); origin <- no_node()
     });
     if (!collect_failure_roots(nodes, names, links, facts, sites, views, demand, text, recovery,
         edges, 0:UInt64, used, revision, category, array_summary)) return true;
@@ -3492,30 +3543,38 @@ func recovery_deferred_inputs(nodes:const ExprNodes in N, facts:const OperandFac
         const owner P, owner S} {
     val body <- no_node();
     val callee <- no_node();
+    val alternate <- no_node();
     if (state.remaining == 0:UInt64) {
         state.outstanding <- true;
         return false
     };
     ref reached = make ReachedFailures(used, make ReachedFailure { seen <- false; order <- no_node() });
     ref edges = make EscapingFailureEdges(used, make EscapingFailureEdge {
-        first_use <- no_node(); first_delayed <- no_node(); next_use <- no_node(); caller <- no_node(); origin <- no_node()
+        first_use <- no_node(); first_delayed <- no_node(); next_use <- no_node(); next_selector_use <- no_node();
+        caller <- no_node(); origin <- no_node()
     });
     val roots <- 0:UInt64;
     for (at in 0:UInt64 .. used) {
         if (recovery_body_available(recovery, at)) {
             callee <- facts[at].call_definition;
             if (callee < used && invocation_reached(nodes, sites, at, used, revision)) {
+                alternate <- facts[at].selector_slice_callee;
                 if (!recovery_body_available(recovery, callee)) {
                     (roots <- enqueue_failure(reached, callee, roots)):void
                 };
+                if (alternate < used && !recovery_body_available(recovery, alternate)) {
+                    (roots <- enqueue_failure(reached, alternate, roots)):void
+                };
                 if (sites[at].registration != no_node() || sites[at].delayed_action != no_node()) {
-                    link_delayed_use(edges, 0:UInt64, callee, at)
+                    link_delayed_use(edges, 0:UInt64, callee, at);
+                    if (alternate < used) { link_selector_failure_use(edges, 0:UInt64, alternate, at, no_node(), used, true) }
                 } else {
                     body <- demand[at].scope;
                     if (body >= used) { (body <- recovery[at].body):void };
                     edges[at].caller <- body;
                     edges[at].next_use <- edges[callee].first_use;
-                    (edges[callee].first_use <- at):void
+                    edges[callee].first_use <- at;
+                    if (alternate < used) { link_selector_failure_use(edges, 0:UInt64, alternate, at, body, used, false) }
                 }
             }
         }
@@ -3551,8 +3610,8 @@ func mark_candidate_uses(edges:const EscapingFailureEdges in E, proofs:DeferredP
     val use <- first;
     for (unused in 0:UInt64 .. used) {
         if (use == no_node()) return;
-        proofs[use].candidate <- true;
-        (use <- edges[base + use].next_use):void
+        proofs[failure_use_site(use, used)].candidate <- true;
+        (use <- next_failure_use(edges, base, use, used)):void
     };
 }
 
@@ -3621,13 +3680,15 @@ func retain_delayed_uses(edges:const EscapingFailureEdges in E, sites:Completion
     state:CompletionRecovery in A, base:UInt64, first:UInt64, used:UInt64)
     -> void where {const owner E, owner X, owner A} {
     val use <- first;
+    val site <- no_node();
     for (unused in 0:UInt64 .. used) {
         if (use == no_node()) return;
-        if (!unproved_delayed_failure(sites, use)) {
-            mark_completion_flag(sites, use, delayed_failure_flag());
+        site <- failure_use_site(use, used);
+        if (!unproved_delayed_failure(sites, site)) {
+            mark_completion_flag(sites, site, delayed_failure_flag());
             (state.summary_findings <- state.summary_findings + 1:UInt64):void
         };
-        (use <- edges[base + use].next_use):void
+        (use <- next_failure_use(edges, base, use, used)):void
     };
 }
 
@@ -3686,7 +3747,8 @@ func collect_source_delayed_failures(nodes:const ExprNodes in N, names:const Nam
         return false
     };
     ref edges = make EscapingFailureEdges(used * category_count, make EscapingFailureEdge {
-        first_use <- no_node(); first_delayed <- no_node(); next_use <- no_node(); caller <- no_node(); origin <- no_node()
+        first_use <- no_node(); first_delayed <- no_node(); next_use <- no_node(); next_selector_use <- no_node();
+        caller <- no_node(); origin <- no_node()
     });
     ref reached = make ReachedFailures(used, make ReachedFailure { seen <- false; order <- no_node() });
     ref proofs = make DeferredProofs(used, make DeferredProof {

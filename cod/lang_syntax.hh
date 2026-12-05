@@ -461,6 +461,7 @@ struct Expression {
   bool direct_case_fallthrough = false;
   bool case_breaks = false;
   bool integer_case_pattern = false;
+  bool slice_case_pattern = false;
   bool grouped_deferred_call = false;
   std::string declaration_kind = {};
   std::string owner_name = {};
@@ -2113,12 +2114,31 @@ class Parser {
     return handler;
   }
 
+  bool starts_slice_case_pattern(size_t ahead) const {
+    const auto open = cursor_ + ahead;
+    const auto close = closing_delimiter_[open];
+    if (close >= tokens_.size()) return false;
+    if (is("..", ahead + 1) || is("..=", ahead + 1)) return true;
+    if (!is("val", ahead + 1) && !is("_", ahead + 1)) return false;
+    for (auto at = open + 2; at < close; ++at) {
+      const auto &token = tokens_[at].text;
+      if (token == ".." || token == "..=") return true;
+      if (token == "(" || token == "[" || token == "{") {
+        const auto nested = closing_delimiter_[at];
+        if (nested >= close) return false;
+        at = nested;
+      }
+    }
+    return false;
+  }
+
   bool starts_full_case_arm(size_t ahead = 0) const {
     if (!is("(", ahead)) return false;
     const auto delimiter = closing_delimiter_[cursor_ + ahead];
     if (delimiter >= tokens_.size()) return false;
     const auto close = delimiter - cursor_;
-    return is("|", close + 1) || (is("->", close + 1) && (is("{", close + 2) || is("throw", close + 2)));
+    return is("|", close + 1) || (is("->", close + 1) &&
+           (is("{", close + 2) || is("throw", close + 2) || starts_slice_case_pattern(ahead)));
   }
   bool case_arm_separator(size_t ahead) const {
     return is("|", ahead) || is("->", ahead);
@@ -2248,10 +2268,38 @@ class Parser {
     }
   }
 
+  void read_slice_case_field(Expression &arm, unsigned field) {
+    auto binding = [&] {
+      if (is("_")) return make(Expression::Kind::name, expect("_"));
+      expect("val");
+      auto value = make(Expression::Kind::pointer, value_name());
+      value->declaration_kind = "val";
+      if (take(":")) value->annotation = parse_type();
+      return value;
+    }();
+    arm.selector_fields |= field;
+    arm.case_bindings.push_back(finish(std::move(binding)));
+  }
+
+  void read_slice_case_pattern(Expression &arm) {
+    arm.slice_case_pattern = true;
+    using E = Expression;
+    if (!is("..") && !is("..=")) read_slice_case_field(arm, E::selector_start);
+    if (take("..=")) arm.text = "..=";
+    else arm.text = expect("..").text;
+    if (!is(")") && !is("by")) read_slice_case_field(arm, E::selector_stop);
+    if ((arm.selector_fields & (E::selector_start | E::selector_stop)) ==
+        (E::selector_start | E::selector_stop))
+      fail(arm.at, "a slice pattern must omit at least one endpoint");
+    if (take("by")) read_slice_case_field(arm, E::selector_step);
+  }
+
   Expr read_case_arm(bool short_head) {
     using K = Expression::Kind;
+    const bool slice = !short_head && starts_slice_case_pattern(0);
     auto arm = make(K::case_arm, short_head ? peek() : expect("("));
-    if (!short_head && is(")")) arm->text = "_";
+    if (slice) read_slice_case_pattern(*arm);
+    else if (!short_head && is(")")) arm->text = "_";
     else if (starts_raw_ptr_case_receiver()) {
       expect("raw");
       expect("ptr");
@@ -2301,7 +2349,7 @@ class Parser {
       if (arm->text != "_" || arm->receiving || !arm->children.empty())
         fail(peek().at, "the unbraced throwing arm requires an unguarded catch-all");
       arm->children.push_back(make(K::case_failure, expect("throw")));
-    } else if (!short_head || is("{")) {
+    } else if ((!short_head && !slice) || is("{")) {
       arm->children.push_back(block());
     } else {
       if (is("return") || is("break") || is("continue") || is("rethrow") || is("defer") || is("fallthrough"))

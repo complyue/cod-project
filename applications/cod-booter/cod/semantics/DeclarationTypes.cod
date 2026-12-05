@@ -14,7 +14,7 @@ using "./../syntax/ParserStorage.cod" BindingSyntax { TypedBinding };
 using "./../syntax/ParserStorage.cod" LocalMode { ValueLocal, ExceptionLocal };
 using "./../syntax/ParserStorage.cod" SignatureSyntax { OwnerSignatureClause };
 using "./../syntax/ParserStorage.cod" CasePatternSyntax {
-    TrueCaseTarget, FalseCaseTarget, NullCaseTarget, NamedCaseMember, IntegerCaseTarget
+    TrueCaseTarget, FalseCaseTarget, NullCaseTarget, NamedCaseMember, IntegerCaseTarget, SliceCaseTarget
 };
 using "./../syntax/ParserStorage.cod" TextLiteralSyntax { InteriorNulLiteral };
 using "./../syntax/ParserStorage.cod" BinarySyntax { ComparisonBinary };
@@ -927,7 +927,8 @@ func check_case_declaration(source:const SourceBytes in S, nodes:const ExprNodes
         if (inspect_case_arm(nodes, revision, used, entry.item, arm)) {
             pattern <- arm.pattern;
             mode <- case_pattern(nodes, used, pattern);
-            if (pattern != no_node() && mode != NullCaseTarget && !direct_case_receiver(mode) && mode != IntegerCaseTarget) {
+            if (pattern != no_node() && mode != NullCaseTarget && !direct_case_receiver(mode) &&
+                mode != IntegerCaseTarget && mode != SliceCaseTarget) {
                 if (!known) return declared_expression_failure(report, unproved_case_subject(), operand);
                 code <- check_case_pattern(source, nodes, names, work, spellings, interfaces, interface_count, pattern, subject, used, revision);
                 if (code != 0:UInt8) return declared_expression_failure(report, code, pattern);

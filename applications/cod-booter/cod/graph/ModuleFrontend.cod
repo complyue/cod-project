@@ -47,7 +47,7 @@ using "./../syntax/ParserStorage.cod" {
     DeclarationSites, inspect_declaration, CallableSites, inspect_callable, ModuleSelectionSites, inspect_module_selection,
     SignatureSites, inspect_signature, BindingSites, inspect_binding, inspect_type_annotation, CatchSites, inspect_catch_binding,
     NamedThrowSites, inspect_named_throw, TypeApplicationSites, inspect_type_application, type_list_count,
-    case_pattern, direct_case_receiver,
+    case_pattern, direct_case_receiver, CasePatternSyntax { SliceCaseTarget },
     ProcedureSymbolSites, inspect_procedure_symbol, ProcedureTypeSites, inspect_procedure_type,
     ScopedProcedureSites, inspect_scoped_procedure, FormalSites, inspect_formal,
     FormalSyntax { OrdinaryFormal }, published_syntax_id,
@@ -68,7 +68,7 @@ using "./../semantics/NameResolution.cod" {
     unsupported_generic_constructor, unsupported_generic_export, generic_type_binding, generic_type_export,
     product_application_binding, type_application_binding, intrinsic_array_application, intrinsic_array_family, static_array_literal_binding,
     generic_method_binding, wrong_type_argument_count, invalid_module_tree, enclosing_callable, uninstantiated_method,
-    host_argument_projection, bound_host_path,
+    host_argument_projection, bound_host_path, bounded_range_member, bounded_slice_member,
     ProductTypeRecovery, text_type, source_place_scalar, is_lexical_builder, owner_binding, static_owner_binding,
     ordinary_selection, symbolic_selection, record_type,
 };
@@ -96,6 +96,10 @@ using "./../semantics/CompletionChecking.cod" {
 using "./../semantics" {
     resolve_module_names_recovering, apply_module_name_uses, check_native_declarations,
     check_module_operands, check_module_completion,
+}
+
+func case_requires_operand_check(pattern:CasePatternSyntax) -> bool {
+    return direct_case_receiver(pattern) || pattern == SliceCaseTarget
 }
 
 export data ModuleBindingResult {
@@ -718,8 +722,9 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
             }
         };
         if (!result.requires_operand_checks &&
-            (bindings[at].kind == static_array_literal_binding() || host_argument_projection(work, at) || bound_host_path(bindings, work, at, used) != 0:UInt64 ||
-             direct_case_receiver(case_pattern(nodes, used, at)))) {
+            (bindings[at].kind == static_array_literal_binding() || host_argument_projection(work, at) ||
+             bound_host_path(bindings, work, at, used) != 0:UInt64 ||
+             case_requires_operand_check(case_pattern(nodes, used, at)))) {
             scope <- enclosing_callable(nodes, bindings, bindings[at].scope);
             if (scope >= used || !uninstantiated_method(bindings[scope].kind)) {
                 (result.requires_operand_checks <- true):void
@@ -732,7 +737,9 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
                 (result.has_host_callables <- true):void
             }
         };
-        if (!type_application_binding(bindings[at].kind) && (case nodes[at:AstRow] of {
+        if (!type_application_binding(bindings[at].kind) &&
+            bindings[at].kind != bounded_range_member() && bindings[at].kind != bounded_slice_member() &&
+            (case nodes[at:AstRow] of {
             Occupied { val syntax <- node, } -> case syntax.payload of {
                 AppliedType -> true; _ -> false
             };

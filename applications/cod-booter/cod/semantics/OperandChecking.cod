@@ -11,7 +11,12 @@ using "./../syntax/ParserStorage.cod" {
 };
 using "./../graph/ModuleExportStorage.cod" ExportRow;
 using "std:exceptions" OutOfMemoryError;
-using "std:text-storage" { utf8_size, utf8_byte };
+using "./../syntax/Lexer.cod" source_spelling_is;
+using "./NameResolution.cod" {
+    selector_abstraction, axis_selector_type, range_selector_type, slice_selector_type,
+    bounded_range_member, bounded_slice_member
+};
+using "./../syntax/ParserStorage.cod" { TypeApplicationSites, inspect_type_application, SequenceSyntax { TypeSequence } };
 using "./../syntax/ParserStorage.cod" HandleBindingSyntax { OwnHandleBinding, BorrowHandleBinding };
 using "./GenericBodyChecking.cod" {
     plan_generic_field_body, selected_generic_array, GenericManagedSite, GenericManagedSites, GenericObjectCounts, GenericObjectBodies, GenericObjectBody, GenericBodyPlan,
@@ -88,10 +93,11 @@ using "./../syntax/ParserStorage.cod" InvocationSyntax { InvalidCallSyntax };
 using "./../syntax/ParserStorage.cod" GuardClauseSyntax { HandlerClause, CleanupClause, InvalidGuardClause };
 using "./../syntax/ParserStorage.cod" CasePatternSyntax {
     AnyCaseTarget, NullCaseTarget, FalseCaseTarget, TrueCaseTarget, NamedCaseMember, ConstructorCaseTarget, ReferenceCaseTarget,
-    IntegerCaseTarget, ValueCaseTarget, RawExtentCaseTarget,
+    IntegerCaseTarget, ValueCaseTarget, RawExtentCaseTarget, SliceCaseTarget,
 };
 using "./../syntax/ParserStorage.cod" {
-    inspect_integer_case, IntegerCaseSites, ArrayLiteralSites, inspect_array_brackets, ExprPayload { EnumInteger, IndexSelection },
+    inspect_integer_case, IntegerCaseSites, SliceCaseSites, inspect_slice_case, ArrayLiteralSites, inspect_array_brackets,
+    ExprPayload { EnumInteger, IndexSelection },
 };
 using "./../syntax/ParserStorage.cod" SequenceSyntax {
     ModuleSequence, ClauseSequence, EnumSequence, InvalidSequence
@@ -330,6 +336,8 @@ export data OperandFact {
     word_offset:UInt64,
     last_initializer:UInt64,
     call_definition:UInt64,
+    selector_slice_callee:UInt64,
+    selector_dispatch_argument:UInt64,
     imported_arithmetic:InterfaceRow,
     object_callee:UInt64,
     allocation_owner:UInt64,
@@ -939,6 +947,17 @@ export func slice_value() -> UInt8 { return 42:UInt8 }
 export func selector_value(kind:UInt8) -> bool {
     return kind == bounded_range_value() || kind == slice_value()
 }
+
+func selector_parent(kind:UInt8) -> UInt8 {
+    if (kind == bounded_range_value()) return range_selector_type();
+    if (kind == slice_value()) return slice_selector_type();
+    return kind
+}
+
+func accepts_selector(actual:UInt8, formal:UInt8) -> bool {
+    val parent <- selector_parent(actual);
+    return selector_abstraction(parent) && (parent == formal || formal == axis_selector_type())
+}
 func unproved_generic_body() -> UInt8 { return 167:UInt8 }
 
 func nominal_source_loan(kind:UInt8) -> bool {
@@ -1209,6 +1228,11 @@ func compatible_operand_nominal(facts:const OperandFacts in F, operand:UInt64, k
         (kind != scalar_enum() && !brand_type(kind) && kind != product_kind() &&
          kind != source_builder_loan() && kind != source_array_loan() && kind != generic_member_loan()) ||
         (facts[operand].identity == identity && facts[operand].identity_module == module);
+}
+
+func record_loan_operand(facts:const OperandFacts in F, at:UInt64) -> bool where {const owner F} {
+    return (facts[at].kind == source_product_loan() || facts[at].kind == product_kind()) &&
+        facts[at].reception == borrowed_ref()
 }
 
 func same_operand_type(facts:const OperandFacts in F, left:UInt64, right:UInt64) -> bool where {const owner F} {
@@ -1638,6 +1662,12 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, lin
     val declared <- names[annotation].kind;
     if ((declared == builtin_f32() || declared == builtin_f64()) &&
         form != ValueFormal && form != ExplicitValueFormal) return unproved_operand();
+    if (selector_abstraction(declared)) {
+        if (form != ValueFormal && form != ExplicitValueFormal) return unproved_operand();
+        set_fact(facts, formal, declared, local_place(), definition, no_node(), 0:UInt8);
+        facts[formal].target_readonly <- readonly;
+        return 0:UInt8
+    };
     val brand <- selected_brand_kind(names, selected, annotation);
     if (brand != 0:UInt8) {
         if (form != ValueFormal && form != ExplicitValueFormal) return unproved_operand();
@@ -3656,15 +3686,6 @@ func check_extent_member(source:const SourceBytes in S, nodes:const ExprNodes in
     return 0:UInt8
 }
 
-func selector_spelling_is(source:const SourceBytes in S, first:UInt64, past:UInt64, spelling:const String in W)
-    -> bool where {const owner S, const owner W} {
-    if (first > past || past > source.size || past - first != utf8_size(spelling)) return false;
-    for (offset in 0:UInt64 .. past - first) {
-        if (source[first + offset] != utf8_byte(spelling, offset)) return false
-    };
-    return true
-}
-
 func check_selector_field(source:const SourceBytes in S, nodes:const ExprNodes in N, facts:OperandFacts in F,
     at:UInt64, used:UInt64, receiver:UInt64, name:UInt64) -> UInt8 where {const owner S, const owner N, owner F} {
     val first <- syntax_first(nodes, used, name);
@@ -3672,15 +3693,15 @@ func check_selector_field(source:const SourceBytes in S, nodes:const ExprNodes i
     val word <- 0:UInt64;
     val kind <- facts[receiver].range_coordinate;
     val endpoints <- facts[receiver].selector_endpoints;
-    if (selector_spelling_is(source, first, past, "start")) {
+    if (source_spelling_is(source, first, past, "start")) {
         if (endpoints % 2:UInt8 == 0:UInt8) return unrepresented_selector_field()
-    } else { if (selector_spelling_is(source, first, past, "stop")) {
+    } else { if (source_spelling_is(source, first, past, "stop")) {
         if (endpoints < 2:UInt8) return unrepresented_selector_field();
         (word <- 1:UInt64):void
-    } else { if (selector_spelling_is(source, first, past, "stop_inclusive")) {
+    } else { if (source_spelling_is(source, first, past, "stop_inclusive")) {
         word <- 2:UInt64;
         (kind <- scalar_bool()):void
-    } else { if (selector_spelling_is(source, first, past, "step")) {
+    } else { if (source_spelling_is(source, first, past, "step")) {
         if (facts[receiver].kind != slice_value()) return unknown_product_field();
         kind <- facts[receiver].selector_advance;
         if (kind == 0:UInt8) return unrepresented_selector_field();
@@ -4010,6 +4031,12 @@ func check_argument_operand(nodes:const ExprNodes in N, facts:OperandFacts in F,
     if (checked_ref_argument(nodes, argument) && wanted != borrowed_ref())
         return checked_selection_requires_ref();
     if (wanted == local_place()) {
+        if (selector_abstraction(kind)) {
+            if (binds_local_storage(nodes, actual) || !accepts_selector(facts[actual].kind, kind))
+                return wrong_operand_type();
+            set_fact(facts, argument, kind, independent_value(), no_node(), no_node(), 0:UInt8);
+            return 0:UInt8
+        };
         if (!compatible_operand_nominal(facts, actual, kind, identity, module)) return wrong_operand_type();
         val bits_problem <- require_value_bits(nodes, facts, actual, kind);
         if (bits_problem != 0:UInt8) return bits_problem;
@@ -4108,8 +4135,9 @@ func receipt_loan_signature(nodes:const ExprNodes in N, links:const NameWork in 
                     }
                 }
             } else {
-                if (scalar_input) {
-                    if (reception != local_place() && (procedure_call || reception != borrowed_ref())) return false
+                if (scalar_input || selector_abstraction(kind)) {
+                    if (reception != local_place() && (!scalar_input || procedure_call || reception != borrowed_ref()))
+                        return false
                 } else {
                     nullable_sum <- !procedure_call && kind == source_sum_target() &&
                         reception == nullable_ptr() && facts[parameter].target_readonly != 0:UInt8;
@@ -4425,8 +4453,11 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
         mark_storage_locator_operand(facts, argument);
         return record_owner_argument(nodes, facts, owners, formal, facts[operand].owner, argument, invocation)
     };
+    val fixed_record_loan <- source_only && has_fixed_value_signature(facts, definition) &&
+        formal == first && facts[formal].target_readonly != 0:UInt8;
     if (operand < used && (facts[operand].kind == source_product_loan() ||
-        (mixed_aggregate_loan && kind == source_product_loan() && facts[operand].kind == product_kind()))) {
+        ((mixed_aggregate_loan || fixed_record_loan) &&
+            kind == source_product_loan() && facts[operand].kind == product_kind()))) {
         val forwarded <- names[operand].kind == formal_binding() && facts[operand].identity_module != 0:UInt64;
         val indexed <- operand < cases.size && facts[operand].selection == operand &&
             (case cases[operand] of {
@@ -5050,15 +5081,17 @@ func admitted_value_type(names:const NameBindings in B, selected:const SelectedE
         imported_enum_selection(names, selected, annotation) != no_node())
 }
 
-func declared_readonly_array_formal(nodes:const ExprNodes in N, names:const NameBindings in B,
-    formal:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B} {
+func declared_readonly_value_family_loan(nodes:const ExprNodes in N, names:const NameBindings in B,
+    formal:UInt64, used:UInt64, revision:UInt64, receiver:bool) -> bool where {const owner N, const owner B} {
     ref syntax = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal; };
     ref binding = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
     };
     return inspect_formal(nodes, revision, used, formal, syntax) == OrdinaryFormal && syntax.mode == ReferenceFormal &&
         inspect_binding(nodes, revision, used, syntax.binding, binding) == TypedBinding && binding.readonly &&
-        intrinsic_array_application(names, binding.target_type) && binding.owner_name < used &&
+        (intrinsic_array_application(names, binding.target_type) ||
+            (receiver && names[binding.target_type].kind == record_type())) &&
+        binding.owner_name < used &&
         owner_constraint_syntax(nodes, names[binding.owner_name].declaration) == ReadonlyOwnerConstraint
 }
 
@@ -5083,11 +5116,14 @@ func source_value_signature(nodes:const ExprNodes in N, names:const NameBindings
     val formal <- no_node();
     val annotation <- no_node();
     if (!callable_formals(nodes, revision, used, definition, formal)) return false;
+    val receiver <- formal;
     for (unused in 0:UInt64 .. used) {
         if (formal == no_node()) return true;
         annotation <- independent_formal_type(nodes, formal, used, revision);
         if (!admitted_value_type(names, selected, annotation, used) &&
-            !declared_readonly_array_formal(nodes, names, formal, used, revision)) return false;
+            !(annotation < used && selector_abstraction(names[annotation].kind)) &&
+            !declared_readonly_value_family_loan(nodes, names, formal, used, revision, formal == receiver))
+            return false;
         (formal <- links[formal].next):void
     };
     return false
@@ -5119,13 +5155,27 @@ func supported_value_method(nodes:const ExprNodes in N, links:const NameWork in 
     for (unused in 0:UInt64 .. used) {
         if (formal == no_node()) return true;
         if (inspect_formal(nodes, revision, used, formal, sites) != OrdinaryFormal ||
-            !((sites.mode == ReferenceFormal && readonly_intrinsic_array_formal(nodes, facts, formal)) ||
+            !((sites.mode == ReferenceFormal && (readonly_intrinsic_array_formal(nodes, facts, formal) ||
+                (formal == first && record_loan_operand(facts, formal) && facts[formal].target_readonly != 0:UInt8 &&
+                 owner_constraint_syntax(nodes, facts[formal].owner) == ReadonlyOwnerConstraint))) ||
               ((sites.mode == ValueFormal || sites.mode == ExplicitValueFormal) &&
-                scalar_kind(facts[formal].kind) && facts[formal].reception == local_place())))
+                (scalar_kind(facts[formal].kind) || selector_abstraction(facts[formal].kind)) &&
+                facts[formal].reception == local_place())))
             return false;
         (formal <- links[formal].next):void
     };
     return false
+}
+
+func same_value_family_type(facts:const OperandFacts in F, left:UInt64, right:UInt64) -> bool
+    where {const owner F} {
+    # Signature completion and body checking can use different place facts
+    # for the same borrowed record. Ranking compares their nominal type.
+    if (record_loan_operand(facts, left) && record_loan_operand(facts, right)) {
+        return facts[left].identity == facts[right].identity &&
+            facts[left].identity_module == facts[right].identity_module
+    };
+    return same_operand_type(facts, left, right)
 }
 
 func same_value_signature(links:const NameWork in L, facts:const OperandFacts in F,
@@ -5135,7 +5185,7 @@ func same_value_signature(links:const NameWork in L, facts:const OperandFacts in
     val b <- right;
     for (unused in 0:UInt64 .. used) {
         if (a == no_node() || b == no_node()) return a == b;
-        if (!same_operand_type(facts, a, b)) return false;
+        if (!same_value_family_type(facts, a, b)) return false;
         a <- links[a].next;
         (b <- links[b].next):void
     };
@@ -5250,17 +5300,19 @@ func exact_value_match(facts:const OperandFacts in F, actual:UInt64, formal:UInt
     if (facts[actual].kind == unresolved_array_literal()) return true;
     return if (facts[actual].kind == unresolved_integer()) {
         fits_builtin_integer_formal(facts, actual, formal)
-    } else { same_operand_type(facts, actual, formal) }
+    } else { same_value_family_type(facts, actual, formal) }
 }
 
 func value_applicability(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
-                         first:UInt64, arguments:UInt64, used:UInt64, revision:UInt64) -> ValueApplicability
+                         first:UInt64, arguments:UInt64, used:UInt64, revision:UInt64,
+                         selector:UInt64, selector_kind:UInt8) -> ValueApplicability
     where {const owner N, const owner L, const owner F} {
     val formal <- first;
     val argument <- arguments;
     val actual <- no_node();
     val literal <- no_node();
     val unrepresented <- false;
+    val actual_selector <- 0:UInt8;
     for (unused in 0:UInt64 .. used) {
         if (formal == no_node() || argument == no_node()) {
             if (formal != argument) return (InapplicableValue:ValueApplicability);
@@ -5278,8 +5330,17 @@ func value_applicability(nodes:const ExprNodes in N, links:const NameWork in L, 
                 return (InapplicableValue:ValueApplicability)
         } else { if (facts[actual].kind == unresolved_integer()) {
             if (!fits_builtin_integer_formal(facts, actual, formal)) return (InapplicableValue:ValueApplicability)
+        } else { if (selector_abstraction(facts[formal].kind)) {
+            actual_selector <- if (argument == selector) { selector_kind } else { (facts[actual].kind) };
+            if (!accepts_selector(actual_selector, facts[formal].kind)) {
+                if (accepts_selector(facts[formal].kind, actual_selector) ||
+                    facts[actual].kind == source_product_loan() || facts[actual].kind == independent_product_bits() ||
+                    facts[actual].kind == generic_member_loan() || facts[actual].kind == product_kind()) {
+                    (unrepresented <- true):void
+                } else { return (InapplicableValue:ValueApplicability) }
+            }
         } else {
-            if (!same_operand_type(facts, actual, formal) && !supplies_enum_backing(facts, actual, facts[formal].kind) &&
+            if (!same_value_family_type(facts, actual, formal) && !supplies_enum_backing(facts, actual, facts[formal].kind) &&
                 !(facts[actual].kind == c_string_kind() && facts[formal].kind == string_kind())) {
                 # An unrepresented whole-type adaptation can still affect selection.
                 if (!widens_unsigned(facts[actual].kind, facts[formal].kind) &&
@@ -5289,7 +5350,7 @@ func value_applicability(nodes:const ExprNodes in N, links:const NameWork in L, 
                     return (InapplicableValue:ValueApplicability);
                 (unrepresented <- true):void
             }
-        } };
+        } } };
         formal <- links[formal].next;
         (argument <- links[argument].next):void
     };
@@ -5297,7 +5358,8 @@ func value_applicability(nodes:const ExprNodes in N, links:const NameWork in L, 
 }
 
 func better_value_method(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
-                         left:UInt64, right:UInt64, arguments:UInt64, used:UInt64, revision:UInt64) -> bool
+                         left:UInt64, right:UInt64, arguments:UInt64, used:UInt64, revision:UInt64,
+                         selector:UInt64, selector_kind:UInt8) -> bool
     where {const owner N, const owner L, const owner F} {
     val a <- left;
     val b <- right;
@@ -5306,13 +5368,23 @@ func better_value_method(nodes:const ExprNodes in N, links:const NameWork in L, 
     val a_exact <- false;
     val b_exact <- false;
     val strictly_better <- false;
+    val actual_selector <- 0:UInt8;
     for (unused in 0:UInt64 .. used) {
         if (arg == no_node()) return strictly_better;
         actual <- ordinary_argument_value(nodes, used, revision, arg);
-        a_exact <- exact_value_match(facts, actual, a);
-        b_exact <- exact_value_match(facts, actual, b);
-        if (b_exact && !a_exact) return false;
-        if (a_exact && !b_exact) { (strictly_better <- true):void };
+        if (selector_abstraction(facts[a].kind) && selector_abstraction(facts[b].kind)) {
+            if (facts[a].kind != facts[b].kind) {
+                actual_selector <- if (arg == selector) { selector_kind } else { (facts[actual].kind) };
+                if (!accepts_selector(facts[a].kind, facts[b].kind) ||
+                    !accepts_selector(actual_selector, facts[a].kind)) return false;
+                (strictly_better <- true):void
+            }
+        } else {
+            a_exact <- exact_value_match(facts, actual, a);
+            b_exact <- exact_value_match(facts, actual, b);
+            if (b_exact && !a_exact) return false;
+            if (a_exact && !b_exact) { (strictly_better <- true):void }
+        };
         a <- links[a].next;
         b <- links[b].next;
         (arg <- links[arg].next):void
@@ -5323,7 +5395,8 @@ func better_value_method(nodes:const ExprNodes in N, links:const NameWork in L, 
 data ValueMethodChoice { method:UInt64, formals:UInt64, }
 
 func find_value_candidate(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
-                           family:UInt64, arguments:UInt64, used:UInt64, revision:UInt64, result:ValueMethodChoice in R) -> UInt8
+                           family:UInt64, arguments:UInt64, used:UInt64, revision:UInt64,
+                           selector:UInt64, selector_kind:UInt8, result:ValueMethodChoice in R) -> UInt8
     where {const owner N, const owner L, const owner F, owner R} {
     val method <- family;
     ref formals = make UInt64 { no_node() };
@@ -5335,11 +5408,11 @@ func find_value_candidate(nodes:const ExprNodes in N, links:const NameWork in L,
             return if (unrepresented) { unsupported_value_family() } else { wrong_operand_type() }
         };
         if (!callable_formals(nodes, revision, used, method, formals)) return invalid_operand_tree();
-        match <- value_applicability(nodes, links, facts, formals, arguments, used, revision);
+        match <- value_applicability(nodes, links, facts, formals, arguments, used, revision, selector, selector_kind);
         if (match == (UnrepresentedValue:ValueApplicability)) { (unrepresented <- true):void };
         if (match == (ApplicableValue:ValueApplicability) &&
             (result.method == no_node() || better_value_method(nodes, links, facts, formals, result.formals,
-                arguments, used, revision))) {
+                arguments, used, revision, selector, selector_kind))) {
             result.method <- method;
             (result.formals <- formals):void
         };
@@ -5352,10 +5425,11 @@ func find_value_candidate(nodes:const ExprNodes in N, links:const NameWork in L,
 # it. A second pass requires the remaining candidate to dominate every other
 # applicable method, including any incomparable candidate seen earlier.
 func select_value_method(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
-                         family:UInt64, arguments:UInt64, used:UInt64, revision:UInt64, selected:UInt64 in R) -> UInt8
+                         family:UInt64, arguments:UInt64, used:UInt64, revision:UInt64,
+                         selector:UInt64, selector_kind:UInt8, selected:UInt64 in R) -> UInt8
     where {const owner N, const owner L, const owner F, owner R} {
     ref best = make ValueMethodChoice { method <- no_node(); formals <- no_node(); };
-    val issue <- find_value_candidate(nodes, links, facts, family, arguments, used, revision, best);
+    val issue <- find_value_candidate(nodes, links, facts, family, arguments, used, revision, selector, selector_kind, best);
     if (issue != 0:UInt8) return issue;
     ref formals = make UInt64 { no_node() };
     val method <- family;
@@ -5371,9 +5445,10 @@ func select_value_method(nodes:const ExprNodes in N, links:const NameWork in L, 
         };
         if (method != best.method) {
             if (!callable_formals(nodes, revision, used, method, formals)) return invalid_operand_tree();
-            applicability <- value_applicability(nodes, links, facts, formals, arguments, used, revision);
+            applicability <- value_applicability(nodes, links, facts, formals, arguments, used, revision, selector, selector_kind);
             if (applicability != (InapplicableValue:ValueApplicability) &&
-                !better_value_method(nodes, links, facts, best.formals, formals, arguments, used, revision)) {
+                !better_value_method(nodes, links, facts, best.formals, formals, arguments, used, revision,
+                    selector, selector_kind)) {
                 if (applicability == (UnrepresentedValue:ValueApplicability)) {
                     (unrepresented <- true):void
                 } else { (ambiguous <- true):void }
@@ -5382,6 +5457,66 @@ func select_value_method(nodes:const ExprNodes in N, links:const NameWork in L, 
         (method <- links[method].next_method):void
     };
     return invalid_operand_tree()
+}
+
+func family_narrows_selector(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
+    family:UInt64, position:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner L, const owner F} {
+    val method <- family;
+    val parameter <- no_node();
+    ref formals = make UInt64 { no_node() };
+    for (unused in 0:UInt64 .. used) {
+        if (method >= used || !callable_formals(nodes, revision, used, method, formals)) return false;
+        parameter <- argument_at_position(links, formals, position);
+        if (parameter < used && (facts[parameter].kind == range_selector_type() ||
+            facts[parameter].kind == slice_selector_type())) return true;
+        (method <- links[method].next_method):void
+    };
+    return false
+}
+
+func varying_selector_argument(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
+    family:UInt64, first:UInt64, used:UInt64, revision:UInt64, selected:UInt64 in R) -> UInt8
+    where {const owner N, const owner L, const owner F, owner R} {
+    val argument <- first;
+    val operand <- no_node();
+    for (position in 0:UInt64 .. used) {
+        if (argument == no_node()) return 0:UInt8;
+        operand <- ordinary_argument_value(nodes, used, revision, argument);
+        if (operand >= used) return invalid_operand_tree();
+        if (facts[operand].kind == axis_selector_type() &&
+            family_narrows_selector(nodes, links, facts, family, position, used, revision)) {
+            if (selected != no_node()) return unsupported_value_family();
+            (selected <- argument):void
+        };
+        (argument <- links[argument].next):void
+    };
+    return invalid_operand_tree()
+}
+
+func shared_selector_call_contract(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
+    range_method:UInt64, slice_method:UInt64, arguments:UInt64, selector:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner L, const owner F} {
+    if (!same_operand_type(facts, range_method, slice_method) ||
+        !(scalar_kind(facts[range_method].kind) || facts[range_method].kind == void_result()) ||
+        is_function(nodes, range_method) != is_function(nodes, slice_method) ||
+        borrowed_reception(facts[range_method].reception) || borrowed_reception(facts[slice_method].reception))
+        return false;
+    ref range_formal = make UInt64 { no_node() };
+    ref slice_formal = make UInt64 { no_node() };
+    if (!callable_formals(nodes, revision, used, range_method, range_formal) ||
+        !callable_formals(nodes, revision, used, slice_method, slice_formal)) return false;
+    val argument <- arguments;
+    for (unused in 0:UInt64 .. used) {
+        if (argument == no_node()) return range_formal == no_node() && slice_formal == no_node();
+        if (range_formal >= used || slice_formal >= used || facts[range_formal].reception != local_place() ||
+            facts[slice_formal].reception != local_place() ||
+            (argument != selector && !same_operand_type(facts, range_formal, slice_formal))) return false;
+        range_formal <- links[range_formal].next;
+        slice_formal <- links[slice_formal].next;
+        (argument <- links[argument].next):void
+    };
+    return false
 }
 
 func check_here_result(nodes:const ExprNodes in N, facts:OperandFacts in F, value:UInt64,
@@ -5765,13 +5900,29 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
             return 0:UInt8
         }
     };
+    val selector_argument <- no_node();
+    val slice_method <- no_node();
     if (links[definition].next_method != no_node()) {
         if (transfer_name(source, nodes, definition_name(nodes, revision, used, definition)))
             return unsupported_transfer_signature();
         if (source_only && !text_writer && !formatting && !has_fixed_value_signature(facts, definition))
             return unsupported_value_family();
-        val issue <- select_value_method(nodes, links, facts, definition, argument, used, revision, definition);
-        if (issue != 0:UInt8) return issue
+        val family <- definition;
+        val issue <- varying_selector_argument(nodes, links, facts, family, argument, used, revision, selector_argument);
+        if (issue != 0:UInt8) return issue;
+        issue <- select_value_method(nodes, links, facts, family, argument, used, revision,
+            selector_argument, range_selector_type(), definition);
+        if (issue != 0:UInt8) return issue;
+        if (selector_argument != no_node()) {
+            issue <- select_value_method(nodes, links, facts, family, argument, used, revision,
+                selector_argument, slice_selector_type(), slice_method);
+            if (issue != 0:UInt8) return issue;
+            if (slice_method == definition) {
+                selector_argument <- no_node();
+                (slice_method <- no_node()):void
+            } else { if (!shared_selector_call_contract(nodes, links, facts, definition, slice_method, argument,
+                selector_argument, used, revision)) return unsupported_value_family() }
+        }
     };
     if (!is_function(nodes, definition) && is_function(nodes, enclosing_callable(nodes, names, names[at].scope)))
         return procedure_call_in_function();
@@ -5843,6 +5994,8 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
                 (facts[at].owner <- owners[result_owner].actual_owner):void;
             };
             facts[at].call_definition <- definition;
+            facts[at].selector_slice_callee <- slice_method;
+            facts[at].selector_dispatch_argument <- selector_argument;
             if (sum_loan_result(facts, definition)) {
                 facts[at].selection <- at;
                 mark_storage_locator_operand(facts, at)
@@ -5863,7 +6016,8 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
             if (formal >= used) return invalid_operand_tree();
             (here_operand <- inspect_here_contract(views, formal, receipt)):void
         } else { (here_operand <- false):void };
-        if (!here_operand && (facts[definition].kind == never_result() || ordinary_here || indexed_transfer ||
+        if (!here_operand && (facts[definition].kind == never_result() || slice_method != no_node() ||
+            ordinary_here || indexed_transfer ||
             checks_slot_call || checks_scoped_call || pending ||
             facts[formal].reception == owning_region_argument() || region_consumption_link(facts, at) != no_node() ||
             is_text_call(facts, at) || (source_only && formatting))) {
@@ -5871,7 +6025,9 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
             if (input >= argument || argument >= at || formal >= used) return invalid_operand_tree();
             (can_enter <- can_enter && facts[input].kind != never_result()):void
         };
-        if (can_enter && !here_operand) {
+        if (can_enter && !here_operand && argument == selector_argument) {
+            set_fact(facts, argument, axis_selector_type(), independent_value(), no_node(), no_node(), 0:UInt8);
+        } else { if (can_enter && !here_operand) {
             diagnostic <- check_argument(nodes, names, selected, links, facts, owners, cases, views, argument,
                 formal, at, used, revision, permits_scoped_loan, definition, first_formal, source_only,
                 checks_scoped_call, checks_slot_call, checked_mixed_loan);
@@ -5879,7 +6035,7 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
             loans_local_handle <- loans_local_handle || has_local_handle_loan(facts, argument);
             loans_scoped_aggregate <- loans_scoped_aggregate || has_scoped_aggregate_loan(facts, argument);
             (loans_array_slot <- loans_array_slot || facts[argument].array_slot != no_node()):void
-        };
+        } };
         if (!ordinary_here) { (formal <- next_written_argument(links, first_formal, formal, indexed_transfer)):void };
         argument <- next_written_argument(links, first_actual, argument, indexed_transfer);
     };
@@ -10352,7 +10508,7 @@ func initialize_case_coverage(nodes:const ExprNodes in N, names:const NameBindin
     val present <- selected_target_presence(facts, subject);
     coverage.absent <- present != present_target();
     if (present == absent_target()) return true;
-    if (fixed_integer_kind(kind)) {
+    if (fixed_integer_kind(kind) || selector_abstraction(kind) || kind == slice_value()) {
         # A word-sized domain cannot be exhausted by the available syntax rows.
         val count <- if (kind == scalar_u8()) { 256:UInt64 } else { no_node() };
         coverage.total <- count;
@@ -10655,6 +10811,118 @@ func prepare_value_case(nodes:const ExprNodes in N, names:const NameBindings in 
     return 0:UInt8
 }
 
+func prepare_slice_case_field(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, selected:const SelectedExports in E, facts:OperandFacts in F,
+    subject:UInt64, field:UInt64, advance:bool, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner B, const owner L, const owner E, owner F} {
+    if (field == no_node()) return 0:UInt8;
+    ref receiver = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    val form <- inspect_binding(nodes, revision, used, field, receiver);
+    if (form != TypedBinding && form != BareBinding) return invalid_operand_tree();
+    if (form == BareBinding && facts[subject].kind != slice_value()) return unsupported_case_pattern();
+    val kind <- if (advance) { (facts[subject].selector_advance) } else { (facts[subject].range_coordinate) };
+    val backing <- if (advance) { 0:UInt8 } else { (facts[subject].scalar_backing) };
+    val identity <- if (advance) { no_node() } else { (facts[subject].identity) };
+    val module <- if (advance) { 0:UInt64 } else { (facts[subject].identity_module) };
+    if (form == TypedBinding) {
+        val target <- receiver.target_type;
+        if (target >= used || receiver.owner_name != no_node()) return invalid_operand_tree();
+        val brand <- selected_brand_kind(names, selected, target);
+        if (brand == 0:UInt8) {
+            kind <- declared_scalar(names[target].kind);
+            backing <- 0:UInt8;
+            identity <- no_node();
+            (module <- 0:UInt64):void
+        } else {
+            kind <- brand;
+            backing <- links[target].scalar_backing;
+            identity <- type_identity(names, selected, target);
+            (module <- type_module(names, selected, target, 0:UInt64)):void
+        }
+    };
+    if (!fixed_integer_kind(kind) && (kind != numeric_brand_type() || !fixed_integer_kind(declared_scalar(backing))))
+        return unsupported_case_pattern();
+    set_fact(facts, field, kind, local_place(), names[field].scope, identity, 0:UInt8);
+    facts[field].scalar_backing <- backing;
+    facts[field].identity_module <- module;
+    return 0:UInt8
+}
+
+func prepare_slice_case(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    selected:const SelectedExports in E, facts:OperandFacts in F, subject:UInt64, pattern:UInt64,
+    used:UInt64, revision:UInt64) -> UInt8 where {const owner N, const owner B, const owner L, const owner E, owner F} {
+    val kind <- facts[subject].kind;
+    if (kind != slice_value() && kind != never_result() && !accepts_selector(slice_value(), kind))
+        return impossible_case_type();
+    ref match = make SliceCaseSites {
+        start <- no_node(); stop <- no_node(); step <- no_node(); supplied <- 0:UInt8; stop_inclusive <- false
+    };
+    if (!inspect_slice_case(nodes, revision, used, pattern, match)) return invalid_operand_tree();
+    val start_issue <- prepare_slice_case_field(nodes, names, links, selected, facts, subject, match.start, false, used, revision);
+    if (start_issue != 0:UInt8) return start_issue;
+    val stop_issue <- prepare_slice_case_field(nodes, names, links, selected, facts, subject, match.stop, false, used, revision);
+    if (stop_issue != 0:UInt8) return stop_issue;
+    return prepare_slice_case_field(nodes, names, links, selected, facts, subject, match.step, true, used, revision)
+}
+
+func prepare_selector_value_case(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, selected:const SelectedExports in E, facts:OperandFacts in F,
+    subject:UInt64, pattern:UInt64, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner B, const owner L, const owner E, owner F} {
+    ref binding = make UInt64 { no_node() };
+    ref receiver = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false;
+    };
+    if (!inspect_case_receiver(nodes, revision, used, pattern, binding) ||
+        inspect_binding(nodes, revision, used, binding, receiver) != TypedBinding)
+        return invalid_operand_tree();
+    val target <- receiver.target_type;
+    if (target >= used || receiver.owner_name != no_node()) return unsupported_case_pattern();
+    val schema <- names[target].kind;
+    if (schema != bounded_range_member() && schema != bounded_slice_member()) return unsupported_case_pattern();
+    val kind <- if (schema == bounded_range_member()) { bounded_range_value() } else { slice_value() };
+    if (!accepts_selector(kind, facts[subject].kind)) return impossible_case_type();
+    ref application = make TypeApplicationSites { name <- no_node(); arguments <- no_node() };
+    ref argument = make UInt64 { no_node() };
+    if (!inspect_type_application(nodes, revision, used, target, application) ||
+        !first_sequence_entry(nodes, revision, used, application.arguments, TypeSequence, argument))
+        return invalid_operand_tree();
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    if (inspect_sequence_entry(nodes, revision, used, argument, entry) != TypeSequence) return invalid_operand_tree();
+    val first <- entry.item;
+    val brand <- selected_brand_kind(names, selected, first);
+    val coordinate <- if (brand != 0:UInt8) { brand } else { declared_scalar(names[first].kind) };
+    if (!fixed_integer_kind(coordinate) && coordinate != numeric_brand_type()) return unsupported_case_pattern();
+    val backing <- if (brand != 0:UInt8) { (links[first].scalar_backing) } else { 0:UInt8 };
+    if (brand != 0:UInt8 && !fixed_integer_kind(declared_scalar(backing))) return unsupported_case_pattern();
+    val identity <- if (brand != 0:UInt8) { type_identity(names, selected, first) } else { no_node() };
+    val module <- if (brand != 0:UInt8) { type_module(names, selected, first, 0:UInt64) } else { 0:UInt64 };
+    val advance <- 0:UInt8;
+    if (kind == slice_value()) {
+        argument <- links[argument].next;
+        if (inspect_sequence_entry(nodes, revision, used, argument, entry) != TypeSequence) return invalid_operand_tree();
+        val last <- entry.item;
+        if (brand != 0:UInt8) {
+            if (selected_brand_kind(names, selected, last) != brand || type_identity(names, selected, last) != identity ||
+                type_module(names, selected, last, 0:UInt64) != module) return impossible_case_type()
+        } else { if (declared_scalar(names[last].kind) != coordinate) return impossible_case_type() };
+        argument <- links[argument].next;
+        if (inspect_sequence_entry(nodes, revision, used, argument, entry) != TypeSequence) return invalid_operand_tree();
+        advance <- declared_scalar(names[entry.item].kind);
+        if (!fixed_integer_kind(advance)) return unsupported_case_pattern()
+    };
+    set_fact(facts, pattern, kind, local_place(), names[pattern].scope, identity, 0:UInt8);
+    facts[pattern].target_readonly <- if (receiver.readonly) { 1:UInt8 } else { 0:UInt8 };
+    facts[pattern].identity_module <- module;
+    facts[pattern].scalar_backing <- backing;
+    facts[pattern].range_coordinate <- coordinate;
+    facts[pattern].selector_endpoints <- 3:UInt8;
+    facts[pattern].selector_advance <- advance;
+    return 0:UInt8
+}
+
 func prepare_integer_case(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, facts:OperandFacts in F, subject:UInt64, pattern:UInt64,
     used:UInt64, revision:UInt64) -> UInt8
@@ -10701,7 +10969,19 @@ func prepare_case_pattern(source:const SourceBytes in S, nodes:const ExprNodes i
         facts[pattern].target_presence <- present_target();
         return 0:UInt8
     };
-    if (mode == ValueCaseTarget) return prepare_value_case(nodes, names, facts, subject, pattern, used, revision);
+    if (mode == SliceCaseTarget) {
+        val slice_issue <- prepare_slice_case(nodes, names, links, selected, facts, subject, pattern, used, revision);
+        if (slice_issue == 0:UInt8) { (member <- pattern):void };
+        return slice_issue
+    };
+    if (mode == ValueCaseTarget) {
+        if (selector_abstraction(facts[subject].kind)) {
+            val selector_issue <- prepare_selector_value_case(nodes, names, links, selected, facts, subject, pattern, used, revision);
+            if (selector_issue == 0:UInt8) { (member <- pattern):void };
+            return selector_issue
+        };
+        return prepare_value_case(nodes, names, facts, subject, pattern, used, revision)
+    };
     val kind <- facts[subject].kind;
     if (kind == never_result()) return 0:UInt8;
     if (mode == IntegerCaseTarget) {
@@ -10777,7 +11057,7 @@ func match_case_arm(facts:OperandFacts in F, coverage:const CaseCoverage in V,
     where {owner F, const owner V} {
     val null_pattern <- pattern == NullCaseTarget;
     val all_pattern <- pattern == AnyCaseTarget;
-    val present_pattern <- direct_case_receiver(pattern);
+    val present_pattern <- direct_case_receiver(pattern) && !selector_abstraction(facts[subject].kind);
     val had_present <- coverage.remaining != 0:UInt64;
     val had_absence <- coverage.absent;
     val with_discriminator <- with_operand_flag(facts[arm].case_flags, 4:UInt64, member != no_node() && had_present);
@@ -10858,7 +11138,10 @@ func finish_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, 
         } else {};
     } else {
         if (matches_absence) { (coverage.absent <- false):void; } else {};
-        if (pattern == AnyCaseTarget || direct_case_receiver(pattern)) { (coverage.remaining <- 0:UInt64):void; } else {
+        val typed_selector <- pattern == ValueCaseTarget && selector_value(facts[sites.pattern].kind);
+        if (pattern == AnyCaseTarget || (direct_case_receiver(pattern) && !typed_selector)) {
+            (coverage.remaining <- 0:UInt64):void
+        } else {
             if (member != no_node()) {
                 exclude_case_member(facts, coverage, member, arm);
                 (coverage.remaining <- coverage.remaining - 1:UInt64):void;
@@ -10932,7 +11215,7 @@ proc check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
         !(kind == source_product_loan() && facts[subject].reception == nullable_ptr() && subject < cases.size &&
           (case cases[subject] of { StoredProductReference { val nullable <-, } -> nullable; _ -> false })) &&
         !(kind == generic_member_loan() && facts[subject].reception == nullable_ptr()) &&
-        !fixed_integer_kind(kind))
+        !fixed_integer_kind(kind) && !selector_abstraction(kind) && kind != slice_value())
         return operand_problem(report, at, unsupported_case_subject());
     val imported_enum <- kind == scalar_enum() && facts[subject].identity_module != 0:UInt64;
     if (imported_enum && borrowed &&
@@ -11040,7 +11323,8 @@ proc check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
                 at, subject, arm.pattern, mode, member, used, revision);
             if (diagnostic != 0:UInt8)
                 return operand_problem(report,
-                    if (direct_case_receiver(mode) || mode == IntegerCaseTarget) { (arm.pattern) } else { at }, diagnostic);
+                    if (direct_case_receiver(mode) || mode == IntegerCaseTarget || mode == SliceCaseTarget) { (arm.pattern) }
+                    else { at }, diagnostic);
             if (reached) { match_case_arm(facts, coverage, subject, expression, member, mode); } else {};
             context <- enter_case_context(facts, outer, expression);
             if (!check_operand_range(source, nodes, names, links, selected, facts, interfaces, published, spellings, spelling_used, owners, fields,
@@ -11382,7 +11666,8 @@ func check_group(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
         return 0:UInt8
     };
     if (kind == void_result() || kind == never_result() || kind == exception_type() || immutable_text_kind(kind) ||
-        kind == null_literal() || kind == fitted_extent() || selector_value(kind) || facts[inner].selector_field ||
+        kind == null_literal() || kind == fitted_extent() || selector_value(kind) ||
+        selector_abstraction(kind) || facts[inner].selector_field ||
         (kind == source_array_loan() && facts[inner].reception == borrowed_ref()) || sum_loan_result(facts, inner) ||
         borrowed_member_result(facts, inner) ||
         facts[inner].reception == nullable_ptr()) {
@@ -15679,16 +15964,14 @@ func finish_array_elements(nodes:const ExprNodes in N, links:const NameWork in L
 func finish_contextual_array(nodes:const ExprNodes in N, links:const NameWork in L, facts:OperandFacts in F,
     actual:UInt64, literal:UInt64, used:UInt64, revision:UInt64) -> UInt8
     where {const owner N, const owner L, owner F} {
-    ref syntax = make ArrayLiteralSites { head <- no_node(); single <- no_node(); tail <- no_node() };
+    ref syntax = make ArrayLiteralSites { head <- no_node(); single <- no_node(); first <- no_node(); tail <- no_node() };
     if (!inspect_array_brackets(nodes, revision, used, literal, syntax)) return invalid_operand_tree();
     val kind <- facts[literal].array_scalar;
     if (syntax.single != no_node()) {
         finish_array_element(nodes, facts, ungrouped(nodes, revision, literal, syntax.single), kind)
     };
     if (syntax.tail != no_node()) {
-        ref first = make UInt64 { no_node() };
-        if (!first_sequence_entry(nodes, revision, literal, syntax.tail, ArgumentSequence, first)) return invalid_operand_tree();
-        val problem <- finish_array_elements(nodes, links, facts, revision, literal, first, syntax.tail, kind);
+        val problem <- finish_array_elements(nodes, links, facts, revision, literal, syntax.first, syntax.tail, kind);
         if (problem != 0:UInt8) return problem
     };
     val group <- actual;
@@ -15815,7 +16098,7 @@ func complete_imported_array_argument(nodes:const ExprNodes in N, links:const Na
 func check_static_array(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     facts:OperandFacts in F, views:const SuppliedViews in V, at:UInt64, used:UInt64, revision:UInt64) -> UInt8
     where {const owner N, const owner B, const owner L, owner F, const owner V} {
-    ref syntax = make ArrayLiteralSites { head <- no_node(); single <- no_node(); tail <- no_node() };
+    ref syntax = make ArrayLiteralSites { head <- no_node(); single <- no_node(); first <- no_node(); tail <- no_node() };
     if (!inspect_array_brackets(nodes, revision, used, at, syntax)) return invalid_operand_tree();
     val owner_site <- static_text_owner();
     val expected <- 0:UInt8;
@@ -15839,9 +16122,6 @@ func check_static_array(nodes:const ExprNodes in N, names:const NameBindings in 
             (expected != 0:UInt8 && expected != explicit)) return wrong_operand_type();
         (expected <- explicit):void
     };
-    ref first = make UInt64 { no_node() };
-    if (syntax.tail != no_node() && !first_sequence_entry(nodes, revision, at, syntax.tail, ArgumentSequence, first))
-        return invalid_operand_tree();
     ref evidence = make ArrayLiteralEvidence {
         typed <- 0:UInt8; count <- 0:UInt64; largest_positive <- 0:UInt64; largest_negative <- 0:UInt64; has_negative <- false;
         has_numeral <- false; has_decimal <- false; binary32_fits <- true; binary64_fits <- true; decimal32_fits <- true;
@@ -15850,7 +16130,7 @@ func check_static_array(nodes:const ExprNodes in N, names:const NameBindings in 
         val single_problem <- collect_array_element(nodes, facts, evidence, ungrouped(nodes, revision, at, syntax.single), expected);
         if (single_problem != 0:UInt8) return single_problem
     };
-    val issue <- collect_array_elements(nodes, links, facts, evidence, revision, at, first, syntax.tail, expected);
+    val issue <- collect_array_elements(nodes, links, facts, evidence, revision, at, syntax.first, syntax.tail, expected);
     if (issue != 0:UInt8) return issue;
     if (links[at].static_array_argument) {
         # Candidate types consume this fit evidence before the written defaults can choose a type.
@@ -15875,7 +16155,7 @@ func check_static_array(nodes:const ExprNodes in N, names:const NameBindings in 
     if (syntax.single != no_node()) { finish_array_element(nodes, facts, ungrouped(nodes, revision, at, syntax.single), expected) };
     facts[at].array_scalar <- expected;
     facts[at].value_bits <- evidence.count;
-    return finish_array_elements(nodes, links, facts, revision, at, first, syntax.tail, expected)
+    return finish_array_elements(nodes, links, facts, revision, at, syntax.first, syntax.tail, expected)
 }
 
 func supports_host_argument_scope(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -17207,7 +17487,20 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     ref deferred = make DeferSites { operand <- no_node(); invocation <- no_node(); clauses <- no_node(); };
     val registration <- inspect_defer(nodes, revision, used, at, deferred);
     if (registration == InvalidDefer) return invalid_operand_tree();
-    if (registration == DeferCall && operand_text_intrinsic(facts, deferred.invocation) != 0:UInt64) return unsupported_text_operation();
+    if (registration == DeferCall) {
+        if (operand_text_intrinsic(facts, deferred.invocation) != 0:UInt64) return unsupported_text_operation();
+        ref deferred_call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+        if (inspect_invocation(nodes, revision, used, deferred.invocation, deferred_call) == OrdinaryInvocation) {
+            val saved_argument <- no_node();
+            if (!first_sequence_entry(nodes, revision, used, deferred_call.arguments, ArgumentSequence, saved_argument))
+                return invalid_operand_tree();
+            for (unused in 0:UInt64 .. used) {
+                if (saved_argument == no_node()) { only_void(facts, at); return 0:UInt8 };
+                if (selector_abstraction(facts[saved_argument].kind)) return unsupported_value_family();
+                (saved_argument <- links[saved_argument].next):void
+            }
+        }
+    };
     if (registration == DeferFallback) {
         if (!first_sequence_entry(nodes, revision, used, deferred.clauses, ClauseSequence, tail) ||
             inspect_guard_clause(nodes, revision, used, tail, clause) != HandlerClause) return invalid_operand_tree();
@@ -18416,6 +18709,8 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         facts[at].word_offset <- 0:UInt64;
         facts[at].last_initializer <- no_node();
         facts[at].call_definition <- no_node();
+        facts[at].selector_slice_callee <- no_node();
+        facts[at].selector_dispatch_argument <- no_node();
         facts[at].imported_arithmetic <- (no_node()):InterfaceRow;
         facts[at].arithmetic_left_kind <- 0:UInt8;
         facts[at].arithmetic_right_kind <- 0:UInt8;

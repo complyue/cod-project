@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Dispatch sheet reads with ranges and slices
+
+<a id="k-sheet-selector-dispatch-20261205"></a>
+**K-SHEET-SELECTOR-DISPATCH-20261205.** Both bootstrap compilers pass concrete ranges and slices through fixed local methods and preserve their types through an `AxisSelector` relay. Sheet indexed-read methods distinguish scalar, Range and Slice selections, including separate row and column operands. Mirrored open-slice case arms test endpoint presence, stop policy and advance before receiving fields. The same saved reverse selector resolves against two axes. Linked controls preserve branded rows, once-only operand preparation, early zero-step failure and the original stepped bounds report through relay cleanup. The object-built booter passes the sheet replay, hosted module-graph checks and the depth and output preservation controls on an 8 MiB stack. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#logical-index-bounds) · [P-872](design/DesignAuthorityRegistry.md#p-872)
+
 ## 2026-12-05 — Read and replace concrete selector values
 
 <a id="k-readonly-selector-fields-20261205"></a>

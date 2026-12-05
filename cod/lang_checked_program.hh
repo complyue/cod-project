@@ -129,10 +129,16 @@ struct VisibleSumConstructor {
 };
 
 struct CasePattern {
-  enum class Kind { any, null, code, present };
+  enum class Kind { any, null, code, present, slice };
   Kind kind = Kind::any;
   std::uint64_t code = 0;
   std::optional<SumConstructor> constructor = {};
+  struct Slice {
+    unsigned supplied;
+    bool stop_inclusive;
+    std::array<const Expression *, 3> bindings{};
+  };
+  std::shared_ptr<const Slice> slice_pattern = {};
 };
 
 enum class PayloadReadiness { ready, raw_elements, raw_slot };
@@ -155,6 +161,11 @@ struct CheckedOperation {
   std::optional<HandlerInvocation> invokes_handler;
   bool publishes_effect = true;
   std::optional<size_t> callee;
+  struct SelectorDispatch {
+    size_t argument;
+    size_t slice_callee;
+  };
+  std::shared_ptr<const SelectorDispatch> selector_dispatch;
   // A named construction selects a body. An invocation reads its entry from
   // the prepared function value, with its ordinary arguments recorded below.
   std::optional<size_t> function_value_entry;
@@ -373,6 +384,26 @@ struct CheckedAbstractType {
   const Form *source;
   std::optional<size_t> parent = {};
 };
+
+struct SelectorAbstractions {
+  size_t axis;
+  size_t range;
+  size_t slice;
+};
+
+inline const std::array<Form, 3> &intrinsic_selector_abstractions() {
+  static const auto definitions = [] {
+    std::array<Form, 3> forms;
+    constexpr std::array names{"AxisSelector", "Range", "Slice"};
+    for (size_t i = 0; i < forms.size(); ++i) {
+      forms[i].kind = Form::Kind::abstract_type;
+      forms[i].at = {"<intrinsic>"};
+      forms[i].name = names[i];
+    }
+    return forms;
+  }();
+  return definitions;
+}
 
 struct CheckedArray {
   const Form *source;
@@ -763,6 +794,12 @@ struct CheckedProgram {
   std::vector<SumTemplate> sum_templates;
   std::deque<CheckedSum> sums;
   std::vector<CheckedAbstractType> abstract_types;
+  SelectorAbstractions selector_abstractions{};
+  bool selector_abstraction(const Type &type) const {
+    return type.kind == Type::abstract_type &&
+        (type.identity == selector_abstractions.axis || type.identity == selector_abstractions.range ||
+         type.identity == selector_abstractions.slice);
+  }
   std::deque<CheckedArray> arrays;
   std::vector<ArrayTemplate> array_templates;
   std::vector<CheckedEnum> enums;

@@ -6,7 +6,7 @@ using "./../syntax/ParserStorage.cod" ResourceNature { OrdinaryResource };
 using "./../SourceStorage.cod" SourceBytes;
 using "./../SourceAccess.cod" len;
 using "./../syntax/Lexer.cod" { indexed_operator, IndexedOperator, IndexedOperator { NoIndexedOperator, IndexedReadOperator, IndexedTransferOperator }, same_resource_name };
-using "./../syntax/Lexer.cod" { operator_past, bottom_spelling, eager_arithmetic_code };
+using "./../syntax/Lexer.cod" { operator_past, bottom_spelling, eager_arithmetic_code, source_spelling_is };
 using "ASCII" ASCII {
     UPPER_C, UPPER_F, UPPER_I, UPPER_S, UPPER_U, LOWER_A, LOWER_B, LOWER_D, LOWER_E, LOWER_G, LOWER_I,
     LOWER_C, LOWER_L, LOWER_N, LOWER_O, LOWER_R, LOWER_S, LOWER_T, LOWER_V, LOWER_W, LOWER_Y, LOWER_Z,
@@ -102,7 +102,7 @@ using "./../syntax/ParserStorage.cod" {
     DirectCallSites, direct_invocation, inspect_index_call, indexed_read_name_syntax, indexed_transfer_name_syntax, CaseSites, CaseArmSites, inspect_case, inspect_case_arm,
     ConstructorCaseSites, inspect_constructor_case, case_pattern,
     MembershipSites, inspect_type_membership, AssertionSites, inspect_type_assertion,
-    CasePatternSyntax { RawExtentCaseTarget },
+    CasePatternSyntax { RawExtentCaseTarget, SliceCaseTarget }, SliceCaseSites, inspect_slice_case,
     BoundHandleSites, HandleConstructionSites, inspect_handle_binding, inspect_handle_construction, inspect_group,
     RegionBindingSites, RegionConstructionSites, RegionConstructionBinderSites, inspect_region_binding,
     inspect_region_construction, inspect_region_construction_binder, earlier_region_option,
@@ -351,7 +351,7 @@ func mark_index_arguments(nodes:const ExprNodes in N, work:NameWork in W,
     revision:UInt64, used:UInt64, tail:UInt64, inactive:bool) -> bool where {const owner N, owner W} {
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
     val argument <- tail;
-    for (operand in 0:UInt64 .. 3:UInt64) {
+    for (operand in 0:UInt64 .. used) {
         if (inspect_sequence_entry(nodes, revision, used, argument, entry) != ArgumentSequence) return false;
         set_inactive_indexed_argument(work, argument, inactive);
         argument <- entry.previous;
@@ -609,6 +609,11 @@ export func layout_nbytes_spelling() -> UInt8 { return 71:UInt8 }
 export func layout_alignment_spelling() -> UInt8 { return 72:UInt8 }
 export func raised_call_operand() -> UInt8 { return 73:UInt8 }
 export func construction_region_binding() -> UInt8 { return 74:UInt8 }
+export func axis_selector_type() -> UInt8 { return 75:UInt8 }
+export func range_selector_type() -> UInt8 { return 76:UInt8 }
+export func slice_selector_type() -> UInt8 { return 77:UInt8 }
+export func bounded_range_member() -> UInt8 { return 78:UInt8 }
+export func bounded_slice_member() -> UInt8 { return 79:UInt8 }
 export func static_text_owner() -> UInt64 { return no_node() - 1:UInt64 }
 
 export func bound_dbmr_publication(names:const NameBindings in B, at:UInt64) -> bool where {const owner B} {
@@ -648,7 +653,11 @@ export func uninstantiated_method(kind:UInt8) -> bool {
 }
 
 export func builtin_type_kind(kind:UInt8) -> bool {
-    return native_scalar(kind) || text_type(kind) || kind == builtin_void()
+    return native_scalar(kind) || text_type(kind) || kind == builtin_void() || selector_abstraction(kind)
+}
+
+export func selector_abstraction(kind:UInt8) -> bool {
+    return kind == axis_selector_type() || kind == range_selector_type() || kind == slice_selector_type()
 }
 
 func nominal_type_kind(kind:UInt8) -> bool {
@@ -1381,6 +1390,11 @@ func builtin_type_name(source:const SourceBytes in S, nodes:const ExprNodes in N
     if (first > past || past > len(source)) return 0:UInt8;
     val width <- past - first;
     if (width == 3:UInt64 && bottom_spelling(source, first, past)) return builtin_bottom();
+    if (width == 12:UInt64 && source_spelling_is(source, first, past, "AxisSelector")) return axis_selector_type();
+    if (width == 5:UInt64) {
+        if (source_spelling_is(source, first, past, "Range")) return range_selector_type();
+        if (source_spelling_is(source, first, past, "Slice")) return slice_selector_type()
+    };
 
     if (width == 6:UInt64 || (width == 7:UInt64 && source[first] == UPPER_C)) {
         val start <- past - 6:UInt64;
@@ -1469,7 +1483,19 @@ func resolve_template_application(source:const SourceBytes in S, nodes:const Exp
     val declaration <- no_node();
     val count <- type_list_count(nodes, tail);
     val array_family <- false;
-    if (intrinsic_array_spelling(source, nodes, name)) {
+    val first_byte <- spelling_start(nodes, name);
+    val past_byte <- spelling_end(source, nodes, name);
+    val selector <- if (found != no_node() || work[name].module_selection != no_node()) { 0:UInt8 }
+        else { if (source_spelling_is(source, first_byte, past_byte, "RangeValue")) { bounded_range_member() }
+        else { if (source_spelling_is(source, first_byte, past_byte, "SliceValue")) { bounded_slice_member() } else { 0:UInt8 } } };
+    if (selector != 0:UInt8) {
+        if (count != (if (selector == bounded_range_member()) { 1:UInt64 } else { 3:UInt64 })) {
+            reject_name(state, at, wrong_type_argument_count());
+            return
+        };
+        declaration <- name;
+        remember(bindings, name, name, selector)
+    } else { if (intrinsic_array_spelling(source, nodes, name)) {
         if (count == 0:UInt64 || count > 2:UInt64) {
             reject_name(state, at, wrong_type_argument_count());
             return
@@ -1521,11 +1547,11 @@ func resolve_template_application(source:const SourceBytes in S, nodes:const Exp
             array_family <- work[declaration].module_kind == generic_array_export();
             remember(bindings, name, declaration, ordinary_selection())
         }
-    } };
+    } } };
     val nested <- state.inside_type_argument;
     val closed <- !nested && state.generic_method == no_node() &&
         !generic_type_binding(bindings[state.scope_node].kind);
-    if (closed) {
+    if (closed && selector == 0:UInt8) {
         (state.has_closed_application <- true):void
     };
     val argument <- no_node();
@@ -1547,6 +1573,10 @@ func resolve_template_application(source:const SourceBytes in S, nodes:const Exp
     };
     if (argument != no_node()) {
         reject_name(state, at, invalid_module_tree());
+        return
+    };
+    if (selector != 0:UInt8) {
+        remember(bindings, at, declaration, selector);
         return
     };
     # Keep the defining template and the written arguments in this revision.
@@ -1984,6 +2014,15 @@ func resolve_list(source:const SourceBytes in S, nodes:const ExprNodes in N, bin
         reject_name(state, tail, invalid_module_tree());
         return;
     };
+    resolve_list_items(source, nodes, bindings, work, state, item, tail, kind, inline_actuals, defer_numerals, call_actuals)
+}
+
+func resolve_list_items(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
+    work:NameWork in W, state:NameState in R, first:UInt64, tail:UInt64, kind:SequenceSyntax,
+    inline_actuals:bool, defer_numerals:bool, call_actuals:bool) -> void
+    where {const owner S, const owner N, owner B, owner W, owner R} {
+    val item <- first;
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
     val saved_inline <- state.inline_field_input;
     val saved_region_actual <- state.region_actual;
     val preceding <- no_node();
@@ -3384,6 +3423,19 @@ func resolve_case_arm_body(source:const SourceBytes in S, nodes:const ExprNodes 
     };
     val mode <- case_pattern(nodes, state.syntax_used, arm.pattern);
     val constructor <- arm.pattern;
+    if (mode == SliceCaseTarget) {
+        ref slice = make SliceCaseSites {
+            start <- no_node(); stop <- no_node(); step <- no_node(); supplied <- 0:UInt8; stop_inclusive <- false
+        };
+        if (!inspect_slice_case(nodes, state.syntax_revision, state.syntax_used, arm.pattern, slice)) {
+            reject_name(state, arm.pattern, invalid_module_tree());
+            return
+        };
+        resolve_slice_case_field(source, nodes, bindings, work, state, slice.start, at);
+        resolve_slice_case_field(source, nodes, bindings, work, state, slice.stop, at);
+        resolve_slice_case_field(source, nodes, bindings, work, state, slice.step, at);
+        if (state.diagnostic != 0:UInt8) return
+    };
     if (mode == IntegerCaseTarget) {
         bindings[arm.pattern].scope <- state.scope_node;
         ref literal = make IntegerCaseSites { magnitude <- 0:UInt64; negative <- false; annotation <- no_node() };
@@ -3460,6 +3512,24 @@ func resolve_case_arm_body(source:const SourceBytes in S, nodes:const ExprNodes 
     resolve_expression(source, nodes, bindings, work, state, body);
     join_effect_prefix(state, incoming);
     (state.case_arm <- enclosing):void;
+}
+
+func resolve_slice_case_field(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    bindings:NameBindings in B, work:NameWork in W, state:NameState in R, at:UInt64, arm:UInt64) -> void
+    where {const owner S, const owner N, owner B, owner W, owner R} {
+    if (at == no_node() || state.diagnostic != 0:UInt8) return;
+    ref receiver = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    val shape <- inspect_binding(nodes, state.syntax_revision, state.syntax_used, at, receiver);
+    if (shape == TypedBinding) {
+        resolve_type_annotation(source, nodes, bindings, work, state, receiver.annotation, state.used, ValueLocal, false);
+        if (state.diagnostic != 0:UInt8) return
+    } else { if (shape != BareBinding) { reject_name(state, at, invalid_module_tree()); return } };
+    declare_name(source, nodes, bindings, work, state, receiver.name, at, local_binding(), duplicate_binding());
+    if (state.diagnostic != 0:UInt8) return;
+    bindings[at].scope <- state.scope_node;
+    (work[at].enclosing_case_arm <- arm):void
 }
 
 func resolve_case_arm(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
@@ -3665,17 +3735,42 @@ func resolve_array_literal_head(source:const SourceBytes in S, nodes:const ExprN
 }
 
 func resolve_bracket_elements(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
-    work:NameWork in W, state:NameState in R, at:UInt64, elements:const NodeLink in E, literal:bool) -> void
+    work:NameWork in W, state:NameState in R, at:UInt64, first_element:const NodeLink in E,
+    elements:const NodeLink in E, literal:bool) -> void
     where {const owner S, const owner N, owner B, owner W, owner R, const owner E} {
     case elements of {
         NoLink -> {};
-        LinkTo { val tail <- node, } -> {
-            if (!published_syntax_id(nodes, state.syntax_revision, at, tail)) {
-                reject_name(state, at, invalid_module_tree());
-                return
+        LinkTo { val tail <- node, } -> case first_element of {
+            LinkTo { val first <- node, } -> {
+                if (!published_syntax_id(nodes, state.syntax_revision, at, first) ||
+                    !published_syntax_id(nodes, state.syntax_revision, at, tail)) {
+                    reject_name(state, at, invalid_module_tree());
+                    return
+                };
+                resolve_list_items(source, nodes, bindings, work, state, first.index, tail.index,
+                    ArgumentSequence, false, literal, false)
             };
-            resolve_list(source, nodes, bindings, work, state, tail.index, false, literal, false)
+            NoLink -> { reject_name(state, at, invalid_module_tree()) }
         }
+    }
+}
+
+func resolve_multiple_brackets(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    bindings:NameBindings in B, work:NameWork in W, state:NameState in R, at:UInt64, target:NodeId,
+    first_element:const NodeLink in E, elements:const NodeLink in E) -> void
+    where {const owner S, const owner N, owner B, owner W, owner R, const owner E} {
+    val literal <- resolve_array_literal_head(source, nodes, bindings, work, state, at, target);
+    if (!literal) {
+        ref indexed = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+        if (inspect_index_call(nodes, state.syntax_revision, state.syntax_used, at, indexed) &&
+            resolve_indexed_name(source, nodes, bindings, work, state, indexed.callee, IndexedReadOperator)) {
+            resolve_list(source, nodes, bindings, work, state, indexed.arguments, false, false, false);
+            return
+        };
+        resolve_child_expression(source, nodes, bindings, work, state, at, target)
+    };
+    if (state.diagnostic == 0:UInt8) {
+        resolve_bracket_elements(source, nodes, bindings, work, state, at, first_element, elements, literal)
     }
 }
 
@@ -4264,20 +4359,14 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     };
                     return;
                 };
-                (StaticArrayLiteral { val elements <-, }) -> {
+                (StaticArrayLiteral { val first_element <-, val elements <-, }) -> {
                     remember(bindings, at, no_node(), static_array_literal_binding());
                     work[at].numeric_defaults <- state.numeric_defaults;
-                    resolve_bracket_elements(source, nodes, bindings, work, state, at, elements, true);
+                    resolve_bracket_elements(source, nodes, bindings, work, state, at, first_element, elements, true);
                     return
                 };
-                (BracketSelection { val target <-, val elements <-, }) -> {
-                    if (!resolve_array_literal_head(source, nodes, bindings, work, state, at, target)) {
-                        resolve_child_expression(source, nodes, bindings, work, state, at, target)
-                    };
-                    if (state.diagnostic == 0:UInt8) {
-                        resolve_bracket_elements(source, nodes, bindings, work, state, at, elements,
-                            bindings[at].kind == static_array_literal_binding())
-                    };
+                (BracketSelection { val target <-, val first_element <-, val elements <-, }) -> {
+                    resolve_multiple_brackets(source, nodes, bindings, work, state, at, target, first_element, elements);
                     return
                 };
                 (FieldSelection { val target <- target, val field <- field, }) -> {

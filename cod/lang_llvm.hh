@@ -5023,6 +5023,10 @@ class LLVMEmission {
     return direct;
   }
 
+  llvm::StructType *selector_snapshot_layout(const Type &type) {
+    return llvm::StructType::get(b_.getInt1Ty(), inline_layout(type));
+  }
+
   llvm::Value *prepare_argument(const Expression &expr, size_t index,
                                 std::vector<llvm::Value *> *current_owners = nullptr, bool save_selection = false,
                                 llvm::AllocaInst *temporary_owner = nullptr) {
@@ -5076,6 +5080,16 @@ class LLVMEmission {
       auto *selected = b_.CreateLoad(binding->getValueType(), binding, "effect.current.argument");
       (*current_owners)[index] = b_.CreateExtractValue(selected, 1, "effect.argument.owner");
       return b_.CreateExtractValue(selected, 0, "effect.argument.selection");
+    }
+    if (argument.mode == ArgumentMode::value && program_->selector_abstraction(argument.type)) {
+      if (program_->selector_abstraction(operand.type)) return emit_expression(child);
+      auto *source = emit_aggregate_source(child);
+      if (!reachable()) return nullptr;
+      auto *layout = selector_snapshot_layout(operand.type);
+      auto *snapshot = slot(layout, "selector.argument");
+      b_.CreateStore(b_.getInt1(program_->slice_value(operand.type)), b_.CreateStructGEP(layout, snapshot, 0));
+      b_.CreateCall(bits_transfer(operand.type), {b_.CreateStructGEP(layout, snapshot, 1), source});
+      return pack_view(snapshot, operand.type);
     }
     if (argument.aggregate_value()) {
       auto *source = emit_aggregate_source(child);
@@ -5228,6 +5242,14 @@ class LLVMEmission {
     }
     const auto arguments = prepare_arguments(expr, nullptr, &owners);
     if (!reachable()) return nullptr;
+    if (const auto &dispatch = call.selector_dispatch) {
+      auto *snapshot = view_address(arguments.at(dispatch->argument));
+      auto *slice = b_.CreateLoad(b_.getInt1Ty(), snapshot, "selector.is.slice");
+      auto *range_entry = methods_.at(program_->instances.at(*call.callee).method);
+      auto *slice_entry = methods_.at(program_->instances.at(dispatch->slice_callee).method);
+      auto *entry = b_.CreateSelect(slice, slice_entry, range_entry, "selector.entry");
+      return propagate(b_.CreateCall(range_entry->getFunctionType(), entry, arguments));
+    }
     std::vector<llvm::Value *> here_sites;
     auto *result = invoke(expr, arguments, &here_sites, owners);
     if (!here_sites.empty()) result = consume_here_transfer(result, here_sites, &checked_.at(&expr));
@@ -5647,6 +5669,55 @@ class LLVMEmission {
     result->addIncoming(matches, present);
     return pack(result, Type::boolean);
   }
+  bool slice_pattern_accepts(const CasePattern::Slice &pattern, size_t schema) const {
+    const auto &fields = program_->schemas.at(schema).fields;
+    for (size_t field = 0; field < pattern.bindings.size(); ++field) {
+      const bool supplied = fields[field].type != Type::boolean;
+      if (supplied != bool(pattern.supplied & (1u << field))) return false;
+      const auto *binding = pattern.bindings[field];
+      if (binding && checked_.at(binding).type != fields[field].type) return false;
+    }
+    return true;
+  }
+
+  void receive_slice_pattern(const CasePattern::Slice &pattern, size_t schema, llvm::Value *address,
+                             llvm::BasicBlock *matched, llvm::BasicBlock *next) {
+    auto *layout = product_layout(schema);
+    auto *inclusive = b_.CreateLoad(b_.getInt1Ty(), b_.CreateStructGEP(layout, address, 3));
+    auto *receive = block("slice.pattern.fields");
+    b_.CreateCondBr(b_.CreateICmpEQ(inclusive, b_.getInt1(pattern.stop_inclusive)), receive, next);
+    b_.SetInsertPoint(receive);
+    for (size_t field = 0; field < pattern.bindings.size(); ++field) {
+      if (const auto *site = pattern.bindings[field]) {
+        const auto &binding = checked_.at(site);
+        auto *bits = b_.CreateLoad(native_type(binding.type), b_.CreateStructGEP(layout, address, field));
+        store_incoming(*binding.place, pack(bits, binding.type));
+      }
+    }
+    b_.CreateBr(matched);
+  }
+
+  void test_slice_pattern(const CasePattern::Slice &pattern, const Type &subject, llvm::Value *value,
+                          llvm::BasicBlock *matched, llvm::BasicBlock *next) {
+    if (program_->slice_value(subject)) {
+      if (slice_pattern_accepts(pattern, subject.identity))
+        receive_slice_pattern(pattern, subject.identity, value, matched, next);
+      else b_.CreateBr(next);
+      return;
+    }
+    auto *address = view_address(value);
+    auto *dispatch = b_.CreateSwitch(b_.CreateExtractValue(value, 1), next);
+    for (const auto schema : program_->slice_schemas) {
+      if (!slice_pattern_accepts(pattern, schema)) continue;
+      const Type member{Type::product, {}, schema};
+      auto *test = block("slice.pattern.policy");
+      dispatch->addCase(b_.getInt32(tag(member)), test);
+      b_.SetInsertPoint(test);
+      auto *payload = b_.CreateStructGEP(selector_snapshot_layout(member), address, 1);
+      receive_slice_pattern(pattern, schema, payload, matched, next);
+    }
+  }
+
   llvm::Value *emit_case(const Expression &expr, const Type &subject_type, bool borrowed, bool may_be_null,
                          bool reaches_end, bool result_view, bool projects, Projection projection, bool discard) {
     using K = Expression::Kind;
@@ -5697,6 +5768,9 @@ class LLVMEmission {
         if (may_be_null) b_.CreateCondBr(b_.CreateIsNotNull(selected), selected_arm, next);
         else b_.CreateBr(selected_arm);
         break;
+      case P::slice:
+        test_slice_pattern(*pattern.slice_pattern, subject_type, selected, selected_arm, next);
+        break;
       case P::code:
         if (may_be_null) {
           auto *present = block("case.present");
@@ -5705,6 +5779,10 @@ class LLVMEmission {
         }
         if (pattern.constructor) {
           b_.CreateCondBr(sum_tag_matches(selected, *pattern.constructor), selected_arm, next);
+        } else if (program_->selector_abstraction(subject_type)) {
+          const Type member{Type::product, {}, pattern.code};
+          auto *matches = b_.CreateICmpEQ(b_.CreateExtractValue(selected, 1), b_.getInt32(tag(member)));
+          b_.CreateCondBr(matches, selected_arm, next);
         } else {
           auto *payload = borrowed ? load_place(selected, subject) : selected;
           auto *bits = unpack(payload, subject_type);
@@ -5715,7 +5793,11 @@ class LLVMEmission {
       }
 
       b_.SetInsertPoint(selected_arm);
-      if (pattern.kind == P::present) {
+      if (pattern.kind == P::code && program_->selector_abstraction(subject_type)) {
+        const auto &binding = checked_.at(item.case_bindings.front().get());
+        auto *payload = b_.CreateStructGEP(selector_snapshot_layout(binding.type), view_address(selected), 1);
+        b_.CreateCall(bits_transfer(binding.type), {storage_.at(*binding.place), payload});
+      } else if (pattern.kind == P::present) {
         const auto &receiver = *item.case_bindings.front();
         const auto &binding = checked_.at(&receiver);
         if (binding.place) {
@@ -6172,7 +6254,9 @@ class LLVMEmission {
         const std::tuple<Type::Kind, size_t, bool, bool, bool, bool, bool> layout = std::tuple<Type::Kind, size_t, bool, bool, bool, bool, bool>{input.type.kind, input.type.identity, input.view, result.case_subject_may_be_null,
                result.case_reaches_end, result.view, result.scalar_value_join};
         const auto &[kind, identity, borrowed, nullable, reaches_end, result_view, projects] = layout;
-        return emit_case(expr, Type{kind, {}, identity}, borrowed, nullable, reaches_end, result_view, projects, projection, discard);
+        const Type type{kind, {}, identity};
+        const bool selects_place = program_->slice_value(type) || (borrowed && !program_->selector_abstraction(type));
+        return emit_case(expr, type, selects_place, nullable, reaches_end, result_view, projects, projection, discard);
       }
     }
     case K::case_break: case K::case_fallthrough: {
