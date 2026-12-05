@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Complete imported visit-vector field types
+
+<a id="k-checked-imported-visit-vector-20261205"></a>
+**K-CHECKED-IMPORTED-VISIT-VECTOR-20261205.** An importing visit completes a selected record's closed field term by its defining identity. The ordinary initializer, projection and call checks share that completed member without relying on written generic arguments in the borrowing routine. The linked workloads construct and rebind the imported field, read it through a renamed readonly routine, and retain the original VisitSlot through movement and capacity refusal at both widths. The record with the independent path table uses the same field path. Wrong-owner and wrong-axis initializers remain located errors. The fresh-workspace binder and ModuleIndex cutover remain open. [Compiler profile](applications/cod-booter/docs/ModuleGraph.md#closed-generic-reference-fields-in-checked-schemas)
+
 ## 2026-12-05 — Keep the stored visit vector through regional movement
 
 <a id="k-checked-stored-visit-vector-20261205"></a>

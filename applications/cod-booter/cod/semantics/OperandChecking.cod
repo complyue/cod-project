@@ -239,7 +239,7 @@ using "./NativeDeclarations.cod" {
     completed_niladic_source_kind, has_prepared_native_loans, has_object_native_call, prepared_native_scalars_only,
     stage_array_length_family, published_array_read_completion
 };
-using "./NativeDeclarations.cod" { prepared_workspace_loans, workspace_sum_output, published_array_field_record };
+using "./NativeDeclarations.cod" { prepared_workspace_loans, workspace_sum_output, published_reference_field_record };
 using "./NativeDeclarations.cod" SuppliedView {
     NoSuppliedView,
     PreparedArrayLengthMethod, ImportedArrayLengthCall, ImportedSourceTextCall, ImportedTextWriterCall, BoundReferenceSymbol, PreparedTextInstallation,
@@ -6935,7 +6935,7 @@ func checked_workspace_writer_past(contracts:const ModuleInterfaces in I, publis
                     if (diagnostic_writer || kind != record_type()) return no_node();
                     bits_record <- published_bits_record(contracts, published, row);
                     if (!bits_record && (result != builtin_bool() || access != 0:UInt8 ||
-                        !published_array_field_record(contracts, published,
+                        !published_reference_field_record(contracts, published,
                             contracts[row:InterfaceRow].type_module, contracts[row:InterfaceRow].type_identity))) return no_node();
                     report_writer <- report_writer && bits_record && access == 0:UInt8 && !writable_record;
                     (writable_record <- true):void
@@ -7342,7 +7342,7 @@ func checked_array_slot_call_past(contracts:const ModuleInterfaces in I, publish
                             writable_record <- (result == builtin_bool() || result == enum_type()) &&
                                 contracts[row:InterfaceRow].target_readonly == 0:UInt8 &&
                                 contracts[row:InterfaceRow].owner_readonly == 0:UInt8;
-                            array_holder <- published_array_field_record(contracts, published,
+                            array_holder <- published_reference_field_record(contracts, published,
                                 contracts[row:InterfaceRow].type_module, contracts[row:InterfaceRow].type_identity);
                             if (array_holder) {
                                 (has_array_contract <- true):void

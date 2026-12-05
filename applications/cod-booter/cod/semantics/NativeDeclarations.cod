@@ -6,6 +6,8 @@ using "./NameResolution.cod" TypeAssertionSelection { ConstantNumericAssertion }
 using "./NameResolution.cod" { owned_region_binding, size_member_spelling, sum_constructor_binding };
 using "./GenericTypes.cod" { ConcreteMembers, ArrayMember, matches_member_application, TypeKey, TypeCategory { ScalarType, BitsNominal, NonBitsNominal } };
 using "./NameResolution.cod" unsupported_generic_type;
+using "./NameResolution.cod" closed_product_binding;
+using "./../graph/ModuleExportStorage.cod" { closed_member_term_interface, InterfacePayload { ClosedMemberTerm } };
 using "./../graph/ModuleExportStorage.cod" {
     begins_generic_body, GenericMethodExit { NullMethodResult, FieldOperationsBody }, RecipeResultMode { FittedRecipe },
     InterfacePayload { GenericCallable, RecipeResult, RecipeFormal, RecipeBuiltin, RecipeNominal, RecipeOwner, RecipeReturnNull },
@@ -1934,7 +1936,20 @@ export func published_array_field_header(interfaces:const ModuleInterfaces in I,
 }
 
 # A borrowed record supplies the owner for each initialized reference field.
-export func published_array_field_record(interfaces:const ModuleInterfaces in I, published:UInt64,
+export func published_closed_product_field(interfaces:const ModuleInterfaces in I, published:UInt64,
+    field:UInt64) -> UInt64 where {const owner I} {
+    if (field >= published || interfaces[field:InterfaceRow].field_mode != ReferenceFormal ||
+        interfaces[field:InterfaceRow].value_kind != closed_product_binding() ||
+        interfaces[field:InterfaceRow].target_readonly > 1:UInt8) return no_node();
+    val term <- (find_interface(interfaces, published,
+        interfaces[field:InterfaceRow].type_module, interfaces[field:InterfaceRow].type_identity)):UInt64;
+    if (term == no_node() || interfaces[term:InterfaceRow].interface_kind != closed_member_term_interface() ||
+        interfaces[term:InterfaceRow].entry_count == 0:UInt64 ||
+        interfaces[term:InterfaceRow].entry_count >= published - term) return no_node();
+    return case interfaces[term:InterfaceRow].payload of { ClosedMemberTerm -> term; _ -> no_node() }
+}
+
+export func published_reference_field_record(interfaces:const ModuleInterfaces in I, published:UInt64,
     module:UInt64, declaration:UInt64) -> bool where {const owner I} {
     val record <- (find_interface(interfaces, published, module, declaration)):UInt64;
     if (record == no_node() || interfaces[record:InterfaceRow].interface_kind != record_type() ||
@@ -1946,13 +1961,14 @@ export func published_array_field_record(interfaces:const ModuleInterfaces in I,
     val mode <- ValueFormal;
     val kind <- 0:UInt8;
     for (field in record + 1:UInt64 .. record + 1:UInt64 + interfaces[record:InterfaceRow].entry_count) {
-        if (published_array_field_header(interfaces, published, field, index) != no_node()) {
+        if (published_array_field_header(interfaces, published, field, index) != no_node() ||
+            published_closed_product_field(interfaces, published, field) != no_node()) {
             (has_array <- true):void
         } else {
             mode <- interfaces[field:InterfaceRow].field_mode;
             (kind <- interfaces[field:InterfaceRow].value_kind):void;
             if ((mode != ValueFormal && mode != ExplicitValueFormal) ||
-                (kind != builtin_u64() && kind != builtin_u8() && kind != builtin_bool()) ||
+                (kind != builtin_u64() && kind != builtin_u32() && kind != builtin_u8() && kind != builtin_bool()) ||
                 interfaces[field:InterfaceRow].target_readonly > 1:UInt8) return false
         }
     };
@@ -4501,7 +4517,7 @@ func prepare_workspace_loans(nodes:const ExprNodes in N, names:const NameBinding
                         }
                     } else {
                         if (binding.readonly || writes_array_field_record || type.kind != record_type() ||
-                            type.defining_module == 0:UInt64 || !published_array_field_record(contracts,
+                            type.defining_module == 0:UInt64 || !published_reference_field_record(contracts,
                                 published, type.defining_module, type.identity)) return;
                         (writes_array_field_record <- true):void
                     } }
