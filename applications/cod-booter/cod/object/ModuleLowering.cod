@@ -1,3 +1,6 @@
+using "./NativeCommands.cod" { checked_i64_add, checked_i64_subtract, checked_i64_multiply,
+    checked_i64_divide, checked_i64_remainder, f32_arithmetic, f64_arithmetic, widen_float };
+using "./../semantics/OperandChecking.cod" { scalar_i64, scalar_f32, scalar_f64 };
 using "./NativeCommands.cod" { compact_bounds_failure, copy_bounds_failure, store_bounds_failure, load_bounds_failure, bounds_words, pending_bounds, call_bounds, negate_word };
 using "./../semantics/OperandChecking.cod" { builtin_prefix_operation, negation_float_width };
 using "./InitializationChecking.cod" publish_initialization_commands;
@@ -2500,6 +2503,15 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
 }
 
 func native_arithmetic(operation:ArithmeticOperation, kind:UInt8) -> UInt8 {
+    if (kind == scalar_i64()) {
+        return case operation of {
+            Addition -> checked_i64_add();
+            Subtraction -> checked_i64_subtract();
+            Multiplication -> checked_i64_multiply();
+            Division -> checked_i64_divide();
+            Remainder -> checked_i64_remainder();
+        }
+    };
     if (kind == scalar_u8()) {
         return case operation of {
             (Addition) -> { checked_byte_add() };
@@ -2646,6 +2658,18 @@ func lower_selected_arithmetic(nodes:const ExprNodes in N, names:const NameBindi
     if (destination != no_node()) { emit(code, plan, copy_word(), slot(at), destination) }
 }
 
+func extend_arithmetic_operand(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
+    operand:UInt64, result:UInt8) -> UInt64 where {const owner F, owner C, owner P} {
+    val input <- slot(operand);
+    val kind <- scalar_representation(facts, operand);
+    if (result == kind || (result != scalar_f32() && result != scalar_f64())) return input;
+    val converted <- new_slot(plan);
+    val binary32 <- if (kind == scalar_f32()) { 1:UInt64 } else { 0:UInt64 };
+    val width <- if (result == scalar_f32()) { 32:UInt64 } else { 64:UInt64 };
+    command(code, plan, widen_float(), converted, input, binary32, width);
+    return converted
+}
+
 func lower_binary(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
                   facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                   plan:NativePlan in P, state:LoweringState in R, at:UInt64, operands:const BinarySites in I, compare:bool) -> void
@@ -2656,16 +2680,24 @@ func lower_binary(nodes:const ExprNodes in N, names:const NameBindings in B, lin
         lower_selected_arithmetic(nodes, names, links, interfaces, facts, sites, code, plan, state, at, left, right);
         return
     };
+    val kind <- scalar_representation(facts, at);
     lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, left);
-    if (!state.live) return;
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    val left_word <- extend_arithmetic_operand(facts, code, plan, left, kind);
     lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, right);
-    if (!state.live) return;
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
     if (compare) {
-        command(code, plan, compare_words(), slot(at), slot(left), slot(right), native_relation(operands.relation));
-        return;
-    } else {};
-    lower_arithmetic(code, plan, state, slot(at), slot(left), slot(right),
-                     native_arithmetic(operands.arithmetic, scalar_representation(facts, at)), operands.operator_at);
+        command(code, plan, compare_words(), slot(at), left_word, slot(right), native_relation(operands.relation));
+        return
+    };
+    val right_word <- extend_arithmetic_operand(facts, code, plan, right, kind);
+    if (kind == scalar_f32() || kind == scalar_f64()) {
+        val opcode <- if (kind == scalar_f32()) { f32_arithmetic() } else { f64_arithmetic() };
+        command(code, plan, opcode, slot(at), left_word, right_word, native_arithmetic(operands.arithmetic, scalar_u64()):UInt64);
+        return
+    };
+    lower_arithmetic(code, plan, state, slot(at), left_word, right_word,
+                     native_arithmetic(operands.arithmetic, kind), operands.operator_at);
     return
 }
 
@@ -10427,8 +10459,12 @@ func write_entry_bridge(links:const NameWork in W, facts:const OperandFacts in F
             if (local_types[row:InterfaceRow].owner_role >= owners || facts[formal].reception != borrowed_ref()) return false;
             (input_width <- 0:UInt64):void
         } else {
-            input_width <- entry_scalar_width(interfaces, published, local_types, local_count, module, kind,
-                local_types[row:InterfaceRow].type_module, local_types[row:InterfaceRow].type_identity);
+            input_width <- if (kind == builtin_f32()) { 32:UInt64 } else {
+                if (kind == builtin_f64()) { 64:UInt64 } else {
+                    entry_scalar_width(interfaces, published, local_types, local_count, module, kind,
+                        local_types[row:InterfaceRow].type_module, local_types[row:InterfaceRow].type_identity)
+                }
+            };
             if (input_width == no_node() || input_width == 0:UInt64 || facts[formal].reception != local_place())
                 return false
         };
