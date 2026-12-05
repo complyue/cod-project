@@ -24,7 +24,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
     OwnerQualifiedType, RawExtentCasePattern, ReturnVoid, ScopeSyntax, Transfer,
     CatchBinding, CatchClause, CatchHandler, FinallyClause, OwningRegionBinding, ProtectedBlock,
 };
-using "./NameResolution.cod" { builtin_u8, builtin_u64, builtin_bool };
+using "./NameResolution.cod" { builtin_u8, builtin_u64, builtin_bool, inactive_indexed_argument, inspect_checked_invocation };
 using "./../syntax/ParserStorage.cod" BinarySyntax { ArithmeticBinary, ComparisonBinary, IdentityBinary };
 using "./../syntax/ParserStorage.cod" ArithmeticOperation { Addition };
 using "./../syntax/ParserStorage.cod" ComparisonRelation { Equal };
@@ -615,10 +615,10 @@ func inherit_context(sites:CompletionSites in X, parent:UInt64, child:UInt64, gu
 }
 
 func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
-                     facts:const OperandFacts in F, views:const SuppliedViews in V,
+                     links:const NameWork in L, facts:const OperandFacts in F, views:const SuppliedViews in V,
                      sites:CompletionSites in X, prefixes:DrainPrefixes in J,
                      at:UInt64, used:UInt64, revision:UInt64, entry_module:bool) -> void
-    where {const owner N, const owner B, const owner F, const owner V, owner X, owner J} {
+    where {const owner N, const owner B, const owner L, const owner F, const owner V, owner X, owner J} {
     val staged <- at < prefixes.size;
     val prefix <- sites[at].destination;
     if (staged && prefix < at) {
@@ -821,6 +821,9 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
     ref sequence = make SequenceEntry { previous <- no_node(); item <- no_node(); };
     val role <- inspect_sequence_entry(nodes, revision, used, at, sequence);
     if (role == ModuleSequence || role == BlockSequence || role == ArgumentSequence || role == ClauseSequence) {
+        # The direct array path supplies context to its written operands.
+        # An unused call argument must not overwrite that context.
+        if (role == ArgumentSequence && inactive_indexed_argument(links, at)) return;
         inherit_context(sites, at, sequence.previous, guard, incoming, replacing);
         inherit_context(sites, at, sequence.item, guard, incoming, replacing);
         if (sites[at].event == tracked_block_sequence()) {
@@ -891,7 +894,7 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
         return
     };
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node(); };
-    val invocation <- inspect_invocation(nodes, revision, used, at, call);
+    val invocation <- inspect_checked_invocation(nodes, links, revision, used, at, call);
     if (invocation == OrdinaryInvocation || invocation == EffectfulInvocation) {
         inherit_context(sites, at, call.callee, guard, incoming, replacing);
         inherit_context(sites, at, call.arguments, guard, incoming, replacing);
@@ -2268,7 +2271,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
             if (failure.checked) { 1:UInt8 } else { 0:UInt8 }, used, revision)
     };
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node(); };
-    val invocation <- inspect_invocation(nodes, revision, used, at, call);
+    val invocation <- inspect_checked_invocation(nodes, links, revision, used, at, call);
     if ((invocation == OrdinaryInvocation || invocation == EffectfulInvocation) &&
         sites[at].registration == no_node() && facts[at].kind == never_result()) {
         (sites[at].can_continue <- 0:UInt8):void
@@ -3723,7 +3726,7 @@ func prepare_completion_context(nodes:const ExprNodes in N, tree:const ParseResu
     for (offset in 0:UInt64 .. tree.used) {
         site <- tree.root - offset;
         if (recovery_body_available(recovery, site)) {
-            prepare_context(nodes, names, facts, views, sites, prefixes, site, tree.used, tree.revision, entry_module)
+            prepare_context(nodes, names, links, facts, views, sites, prefixes, site, tree.used, tree.revision, entry_module)
         };
     };
     return true

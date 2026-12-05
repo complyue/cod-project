@@ -17,7 +17,7 @@ using "./NameResolution.cod" {
     NameBindings, NameWork, IntegerContext { NoIntegerContext }, enclosing_callable, host_argument_projection, bound_host_path, named_override,
     callable_binding, function_value_reference, local_binding, formal_binding, record_type,
     builtin_bool, builtin_u8, numeric_brand_type,
-    uninstantiated_method, procedure_symbol_binding, selected_scoped_handler
+    uninstantiated_method, procedure_symbol_binding, selected_scoped_handler, inspect_checked_invocation
 };
 using "./ExceptionPayload.cod" { CaughtFieldUses, CaughtFieldUse { CaughtField } };
 using "./ExceptionTypes.cod" ExceptionType;
@@ -669,7 +669,7 @@ export func discover_declaration_demand(
                     _ -> {}
                 }
             };
-            shape <- inspect_invocation(nodes, revision, used, site, invocation);
+            shape <- inspect_checked_invocation(nodes, links, revision, used, site, invocation);
             if (shape == InvalidCallSyntax) {
                 problem <- site;
                 return false

@@ -27,7 +27,8 @@ using "./../graph/ModuleExportStorage.cod" {
 };
 using "./GenericTypes.cod" { Products, ArrayMembers, TypeKeys, TypeKey, MemberFields,
     TypeCategory { UnknownType, BitsNominal, NonBitsNominal, ScalarType, ConcreteArrayType, ConcreteProductType }, matches_member_application };
-using "./NameResolution.cod" { source_aggregate_formal, source_call_scalar, source_place_scalar, declares_fixed_loan, named_override };
+using "./NameResolution.cod" { source_aggregate_formal, source_call_scalar, source_place_scalar, declares_fixed_loan, named_override,
+    checked_direct_invocation, selected_indexed_read };
 using "./NameResolution.cod" { named_value_method, named_value_export };
 using "./NameResolution.cod" { named_region_schema, owned_region_binding, owned_region_actual_binding,
     region_identity, unsupported_named_region, array_application_binding, bound_dbmr_publication };
@@ -8455,7 +8456,7 @@ export func prepare_imported_calls(nodes:const ExprNodes in N, names:const NameB
         };
         if (!names[at].object_body_deferred) {
             prepare_text_installation(nodes, supplied, at, used, revision);
-            if (direct_invocation(nodes, revision, used, at, call) == DirectInvocationReady &&
+            if (checked_direct_invocation(nodes, links, revision, used, at, call) &&
                 !prepare_imported_call(nodes, names, selected, links, contracts, interface_count,
                     catalog, views, supplied, aggregate, cases, visits, visit_count, products, arrays, type_keys,
                     used, revision, source_only, required, at, call, report))
@@ -15822,6 +15823,12 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             _ -> {}
         }
     };
+    if (selected_indexed_read(links, at)) {
+        ref indexed_call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+        if (!checked_direct_invocation(nodes, links, revision, used, at, indexed_call)) return invalid_operand_tree();
+        return check_direct_call(source, nodes, names, links, selected, facts, owners, views, cases, interfaces, published, report,
+            at, indexed_call.callee, indexed_call.arguments, used, revision, source_only, mixed_aggregate_loan)
+    };
     if (at < views.size) {
         val diagnostic <- 0:UInt8;
         val object_assertion:bool <- false;
@@ -17054,9 +17061,9 @@ func ordinary_result_scope(views:const SuppliedViews in V, scope:UInt64) -> bool
 }
 
 func collect_result_path(nodes:const ExprNodes in N, names:const NameBindings in B,
-    facts:const OperandFacts in F, views:const SuppliedViews in V, paths:ResultPaths in P,
+    links:const NameWork in L, facts:const OperandFacts in F, views:const SuppliedViews in V, paths:ResultPaths in P,
     at:UInt64, child_scope:UInt64, used:UInt64, revision:UInt64)
-    -> void where {const owner N, const owner B, const owner F, const owner V, owner P} {
+    -> void where {const owner N, const owner B, const owner L, const owner F, const owner V, owner P} {
     if (child_scope != no_node()) {
         ref deferred = make DeferSites { operand <- no_node(); invocation <- no_node(); clauses <- no_node() };
         ref handle = make BoundHandleSites { binding <- no_node(); initializer <- no_node(); readonly <- false };
@@ -17146,7 +17153,7 @@ func collect_result_path(nodes:const ExprNodes in N, names:const NameBindings in
         return
     };
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node(); };
-    if (direct_invocation(nodes, revision, used, at, call) == DirectInvocationReady) {
+    if (checked_direct_invocation(nodes, links, revision, used, at, call)) {
         # An immediate child needs evidence of delivery from an entered call.
         if (child_scope == no_node()) { append_result_path(paths, at, call.arguments, no_node()); };
         return
@@ -17282,9 +17289,9 @@ export func apply_omitted_void_uses(facts:OperandFacts in F, used:UInt64) -> voi
 }
 
 proc complete_omitted_results(nodes:const ExprNodes in N, names:const NameBindings in B,
-    facts:OperandFacts in F, views:const SuppliedViews in V, tree:const ParseResult in T, omitted:UInt64,
+    links:const NameWork in L, facts:OperandFacts in F, views:const SuppliedViews in V, tree:const ParseResult in T, omitted:UInt64,
     ref var pending:OmittedVoidNeeds in U, report:OperandCheckResult in R) -> bool
-    where {const owner N, const owner B, owner F, const owner V, const owner T, owner U, owner R} {
+    where {const owner N, const owner B, const owner L, owner F, const owner V, const owner T, owner U, owner R} {
     ref paths = make ResultPaths(tree.used, make ResultPath { normal <- false; returns_result <- false; open_cleanup <- false });
     val scope <- no_node();
     val parent <- no_node();
@@ -17292,12 +17299,12 @@ proc complete_omitted_results(nodes:const ExprNodes in N, names:const NameBindin
         scope <- names[at].scope;
         if (scope < tree.used) {
             if (operand_has_omitted_result(facts, scope)) {
-                collect_result_path(nodes, names, facts, views, paths, at, no_node(), tree.used, tree.revision)
+                collect_result_path(nodes, names, links, facts, views, paths, at, no_node(), tree.used, tree.revision)
             } else {
                 parent <- names[scope].scope;
                 if (parent < tree.used && operand_has_omitted_result(facts, parent) && is_scope_block(nodes, scope) &&
                     ordinary_result_scope(views, scope)) {
-                    collect_result_path(nodes, names, facts, views, paths, at, scope, tree.used, tree.revision)
+                    collect_result_path(nodes, names, links, facts, views, paths, at, scope, tree.used, tree.revision)
                 }
             }
         }
@@ -17802,7 +17809,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
             method_base, bodies, operations, staged_arguments, counts, facts, report)) return false
     };
     if (omitted_results != 0:UInt64 &&
-        !complete_omitted_results(nodes, names, facts, views, tree, omitted_results, omitted_void, report)) return false;
+        !complete_omitted_results(nodes, names, links, facts, views, tree, omitted_results, omitted_void, report)) return false;
     if (generic.lexical_fields && !close_lexical_field_requirements(facts, owners, tree.used, report)) return false;
     close_owner_requirement(facts, owners, tree.used, (LexicalAllocator:OwnerRequirement));
     close_owner_requirement(facts, owners, tree.used, (ManagedAllocator:OwnerRequirement));
