@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Apply builtin arithmetic at its checked numeric width
+
+<a id="k-checked-numeric-arithmetic-20261205"></a>
+**K-CHECKED-NUMERIC-ARITHMETIC-20261205.** The checked booter emits the ordinary signed integer and binary floating operations in both call forms. Typed operands use whole-type lossless widening. The linked slot and calibration workloads verify signed overflow, division and remainder, floating rounding and signed zero, and a `Float32` reading multiplied by a `UInt32` count at `Float64`. Direct C entries preserve floating inputs at their declared width. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#array-size-and-fixed-arithmetic-views) · [P-862](design/DesignAuthorityRegistry.md#p-862)
+
 ## 2026-12-05 — Select procedural methods in checked arithmetic families
 
 <a id="k-checked-procedural-arithmetic-20261205"></a>

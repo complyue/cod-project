@@ -902,7 +902,7 @@ export func prepared_product_argument() -> UInt8 { return 27:UInt8 }
 func pending_return_operand() -> UInt8 { return 28:UInt8 }
 export func function_value_result() -> UInt8 { return 29:UInt8 }
 func ambient_native_operand() -> UInt8 { return 30:UInt8 }
-func scalar_i64() -> UInt8 { return 31:UInt8 }
+export func scalar_i64() -> UInt8 { return 31:UInt8 }
 func scalar_i32() -> UInt8 { return 32:UInt8 }
 export func erased_extent() -> UInt8 { return 33:UInt8 }
 export func fitted_extent() -> UInt8 { return 34:UInt8 }
@@ -1590,8 +1590,8 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, lin
     if (form != ValueFormal && form != ExplicitValueFormal && form != ReferenceFormal &&
         form != PointerFormal) return unproved_operand();
     val declared <- names[annotation].kind;
-    # Scalar floating formals need decimal applicability before defaulting.
-    if (declared == builtin_f32() || declared == builtin_f64()) return unproved_operand();
+    if ((declared == builtin_f32() || declared == builtin_f64()) &&
+        form != ValueFormal && form != ExplicitValueFormal) return unproved_operand();
     val brand <- selected_brand_kind(names, selected, annotation);
     if (brand != 0:UInt8) {
         if (form != ValueFormal && form != ExplicitValueFormal) return unproved_operand();
@@ -11630,7 +11630,7 @@ func check_arithmetic_use(nodes:const ExprNodes in N, names:const NameBindings i
             diagnostic <- check_builtin_prefix_arithmetic(nodes, links, facts, at, left, operation, used, revision);
             return if (diagnostic != 0:UInt8 && previous) { missing_preceding_operator() } else { diagnostic }
         };
-        diagnostic <- check_numeric_expression(nodes, facts, at, binary);
+        diagnostic <- check_numeric_expression(nodes, links, facts, at, binary, used, revision);
         if (diagnostic != 0:UInt8) return if (previous) { missing_preceding_operator() } else { diagnostic };
         if (first_argument != no_node()) { set_arithmetic_call(facts, at, (operation:UInt64) + 1:UInt64) };
         return 0:UInt8
@@ -11718,44 +11718,66 @@ func complete_numeric_peer(facts:OperandFacts in F, operand:UInt64, peer:UInt64,
     return complete_integer_operand(facts, operand, kind)
 }
 
-func check_numeric_expression(
-    nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64, binary:const BinarySites in B
-) -> UInt8 where {const owner N, owner F, const owner B} {
+func builtin_numeric_kind(kind:UInt8) -> bool {
+    return kind == scalar_i64() || unsigned_rank(kind) != 0:UInt8 || floating_scalar(kind)
+}
+
+func check_numeric_expression(nodes:const ExprNodes in N, links:const NameWork in L,
+    facts:OperandFacts in F, at:UInt64, binary:const BinarySites in B, used:UInt64, revision:UInt64)
+    -> UInt8 where {const owner N, const owner L, owner F, const owner B} {
     val left <- binary.left_operand;
     val right <- binary.right_operand;
-    val literal_issue <- complete_numeric_peer(facts, left, right, false);
-    if (literal_issue != 0:UInt8) return literal_issue;
-    literal_issue <- complete_numeric_peer(facts, right, left, false);
-    if (literal_issue != 0:UInt8) return literal_issue;
+    if (facts[left].kind == never_result() || facts[right].kind == never_result()) {
+        set_result(facts, at, never_result());
+        return 0:UInt8
+    };
+    val left_open <- facts[left].kind == unresolved_integer();
+    val right_open <- facts[right].kind == unresolved_integer();
+    val context <- 0:UInt8;
+    if (left_open && right_open) {
+        val literal <- ungrouped(nodes, revision, used, left);
+        val defaults <- links[literal].numeric_defaults;
+        context <- if (defaults == no_node()) { scalar_i64() } else {
+            declared_scalar(integer_default_backing(links, defaults, facts[left].value_bits, facts[right].value_bits, false))
+        };
+        if (context == 0:UInt8) return no_numeric_default_fits()
+    } else {
+        (context <- if (left_open) { facts[right].kind } else { facts[left].kind }):void
+    };
+    if (left_open || right_open) {
+        if (!builtin_numeric_kind(context)) return wrong_operand_type();
+        if (left_open) {
+            val problem <- write_integer_operand(facts, left, context, facts[left].value_bits, false);
+            if (problem != 0:UInt8) return problem
+        };
+        if (right_open) {
+            val right_problem <- write_integer_operand(facts, right, context, facts[right].value_bits, false);
+            if (right_problem != 0:UInt8) return right_problem
+        }
+    };
     val left_kind <- facts[left].kind;
     val right_kind <- facts[right].kind;
-    val left_rank <- numeric_rank(facts, left);
-    val right_rank <- numeric_rank(facts, right);
-    val diagnostic <- if (left_kind == never_result()) { 0:UInt8 } else {
-        require_typed_bits(nodes, facts, left, if (left_rank != 0:UInt8) { left_kind } else { scalar_u64() })
-    };
+    val left_repr <- scalar_representation(facts, left);
+    val right_repr <- scalar_representation(facts, right);
+    if ((!builtin_numeric_kind(left_kind) && left_kind != numeric_brand_type()) ||
+        (!builtin_numeric_kind(right_kind) && right_kind != numeric_brand_type()) ||
+        !builtin_numeric_kind(left_repr) || !builtin_numeric_kind(right_repr)) return wrong_operand_type();
+    val result <- common_numeric_kind(left_repr, right_repr);
+    if (result == 0:UInt8 || (floating_scalar(result) && binary.arithmetic == Remainder))
+        return wrong_operand_type();
+    val diagnostic <- require_typed_bits(nodes, facts, left, left_kind);
     if (diagnostic != 0:UInt8) return diagnostic;
-    if (right_kind != never_result()) {
-        diagnostic <- require_typed_bits(nodes, facts, right,
-            if (right_rank != 0:UInt8) { right_kind } else { scalar_u64() });
-        if (diagnostic != 0:UInt8) return diagnostic
-    }
-    if (left_kind == never_result() || right_kind == never_result()) {
-        set_result(facts, at, never_result())
+    diagnostic <- require_typed_bits(nodes, facts, right, right_kind);
+    if (diagnostic != 0:UInt8) return diagnostic;
+    val left_brand <- left_kind == numeric_brand_type();
+    val right_brand <- right_kind == numeric_brand_type();
+    if (left_brand || right_brand) {
+        if ((left_brand && result != left_repr) || (right_brand && result != right_repr) ||
+            (left_brand && right_brand && !same_operand_type(facts, left, right))) return wrong_operand_type();
+        set_bits_result(facts, at, if (left_brand) { left } else { right })
     } else {
-        val left_brand <- left_kind == numeric_brand_type();
-        val right_brand <- right_kind == numeric_brand_type();
-        if (left_brand && right_brand && !same_operand_type(facts, left, right)) return wrong_operand_type();
-        if (left_brand || right_brand) {
-            if ((left_brand && left_rank < right_rank) || (right_brand && right_rank < left_rank))
-                return wrong_operand_type();
-            set_bits_result(facts, at, if (left_brand) { left } else { right });
-            return 0:UInt8
-        };
-        # The destination can widen the completed value. The operands
-        # determine the width at which arithmetic must succeed.
-        set_result(facts, at, if (left_rank >= right_rank) { left_kind } else { right_kind })
-    }
+        set_result(facts, at, result)
+    };
     return 0:UInt8
 }
 
@@ -14847,8 +14869,8 @@ func floating_width(kind:UInt8) -> UInt8 {
     return if (kind == scalar_f32()) { 32:UInt8 } else { 64:UInt8 }
 }
 
-func integer_default_backing(links:const NameWork in L, first:UInt64, magnitude:UInt64, negative:bool) -> UInt8
-    where {const owner L} {
+func integer_default_backing(links:const NameWork in L, first:UInt64, first_magnitude:UInt64,
+    second_magnitude:UInt64, negative:bool) -> UInt8 where {const owner L} {
     val item <- first;
     val backing <- 0:UInt8;
     val kind <- 0:UInt8;
@@ -14856,9 +14878,10 @@ func integer_default_backing(links:const NameWork in L, first:UInt64, magnitude:
         if (item >= links.size) return 0:UInt8;
         backing <- links[item].scalar_backing;
         kind <- declared_scalar(backing);
-        if (floating_scalar(kind) && integer_fits_binary(magnitude, floating_width(kind))) return backing;
-        if (fixed_integer_kind(declared_scalar(backing)) && integer_literal_fits(magnitude, negative, backing))
-            return backing;
+        if (floating_scalar(kind) && integer_fits_binary(first_magnitude, floating_width(kind)) &&
+            integer_fits_binary(second_magnitude, floating_width(kind))) return backing;
+        if (fixed_integer_kind(kind) && integer_literal_fits(first_magnitude, negative, backing) &&
+            integer_literal_fits(second_magnitude, negative, backing)) return backing;
         (item <- links[item].next):void
     };
     return 0:UInt8
@@ -14893,7 +14916,7 @@ func check_integer_operand(names:const NameBindings in B, links:const NameWork i
 func default_integer_kind(links:const NameWork in L, defaults:UInt64, magnitude:UInt64, negative:bool)
     -> UInt8 where {const owner L} {
     if (defaults == no_node()) return scalar_i64();
-    return declared_scalar(integer_default_backing(links, defaults, magnitude, negative))
+    return declared_scalar(integer_default_backing(links, defaults, magnitude, magnitude, negative))
 }
 
 func write_integer_operand(facts:OperandFacts in F, at:UInt64, kind:UInt8, magnitude:UInt64, negative:bool)
@@ -14982,16 +15005,16 @@ func static_array_element_kind(kind:UInt8) -> bool {
     return fixed_integer_kind(kind) || floating_scalar(kind) || kind == scalar_bool() || kind == string_kind()
 }
 
-func accepts_array_constant(actual:UInt8, expected:UInt8) -> bool {
+func accepts_numeric_widening(actual:UInt8, expected:UInt8) -> bool {
     return actual == expected || widens_unsigned(actual, expected) ||
         (actual == scalar_u8() && (expected == scalar_i64() || floating_scalar(expected))) ||
         (actual == scalar_u32() && (expected == scalar_i64() || expected == scalar_f64())) ||
         (actual == scalar_f32() && expected == scalar_f64())
 }
 
-func common_array_constant(left:UInt8, right:UInt8) -> UInt8 {
-    if (left == 0:UInt8 || accepts_array_constant(left, right)) return right;
-    if (accepts_array_constant(right, left)) return left;
+func common_numeric_kind(left:UInt8, right:UInt8) -> UInt8 {
+    if (left == 0:UInt8 || accepts_numeric_widening(left, right)) return right;
+    if (accepts_numeric_widening(right, left)) return left;
     if ((left == scalar_f32() && right == scalar_u32()) || (left == scalar_u32() && right == scalar_f32()))
         return scalar_f64();
     return 0:UInt8
@@ -15038,9 +15061,9 @@ func collect_array_element(nodes:const ExprNodes in N, facts:const OperandFacts 
         };
         if (!constant || !static_array_element_kind(kind)) return array_literal_needs_constant();
         if (expected != 0:UInt8) {
-            if (!accepts_array_constant(kind, expected)) return wrong_operand_type()
+            if (!accepts_numeric_widening(kind, expected)) return wrong_operand_type()
         } else {
-            val joined <- common_array_constant(evidence.typed, kind);
+            val joined <- common_numeric_kind(evidence.typed, kind);
             if (joined == 0:UInt8) return wrong_operand_type();
             (evidence.typed <- joined):void
         }
@@ -15074,7 +15097,7 @@ func array_element_bit(kind:UInt8) -> UInt32 {
 func array_candidate_bit(evidence:const ArrayLiteralEvidence in E, head:UInt8, expected:UInt8) -> UInt32
     where {const owner E} {
     if ((head != 0:UInt8 && head != expected) ||
-        (evidence.typed != 0:UInt8 && !accepts_array_constant(evidence.typed, expected)) ||
+        (evidence.typed != 0:UInt8 && !accepts_numeric_widening(evidence.typed, expected)) ||
         !array_numerals_fit(evidence, interface_scalar(expected))) return 0:UInt32;
     return array_element_bit(expected)
 }
@@ -16676,7 +16699,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 return check_arithmetic_use(nodes, names, links, selected, facts, interfaces, published,
                     at, at, binary, no_node(), no_node(), arithmetic_name(source, nodes, at), used, revision)
         };
-        return check_numeric_expression(nodes, facts, at, binary)
+        return check_numeric_expression(nodes, links, facts, at, binary, used, revision)
     };
     if (operator == ComparisonBinary) return check_comparison(nodes, facts, at, binary);
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node(); };

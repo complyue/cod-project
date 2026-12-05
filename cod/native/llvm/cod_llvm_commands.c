@@ -546,7 +546,10 @@ static void cod_llvm_report_failure(cod_llvm_construction *state, LLVMValueRef p
     [COD_LLVM_FAULT_ADD] = {"u64 addition overflow\n", "byte %" PRIu64 ": u64 addition overflow\n"},
     [COD_LLVM_FAULT_MULTIPLY] = {"u64 multiplication overflow\n", "byte %" PRIu64 ": u64 multiplication overflow\n"},
     [COD_LLVM_FAULT_SUBTRACT] = {"u64 subtraction overflow\n", "byte %" PRIu64 ": u64 subtraction overflow\n"},
-    [COD_LLVM_FAULT_I64_NEGATE] = {"i64 subtraction overflow\n", "byte %" PRIu64 ": i64 subtraction overflow\n"},
+    [COD_LLVM_FAULT_I64_SUBTRACT] = {"i64 subtraction overflow\n", "byte %" PRIu64 ": i64 subtraction overflow\n"},
+    [COD_LLVM_FAULT_I64_ADD] = {"i64 addition overflow\n", "byte %" PRIu64 ": i64 addition overflow\n"},
+    [COD_LLVM_FAULT_I64_MULTIPLY] = {"i64 multiplication overflow\n", "byte %" PRIu64 ": i64 multiplication overflow\n"},
+    [COD_LLVM_FAULT_I64_DIVIDE] = {"i64 division overflow\n", "byte %" PRIu64 ": i64 division overflow\n"},
     [COD_LLVM_FAULT_ZERO_DIVISOR] = {"division by zero\n", "byte %" PRIu64 ": division by zero\n"},
     [COD_LLVM_FAULT_INVALID_NATIVE] = {"invalid native provider status\n", "byte %" PRIu64 ": invalid native provider status\n"},
     [COD_LLVM_FAULT_BYTE_ADD] = {"u8 addition overflow\n", "byte %" PRIu64 ": u8 addition overflow\n"},
@@ -762,38 +765,60 @@ static inline bool cod_llvm_checked_arithmetic(cod_llvm_construction *state, cod
   };
   const bool byte = command.opcode >= COD_LLVM_BYTE_ADD && command.opcode <= COD_LLVM_BYTE_REMAINDER;
   const bool u32 = command.opcode >= COD_LLVM_U32_ADD && command.opcode <= COD_LLVM_U32_REMAINDER;
+  const bool signed_word = command.opcode >= COD_LLVM_I64_ADD && command.opcode <= COD_LLVM_I64_REMAINDER;
   const bool narrow = byte || u32;
   unsigned opcode = command.opcode;
   LLVMTypeRef type = state->word;
+  if (signed_word) opcode = word_opcodes[opcode - COD_LLVM_I64_ADD];
   if (narrow) {
     opcode = word_opcodes[opcode - (byte ? COD_LLVM_BYTE_ADD : COD_LLVM_U32_ADD)];
     type = LLVMIntTypeInContext(state->session->context, byte ? 8 : 32);
     left = LLVMBuildTrunc(builder, left, type, "");
     right = LLVMBuildTrunc(builder, right, type, "");
   }
-  LLVMValueRef value, failed;
-  cod_llvm_fatal_reason fault;
+  LLVMValueRef value, failed, category;
+  const LLVMValueRef ok = cod_llvm_word(state, 0);
   if (opcode == COD_LLVM_DIVIDE || opcode == COD_LLVM_REMAINDER) {
-    fault = COD_LLVM_FAULT_ZERO_DIVISOR;
-    failed = LLVMBuildICmp(builder, LLVMIntEQ, right, LLVMConstInt(type, 0, 0), "");
-    /* The CoD command stream takes the fault exit before using this value. */
-    LLVMValueRef divisor = LLVMBuildSelect(builder, failed, LLVMConstInt(type, 1, 0), right, "");
-    value = opcode == COD_LLVM_DIVIDE ? LLVMBuildUDiv(builder, left, divisor, "")
-                                      : LLVMBuildURem(builder, left, divisor, "");
+    failed = LLVMBuildICmp(builder, LLVMIntEQ, right, LLVMConstInt(type, 0, false), "");
+    category = LLVMBuildSelect(builder, failed, cod_llvm_word(state, cod_llvm_fatal_category(COD_LLVM_FAULT_ZERO_DIVISOR)),
+        ok, "");
+    /* A failed operation never delivers the resulting word. Still avoid
+       undefined LLVM division and remainder while computing the outcome. */
+    LLVMValueRef unavailable = failed;
+    if (signed_word) {
+      LLVMValueRef minimum = LLVMBuildICmp(builder, LLVMIntEQ, left, LLVMConstInt(type, UINT64_C(1) << 63, false), "");
+      LLVMValueRef negative_one = LLVMBuildICmp(builder, LLVMIntEQ, right, LLVMConstInt(type, UINT64_MAX, false), "");
+      LLVMValueRef overflow = LLVMBuildAnd(builder, minimum, negative_one, "");
+      unavailable = LLVMBuildOr(builder, failed, overflow, "");
+      if (opcode == COD_LLVM_DIVIDE)
+        category = LLVMBuildSelect(builder, overflow, cod_llvm_word(state, cod_llvm_fatal_category(COD_LLVM_FAULT_I64_DIVIDE)),
+            category, "");
+    }
+    LLVMValueRef divisor = LLVMBuildSelect(builder, unavailable, LLVMConstInt(type, 1, false), right, "");
+    if (signed_word)
+      value = opcode == COD_LLVM_DIVIDE ? LLVMBuildSDiv(builder, left, divisor, "")
+                                        : LLVMBuildSRem(builder, left, divisor, "");
+    else
+      value = opcode == COD_LLVM_DIVIDE ? LLVMBuildUDiv(builder, left, divisor, "")
+                                        : LLVMBuildURem(builder, left, divisor, "");
   } else {
     const char *name;
+    cod_llvm_fatal_reason fault;
     switch (opcode) {
       case COD_LLVM_ADD:
-        fault = byte ? COD_LLVM_FAULT_BYTE_ADD : u32 ? COD_LLVM_FAULT_U32_ADD : COD_LLVM_FAULT_ADD;
-        name = "llvm.uadd.with.overflow";
+        fault = signed_word ? COD_LLVM_FAULT_I64_ADD
+                            : byte ? COD_LLVM_FAULT_BYTE_ADD : u32 ? COD_LLVM_FAULT_U32_ADD : COD_LLVM_FAULT_ADD;
+        name = signed_word ? "llvm.sadd.with.overflow" : "llvm.uadd.with.overflow";
         break;
       case COD_LLVM_MULTIPLY:
-        fault = byte ? COD_LLVM_FAULT_BYTE_MULTIPLY : u32 ? COD_LLVM_FAULT_U32_MULTIPLY : COD_LLVM_FAULT_MULTIPLY;
-        name = "llvm.umul.with.overflow";
+        fault = signed_word ? COD_LLVM_FAULT_I64_MULTIPLY
+                            : byte ? COD_LLVM_FAULT_BYTE_MULTIPLY : u32 ? COD_LLVM_FAULT_U32_MULTIPLY : COD_LLVM_FAULT_MULTIPLY;
+        name = signed_word ? "llvm.smul.with.overflow" : "llvm.umul.with.overflow";
         break;
       case COD_LLVM_SUBTRACT:
-        fault = byte ? COD_LLVM_FAULT_BYTE_SUBTRACT : u32 ? COD_LLVM_FAULT_U32_SUBTRACT : COD_LLVM_FAULT_SUBTRACT;
-        name = "llvm.usub.with.overflow";
+        fault = signed_word ? COD_LLVM_FAULT_I64_SUBTRACT
+                            : byte ? COD_LLVM_FAULT_BYTE_SUBTRACT : u32 ? COD_LLVM_FAULT_U32_SUBTRACT : COD_LLVM_FAULT_SUBTRACT;
+        name = signed_word ? "llvm.ssub.with.overflow" : "llvm.usub.with.overflow";
         break;
       default: return false;
     }
@@ -802,12 +827,66 @@ static inline bool cod_llvm_checked_arithmetic(cod_llvm_construction *state, cod
     LLVMValueRef outcome = cod_llvm_build_checked_integer(builder, state->session->module, intrinsic, left, right);
     value = LLVMBuildExtractValue(builder, outcome, 0, "");
     failed = LLVMBuildExtractValue(builder, outcome, 1, "");
+    category = LLVMBuildSelect(builder, failed, cod_llvm_word(state, cod_llvm_fatal_category(fault)), ok, "");
   }
-  LLVMValueRef category = LLVMBuildSelect(builder, failed, cod_llvm_word(state, cod_llvm_fatal_category(fault)),
-      cod_llvm_word(state, 0), "");
   if (narrow) value = LLVMBuildZExt(builder, value, state->word, "");
   cod_llvm_write_word(state, command.a, value);
   cod_llvm_write_word(state, command.d, category);
+  return true;
+}
+
+static LLVMValueRef cod_llvm_float32(cod_llvm_construction *state, LLVMValueRef bits) {
+  LLVMContextRef context = state->session->context;
+  LLVMBuilderRef builder = state->session->builder;
+  return LLVMBuildBitCast(builder, LLVMBuildTrunc(builder, bits, LLVMInt32TypeInContext(context), ""),
+      LLVMFloatTypeInContext(context), "");
+}
+
+static LLVMValueRef cod_llvm_float_word(cod_llvm_construction *state, LLVMValueRef value, bool binary32) {
+  LLVMBuilderRef builder = state->session->builder;
+  LLVMTypeRef integer = binary32 ? LLVMInt32TypeInContext(state->session->context) : state->word;
+  LLVMValueRef bits = LLVMBuildBitCast(builder, value, integer, "");
+  return binary32 ? LLVMBuildZExt(builder, bits, state->word, "") : bits;
+}
+
+static bool cod_llvm_float_arithmetic(cod_llvm_construction *state, cod_llvm_command command) {
+  const size_t slots = state->units[state->unit_index].slots;
+  if (command.a >= slots || command.b >= slots || command.c >= slots) return false;
+  LLVMBuilderRef builder = state->session->builder;
+  LLVMValueRef left = cod_llvm_read_word(state, command.b), right = cod_llvm_read_word(state, command.c);
+  const bool binary32 = command.opcode == COD_LLVM_F32_ARITHMETIC;
+  if (binary32) {
+    left = cod_llvm_float32(state, left);
+    right = cod_llvm_float32(state, right);
+  } else {
+    LLVMTypeRef type = LLVMDoubleTypeInContext(state->session->context);
+    left = LLVMBuildBitCast(builder, left, type, "");
+    right = LLVMBuildBitCast(builder, right, type, "");
+  }
+  LLVMValueRef value;
+  switch (command.d) {
+    case COD_LLVM_ADD: value = LLVMBuildFAdd(builder, left, right, ""); break;
+    case COD_LLVM_SUBTRACT: value = LLVMBuildFSub(builder, left, right, ""); break;
+    case COD_LLVM_MULTIPLY: value = LLVMBuildFMul(builder, left, right, ""); break;
+    case COD_LLVM_DIVIDE: value = LLVMBuildFDiv(builder, left, right, ""); break;
+    default: return false;
+  }
+  cod_llvm_write_word(state, command.a, cod_llvm_float_word(state, value, binary32));
+  return true;
+}
+
+static bool cod_llvm_widen_float(cod_llvm_construction *state, cod_llvm_command command) {
+  const size_t slots = state->units[state->unit_index].slots;
+  if (command.a >= slots || command.b >= slots || command.c > 1 ||
+      (command.d != 32 && command.d != 64) || (command.c == 1 && command.d != 64)) return false;
+  LLVMBuilderRef builder = state->session->builder;
+  LLVMContextRef context = state->session->context;
+  LLVMValueRef input = cod_llvm_read_word(state, command.b);
+  const bool binary32 = command.d == 32;
+  LLVMTypeRef output = binary32 ? LLVMFloatTypeInContext(context) : LLVMDoubleTypeInContext(context);
+  LLVMValueRef value = command.c == 1 ? LLVMBuildFPExt(builder, cod_llvm_float32(state, input), output, "")
+                                       : LLVMBuildUIToFP(builder, input, output, "");
+  cod_llvm_write_word(state, command.a, cod_llvm_float_word(state, value, binary32));
   return true;
 }
 
@@ -976,7 +1055,10 @@ static bool cod_llvm_build_entry(cod_llvm_construction *state, size_t start, cod
   for (unsigned i = 0; i < shape.inputs; ++i) {
     const cod_llvm_command input = cod_llvm_word_record(unit->records, start + 1 + i);
     if (input.opcode != COD_LLVM_NATIVE_ENTRY_PARAMETER || input.b || input.c || input.d) return false;
-    LLVMTypeRef type = input.a ? cod_llvm_native_scalar(state, input.a) : state->pointer;
+    LLVMTypeRef type;
+    if (input.a == 32) type = LLVMFloatTypeInContext(state->session->context);
+    else if (input.a == 64) type = LLVMDoubleTypeInContext(state->session->context);
+    else type = input.a ? cod_llvm_native_scalar(state, input.a) : state->pointer;
     if (!type) return false;
     state->native_parameters[i] = type;
   }
@@ -1002,8 +1084,12 @@ static bool cod_llvm_build_entry(cod_llvm_construction *state, size_t start, cod
     LLVMTypeRef type = state->native_parameters[i];
     if (type == LLVMInt8TypeInContext(context))
       LLVMAddAttributeAtIndex(bridge, i + 1, LLVMCreateEnumAttribute(context, zext, 0));
-    state->arguments[i] = type == state->pointer ? LLVMBuildPtrToInt(builder, input, state->word, "")
-        : type == state->word ? input : LLVMBuildZExt(builder, input, state->word, "");
+    const bool binary32 = type == LLVMFloatTypeInContext(context);
+    if (binary32 || type == LLVMDoubleTypeInContext(context))
+      state->arguments[i] = cod_llvm_float_word(state, input, binary32);
+    else
+      state->arguments[i] = type == state->pointer ? LLVMBuildPtrToInt(builder, input, state->word, "")
+          : type == state->word ? input : LLVMBuildZExt(builder, input, state->word, "");
   }
   LLVMValueRef outcome = LLVMBuildCall2(builder, LLVMGlobalGetValueType(body->value), body->value,
       state->arguments, shape.inputs, "");
@@ -1790,7 +1876,7 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
       if (c == 0) {
         LLVMValueRef minimum = cod_llvm_word(state, UINT64_C(1) << 63);
         LLVMValueRef overflow = LLVMBuildICmp(builder, LLVMIntEQ, input, minimum, "");
-        status = LLVMBuildSelect(builder, overflow, cod_llvm_word(state, cod_llvm_fatal_category(COD_LLVM_FAULT_I64_NEGATE)),
+        status = LLVMBuildSelect(builder, overflow, cod_llvm_word(state, cod_llvm_fatal_category(COD_LLVM_FAULT_I64_SUBTRACT)),
                                  status, "");
         result = LLVMBuildNeg(builder, input, "");
       } else {
@@ -2027,7 +2113,17 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
     case COD_LLVM_U32_MULTIPLY:
     case COD_LLVM_U32_DIVIDE:
     case COD_LLVM_U32_REMAINDER:
+    case COD_LLVM_I64_ADD:
+    case COD_LLVM_I64_SUBTRACT:
+    case COD_LLVM_I64_MULTIPLY:
+    case COD_LLVM_I64_DIVIDE:
+    case COD_LLVM_I64_REMAINDER:
       return cod_llvm_checked_arithmetic(state, command);
+    case COD_LLVM_F32_ARITHMETIC:
+    case COD_LLVM_F64_ARITHMETIC:
+      return cod_llvm_float_arithmetic(state, command);
+    case COD_LLVM_WIDEN_FLOAT:
+      return cod_llvm_widen_float(state, command);
     case COD_LLVM_PARAMETER:
       if (a >= slots || b >= LLVMCountParams(state->current)) return false;
       cod_llvm_write_word(state, a, LLVMGetParam(state->current, (unsigned)b));
