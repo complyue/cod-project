@@ -47,7 +47,8 @@ typedef enum cod_llvm_command_kind {
   COD_LLVM_LOAD_U32, COD_LLVM_STORE_U32, COD_LLVM_REGION_TEXT_CREATE,
   COD_LLVM_DBMR_SCHEMA, COD_LLVM_DBMR_SHAPE, COD_LLVM_DBMR_GEOMETRY, COD_LLVM_DBMR_DEFINITION,
   COD_LLVM_DBMR_FIELD, COD_LLVM_DBMR_MEMBER, COD_LLVM_DBMR_OPEN, COD_LLVM_DBMR_PUBLISH,
-  COD_LLVM_ARRAY_LITERAL, COD_LLVM_ARRAY_LITERAL_ELEMENT, COD_LLVM_ARRAY_LITERAL_TEXT
+  COD_LLVM_ARRAY_LITERAL, COD_LLVM_ARRAY_LITERAL_ELEMENT, COD_LLVM_ARRAY_LITERAL_TEXT,
+  COD_LLVM_BOUNDS_COMPACT, COD_LLVM_BOUNDS_COPY, COD_LLVM_BOUNDS_STORE, COD_LLVM_BOUNDS_LOAD
 } cod_llvm_command_kind;
 
 /* DBMR_SCHEMA defines both immutable width descriptors under module-wide ID a.
@@ -178,12 +179,22 @@ typedef enum cod_llvm_actor_completion_operation {
    source, and RELEASE vacates and drops any live owner in its operand.
    DEFER_AGGREGATE writes the acquired owner to a and the failure category
    to c for the member count in b. DEFER_RETAIN takes that owner slot, a
-   body (0) or member (1) operand, adjacent category and site slots at c,
+   body (0) or member (1) operand, category, site and bounds words at c,
    and the holder owner slot d, vacating the latter after transfer.
    NAME associates a category and unit-relative byte with a one-based
    retained raw spelling. It contributes diagnostic metadata only. */
 #define COD_LLVM_PENDING_EXCEPTION_OWNER 8u
 #define COD_LLVM_CALL_EXCEPTION_OWNER 9u
+
+/* COMPACT reads the requested index from a and available count from b.
+   COPY moves the active payload from group b to group a. STORE/LOAD move
+   between group a and the record at b, at word offset c. The compact result
+   carries the first two words only. The full range adds start, step and its
+   format to the same groups, independent of the protected transfer target. */
+#define COD_LLVM_PENDING_BOUNDS 10u
+#define COD_LLVM_CALL_BOUNDS 15u
+#define COD_LLVM_COMPACT_BOUNDS_WORDS 2u
+#define COD_LLVM_MAX_BOUNDS_WORDS 5u
 
 /* DEFER_RECORD writes the allocated record to a, takes a constant word
    count in b and writes the failure category to c. DEFER_FREE uses a. */

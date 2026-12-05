@@ -273,7 +273,9 @@ Use a wildcard arm with explicit `fallthrough` to run an action and resume match
 
 The seed and checked booter recognize the quoted delimiters around an ordinary statement guard. They skip the wrapper and parse the enclosed statements once in their surrounding scope. This applies to imported generic bodies and all booter output routes. An ordinary syntax error or unresolved name in the body is diagnosed under either option setting. The booter separately honors `--no-bounds-checks` for generated builtin array checks.
 
-The seed accepts `throw IndexOutOfBoundsError(index, length)` with two positional unsigned count operands. The operands run in order. A caught throw follows ordinary cleanup, and an escaping throw reports the original site, index and logical length. The checked booter's authored throw and the bundled vector guard still need delivery. [Bootstrap readers](../../../design/TypeLevelProgramming.md#bootstrap-and-production-compilers) · [Bounds failure policy](../../../design/ExceptionControl.md#unchecked-bounds-exceptions-and-optional-checks)
+The seed accepts `throw IndexOutOfBoundsError(index, length)` with two positional unsigned count operands. The operands run in order. A caught throw follows ordinary cleanup, and an escaping throw reports the original site, index and logical length.
+
+The checked booter's generated bounds checks preserve the requested index and available count through calls, rethrows, deferred aggregation and startup cleanup. An uncaught occurrence reports the original site and its zero-based domain `0 .. count`. The protected callback destination and any additional native shutdown diagnostic travel independently. The checked booter's authored throw, the bundled vector guard and the bounded-range constructor still need delivery. [Bootstrap readers](../../../design/TypeLevelProgramming.md#bootstrap-and-production-compilers) · [Bounds failure policy](../../../design/ExceptionControl.md#unchecked-bounds-exceptions-and-optional-checks)
 
 <a id="array-size-and-fixed-addition-views"></a>
 ### Array size and fixed arithmetic views

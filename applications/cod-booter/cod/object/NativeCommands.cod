@@ -234,6 +234,10 @@ export func dbmr_publish() -> UInt8 { return 116:UInt8 }
 export func array_literal() -> UInt8 { return 117:UInt8 }
 export func array_literal_element() -> UInt8 { return 118:UInt8 }
 export func array_literal_text() -> UInt8 { return 119:UInt8 }
+export func compact_bounds_failure() -> UInt8 { return 120:UInt8 }
+export func copy_bounds_failure() -> UInt8 { return 121:UInt8 }
+export func store_bounds_failure() -> UInt8 { return 122:UInt8 }
+export func load_bounds_failure() -> UInt8 { return 123:UInt8 }
 
 # Marker for a canonical builtin name in a DBMR descriptor operand.
 export func dbmr_builtin_name_base() -> UInt64 { return 9223372036854775808:UInt64 }
@@ -263,7 +267,12 @@ export func arithmetic_fault() -> UInt64 { return 6:UInt64; }
 export func pending_target() -> UInt64 { return 7:UInt64; }
 export func pending_exception_owner() -> UInt64 { return 8:UInt64; }
 export func call_exception_owner() -> UInt64 { return 9:UInt64; }
-export func slot(node:UInt64) -> UInt64 { return node + 10:UInt64; }
+# The compact payload stores the index and count. The remaining words
+# are reserved for the lower bound, step and range format when present.
+export func bounds_words() -> UInt64 { return 5:UInt64 }
+export func pending_bounds() -> UInt64 { return 10:UInt64 }
+export func call_bounds() -> UInt64 { return pending_bounds() + bounds_words() }
+export func slot(node:UInt64) -> UInt64 { return node + call_bounds() + bounds_words() }
 
 # Before native verification, storage operations and binding facts can carry
 # the relevant construction or declaration index plus one in c and source node in d.
