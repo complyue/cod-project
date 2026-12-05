@@ -105,9 +105,12 @@ enum cod_lang_bounds_format {
     COD_LANG_BOUNDS_SIGNED_COORDINATE = 4,
     COD_LANG_BOUNDS_SIGNED_STEP = 8,
     COD_LANG_BOUNDS_SIGNED_INDEX = 16,
+    COD_LANG_BOUNDS_STEP_FREE = 32,
 };
 void cod_lang_report_index_bounds(uint64_t index, uint64_t stop, uint64_t start,
                                  uint64_t step, uint64_t format);
+COD_RUNTIME_NORETURN void cod_lang_uncaught_index_range(const char *name, uint64_t site, uint64_t index,
+                                                       uint64_t stop, uint64_t start, uint64_t step, uint64_t format);
 void cod_lang_retain_deferred_failure_range(void *aggregate, uint64_t position, uint64_t category, uint64_t site,
                                             uint64_t requested, uint64_t available, uint64_t cause, void *owner,
                                             uint64_t object, uint64_t start, uint64_t step, uint64_t format);

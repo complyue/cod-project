@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Report step-free Range bounds in both bootstrap compilers
+
+<a id="k-step-free-logical-bounds-20261205"></a>
+**K-STEP-FREE-LOGICAL-BOUNDS-20261205.** The seed and checked booter accept a bounded step-free Range directly or from a local value in an authored bounds error. The sheet reader reports row 100 against `101 ..= 120` and a handler can still read its backing slot. Linked controls preserve ordered preparation, signed and maximum coordinates, local snapshots, rethrow and deferred aggregation. Explicit steps and omitted endpoints read as distinct Slice syntax. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#quoted-statement-guards-in-bootstrap) · [P-871](design/DesignAuthorityRegistry.md#p-871) · [P-872](design/DesignAuthorityRegistry.md#p-872)
+
 ## 2026-12-05 — Pass readonly record loans to eager arithmetic methods
 
 <a id="k-borrowed-arithmetic-operands-20261205"></a>

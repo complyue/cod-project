@@ -1892,6 +1892,13 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
       cod_llvm_write_word(state, d, status);
       return true;
     }
+    case COD_LLVM_SIGN_EXTEND_I32: {
+      if (a >= slots || b >= slots || c || d) return false;
+      LLVMTypeRef type = LLVMInt32TypeInContext(state->session->context);
+      LLVMValueRef bits = LLVMBuildTrunc(builder, cod_llvm_read_word(state, b), type, "");
+      cod_llvm_write_word(state, a, LLVMBuildSExt(builder, bits, state->word, ""));
+      return true;
+    }
     case COD_LLVM_ADVANCE_WORDS: {
       if (a >= slots || b >= slots || c >= slots || d == 0 || d > PTRDIFF_MAX / sizeof(uint64_t)) return false;
       LLVMValueRef base = cod_llvm_read_address(state, b);

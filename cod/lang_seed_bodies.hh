@@ -882,6 +882,7 @@ class BodyExtraction {
 
   const Declarations &declarations_;
   const bool bounds_checks_;
+  bool range_failures_ = false;
   std::optional<SymbolBindings> retained_replay_symbols_;
   CallCompletions completion_guards_;
   std::vector<CallCompletions::EnteredCall> here_exit_calls_;
@@ -8017,17 +8018,42 @@ class BodyExtraction {
           selected->second.identity == exception_id(ExceptionCategory::index_out_of_bounds);
     }
 
+    CheckedOperation bounded_range(const Expression &source) {
+      const auto &start = ordinary_operand(*source.children[0], OperandUse::ordinary_argument);
+      if (start.type == Type::never) return abrupt_place();
+      const auto &stop = ordinary_operand(*source.children[1], OperandUse::ordinary_argument);
+      if (stop.type == Type::never) return abrupt_place();
+      const auto coordinate = widens(start.type, stop.type) ? stop.type : start.type;
+      expect(fixed_integer(brand_backing(coordinate)) && coordinate.kind != Type::opaque_brand &&
+                 widens(start.type, coordinate) && widens(stop.type, coordinate),
+             source.at, "bounded range endpoints require a common integer coordinate type");
+      CheckedOperation result;
+      result.type = extraction_.nominal_layouts_.range_type(coordinate);
+      bind_bits_result(result.type, result);
+      return result;
+    }
+
     CheckedOperation throw_bounds_error(const Expression &source) {
       expect(source.children.size() == 2 && !source.has_here_body() &&
           std::ranges::none_of(source.children, [](const auto &argument) {
             return argument->spread || argument->checked_ref_argument || argument->kind == Kind::named_argument;
-          }), source.at, "IndexOutOfBoundsError requires two positional UInt64 operands");
+          }), source.at, "IndexOutOfBoundsError requires an index and a length or bounded range");
       auto result = abrupt_place();
-      result.throws_bounds_error = true;
-      for (const auto &argument : source.children) {
-        const auto &value = ordinary_operand(*argument, OperandUse::ordinary_argument);
-        if (value.type == Type::never) return result;
-        takes_value(value, Type::uint64, argument->at);
+      using Failure = CheckedOperation::BoundsFailure;
+      result.bounds_failure = Failure::compact;
+      const auto &index = ordinary_operand(*source.children[0], OperandUse::ordinary_argument);
+      if (index.type == Type::never) return result;
+      const auto &domain = ordinary_operand(*source.children[1], OperandUse::ordinary_argument);
+      if (domain.type == Type::never) return result;
+      if (declarations().bounded_range(domain.type)) {
+        const auto &fields = declarations().schemas.at(domain.type.identity).fields;
+        takes_value(index, fields[0].type, source.children[0]->at);
+        takes_payload(domain, domain.type, source.children[1]->at);
+        result.bounds_failure = Failure::range;
+        extraction_.range_failures_ = true;
+      } else {
+        takes_value(index, Type::uint64, source.children[0]->at);
+        takes_value(domain, Type::uint64, source.children[1]->at);
       }
       record_exception_departure(ExceptionCategory::index_out_of_bounds);
       return result;
@@ -11287,6 +11313,8 @@ class BodyExtraction {
         }
         return bind_conditional_arms(expr, returning, discard_iteration_result, discard_statement_guard, result_context);
       }
+      case Kind::range_value: return bounded_range(expr);
+      case Kind::slice_value: implementation_gap(expr.at, "seed does not yet represent Slice values");
       case Kind::range_for: {
         auto header = prepare_range_bounds(expr);
         if (header.type == Type::never) return header;
@@ -14375,6 +14403,7 @@ public:
     const auto [graph, completions] = extraction.freeze_dependencies(executable, results);
     const auto dependencies = graph.complete();
     auto program = std::move(declarations.declarations_);
+    program.range_failures = extraction.range_failures_;
     extraction.seal(program, executable, emitted_plans, results, cases, dependencies, graph.family_nodes, completions);
     return {std::move(declarations.source_), std::move(program)};
   }

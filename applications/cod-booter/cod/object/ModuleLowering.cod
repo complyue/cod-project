@@ -1,7 +1,12 @@
 using "./NativeCommands.cod" { checked_i64_add, checked_i64_subtract, checked_i64_multiply,
     checked_i64_divide, checked_i64_remainder, f32_arithmetic, f64_arithmetic, widen_float };
 using "./../semantics/OperandChecking.cod" { scalar_i64, scalar_f32, scalar_f64 };
-using "./NativeCommands.cod" { compact_bounds_failure, copy_bounds_failure, store_bounds_failure, load_bounds_failure, bounds_words, pending_bounds, call_bounds, negate_word };
+using "./NativeCommands.cod" {
+    compact_bounds_failure, range_bounds_failure, copy_bounds_failure, store_bounds_failure, load_bounds_failure,
+    bounds_words, pending_bounds, call_bounds, negate_word, sign_extend_i32,
+};
+using "./../syntax/ParserStorage.cod" { BoundedRangeSites, inspect_bounded_range, ExprPayload { BoundedRangeExpression } };
+using "./../semantics/OperandChecking.cod" { bounded_range_value, signed_integer_kind, scalar_i32 };
 using "./../semantics/OperandChecking.cod" { builtin_prefix_operation, negation_float_width };
 using "./InitializationChecking.cod" publish_initialization_commands;
 using "./DbmrObjectPlan.cod" { DbmrRecipes, DbmrOperationPlan, DbmrOperationPlans, first_dbmr_operation, prepare_dbmr_operations };
@@ -3804,6 +3809,16 @@ func lower_binding(nodes:const ExprNodes in N, names:const NameBindings in B, li
                    plan:NativePlan in P, state:LoweringState in R, at:UInt64, binding:const LocalBindingSites in I) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R, const owner I} {
     val initializer <- binding.initializer;
+    if (facts[at].kind == bounded_range_value()) {
+        lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, initializer);
+        if (!state.live || plan.diagnostic != 0:UInt8) return;
+        emit(code, plan, allocate_words(), slot(at), range_value_words());
+        for (word in 0:UInt64 .. range_value_words()) {
+            emit(code, plan, store_target(), descriptor_word(code, plan, slot(at), word),
+                descriptor_load(code, plan, slot(initializer), word))
+        };
+        return
+    };
     if (facts[at].kind == typed_raw_target()) {
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, initializer);
         if (!state.live || plan.diagnostic != 0:UInt8) return;
@@ -5217,6 +5232,44 @@ func lower_fitted_initializer(nodes:const ExprNodes in N, names:const NameBindin
         16:UInt64, stride, layout, packed, no_node(), layout != no_node())
 }
 
+func range_value_words() -> UInt64 { return 3:UInt64 }
+
+# The interval retains its two coordinates and endpoint convention.
+func lower_bounded_range(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64) -> void
+    where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
+        owner C, owner P, owner R} {
+    ref range = make BoundedRangeSites { start <- no_node(); stop <- no_node(); stop_inclusive <- false; };
+    if (!inspect_bounded_range(nodes, state.syntax_revision, state.syntax_used, at, range)) {
+        plan.diagnostic <- invalid_native_module();
+        return
+    };
+    lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, range.start);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, range.stop);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    emit(code, plan, allocate_words(), slot(at), range_value_words());
+    val word <- new_slot(plan);
+    read_range_word(facts, code, plan, range.start, word);
+    emit(code, plan, store_target(), slot(at), word);
+    read_range_word(facts, code, plan, range.stop, word);
+    emit(code, plan, store_target(), descriptor_word(code, plan, slot(at), 1:UInt64), word);
+    val signed_coordinate <- signed_integer_kind(facts[at].range_coordinate) ||
+        signed_integer_kind(scalar_representation(facts, range.start)) ||
+        signed_integer_kind(scalar_representation(facts, range.stop));
+    val format <- 33:UInt64 + (if (range.stop_inclusive) { 2:UInt64 } else { 0:UInt64 }) +
+        (if (signed_coordinate) { 4:UInt64 } else { 0:UInt64 });
+    emit(code, plan, word_constant(), word, format);
+    emit(code, plan, store_target(), descriptor_word(code, plan, slot(at), 2:UInt64), word)
+}
+
+func read_range_word(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
+    operand:UInt64, output:UInt64) -> void where {const owner F, owner C, owner P} {
+    val opcode <- if (scalar_representation(facts, operand) == scalar_i32()) { sign_extend_i32() } else { copy_word() };
+    emit(code, plan, opcode, output, slot(operand))
+}
+
 func raise_compact_bounds(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
     index:UInt64, count:UInt64, source_offset:UInt64) -> void where {owner C, owner P, owner R} {
     source_failure(code, plan, index_out_of_bounds_identity(), source_offset);
@@ -5241,14 +5294,38 @@ func lower_raise_value(nodes:const ExprNodes in N, names:const NameBindings in B
     };
     val first <- first_bounds_argument(nodes, state.syntax_revision, state.syntax_used, call.arguments);
     if (first == no_node()) { plan.diagnostic <- invalid_native_module(); return };
-    prepare_arguments(nodes, names, links, interfaces, facts, sites, code, plan, state, first, false);
+    val index <- ordinary_argument_value(nodes, state.syntax_used, state.syntax_revision, first);
+    val domain <- ordinary_argument_value(nodes, state.syntax_used, state.syntax_revision, call.arguments);
+    if (index >= constructor || domain >= constructor) { plan.diagnostic <- invalid_native_module(); return };
+    val uses_range <- facts[domain].kind == bounded_range_value();
+    if (uses_range || facts[domain].kind == never_result()) {
+        lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, index);
+        if (!state.live || plan.diagnostic != 0:UInt8) return;
+        lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, domain)
+    } else {
+        prepare_arguments(nodes, names, links, interfaces, facts, sites, code, plan, state, first, false)
+    };
     if (!state.live || plan.diagnostic != 0:UInt8) return;
     val source_offset <- syntax_first(nodes, state.syntax_used, at);
     val name <- ungrouped(nodes, state.syntax_revision, constructor, call.callee);
     command(code, plan, exception_name(), index_out_of_bounds_identity(), source_offset,
         syntax_first(nodes, state.syntax_used, name), syntax_past(nodes, state.syntax_used, name));
     plan.exception_names <- plan.exception_names + 1:UInt64;
-    raise_compact_bounds(code, plan, state, slot(first), slot(call.arguments), source_offset)
+    if (!uses_range) {
+        raise_compact_bounds(code, plan, state, slot(first), slot(call.arguments), source_offset);
+        return
+    };
+    val payload <- new_slot(plan);
+    for (unused in 1:UInt64 .. bounds_words()) { new_slot(plan):void };
+    read_range_word(facts, code, plan, index, payload);
+    emit(code, plan, copy_word(), payload + 1:UInt64, descriptor_load(code, plan, slot(domain), 1:UInt64));
+    emit(code, plan, copy_word(), payload + 2:UInt64, descriptor_load(code, plan, slot(domain), 0:UInt64));
+    emit(code, plan, word_constant(), payload + 3:UInt64, 0:UInt64);
+    emit(code, plan, copy_word(), payload + 4:UInt64, descriptor_load(code, plan, slot(domain), 2:UInt64));
+    val signed_index <- if (signed_integer_kind(scalar_representation(facts, index))) { 16:UInt64 } else { 0:UInt64 };
+    source_failure(code, plan, index_out_of_bounds_identity(), source_offset);
+    emit(code, plan, range_bounds_failure(), payload, signed_index);
+    finish_block(code, plan, state, state.exception_target)
 }
 
 func guard_bounds(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
@@ -6851,6 +6928,11 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
     val declaration <- names[at].declaration;
     val captured <- captured_place(code, plan, state, at);
+    if (facts[at].kind == bounded_range_value()) {
+        if (captured == no_node()) { emit(code, plan, copy_word(), slot(at), slot(declaration)) }
+        else { emit(code, plan, load_target(), slot(at), captured) };
+        return
+    };
     if (captured != no_node() && (lexical_record_place(facts, state, at) ||
         (immutable_text_kind(facts[at].kind) && region_controller(state, facts[at].owner) != no_node()))) {
         plan.node <- at;
@@ -6958,7 +7040,7 @@ func lower_group(nodes:const ExprNodes in N, names:const NameBindings in B, link
         facts[at].kind == null_literal() || facts[at].kind == source_sum_target() || facts[at].kind == independent_sum_bits() ||
         facts[at].kind == source_product_loan() || facts[at].kind == independent_product_bits() ||
         facts[at].kind == generic_member_loan() || facts[at].kind == source_array_loan() || facts[at].kind == source_handle_loan() ||
-        facts[at].kind == typed_raw_target() || extent_descriptor(facts[at].kind)) {
+        facts[at].kind == typed_raw_target() || extent_descriptor(facts[at].kind) || facts[at].kind == bounded_range_value()) {
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, inside);
         if (state.live) { emit(code, plan, copy_word(), slot(at), slot(inside)) };
         return
@@ -7810,6 +7892,10 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 (RangeLoop) -> {
                     lower_range(nodes, names, links, interfaces, facts, sites, code, plan, state, at);
                     return;
+                };
+                (BoundedRangeExpression) -> {
+                    lower_bounded_range(nodes, names, links, interfaces, facts, sites, code, plan, state, at);
+                    return
                 };
                 (NameReference) -> {
                     lower_bound_name(nodes, names, links, interfaces, facts, sites, code, plan, state, at);

@@ -238,6 +238,7 @@ export func compact_bounds_failure() -> UInt8 { return 120:UInt8 }
 export func copy_bounds_failure() -> UInt8 { return 121:UInt8 }
 export func store_bounds_failure() -> UInt8 { return 122:UInt8 }
 export func load_bounds_failure() -> UInt8 { return 123:UInt8 }
+export func range_bounds_failure() -> UInt8 { return 124:UInt8 }
 export func negate_word() -> UInt8 { return 125:UInt8 }
 export func checked_i64_add() -> UInt8 { return 126:UInt8 }
 export func checked_i64_subtract() -> UInt8 { return 127:UInt8 }
@@ -247,6 +248,7 @@ export func checked_i64_remainder() -> UInt8 { return 130:UInt8 }
 export func f32_arithmetic() -> UInt8 { return 131:UInt8 }
 export func f64_arithmetic() -> UInt8 { return 132:UInt8 }
 export func widen_float() -> UInt8 { return 133:UInt8 }
+export func sign_extend_i32() -> UInt8 { return 134:UInt8 }
 
 # Marker for a canonical builtin name in a DBMR descriptor operand.
 export func dbmr_builtin_name_base() -> UInt64 { return 9223372036854775808:UInt64 }

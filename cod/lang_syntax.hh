@@ -414,7 +414,7 @@ struct OwnerRootView {
 
 struct Expression {
   enum class Kind { integer, real, boolean, name, symbol, unary, binary, call, value_call, perform, behave, effect,
-                    block, grouped, conditional, return_test, field, range_for, index, null_ref,
+                    block, grouped, conditional, return_test, field, range_value, slice_value, range_for, index, null_ref,
                     try_scope, handler, raise, return_value, deferred, make_region, touch, effect_group, transfer,
                     augmented_transfer, procedure_effect, predicate_assertion,
                     pointer_group, pointer, bare_ref_slot, init_reserved, rebind, region_binding, callable, alias, capture_owner,
@@ -684,15 +684,16 @@ inline bool identity_operation(std::string_view op) { return op == "is" || op ==
 
 inline constexpr int endpoint_precedence = 1;
 inline constexpr int composition_precedence = 2;
-inline constexpr int unary_precedence = 9;
+inline constexpr int range_precedence = 7;
+inline constexpr int unary_precedence = 10;
 
 inline int binary_precedence(std::string_view op) {
   if (op == "||") return 3;
   if (op == "&&") return 4;
   if (op == "==" || op == "!=" || op == "isa" || identity_operation(op)) return 5;
   if (op == "<" || op == ">" || op == "<=" || op == ">=") return 6;
-  if (op == "+" || op == "-" || op == "++") return 7;
-  if (op == "*" || op == "/" || op == "%") return 8;
+  if (op == "+" || op == "-" || op == "++") return 8;
+  if (op == "*" || op == "/" || op == "%") return 9;
   return -1;
 }
 
@@ -2599,9 +2600,10 @@ class Parser {
       expect("(");
       auto expr = make(Expression::Kind::range_for, value_name());
       expect("in");
-      expr->children.push_back(expression());
-      expect("..");
-      expr->children.push_back(expression());
+      auto domain = expression();
+      if (domain->kind != Expression::Kind::range_value || domain->text != ".." || domain->children.size() != 2)
+        fail(domain->at, "seed range loops require a half-open interval with the default step");
+      expr->children = std::move(domain->children);
       expect(")");
       expr->children.push_back(block());
       if (take("else")) expr->children.push_back(block());
@@ -2853,11 +2855,32 @@ class Parser {
     }
     return node;
   }
+  Expr selector_value(const Token &token, Expr start, HereAttachment attachment, bool owner_projection) {
+    using K = Expression::Kind;
+    auto selector = make(start ? K::range_value : K::slice_value, token);
+    if (start) selector->children.push_back(std::move(start));
+    if (is("by") || is(",") || is(")") || is("]") || is("}") || is(";") || peek().kind == TokenKind::end)
+      selector->kind = K::slice_value;
+    else
+      selector->children.push_back(expression(range_precedence + 1, attachment, owner_projection));
+    if (take("by")) {
+      selector->kind = K::slice_value;
+      selector->children.push_back(expression(range_precedence + 1, attachment, owner_projection));
+    }
+    return finish(std::move(selector));
+  }
+
   Expr expression_impl(int minimum, HereAttachment attachment, bool owner_projection, Expr prefix) {
     const bool attach = attachment == HereAttachment::immediate;
     const bool pipeline_operand = attachment == HereAttachment::pipeline_body;
     const bool field_initializer = static_cast<bool>(prefix);
-    auto left = prefix ? std::move(prefix) : primary(attachment, owner_projection);
+    auto left = std::move(prefix);
+    if (!left) {
+      if (minimum <= range_precedence && (is("..") || is("..=")))
+        left = selector_value(tokens_[cursor_++], nullptr, attachment, owner_projection);
+      else
+        left = primary(attachment, owner_projection);
+    }
     while (true) {
       if (attach && accepts_supplied_body(*left) && (is("{") || here_header())) {
         trailing_body(*left);
@@ -2904,6 +2927,13 @@ class Parser {
       } else break;
     }
     while (true) {
+      if (minimum <= range_precedence && (is("..") || is("..="))) {
+        const auto token = tokens_[cursor_++];
+        if (left->kind == Expression::Kind::range_value || left->kind == Expression::Kind::slice_value)
+          fail(token.at, "range operators cannot be chained");
+        left = selector_value(token, std::move(left), attachment, owner_projection);
+        continue;
+      }
       const auto spelling = infix_spelling(peek());
       const auto precedence = binary_precedence(spelling);
       if (precedence < minimum) break;

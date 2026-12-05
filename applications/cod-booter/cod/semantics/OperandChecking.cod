@@ -75,7 +75,7 @@ using "./../syntax/ParserStorage.cod" { DirectInvocationSyntax { DirectInvocatio
 using "./../SourceStorage.cod" SourceBytes;
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./../syntax/ParserStorage.cod" ExprPayload {
-    IntegerLiteral, TypedIntegerLiteral, DecimalLiteral, CheckedTypeAssertion, NameReference, Call, EmptyCall, ReturnValue, ReturnVoid, RangeHeader, RangeLoop, Parenthesized,
+    IntegerLiteral, TypedIntegerLiteral, DecimalLiteral, CheckedTypeAssertion, NameReference, Call, EmptyCall, ReturnValue, ReturnVoid, RangeHeader, RangeLoop, BoundedRangeExpression, SliceExpression, Parenthesized,
     BooleanLiteral, TextLiteral, NullLiteral, DiscardedExpression, BreakValue, BreakVoid, CaseFallthrough,
     CaseFailure, RaiseValue, RaisePending, NamedThrow, PredicateAssertion, ReturningCondition,
     ScopedProcedureDefinition, BindSymbolEffect, BlockItem,
@@ -117,6 +117,7 @@ using "./../syntax/ParserStorage.cod" {
     CaseSites, inspect_case, AssertionSites, inspect_type_assertion, MembershipSites, inspect_type_membership, module_tail,
     reserves_storage, checked_ref_argument,
     RangeBounds, RangeSites, inspect_range_header, inspect_range_loop,
+    BoundedRangeSites, inspect_bounded_range,
     inspect_logical, LogicalSites, boolean_literal, unequal_words,
     ungrouped, native_installation_input, IndexSites, inspect_index_selection,
     BoundHandleSites, inspect_handle_binding,
@@ -285,6 +286,7 @@ export data OperandFact {
     target_presence:UInt8,
     constant_value:UInt8,
     range_shape:LiteralRange,
+    range_coordinate:UInt8,
     scalar_backing:UInt8,
     generic_operand:GenericOperand,
     owner_requirement:OwnerRequirement,
@@ -918,7 +920,7 @@ func pending_return_operand() -> UInt8 { return 28:UInt8 }
 export func function_value_result() -> UInt8 { return 29:UInt8 }
 func ambient_native_operand() -> UInt8 { return 30:UInt8 }
 export func scalar_i64() -> UInt8 { return 31:UInt8 }
-func scalar_i32() -> UInt8 { return 32:UInt8 }
+export func scalar_i32() -> UInt8 { return 32:UInt8 }
 export func erased_extent() -> UInt8 { return 33:UInt8 }
 export func fitted_extent() -> UInt8 { return 34:UInt8 }
 func unresolved_array_literal() -> UInt8 { return 35:UInt8 }
@@ -927,6 +929,7 @@ export func scalar_f64() -> UInt8 { return 37:UInt8 }
 export func unresolved_decimal() -> UInt8 { return 38:UInt8 }
 export func typed_raw_target() -> UInt8 { return 39:UInt8 }
 func raw_array_layout_head() -> UInt8 { return 40:UInt8 }
+export func bounded_range_value() -> UInt8 { return 41:UInt8 }
 func unproved_generic_body() -> UInt8 { return 167:UInt8 }
 
 func nominal_source_loan(kind:UInt8) -> bool {
@@ -949,7 +952,7 @@ export func scalar_kind(kind:UInt8) -> bool {
 
 func floating_scalar(kind:UInt8) -> bool { return kind == scalar_f32() || kind == scalar_f64() }
 
-func signed_integer_kind(kind:UInt8) -> bool {
+export func signed_integer_kind(kind:UInt8) -> bool {
     return kind == scalar_i64() || kind == scalar_i32()
 }
 
@@ -1014,6 +1017,7 @@ func static_owner_mismatch() -> UInt8 { return 244:UInt8; }
 func array_literal_needs_constant() -> UInt8 { return 245:UInt8 }
 func array_literal_needs_element_type() -> UInt8 { return 246:UInt8 }
 func array_literal_index_limit() -> UInt8 { return 247:UInt8 }
+func unsupported_slice_value() -> UInt8 { return 249:UInt8 }
 export func expected_writable_place() -> UInt8 { return 7:UInt8; }
 export func unproved_nonnull_borrow() -> UInt8 { return 8:UInt8; }
 export func wrong_argument_count() -> UInt8 { return 9:UInt8; }
@@ -1093,6 +1097,7 @@ func set_fact(facts:OperandFacts in F, at:UInt64, kind:UInt8, reception:UInt8,
     facts[at].checked_exception <- checked_exception;
     facts[at].identity_module <- 0:UInt64;
     facts[at].scalar_backing <- 0:UInt8;
+    facts[at].range_coordinate <- 0:UInt8;
     set_case_place_requires_read(facts, at, false);
     facts[at].case_receipt <- no_node();
     val checks <- facts[at].operation_checks;
@@ -1129,6 +1134,7 @@ func copy_fact(facts:OperandFacts in F, destination:UInt64, source:UInt64) -> vo
              facts[source].identity, facts[source].checked_exception);
     facts[destination].identity_module <- facts[source].identity_module;
     facts[destination].scalar_backing <- facts[source].scalar_backing;
+    facts[destination].range_coordinate <- facts[source].range_coordinate;
     set_case_place_requires_read(facts, destination, case_place_requires_read(facts, source));
     facts[destination].array_scalar <- facts[source].array_scalar;
     facts[destination].array_intrinsic <- facts[source].array_intrinsic;
@@ -2229,6 +2235,14 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
          !(case views[native_owner] of { BoundHandleLoan -> true; _ -> false }))) return native_loan_required();
     val required_owner <- if (intrinsic) { native_owner } else {
         if (binding.owner_name == no_node()) { no_node() } else { (names[binding.owner_name].declaration) }
+    };
+    if (facts[initializer].kind == bounded_range_value()) {
+        if (local.mode != ValueLocal || type_name != no_node() || required_owner != no_node())
+            return unproved_operand();
+        copy_fact(facts, at, initializer);
+        facts[at].reception <- local_place();
+        facts[at].owner <- names[at].scope;
+        return 0:UInt8
     };
     ref assertion = make ReadinessAssertionSites { operand <- no_node(); annotation <- no_node(); readonly <- false };
     if (local.mode == ReferenceLocal && inspect_ref_readiness_assertion(nodes, revision, used, initializer, assertion)) {
@@ -5370,12 +5384,69 @@ func check_bounds_constructor(nodes:const ExprNodes in N, facts:OperandFacts in 
     at:UInt64, arguments:UInt64, used:UInt64, revision:UInt64) -> UInt8 where {const owner N, owner F} {
     val first <- first_bounds_argument(nodes, revision, used, arguments);
     if (first == no_node()) return wrong_argument_count();
+    val index <- ordinary_argument_value(nodes, used, revision, first);
+    val domain <- ordinary_argument_value(nodes, used, revision, arguments);
+    if (index >= at || domain >= at) return invalid_operand_tree();
+    if (facts[domain].kind == bounded_range_value() || facts[domain].kind == never_result()) {
+        if (checked_ref_argument(nodes, first) || checked_ref_argument(nodes, arguments))
+            return checked_selection_requires_ref();
+        ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
+        if (inspect_sequence_entry(nodes, revision, used, arguments, entry) != ArgumentSequence || entry.item != domain ||
+            inspect_sequence_entry(nodes, revision, used, first, entry) != ArgumentSequence || entry.item != index)
+            return wrong_argument_count();
+        if (facts[index].kind != never_result()) {
+            val kind <- facts[index].kind;
+            val coordinate <- facts[domain].range_coordinate;
+            if (!fixed_integer_kind(scalar_representation(facts, index)) || kind == opaque_brand_type())
+                return wrong_operand_type();
+            if (facts[domain].kind != never_result() && (!range_integer_widens(kind, coordinate) ||
+                !compatible_operand_nominal(facts, index, coordinate, facts[domain].identity, facts[domain].identity_module)))
+                return wrong_operand_type();
+            val problem <- require_typed_bits(nodes, facts, index, kind);
+            if (problem != 0:UInt8) return problem
+        };
+        set_fact(facts, at, exception_type(), 0:UInt8, no_node(), index_out_of_bounds_identity(), 0:UInt8);
+        return 0:UInt8
+    };
     val index_diagnostic <- check_bounds_argument(nodes, facts, revision, used, first);
     if (index_diagnostic != 0:UInt8) return index_diagnostic;
     val count_diagnostic <- check_bounds_argument(nodes, facts, revision, used, arguments);
     if (count_diagnostic != 0:UInt8) return count_diagnostic;
     set_fact(facts, at, exception_type(), 0:UInt8, no_node(), index_out_of_bounds_identity(), 0:UInt8);
     facts[at].identity_module <- 0:UInt64;
+    return 0:UInt8
+}
+
+func range_integer_widens(source:UInt8, destination:UInt8) -> bool {
+    return source == destination || widens_unsigned(source, destination) ||
+        (destination == scalar_i64() && (source == scalar_u8() || source == scalar_u32()))
+}
+
+func check_bounded_range(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
+    used:UInt64, revision:UInt64) -> UInt8 where {const owner N, owner F} {
+    ref range = make BoundedRangeSites { start <- no_node(); stop <- no_node(); stop_inclusive <- false; };
+    if (!inspect_bounded_range(nodes, revision, used, at, range)) return invalid_operand_tree();
+    if (facts[range.start].kind == never_result() || facts[range.stop].kind == never_result()) {
+        set_result(facts, at, never_result());
+        return 0:UInt8
+    };
+    val start <- facts[range.start].kind;
+    val stop <- facts[range.stop].kind;
+    val selected <- if (range_integer_widens(start, stop)) { range.stop } else { range.start };
+    val coordinate <- facts[selected].kind;
+    if (!fixed_integer_kind(scalar_representation(facts, selected)) || coordinate == opaque_brand_type() ||
+        !range_integer_widens(start, coordinate) || !range_integer_widens(stop, coordinate) ||
+        !compatible_operand_nominal(facts, range.start, coordinate, facts[selected].identity, facts[selected].identity_module) ||
+        !compatible_operand_nominal(facts, range.stop, coordinate, facts[selected].identity, facts[selected].identity_module))
+        return wrong_operand_type();
+    val problem <- require_typed_bits(nodes, facts, range.start, start);
+    if (problem != 0:UInt8) return problem;
+    problem <- require_typed_bits(nodes, facts, range.stop, stop);
+    if (problem != 0:UInt8) return problem;
+    set_fact(facts, at, bounded_range_value(), independent_value(), no_node(), facts[selected].identity, 0:UInt8);
+    facts[at].identity_module <- facts[selected].identity_module;
+    facts[at].scalar_backing <- facts[selected].scalar_backing;
+    facts[at].range_coordinate <- coordinate;
     return 0:UInt8
 }
 
@@ -11185,7 +11256,7 @@ func check_group(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
         return 0:UInt8
     };
     if (kind == void_result() || kind == never_result() || kind == exception_type() || immutable_text_kind(kind) ||
-        kind == null_literal() || kind == fitted_extent() ||
+        kind == null_literal() || kind == fitted_extent() || kind == bounded_range_value() ||
         (kind == source_array_loan() && facts[inner].reception == borrowed_ref()) || sum_loan_result(facts, inner) ||
         borrowed_member_result(facts, inner) ||
         facts[inner].reception == nullable_ptr()) {
@@ -16532,6 +16603,8 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     };
                     return if (source_only) { 0:UInt8 } else { wrong_operand_type() }
                 };
+                (BoundedRangeExpression) -> { return check_bounded_range(nodes, facts, at, used, revision); };
+                (SliceExpression) -> { return unsupported_slice_value(); };
                 (RangeHeader) -> { return check_range_header(nodes, facts, at, used, revision); };
                 (RangeLoop) -> { return check_range_result(nodes, facts, at, used, revision); };
                 (BooleanLiteral) -> {

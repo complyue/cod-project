@@ -56,8 +56,9 @@ class LLVMEmission {
   // Private execution-local value transport. Callable environments are complete
   // scope-owned images; they are not regional-storable bits.
   enum ExceptionField { exception_category, exception_site, exception_requested, exception_available,
-                        exception_history, exception_object };
+                        exception_history, exception_object, exception_range };
   llvm::StructType *exception_ = llvm::StructType::get(context_, std::vector<llvm::Type *>(6, b_.getInt64Ty()));
+  llvm::StructType *bounds_range_ = llvm::StructType::get(context_, {b_.getInt64Ty(), b_.getInt64Ty(), b_.getInt64Ty()});
   // Custody releases the region. The object offset selects a particular exception within it.
   llvm::StructType *exception_location_ = llvm::StructType::get(context_, {b_.getPtrTy(), b_.getInt64Ty()});
   llvm::StructType *exception_header_ = llvm::StructType::get(context_, std::vector<llvm::Type *>(3, b_.getInt64Ty()));
@@ -103,6 +104,7 @@ class LLVMEmission {
   llvm::AllocaInst *case_scan_request_ = nullptr;
   unsigned case_scan_field() const { return 7 + protected_outcomes_ + owned_failures_; }
   unsigned failure_location_field() const { return protected_outcomes_ ? 8 : 7; }
+  unsigned bounds_range_field() const { return case_scan_field() + case_scope_outcomes_; }
   const CheckedProgram *program_ = nullptr;
   // Transient native parameter roles shared by declarations, calls and entry.
   struct CallLayout {
@@ -214,16 +216,16 @@ class LLVMEmission {
   // call outcomes carry a protected destination independently of local return and failure.
   template <typename T> struct CompletionState {
     T value{}, category{}, site{}, fatal{}, requested{}, available{}, cause{}, kind{}, has_return{}, transfer{};
-    T failure_owner{}, failure_object{}, result_owner{};
+    T failure_owner{}, failure_object{}, result_owner{}, bounds{};
     auto fields() const {
       return std::array{value, category, site, fatal, requested, available, cause, kind, has_return,
-                        transfer, failure_owner, failure_object, result_owner};
+                        transfer, failure_owner, failure_object, result_owner, bounds};
     }
     template <typename Transform> auto transform(const Transform &apply) const {
       return CompletionState<decltype(apply(value))>{apply(value), apply(category), apply(site), apply(fatal),
           apply(requested), apply(available), apply(cause), apply(kind), apply(has_return), transfer ? apply(transfer) : nullptr,
           failure_owner ? apply(failure_owner) : nullptr, failure_object ? apply(failure_object) : nullptr,
-          result_owner ? apply(result_owner) : nullptr};
+          result_owner ? apply(result_owner) : nullptr, bounds ? apply(bounds) : nullptr};
     }
   };
   CompletionState<llvm::AllocaInst *> completion_;
@@ -1728,7 +1730,7 @@ class LLVMEmission {
   llvm::Value *outcome(llvm::Value *value, llvm::Value *category, llvm::Value *where, llvm::Value *fatal,
       llvm::Value *requested = nullptr, llvm::Value *available = nullptr, llvm::Value *cause = nullptr,
       llvm::Value *transfer = nullptr, llvm::Value *owner = nullptr, llvm::Value *resumes_case = nullptr,
-      llvm::Value *object = nullptr) {
+      llvm::Value *object = nullptr, llvm::Value *bounds = nullptr) {
     llvm::Value *result = llvm::UndefValue::get(outcome_);
     result = b_.CreateInsertValue(result, value, 0);
     result = b_.CreateInsertValue(result, category, 1);
@@ -1743,6 +1745,8 @@ class LLVMEmission {
       result = b_.CreateInsertValue(result, object ? object : integer(0), {failure_location_field(), 1});
     }
     if (case_scope_outcomes_) result = b_.CreateInsertValue(result, resumes_case ? resumes_case : b_.getFalse(), case_scan_field());
+    if (program_->range_failures)
+      result = b_.CreateInsertValue(result, bounds ? bounds : llvm::Constant::getNullValue(bounds_range_), bounds_range_field());
     return result;
   }
   llvm::Value *failed(llvm::IRBuilder<> &builder, llvm::Value *result) {
@@ -1839,6 +1843,8 @@ class LLVMEmission {
     b_.CreateStore(b_.CreateExtractValue(result, 4), completion_.requested);
     b_.CreateStore(b_.CreateExtractValue(result, 5), completion_.available);
     b_.CreateStore(b_.CreateExtractValue(result, 6), completion_.cause);
+    if (completion_.bounds)
+      b_.CreateStore(b_.CreateExtractValue(result, bounds_range_field()), completion_.bounds);
     if (protected_outcomes_) {
       auto *incoming = b_.CreateExtractValue(result, 7);
       auto *previous = load(completion_.transfer);
@@ -1868,13 +1874,16 @@ class LLVMEmission {
     unsigned index = 0;
     for (auto *place : {completion_.category, completion_.site, completion_.requested, completion_.available, completion_.cause})
       value = b_.CreateInsertValue(value, load(place), index++);
-    return b_.CreateInsertValue(value, owned_failures_ ? load(completion_.failure_object) : integer(0), exception_object);
+    value = b_.CreateInsertValue(value, owned_failures_ ? load(completion_.failure_object) : integer(0), exception_object);
+    if (completion_.bounds) value = b_.CreateInsertValue(value, load(completion_.bounds), exception_range);
+    return value;
   }
   void raise_exception(llvm::Value *value, llvm::Value *owner = nullptr) {
     save_abrupt(outcome(empty_scalar(), b_.CreateExtractValue(value, exception_category),
         b_.CreateExtractValue(value, exception_site), null_pointer(), b_.CreateExtractValue(value, exception_requested),
         b_.CreateExtractValue(value, exception_available), b_.CreateExtractValue(value, exception_history),
-        nullptr, owner, nullptr, b_.CreateExtractValue(value, exception_object)));
+        nullptr, owner, nullptr, b_.CreateExtractValue(value, exception_object),
+        completion_.bounds ? b_.CreateExtractValue(value, exception_range) : nullptr));
     b_.CreateBr(control_->exit);
   }
   struct OwnedException {
@@ -3144,7 +3153,8 @@ class LLVMEmission {
   llvm::Value *current_failure() {
     return outcome(empty_scalar(), load(completion_.category), load(completion_.site), load(completion_.fatal),
                    load(completion_.requested), load(completion_.available), load(completion_.cause), nullptr,
-                   load(completion_.failure_owner), nullptr, load(completion_.failure_object));
+                   load(completion_.failure_owner), nullptr, load(completion_.failure_object),
+                   completion_.bounds ? load(completion_.bounds) : nullptr);
   }
   void record_deferred_failure(const DeferredOutcomes &queue, llvm::Value *record) {
     auto *failure = current_failure();
@@ -3358,7 +3368,10 @@ class LLVMEmission {
     unsigned index = 0;
     for (const unsigned field : {1u, 2u, 4u, 5u, 6u})
       value = b_.CreateInsertValue(value, b_.CreateExtractValue(failure, field), index++);
-    return b_.CreateInsertValue(value, failure_object(failure), exception_object);
+    value = b_.CreateInsertValue(value, failure_object(failure), exception_object);
+    if (program_->range_failures)
+      value = b_.CreateInsertValue(value, b_.CreateExtractValue(failure, bounds_range_field()), exception_range);
+    return value;
   }
   void emit_deferred_catch(const Expression &handler, llvm::Value *ordinary, llvm::Value *tip,
                            llvm::Value *owner, llvm::BasicBlock *done) {
@@ -3465,10 +3478,21 @@ class LLVMEmission {
     std::vector<llvm::Type *> types{b_.getPtrTy()};
     types.insert(types.end(), 6, b_.getInt64Ty());
     types.insert(types.end(), {b_.getPtrTy(), b_.getInt64Ty()});
-    b_.CreateCall(runtime("cod_lang_retain_deferred_failure", b_.getVoidTy(), types),
-                  {aggregate, integer(member), b_.CreateExtractValue(failure, 1), b_.CreateExtractValue(failure, 2),
-                   b_.CreateExtractValue(failure, 4), b_.CreateExtractValue(failure, 5),
-                   b_.CreateExtractValue(failure, 6), owner, failure_object(failure)});
+    std::vector<llvm::Value *> arguments{
+      aggregate, integer(member), b_.CreateExtractValue(failure, 1), b_.CreateExtractValue(failure, 2),
+      b_.CreateExtractValue(failure, 4), b_.CreateExtractValue(failure, 5),
+      b_.CreateExtractValue(failure, 6), owner, failure_object(failure)
+    };
+    const char *name = "cod_lang_retain_deferred_failure";
+    if (program_->range_failures) {
+      name = "cod_lang_retain_deferred_failure_range";
+      auto *bounds = b_.CreateExtractValue(failure, bounds_range_field());
+      for (unsigned field = 0; field != bounds_range_->getNumElements(); ++field) {
+        types.push_back(b_.getInt64Ty());
+        arguments.push_back(b_.CreateExtractValue(bounds, field));
+      }
+    }
+    b_.CreateCall(runtime(name, b_.getVoidTy(), types), arguments);
   }
   void clear_completion_transfer() {
     if (!protected_outcomes_) return;
@@ -6229,6 +6253,8 @@ class LLVMEmission {
       if (expr.receiving) return emit_here_reception(expr, fact);
       return sequence(expr.children, projection, discard);
     }
+    case K::range_value:
+      return emit_bounded_range(expr, fact, discard);
     case K::range_for: {
       auto *first = emit_expression(*expr.children[0]);
       if (!reachable()) return nullptr;
@@ -6633,15 +6659,8 @@ class LLVMEmission {
       emit_rethrow(expr, fact);
       return nullptr;
     case K::raise: {
-      if (fact.throws_bounds_error) {
-        const auto &source = ungrouped_expression(*expr.children.front());
-        auto *index = native_scalar_argument(*source.children[0], Type::uint64);
-        if (!reachable()) return nullptr;
-        auto *length = native_scalar_argument(*source.children[1], Type::uint64);
-        if (!reachable()) return nullptr;
-        save_abrupt(outcome(empty_scalar(), integer(exception_id(ExceptionCategory::index_out_of_bounds)),
-                           integer(site(expr.at)), null_pointer(), index, length));
-        b_.CreateBr(control_->exit);
+      if (fact.bounds_failure != CheckedOperation::BoundsFailure::none) {
+        emit_bounds_raise(expr, fact.bounds_failure);
         return nullptr;
       }
       const auto *construction = expr.annotation ? &expr : nullptr;
@@ -6696,6 +6715,74 @@ class LLVMEmission {
     default: throw std::logic_error("unchecked expression reached LLVM emission");
     }
   }
+  llvm::Value *emit_bounded_range(const Expression &expr, const CheckedOperation &fact, bool discard) {
+    if (fact.type == Type::never) {
+      for (const auto &operand : expr.children) {
+        emit_expression(*operand, Projection::value, true);
+        if (!reachable()) break;
+      }
+      return nullptr;
+    }
+    const auto &fields = program_->schemas.at(fact.type.identity).fields;
+    auto *start = native_scalar_argument(*expr.children[0], fields[0].type);
+    if (!reachable()) return nullptr;
+    auto *stop = native_scalar_argument(*expr.children[1], fields[1].type);
+    if (!reachable()) return nullptr;
+    if (discard) return empty_scalar();
+    auto *layout = product_layout(fact.type.identity);
+    auto *address = slot(layout, "range.value");
+    b_.CreateStore(start, b_.CreateStructGEP(layout, address, 0));
+    b_.CreateStore(stop, b_.CreateStructGEP(layout, address, 1));
+    b_.CreateStore(b_.getInt1(expr.text == "..="), b_.CreateStructGEP(layout, address, 2));
+    return address;
+  }
+
+  static bool signed_bound(const Type &type) {
+    const auto backing = brand_backing(type);
+    return backing == Type::integer || backing == Type::int32;
+  }
+
+  void emit_bounds_raise(const Expression &expr, CheckedOperation::BoundsFailure kind) {
+    const auto &source = ungrouped_expression(*expr.children.front());
+    const auto &index_source = *source.children[0];
+    const auto index_type = checked_.at(&index_source).type;
+    auto *index = native_scalar_argument(index_source, index_type);
+    if (!reachable()) return;
+    index = b_.CreateIntCast(index, b_.getInt64Ty(), signed_bound(index_type));
+    const auto &domain = *source.children[1];
+    const auto category = exception_id(ExceptionCategory::index_out_of_bounds);
+    llvm::Value *stop = nullptr;
+    llvm::Value *range = nullptr;
+    auto location = std::optional<NamedExceptionSite>{};
+    if (kind == CheckedOperation::BoundsFailure::range) {
+      auto *address = emit_aggregate_source(domain);
+      if (!reachable()) return;
+      const auto schema_id = checked_.at(&domain).type.identity;
+      const auto &fields = program_->schemas.at(schema_id).fields;
+      auto *layout = product_layout(schema_id);
+      const auto word_at = [&](unsigned field) {
+        auto *bits = b_.CreateLoad(native_type(fields[field].type), b_.CreateStructGEP(layout, address, field));
+        return b_.CreateIntCast(bits, b_.getInt64Ty(), signed_bound(fields[field].type));
+      };
+      stop = word_at(1);
+      auto *inclusive = b_.CreateLoad(b_.getInt1Ty(), b_.CreateStructGEP(layout, address, 2));
+      const auto base = COD_LANG_BOUNDS_RANGE | COD_LANG_BOUNDS_STEP_FREE |
+          (signed_bound(index_type) ? COD_LANG_BOUNDS_SIGNED_INDEX : 0) |
+          (signed_bound(fields[0].type) ? COD_LANG_BOUNDS_SIGNED_COORDINATE : 0);
+      auto *format = b_.CreateSelect(inclusive, integer(base | COD_LANG_BOUNDS_INCLUSIVE), integer(base));
+      range = b_.CreateInsertValue(llvm::UndefValue::get(bounds_range_), word_at(0), 0);
+      range = b_.CreateInsertValue(range, integer(0), 1);
+      range = b_.CreateInsertValue(range, format, 2);
+      location = NamedExceptionSite{category, source.text};
+    } else {
+      stop = native_scalar_argument(domain, Type::uint64);
+      if (!reachable()) return;
+    }
+    save_abrupt(outcome(empty_scalar(), integer(category), integer(site(expr.at, location)),
+                       null_pointer(), index, stop, nullptr, nullptr, nullptr, nullptr, nullptr, range));
+    b_.CreateBr(control_->exit);
+  }
+
   void emit_product_initializers(const Expression &expr, llvm::Value *address, llvm::Value *regional_owner = nullptr) {
     const auto schema_id = checked_.at(&expr).operand_type.identity;
     auto *layout = regional_owner ? regional_product_layout(schema_id) : product_layout(schema_id);
@@ -6983,6 +7070,10 @@ class LLVMEmission {
       b_.CreateStore(null_pointer(), completion_.failure_owner);
       b_.CreateStore(integer(0), completion_.failure_object);
     }
+    if (program_->range_failures) {
+      completion_.bounds = slot(bounds_range_, "exception.range");
+      b_.CreateStore(llvm::Constant::getNullValue(bounds_range_), completion_.bounds);
+    }
     b_.CreateStore(b_.getFalse(), completion_.has_return);
     b_.CreateStore(empty_scalar(), completion_.value); b_.CreateStore(integer(0), completion_.category);
     b_.CreateStore(integer(0), completion_.site); b_.CreateStore(null_pointer(), completion_.fatal); b_.CreateStore(b_.getInt8(0), completion_.kind);
@@ -7196,7 +7287,8 @@ class LLVMEmission {
         load(completion_.requested), load(completion_.available), load(completion_.cause),
         protected_outcomes_ ? load(completion_.transfer) : nullptr, owned_failures_ ? load(completion_.failure_owner) : nullptr,
         case_scan_request_ ? b_.CreateAnd(load(case_scan_request_), b_.CreateICmpEQ(load(completion_.kind), b_.getInt8(0))) : nullptr,
-        owned_failures_ ? load(completion_.failure_object) : nullptr);
+        owned_failures_ ? load(completion_.failure_object) : nullptr,
+        completion_.bounds ? load(completion_.bounds) : nullptr);
     if (delayed) {
       result = b_.CreateInsertValue(llvm::UndefValue::get(delayed_defer_result_), result, 0);
       result = b_.CreateInsertValue(result, b_.CreateICmpEQ(load(completion_.kind), b_.getInt8(1)), 1);
@@ -7236,6 +7328,30 @@ class LLVMEmission {
   void emit_uncaught_failure() {
     auto *category = load(completion_.category);
     auto *where = load(completion_.site);
+    if (completion_.bounds) {
+      auto *details = load(completion_.bounds);
+      auto *format = b_.CreateExtractValue(details, 2);
+      const auto identity = exception_id(ExceptionCategory::index_out_of_bounds);
+      auto *is_range = b_.CreateAnd(b_.CreateICmpEQ(category, integer(identity)),
+          b_.CreateIsNotNull(b_.CreateAnd(format, integer(COD_LANG_BOUNDS_RANGE))));
+      auto *range = block("uncaught.bounds.range");
+      auto *ordinary = block("uncaught.ordinary");
+      b_.CreateCondBr(is_range, range, ordinary);
+      b_.SetInsertPoint(range);
+      clear_failure_owner();
+      if (!named_exception_site_) {
+        auto *type = llvm::FunctionType::get(b_.getPtrTy(), {b_.getInt64Ty(), b_.getInt64Ty()}, false);
+        named_exception_site_ = llvm::Function::Create(type, llvm::GlobalValue::InternalLinkage,
+                                                       "cod.exception.named_site", module_);
+      }
+      auto *name = b_.CreateCall(named_exception_site_, {category, where});
+      auto *word = b_.getInt64Ty();
+      b_.CreateCall(runtime("cod_lang_uncaught_index_range", b_.getVoidTy(), {b_.getPtrTy(), word, word, word, word, word, word}),
+          {name, where, load(completion_.requested), load(completion_.available), b_.CreateExtractValue(details, 0),
+           b_.CreateExtractValue(details, 1), format});
+      b_.CreateUnreachable();
+      b_.SetInsertPoint(ordinary);
+    }
     if (owned_failures_) {
       clear_failure_owner();
       auto *intrinsic = block("uncaught.intrinsic");
@@ -7390,12 +7506,18 @@ public:
     case_scope_outcomes_ = std::ranges::any_of(program.methods, [](const auto &method) {
       return method.source->case_scan_scope && method.instance.has_value();
     });
-    if (protected_outcomes_ || owned_failures_ || case_scope_outcomes_) {
+    if (protected_outcomes_ || owned_failures_ || case_scope_outcomes_ || program.range_failures) {
       std::vector<llvm::Type *> fields(outcome_->element_begin(), outcome_->element_end());
       if (protected_outcomes_) fields.push_back(b_.getPtrTy());
       if (owned_failures_) fields.push_back(exception_location_);
       if (case_scope_outcomes_) fields.push_back(b_.getInt1Ty());
+      if (program.range_failures) fields.push_back(bounds_range_);
       outcome_->setBody(fields);
+    }
+    if (program.range_failures) {
+      std::vector<llvm::Type *> fields(6, b_.getInt64Ty());
+      fields.push_back(bounds_range_);
+      exception_ = llvm::StructType::get(context_, fields);
     }
     std::vector<llvm::Type *> fields{b_.getInt64Ty(), b_.getInt32Ty()};
     if (program.exception_values || std::ranges::any_of(program.instances, [](const auto &instance) {

@@ -66,6 +66,7 @@ using "./../syntax/ParserStorage.cod" {
     is_function,
     checked_ref_argument,
     RangeSites, RangeBounds, inspect_range_loop, inspect_range_header, LogicalSites, inspect_logical,
+    BoundedRangeSites, inspect_bounded_range,
     inspect_assignment, AssignmentSites, inspect_group, ConstructionSites, inspect_construction,
     ReservationInitializerSites, inspect_reservation_initializer,
         NamedThrowSites, inspect_named_throw,
@@ -1481,6 +1482,9 @@ func operands_can_complete(nodes:const ExprNodes in N, sites:const CompletionSit
     if (mode == PlaceTransfer || mode == PlaceRebind || mode == FieldTransfer ||
         mode == FieldRebind || mode == AugmentedPlaceTransfer)
         return can_continue(sites, assignment.destination) && can_continue(sites, assignment.input);
+    ref domain = make BoundedRangeSites { start <- no_node(); stop <- no_node(); stop_inclusive <- false; };
+    if (inspect_bounded_range(nodes, revision, used, at, domain))
+        return can_continue(sites, domain.start) && can_continue(sites, domain.stop);
     ref index = make IndexSites { target <- no_node(); index <- no_node() };
     if (inspect_index_selection(nodes, revision, used, at, index))
         return can_continue(sites, index.target) && can_continue(sites, index.index);

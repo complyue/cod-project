@@ -225,7 +225,8 @@ struct CheckedOperation {
   bool enum_decode = false;
   bool check_c_string = false;
   bool check_predicate_assertion = false;
-  bool throws_bounds_error = false;
+  enum class BoundsFailure { none, compact, range };
+  BoundsFailure bounds_failure = BoundsFailure::none;
   struct TextAllocation {
     enum Kind { text, builder_snapshot, builder, text_slice } kind;
     unsigned builder_inputs = 0;
@@ -392,6 +393,19 @@ inline const Form &intrinsic_array_family() {
     form.at = {"<intrinsic>"};
     form.name = "array";
     form.type_parameters = {{"E", {}, form.at}, {"I", {}, form.at, Type::uint32}};
+    return form;
+  }();
+  return definition;
+}
+
+inline const Form &intrinsic_range_family() {
+  static const Form definition = [] {
+    Form form{};
+    form.kind = Form::Kind::data;
+    form.at = {"<intrinsic>"};
+    form.name = "RangeValue";
+    for (const auto *name : {"start", "stop", "stop_inclusive"})
+      form.parameters.push_back({name, Type::void_type, form.at, false, {}});
     return form;
   }();
   return definition;
@@ -717,6 +731,11 @@ struct CheckedProgram {
     return exception_type(category);
   }
   std::deque<CheckedSchema> schemas;
+  std::vector<size_t> range_schemas;
+  bool range_failures = false;
+  bool bounded_range(const Type &type) const {
+    return type.kind == Type::product && schemas.at(type.identity).source == &intrinsic_range_family();
+  }
   std::vector<const Form *> brand_definitions;
   std::vector<ProductTemplate> product_templates;
   std::vector<SumTemplate> sum_templates;
