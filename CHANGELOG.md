@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Select procedural methods in checked arithmetic families
+
+<a id="k-checked-procedural-arithmetic-20261205"></a>
+**K-CHECKED-PROCEDURAL-ARITHMETIC-20261205.** Fixed by-value arithmetic families can select functions and procedures by their ordinary operand signatures. The selected method supplies callable permission and declared failure coverage, including through imports, renamed views, re-exports and predecessor delegation. Linked slot-adjustment controls verify the same success, checked refusal and cleanup in both call forms. A first-operand failure skips the second operand and operator entry. The declaration and object routes diagnose an uncovered checked failure and a pure caller that selects a procedure. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#array-size-and-fixed-arithmetic-views) · [P-862](design/DesignAuthorityRegistry.md#p-862)
+
 ## 2026-12-05 — Dispatch prefix arithmetic in the checked booter
 
 <a id="k-checked-prefix-arithmetic-20261205"></a>

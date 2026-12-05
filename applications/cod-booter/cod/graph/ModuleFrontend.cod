@@ -867,9 +867,10 @@ export func analyze_bound_declaration_completion(nodes:const ExprNodes in N,
                                                  demand:const DeclarationDemands in D, text:const ScopedTextOutcomes in Q,
                                                  constructions:const ExceptionConstructionFacts in E,
                                                      sites:CompletionSites in C,
-                                                 result:ModuleBindingResult in R) -> bool
+                                                 result:ModuleBindingResult in R,
+                                                 interfaces:const ModuleInterfaces in I, interface_count:UInt64) -> bool
     where {const owner N, const owner Y, const owner W, const owner F, const owner H, const owner D,
-           const owner E, const owner Q, owner C, owner R} {
+           const owner E, const owner Q, owner C, owner R, const owner I} {
     ref completion = make CompletionCheckResult { diagnostic <- 0:UInt8; node <- no_node(); };
     ref recovery = make CompletionRecoverySites(0:UInt64, make CompletionRecoverySite {
         body <- no_node(); unavailable <- false; diagnostic <- 0:UInt8; construction <- false; deferred_checks <- false
@@ -890,7 +891,7 @@ export func analyze_bound_declaration_completion(nodes:const ExprNodes in N,
         });
     if (!check_module_completion(
         nodes, result.frontend.tree, bindings, work, facts, views, demand, text, constructions, sites,
-        prefixes, recovery, state, completion)) {
+        prefixes, recovery, state, completion, interfaces, interface_count)) {
         binding_diagnostic(nodes, result, module_completion_failed(), completion.diagnostic, completion.node);
         return false;
     } else {};
