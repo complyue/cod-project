@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Stage and publish the old extent in generic filled growth
+
+<a id="k-generic-filled-growth-handoff-20261204"></a>
+**K-GENERIC-FILLED-GROWTH-HANDOFF-20261204.** The checked generic vector body reserves its nominal handoff record and copies the old erased offer before requesting replacement backing. Field preparation retains the defining record and the actual owner. After filling and copying, the body stores the new bounded extent and links the retired record under that owner. The linked `VisitSlot` workload observes the original and replacement offsets and byte counts at both widths. It covers fresh movement, donor reuse, and preserving bookkeeping and payload refusal. Generic raw growth, scoped manager inheritance and ordinary vector indexing remain open. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#generic-named-array-members) · [P-858](design/DesignAuthorityRegistry.md#p-858)
+
 ## 2026-12-04 — Read growth guards and prefix bounds in generic bodies
 
 <a id="k-generic-growth-control-20261204"></a>

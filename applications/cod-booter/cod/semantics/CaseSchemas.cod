@@ -586,7 +586,7 @@ func read_published_array_field(interfaces:const ModuleInterfaces in I, publishe
 }
 
 # The checked record interface publishes a void pointer only for an erased offer.
-func published_erased_offer_field(interfaces:const ModuleInterfaces in I, field:UInt64)
+export func published_erased_offer_field(interfaces:const ModuleInterfaces in I, field:UInt64)
     -> bool where {const owner I} {
     return interfaces[field:InterfaceRow].field_mode == PointerFormal &&
         interfaces[field:InterfaceRow].value_kind == builtin_void() &&

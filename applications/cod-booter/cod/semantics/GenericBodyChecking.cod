@@ -1,3 +1,4 @@
+using "./CaseSchemas.cod" published_erased_offer_field;
 using "./NameResolution.cod" { builtin_u8, builtin_u32, builtin_u64, numeric_brand_type, builtin_void, builtin_f32, builtin_f64, record_type, source_call_scalar };
 using "./../syntax/ParserStorage.cod" { no_node, ComparisonRelation, FormalMode, FormalMode { ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal } };
 using "./GenericTypes.cod" {
@@ -13,7 +14,8 @@ using "./../graph/ModuleExportStorage.cod" {
     RecipeExtentPart, RecipeExtentPart { NoExtentPart, ExtentBytes, PrefixBytes, LeftoverBytes },
     RecipeResultMode { ValueRecipe, PointerRecipe, FittedRecipe },
     InterfacePayload { RecipeParameter, RecipeApplication, RecipeTypeParameter, RecipeBuiltin, RecipeNominal,
-        RecipeFormal, RecipeOwner, RecipeResult, RecipeBodyOperand, RecipeBodyOfferField, RecipeBodyRawTarget, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyRetain, RecipeBodyManagedArray, RecipeBodyMake, RecipeBodyInitialize, RecipeBodyStore,
+        RecipeFormal, RecipeOwner, RecipeResult, RecipeBodyOperand, RecipeBodyOfferField, RecipeBodyRawTarget, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyRetain, RecipeBodyManagedArray, RecipeBodyMake, RecipeBodyMakeOffer, RecipeBodyNominalField, RecipeBodyNominalStore, RecipeBodyInitialize, RecipeBodyStore,
+        RawExtentField, RecordReferenceField,
         RecipeBodyCase, RecipeBodyCompare, RecipeBodyWord, RecipeBodyWordProjection, RecipeBodyRange, RecipeBodyIndexedTransfer, RecipeBodyIndex, RecipeBodyFitCase, RecipeBodyExtentReturn, RecipeBodyReturn, RecipeBodyRefArm, RecipeBodyEnd },
 };
 
@@ -64,12 +66,20 @@ export data GenericIndexedPlace {
     cast_offset:UInt64,
 }
 
+export data GenericNominalPlace {
+    receiver:GenericPlace, module:UInt64, record:UInt64, field:UInt64, ordinal:UInt64,
+}
+
 export data GenericBodyOperation =
     NoGenericOperation {} |
     AllocateGenericProduct {
         slot:UInt64, words:UInt64, owner_role:UInt64, source_offset:UInt64,
         size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64,
     } |
+    AllocateGenericRecord { slot:UInt64, owner_formal:UInt64, module:UInt64, record:UInt64, source_offset:UInt64, } |
+    TransferGenericOffer { place:GenericNominalPlace, selection:UInt64, store:bool, } |
+    EraseGenericArray { input:GenericPlace, selection:UInt64, element:TypeKey, } |
+    StoreGenericRecordPointer { place:GenericNominalPlace, input:GenericPlace, } |
     RetainGenericLoan { slot:UInt64, input:GenericPlace, } |
     ConstructGenericManagedArray {
         slot:UInt64, manager:GenericPlace, count:UInt64, fill:GenericPlace, raw:bool, owner_formal:UInt64,
@@ -1240,6 +1250,164 @@ func finish_body_offer(rows:const ModuleInterfaces in I, values:BodyValues in V,
     return true
 }
 
+# A nominal projection names the defining field. Semantic checking needs the
+# published type and access; object preparation later selects its byte offset.
+func read_nominal_place(rows:const ModuleInterfaces in I, products:const Products in M, fields:const MemberFields in M,
+    values:BodyValues in V, cursor:BodyCursor in C, initial:UInt64, typed:BodyValue in T, place:GenericNominalPlace in P)
+    -> UInt64 where {const owner I, const owner M, owner V, owner C, owner T, owner P} {
+    val term <- cursor.next;
+    if (term >= cursor.past) return no_node();
+    val binding <- no_node();
+    val projection <- no_node();
+    case rows[term:InterfaceRow].payload of {
+        RecipeBodyNominalField { val base <- binding, val parent_field <- projection, val record <-, val field <-, val ordinal <-, } -> {
+            binding <- base;
+            projection <- parent_field;
+            place.record <- record;
+            place.field <- field;
+            (place.ordinal <- ordinal):void
+        };
+        _ -> { return no_node() }
+    };
+    place.module <- rows[term:InterfaceRow].defining_module;
+    val header <- (find_interface(rows, cursor.published, place.module, place.record)):UInt64;
+    if (header == no_node() || rows[header:InterfaceRow].interface_kind != record_type() ||
+        rows[header:InterfaceRow].declared_c || place.ordinal >= rows[header:InterfaceRow].entry_count) return no_node();
+    val field_row <- header + 1:UInt64 + place.ordinal;
+    if (field_row >= cursor.published || rows[field_row:InterfaceRow].field_mode != PointerFormal) return no_node();
+    if (initial != no_node()) {
+        if (binding != no_node() || rows[header:InterfaceRow].entry_count != 1:UInt64) return no_node();
+        copy_body_value(values[initial], typed);
+        typed.slot <- initial;
+        typed.field <- no_node();
+        typed.category <- NonBitsNominal;
+        typed.type_kind <- record_type();
+        typed.module <- place.module;
+        (typed.identity <- place.record):void
+    } else {
+        if (!read_body_place(products, fields, values, cursor.values, binding, projection, true, typed) ||
+            typed.category != NonBitsNominal || typed.type_kind != record_type() || typed.mode != ReferenceFormal ||
+            typed.module != place.module || typed.identity != place.record) return no_node();
+        check_link_role(cursor, typed)
+    };
+    if (typed.owner_formal == no_node()) return no_node();
+    values[typed.owner_formal].layout_owner <- true;
+    if (cursor.emit_operations && !record_generic_place(fields, typed, place.receiver, false, true)) return no_node();
+    cursor.next <- term + 1:UInt64;
+    return field_row
+}
+
+func finish_body_make_offer(rows:const ModuleInterfaces in I, products:const Products in M, fields:const MemberFields in M,
+    values:BodyValues in V, cursor:BodyCursor in C, operations:GenericBodyOperations in P, typed:BodyValue in T,
+    binding:UInt64, role:UInt64, source_offset:UInt64) -> bool
+    where {const owner I, const owner M, owner V, owner C, owner P, owner T} {
+    val output <- cursor.values;
+    val selection <- output + 1:UInt64;
+    if (selection >= values.size || (cursor.allocation != no_node() && cursor.allocation != role) ||
+        !writable_body_role(rows, cursor.first, cursor.past, role)) return false;
+    val controller <- owner_formal(values, cursor.formals, role);
+    if (controller == no_node()) return false;
+    values[output] <- make BodyValue {
+        binding <- binding; category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node();
+        mode <- ReferenceFormal; role <- role; owner_formal <- controller; readonly <- false; can_rebind <- false; field_place <- false;
+        slot <- output; field <- no_node(); origin <- no_node(); lexical_fields <- false;
+        raw_target <- (NotRaw:RawBodyTarget); layout_owner <- false; placement_owner <- false
+    };
+    ref destination = make GenericNominalPlace {
+        module <- 0:UInt64; record <- no_node(); field <- no_node(); ordinal <- no_node();
+        receiver <- make GenericPlace {
+            slot <- no_node(); offset <- no_node(); offset32 <- no_node(); offset64 <- no_node(); scalar_bytes <- 0:UInt64;
+            owner_formal <- no_node(); indirect <- false; address <- false; nullable_field <- false; required_reference_extent <- 0:UInt64
+        }
+    };
+    ref source = make GenericNominalPlace {
+        module <- 0:UInt64; record <- no_node(); field <- no_node(); ordinal <- no_node();
+        receiver <- make GenericPlace {
+            slot <- no_node(); offset <- no_node(); offset32 <- no_node(); offset64 <- no_node(); scalar_bytes <- 0:UInt64;
+            owner_formal <- no_node(); indirect <- false; address <- false; nullable_field <- false; required_reference_extent <- 0:UInt64
+        }
+    };
+    val field <- read_nominal_place(rows, products, fields, values, cursor, output, typed, destination);
+    if (field == no_node() || !published_erased_offer_field(rows, field)) return false;
+    copy_body_value(typed, values[output]);
+    val offered <- read_nominal_place(rows, products, fields, values, cursor, no_node(), typed, source);
+    if (offered == no_node() || !published_erased_offer_field(rows, offered) || typed.role != role ||
+        ((typed.readonly || rows[offered:InterfaceRow].target_readonly != 0:UInt8) &&
+         rows[field:InterfaceRow].target_readonly == 0:UInt8)) return false;
+    if (cursor.emit_operations) {
+        val at <- cursor.operations;
+        if (at >= operations.size || 3:UInt64 > operations.size - at) return false;
+        operations[at] <- make AllocateGenericRecord {
+            slot <- output; owner_formal <- controller; module <- destination.module;
+            record <- destination.record; source_offset <- source_offset
+        };
+        operations[at + 1:UInt64] <- make TransferGenericOffer { place <- source; selection <- selection; store <- false };
+        operations[at + 2:UInt64] <- make TransferGenericOffer { place <- destination; selection <- selection; store <- true };
+        (cursor.operations <- at + 3:UInt64):void
+    };
+    cursor.values <- output + 1:UInt64;
+    if (selection >= cursor.slots) { (cursor.slots <- selection + 1:UInt64):void };
+    cursor.allocation <- role;
+    return true
+}
+
+func finish_body_nominal_store(rows:const ModuleInterfaces in I, products:const Products in M, arrays:const ArrayMembers in M,
+    fields:const MemberFields in M, values:BodyValues in V, cursor:BodyCursor in C, operations:GenericBodyOperations in P,
+    typed:BodyValue in T, erased_owner:UInt64) -> bool
+    where {const owner I, const owner M, owner V, owner C, owner P, owner T} {
+    ref destination = make GenericNominalPlace {
+        module <- 0:UInt64; record <- no_node(); field <- no_node(); ordinal <- no_node();
+        receiver <- make GenericPlace {
+            slot <- no_node(); offset <- no_node(); offset32 <- no_node(); offset64 <- no_node(); scalar_bytes <- 0:UInt64;
+            owner_formal <- no_node(); indirect <- false; address <- false; nullable_field <- false; required_reference_extent <- 0:UInt64
+        }
+    };
+    val field <- read_nominal_place(rows, products, fields, values, cursor, no_node(), typed, destination);
+    if (field == no_node() || typed.readonly || !writable_body_role(rows, cursor.first, cursor.past, typed.role)) return false;
+    val role <- typed.role;
+    val fixed <- case rows[field:InterfaceRow].payload of {
+        RawExtentField { val fixed <-, } | erased_owner != no_node() -> fixed;
+        RecordReferenceField { val fixed <-, } | erased_owner == no_node() -> fixed;
+        _ -> true
+    };
+    if (fixed || !read_body_operand(rows, products, fields, values, cursor, true, typed) ||
+        typed.mode != ReferenceFormal || typed.role != role ||
+        (typed.readonly && rows[field:InterfaceRow].target_readonly == 0:UInt8)) return false;
+    if (erased_owner != no_node()) {
+        if (erased_owner != role || !published_erased_offer_field(rows, field) || typed.category != ConcreteArrayType) return false
+    } else {
+        if (typed.category != NonBitsNominal || typed.type_kind != record_type() ||
+            rows[field:InterfaceRow].value_kind != record_type() || rows[field:InterfaceRow].type_module != typed.module ||
+            rows[field:InterfaceRow].type_identity != typed.identity) return false
+    };
+    if (!cursor.emit_operations) return true;
+    ref input = make GenericPlace {
+        slot <- no_node(); offset <- no_node(); offset32 <- no_node(); offset64 <- no_node(); scalar_bytes <- 0:UInt64;
+        owner_formal <- no_node(); indirect <- false; address <- false; nullable_field <- false; required_reference_extent <- 0:UInt64
+    };
+    val at <- cursor.operations;
+    if (at >= operations.size || !record_generic_place(fields, typed, input, false, true)) return false;
+    if (erased_owner == no_node()) {
+        operations[at] <- make StoreGenericRecordPointer { place <- destination; input <- input };
+        (cursor.operations <- at + 1:UInt64):void
+    } else {
+        if (operations.size - at < 2:UInt64) return false;
+        val selection <- cursor.values;
+        val member <- typed.identity;
+        operations[at] <- make EraseGenericArray {
+            input <- input; selection <- selection;
+            element <- make TypeKey {
+                category <- arrays[member].element.category; type_kind <- arrays[member].element.type_kind;
+                module <- arrays[member].element.module; identity <- arrays[member].element.identity
+            }
+        };
+        operations[at + 1:UInt64] <- make TransferGenericOffer { place <- destination; selection <- selection; store <- true };
+        cursor.operations <- at + 2:UInt64;
+        if (selection >= cursor.slots) { (cursor.slots <- selection + 1:UInt64):void }
+    };
+    return true
+}
+
 func finish_body_block(rows:const ModuleInterfaces in I, products:const Products in M,
     arrays:const ArrayMembers in M, arguments:const TypeKeys in M, fields:const MemberFields in M,
     values:BodyValues in V, cursor:BodyCursor in C,
@@ -1276,6 +1444,14 @@ func finish_body_block(rows:const ModuleInterfaces in I, products:const Products
             RecipeBodyMake { val binding <-, val owner_role <-, val source_offset <-, } -> {
                 if (!finish_body_make(rows, products, arrays, arguments, fields, values, cursor, operations, binding, owner_role, source_offset))
                     return false
+            };
+            RecipeBodyMakeOffer { val binding <-, val owner_role <-, val source_offset <-, } -> {
+                if (!finish_body_make_offer(rows, products, fields, values, cursor, operations, input,
+                    binding, owner_role, source_offset)) return false
+            };
+            RecipeBodyNominalStore { val erased_owner <-, } -> {
+                if (!finish_body_nominal_store(rows, products, arrays, fields, values, cursor, operations, input,
+                    erased_owner)) return false
             };
             RecipeBodyCase -> {
                 if (!finish_body_case(rows, products, arrays, arguments, fields, values, cursor, managed, operations, result, depth)) return false
