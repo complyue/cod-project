@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Resolve declared signed and floating arithmetic methods
+
+<a id="k-declared-numeric-arithmetic-20261205"></a>
+**K-DECLARED-NUMERIC-ARITHMETIC-20261205.** The checked booter admits fixed by-value `Int64`, `Float32` and `Float64` signatures and prepares selected scalar conversions in written order. Exact matches take precedence over widening. A typed builtin competes with the declared methods and an identical declaration replaces it in the visible view. The seed and checked booter agree on the linked signed shift, calibration, preceding view and typed builtin competition. The checked literal controls retain signed and decimal spellings through method selection and report incomparable or equally applicable calls. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#array-size-and-fixed-arithmetic-views) · [P-862](design/DesignAuthorityRegistry.md#p-862)
+
 ## 2026-12-05 — Apply builtin arithmetic at its checked numeric width
 
 <a id="k-checked-numeric-arithmetic-20261205"></a>

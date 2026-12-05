@@ -3461,6 +3461,39 @@ class BodyExtraction {
       return true;
     }
 
+    bool typed_eager_builtin_wins(const Expression &expr, std::string_view operation,
+                                   std::span<const size_t> methods, const std::vector<Type> &actuals) const {
+      if (!std::ranges::all_of(actuals, [](const Type &type) { return integral(type) || floating(type); }) ||
+          (operation != "+" && operation != "-" && operation != "*" && operation != "/" && operation != "%"))
+        return false;
+      const auto builtin = eager_types(operation, actuals);
+      if (!builtin.error.empty()) return false;
+      const auto same_builtin_types = [&](const std::vector<Type> &types) {
+        return std::ranges::all_of(types, [&](const Type &type) { return type == builtin.operand; });
+      };
+      // An exact declaration shadows this builtin in the visible family.
+      // Any declared method exact on the actuals also outranks a widening builtin.
+      for (const auto id : methods) {
+        const auto &method = extraction_.method(id);
+        if (same_builtin_types(method.parameters) || std::ranges::equal(method.parameters, actuals)) return false;
+      }
+      if (same_builtin_types(actuals)) return true;
+
+      bool dominates_all = true;
+      for (const auto id : methods) {
+        const auto &method = extraction_.method(id);
+        const bool method_is_narrower = std::ranges::all_of(method.parameters,
+            [&](const Type &type) { return widens(type, builtin.operand); });
+        if (method_is_narrower) return false;
+        const bool builtin_is_narrower = std::ranges::all_of(method.parameters,
+            [&](const Type &type) { return widens(builtin.operand, type); });
+        dominates_all = dominates_all && builtin_is_narrower;
+      }
+      if (!dominates_all)
+        fail(expr.at, "ambiguous builtin and declared methods for " + overload_name(expr, extraction_.method(methods.front())));
+      return true;
+    }
+
     static const Expression &written_argument(const Expression &argument) {
       if (argument.kind == Kind::named_argument && argument.children.size() == 1)
         return *argument.children.front();
@@ -4288,6 +4321,8 @@ class BodyExtraction {
             fail(expr.at, "no applicable predecessor for '" + expr.text + "'");
           return scalar_operation(expr, types, operation);
         }
+        if (!unresolved && typed_eager_builtin_wins(expr, operation, candidates, types))
+          return scalar_operation(expr, types, operation);
         operator_method = rank_overload(extraction_.declarations_, expr, selected->methods.front(),
                                         std::move(candidates), types, unresolved);
         const auto &method = extraction_.method(*operator_method);

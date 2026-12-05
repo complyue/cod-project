@@ -3573,7 +3573,8 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             case_schema_prepared <- false; declaring_sum <- no_node();
             enclosing_case_arm <- no_node(); membership_guard <- no_node(); arm_case <- no_node();
             sum_loan_formals <- false; value_product_signature <- false; published_extent_function <- false;
-            arithmetic_method <- 0:UInt8; arithmetic_use <- false; preceding_arithmetic <- (no_node()):InterfaceRow;
+            arithmetic_method <- 0:UInt8; arithmetic_use <- false; selected_arithmetic <- false;
+            preceding_arithmetic <- (no_node()):InterfaceRow;
             array_use <- 0:UInt64; integer_context <- NoIntegerContext; branded_formals <- false;
             numeric_defaults <- no_node(); static_array_context <- no_node(); static_array_argument <- false;
             inline_sum_initializer <- false;
@@ -3613,6 +3614,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             owner <- no_node(); identity <- 0:UInt64; reservation <- no_node(); product_words <- 0:UInt64; product_field <- no_node();
             word_offset <- 0:UInt64; last_initializer <- no_node(); call_definition <- no_node(); object_callee <- no_node();
             imported_arithmetic <- (no_node()):InterfaceRow;
+            arithmetic_left_kind <- 0:UInt8; arithmetic_right_kind <- 0:UInt8; arithmetic_argument_kind <- 0:UInt8;
             generic_operand <- NoGenericOperand;
             allocation_owner <- no_node(); here_owner <- no_node();
             owner_requirement <- NoOwnerRequirement; owner_chain <- no_node(); owner_use_next <- no_node();
