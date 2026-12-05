@@ -1,6 +1,6 @@
 using "ASCII";
 using "ASCII" ASCII {
-    EXCLAMATION, DOUBLE_QUOTE, DOLLAR, AMPERSAND, LEFT_PAREN, RIGHT_PAREN, ASTERISK, PLUS, COMMA,
+    EXCLAMATION, DOUBLE_QUOTE, DOLLAR, AMPERSAND, LEFT_PAREN, RIGHT_PAREN, ASTERISK, PLUS, COMMA, PERCENT,
     MINUS, PERIOD, SLASH, DIGIT_0, DIGIT_2, DIGIT_3, DIGIT_4, DIGIT_6, DIGIT_8, DIGIT_9, COLON,
     SEMICOLON, LESS_THAN, GREATER_THAN, AT, UPPER_A, UPPER_C, UPPER_E, UPPER_Z, LEFT_BRACKET,
     BACKSLASH, RIGHT_BRACKET, UNDERSCORE, LOWER_A, LOWER_E, LOWER_F, LOWER_U, LOWER_Z, LEFT_BRACE,
@@ -624,6 +624,16 @@ func symbolic_source_byte(byte:UInt8) -> bool {
     return byte == EXCLAMATION || (byte >= DOLLAR && byte <= AMPERSAND) || byte == ASTERISK ||
         byte == PLUS || (byte >= MINUS && byte <= SLASH) || byte == COLON ||
         (byte >= LESS_THAN && byte <= GREATER_THAN) || byte == PIPE
+}
+
+# The nonzero codes follow the order of ArithmeticOperation in ParserStorage.
+export func eager_arithmetic_code(byte:UInt8) -> UInt8 {
+    if (byte == PLUS) return 1:UInt8;
+    if (byte == MINUS) return 2:UInt8;
+    if (byte == ASTERISK) return 3:UInt8;
+    if (byte == SLASH) return 4:UInt8;
+    if (byte == PERCENT) return 5:UInt8;
+    return 0:UInt8
 }
 
 export func operator_past(source:const SourceBytes in S, first:UInt64, past:UInt64) -> UInt64

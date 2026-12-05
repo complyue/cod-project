@@ -97,7 +97,7 @@ using "./ModuleExports.cod" {
     resolve_enum_selections, resolve_sum_selections, verify_aggregate_selections,
     invalid_export_tree, missing_module_export, wrong_export_kind, missing_enum_member, unproved_import_interpretation,
     CheckedSelections, CheckedSelection { UnpublishedSelection, SelectedResource },
-    checked_lexical_selection_kind, defining_symbol_row, symbol_export, callable_export, addition_family_shape, named_value_family_shape,
+    checked_lexical_selection_kind, defining_symbol_row, symbol_export, callable_export, arithmetic_family_shape, named_value_family_shape,
     host_arguments_export, host_executable_export, host_launch_dir_export, ordinary_callable_shape, io_exception_identity,
     host_entry_module_path_export, host_launcher_executable_export,
     host_entry_module_dir_export, host_project_root_export,
@@ -174,7 +174,7 @@ using "./../semantics/OperandChecking.cod" OwnerRequirement { NoOwnerRequirement
 using "./../semantics/OperandChecking.cod" {
     OperandFact, OperandFacts, OwnerEvidence, CallOwners, OperandCheckResult, ReturnRecovery, rejected_return_result, wrong_return_type,
     OmittedVoidNeeds, OmittedVoidNeed, apply_omitted_void_uses, unproved_result_contract, void_result,
-        prepare_imported_calls, ScopedTextOutcomes, ScopedTextOutcome, collect_text_outcomes, first_explicit_completion_contract, append_callable_interfaces, addition_interface_capacity, append_addition_interfaces, mark_literal_source_bodies, append_array_slot_interfaces,
+        prepare_imported_calls, ScopedTextOutcomes, ScopedTextOutcome, collect_text_outcomes, first_explicit_completion_contract, append_callable_interfaces, arithmetic_interface_capacity, append_arithmetic_interfaces, mark_literal_source_bodies, append_array_slot_interfaces,
     check_source_value_families, unproved_text_receiver, scalar_kind, local_place,
     named_value_interface_capacity, append_named_value_interfaces,
     observes_host_argument_count, observes_host_argument_item, omit_unentered_host_callable, never_result, bound_runtime_actor_done,
@@ -2813,14 +2813,14 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         report_scratch_error(diagnostic, 1:UInt32);
         return ScratchFailed
     };
-    val addition_rows <- addition_interface_capacity(names, work, published_interfaces, interface_count, used);
-    if (addition_rows != 0:UInt64) {
+    val arithmetic_rows <- arithmetic_interface_capacity(names, work, published_interfaces, interface_count, used);
+    if (arithmetic_rows != 0:UInt64) {
         val definition <- no_node();
         for (at in 0:UInt64 .. named_count) {
             definition <- staged[at:ExportRow].identity;
             if (staged[at:ExportRow].origin_module == publication.module_identity &&
-                staged[at:ExportRow].kind == callable_export() && definition < used && work[definition].addition_method)
-                { (staged[at:ExportRow].shape <- addition_family_shape()):void }
+                staged[at:ExportRow].kind == callable_export() && definition < used && work[definition].arithmetic_method != 0:UInt8)
+                { (staged[at:ExportRow].shape <- arithmetic_family_shape()):void }
         }
     };
     val object_base <- if (native) { (progress[0:UInt64].function_base) } else { no_node() };
@@ -2901,10 +2901,10 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
                                                result.frontend.tree.revision, publication.module_identity, interfaces, staged_interfaces)):void;
     } else {};
     if (interfaces != no_node()) {
-        if (addition_rows >= no_node() - interfaces) return ScratchFailed;
-        if (addition_rows != 0:UInt64) {
-            reserve_interfaces(staged_interfaces, interfaces, interfaces + addition_rows);
-            (interfaces <- append_addition_interfaces(nodes, names, work, facts, published_interfaces, interface_count,
+        if (arithmetic_rows >= no_node() - interfaces) return ScratchFailed;
+        if (arithmetic_rows != 0:UInt64) {
+            reserve_interfaces(staged_interfaces, interfaces, interfaces + arithmetic_rows);
+            (interfaces <- append_arithmetic_interfaces(nodes, names, work, facts, published_interfaces, interface_count,
                 staged_interfaces, interfaces, publication.module_identity, object_base, used, revision)):void
         }
     };
@@ -3483,7 +3483,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             case_schema_prepared <- false; declaring_sum <- no_node();
             enclosing_case_arm <- no_node(); membership_guard <- no_node(); arm_case <- no_node();
             sum_loan_formals <- false; value_product_signature <- false; published_extent_function <- false;
-            addition_method <- false; addition_use <- false; preceding_addition <- (no_node()):InterfaceRow;
+            arithmetic_method <- 0:UInt8; arithmetic_use <- false; preceding_arithmetic <- (no_node()):InterfaceRow;
             array_use <- 0:UInt64; integer_context <- NoIntegerContext; branded_formals <- false;
             numeric_defaults <- no_node(); static_array_context <- no_node(); static_array_argument <- false;
             inline_sum_initializer <- false;

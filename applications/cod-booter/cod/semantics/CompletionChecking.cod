@@ -1,11 +1,11 @@
 using "./NameResolution.cod" { owned_region_binding, region_identity, callable_binding, bound_dbmr_publication };
 using "./OperandChecking.cod" { region_consumption_link, region_publication_retry };
 using "./OperandChecking.cod" { checks_text_assertion, operand_text_intrinsic };
-using "./OperandChecking.cod" { case_item_status, case_match_kind, case_body_use, case_end_reachability, addition_call_kind };
+using "./OperandChecking.cod" { case_item_status, case_match_kind, case_body_use, case_end_reachability, arithmetic_call_kind };
 using "./OperandChecking.cod" { array_bounds_checked, has_byte_place, has_local_handle_loan, has_scoped_aggregate_loan, raw_layout_use, raw_layout_counted };
 using "./OperandChecking.cod" array_slot_loan;
 using "./OperandChecking.cod" bound_host_working_directory;
-using "./OperandChecking.cod" { selected_addition_call, builtin_addition_call };
+using "./OperandChecking.cod" { selected_arithmetic_call, builtin_arithmetic_call };
 using "./../syntax/ParserStorage.cod" { AstRow, region_holder_access, RegionHolderAccess { NotRegionHolder, WritableRegionHolder } };
 using "./../syntax/ParserStorage.cod" AssignmentSyntax { AugmentedPlaceTransfer };
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
@@ -1872,7 +1872,7 @@ func closed_primitive_nominal_origin(nodes:const ExprNodes in N, facts:const Ope
     if (prepared_native_scalars_only(views, at)) return true;
     if (links[at].imported_interface != (no_node()):InterfaceRow)
         return links[at].array_use / 1024:UInt64 % 2:UInt64 != 0:UInt64;
-    if (facts[at].generic_operand != NoGenericOperand || addition_call_kind(facts, at) != 0:UInt8 ||
+    if (facts[at].generic_operand != NoGenericOperand || arithmetic_call_kind(facts, at) != 0:UInt8 ||
         operand_text_intrinsic(facts, at) != 0:UInt64) return false;
     return case nodes[at:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
@@ -2276,7 +2276,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         sites[at].registration == no_node() && facts[at].kind == never_result()) {
         (sites[at].can_continue <- 0:UInt8):void
     };
-    if (addition_call_kind(facts, at) != 0:UInt8) {
+    if (arithmetic_call_kind(facts, at) != 0:UInt8) {
         if (sites[at].registration != no_node() || sites[at].delayed_action != no_node() ||
             sites[at].supplied_body != no_node()) return unproved_deferred_error();
         return 0:UInt8
@@ -2621,9 +2621,9 @@ func record_array_reader_completion(nodes:const ExprNodes in N, facts:const Oper
         ref binary = make BinarySites {
             left_operand <- no_node(); right_operand <- no_node(); operator_at <- 0:UInt64; arithmetic <- Addition; relation <- Equal
         };
-        if (addition_call_kind(facts, at) == builtin_addition_call() ||
+        if (arithmetic_call_kind(facts, at) == builtin_arithmetic_call() ||
             (inspect_binary(nodes, revision, used, at, binary) == ArithmeticBinary &&
-             addition_call_kind(facts, at) != selected_addition_call())) {
+             arithmetic_call_kind(facts, at) != selected_arithmetic_call())) {
             mark_completion_flag(sites, definition, numeric_fault_flag())
         };
     };

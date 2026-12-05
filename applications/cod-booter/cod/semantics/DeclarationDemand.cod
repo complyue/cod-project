@@ -612,7 +612,7 @@ export func discover_declaration_demand(
                     _ -> {}
                 }
             };
-            if ((links[site].addition_method || named_override(links, site) || named_value_method(links, site)) &&
+            if ((links[site].arithmetic_method != 0:UInt8 || named_override(links, site) || named_value_method(links, site)) &&
                 !require_receipt_body(demand, site, count, receipt_count, used)) {
                 problem <- site;
                 return false
@@ -623,7 +623,7 @@ export func discover_declaration_demand(
                 problem <- site;
                 return false
             };
-            checked_call <- links[site].addition_use || links[site].imported_interface != (no_node()):InterfaceRow &&
+            checked_call <- links[site].arithmetic_use || links[site].imported_interface != (no_node()):InterfaceRow &&
                 (links[site].imported_failure_checked != 0:UInt8 || links[site].expects_here != 0:UInt8 ||
                  (links[site].imported_array_read_completion != NoArrayRead && links[site].imported_kind == enum_type()) ||
                  (site < views.size && (case views[site] of {

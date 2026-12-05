@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Share checked binary arithmetic families
+
+<a id="k-fixed-arithmetic-families-20261204"></a>
+**K-FIXED-ARITHMETIC-FAMILIES-20261204.** The booter applies the existing fixed value overload profile to binary `+`, `-`, `*`, `/` and `%`. Each family carries its defining operation through imports and predecessor views. The reduced path workload selects the path join and numeric division through the same slash family. Linked controls cover all five spellings in both call forms, operand order, renamed slash selection, delegation and zero-divisor failure. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#array-size-and-fixed-arithmetic-views) · [P-862](design/DesignAuthorityRegistry.md#p-862)
+
 ## 2026-12-04 — Check the generic vector length comparison and store
 
 <a id="k-generic-vector-length-20261204"></a>

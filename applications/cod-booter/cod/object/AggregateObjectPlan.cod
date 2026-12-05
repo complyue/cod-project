@@ -1,6 +1,6 @@
 using "./../semantics/NameResolution.cod" numeric_brand_type;
 using "./../semantics/DeclarationTypes.cod" brand_backing;
-using "./../semantics/OperandChecking.cod" { addition_call_kind, addition_copy_modes };
+using "./../semantics/OperandChecking.cod" { arithmetic_call_kind, arithmetic_copy_modes };
 using "./../providers" ABIStorageRows;
 using "./ObjectRecordLayouts.cod" c_record_layout;
 using "./../syntax/ParserStorage.cod" {
@@ -29,7 +29,7 @@ using "./../semantics/NativeDeclarations.cod" {
 using "./../semantics/OperandChecking.cod" { array_bounds_checked, uses_c_record_storage, storage_locator_operand };
 using "./../semantics/OperandChecking.cod" {
     OperandFacts, has_value_product, scalar_kind, scalar_u8, never_result, independent_product_bits, independent_sum_bits,
-    prepared_product_argument, selected_addition_call, erased_extent, fitted_extent, absent_target,
+    prepared_product_argument, selected_arithmetic_call, erased_extent, fitted_extent, absent_target,
     source_array_loan, source_product_loan, source_sum_target, generic_member_loan,
     raw_layout_use, raw_layout_alignment, raw_layout_counted, has_raw_array_layout, void_result,
 };
@@ -64,7 +64,7 @@ export data ObjectAggregateOperation =
     DeliverBitsResult { layout:UInt64, } |
     SnapshotBitsReturn { words:UInt64, layout:UInt64, } |
     ReceiveBitsCall { words:UInt64, } |
-    AdditionCopies {
+    ArithmeticCopies {
         left_words:UInt64, left_layout:UInt64, right_words:UInt64, right_layout:UInt64, result_words:UInt64,
     } |
     SnapshotProductArgument { words:UInt64, layout:UInt64, } |
@@ -406,7 +406,7 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
                 copy <- copy_command_count(plans, layout);
                 (commands <- add_commands(commands, add_commands(12:UInt64, add_commands(copy, copy)))):void
             };
-            AdditionCopies { val left_layout <-, val right_layout <-, } -> {
+            ArithmeticCopies { val left_layout <-, val right_layout <-, } -> {
                 copy <- add_commands(copy_command_count(plans, left_layout), copy_command_count(plans, right_layout));
                 (commands <- add_commands(commands, add_commands(24:UInt64, add_commands(copy, copy)))):void
             };
@@ -1329,28 +1329,28 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                     if (words == 0:UInt64) return at;
                     (plans[at] <- make ReceiveBitsCall { words <- words }):void
                 };
-                if (addition_call_kind(facts, at) == selected_addition_call() && addition_copy_modes(facts, at) != 0:UInt8 &&
+                if (arithmetic_call_kind(facts, at) == selected_arithmetic_call() && arithmetic_copy_modes(facts, at) != 0:UInt8 &&
                     inspect_binary(nodes, revision, used, at, binary) == ArithmeticBinary) {
                     result_words <- case plans[at] of { ReceiveBitsCall { val words <-, } -> words; _ -> 0:UInt64 };
                     left_words <- 0:UInt64;
                     right_words <- 0:UInt64;
                     left_layout <- no_node();
                     right_layout <- no_node();
-                    if (addition_copy_modes(facts, at) % 2:UInt8 != 0:UInt8) {
+                    if (arithmetic_copy_modes(facts, at) % 2:UInt8 != 0:UInt8) {
                         argument_type.defining_module <- facts[binary.left_operand].identity_module;
                         argument_type.identity <- facts[binary.left_operand].identity;
                         left_words <- object_extent(argument_type, layouts, interfaces, published);
                         left_layout <- copy_layout(argument_type, interfaces, local_types, prefixes, plans);
                         if (left_words == 0:UInt64 || left_layout == no_node()) return at
                     };
-                    if (addition_copy_modes(facts, at) >= 2:UInt8) {
+                    if (arithmetic_copy_modes(facts, at) >= 2:UInt8) {
                         argument_type.defining_module <- facts[binary.right_operand].identity_module;
                         argument_type.identity <- facts[binary.right_operand].identity;
                         right_words <- object_extent(argument_type, layouts, interfaces, published);
                         right_layout <- copy_layout(argument_type, interfaces, local_types, prefixes, plans);
                         if (right_words == 0:UInt64 || right_layout == no_node()) return at
                     };
-                    (plans[at] <- make AdditionCopies {
+                    (plans[at] <- make ArithmeticCopies {
                         left_words <- left_words; left_layout <- left_layout;
                         right_words <- right_words; right_layout <- right_layout; result_words <- result_words
                     }):void
