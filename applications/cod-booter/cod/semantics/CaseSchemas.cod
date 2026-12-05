@@ -1,4 +1,4 @@
-using "./GenericTypes.cod" { Products, ArrayMembers, MemberFields, find_member_field,
+using "./GenericTypes.cod" { Products, ArrayMembers, MemberFields, TypeKeys, find_member_field, type_argument_ordinal, matches_member_application,
     TypeCategory { BitsNominal, NonBitsNominal, ConcreteArrayType, ScalarType }, };
 using "./NameResolution.cod" { is_array_construction, is_repeated_indexed_initializer,
     checked_direct_invocation, mark_indexed_read_call };
@@ -56,14 +56,15 @@ using "./NameResolution.cod" {
     readonly_sum_loan_parameter, sum_constructor_binding, unsupported_structural_owner, same_name, fixed_raw_field_target
 };
 using "./../graph/ModuleExports.cod" { SelectedExports, array_export, record_export, sum_export, callable_export,
-    ordinary_callable_shape, workspace_limit_export };
+    ordinary_callable_shape, generic_callable_export, workspace_limit_export };
 using "./DeclarationTypes.cod" { DeclaredType, DeclaredExpressionResult, describe_type, describe_record_member, local_sum_constructor, SumConstructorPosition, remember_type, type_module, type_identity };
 using "./AggregateSchemas.cod" { AggregateFacts, graph_scalar_size };
 using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow,
     ModuleInterfaces, find_interface, published_region_schema, published_region_root, sum_type, enum_type, constructor_type, generic_product_interface, checked_aggregate_storage,
     AggregateStorage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate, UnprovedAggregate },
-    InterfacePayload { ConstructorField, RebindableArrayField, RawArrayField, RawExtentField, RecordReferenceField, CheckedPlacementSignature, RecipeField, RecipeRequiredRoot }, ArrayReadCompletion { NoArrayRead }
+    RecipeResultMode { ReferenceRecipe },
+    InterfacePayload { GenericCallable, RecipeFormal, RecipeResult, RecipeTypeParameter, ConstructorField, RebindableArrayField, RawArrayField, RawExtentField, RecordReferenceField, CheckedPlacementSignature, RecipeField, RecipeRequiredRoot }, ArrayReadCompletion { NoArrayRead }
 };
 
 export data ConstructorCaseFact =
@@ -1611,12 +1612,79 @@ func prepare_product_indexed_read(nodes:const ExprNodes in N, names:const NameBi
     }
 }
 
+# Project the declared result from the same closed receiver tuple the
+# ordinary generic call will check. Case preparation needs only its sum domain.
+func prepare_generic_borrowed_sum(nodes:const ExprNodes in N, names:const NameBindings in B,
+    interfaces:const ModuleInterfaces in G, published:UInt64, products:const Products in M,
+    arguments:const TypeKeys in M, facts:ConstructorCaseFacts in F,
+    at:UInt64, header:UInt64, tail:UInt64, used:UInt64, revision:UInt64) -> void
+    where {const owner N, const owner B, const owner G, const owner M, owner F} {
+    ref first = make UInt64 { no_node() };
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    if (header >= published || !first_sequence_entry(nodes, revision, used, tail, ArgumentSequence, first) ||
+        first == no_node() || inspect_sequence_entry(nodes, revision, used, first, entry) != ArgumentSequence) return;
+    val receiver <- ungrouped(nodes, revision, used, entry.item);
+    if (receiver >= at || (names[receiver].kind != local_binding() && names[receiver].kind != formal_binding())) return;
+    val binding <- names[receiver].declaration;
+    if (binding >= receiver) return;
+    val product <- case facts[binding] of {
+        ProductMemberFormal { val member <-, } -> member;
+        ProductMemberLocal { val construction <-, } -> case facts[construction] of {
+            PlacedProductMember { val member <-, } -> member;
+            _ -> no_node()
+        };
+        _ -> no_node()
+    };
+    if (product >= products.size || !products[product].complete) return;
+    val count <- interfaces[header:InterfaceRow].entry_count;
+    val arity <- products[product].arity;
+    val argument_first <- products[product].arguments;
+    if (count >= published - header || argument_first > arguments.size || arity > arguments.size - argument_first ||
+        !(case interfaces[header:InterfaceRow].payload of {
+            GenericCallable { val parameters <-, val constructor_of <-, } ->
+                parameters == arity && constructor_of == no_node();
+            _ -> false
+        })) return;
+    val start <- header + 1:UInt64;
+    val past <- start + count;
+    val found_formal <- false;
+    val result <- no_node();
+    for (row in start .. past) {
+        case interfaces[row:InterfaceRow].payload of {
+            RecipeFormal -> {
+                if (!found_formal) {
+                    if (!matches_member_application(interfaces, start, past, row + 1:UInt64,
+                        products[product].module, products[product].declaration, arity)) return;
+                    (found_formal <- true):void
+                }
+            };
+            RecipeResult { val mode <-, val owner_role <-, } -> {
+                if (mode != ReferenceRecipe || owner_role == no_node() || row + 1:UInt64 >= past) return;
+                (result <- case interfaces[(row + 1:UInt64):InterfaceRow].payload of {
+                    RecipeTypeParameter { val binder <-, } -> type_argument_ordinal(interfaces, start, past, binder);
+                    _ -> no_node()
+                }):void
+            };
+            _ -> {}
+        }
+    };
+    if (!found_formal || result >= arity) return;
+    val sum <- argument_first + result;
+    if (arguments[sum].category != BitsNominal || arguments[sum].type_kind != sum_type()) return;
+    (facts[at] <- make BorrowedSumType {
+        value_type <- make DeclaredType {
+            kind <- sum_type(); defining_module <- arguments[sum].module; identity <- arguments[sum].identity
+        }
+    }):void
+}
+
 # Retain the declared case domain. The operand checker still checks the call,
 # the actual owner and the borrowing operation at their written sites.
 func prepare_borrowed_sum_use(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, interfaces:const ModuleInterfaces in G, published:UInt64,
-    facts:ConstructorCaseFacts in F, work:const NameWork in W, at:UInt64, used:UInt64, revision:UInt64) -> void
-    where {const owner N, const owner B, const owner E, const owner G, owner F, const owner W} {
+    facts:ConstructorCaseFacts in F, work:const NameWork in W, products:const Products in M,
+    arguments:const TypeKeys in M, at:UInt64, used:UInt64, revision:UInt64) -> void
+    where {const owner N, const owner B, const owner E, const owner G, owner F, const owner W, const owner M} {
     if (!(case facts[at] of { NoConstructorCase -> true; _ -> false })) return;
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
     if (!checked_direct_invocation(nodes, work, revision, used, at, call)) return;
@@ -1631,8 +1699,14 @@ func prepare_borrowed_sum_use(nodes:const ExprNodes in N, names:const NameBindin
         };
         return
     };
-    if (names[call.callee].kind != ordinary_selection() || selected[site:AstRow].kind != callable_export() ||
-        selected[site:AstRow].shape != ordinary_callable_shape()) return;
+    if (names[call.callee].kind != ordinary_selection()) return;
+    if (selected[site:AstRow].kind == generic_callable_export()) {
+        val generic_header <- find_interface(interfaces, published, selected[site:AstRow].origin_module, selected[site:AstRow].identity);
+        prepare_generic_borrowed_sum(nodes, names, interfaces, published, products, arguments, facts,
+            at, generic_header:UInt64, call.arguments, used, revision);
+        return
+    };
+    if (selected[site:AstRow].kind != callable_export() || selected[site:AstRow].shape != ordinary_callable_shape()) return;
     val header <- find_interface(interfaces, published, selected[site:AstRow].origin_module, selected[site:AstRow].identity);
     if (header:UInt64 >= published || interfaces[header].result_kind != sum_type() ||
         interfaces[header].owner_role >= interfaces[header].entry_count ||
@@ -4622,7 +4696,7 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
     spellings:const SourceBytes in G, spelling_used:UInt64, interfaces:const ModuleInterfaces in G,
     published:UInt64, aggregate:const AggregateFacts in A, facts:ConstructorCaseFacts in F, views:const SuppliedViews in V,
     products:const Products in M, arrays:const ArrayMembers in M, member_fields:const MemberFields in M,
-    module:UInt64, used:UInt64, revision:UInt64, emit_object:bool, first:UInt64 in P, report:DeclaredExpressionResult in R) -> bool
+    arguments:const TypeKeys in M, module:UInt64, used:UInt64, revision:UInt64, emit_object:bool, first:UInt64 in P, report:DeclaredExpressionResult in R) -> bool
     where {const owner S, const owner N, const owner B, const owner E, owner W,
            const owner G, const owner A, owner F, const owner V, const owner M, owner P, owner R} {
     if (facts.size == 0:UInt64) return true;
@@ -4804,7 +4878,7 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
             _ -> {}
         };
         prepare_product_indexed_read(nodes, names, facts, work, at, used, revision);
-        prepare_borrowed_sum_use(nodes, names, selected, interfaces, published, facts, work, at, used, revision);
+        prepare_borrowed_sum_use(nodes, names, selected, interfaces, published, facts, work, products, arguments, at, used, revision);
         if (!prepare_sum_case(source, nodes, names, selected, work, spellings, spelling_used,
             interfaces, published, aggregate, facts, at, used, revision, report)) return false;
         if (work[at].case_schema_prepared && first == no_node()) { (first <- at):void };

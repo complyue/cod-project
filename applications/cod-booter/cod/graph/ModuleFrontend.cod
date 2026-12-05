@@ -743,7 +743,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
         };
         shape <- inspect_signature(nodes, revision, used, at, signature);
         pointer <- shape == PointerResultClause;
-        if (shape == BorrowedResultClause || (pointer && bindings[at].kind != generic_method_binding())) {
+        if ((shape == BorrowedResultClause || pointer) && bindings[at].kind != generic_method_binding()) {
             if (!inspect_type_annotation(nodes, revision, used, signature.annotation, target) || target.owner_name == no_node()) {
                 binding_diagnostic(nodes, result, module_binding_failed(), 101:UInt8, at);
                 return false;
