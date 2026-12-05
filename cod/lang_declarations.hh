@@ -249,6 +249,7 @@ class ModuleBinder {
       implementation_gap(at, "owned exception arguments and results require an owner-aware signature");
     }
     if (bits_type(type) || binder(method, type) || (result && (type == Type::void_type || type == Type::never))) return;
+    if (!result && !method.source->c_linkage && !borrowed_target && program_.selector_abstraction(type)) return;
     if (borrowed_target && !method.source->c_linkage) {
       if (type.kind == Type::raw_extent || (result && type.kind == Type::array)) return;
       if (result && type.kind == Type::array_application && method.result.owner == "static" &&
@@ -2472,6 +2473,16 @@ class ModuleBinder {
     const Type array_family{Type::array_template, array.name, program_.array_templates.size()};
     program_.array_templates.push_back({&array, {Type::parameter, "I", 1}, {Type::parameter, "E", 0}});
     for (auto &names : modules_) names.types.emplace(array.name, array_family);
+    const auto axis = program_.abstract_types.size();
+    for (const auto &form : intrinsic_selector_abstractions()) {
+      const auto id = program_.abstract_types.size();
+      CheckedAbstractType entry{&form};
+      if (id != axis) entry.parent = axis;
+      program_.abstract_types.push_back(entry);
+      const Type type{Type::abstract_type, form.name, id};
+      for (auto &names : modules_) names.types.emplace(form.name, type);
+    }
+    program_.selector_abstractions = {axis, axis + 1, axis + 2};
     std::optional<size_t> print_symbol;
     size_t reported_warnings = 0;
     bool registered = source.ready_for_checking();

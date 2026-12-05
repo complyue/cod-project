@@ -6,7 +6,7 @@ using "./../syntax/ParserStorage.cod" ResourceNature { OrdinaryResource };
 using "./../SourceStorage.cod" SourceBytes;
 using "./../SourceAccess.cod" len;
 using "./../syntax/Lexer.cod" { indexed_operator, IndexedOperator, IndexedOperator { NoIndexedOperator, IndexedReadOperator, IndexedTransferOperator }, same_resource_name };
-using "./../syntax/Lexer.cod" { operator_past, bottom_spelling, eager_arithmetic_code };
+using "./../syntax/Lexer.cod" { operator_past, bottom_spelling, eager_arithmetic_code, source_spelling_is };
 using "ASCII" ASCII {
     UPPER_C, UPPER_F, UPPER_I, UPPER_S, UPPER_U, LOWER_A, LOWER_B, LOWER_D, LOWER_E, LOWER_G, LOWER_I,
     LOWER_C, LOWER_L, LOWER_N, LOWER_O, LOWER_R, LOWER_S, LOWER_T, LOWER_V, LOWER_W, LOWER_Y, LOWER_Z,
@@ -609,6 +609,9 @@ export func layout_nbytes_spelling() -> UInt8 { return 71:UInt8 }
 export func layout_alignment_spelling() -> UInt8 { return 72:UInt8 }
 export func raised_call_operand() -> UInt8 { return 73:UInt8 }
 export func construction_region_binding() -> UInt8 { return 74:UInt8 }
+export func axis_selector_type() -> UInt8 { return 75:UInt8 }
+export func range_selector_type() -> UInt8 { return 76:UInt8 }
+export func slice_selector_type() -> UInt8 { return 77:UInt8 }
 export func static_text_owner() -> UInt64 { return no_node() - 1:UInt64 }
 
 export func bound_dbmr_publication(names:const NameBindings in B, at:UInt64) -> bool where {const owner B} {
@@ -648,7 +651,11 @@ export func uninstantiated_method(kind:UInt8) -> bool {
 }
 
 export func builtin_type_kind(kind:UInt8) -> bool {
-    return native_scalar(kind) || text_type(kind) || kind == builtin_void()
+    return native_scalar(kind) || text_type(kind) || kind == builtin_void() || selector_abstraction(kind)
+}
+
+export func selector_abstraction(kind:UInt8) -> bool {
+    return kind == axis_selector_type() || kind == range_selector_type() || kind == slice_selector_type()
 }
 
 func nominal_type_kind(kind:UInt8) -> bool {
@@ -1381,6 +1388,11 @@ func builtin_type_name(source:const SourceBytes in S, nodes:const ExprNodes in N
     if (first > past || past > len(source)) return 0:UInt8;
     val width <- past - first;
     if (width == 3:UInt64 && bottom_spelling(source, first, past)) return builtin_bottom();
+    if (width == 12:UInt64 && source_spelling_is(source, first, past, "AxisSelector")) return axis_selector_type();
+    if (width == 5:UInt64) {
+        if (source_spelling_is(source, first, past, "Range")) return range_selector_type();
+        if (source_spelling_is(source, first, past, "Slice")) return slice_selector_type()
+    };
 
     if (width == 6:UInt64 || (width == 7:UInt64 && source[first] == UPPER_C)) {
         val start <- past - 6:UInt64;

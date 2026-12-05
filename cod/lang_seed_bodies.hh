@@ -2396,7 +2396,13 @@ class BodyExtraction {
 
     static void takes_complete_value(const CheckedProgram &program, const CheckedOperation &value, const Type &to,
                                      const Location &at) {
-      if (inline_aggregate_type(to)) takes_payload(program, value, to, at);
+      if (program.selector_abstraction(to)) {
+        if (!program.conforms_to(value.type, to))
+          fail(at, "selector value does not conform to '" + type_name(to) + "'");
+        if (!program.selector_abstraction(value.type) && !program.bounded_range(value.type) &&
+            !program.slice_value(value.type))
+          implementation_gap(at, "passing a library-defined selector by value");
+      } else if (inline_aggregate_type(to)) takes_payload(program, value, to, at);
       else takes_value(value, to, at);
     }
 
@@ -2491,7 +2497,7 @@ class BodyExtraction {
       const bool aggregate_loan = reference_aggregate_loan(declarations(), parameter, mode, type) &&
           (body_.input_placements.contains(owner) || handed_invocation_owner(owner));
       const bool value_input = method_ && method_->source->c_linkage ? scalar_type(type)
-                                                                     : declarations().bits_payload(type);
+          : declarations().bits_payload(type) || declarations().selector_abstraction(type);
       if (materialized_exception(type) && mode != ArgumentMode::owning_exception)
         expect(method_ && !method_->source->c_linkage && method_->here.empty() && const_input_owner(owner) &&
                ordinary_loan(declarations(), parameter, mode, type),
@@ -2503,7 +2509,7 @@ class BodyExtraction {
                 (mode == ArgumentMode::owning_region && type.kind == Type::region) ||
                 native_handle || aggregate_loan || text_place || (method_ && method_->product_initializer) ||
                 ordinary_loan(declarations(), parameter, mode, type)),
-             parameter.at, "seed needs an admitted scalar, array, product, text or native handle formal");
+             parameter.at, "formal type is outside the seed's supported parameter profile");
       expect(std::ranges::find(owners(), parameter.name, &OwnerParameter::name) == owners().end(),
              parameter.at, "seed has no lexical shadow of an owner name");
       const auto local = add_input(declarations(), body_, parameter, type, mode, owner, method_ && method_->product_initializer);
@@ -3446,7 +3452,7 @@ class BodyExtraction {
         if (parameter.automatic_conversion || parameter.not_init_ref || parameter.selects_caller_place() ||
             mode != argument_mode(prior)) return false;
         if (mode == ArgumentMode::value) {
-          if (!program.bits_payload(type)) return false;
+          if (!program.bits_payload(type) && !program.selector_abstraction(type)) return false;
         } else if (mode == ArgumentMode::owning_exception) {
           if (type.kind != Type::exception || parameter.read_only != prior.read_only) return false;
         } else {
@@ -3506,6 +3512,8 @@ class BodyExtraction {
         if (mode == ArgumentMode::borrowed_ref && formal == Type::c_string && call &&
             types[i] == Type::string && c_string_literal(*call->children[i])) continue;
         if (mode == ArgumentMode::owning_exception && program.covers_exception_type(types[i], formal)) continue;
+        if (mode == ArgumentMode::value && program.selector_abstraction(formal) &&
+            program.conforms_to(types[i], formal)) continue;
         if (mode != ArgumentMode::value || !accepts_argument(types[i], formal, mode)) return false;
       }
       return true;
@@ -3715,6 +3723,14 @@ class BodyExtraction {
       const auto definition = [&](size_t id) -> const CheckedMethod & { return declarations.method(id); };
       const auto call_name = [&] { return overload_name(expr, definition(first_in_family)); };
       const auto &program = declarations.declarations_;
+      for (size_t i = 0; i < types.size(); ++i) {
+        if (!program.selector_abstraction(types[i])) continue;
+        if (std::ranges::any_of(candidates, [&](size_t id) {
+              const auto &formal = definition(id).parameters[i];
+              return argument_mode(definition(id).input_parameters()[i]) == ArgumentMode::value &&
+                  formal != types[i] && program.conforms_to(formal, types[i]);
+            })) implementation_gap(expr.at, "overload selection from an abstract selector's actual type");
+      }
       // A type-incompatible signature cannot change operand preparation.
       // Keep possible lossless conversions until the ordinary ranking phase.
       std::erase_if(candidates, [&](size_t id) {
@@ -4062,6 +4078,8 @@ class BodyExtraction {
       const auto reference = ordinary_reference(parameter, source, arg);
       if (deferred && mode != ArgumentMode::value) require_deferred_loan(arg, source.at);
       const auto &formal = target.parameters.at(index);
+      if (deferred && mode == ArgumentMode::value && declarations().selector_abstraction(formal))
+        implementation_gap(source.at, "a saved abstract selector argument for deferred invocation");
       const bool prepared_owner = prepares_reference_owner(source, arg, mode);
       const CheckedArgument argument{mode, formal, parameter.selects_caller_ref_slot(), prepared_owner, reference};
       if (prepared_owner)

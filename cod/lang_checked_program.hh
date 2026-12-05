@@ -374,6 +374,26 @@ struct CheckedAbstractType {
   std::optional<size_t> parent = {};
 };
 
+struct SelectorAbstractions {
+  size_t axis;
+  size_t range;
+  size_t slice;
+};
+
+inline const std::array<Form, 3> &intrinsic_selector_abstractions() {
+  static const auto definitions = [] {
+    std::array<Form, 3> forms;
+    constexpr std::array names{"AxisSelector", "Range", "Slice"};
+    for (size_t i = 0; i < forms.size(); ++i) {
+      forms[i].kind = Form::Kind::abstract_type;
+      forms[i].at = {"<intrinsic>"};
+      forms[i].name = names[i];
+    }
+    return forms;
+  }();
+  return definitions;
+}
+
 struct CheckedArray {
   const Form *source;
   Type index;
@@ -763,6 +783,12 @@ struct CheckedProgram {
   std::vector<SumTemplate> sum_templates;
   std::deque<CheckedSum> sums;
   std::vector<CheckedAbstractType> abstract_types;
+  SelectorAbstractions selector_abstractions{};
+  bool selector_abstraction(const Type &type) const {
+    return type.kind == Type::abstract_type &&
+        (type.identity == selector_abstractions.axis || type.identity == selector_abstractions.range ||
+         type.identity == selector_abstractions.slice);
+  }
   std::deque<CheckedArray> arrays;
   std::vector<ArrayTemplate> array_templates;
   std::vector<CheckedEnum> enums;

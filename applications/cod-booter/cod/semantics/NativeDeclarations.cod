@@ -1,6 +1,6 @@
 using "./../graph/ModuleExportStorage.cod" ordinary_value_family_interface;
 using "./../graph/ModuleExportStorage.cod" BackedLayout;
-using "./NameResolution.cod" is_array_construction;
+using "./NameResolution.cod" { is_array_construction, selector_abstraction };
 using "./../graph/ModuleExportStorage.cod" ExportRow;
 using "./NameResolution.cod" TypeAssertionSelection { ConstantNumericAssertion };
 using "./NameResolution.cod" { owned_region_binding, size_member_spelling, sum_constructor_binding };
@@ -370,6 +370,7 @@ func check_nominal_parent(nodes:const ExprNodes in N, names:const NameBindings i
             reject_declaration(report, parent, invalid_nominal_parent());
             return;
         };
+        if (selector_abstraction(names[parent].kind)) return;
         if (names[parent].kind == abstract_type_binding()) {
             if (!abstract) return;
             if (inspect_declaration(nodes, revision, used, names[parent].declaration, declaration) != AbstractTypeDeclaration) {

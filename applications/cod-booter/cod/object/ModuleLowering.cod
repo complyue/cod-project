@@ -7,7 +7,7 @@ using "./NativeCommands.cod" {
 };
 using "./../syntax/ParserStorage.cod" { SelectorSites, inspect_selector, ExprPayload { BoundedRangeExpression, SliceExpression } };
 using "./../semantics/OperandChecking.cod" { selector_value, slice_value, signed_integer_kind, scalar_i32, declared_scalar };
-using "./../semantics/NameResolution.cod" brand_type;
+using "./../semantics/NameResolution.cod" { brand_type, selector_abstraction };
 using "./../graph/ModuleExports.cod" invalid_slice_step_identity;
 using "./../semantics/OperandChecking.cod" { builtin_prefix_operation, negation_float_width };
 using "./InitializationChecking.cod" publish_initialization_commands;
@@ -1199,6 +1199,16 @@ func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, argument:UInt64, actual:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
            owner C, owner P, owner R} {
+    if (selector_abstraction(facts[argument].kind)) {
+        lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, actual);
+        if (!state.live || plan.diagnostic != 0:UInt8) return;
+        if (selector_abstraction(facts[actual].kind)) {
+            emit(code, plan, copy_word(), slot(argument), slot(actual))
+        } else {
+            snapshot_selector_argument(facts, code, plan, argument, actual)
+        };
+        return
+    };
     if (facts[argument].reception != independent_value() &&
         (lexical_record_place(facts, state, actual) || lexical_record_projection(facts, state, actual))) {
         plan.node <- actual;
@@ -5360,6 +5370,32 @@ func copy_selector_words(code:NativeCommands in C, plan:NativePlan in P,
     }
 }
 
+# The payload uses the same words as a saved concrete selector. Its type
+# evidence travels with the snapshot when a formal sees an abstraction.
+func snapshot_selector_argument(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
+    argument:UInt64, actual:UInt64) -> void where {const owner F, owner C, owner P} {
+    val descriptor <- slot(argument);
+    val kind <- facts[actual].kind;
+    emit(code, plan, allocate_words(), descriptor, 7:UInt64);
+    copy_selector_words(code, plan, descriptor, slot(actual), kind);
+    val scratch <- new_slot(plan);
+    if (kind != slice_value()) {
+        emit(code, plan, word_constant(), scratch, 0:UInt64);
+        emit(code, plan, store_target(), descriptor_word(code, plan, descriptor, 3:UInt64), scratch)
+    };
+    val shape <- (kind:UInt64) +
+        (facts[actual].selector_endpoints:UInt64) * 256:UInt64 +
+        (facts[actual].selector_advance:UInt64) * 65536:UInt64 +
+        (facts[actual].range_coordinate:UInt64) * 16777216:UInt64 +
+        (facts[actual].scalar_backing:UInt64) * 4294967296:UInt64;
+    emit(code, plan, word_constant(), scratch, shape);
+    emit(code, plan, store_target(), descriptor_word(code, plan, descriptor, 4:UInt64), scratch);
+    emit(code, plan, word_constant(), scratch, facts[actual].identity_module);
+    emit(code, plan, store_target(), descriptor_word(code, plan, descriptor, 5:UInt64), scratch);
+    emit(code, plan, word_constant(), scratch, facts[actual].identity);
+    emit(code, plan, store_target(), descriptor_word(code, plan, descriptor, 6:UInt64), scratch)
+}
+
 func selector_coordinate_kind(facts:const OperandFacts in F, selector:UInt64) -> UInt8 where {const owner F} {
     val coordinate <- facts[selector].range_coordinate;
     return if (brand_type(coordinate)) { declared_scalar(facts[selector].scalar_backing) } else { coordinate }
@@ -7103,7 +7139,7 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
     val declaration <- names[at].declaration;
     val captured <- captured_place(code, plan, state, at);
-    if (selector_value(facts[at].kind)) {
+    if (selector_value(facts[at].kind) || selector_abstraction(facts[at].kind)) {
         if (captured == no_node()) { emit(code, plan, copy_word(), slot(at), slot(declaration)) }
         else { emit(code, plan, load_target(), slot(at), captured) };
         return
@@ -7216,7 +7252,7 @@ func lower_group(nodes:const ExprNodes in N, names:const NameBindings in B, link
         facts[at].kind == source_product_loan() || facts[at].kind == independent_product_bits() ||
         facts[at].kind == generic_member_loan() || facts[at].kind == source_array_loan() || facts[at].kind == source_handle_loan() ||
         facts[at].kind == typed_raw_target() || extent_descriptor(facts[at].kind) ||
-        selector_value(facts[at].kind) || facts[at].selector_field) {
+        selector_value(facts[at].kind) || selector_abstraction(facts[at].kind) || facts[at].selector_field) {
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, inside);
         if (state.live) { emit(code, plan, copy_word(), slot(at), slot(inside)) };
         return

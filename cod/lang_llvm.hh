@@ -5077,6 +5077,14 @@ class LLVMEmission {
       (*current_owners)[index] = b_.CreateExtractValue(selected, 1, "effect.argument.owner");
       return b_.CreateExtractValue(selected, 0, "effect.argument.selection");
     }
+    if (argument.mode == ArgumentMode::value && program_->selector_abstraction(argument.type)) {
+      if (program_->selector_abstraction(operand.type)) return emit_expression(child);
+      auto *source = emit_aggregate_source(child);
+      if (!reachable()) return nullptr;
+      auto *snapshot = slot(inline_layout(operand.type), "selector.argument");
+      b_.CreateCall(bits_transfer(operand.type), {snapshot, source});
+      return pack_view(snapshot, operand.type);
+    }
     if (argument.aggregate_value()) {
       auto *source = emit_aggregate_source(child);
       if (!reachable()) return nullptr;

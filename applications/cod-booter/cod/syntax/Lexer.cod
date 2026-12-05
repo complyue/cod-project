@@ -41,15 +41,20 @@ export func bottom_spelling(source:const SourceBytes in S, first:UInt64, past:UI
         source[first + 2:UInt64] == 165:UInt8
 }
 
-func word_is(source:const SourceBytes in S, token:const Token in T, spelling:const String in W)
-    -> bool where {const owner S, const owner T, const owner W} {
-    if (token.kind != identifier() || token.first > token.past) return false;
-    val width <- token.past - token.first;
-    if (width != utf8_size(spelling) || token.past > len(source)) return false;
+export func source_spelling_is(source:const SourceBytes in S, first:UInt64, past:UInt64, spelling:const String in W)
+    -> bool where {const owner S, const owner W} {
+    if (first > past || past > len(source)) return false;
+    val width <- past - first;
+    if (width != utf8_size(spelling)) return false;
     for (offset in 0:UInt64 .. width) {
-        if (source[token.first + offset] != utf8_byte(spelling, offset)) return false
+        if (source[first + offset] != utf8_byte(spelling, offset)) return false
     };
     return true
+}
+
+func word_is(source:const SourceBytes in S, token:const Token in T, spelling:const String in W)
+    -> bool where {const owner S, const owner T, const owner W} {
+    return token.kind == identifier() && source_spelling_is(source, token.first, token.past, spelling)
 }
 
 export func exception_word(source:const SourceBytes in S, token:const Token in T) -> bool
