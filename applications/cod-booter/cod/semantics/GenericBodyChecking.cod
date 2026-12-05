@@ -1177,11 +1177,11 @@ func finish_body_indexed_transfer(rows:const ModuleInterfaces in I, products:con
     };
     if (!read_body_index(rows, products, arrays, arguments, fields, values, cursor, destination, array, typed, true)) return false;
     if (cursor.next >= cursor.past) return false;
-    const ref element = arrays[array.identity].element;
-    val category <- element.category;
-    val kind <- element.type_kind;
-    val module <- element.module;
-    val identity <- element.identity;
+    val element <- array.identity;
+    val category <- arrays[element].element.category;
+    val kind <- arrays[element].element.type_kind;
+    val module <- arrays[element].element.module;
+    val identity <- arrays[element].element.identity;
     if (!((category == ScalarType && (kind == builtin_u8() || kind == builtin_u64())) ||
           (category == BitsNominal && kind == sum_type()))) return false;
     if (cursor.emit_operations && cursor.operations >= operations.size) return false;
@@ -1194,13 +1194,14 @@ func finish_body_indexed_transfer(rows:const ModuleInterfaces in I, products:con
             domain <- make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node() }
         };
         if (!read_body_index(rows, products, arrays, arguments, fields, values, cursor, source, array, typed, false)) return false;
-        const ref supplied = arrays[array.identity].element;
-        if (category != supplied.category || kind != supplied.type_kind ||
-            module != supplied.module || identity != supplied.identity) return false;
+        val supplied <- array.identity;
+        if (category != arrays[supplied].element.category || kind != arrays[supplied].element.type_kind ||
+            module != arrays[supplied].element.module || identity != arrays[supplied].element.identity) return false;
         if (cursor.emit_operations) {
+            const ref indexed_source = make IndexedElementSource { place <- source };
             (operations[cursor.operations] <- make TransferGenericElement {
-                destination <- destination; source <- make IndexedElementSource { place <- source };
-                element <- element
+                destination <- destination; source <- indexed_source;
+                element <- make TypeKey { category <- category; type_kind <- kind; module <- module; identity <- identity }
             }):void
         }
     } else {
@@ -1215,9 +1216,10 @@ func finish_body_indexed_transfer(rows:const ModuleInterfaces in I, products:con
                 owner_formal <- no_node(); indirect <- false; address <- false; nullable_field <- false;
                 required_reference_extent <- 0:UInt64 };
             if (!record_generic_place(fields, typed, loan, false, false)) return false;
+            const ref borrowed_source = make BorrowedElementSource { loan <- loan };
             (operations[cursor.operations] <- make TransferGenericElement {
-                destination <- destination; source <- make BorrowedElementSource { loan <- loan };
-                element <- element
+                destination <- destination; source <- borrowed_source;
+                element <- make TypeKey { category <- category; type_kind <- kind; module <- module; identity <- identity }
             }):void
         }
     };
