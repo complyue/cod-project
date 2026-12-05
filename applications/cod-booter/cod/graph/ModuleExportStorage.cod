@@ -201,7 +201,7 @@ export data InterfacePayload =
     RecipeBodyNominalStore { erased_owner:UInt64, } |
     RecipeBodyNominalField { binding:UInt64, projection:UInt64, record:UInt64, field:UInt64, ordinal:UInt64, } |
     RecipeBodyInitialize { field:UInt64, transfer:bool, } |
-    RecipeBodyStore { binding:UInt64, field:UInt64, } |
+    RecipeBodyStore { binding:UInt64, field:UInt64, transfer:bool, } |
     RecipeBodyReturn {} |
     RecipeBodyCase {} |
     RecipeBodyRange { binding:UInt64, } |
@@ -210,6 +210,7 @@ export data InterfacePayload =
     RecipeBodyIndex { binding:UInt64, field:UInt64, source_offset:UInt64, cast_offset:UInt64, } |
     RecipeBodyCompare { relation:ComparisonRelation, } |
     RecipeBodyWord { binding:UInt64, extent_part:RecipeExtentPart, literal:UInt64, } |
+    RecipeBodyU64Assertion { binding:UInt64, } |
     RecipeBodyWordProjection { binding:UInt64, field:UInt64, array_count:bool, } |
     RecipeBodyFitCase { binding:UInt64, } |
     RecipeBodyExtentReturn { binding:UInt64, } |

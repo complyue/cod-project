@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-04 — Check the generic vector length comparison and store
+
+<a id="k-generic-vector-length-20261204"></a>
+**K-GENERIC-VECTOR-LENGTH-20261204.** The checked booter resolves an explicit `UInt64` assertion of an independent unsigned generic operand against its completed scalar or branded backing. A guarded vector body can compare the selected index with logical length at either regional width. Generic field transfer can publish the scalar length after an indexed element store, with the original length preserved on a failed store. The linked private vector controls cover the default axis, a local byte-backed brand and imported `VisitId`. The public vector guard still needs the authored bounds failure. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#generic-named-array-members) · [Index domains](design/DesignAuthorityRegistry.md#d-30-index-families)
+
 ## 2026-12-04 — Copy borrowed elements in generic indexed transfers
 
 <a id="k-generic-borrowed-indexed-transfer-20261204"></a>
