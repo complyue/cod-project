@@ -1,8 +1,9 @@
+using "reuse/vector" { vector };
 using "string" { StringBuilder, append };
 using symbol "string" @sout;
 using "./../SourceStorage.cod" SourceBytes;
 using "./../SourceAccess.cod" same_bytes;
-using "./../graph/ModuleIndex.cod" { Visits, CanonicalKeyRange, checked_module_key };
+using "./../graph/ModuleIndex.cod" { VisitSlot, VisitId, CanonicalKeyRange, checked_module_key };
 using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, enum_type, find_interface };
 using "./../semantics/NameResolution.cod" {
     c_constructor, c_entry, c_operation, c_handle_type, array_type, record_type
@@ -93,7 +94,7 @@ proc emit_borrow_once(header:StringBuilder in H, stubs:StringBuilder in S,
     return true;
 }
 
-proc emit_enum_once(header:StringBuilder in H, stubs:StringBuilder in S, visits:const Visits in G,
+proc emit_enum_once(header:StringBuilder in H, stubs:StringBuilder in S, visits:const vector[VisitSlot, VisitId] in G,
                      keys:const SourceBytes in G, spellings:const SourceBytes in G, rows:const ModuleInterfaces in G,
                      prefix:const ProviderPrefixes in R, types:ProviderTypeUses in T, module:UInt64, identity:UInt64)
     -> bool where {owner H, owner S, const owner G, const owner R, owner T} {
@@ -110,7 +111,7 @@ proc emit_enum_once(header:StringBuilder in H, stubs:StringBuilder in S, visits:
     return true;
 }
 
-proc emit_group_enums(header:StringBuilder in H, stubs:StringBuilder in S, visits:const Visits in G,
+proc emit_group_enums(header:StringBuilder in H, stubs:StringBuilder in S, visits:const vector[VisitSlot, VisitId] in G,
                        keys:const SourceBytes in G, spellings:const SourceBytes in G, rows:const ModuleInterfaces in G,
                        prefix:const ProviderPrefixes in R, types:ProviderTypeUses in T, group:UInt8)
     -> bool where {owner H, owner S, const owner G, const owner R, owner T} {
@@ -229,7 +230,7 @@ export func provider_boundary_error(rows:const ModuleInterfaces in G, spellings:
 }
 
 proc emit_callable(header:StringBuilder in H, stubs:StringBuilder in S,
-                    target_layouts:const ABITypeLayouts in L, visits:const Visits in G,
+                    target_layouts:const ABITypeLayouts in L, visits:const vector[VisitSlot, VisitId] in G,
                     keys:const SourceBytes in G, spellings:const SourceBytes in G, rows:const ModuleInterfaces in G,
                     prefix:const ProviderPrefixes in R, head:UInt64)
     -> bool where {owner H, owner S, const owner L, const owner G, const owner R} {
@@ -250,7 +251,7 @@ proc emit_callable(header:StringBuilder in H, stubs:StringBuilder in S,
 }
 
 proc emit_group_adapters(header:StringBuilder in H, stubs:StringBuilder in S,
-                          target_layouts:const ABITypeLayouts in L, visits:const Visits in G,
+                          target_layouts:const ABITypeLayouts in L, visits:const vector[VisitSlot, VisitId] in G,
                           keys:const SourceBytes in G, spellings:const SourceBytes in G, rows:const ModuleInterfaces in G,
                           prefix:const ProviderPrefixes in R, group:UInt8)
     -> bool where {owner H, owner S, const owner L, const owner G, const owner R} {
@@ -271,11 +272,11 @@ proc emit_group_adapters(header:StringBuilder in H, stubs:StringBuilder in S,
 }
 
 export proc render_provider_pair(header:StringBuilder in H, stubs:StringBuilder in S,
-                                 target_layouts:const ABITypeLayouts in L, visits:const Visits in G,
+                                 target_layouts:const ABITypeLayouts in L, visits:const vector[VisitSlot, VisitId] in G,
                                  keys:const SourceBytes in G, spellings:const SourceBytes in G, rows:const ModuleInterfaces in G,
                                  prefix:const ProviderPrefixes in R)
     -> bool where {owner H, owner S, const owner L, const owner G, const owner R} {
-    if (prefix.modules > visits.size || prefix.keys > keys.size ||
+    if (prefix.modules > visits.length || prefix.keys > keys.size ||
         prefix.spellings > spellings.size) return false;
     ref features = make ProviderPreamble {
         boolean_results <- false;

@@ -1,7 +1,8 @@
+using "reuse/vector" { vector };
 using "string" { StringBuilder, emit, emitStr };
 using symbol "string" @sout;
 using "./../SourceStorage.cod" SourceBytes;
-using "./../graph/ModuleIndex.cod" Visits;
+using "./../graph/ModuleIndex.cod" { VisitSlot, VisitId };
 using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, enum_type, find_interface };
 using "./../semantics/NameResolution.cod" {
     c_entry, c_operation, c_handle_type, array_type, record_type, builtin_void, builtin_bool, builtin_string,
@@ -38,7 +39,7 @@ export func native_argument_array(rows:const ModuleInterfaces in G, used:UInt64,
     return head;
 }
 
-proc emit_argument(name:const String in N, visits:const Visits in G, keys:const SourceBytes in G,
+proc emit_argument(name:const String in N, visits:const vector[VisitSlot, VisitId] in G, keys:const SourceBytes in G,
                    spellings:const SourceBytes in G, rows:const ModuleInterfaces in G, prefix:const ProviderPrefixes in R,
                    input:UInt64, index:UInt64, abi:ArgumentABI) -> bool where {const owner N, const owner G, const owner R} {
     val kind <- rows[input:InterfaceRow].value_kind;
@@ -71,7 +72,7 @@ proc emit_argument(name:const String in N, visits:const Visits in G, keys:const 
     return true;
 }
 
-export proc emit_provider_result_type(visits:const Visits in G, keys:const SourceBytes in G, spellings:const SourceBytes in G,
+export proc emit_provider_result_type(visits:const vector[VisitSlot, VisitId] in G, keys:const SourceBytes in G, spellings:const SourceBytes in G,
                  rows:const ModuleInterfaces in G, prefix:const ProviderPrefixes in R, head:UInt64)
     -> bool where {const owner G, const owner R} {
     if (rows[head:InterfaceRow].result_kind == builtin_bool()) {
@@ -82,7 +83,7 @@ export proc emit_provider_result_type(visits:const Visits in G, keys:const Sourc
                                    rows[head:InterfaceRow].type_module, rows[head:InterfaceRow].type_identity);
 }
 
-proc emit_signature(name:const String in N, visits:const Visits in G, keys:const SourceBytes in G,
+proc emit_signature(name:const String in N, visits:const vector[VisitSlot, VisitId] in G, keys:const SourceBytes in G,
                     spellings:const SourceBytes in G, rows:const ModuleInterfaces in G, prefix:const ProviderPrefixes in R,
                     head:UInt64, implementation:bool) -> bool where {const owner N, const owner G, const owner R} {
     val entry <- rows[head:InterfaceRow].interface_kind == c_entry();
@@ -172,7 +173,7 @@ export proc emit_single_view_failure(name:const String in N, index:UInt64, argum
     emit(")")
 }
 
-proc emit_call_input_checks(name:const String in N, visits:const Visits in G, keys:const SourceBytes in G,
+proc emit_call_input_checks(name:const String in N, visits:const vector[VisitSlot, VisitId] in G, keys:const SourceBytes in G,
                             spellings:const SourceBytes in G, rows:const ModuleInterfaces in G, prefix:const ProviderPrefixes in R,
                             head:UInt64) -> bool where {const owner N, const owner G, const owner R} {
     val entry <- rows[head:InterfaceRow].interface_kind == c_entry();
@@ -328,7 +329,7 @@ proc emit_implementation_call(name:const String in N, rows:const ModuleInterface
     return;
 }
 
-proc emit_stub(name:const String in N, visits:const Visits in G, keys:const SourceBytes in G,
+proc emit_stub(name:const String in N, visits:const vector[VisitSlot, VisitId] in G, keys:const SourceBytes in G,
                spellings:const SourceBytes in G, rows:const ModuleInterfaces in G, prefix:const ProviderPrefixes in R,
                head:UInt64) -> bool where {const owner N, const owner G, const owner R} {
     val entry <- rows[head:InterfaceRow].interface_kind == c_entry();
@@ -374,7 +375,7 @@ proc emit_stub(name:const String in N, visits:const Visits in G, keys:const Sour
     return true;
 }
 
-proc emit_callable_header(name:const String in N, visits:const Visits in G, keys:const SourceBytes in G,
+proc emit_callable_header(name:const String in N, visits:const vector[VisitSlot, VisitId] in G, keys:const SourceBytes in G,
                           spellings:const SourceBytes in G, rows:const ModuleInterfaces in G, prefix:const ProviderPrefixes in R,
                           head:UInt64) -> bool where {const owner N, const owner G, const owner R} {
     if (!emit_signature(name, visits, keys, spellings, rows, prefix, head, false)) return false;
@@ -415,7 +416,7 @@ export proc write_provider_call_views(header:StringBuilder in H, stubs:StringBui
 }
 
 export proc write_provider_callable(header:StringBuilder in H, stubs:StringBuilder in S, name:const String in N,
-                                    visits:const Visits in G, keys:const SourceBytes in G,
+                                    visits:const vector[VisitSlot, VisitId] in G, keys:const SourceBytes in G,
                                     spellings:const SourceBytes in G, rows:const ModuleInterfaces in G,
                                     prefix:const ProviderPrefixes in R, head:UInt64)
     -> bool where {owner H, owner S, const owner N, const owner G, const owner R} {

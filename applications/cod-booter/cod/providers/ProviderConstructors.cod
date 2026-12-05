@@ -1,9 +1,10 @@
+using "reuse/vector" { vector };
 using "string" { StringBuilder, emit, emitStr };
 using symbol "string" @sout;
 using "./../SourceStorage.cod" SourceBytes;
 using "./../syntax/ParserStorage.cod" no_node;
 using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, enum_type, find_interface };
-using "./../graph/ModuleIndex.cod" Visits;
+using "./../graph/ModuleIndex.cod" { VisitSlot, VisitId };
 using "./../semantics/NameResolution.cod" { builtin_bool, c_constructor, c_handle_type, record_type };
 using "./ProviderNames.cod" { emit_provider_identifier, emit_provider_member };
 using "./ProviderViews.cod" emit_provider_scalar_type;
@@ -54,7 +55,7 @@ proc emit_handle_input(spellings:const SourceBytes in G, spelling_used:UInt64, r
     return true;
 }
 
-proc emit_constructor_signature(name:const String in N, visits:const Visits in G, keys:const SourceBytes in G,
+proc emit_constructor_signature(name:const String in N, visits:const vector[VisitSlot, VisitId] in G, keys:const SourceBytes in G,
                                 spellings:const SourceBytes in G, rows:const ModuleInterfaces in G,
                                 prefix:const ProviderPrefixes in R, head:UInt64, parent:UInt64, failure:UInt64,
                                 implementation:bool) -> bool where {const owner N, const owner G, const owner R} {
@@ -92,7 +93,7 @@ proc emit_constructor_signature(name:const String in N, visits:const Visits in G
     return true;
 }
 
-proc emit_constructor_checks(visits:const Visits in G, keys:const SourceBytes in G, spellings:const SourceBytes in G,
+proc emit_constructor_checks(visits:const vector[VisitSlot, VisitId] in G, keys:const SourceBytes in G, spellings:const SourceBytes in G,
                              rows:const ModuleInterfaces in G, prefix:const ProviderPrefixes in R,
                              head:UInt64, parent:UInt64, failure:UInt64) -> bool where {const owner G, const owner R} {
     emit(" {\n    if (!resource");
@@ -171,7 +172,7 @@ proc emit_constructor_call(name:const String in N, spellings:const SourceBytes i
     return true;
 }
 
-proc emit_constructor_header(name:const String in N, visits:const Visits in G, keys:const SourceBytes in G,
+proc emit_constructor_header(name:const String in N, visits:const vector[VisitSlot, VisitId] in G, keys:const SourceBytes in G,
                              spellings:const SourceBytes in G, rows:const ModuleInterfaces in G,
                              prefix:const ProviderPrefixes in R, head:UInt64, parent:UInt64, failure:UInt64)
     -> bool where {const owner N, const owner G, const owner R} {
@@ -187,7 +188,7 @@ proc emit_constructor_header(name:const String in N, visits:const Visits in G, k
 }
 
 export proc write_provider_constructor(header:StringBuilder in H, stubs:StringBuilder in S,
-                                       visits:const Visits in G, keys:const SourceBytes in G,
+                                       visits:const vector[VisitSlot, VisitId] in G, keys:const SourceBytes in G,
                                        spellings:const SourceBytes in G, rows:const ModuleInterfaces in G,
                                        prefix:const ProviderPrefixes in R, head:UInt64)
     -> bool where {owner H, owner S, const owner G, const owner R} {

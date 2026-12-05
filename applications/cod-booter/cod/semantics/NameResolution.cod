@@ -1,7 +1,7 @@
 using "./../syntax/ParserStorage.cod" { BinarySites, inspect_binary,
     BinarySyntax { IdentityBinary }, ComparisonRelation { Equal, Unequal } };
 using "./../syntax/ParserStorage.cod" { AstRow, integer_type_first, integer_type_past, arithmetic_operator_at };
-using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ExportRow, checked_aggregate_storage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord }, SourceWriter { AggregateWriter }, InterfacePayload { CheckedPlacementSignature, ArithmeticFamily } };
+using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ExportRow, checked_aggregate_storage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord }, SourceWriter { AggregateWriter }, InterfacePayload { ArithmeticFamily } };
 using "./../syntax/ParserStorage.cod" ResourceNature { OrdinaryResource };
 using "./../SourceStorage.cod" SourceBytes;
 using "./../SourceAccess.cod" len;
@@ -4943,7 +4943,7 @@ func selected_sum_argument_header(nodes:const ExprNodes in N, interfaces:const M
     if (count >= published - head || interfaces[head:InterfaceRow].interface_kind != callable_binding() ||
         interfaces[head:InterfaceRow].membership != FixedMethods || interfaces[head:InterfaceRow].owner_role != no_node() ||
         interfaces[head:InterfaceRow].has_here != 0:UInt8) return no_node();
-    val placement <- case interfaces[head:InterfaceRow].payload of { CheckedPlacementSignature -> true; _ -> false };
+    val placement <- interfaces[head:InterfaceRow].placement_signature;
     if (!source_only || placement) {
         if ((!source_only && interfaces[head:InterfaceRow].native_function == no_node()) ||
             interfaces[head:InterfaceRow].callable_kind == NoCallableKind ||

@@ -6,6 +6,7 @@ using "./OperandChecking.cod" { array_bounds_checked, has_byte_place, has_local_
 using "./OperandChecking.cod" array_slot_loan;
 using "./OperandChecking.cod" bound_host_working_directory;
 using "./OperandChecking.cod" { selected_arithmetic_call, builtin_arithmetic_call };
+using "./OperandChecking.cod" requires_regional_owner;
 using "./../syntax/ParserStorage.cod" { AstRow, region_holder_access, region_placement_access, RegionHolderAccess { NotRegionHolder, WritableRegionHolder } };
 using "./../syntax/ParserStorage.cod" AssignmentSyntax { AugmentedPlaceTransfer };
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
@@ -2249,7 +2250,8 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
             publish_hint <- no_node(); path <- no_node(); initializers <- no_node(); readonly <- false
         };
         val regional <- managed || region_placement_access(nodes, owner_site) != NotRegionHolder ||
-            inspect_region_construction(nodes, revision, used, owner_site, acquisition);
+            inspect_region_construction(nodes, revision, used, owner_site, acquisition) ||
+            (generic && requires_regional_owner(facts, owner_site));
         val category <- if (regional) { region_capacity_identity() } else { out_of_memory_identity() };
         val allocation_diagnostic <- route_failure(nodes, names, links, facts, sites, at, used, revision,
             category, 0:UInt8, possible_failure());

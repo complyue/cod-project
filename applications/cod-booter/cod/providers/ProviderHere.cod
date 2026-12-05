@@ -1,7 +1,8 @@
+using "reuse/vector" { vector };
 using "string" { StringBuilder, emit, emitStr };
 using symbol "string" @sout;
 using "./../SourceStorage.cod" SourceBytes;
-using "./../graph/ModuleIndex.cod" Visits;
+using "./../graph/ModuleIndex.cod" { VisitSlot, VisitId };
 using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, enum_type, native_here_offer_count };
 using "./../semantics/NameResolution.cod" { c_operation, c_handle_type, array_type, builtin_u8 };
 using "./ProviderTypeNames.cod" {
@@ -169,7 +170,7 @@ proc emit_here_call(name:const String in N, handle_type:const String in H, feedb
 
 export proc write_provider_here(header:StringBuilder in H, stubs:StringBuilder in S,
                                 target_layouts:const ABITypeLayouts in L,
-                                name:const String in N, visits:const Visits in G, keys:const SourceBytes in G,
+                                name:const String in N, visits:const vector[VisitSlot, VisitId] in G, keys:const SourceBytes in G,
                                 spellings:const SourceBytes in G, rows:const ModuleInterfaces in G,
                                 prefix:const ProviderPrefixes in R, head:UInt64)
     -> bool where {owner H, owner S, const owner L, const owner N, const owner G, const owner R} {

@@ -1,3 +1,4 @@
+using "reuse/vector" { vector };
 using "./ModuleExportStorage.cod" ExportRow;
 using "./../syntax/ParserStorage.cod" {
     AstRow, ResourceNature, ResourceNature { OrdinaryResource, VariableResource, ProcedureResource },
@@ -27,7 +28,7 @@ using "./ModuleExportStorage.cod" {
     enum_type, sum_type, checked_sum_constructor, checked_aggregate_storage,
     AggregateStorage { CLayoutBitsRecord, CoDBitsAggregate, NonBitsAggregate },
 };
-using "./ModuleIndex.cod" { Visits, ModuleSelectionRanges, checked_module_selections };
+using "./ModuleIndex.cod" { VisitSlot, VisitId, ModuleSelectionRanges, checked_module_selections };
 using "./../syntax/ParserStorage.cod" { SourceSpan, PublicView, PublicView { DefaultPublic } };
 
 export data SelectionSpelling =
@@ -681,7 +682,7 @@ func append_named_selection(
 
 export func measure_module_selections(
     nodes:const ExprNodes in N, tree:const ParseResult in T, dependencies:const SelectedExports in D,
-    visits:const Visits in G, visit_used:UInt64, exports:const ModuleExports in G, export_used:UInt64,
+    visits:const vector[VisitSlot, VisitId] in G, visit_used:UInt64, exports:const ModuleExports in G, export_used:UInt64,
     defaults:const DefaultExportRefs in G, default_used:UInt64, spelling_used:UInt64,
     count:UInt64 in C, report:ExportResolutionResult in R)
     -> bool where {const owner N, const owner T, const owner D, const owner G, owner C, owner R} {
@@ -739,7 +740,7 @@ export func measure_module_selections(
 export func stage_module_selections(
     source:const SourceBytes in S, nodes:const ExprNodes in N, tree:const ParseResult in T,
     dependencies:const SelectedExports in D, catalog:const SourceBytes in B,
-    builtins:const ModuleExports in B, visits:const Visits in G, visit_used:UInt64,
+    builtins:const ModuleExports in B, visits:const vector[VisitSlot, VisitId] in G, visit_used:UInt64,
     exports:const ModuleExports in G, export_used:UInt64, defaults:const DefaultExportRefs in G,
     default_used:UInt64, spellings:const SourceBytes in G, spelling_used:UInt64,
     declarations_only:bool, selections:CheckedSelections in F, used:UInt64 in C,

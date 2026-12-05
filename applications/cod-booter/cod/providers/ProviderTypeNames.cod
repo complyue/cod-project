@@ -1,6 +1,7 @@
+using "reuse/vector" { vector };
 using "string" emit;
 using "./../SourceStorage.cod" SourceBytes;
-using "./../graph/ModuleIndex.cod" { Visits, CanonicalKeyRange, checked_module_key };
+using "./../graph/ModuleIndex.cod" { VisitSlot, VisitId, CanonicalKeyRange, checked_module_key };
 using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces, enum_type, find_interface };
 using "./../semantics/NameResolution.cod" { c_handle_type, c_constructor };
 using "./ProviderNames.cod" { emit_provider_identifier, emit_provider_enum_name };
@@ -48,7 +49,7 @@ export proc emit_provider_handle_type(spellings:const SourceBytes in G, spelling
     return true;
 }
 
-export proc emit_checked_provider_enum_name(visits:const Visits in G, keys:const SourceBytes in G,
+export proc emit_checked_provider_enum_name(visits:const vector[VisitSlot, VisitId] in G, keys:const SourceBytes in G,
                                             spellings:const SourceBytes in G, rows:const ModuleInterfaces in G,
                                             prefix:const ProviderPrefixes in R, head:UInt64)
     -> bool where {const owner G, const owner R} {
@@ -65,7 +66,7 @@ export proc emit_checked_provider_enum_name(visits:const Visits in G, keys:const
                                    spellings, rows[head:InterfaceRow].name_first, rows[head:InterfaceRow].name_past);
 }
 
-export proc emit_provider_bits_type(visits:const Visits in G, keys:const SourceBytes in G,
+export proc emit_provider_bits_type(visits:const vector[VisitSlot, VisitId] in G, keys:const SourceBytes in G,
                                     spellings:const SourceBytes in G, rows:const ModuleInterfaces in G,
                                     prefix:const ProviderPrefixes in R, kind:UInt8, module:UInt64, identity:UInt64)
     -> bool where {const owner G, const owner R} {

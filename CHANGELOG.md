@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Store module visits in the bundled vector
+
+<a id="k-module-index-visit-vector-20261205"></a>
+**K-MODULE-INDEX-VISIT-VECTOR-20261205.** The live graph uses `vector[VisitSlot, VisitId]` and keeps its published prefix in the vector's logical length. It captures the fresh graph's Reuse root and reserves capacity before associating a path. The reserved row, revision and logical length advance in order. The checked import keeps the actual allocation owner and the completed call outcomes as independent facts. Linked probes cover both widths, a preinterned path and association refusal with an unpublished spare cell. The seed-linked compiler builds the full checked booter source. Both generations preserve canonical alias reuse, depth and cap precedence and earlier outputs on rejection. [Module index and visit policy](applications/cod-booter/docs/ModuleGraph.md#module-index-and-visit-policy)
+
 ## 2026-12-05 — Check construction-local owners in fresh regions
 
 <a id="k-checked-construction-local-owner-20261205"></a>
