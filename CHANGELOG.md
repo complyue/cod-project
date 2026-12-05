@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Carry bounded index domains through native outcomes
+
+<a id="k-native-bounded-index-outcomes-20261205"></a>
+**K-NATIVE-BOUNDED-INDEX-OUTCOMES-20261205.** The booter's private LLVM interface carries the original index, start, stop, step and range format through calls, saved outcomes and deferred failure retention. A linked control reports an inclusive `UInt64.max` stop and a signed negative step after a later compact failure. A retained deferred body keeps its signed descending range independently of a compact member. The compiler source profile still exposes the compact constructor. [Logical index bounds](design/ExceptionControl.md#logical-index-bounds)
+
 ## 2026-12-05 — Store module visits in the bundled vector
 
 <a id="k-module-index-visit-vector-20261205"></a>
