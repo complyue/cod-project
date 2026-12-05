@@ -4,7 +4,7 @@ using "ASCII" ASCII {
 };
 using "./Lexer.cod" {
     const_word, exception_word, identifier, in_word, lexical_error, not_word, own_word, owner_word, punctuation,
-    reserved_lexical_binder, reserved_module_name, postpon_word, catch_word,
+    reserved_lexical_binder, reserved_module_name, postpon_word, catch_word, eager_arithmetic_code,
 };
 using "./ParserStorage.cod" {
     AstRow, ExprNodes, ExprNode, ExprPayload, SourceSpan, NodeId, Tokens, len, no_node, syntax_first, syntax_past, parse_report_code,
@@ -450,7 +450,7 @@ export func parse_resource_name(source:const SourceBytes in S, tokens:const Toke
         return result.diagnostic == 0:UInt8
     };
     val operator <- at + 1:UInt64;
-    val accepted <- punct_at(source, tokens, operator, past) == PLUS ||
+    val accepted <- eager_arithmetic_code(punct_at(source, tokens, operator, past)) != 0:UInt8 ||
         punct_pair_at(source, tokens, operator, past, PLUS, PLUS) ||
         punct_pair_at(source, tokens, operator, past, LESS_THAN, MINUS);
     if (!accepted || punct_at(source, tokens, at + 2:UInt64, past) != RIGHT_PAREN) {

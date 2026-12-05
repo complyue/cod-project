@@ -197,7 +197,7 @@ export func compare_selected_bindings(
                         (old_kind == callable_export() &&
                          (old_mode != new_mode ||
                           (old_context != new_context &&
-                           (old_shape != addition_family_shape() || new_shape != addition_family_shape())))))
+                           (old_shape != arithmetic_family_shape() || new_shape != arithmetic_family_shape())))))
                         return ConflictingSelection:SelectionComparison;
                     RepeatedSelection:SelectionComparison
                 };
@@ -318,7 +318,7 @@ export func host_entry_module_dir_export() -> UInt8 { return 149:UInt8 }
 export func host_project_root_export() -> UInt8 { return 150:UInt8 }
 export func ordinary_callable_shape() -> UInt8 { return 1:UInt8; }
 export func array_slot_callable_shape() -> UInt8 { return 2:UInt8; }
-export func addition_family_shape() -> UInt8 { return 3:UInt8; }
+export func arithmetic_family_shape() -> UInt8 { return 3:UInt8; }
 export func named_value_family_shape() -> UInt8 { return 4:UInt8; }
 export func numeric_record_shape() -> UInt8 { return 2:UInt8; }
 
@@ -393,7 +393,7 @@ func selection_profile(mode:ModuleSelectionMode, kind:UInt8, shape:UInt8, member
         kind != enum_export() && kind != sum_export() &&
         kind != nominal_exception_export() &&
         !(named_procedure && kind == symbol_export() && shape == niladic_void_procedure_symbol_shape()) &&
-        !(kind == callable_export() && (shape == addition_family_shape() || shape == named_value_family_shape() ||
+        !(kind == callable_export() && (shape == arithmetic_family_shape() || shape == named_value_family_shape() ||
             (declarations_only && shape == ordinary_callable_shape()))))
         return unproved_import_interpretation();
     if (members != no_node() && kind != enum_export() && kind != sum_export())
@@ -938,7 +938,7 @@ export func permits_module_family_extension(selections:const CheckedSelections i
             val shape <- shape, val nature <- nature,
         } -> origin == revision && verb == ImportResource && nature == OrdinaryResource &&
             kind == callable_export() && (shape == ordinary_callable_shape() ||
-                shape == addition_family_shape() || shape == named_value_family_shape());
+                shape == arithmetic_family_shape() || shape == named_value_family_shape());
         UnpublishedSelection -> false
     }
 }

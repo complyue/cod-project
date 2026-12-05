@@ -7,7 +7,7 @@ using "./../semantics/NameResolution.cod" { builtin_f32, builtin_f64 };
 using "./../semantics/NameResolution.cod" { static_array_literal_binding, static_text_owner };
 using "./../semantics/OperandChecking.cod" { owning_region_argument, region_consumption_link };
 using "./../semantics/OperandChecking.cod" { checks_text_assertion, has_writable_text_place, operand_text_intrinsic };
-using "./../semantics/OperandChecking.cod" { arm_result_mode, case_item_status, case_match_kind, case_guard_behavior, case_resume_mode, case_end_reachability, addition_call_kind, addition_copy_modes };
+using "./../semantics/OperandChecking.cod" { arm_result_mode, case_item_status, case_match_kind, case_guard_behavior, case_resume_mode, case_end_reachability, arithmetic_call_kind, arithmetic_copy_modes };
 using "./NativeCommands.cod" { host_arguments, host_argument_count, host_argument_at, host_process_exit, host_path, host_working_directory, actor_completion, request_actor_completion,
     pending_actor_completion, called_actor_completion };
 using "./../syntax/ParserStorage.cod" { earlier_region_option, ExprPayload { IndexSelection } };
@@ -17,7 +17,7 @@ using "./../semantics/OperandChecking.cod" {
 };
 using "./../semantics/OperandChecking.cod" { has_byte_place, uses_c_record_storage };
 using "./../semantics/OperandChecking.cod" { is_raw_array_element, array_slot_alias };
-using "./../semantics/OperandChecking.cod" { selected_addition_call, builtin_addition_call, ordinary_argument_value };
+using "./../semantics/OperandChecking.cod" { selected_arithmetic_call, builtin_arithmetic_call, builtin_arithmetic_operation, ordinary_argument_value };
 using "./../providers" ABIStorageRows;
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./../syntax/ParserStorage.cod" { ReservationInitializerSites, inspect_reservation_initializer, AssertionSites, inspect_type_assertion };
@@ -34,7 +34,7 @@ using "./AggregateObjectPlan.cod" {
         BindRegion, TransferRegion,
         ReceiveRegionParameter, ReturnRegionHolder, ReceiveProtectedRegion, ProjectRegionRoot, InitializeRegionRoot,
         SumConstructorEntry, SumConstructorField, SumConstructorArgument, CallSumConstructor,
-        DeliverBitsResult, SnapshotBitsReturn, ReceiveBitsCall, AdditionCopies, SnapshotProductArgument, SnapshotProductLocal,
+        DeliverBitsResult, SnapshotBitsReturn, ReceiveBitsCall, ArithmeticCopies, SnapshotProductArgument, SnapshotProductLocal,
         ConstructReferenceRecord, ReadProductRootReceiver, RetainRecordLoan, ReceiveBackedProduct, ProjectStoredReference,
         InitializeStoredReference, InitializeBitsField, ReceiveBitsFields, ReceiveBitsField,
         ProjectBitsField, ProjectRecordField, ConstructArray, IndexArray, ReplaceBits, GenericOperationCopy, GenericOperationLayout, GenericRecordFieldLayout, GenericRecordLayout, GenericArrayLayout, GenericManagedArrayLayout, GenericElementRead, GenericElementTransfer, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField, MeasureRawLayout, FitArrayExtent, FitFixedExtent
@@ -1613,7 +1613,7 @@ func bits_call_words(state:const LoweringState in R, call:UInt64) -> UInt64 wher
     if (call >= state.aggregates.size) return 0:UInt64;
     return case state.aggregates[call] of {
         ReceiveBitsCall { val words <-, } -> words;
-        AdditionCopies { val words <- result_words, } -> words;
+        ArithmeticCopies { val words <- result_words, } -> words;
         _ -> 0:UInt64
     }
 }
@@ -2122,12 +2122,12 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
         plan.diagnostic <- invalid_native_module();
         return;
     };
-    if (addition_call_kind(facts, at) == builtin_addition_call()) {
+    if (arithmetic_call_kind(facts, at) == builtin_arithmetic_call()) {
         val second <- links[first_argument].next;
         ref binary = make BinarySites {
             left_operand <- ordinary_argument_value(nodes, state.syntax_used, state.syntax_revision, first_argument);
             right_operand <- ordinary_argument_value(nodes, state.syntax_used, state.syntax_revision, second);
-            operator_at <- first; arithmetic <- Addition; relation <- Equal
+            operator_at <- first; arithmetic <- builtin_arithmetic_operation(facts, at); relation <- Equal
         };
         lower_binary(nodes, names, links, interfaces, facts, sites, code, plan, state, at, binary, false);
         return
@@ -2558,7 +2558,7 @@ func lower_augmented_transfer(
     return
 }
 
-func lower_addition_operand(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+func lower_arithmetic_operand(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64,
     words:UInt64, layout:UInt64) -> UInt64
@@ -2576,7 +2576,7 @@ func lower_addition_operand(nodes:const ExprNodes in N, names:const NameBindings
     return copy
 }
 
-func lower_selected_addition(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+func lower_selected_arithmetic(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64, left:UInt64, right:UInt64)
     -> void where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
@@ -2585,9 +2585,9 @@ func lower_selected_addition(nodes:const ExprNodes in N, names:const NameBinding
     val right_words <- 0:UInt64;
     val left_layout <- no_node();
     val right_layout <- no_node();
-    if (addition_copy_modes(facts, at) != 0:UInt8) {
+    if (arithmetic_copy_modes(facts, at) != 0:UInt8) {
         case state.aggregates[at] of {
-            AdditionCopies { val lw <- left_words, val ll <- left_layout, val rw <- right_words, val rl <- right_layout, } -> {
+            ArithmeticCopies { val lw <- left_words, val ll <- left_layout, val rw <- right_words, val rl <- right_layout, } -> {
                 left_words <- lw;
                 left_layout <- ll;
                 right_words <- rw;
@@ -2596,10 +2596,10 @@ func lower_selected_addition(nodes:const ExprNodes in N, names:const NameBinding
             _ -> { plan.diagnostic <- invalid_native_module(); return }
         }
     };
-    val first <- lower_addition_operand(nodes, names, links, interfaces, facts, sites,
+    val first <- lower_arithmetic_operand(nodes, names, links, interfaces, facts, sites,
         code, plan, state, left, left_words, left_layout);
     if (!state.live || plan.diagnostic != 0:UInt8) return;
-    val second <- lower_addition_operand(nodes, names, links, interfaces, facts, sites,
+    val second <- lower_arithmetic_operand(nodes, names, links, interfaces, facts, sites,
         code, plan, state, right, right_words, right_layout);
     if (!state.live || plan.diagnostic != 0:UInt8) return;
     val take <- bits_call_words(state, at);
@@ -2624,8 +2624,8 @@ func lower_binary(nodes:const ExprNodes in N, names:const NameBindings in B, lin
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R, const owner I} {
     val left <- operands.left_operand;
     val right <- operands.right_operand;
-    if (addition_call_kind(facts, at) == selected_addition_call()) {
-        lower_selected_addition(nodes, names, links, interfaces, facts, sites, code, plan, state, at, left, right);
+    if (arithmetic_call_kind(facts, at) == selected_arithmetic_call()) {
+        lower_selected_arithmetic(nodes, names, links, interfaces, facts, sites, code, plan, state, at, left, right);
         return
     };
     lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, left);
