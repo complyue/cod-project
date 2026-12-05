@@ -68,6 +68,23 @@ proc claim_vector_cells(manager:Offers in O, count:UInt64) -> raw ptr VectorCell
     }
 }
 
+# Preserve the previous backing until the replacement has been filled and copied.
+export proc grow_filled(destination:vector[E, I] in O, count:UInt64, initial:const E in F) -> void
+    where {E, I, owner O, const owner F} {
+    if (count > destination.cells.size) {
+        const ref previous = destination.cells;
+        const ref manager = destination.reuser;
+        ref staged = make SavedExtent in O { span = destination.extent.span };
+        const ref replacement = make VectorCells[E, I](count, initial) in O by manager;
+        for (offset in 0:UInt64 .. destination.length) {
+            (replacement[offset:I] <- previous[offset:I]):void
+        };
+        (destination.cells = replacement):void;
+        (destination.extent.span = replacement : raw ptr void in O):void;
+        (manager.retired = staged):void
+    };
+}
+
 proc grow_managed(destination:vector[UInt8, UInt64] in O, count:UInt64) -> UInt64 where {owner O:VectorStore} {
     if (count <= destination.cells.size || destination.length > destination.cells.size) return 10:UInt64;
     ref staged = make SavedExtent in O { span = destination.extent.span };
