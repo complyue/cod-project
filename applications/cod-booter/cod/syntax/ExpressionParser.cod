@@ -42,7 +42,7 @@ using "./ParserStorage.cod" ExprPayload {
     FinallyClause, ProtectedBlock, DeferredBlock, DeferredInvocation, DeferredClauses, LocalBinding,
     BareReferenceBinding, ReferenceGroupItem, ReferenceBindingGroup, InitializeReservation, PredicateAssertion,
     LocalCallableSlot, OwningHandleBinding, BorrowedHandleBinding, OwnHandleConstruction, BorrowHandleConstruction,
-    OwningRegionBinding, RegionConstruction, RegionOption,
+    OwningRegionBinding, RegionConstruction, RegionConstructionBinder, RegionOption,
     NullLiteral, Conditional, ReturningCondition, FieldSelection, IndexSelection, BracketSelection, StaticArrayLiteral,
     CheckedTypeAssertion, RefReadinessAssertion, BoundedErasure, TypeMembership, DiscardedExpression,
     TextLiteral, ArithmeticExpression, ComparisonExpression, ReferenceIdentity, Concatenation, BindSymbolEffect, InstallSymbolEffect,
@@ -2588,6 +2588,7 @@ func parse_region_construction(source:const SourceBytes in S, tokens:const Token
     where {const owner S, const owner T, owner A, owner R} {
     result.next <- result.next + 1:UInt64;
     ref schema = make NoLink {};
+    ref binder = make NoLink {};
     ref path = make NoLink {};
     ref options = make NoLink {};
     ref initializers = make NoLink {};
@@ -2626,8 +2627,26 @@ func parse_region_construction(source:const SourceBytes in S, tokens:const Token
         }
     } else {
         if (result.next < past && tokens[result.next].kind == identifier()) {
+            val start <- result.next;
+            val named <- punct_at(source, tokens, start + 1:UInt64, past) == COLON;
+            val name <- no_node();
+            if (named) {
+                if (!parse_identifier(source, tokens, nodes, result, past, expected_name())) return;
+                name <- result.root;
+                (result.next <- result.next + 1:UInt64):void
+            };
             if (!parse_identifier(source, tokens, nodes, result, past, expected_type())) return;
             schema = make LinkTo { node <- make NodeId { revision <- result.revision; index <- result.root } };
+            if (named) {
+                append_syntax_node(nodes, result, tokens[start].first, tokens[result.next - 1:UInt64].past,
+                    make RegionConstructionBinder {
+                        name <- make NodeId { revision <- result.revision; index <- name };
+                        schema <- make NodeId { revision <- result.revision; index <- result.root }
+                    });
+                if (result.diagnostic != 0:UInt8) return;
+                binder = make LinkTo { node <- make NodeId { revision <- result.revision; index <- result.root } };
+                {}
+            };
             if (punct_at(source, tokens, result.next, past) == LEFT_PAREN) {
                 result.diagnostic <- misplaced_region_options();
                 return
@@ -2640,6 +2659,7 @@ func parse_region_construction(source:const SourceBytes in S, tokens:const Token
     };
     append_syntax_node(nodes, result, first, tokens[result.next - 1:UInt64].past, make RegionConstruction {
         schema <- schema;
+        binder <- binder;
         options <- options;
         path <- path;
         initializers <- initializers;

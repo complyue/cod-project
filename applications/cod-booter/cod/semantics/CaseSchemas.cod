@@ -31,8 +31,9 @@ using "./../syntax/ParserStorage.cod" {
     AssignmentSites, inspect_assignment, AssignmentSyntax { PlaceTransfer, PlaceRebind, FieldTransfer, FieldRebind, OtherAssignmentSyntax },
     ConstructionSites, inspect_construction, ConstructionSyntax { BracedConstruction, StorageReservation },
     OwnerRootViewSites, inspect_single_owner_root_view, StructuralOwnerSites, inspect_structural_owner,
-    RegionBindingSites, RegionConstructionSites, inspect_region_binding, inspect_region_construction,
-    region_holder_access, RegionHolderAccess { WritableRegionHolder }, GenericProductSites, inspect_generic_product,
+    RegionBindingSites, RegionConstructionSites, RegionConstructionBinderSites,
+    inspect_region_binding, inspect_region_construction, inspect_region_construction_binder,
+    region_placement_access, RegionHolderAccess { WritableRegionHolder }, GenericProductSites, inspect_generic_product,
     OwnerConstraintSyntax { ReadonlyOwnerConstraint, WritableOwnerConstraint, NotOwnerConstraint },
     CaseSites, inspect_case, CaseArmSites, inspect_case_arm, case_pattern,
     MembershipSites, inspect_type_membership,
@@ -54,7 +55,7 @@ using "./NameResolution.cod" {
     find_named_field, locate_named_field, locate_record_field, array_type, formal_binding, ordinary_selection,
     owner_binding, local_binding, callable_binding, here_receiver_binding, native_scalar, record_initializer_label, enclosing_callable,
     readonly_sum_loan_parameter, sum_constructor_binding, unsupported_structural_owner, same_name, fixed_raw_field_target,
-    closed_product_binding
+    closed_product_binding, construction_region_binding
 };
 using "./../graph/ModuleExports.cod" { SelectedExports, array_export, record_export, sum_export, callable_export,
     ordinary_callable_shape, generic_callable_export, workspace_limit_export };
@@ -134,7 +135,7 @@ export data ConstructorCaseFact =
     } |
     DirectRegionAcquisition {
         schema:UInt64, schema_module:UInt64, capacity_hint:UInt64, max_capacity:UInt64, ptr_bits:UInt64, publish_hint:UInt64, fields:UInt64,
-        field_count:UInt64, first_initializer:UInt64, last_initializer:UInt64,
+        field_count:UInt64, owner_site:UInt64, first_initializer:UInt64, last_initializer:UInt64,
     } |
     PublishedRegionAcquisition { schema:UInt64, schema_module:UInt64, path:UInt64, ptr_bits:UInt64, } |
     RegionPublication { schema:UInt64, schema_module:UInt64, source:UInt64, argument:UInt64, path:UInt64, } |
@@ -143,6 +144,7 @@ export data ConstructorCaseFact =
     RegionLocalAcquisition { input:UInt64, schema:UInt64, schema_module:UInt64, } |
     RegionParameter { schema:UInt64, place:UInt64, } |
     RegionLocalTransfer { source:UInt64, acquisition:UInt64, } |
+    ConstructionRegionOwner { acquisition:UInt64, schema:UInt64, schema_module:UInt64, } |
     RegionRootField {
         owner_site:UInt64, field:UInt64, schema_module:UInt64, value_type:DeclaredType,
         readonly:bool, stored:bool, fixed:bool, scalar_bytes:UInt64,
@@ -150,6 +152,7 @@ export data ConstructorCaseFact =
     RegionReferenceInitializer {
         acquisition:UInt64, field:UInt64, operand:UInt64, value_type:DeclaredType,
     } |
+    RegionLocalInitializer { acquisition:UInt64, declaration:UInt64, } |
     RegionalArrayInitializer { owner_site:UInt64, } |
     RegionFactory { schema:UInt64, name:UInt64, return_site:UInt64, } |
     RegionFactoryCallee {} |
@@ -210,6 +213,14 @@ export data ConstructorCaseFact =
         offset32:UInt64, offset64:UInt64, readonly:bool, fixed:bool, formal_owner:bool,
     };
 export array ConstructorCaseFacts[UInt64]:ConstructorCaseFact;
+
+func local_region_owner(facts:const ConstructorCaseFacts in F, site:UInt64) -> bool where {const owner F} {
+    return case facts[site] of {
+        RegionLocalAcquisition -> true;
+        ConstructionRegionOwner -> true;
+        _ -> false
+    }
+}
 
 func value_product_annotation(names:const NameBindings in B, selected:const SelectedExports in E,
     mode:FormalMode, binding:const BindingSites in T, used:UInt64) -> bool
@@ -2649,7 +2660,7 @@ func prepare_stored_reference_field(source:const SourceBytes in S, nodes:const E
         fixed <- false; readonly <- false; nullable <- false; raw_target <- false
     };
     ref field = make UInt64 { no_node() };
-    val regional <- owner_site < site && case facts[owner_site] of { RegionLocalAcquisition -> true; _ -> false };
+    val regional <- owner_site < site && local_region_owner(facts, owner_site);
     if (read_stored_reference_member(source, nodes, names, selected, work, spellings, spelling_used,
         interfaces, published, aggregate, views, imported_fields, record, selection.field, used, revision, regional, array, field)) {
         remember_stored_reference_field(facts, site, selection.receiver, owner_site, field, record, array, readonly, formal_owner)
@@ -3173,7 +3184,7 @@ func prepare_region_roots(nodes:const ExprNodes in N, names:const NameBindings i
     report:DeclaredExpressionResult in R)
     -> bool where {const owner N, const owner B, const owner E, const owner W, const owner A, owner F, const owner G, owner R} {
     ref acquisition = make RegionConstructionSites {
-        schema <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node(); ptr_bits <- no_node();
+        schema <- no_node(); binder <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node(); ptr_bits <- no_node();
         publish_hint <- no_node(); path <- no_node(); initializers <- no_node(); readonly <- false;
     };
     ref declaration = make DeclarationSites {
@@ -3229,7 +3240,8 @@ func prepare_region_roots(nodes:const ExprNodes in N, names:const NameBindings i
     facts[input] <- make DirectRegionAcquisition {
         schema <- schema; schema_module <- schema_module; capacity_hint <- acquisition.capacity_hint; max_capacity <- acquisition.max_capacity;
         ptr_bits <- acquisition.ptr_bits; publish_hint <- acquisition.publish_hint; fields <- fields;
-        field_count <- count; first_initializer <- first; last_initializer <- last
+        field_count <- count; owner_site <- if (acquisition.binder == no_node()) { input } else { (acquisition.binder) };
+        first_initializer <- first; last_initializer <- last
     };
     return true
 }
@@ -3450,6 +3462,10 @@ func prepare_region_root_field(source:const SourceBytes in S, nodes:const ExprNo
     val schema_module <- 0:UInt64;
     val schema <- case facts[holder] of {
         RegionLocalAcquisition { val schema <-, val origin <- schema_module, } -> {
+            schema_module <- origin;
+            schema
+        };
+        ConstructionRegionOwner { val schema <-, val origin <- schema_module, } -> {
             schema_module <- origin;
             schema
         };
@@ -3715,7 +3731,8 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
     val child <- no_node();
     val inline_head <- no_node();
     val formal_region <- false;
-    val regional <- owner_site < at && case facts[owner_site] of { RegionLocalAcquisition -> true; _ -> false };
+    val scoped_owner <- owner_site < facts.size && (case facts[owner_site] of { ConstructionRegionOwner -> true; _ -> false });
+    val regional <- owner_site < at && local_region_owner(facts, owner_site);
     for (unused in 0:UInt64 .. used) {
         if (item == no_node()) {
             facts[at] <- make ReferenceRecordConstruction {
@@ -3756,13 +3773,15 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
                 return case_problem(report, assignment.destination, unsupported_bits_construction());
             if (root_initializer && !array.nullable) {
                 child <- assignment.input;
-                if (array.target_kind != array_type() || child >= views.size ||
-                    !(case views[child] of {
-                        PreparedArrayConstruction { val placement <-, val reuser <-, } ->
-                            placement == no_node() && reuser == no_node();
-                        _ -> false
-                    })) return case_problem(report, child, unsupported_bits_construction());
-                (facts[child] <- make RegionalArrayInitializer { owner_site <- owner_site }):void
+                if (array.target_kind == array_type() && child < views.size && (case views[child] of {
+                    PreparedArrayConstruction { val placement <-, val reuser <-, } ->
+                        placement == no_node() && reuser == no_node();
+                    _ -> false
+                })) {
+                    (facts[child] <- make RegionalArrayInitializer { owner_site <- owner_site }):void
+                } else {
+                    if (!scoped_owner) return case_problem(report, child, unsupported_bits_construction())
+                }
             };
             target.kind <- array.target_kind;
             target.defining_module <- array.target_module;
@@ -3870,6 +3889,47 @@ func remember_product_member_initializer(facts:ConstructorCaseFacts in F, fields
     }):void
 }
 
+func matching_root_spelling(source:const SourceBytes in S, nodes:const ExprNodes in N, work:const NameWork in W,
+    fields:UInt64, required:const SourceBytes in G, first:UInt64, past:UInt64, used:UInt64, revision:UInt64)
+    -> UInt64 where {const owner S, const owner N, const owner W, const owner G} {
+    if (first >= past || past > required.size) return no_node();
+    ref field = make UInt64 { no_node() };
+    if (!first_sequence_entry(nodes, revision, used, fields, FormalSequence, field)) return no_node();
+    ref formal = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal };
+    ref binding = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    for (unused in 0:UInt64 .. used) {
+        if (field >= used || inspect_formal(nodes, revision, used, field, formal) != OrdinaryFormal ||
+            inspect_binding(nodes, revision, used, formal.binding, binding) != TypedBinding) return no_node();
+        if (same_bytes(source, syntax_first(nodes, used, binding.name), syntax_past(nodes, used, binding.name),
+            required, first, past)) return field;
+        (field <- work[field].next):void
+    };
+    return no_node()
+}
+
+func same_named_required_root(source:const SourceBytes in S, nodes:const ExprNodes in N, work:const NameWork in W,
+    spellings:const SourceBytes in G, spelling_used:UInt64, interfaces:const ModuleInterfaces in G, published:UInt64,
+    fields:UInt64, schema_module:UInt64, schema:UInt64, required_field:UInt64, module:UInt64, used:UInt64, revision:UInt64)
+    -> UInt64 where {const owner S, const owner N, const owner W, const owner G} {
+    if (schema_module != module) {
+        val root <- published_region_root(interfaces, published, schema_module, schema);
+        if (root >= published || interfaces[root:InterfaceRow].declaration != required_field ||
+            interfaces[root:InterfaceRow].name_past > spelling_used) return no_node();
+        return matching_root_spelling(source, nodes, work, fields, spellings, interfaces[root:InterfaceRow].name_first,
+            interfaces[root:InterfaceRow].name_past, used, revision)
+    };
+    ref formal = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal };
+    ref binding = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    if (inspect_formal(nodes, revision, used, required_field, formal) != OrdinaryFormal ||
+        inspect_binding(nodes, revision, used, formal.binding, binding) != TypedBinding) return no_node();
+    return matching_root_spelling(source, nodes, work, fields, source,
+        syntax_first(nodes, used, binding.name), syntax_past(nodes, used, binding.name), used, revision)
+}
+
 func prepare_product_root(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, work:const NameWork in W, facts:ConstructorCaseFacts in F,
     spellings:const SourceBytes in G, spelling_used:UInt64, interfaces:const ModuleInterfaces in G, published:UInt64,
@@ -3880,16 +3940,24 @@ func prepare_product_root(source:const SourceBytes in S, nodes:const ExprNodes i
     ref view = make OwnerRootViewSites {
         owner_name <- no_node(); schema <- no_node(); actual_root <- no_node(); required_root <- no_node()
     };
-    if (!inspect_single_owner_root_view(nodes, revision, used, placement, view) ||
-        type_module(names, selected, view.schema, module) != schema_module ||
-        type_identity(names, selected, view.schema) != required_schema ||
-        names[view.owner_name].declaration != owner_site || root_field >= member_fields.size)
-        return case_problem(report, placement, unsupported_bits_construction());
-    if (!matches_required_root_name(source, nodes, spellings, spelling_used, interfaces, published,
-        module, schema_module, required_schema, member_fields[root_field].declaration, view.required_root, used, revision))
-        return case_problem(report, view.required_root, unknown_region_root());
+    if (root_field >= member_fields.size) return case_problem(report, placement, unsupported_bits_construction());
+    val adapted <- inspect_single_owner_root_view(nodes, revision, used, placement, view);
+    if (adapted) {
+        if (type_module(names, selected, view.schema, module) != schema_module ||
+            type_identity(names, selected, view.schema) != required_schema ||
+            names[view.owner_name].declaration != owner_site)
+            return case_problem(report, placement, unsupported_bits_construction());
+        if (!matches_required_root_name(source, nodes, spellings, spelling_used, interfaces, published,
+            module, schema_module, required_schema, member_fields[root_field].declaration, view.required_root, used, revision))
+            return case_problem(report, view.required_root, unknown_region_root())
+    } else {
+        if (names[placement].declaration != owner_site ||
+            !(case facts[owner_site] of { ConstructionRegionOwner -> true; _ -> false }))
+            return case_problem(report, placement, unsupported_bits_construction())
+    };
     val actual_schema <- case facts[owner_site] of {
         RegionLocalAcquisition { val schema <-, val schema_module <-, } | schema_module == 0:UInt64 -> schema;
+        ConstructionRegionOwner { val schema <-, val schema_module <-, } | schema_module == 0:UInt64 -> schema;
         _ -> no_node()
     };
     ref schema = make DeclarationSites {
@@ -3897,17 +3965,21 @@ func prepare_product_root(source:const SourceBytes in S, nodes:const ExprNodes i
         index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
     };
     if (inspect_declaration(nodes, revision, used, actual_schema, schema) != NamedRegion)
-        return case_problem(report, view.owner_name, unsupported_bits_construction());
-    val actual <- find_named_field(source, nodes, work, schema.entries, view.actual_root, revision, used);
-    if (actual == no_node()) return case_problem(report, view.actual_root, unknown_region_root());
+        return case_problem(report, placement, unsupported_bits_construction());
+    val actual <- if (adapted) { (find_named_field(source, nodes, work, schema.entries, view.actual_root, revision, used)) } else {
+        same_named_required_root(source, nodes, work, spellings, spelling_used, interfaces, published, schema.entries,
+            schema_module, required_schema, member_fields[root_field].declaration, module, used, revision)
+    };
+    val root_site <- if (adapted) { (view.actual_root) } else { placement };
+    if (actual == no_node()) return case_problem(report, root_site, unknown_region_root());
     ref actual_type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     ref actual_readonly = make bool { false };
     if (!read_region_reference_type(nodes, names, selected, actual, used, revision, actual_type, actual_readonly))
-        return case_problem(report, view.actual_root, unsupported_bits_construction());
+        return case_problem(report, root_site, unsupported_bits_construction());
     val actual_module <- if (actual_type.defining_module == 0:UInt64) { module } else { (actual_type.defining_module) };
     val readonly <- member_fields[root_field].readonly;
     if (actual_module != member_fields[root_field].target.module || actual_type.identity != member_fields[root_field].target.identity ||
-        (!readonly && actual_readonly)) return case_problem(report, view.actual_root, unsupported_bits_construction());
+        (!readonly && actual_readonly)) return case_problem(report, root_site, unsupported_bits_construction());
     facts[placement] <- make RegionRootField {
         owner_site <- owner_site; field <- actual; schema_module <- 0:UInt64; value_type <- actual_type;
         readonly <- readonly; stored <- true; fixed <- formal_binding_is_fixed(nodes, revision, used, actual); scalar_bytes <- 0:UInt64
@@ -3919,12 +3991,13 @@ func prepare_placed_product_member(source:const SourceBytes in S, nodes:const Ex
     names:const NameBindings in B, selected:const SelectedExports in E, work:const NameWork in W, products:const Products in M,
     arrays:const ArrayMembers in M, member_fields:const MemberFields in M, module:UInt64,
     spellings:const SourceBytes in G, spelling_used:UInt64, interfaces:const ModuleInterfaces in G, published:UInt64,
-    views:const SuppliedViews in V, facts:ConstructorCaseFacts in F, at:UInt64, member:UInt64, owner_site:UInt64, used:UInt64,
+    aggregate:const AggregateFacts in A, views:const SuppliedViews in V, imported_fields:const ImportedProductFields in M,
+    facts:ConstructorCaseFacts in F, at:UInt64, member:UInt64, owner_site:UInt64, used:UInt64,
     revision:UInt64, report:DeclaredExpressionResult in R) -> bool
-    where {const owner S, const owner N, const owner B, const owner E, const owner W, const owner M, const owner G, const owner V, owner F, owner R} {
+    where {const owner S, const owner N, const owner B, const owner E, const owner W, const owner M, const owner G,
+        const owner A, const owner V, owner F, owner R} {
     if (member >= products.size || owner_site >= at ||
-        region_holder_access(nodes, owner_site) != WritableRegionHolder ||
-        !(case facts[owner_site] of { RegionLocalAcquisition -> true; _ -> false }))
+        region_placement_access(nodes, owner_site) != WritableRegionHolder || !local_region_owner(facts, owner_site))
         return case_problem(report, at, unsupported_bits_construction());
     ref syntax = make ConstructionSites {
         requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
@@ -3961,6 +4034,12 @@ func prepare_placed_product_member(source:const SourceBytes in S, nodes:const Ex
     };
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
     ref assignment = make AssignmentSites { destination <- no_node(); input <- no_node(); operator_at <- 0:UInt64 };
+    ref child = make ConstructionSites {
+        requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
+        initializer <- no_node(); contents <- no_node()
+    };
+    ref target = make DeclaredType { kind <- record_type(); defining_module <- 0:UInt64; identity <- no_node() };
+    val constructing <- case facts[owner_site] of { ConstructionRegionOwner -> true; _ -> false };
     val item <- first;
     val field <- no_node();
     val kind <- 0:UInt8;
@@ -4002,6 +4081,20 @@ func prepare_placed_product_member(source:const SourceBytes in S, nodes:const Ex
             _ -> false
         })) {
             (facts[assignment.input] <- make RegionalArrayInitializer { owner_site <- owner_site }):void
+        };
+        if (constructing && kind == record_type() &&
+            inspect_construction(nodes, revision, used, assignment.input, child) == BracedConstruction &&
+            child.placement == no_node() && child.queried_operand == no_node()) {
+            target.identity <- member_fields[field].target.identity;
+            target.defining_module <- if (member_fields[field].target.module == module) { 0:UInt64 } else {
+                (member_fields[field].target.module)
+            };
+            if (type_identity(names, selected, child.requested) != target.identity ||
+                type_module(names, selected, child.requested, 0:UInt64) != target.defining_module)
+                return case_problem(report, child.requested, wrong_construction_type());
+            if (!prepare_reference_record(source, nodes, names, selected, work, spellings, spelling_used,
+                interfaces, published, aggregate, views, imported_fields, facts, assignment.input, target, owner_site,
+                false, false, child.contents, used, revision, report)) return false
         };
         remember_product_member_initializer(facts, member_fields, item, at, assignment.input, field, kind, module);
         if (item == last) { (item <- no_node()):void } else {
@@ -4092,7 +4185,7 @@ func prepare_product_reference(source:const SourceBytes in S, nodes:const ExprNo
         if (!owner_formal && names[syntax.placement].kind != owned_region_binding()) return true;
         owner_site <- names[syntax.placement].declaration;
         if (owner_site >= syntax.placement ||
-            (!owner_formal && !(case facts[owner_site] of { RegionLocalAcquisition -> true; _ -> false })))
+            (!owner_formal && !local_region_owner(facts, owner_site)))
             return case_problem(report, syntax.placement, unsupported_bits_construction())
     };
     val placed_bits <- regional && type.defining_module == 0:UInt64 && type.identity < aggregate.size &&
@@ -4548,67 +4641,79 @@ func prepare_bits_initializers(source:const SourceBytes in S, nodes:const ExprNo
     val repeated <- false;
     val mode <- FieldTransfer;
     val regional <- schema_type.kind == named_region_schema();
+    val owner_site <- case facts[at] of {
+        DirectRegionAcquisition { val owner_site <-, } -> owner_site;
+        _ -> at
+    };
+    ref local = make LocalBindingSites {
+        binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false
+    };
     for (unused in 0:UInt64 .. used) {
         if (item == no_node()) return true;
         if (inspect_sequence_entry(nodes, revision, at, item, entry) != BlockSequence)
             return case_problem(report, item, unsupported_bits_construction());
-        mode <- inspect_assignment(nodes, revision, at, entry.item, assignment);
-        if ((mode != FieldTransfer && !(regional && mode == FieldRebind)) ||
-            names[assignment.destination].kind != record_initializer_label() || names[entry.item].kind != 0:UInt8)
-            return case_problem(report, entry.item, unsupported_bits_construction());
-        name <- ungrouped(nodes, revision, used, assignment.destination);
-        if (schema_type.defining_module == 0:UInt64) {
-            field <- locate_named_field(source, nodes, work, fields, name, revision, used, ordinal);
-            if (field == no_node()) return case_problem(report, name, unknown_inline_field());
-            if (mode == FieldRebind) {
-                if (!read_region_reference_type(nodes, names, selected, field, used, revision, type, readonly))
-                    return case_problem(report, name, unsupported_bits_construction())
-            } else {
-                if (!read_inline_field_type(nodes, names, selected, field, used, revision, type, readonly))
-                    return case_problem(report, name, unsupported_bits_construction())
-            };
-        } else { if (mode == FieldRebind) {
-            field <- published_named_field(source, nodes, spellings, spelling_used, interfaces, published, fields, name, used);
-            if (field == no_node()) return case_problem(report, name, unknown_inline_field());
-            if (interfaces[field:InterfaceRow].field_mode != ReferenceFormal ||
-                interfaces[field:InterfaceRow].value_kind != record_type())
-                return case_problem(report, name, unsupported_bits_construction());
-            type.kind <- record_type();
-            type.defining_module <- interfaces[field:InterfaceRow].type_module;
-            type.identity <- interfaces[field:InterfaceRow].type_identity;
-            (readonly <- interfaces[field:InterfaceRow].target_readonly != 0:UInt8):void
+        if (regional && owner_site != at && inspect_local_binding(nodes, revision, at, entry.item, local)) {
+            (facts[item] <- make RegionLocalInitializer { acquisition <- at; declaration <- entry.item }):void
         } else {
-            ordinal <- published_bits_field(source, nodes, spellings, spelling_used, interfaces, published,
-                fields, schema_type.kind, name, used, type, readonly);
-            if (ordinal == no_node()) return case_problem(report, name, unknown_inline_field());
-            (field <- fields + 1:UInt64 + ordinal):void
-        } };
-        if (mode == FieldRebind) {
-            if (repeated_imported_field_initializer(facts, work, at, first, item, field) ||
-                inspect_construction(nodes, revision, used, assignment.input, syntax) != BracedConstruction ||
-                syntax.placement != no_node() || syntax.queried_operand != no_node() ||
-                type_module(names, selected, syntax.requested, 0:UInt64) != type.defining_module ||
-                type_identity(names, selected, syntax.requested) != type.identity)
-                return case_problem(report, assignment.input, unsupported_bits_construction());
-            if (!prepare_reference_record(source, nodes, names, selected, work, spellings, spelling_used,
-                interfaces, published, aggregate, views, imported_fields, facts, assignment.input, type, at, true, false, syntax.contents,
-                used, revision, report)) return false;
-            (facts[item] <- make RegionReferenceInitializer {
-                acquisition <- at; field <- field; operand <- assignment.input; value_type <- type
-            }):void
-        } else {
-            if (type.kind == record_type() || type.kind == sum_type()) {
-                if (!case_bits_type(type, aggregate, interfaces, published))
+            mode <- inspect_assignment(nodes, revision, at, entry.item, assignment);
+            if ((mode != FieldTransfer && !(regional && mode == FieldRebind)) ||
+                names[assignment.destination].kind != record_initializer_label() || names[entry.item].kind != 0:UInt8)
+                return case_problem(report, entry.item, unsupported_bits_construction());
+            name <- ungrouped(nodes, revision, used, assignment.destination);
+            if (schema_type.defining_module == 0:UInt64) {
+                field <- locate_named_field(source, nodes, work, fields, name, revision, used, ordinal);
+                if (field == no_node()) return case_problem(report, name, unknown_inline_field());
+                if (mode == FieldRebind) {
+                    if (!read_region_reference_type(nodes, names, selected, field, used, revision, type, readonly))
+                        return case_problem(report, name, unsupported_bits_construction())
+                } else {
+                    if (!read_inline_field_type(nodes, names, selected, field, used, revision, type, readonly))
+                        return case_problem(report, name, unsupported_bits_construction())
+                };
+            } else { if (mode == FieldRebind) {
+                field <- published_named_field(source, nodes, spellings, spelling_used, interfaces, published, fields, name, used);
+                if (field == no_node()) return case_problem(report, name, unknown_inline_field());
+                if (interfaces[field:InterfaceRow].field_mode != ReferenceFormal ||
+                    interfaces[field:InterfaceRow].value_kind != record_type())
                     return case_problem(report, name, unsupported_bits_construction());
-                if (aggregate_initializer_syntax(nodes, names, assignment.input, at, revision, syntax) &&
-                    !prepare_bits_construction(nodes, names, selected, work, interfaces, published, facts,
-                        assignment.input, entry.item, type, used, revision, report)) return false
+                type.kind <- record_type();
+                type.defining_module <- interfaces[field:InterfaceRow].type_module;
+                type.identity <- interfaces[field:InterfaceRow].type_identity;
+                (readonly <- interfaces[field:InterfaceRow].target_readonly != 0:UInt8):void
+            } else {
+                ordinal <- published_bits_field(source, nodes, spellings, spelling_used, interfaces, published,
+                    fields, schema_type.kind, name, used, type, readonly);
+                if (ordinal == no_node()) return case_problem(report, name, unknown_inline_field());
+                (field <- fields + 1:UInt64 + ordinal):void
+            } };
+            if (mode == FieldRebind) {
+                if (repeated_imported_field_initializer(facts, work, at, first, item, field) ||
+                    inspect_construction(nodes, revision, used, assignment.input, syntax) != BracedConstruction ||
+                    (syntax.placement != no_node() && (owner_site == at || names[syntax.placement].declaration != owner_site)) ||
+                    syntax.queried_operand != no_node() ||
+                    type_module(names, selected, syntax.requested, 0:UInt64) != type.defining_module ||
+                    type_identity(names, selected, syntax.requested) != type.identity)
+                    return case_problem(report, assignment.input, unsupported_bits_construction());
+                if (!prepare_reference_record(source, nodes, names, selected, work, spellings, spelling_used,
+                    interfaces, published, aggregate, views, imported_fields, facts, assignment.input, type, owner_site, true, false, syntax.contents,
+                    used, revision, report)) return false;
+                (facts[item] <- make RegionReferenceInitializer {
+                    acquisition <- at; field <- field; operand <- assignment.input; value_type <- type
+                }):void
+            } else {
+                if (type.kind == record_type() || type.kind == sum_type()) {
+                    if (!case_bits_type(type, aggregate, interfaces, published))
+                        return case_problem(report, name, unsupported_bits_construction());
+                    if (aggregate_initializer_syntax(nodes, names, assignment.input, at, revision, syntax) &&
+                        !prepare_bits_construction(nodes, names, selected, work, interfaces, published, facts,
+                            assignment.input, entry.item, type, used, revision, report)) return false
+                };
+                repeated <- repeated_bits_field(facts, work, at, first, item, ordinal);
+                (facts[item] <- make BitsFieldInitializer {
+                    construction <- at; ordinal <- ordinal; field <- field; operand <- assignment.input; value_type <- type; readonly <- readonly;
+                    repeated <- repeated; binds_storage <- binds_local_storage(nodes, assignment.input);
+                }):void
             };
-            repeated <- repeated_bits_field(facts, work, at, first, item, ordinal);
-            (facts[item] <- make BitsFieldInitializer {
-                construction <- at; ordinal <- ordinal; field <- field; operand <- assignment.input; value_type <- type; readonly <- readonly;
-                repeated <- repeated; binds_storage <- binds_local_storage(nodes, assignment.input);
-            }):void
         };
         if (item == last) return true;
         if (work[item].next <= item || work[item].next > last) return case_problem(report, item, unsupported_bits_construction());
@@ -4885,6 +4990,7 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
     ref required = make StructuralOwnerSites {
         parameters <- no_node(); name <- no_node(); schema <- no_node(); readonly <- false
     };
+    ref construction_binder = make RegionConstructionBinderSites { name <- no_node(); schema <- no_node() };
     for (at in 0:UInt64 .. used) {
         if (prepare_native_here_record_index(nodes, names, selected, interfaces, published,
             views, facts, at, used, revision) && first == no_node()) { (first <- at):void };
@@ -4904,6 +5010,14 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
             if (!prepare_region_parameter(nodes, names, facts, at, used, revision))
                 return case_problem(report, at, unsupported_owning_region_result());
             if (first == no_node()) { (first <- at):void };
+        };
+        if (names[at].kind == construction_region_binding() &&
+            inspect_region_construction_binder(nodes, revision, used, at, construction_binder)) {
+            (facts[at] <- make ConstructionRegionOwner {
+                acquisition <- names[at].declaration;
+                schema <- type_identity(names, selected, construction_binder.schema);
+                schema_module <- type_module(names, selected, construction_binder.schema, 0:UInt64)
+            }):void
         };
         if (inspect_region_binding(nodes, revision, used, at, acquisition_site)) {
             if (!prepare_region_local(nodes, names, selected, work, aggregate, facts, interfaces, published,
@@ -4965,7 +5079,8 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
         case views[at] of {
             BoundPlacedMemberInitializer { val member <-, val owner_site <-, } -> {
                 if (!prepare_placed_product_member(source, nodes, names, selected, work, products, arrays, member_fields, module,
-                    spellings, spelling_used, interfaces, published, views, facts, at, member, owner_site, used, revision, report)) return false;
+                    spellings, spelling_used, interfaces, published, aggregate, views, imported_fields, facts,
+                    at, member, owner_site, used, revision, report)) return false;
                 if (first == no_node()) { (first <- at):void }
             };
             ArraySlotFormal {

@@ -104,7 +104,8 @@ using "./../syntax/ParserStorage.cod" {
     MembershipSites, inspect_type_membership, AssertionSites, inspect_type_assertion,
     CasePatternSyntax { RawExtentCaseTarget },
     BoundHandleSites, HandleConstructionSites, inspect_handle_binding, inspect_handle_construction, inspect_group,
-    RegionBindingSites, RegionConstructionSites, inspect_region_binding, inspect_region_construction, earlier_region_option,
+    RegionBindingSites, RegionConstructionSites, RegionConstructionBinderSites, inspect_region_binding,
+    inspect_region_construction, inspect_region_construction_binder, earlier_region_option,
     ProtectedSites, inspect_protected, GuardClauseSites, inspect_guard_clause, CatchSites, inspect_catch_binding,
     HandlerSites, inspect_handler, EnumMemberSites, inspect_enum_member, EnumIntegerSyntax, inspect_enum_integer, completion_syntax, syntax_first, syntax_past, published_syntax_id,
     NodeLink, SequenceEntry, inspect_sequence_entry, first_sequence_entry, first_module_item, first_module_postpon, module_startup_catches, block_tail,
@@ -606,6 +607,7 @@ export func static_array_literal_binding() -> UInt8 { return 70:UInt8 }
 export func layout_nbytes_spelling() -> UInt8 { return 71:UInt8 }
 export func layout_alignment_spelling() -> UInt8 { return 72:UInt8 }
 export func raised_call_operand() -> UInt8 { return 73:UInt8 }
+export func construction_region_binding() -> UInt8 { return 74:UInt8 }
 export func static_text_owner() -> UInt64 { return no_node() - 1:UInt64 }
 
 export func bound_dbmr_publication(names:const NameBindings in B, at:UInt64) -> bool where {const owner B} {
@@ -1065,15 +1067,27 @@ func static_owner_spelling(source:const SourceBytes in S, nodes:const ExprNodes 
         source[first + 4:UInt64] == LOWER_I && source[first + 5:UInt64] == LOWER_C
 }
 
+func lexical_owner_spelling(source:const SourceBytes in S, nodes:const ExprNodes in N, name:UInt64)
+    -> bool where {const owner S, const owner N} {
+    val first <- syntax_first(nodes, syntax_len(nodes), name);
+    return syntax_past(nodes, syntax_len(nodes), name) - first == 4:UInt64 && source[first] == 104:UInt8 &&
+        source[first + 1:UInt64] == 101:UInt8 && source[first + 2:UInt64] == 114:UInt8 && source[first + 3:UInt64] == 101:UInt8
+}
+
 func declare_name(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
                    work:NameWork in W, state:NameState in R, name:UInt64, declaration:UInt64, kind:UInt8,
                    duplicate:UInt8) -> void where {const owner S, const owner N, owner B, owner W, owner R} {
-    if (kind == owner_binding() && handle_owner_spelling(source, nodes, name)) {
+    val owner_name <- kind == owner_binding() || kind == construction_region_binding();
+    if (owner_name && handle_owner_spelling(source, nodes, name)) {
         reject_name(state, name, reserved_handle_owner());
         return
     };
-    if (kind == owner_binding() && static_owner_spelling(source, nodes, name)) {
+    if (owner_name && static_owner_spelling(source, nodes, name)) {
         reject_name(state, name, reserved_static_owner());
+        return
+    };
+    if (kind == construction_region_binding() && lexical_owner_spelling(source, nodes, name)) {
+        reject_name(state, name, expected_owner_binding());
         return
     };
     val bound <- lookup(source, nodes, work, name, state.first, state.used);
@@ -1231,6 +1245,12 @@ func resolve_value(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
         };
         return
     };
+    if (kind == construction_region_binding()) {
+        if (region_receiver && !symbolic) {
+            remember(bindings, name, declaration, owned_region_binding())
+        } else { reject_name(state, name, unsupported_named_region()) };
+        return
+    };
     if (nominal_type_kind(kind) || builtin_type_kind(kind) || generic_type_binding(kind) ||
         kind == named_region_schema() ||
         (kind == ordinary_selection() && (work[declaration].module_kind == scalar_type_export() ||
@@ -1277,10 +1297,8 @@ func resolve_owner(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
         remember(bindings, name, no_node(), native_handle_owner());
         return
     };
-    val first <- syntax_first(nodes, syntax_len(nodes), name);
     # The explicit lexical owner 'here' denotes this full scope.
-    if (syntax_past(nodes, syntax_len(nodes), name) - first == 4:UInt64 && source[first] == 104:UInt8 && source[first + 1:UInt64] == 101:UInt8 &&
-        source[first + 2:UInt64] == 114:UInt8 && source[first + 3:UInt64] == 101:UInt8) {
+    if (lexical_owner_spelling(source, nodes, name)) {
         remember(bindings, name, state.scope_node, lexical_owner());
         return;
     } else {};
@@ -1288,6 +1306,13 @@ func resolve_owner(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     if (found == no_node()) { reject_name(state, name, unresolved_name()); return; } else {};
     val kind <- bindings[found].kind;
     val declaration <- bindings[found].declaration;
+    if (kind == construction_region_binding() && region_placement &&
+        visible_runtime_name(source, nodes, work, state, name, found)) {
+        bindings[name].scope <- state.scope_node;
+        bindings[name].finalizer <- state.finalizer;
+        remember(bindings, name, declaration, owned_region_binding());
+        return
+    };
     if (kind != owner_binding() &&
         !(region_placement && kind == owned_region_binding() &&
           visible_runtime_name(source, nodes, work, state, name, found))) {
@@ -2540,7 +2565,8 @@ func resolve_transfer_family(source:const SourceBytes in S, nodes:const ExprNode
 
 func resolve_record_fields(source:const SourceBytes in S, nodes:const ExprNodes in N,
     bindings:NameBindings in B,
-                            work:NameWork in W, state:NameState in R, at:UInt64, tail:UInt64, inline_fields:bool) -> void
+                            work:NameWork in W, state:NameState in R, at:UInt64, tail:UInt64, inline_fields:bool,
+                            construction_locals:bool) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
     ref item = make UInt64 { no_node() };
     if (!first_sequence_entry(nodes, state.syntax_revision, at, tail, BlockSequence, item)) {
@@ -2549,6 +2575,9 @@ func resolve_record_fields(source:const SourceBytes in S, nodes:const ExprNodes 
     };
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
     ref assignment = make AssignmentSites { destination <- no_node(); input <- no_node(); operator_at <- 0:UInt64; };
+    ref local = make LocalBindingSites {
+        binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false
+    };
     val previous_inline <- state.inline_field_input;
     val previous_reference <- state.field_reference_initializer;
     val field <- no_node();
@@ -2561,31 +2590,36 @@ func resolve_record_fields(source:const SourceBytes in S, nodes:const ExprNodes 
             return;
         };
         field <- entry.item;
-        mode <- inspect_assignment(nodes, state.syntax_revision, state.syntax_used, field, assignment);
-        if (mode != FieldTransfer && mode != FieldRebind) {
-            reject_name(state, field, unsupported_ordinary_construction());
-            return;
+        if (construction_locals && inspect_local_binding(nodes, state.syntax_revision, state.syntax_used, field, local)) {
+            bindings[item].scope <- state.scope_node;
+            resolve_expression(source, nodes, bindings, work, state, field);
+        } else {
+            mode <- inspect_assignment(nodes, state.syntax_revision, state.syntax_used, field, assignment);
+            if (mode != FieldTransfer && mode != FieldRebind) {
+                reject_name(state, field, unsupported_ordinary_construction());
+                return;
+            };
+            target <- ungrouped(nodes, state.syntax_revision, state.syntax_used, assignment.destination);
+            if (name_syntax(nodes, state.syntax_used, target) != OrdinaryName) {
+                reject_name(state, field, unsupported_ordinary_construction());
+                return;
+            };
+            bindings[assignment.destination].kind <- record_initializer_label();
+            bindings[item].scope <- state.scope_node;
+            bindings[field].scope <- state.scope_node;
+            bindings[field].finalizer <- state.finalizer;
+            if (mode == FieldTransfer) { resolve_transfer_family(source, nodes, bindings, work, state, field); };
+            if (inline_fields && mode == FieldTransfer && bindings[field].kind == 0:UInt8) {
+                (state.inline_field_input <- assignment.input):void
+            };
+            if (mode == FieldRebind) {
+                state.field_reference_initializer <- assignment.input;
+                (work[assignment.input].array_use <- with_raw_array_binding(work[assignment.input].array_use)):void
+            };
+            resolve_expression(source, nodes, bindings, work, state, assignment.input);
+            state.inline_field_input <- previous_inline;
+            (state.field_reference_initializer <- previous_reference):void
         };
-        target <- ungrouped(nodes, state.syntax_revision, state.syntax_used, assignment.destination);
-        if (name_syntax(nodes, state.syntax_used, target) != OrdinaryName) {
-            reject_name(state, field, unsupported_ordinary_construction());
-            return;
-        };
-        bindings[assignment.destination].kind <- record_initializer_label();
-        bindings[item].scope <- state.scope_node;
-        bindings[field].scope <- state.scope_node;
-        bindings[field].finalizer <- state.finalizer;
-        if (mode == FieldTransfer) { resolve_transfer_family(source, nodes, bindings, work, state, field); };
-        if (inline_fields && mode == FieldTransfer && bindings[field].kind == 0:UInt8) {
-            (state.inline_field_input <- assignment.input):void
-        };
-        if (mode == FieldRebind) {
-            state.field_reference_initializer <- assignment.input;
-            (work[assignment.input].array_use <- with_raw_array_binding(work[assignment.input].array_use)):void
-        };
-        resolve_expression(source, nodes, bindings, work, state, assignment.input);
-        state.inline_field_input <- previous_inline;
-        state.field_reference_initializer <- previous_reference;
         if (state.diagnostic != 0:UInt8 || item == tail) return;
         item <- work[item].next;
     };
@@ -2593,7 +2627,8 @@ func resolve_record_fields(source:const SourceBytes in S, nodes:const ExprNodes 
 
 func resolve_record_initializer(source:const SourceBytes in S, nodes:const ExprNodes in N,
     bindings:NameBindings in B,
-                                 work:NameWork in W, state:NameState in R, body:UInt64, inline_fields:bool) -> void
+                                 work:NameWork in W, state:NameState in R, body:UInt64, inline_fields:bool,
+                                 construction_locals:bool) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
     if (body == no_node()) return;
     val tail <- no_node();
@@ -2602,7 +2637,7 @@ func resolve_record_initializer(source:const SourceBytes in S, nodes:const ExprN
         return;
     };
     bindings[body].scope <- state.scope_node;
-    resolve_record_fields(source, nodes, bindings, work, state, body, tail, inline_fields);
+    resolve_record_fields(source, nodes, bindings, work, state, body, tail, inline_fields, construction_locals);
 }
 
 func resolve_region_schema(source:const SourceBytes in S, nodes:const ExprNodes in N,
@@ -2660,9 +2695,10 @@ func resolve_region_acquisition(source:const SourceBytes in S, nodes:const ExprN
         return
     };
     if (acquisition.schema != no_node()) {
-        resolve_region_schema(source, nodes, bindings, work, state, acquisition.schema, false);
+        resolve_region_schema(source, nodes, bindings, work, state, acquisition.schema, acquisition.binder != no_node());
         if (state.diagnostic != 0:UInt8) return;
-        if (bindings[schema].declaration != bindings[acquisition.schema].declaration) {
+        if (bindings[schema].kind == named_region_schema() && bindings[acquisition.schema].kind == named_region_schema() &&
+            bindings[schema].declaration != bindings[acquisition.schema].declaration) {
             reject_name(state, acquisition.schema, unsupported_named_region());
             return
         }
@@ -2690,7 +2726,28 @@ func resolve_region_acquisition(source:const SourceBytes in S, nodes:const ExprN
             (previous <- option):void
         }
     };
-    resolve_record_initializer(source, nodes, bindings, work, state, acquisition.initializers, true)
+    if (acquisition.binder == no_node()) {
+        resolve_record_initializer(source, nodes, bindings, work, state, acquisition.initializers, true, false);
+        return
+    };
+    ref binder = make RegionConstructionBinderSites { name <- no_node(); schema <- no_node() };
+    if (!inspect_region_construction_binder(nodes, state.syntax_revision, state.syntax_used, acquisition.binder, binder) ||
+        binder.schema != acquisition.schema) {
+        reject_name(state, input, invalid_module_tree());
+        return
+    };
+    val outer_first <- state.first;
+    val outer_used <- state.used;
+    state.first <- outer_used;
+    declare_name(source, nodes, bindings, work, state, binder.name, acquisition.binder,
+        construction_region_binding(), duplicate_binding());
+    if (state.diagnostic == 0:UInt8) {
+        remember(bindings, acquisition.binder, input, construction_region_binding());
+        bindings[acquisition.binder].scope <- state.scope_node;
+        resolve_record_initializer(source, nodes, bindings, work, state, acquisition.initializers, true, true)
+    };
+    state.first <- outer_first;
+    (state.used <- outer_used):void
 }
 
 func resolve_region_transfer(source:const SourceBytes in S, nodes:const ExprNodes in N,
@@ -2755,7 +2812,7 @@ func resolve_region_local(source:const SourceBytes in S, nodes:const ExprNodes i
     resolve_region_schema(source, nodes, bindings, work, state, holder.schema, true);
     if (state.diagnostic != 0:UInt8) return;
     ref acquisition = make RegionConstructionSites {
-        schema <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node(); ptr_bits <- no_node();
+        schema <- no_node(); binder <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node(); ptr_bits <- no_node();
         publish_hint <- no_node(); path <- no_node(); initializers <- no_node(); readonly <- false;
     };
     if (inspect_region_construction(nodes, state.syntax_revision, state.syntax_used, holder.input, acquisition)) {
@@ -2791,7 +2848,7 @@ func resolve_constructing_throw(source:const SourceBytes in S, nodes:const ExprN
     };
     resolve_type_name(source, nodes, bindings, work, state, syntax.requested);
     if (state.diagnostic != 0:UInt8) return;
-    resolve_record_fields(source, nodes, bindings, work, state, at, syntax.fields, false);
+    resolve_record_fields(source, nodes, bindings, work, state, at, syntax.fields, false, false);
 }
 
 func remember_raised_call(nodes:const ExprNodes in N, bindings:NameBindings in B,
@@ -2922,14 +2979,14 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
             remember(bindings, requested, bindings[found].declaration, constructor_type());
             work[at].inline_sum_initializer <- inline_sum;
             work[at].array_use <- with_repeated_indexed_initializer(work[at].array_use, state.repeated);
-            resolve_record_initializer(source, nodes, bindings, work, state, construction.contents, inline_sum);
+            resolve_record_initializer(source, nodes, bindings, work, state, construction.contents, inline_sum, false);
             return
         }
         if (found == no_node() && work[requested].selected_constructor) {
             remember(bindings, requested, no_node(), constructor_type());
             work[at].inline_sum_initializer <- true;
             work[at].array_use <- with_repeated_indexed_initializer(work[at].array_use, state.repeated);
-            resolve_record_initializer(source, nodes, bindings, work, state, construction.contents, true);
+            resolve_record_initializer(source, nodes, bindings, work, state, construction.contents, true, false);
             return
         }
     };
@@ -3082,7 +3139,7 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
         val inline_fields <- construction.queried_operand == no_node() &&
             shape == BracedConstruction && construction.placement == no_node() &&
             (state.inline_field_input == at || state.lexical_reference_initializer == at);
-        resolve_record_initializer(source, nodes, bindings, work, state, body, inline_fields);
+        resolve_record_initializer(source, nodes, bindings, work, state, body, inline_fields, false);
     } else { resolve_expression(source, nodes, bindings, work, state, body); };
 }
 
@@ -3817,7 +3874,7 @@ func resolve_return_operand(source:const SourceBytes in S, nodes:const ExprNodes
                 previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false;
             };
             ref acquisition = make RegionConstructionSites {
-                schema <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node(); ptr_bits <- no_node();
+                schema <- no_node(); binder <- no_node(); capacity_hint <- no_node(); max_capacity <- no_node(); ptr_bits <- no_node();
                 publish_hint <- no_node(); path <- no_node(); initializers <- no_node(); readonly <- false;
             };
             if (inspect_signature(nodes, state.syntax_revision, state.syntax_used, callable.signature, result) == OwningRegionResultClause) {

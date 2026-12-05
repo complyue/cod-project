@@ -72,7 +72,8 @@ export data ExprPayload =
     | SumArm { name:NodeId, previous:NodeLink, fields:NodeLink, }
     | RegionDefinition { name:NodeId, fields:NodeLink, }
     | OwningRegionBinding { name:NodeId, schema:NodeId, input:NodeId, readonly:bool, }
-    | RegionConstruction { schema:NodeLink, options:NodeLink, path:NodeLink, initializers:NodeLink, readonly:bool, }
+    | RegionConstruction { schema:NodeLink, binder:NodeLink, options:NodeLink, path:NodeLink, initializers:NodeLink, readonly:bool, }
+    | RegionConstructionBinder { name:NodeId, schema:NodeId, }
     | RegionOption { operand:NodeId, previous:NodeLink, kind:UInt8, }
     | AbstractType { heading:NodeId, }
     | TypeSynonym { name:NodeId, target:NodeId, }
@@ -2291,6 +2292,16 @@ export func region_holder_access(nodes:const ExprNodes in N, at:UInt64) -> Regio
     }
 }
 
+export func region_placement_access(nodes:const ExprNodes in N, at:UInt64) -> RegionHolderAccess
+    where {const owner N} {
+    if (at >= nodes.size) return NotRegionHolder:RegionHolderAccess;
+    if (case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of { RegionConstructionBinder -> true; _ -> false };
+        _ -> false
+    }) return WritableRegionHolder:RegionHolderAccess;
+    return region_holder_access(nodes, at)
+}
+
 export func capacity_hint_option() -> UInt8 { return 1:UInt8 }
 export func max_capacity_option() -> UInt8 { return 2:UInt8 }
 export func publish_hint_option() -> UInt8 { return 3:UInt8 }
@@ -2298,6 +2309,7 @@ export func ptr_bits_option() -> UInt8 { return 4:UInt8 }
 
 export data RegionConstructionSites {
     schema:UInt64,
+    binder:UInt64,
     capacity_hint:UInt64,
     max_capacity:UInt64,
     ptr_bits:UInt64,
@@ -2305,6 +2317,26 @@ export data RegionConstructionSites {
     path:UInt64,
     initializers:UInt64,
     readonly:bool,
+}
+
+export data RegionConstructionBinderSites { name:UInt64, schema:UInt64, }
+
+export func inspect_region_construction_binder(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    sites:RegionConstructionBinderSites in S) -> bool where {const owner N, owner S} {
+    if (at >= used || at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            RegionConstructionBinder { val name <-, val schema <-, } -> {
+                if (!published_syntax_id(nodes, revision, at, name) || !published_syntax_id(nodes, revision, at, schema))
+                    return false;
+                sites.name <- name.index;
+                sites.schema <- schema.index;
+                return true
+            };
+            _ -> false
+        };
+        _ -> false
+    }
 }
 
 # Operand sites are numbered in written order. The absent site sorts last.
@@ -2323,9 +2355,10 @@ export func inspect_region_construction(nodes:const ExprNodes in N, revision:UIn
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
-                (RegionConstruction { val schema <-, val options <-, val path <-,
+                (RegionConstruction { val schema <-, val binder <-, val options <-, val path <-,
                                         val initializers <-, val readonly <-, }) -> {
                     if (!optional_syntax_link(nodes, revision, at, schema, sites.schema) ||
+                        !optional_syntax_link(nodes, revision, at, binder, sites.binder) ||
                         !optional_syntax_link(nodes, revision, at, path, sites.path) ||
                         !optional_syntax_link(nodes, revision, at, initializers, sites.initializers)) return false;
                     sites.readonly <- readonly;

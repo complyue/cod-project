@@ -35,7 +35,7 @@ using "./AggregateObjectPlan.cod" {
         EraseBoundedPlace, EraseRegionalArray, InitializeStoredExtent, ProjectStoredExtent,
         NoObjectAggregateOperation, ConstructNullFields, InitializeFittedNullFields, InitializeFittedArray, ConstructBits, AcquireRegion, WorkspaceRegionLimitValue,
         BindRegion, TransferRegion,
-        ReceiveRegionParameter, ReturnRegionHolder, ReceiveProtectedRegion, ProjectRegionRoot, InitializeRegionRoot,
+        ReceiveRegionParameter, BorrowConstructingRegion, ReturnRegionHolder, ReceiveProtectedRegion, ProjectRegionRoot, InitializeRegionRoot, InitializeRegionLocal,
         SumConstructorEntry, SumConstructorField, SumConstructorArgument, CallSumConstructor,
         DeliverBitsResult, SnapshotBitsReturn, ReceiveBitsCall, ArithmeticCopies, SnapshotProductArgument, SnapshotProductLocal,
         ConstructReferenceRecord, ReadProductRootReceiver, RetainRecordLoan, ReceiveBackedProduct, ProjectStoredReference,
@@ -3912,6 +3912,7 @@ func region_controller(state:const LoweringState in R, owner_site:UInt64) -> UIn
         TransferRegion { val input <-, } -> slot(input);
         AcquireRegion -> slot(owner_site);
         ReceiveRegionParameter { val place <-, } -> slot(place);
+        BorrowConstructingRegion { val acquisition <-, } -> slot(acquisition);
         _ -> no_node()
     }
 }
@@ -5329,6 +5330,10 @@ func initialize_aggregate_fields(nodes:const ExprNodes in N, names:const NameBin
             return
         };
         case state.aggregates[item] of {
+            InitializeRegionLocal { val declaration <-, val next <-, } -> {
+                lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, declaration);
+                (item <- next):void
+            };
             InitializeRegionRoot { val operand <-, val offset32 <-, val offset64 <-, val scalar_bytes <-, val next <-, } -> {
                 if (scalar_bytes == 0:UInt64) {
                     lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, operand)

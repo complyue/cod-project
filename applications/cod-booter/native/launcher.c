@@ -543,6 +543,8 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: product construction is missing a field initializer\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 171)
         fputs(": error: region construction is missing a root initializer\n", stderr);
+    else if (diagnostic->stage == 4 && diagnostic->code == 248)
+        fputs(": error: region root is read before initialization\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 34)
         fputs(": error: operation requires immutable String or CString text\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 35)

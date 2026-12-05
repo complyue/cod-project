@@ -162,9 +162,9 @@ using "./../semantics/GenericTypes.cod" {
 };
 using "./../semantics/GenericLayouts.cod" {
     complete_generic_constructions, GenericConstructionRequests, GenericConstructionRequest,
-    GenericConstructionForm { NoConstruction, ByInitializer, ByConstructor, ByAdaptedInitializer },
+    GenericConstructionForm { NoConstruction, ByInitializer, ByConstructor, ByAdaptedInitializer, ByConstructionOwner },
 };
-using "./../semantics/NameResolution.cod" { closed_product_binding, closed_array_binding, lexical_owner, owned_region_binding };
+using "./../semantics/NameResolution.cod" { closed_product_binding, closed_array_binding, lexical_owner, owned_region_binding, construction_region_binding };
 using "./../semantics/NameResolution.cod" TypeAssertionSelection { FixedAggregateFit };
 using "./../syntax/ParserStorage.cod" { ConstructionSites, inspect_construction, adapted_owner_view,
     ConstructionSyntax { PositionalConstruction, BracedConstruction },
@@ -2400,7 +2400,12 @@ func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameB
                 };
                 if (construction.queried_operand == no_node() && construction.placement < at &&
                     names[construction.placement].kind == owned_region_binding()) {
-                    (requests[requested].owner_site <- names[construction.placement].declaration):void
+                    owner_site <- names[construction.placement].declaration;
+                    requests[requested].owner_site <- owner_site;
+                    if (requests[requested].form == (ByInitializer:GenericConstructionForm) &&
+                        owner_site < used && names[owner_site].kind == construction_region_binding()) {
+                        (requests[requested].form <- (ByConstructionOwner:GenericConstructionForm)):void
+                    }
                 } else { if (shape == PositionalConstruction) {
                     owner_site <- names[at].scope;
                     if (owner_site < used && construction.queried_operand == no_node() &&
