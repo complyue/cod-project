@@ -24,7 +24,7 @@ using "./../semantics/GenericBodyChecking.cod" { GenericElementSource { IndexedE
 using "./../semantics/NameResolution.cod" { NameWork, record_type, named_region_schema, array_type, builtin_void, builtin_u8, builtin_u32, builtin_u64, closed_product_binding, abstract_type_binding };
 using "./../semantics/NameResolution.cod" TypeAssertionSelection { FittedArrayHead };
 using "./../semantics/NativeDeclarations.cod" {
-    SuppliedViews, SuppliedView { PreparedArrayConstruction, PreparedFixedScalar, PreparedGenericConstruction, ObjectScalarIndex,
+    SuppliedViews, SuppliedView { PreparedArrayConstruction, PreparedFixedConstruction, PreparedGenericConstruction, ObjectScalarIndex,
         PreparedSumConstructor, PreparedSumConstruction, PreparedSumArgument, PreparedSumField },
     ArraySlotElement { ProductArrayElement, SumArrayElement, ByteArrayElement }, declared_c_layout,
 };
@@ -90,7 +90,7 @@ export data ObjectAggregateOperation =
     ReceiveProtectedRegion { call_site:UInt64, } |
     ConstructReferenceRecord {
         owner_site:UInt64, words:UInt64, first:UInt64, root:UInt64, root_offset32:UInt64, root_offset64:UInt64,
-        abstract_root:bool, formal_region:bool,
+        abstract_root:bool, formal_region:bool, reuser:UInt64,
         size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64, lexical_graph:bool,
     } |
     ReadProductRootReceiver { formal:UInt64, } |
@@ -706,7 +706,7 @@ func prepare_placed_product_fields(cases:const ConstructorCaseFacts in C, links:
                     RegionRootField { val value_type <-, } -> value_type.kind == abstract_type_binding();
                     _ -> false
                 });
-                formal_region <- false;
+                formal_region <- false; reuser <- no_node();
                 size32 <- size32; align32 <- align32; size64 <- size64; align64 <- align64; lexical_graph <- false
             };
             return no_node()
@@ -742,7 +742,7 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
     layouts:const AggregateFacts in L, interfaces:const ModuleInterfaces in I,
     local_types:const ModuleInterfaces in K, prefixes:const LayoutPrefixes in B,
     plans:ObjectAggregateSites in P, at:UInt64, record:const DeclaredType in D, owner_site:UInt64,
-    first:UInt64, last:UInt64, formal_region:bool, lexical_graph:bool) -> UInt64
+    first:UInt64, last:UInt64, formal_region:bool, lexical_graph:bool, reuser:UInt64) -> UInt64
     where {const owner C, const owner N, const owner L, const owner I, const owner K, const owner B, owner P, const owner D} {
     val published <- prefixes.imported;
     val words <- object_extent(record, layouts, interfaces, published);
@@ -756,7 +756,7 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
         size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64
     };
     val packed <- read_record_layout(record, layouts, interfaces, published, shape);
-    if (lexical_graph && !packed) return at;
+    if ((lexical_graph || reuser != no_node()) && !packed) return at;
     val item <- first;
     val operand <- no_node();
     val field <- no_node();
@@ -771,7 +771,7 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
         if (item == no_node()) {
             plans[at] <- make ConstructReferenceRecord {
                 owner_site <- owner_site; words <- words; first <- first; root <- no_node();
-                root_offset32 <- no_node(); root_offset64 <- no_node(); abstract_root <- false; formal_region <- formal_region;
+                root_offset32 <- no_node(); root_offset64 <- no_node(); abstract_root <- false; formal_region <- formal_region; reuser <- reuser;
                 size32 <- shape.size32; align32 <- shape.align32;
                 size64 <- shape.size64; align64 <- shape.align64; lexical_graph <- lexical_graph
             };
@@ -1295,6 +1295,7 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
     ref fitted_type = make DeclaredType { kind <- sum_type(); defining_module <- 0:UInt64; identity <- no_node() };
     val fitted_member <- no_node();
     val layout_use <- 0:UInt64;
+    val record_reuser <- no_node();
     val erase_operand <- no_node();
     val erase_stride <- 1:UInt64;
     ref erased_element = make DeclaredType { kind <- sum_type(); defining_module <- 0:UInt64; identity <- no_node() };
@@ -1303,8 +1304,8 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
         if (!prepare_allocation(views, layouts, interfaces, local_types, prefixes, c_layouts, plans,
             at, uses_c_record_storage(facts, at), facts[at].object_callee != no_node())) return at;
         case views[at] of {
-            PreparedFixedScalar { val target <-, val initializer <-, val reuser <-, } |
-                facts[at].allocation_owner != no_node() -> {
+            PreparedFixedConstruction { val target <-, val initializer <-, val reuser <-, } |
+                target != record_type() && facts[at].allocation_owner != no_node() -> {
                 (plans[at] <- make ConstructRegionalScalar {
                     bytes <- graph_scalar_size(target); initializer <- initializer; reuser <- reuser
                 }):void
@@ -1606,8 +1607,12 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             ReferenceRecordConstruction {
                 val record <-, val owner_site <-, val first <- first_initializer, val last <- last_initializer, val formal_region <-, val lexical_graph <-,
             } -> {
+                record_reuser <- case views[at] of {
+                    PreparedFixedConstruction { val selected_reuser <- reuser, } -> selected_reuser;
+                    _ -> no_node()
+                };
                 problem <- prepare_reference_record(cases, links, layouts, interfaces, local_types, prefixes,
-                    plans, at, record, owner_site, first, last, formal_region, lexical_graph);
+                    plans, at, record, owner_site, first, last, formal_region, lexical_graph, record_reuser);
                 if (problem != no_node()) return problem
             };
             ReferenceFieldInitializer -> {};

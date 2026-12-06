@@ -1783,7 +1783,7 @@ export data SuppliedView =
     CheckedArrayMember { member:UInt64, schema:NamedArraySchema, } |
     PendingArrayConstruction { inputs:ArrayConstructionInputs, } |
     ManagedClaimFamilies { vector:UInt64, fixed:UInt64, reuse_module:UInt64, } |
-    PreparedFixedScalar { target:UInt8, owner_site:UInt64, initializer:UInt64, reuser:UInt64, } |
+    PreparedFixedConstruction { target:UInt8, requested:UInt64, owner_site:UInt64, initializer:UInt64, reuser:UInt64, } |
     ManagedClaimMethod {
         manager_module:UInt64, manager_identity:UInt64, first:UInt64, body:UInt64, past:UInt64, owner_role:UInt64,
     } |
@@ -2789,22 +2789,27 @@ export func managed_vector_claim(views:const SuppliedViews in V, root:UInt64) ->
     }
 }
 
-export func prepare_fixed_scalar_site(nodes:const ExprNodes in N, names:const NameBindings in B,
+export func prepare_fixed_construction_site(nodes:const ExprNodes in N, names:const NameBindings in B,
     views:SuppliedViews in V, at:UInt64, used:UInt64, revision:UInt64, construction:ConstructionSites in S, reuser:UInt64 in R)
     -> void where {const owner N, const owner B, owner V, owner S, owner R} {
     val shape <- inspect_managed_construction(nodes, revision, used, at, construction, reuser);
     if (shape != BracedConstruction) {
         if (reuser != no_node() || inspect_construction(nodes, revision, used, at, construction) != BracedConstruction) return
     };
-    if (construction.queried_operand != no_node() || construction.requested >= at ||
-        !source_call_scalar(names[construction.requested].kind)) return;
+    if (construction.queried_operand != no_node() || construction.requested >= at) return;
+    val kind <- names[construction.requested].kind;
+    val selected_record <- kind == ordinary_selection() &&
+        names[names[construction.requested].declaration].imported_kind == record_export();
+    val record <- kind == record_type() || selected_record;
+    if (!source_call_scalar(kind) && !(record && reuser != no_node())) return;
     val placement <- construction.placement;
     if (reuser == no_node() && (placement == no_node() ||
         (names[placement].kind != owned_region_binding() && names[placement].kind != owner_binding()))) return;
     val owner_site <- if (placement == no_node()) { no_node() } else { (names[placement].declaration) };
     if (reuser == no_node() && owner_site == names[at].scope) return;
-    (views[at] <- make PreparedFixedScalar {
-        target <- names[construction.requested].kind; owner_site <- owner_site;
+    (views[at] <- make PreparedFixedConstruction {
+        target <- if (record) { record_type() } else { kind };
+        requested <- construction.requested; owner_site <- owner_site;
         initializer <- construction.contents; reuser <- reuser
     }):void
 }
