@@ -27,7 +27,7 @@ using "./../syntax/ParserStorage.cod" {
     CallableSites, inspect_callable, SignatureSites, inspect_signature, find_signature_clause,
     SequenceSyntax { TypeSequence, FormalSequence, BlockSequence, ArgumentSequence }, BindingSyntax { TypedBinding, BareBinding },
     FormalSyntax { OrdinaryFormal }, FormalMode { ValueFormal, ReferenceFormal, PointerFormal },
-    CallableSyntax { ModuleCallable },
+    CallableSyntax { ModuleCallable, ModuleCallablePromise },
     SignatureSyntax { SignatureHead, TypeSignatureClause, OwnerSignatureClause, ValueResultClause, BorrowedResultClause,
         PointerResultClause, FittedResultClause },
 };
@@ -50,7 +50,8 @@ using "./../graph/ModuleExportStorage.cod" {
     RecipeExtentPart, RecipeExtentPart { NoExtentPart, ExtentBytes, PrefixBytes, LeftoverBytes },
     RecipeResultMode { ValueRecipe, ReferenceRecipe, PointerRecipe, FittedRecipe },
     GenericMethodExit { UnprovedMethodBody, EmptyMethodBody, NullMethodResult, FieldOperationsBody },
-    InterfacePayload { NoInterfacePayload, GenericProduct, GenericArray, GenericAbstract, GenericCallable, ClosedMemberTerm, RecipeParameter, RecipeOwner, RecipeUpperBound,
+    FamilyMembership { PromiseOnly }, InterfaceCallableKind { CheckedFunction, CheckedProcedure },
+    InterfacePayload { NoInterfacePayload, GenericProduct, GenericArray, GenericAbstract, GenericCallable, CallablePromise, ClosedMemberTerm, RecipeParameter, RecipeOwner, RecipeUpperBound,
         RecipeRequiredRoot,
         RecipeFormal, RecipeField, RecipeResult, RecipeBuiltin, RecipeNominal, RecipeTypeParameter, RecipeApplication, RawExtentField,
         RecipeNullInitializer, RecipeWordInitializer, RecipeReturnNull, RecipeBodyLoanCall,
@@ -1516,7 +1517,8 @@ func stage_callable_recipe(source:const SourceBytes in S, nodes:const ExprNodes 
     ref syntax = make SignatureSites {
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
     };
-    if (inspect_callable(nodes, writer.revision, writer.used, site, callable) != ModuleCallable ||
+    val form <- inspect_callable(nodes, writer.revision, writer.used, site, callable);
+    if ((form != ModuleCallable && form != ModuleCallablePromise) ||
         !find_signature_clause(nodes, writer.revision, writer.used, callable.signature, SignatureHead, head) ||
         inspect_signature(nodes, writer.revision, writer.used, head, syntax) != SignatureHead) return false;
     val name <- syntax.name;
@@ -1533,8 +1535,19 @@ func stage_callable_recipe(source:const SourceBytes in S, nodes:const ExprNodes 
     val method_exit <- UnprovedMethodBody;
     for (unused in 0:UInt64 .. writer.used) {
         if (clause == no_node()) {
-            if (count == 0:UInt64 || !result ||
+            if ((count == 0:UInt64 && form != ModuleCallablePromise) || !result ||
                 !append_members(nodes, names, selected, work, interfaces, writer, formals, false)) return false;
+            if (form == ModuleCallablePromise) {
+                write_payload_row(interfaces, start, writer.module, site, callable_binding(), writer.next - start - 1:UInt64,
+                    syntax_first(nodes, site, name), syntax_past(nodes, site, name), make CallablePromise {
+                        parameters <- count; next_promise <- work[site].next_promise
+                    });
+                interfaces[start:InterfaceRow].membership <- PromiseOnly;
+                (interfaces[start:InterfaceRow].callable_kind <- if (callable.function_form) {
+                    CheckedFunction:InterfaceCallableKind
+                } else { CheckedProcedure:InterfaceCallableKind }):void;
+                return true
+            };
             body_first <- writer.next;
             writer.managed_sites <- 0:UInt64;
             field_initialization <- constructor_of != no_node() &&
@@ -1615,6 +1628,7 @@ export func stage_generic_interfaces(source:const SourceBytes in S, nodes:const 
     val kind <- 0:UInt8;
     val ready <- false;
     val first <- no_node();
+    ref declaration = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     for (site in 0:UInt64 .. used) {
         kind <- names[site].kind;
         first <- writer.next;
@@ -1625,7 +1639,10 @@ export func stage_generic_interfaces(source:const SourceBytes in S, nodes:const 
         } else { if (kind == generic_abstract_binding() && names[site].declaration == site) {
             stage_abstract_recipe(nodes, names, selected, work, interfaces, writer, site)
         } else {
-            if ((kind == generic_constructor_binding() || kind == generic_method_binding()) &&
+            if (((kind == generic_constructor_binding() || kind == generic_method_binding()) ||
+                (kind == callable_binding() &&
+                 (names[site].template_body || names[site].declaration != site || work[site].first_promise != site) &&
+                 inspect_callable(nodes, revision, used, site, declaration) == ModuleCallablePromise)) &&
                 names[site].declaration != no_node()) {
                 stage_callable_recipe(source, nodes, names, selected, work, imported, spellings, interfaces, writer, site)
             } else {

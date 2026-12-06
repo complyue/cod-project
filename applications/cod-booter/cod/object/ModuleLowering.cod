@@ -82,7 +82,7 @@ using "./../semantics/GenericBodyChecking.cod" {
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFacts;
 using "./../syntax/ParserStorage.cod" ExprPayload {
     IntegerLiteral, TypedIntegerLiteral, DecimalLiteral, EnumInteger, NameReference, Call, EmptyCall, ReturnValue, ReturnVoid, RangeLoop, Parenthesized, BooleanLiteral,
-    ModuleSelection, BulkModuleSelection, DefaultPublicSet, NumericDefaults, CallableDefinition, CEntryDefinition, CProviderDeclaration,
+    ModuleSelection, BulkModuleSelection, DefaultPublicSet, NumericDefaults, CallableDefinition, CallablePromise, CEntryDefinition, CProviderDeclaration,
     HandleType, EnumDefinition, TypeSynonym,
     OwningHandleBinding, BorrowedHandleBinding,
     RecordDefinition, GenericRecordDefinition, GenericAbstractType, SumDefinition, ArrayDefinition, GenericArrayDefinition,
@@ -9371,6 +9371,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 NumericDefaults -> { return; };
                 BulkModuleSelection -> { return; };
                 (CallableDefinition) -> { return; };
+                CallablePromise -> { return };
                 (CEntryDefinition) -> { return; };
                 ProcedureSymbol -> { return };
                 ValueSymbol -> { return };

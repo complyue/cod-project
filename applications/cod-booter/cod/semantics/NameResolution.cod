@@ -270,6 +270,8 @@ export data NameWorkSlot {
     lexical_root_link:UInt64,
     next:UInt64,
     next_method:UInt64,
+    first_promise:UInt64,
+    next_promise:UInt64,
     imported_interface:InterfaceRow,
     imported_type_module:UInt64,
     imported_type_identity:UInt64,
@@ -838,7 +840,7 @@ func missing_case_arm() -> UInt8 { return 92:UInt8; }
 func unsupported_constructor_initializer() -> UInt8 { return 118:UInt8; }
 func conflicting_variadic_family() -> UInt8 { return 129:UInt8 }
 func unsupported_variadic_body() -> UInt8 { return 130:UInt8 }
-func unsupported_callable_promise() -> UInt8 { return 131:UInt8 }
+export func unsupported_callable_promise() -> UInt8 { return 131:UInt8 }
 export func unprovided_callable_promise() -> UInt8 { return 132:UInt8 }
 func unsupported_handle_rebind() -> UInt8 { return 133:UInt8 }
 func fixed_reference_rebind() -> UInt8 { return 148:UInt8 }
@@ -1537,7 +1539,7 @@ func scoped_type_parameter(source:const SourceBytes in S, nodes:const ExprNodes 
     if (definition == no_node()) return no_node();
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
     val mode <- inspect_callable(nodes, revision, used, definition, callable);
-    if (mode != ModuleCallable && mode != LexicalCallable) return no_node();
+    if (mode != ModuleCallable && mode != ModuleCallablePromise && mode != LexicalCallable) return no_node();
     ref sites = make SignatureSites {
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false;
     };
@@ -1851,6 +1853,8 @@ func link_entries(nodes:const ExprNodes in N, work:NameWork in W, revision:UInt6
         work[at].next <- no_node();
         work[at].receiver_import <- NoReceiverCallables;
         work[at].next_method <- no_node();
+        work[at].first_promise <- no_node();
+        work[at].next_promise <- no_node();
         work[at].case_schema_prepared <- false;
         work[at].declaring_sum <- no_node();
         work[at].enclosing_case_arm <- no_node();
@@ -5657,19 +5661,31 @@ func register_callable_promises(source:const SourceBytes in S, nodes:const ExprN
     ref promise = make CallableSites { signature <- no_node(); body <- no_node(); function_form <-
         false; };
     val name <- no_node();
+    val found <- no_node();
+    val family <- no_node();
     for (at in 0:UInt64 .. state.syntax_used) {
         if (inspect_callable(nodes, state.syntax_revision, state.syntax_used, at,
             promise) == ModuleCallablePromise) {
             name <- signature_name(nodes, state.syntax_revision, state.syntax_used,
                 promise.signature);
             if (name == no_node()) { reject_name(state, at, invalid_module_tree()); return };
-            if (lookup(source, nodes, work, name, 0:UInt64, state.used) != no_node()) {
-                reject_name(state, name, unsupported_callable_promise());
-                return
+            found <- lookup(source, nodes, work, name, 0:UInt64, state.used);
+            family <- at;
+            if (found == no_node()) {
+                declare_name(source, nodes, bindings, work, state, name, at, callable_binding(), duplicate_binding())
+            } else {
+                family <- bindings[found].declaration;
+                if (bindings[found].kind != callable_binding() || family >= state.syntax_used ||
+                    work[family].arithmetic_method != 0:UInt8 || work[family].imported_interface != (no_node()):InterfaceRow) {
+                    reject_name(state, name, unsupported_callable_promise());
+                    return
+                };
+                remember(bindings, name, family, callable_binding())
             };
-            declare_name(source, nodes, bindings, work, state, name, at, callable_binding(),
-                duplicate_binding());
-            remember(bindings, at, at, callable_binding())
+            if (state.diagnostic != 0:UInt8) return;
+            remember(bindings, at, family, callable_binding());
+            work[at].next_promise <- work[family].first_promise;
+            (work[family].first_promise <- at):void
         }
     }
 }
@@ -6346,9 +6362,14 @@ func resolve_callable_body(source:const SourceBytes in S, nodes:const ExprNodes 
         mode == ModuleCallable && !constructor && !sum_constructor);
     if (state.diagnostic != 0:UInt8) return;
     if (type_parameters) { bindings[definition].template_body <- true };
-    if (mode == ModuleCallable && type_parameters) {
+    if (mode == ModuleCallable && !constructor && !sum_constructor && type_parameters &&
+        work[bindings[definition].declaration].first_promise != no_node()) {
+        reject_name(state, definition, unsupported_callable_promise());
+        return
+    };
+    if (type_parameters && (mode == ModuleCallable || mode == ModuleCallablePromise)) {
         state.generic_method <- definition;
-        if (!state.source_only) {
+        if (!state.source_only && mode == ModuleCallable) {
             bindings[definition].object_body_deferred <- true;
             if (!constructor) {
                 # A mixed family needs all its candidates before selection.
@@ -6358,7 +6379,7 @@ func resolve_callable_body(source:const SourceBytes in S, nodes:const ExprNodes 
     };
     resolve_header_types(source, nodes, bindings, work, state, head);
     if (state.diagnostic != 0:UInt8) return;
-    val role <- if (mode == ModuleCallable || mode == LexicalCallable) {
+    val role <- if (mode == ModuleCallable || mode == ModuleCallablePromise || mode == LexicalCallable) {
         OrdinaryParameters:FormalNameRole
     } else { OtherCallableParameters:FormalNameRole };
     resolve_formals(source, nodes, bindings, work, state, header.parameter_tail, role);
@@ -6396,6 +6417,7 @@ func resolve_callable_body(source:const SourceBytes in S, nodes:const ExprNodes 
         };
         check_owner_inputs(nodes, bindings, work, state, head, header.parameter_tail, result_owner);
     };
+    if (mode == ModuleCallablePromise) { (bindings[definition].kind <- callable_binding()):void };
 }
 
 func resolve_callable(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,

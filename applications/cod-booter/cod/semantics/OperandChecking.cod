@@ -1,3 +1,4 @@
+using "./NameResolution.cod" { unsupported_callable_promise, unprovided_callable_promise };
 using "./CaseSchemas.cod" ConstructorCaseFact { LexicalProductRoot };
 using "reuse/vector" { vector };
 using "./NameResolution.cod" { layout_nbytes_spelling, layout_alignment_spelling, shallow_spare_selector };
@@ -25,7 +26,7 @@ using "./GenericBodyChecking.cod" {
     GenericBodyOperations, GenericBodyOperation { NoGenericOperation, ManagedClaimRequired, ManagedClaimChoice,
         ManagedClaimCall, GenericFormalPlacement },
 };
-using "./GenericTypes.cod" { GenericMethodKey, GenericMethodEntry, GenericMethodEntries, equal_generic_methods, find_generic_method, intrinsic_array_declaration, type_argument_ordinal, same_type, same_underlying_type, canonical_element_mode, matches_builtin_term };
+using "./GenericTypes.cod" { GenericMethodKey, GenericMethodEntry, GenericMethodEntries, equal_generic_methods, find_generic_method, intrinsic_array_declaration, type_argument_ordinal, same_type, same_underlying_type, canonical_element_mode, matches_builtin_term, match_promise_term, unrepresented_promise_term };
 using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow,
     generic_callable_interface, generic_recipe_arity, closed_member_term_interface, GenericMethodExit, GenericMethodExit { UnprovedMethodBody, EmptyMethodBody, NullMethodResult, FieldOperationsBody },
@@ -179,7 +180,7 @@ using "./../graph/ModuleExports.cod" {
 using "./../graph/ModuleExportStorage.cod" {
     enum_type, sum_type, constructor_type, ModuleExports, ModuleInterfaceRow, ModuleInterfaces, find_interface, write_interface_header,
     CallableUseProofs, matches_source_call, matches_object_call, checked_aggregate_storage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate, UnprovedAggregate },
-    FamilyMembership { FixedMethods }, ScopedRoutineContracts, InterfacePayload { CheckedTextReceiver, CheckedLocalTextRoutine, CheckedSourceLoanSignature, CheckedNiladicProcedureSignature, CheckedObjectCallExit, CheckedTextWriter, CheckedReadonlyProductSignature },
+    FamilyMembership { FixedMethods, PromiseOnly }, ScopedRoutineContracts, InterfacePayload { CallablePromise, OrdinaryValueFamily, CheckedTextReceiver, CheckedLocalTextRoutine, CheckedSourceLoanSignature, CheckedNiladicProcedureSignature, CheckedObjectCallExit, CheckedTextWriter, CheckedReadonlyProductSignature },
     InterfaceCallableKind { NoCallableKind, CheckedFunction, CheckedProcedure },
     ExceptionSchema { CheckedExceptionSchema, UncheckedExceptionSchema },
 };
@@ -8612,6 +8613,8 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
     val origin_module <- selected[site:AstRow].origin_module;
     val header <- find_interface(contracts, interface_count, origin_module, selected[site:AstRow].identity);
     val header_index <- header:UInt64;
+    if (header_index < interface_count && contracts[header].membership == PromiseOnly)
+        return operand_problem(report, at, unprovided_callable_promise());
     val selection <- selected[site:AstRow].selection_site;
     val publisher <- selected[site:AstRow].dependency_module;
     val defining_view <- publisher == origin_module ||
@@ -10179,7 +10182,8 @@ func publishes_ordinary_value_family(names:const NameBindings in B, links:const 
     exports:const ModuleExports in E, export_count:UInt64, module:UInt64, head:UInt64) -> bool
     where {const owner B, const owner L, const owner E} {
     return names[head].kind == callable_binding() && names[head].declaration == head &&
-        links[head].next_method != no_node() && links[head].arithmetic_method == 0:UInt8 &&
+        (links[head].next_method != no_node() || links[head].first_promise != no_node()) &&
+        links[head].arithmetic_method == 0:UInt8 &&
         !named_value_method(links, head) && publishes_ordinary_call(exports, export_count, module, head, false)
 }
 
@@ -10235,6 +10239,7 @@ func stage_ordinary_value_family(nodes:const ExprNodes in N, links:const NameWor
             write_interface_header(rows[start:InterfaceRow], module, head, ordinary_value_family_interface(),
                 0:UInt8, next - start - 1:UInt64);
             rows[start:InterfaceRow].membership <- FixedMethods;
+            (rows[start:InterfaceRow].payload <- make OrdinaryValueFamily { first_promise <- links[head].first_promise }):void;
             return next
         };
         if (inspect_callable(nodes, revision, used, method, callable) != ModuleCallable ||
@@ -10382,7 +10387,7 @@ export func append_callable_interfaces(nodes:const ExprNodes in N, names:const N
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
     for (at in 0:UInt64 .. used) {
         ordinary <- inspect_callable(nodes, revision, used, at, callable) == ModuleCallable &&
-            names[at].declaration == at && links[at].arithmetic_method == 0:UInt8;
+            names[at].declaration == at && links[at].arithmetic_method == 0:UInt8 && links[at].first_promise == no_node();
         readonly_product <- ordinary && callable.function_form && callable.body < used &&
             !names[at].template_body && links[at].next_method == no_node() && facts[at].kind == scalar_u64() &&
             facts[at].reception == independent_value() &&
@@ -11798,13 +11803,14 @@ func operand_problem(report:OperandCheckResult in R, at:UInt64, diagnostic:UInt8
 
 proc check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
                 links:NameWork in L, selected:const SelectedExports in E, facts:OperandFacts in F,
-                interfaces:const ModuleInterfaces in I, published:UInt64, spellings:const SourceBytes in I, spelling_used:UInt64, owners:CallOwners in O, fields:const CaughtFieldUses in X,
+                interfaces:const ModuleInterfaces in I, published:UInt64, spellings:const SourceBytes in I, spelling_used:UInt64,
+                local_interfaces:const ModuleInterfaces in J, local_count:UInt64, owners:CallOwners in O, fields:const CaughtFieldUses in X,
                     views:const SuppliedViews in H, members:const ConcreteMembers in M,
                 cases:const ConstructorCaseFacts in C,
                 demand:const DeclarationDemands in D, generic:GenericCallWork in Q,
                 report:OperandCheckResult in R, recovery:ReturnRecovery in R,
                 at:UInt64, used:UInt64, revision:UInt64, outer:UInt64) -> bool
-    where {const owner S, const owner N, const owner B, owner L, const owner E, owner F, const owner I,
+    where {const owner S, const owner N, const owner B, owner L, const owner E, owner F, const owner I, const owner J,
            owner O, const owner X, const owner H, const owner M, const owner C, const owner D, owner Q, owner R} {
     ref selection = make CaseSites { subject <- no_node(); items <- no_node(); };
     if (!inspect_case(nodes, revision, used, at, selection)) return operand_problem(report, at, invalid_operand_tree());
@@ -11936,7 +11942,7 @@ proc check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
                     else { at }, diagnostic);
             if (reached) { match_case_arm(facts, coverage, subject, expression, member, mode); } else {};
             context <- enter_case_context(facts, outer, expression);
-            if (!check_operand_range(source, nodes, names, links, selected, facts, interfaces, published, spellings, spelling_used, owners, fields,
+            if (!check_operand_range(source, nodes, names, links, selected, facts, interfaces, published, spellings, spelling_used, local_interfaces, local_count, owners, fields,
                 views, members, cases, demand, generic, report, recovery,
                                      cursor, item, used, revision, context, no_node())) return false;
             diagnostic <- finish_case_arm(nodes, names, links, facts, coverage, at, expression, member, borrowed, used, revision, arm, mode);
@@ -11952,7 +11958,7 @@ proc check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
                 (facts[item].case_selection <- facts[subject].selection):void;
             } else {};
             context <- enter_case_context(facts, outer, item);
-            if (!check_operand_range(source, nodes, names, links, selected, facts, interfaces, published, spellings, spelling_used, owners, fields,
+            if (!check_operand_range(source, nodes, names, links, selected, facts, interfaces, published, spellings, spelling_used, local_interfaces, local_count, owners, fields,
                 views, members, cases, demand, generic, report, recovery,
                                      cursor, item, used, revision, context, no_node())) return false;
             diagnostic <- merge_case_breaks(nodes, names, facts, last_exit, at, expression, reached, used, revision);
@@ -19272,11 +19278,12 @@ func finish_returning_actions(nodes:const ExprNodes in N, names:const NameBindin
 
 proc finish_inferred_return_patterns(source:const SourceBytes in S, nodes:const ExprNodes in N,
     names:const NameBindings in B, links:NameWork in L, selected:const SelectedExports in E, facts:OperandFacts in F,
-    interfaces:const ModuleInterfaces in I, published:UInt64, spellings:const SourceBytes in I, spelling_used:UInt64, owners:CallOwners in O, fields:const CaughtFieldUses in X,
+    interfaces:const ModuleInterfaces in I, published:UInt64, spellings:const SourceBytes in I, spelling_used:UInt64,
+    local_interfaces:const ModuleInterfaces in J, local_count:UInt64, owners:CallOwners in O, fields:const CaughtFieldUses in X,
     views:const SuppliedViews in H, members:const ConcreteMembers in M, cases:const ConstructorCaseFacts in C,
     demand:const DeclarationDemands in D, generic:GenericCallWork in Q, report:OperandCheckResult in R,
     recovery:ReturnRecovery in R, scope:UInt64, used:UInt64, revision:UInt64) -> bool
-    where {const owner S, const owner N, const owner B, owner L, const owner E, owner F, const owner I,
+    where {const owner S, const owner N, const owner B, owner L, const owner E, owner F, const owner I, const owner J,
         owner O, const owner X, const owner H, const owner M, const owner C, const owner D, owner Q, owner R} {
     val first <- names[scope].declaration;
     val test <- first;
@@ -19299,7 +19306,7 @@ proc finish_inferred_return_patterns(source:const SourceBytes in S, nodes:const 
             last <- if (tail.previous != no_node() && facts[tail.previous].kind == pending_return_operand()) {
                 tail.previous
             } else { branch.consequent };
-            if (!check_operand_range(source, nodes, names, links, selected, facts, interfaces, published, spellings, spelling_used, owners, fields,
+            if (!check_operand_range(source, nodes, names, links, selected, facts, interfaces, published, spellings, spelling_used, local_interfaces, local_count, owners, fields,
                 views, members, cases, demand, generic, report, recovery, test + 1:UInt64,
                 last + 1:UInt64, used, revision, facts[test].case_context, scope)) return false;
             if (!finish_pending_block(nodes, links, facts, branch.consequent, used, revision))
@@ -19327,16 +19334,209 @@ func raw_operand_use_is_valid(nodes:const ExprNodes in N, links:const NameWork i
     return inspect_local_binding(nodes, revision, used, at, local) && local.mode == ReferenceLocal
 }
 
+func read_promise_actual(facts:const OperandFacts in F, site:UInt64, module:UInt64,
+    type:TypeKey in T) -> bool where {const owner F, owner T} {
+    val kind <- facts[site].kind;
+    type.mode <- 0:UInt8;
+    type.module <- 0:UInt64;
+    type.identity <- 0:UInt64;
+    if (kind == generic_member_loan()) {
+        type.category <- ConcreteProductType;
+        type.type_kind <- 0:UInt8;
+        (type.identity <- facts[site].identity):void;
+        return true
+    };
+    if (kind == source_array_loan() && facts[site].array_member != no_node()) {
+        type.category <- ConcreteArrayType;
+        type.type_kind <- array_type();
+        (type.identity <- facts[site].array_member):void;
+        return true
+    };
+    if (immutable_text_kind(kind)) {
+        type.category <- NonBitsNominal;
+        (type.type_kind <- if (kind == c_string_kind()) { builtin_c_string() } else { builtin_string() }):void;
+        return true
+    };
+    if (kind == scalar_enum() || brand_type(kind)) {
+        type.category <- BitsNominal;
+        type.type_kind <- if (kind == scalar_enum()) { enum_type() } else { kind };
+        type.module <- if (facts[site].identity_module == 0:UInt64) { module } else { (facts[site].identity_module) };
+        (type.identity <- facts[site].identity):void;
+        return true
+    };
+    type.category <- ScalarType;
+    type.type_kind <- if (kind == void_result()) { builtin_void() } else {
+        if (kind == never_result()) { builtin_bottom() } else { interface_scalar(kind) }
+    };
+    return type.type_kind != 0:UInt8
+}
+
+func check_call_promise(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
+    members:const ConcreteMembers in M, rows:const ModuleInterfaces in I, head:InterfaceRow, published:UInt64,
+    parameters:UInt64, arguments:UInt64, site:UInt64, function_form:bool, throws_checked:bool,
+    home:UInt64, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner L, const owner F, const owner M, const owner I} {
+    val first <- head:UInt64 + 1:UInt64;
+    if (rows[head].entry_count > published - first) return unsupported_callable_promise();
+    val past <- first + rows[head].entry_count;
+    ref actual = make TypeKey {
+        category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
+    };
+    ref bindings = make TypeKeys(parameters, actual);
+    ref owners = make PreparedGenericOwners(past - first, no_node());
+    val argument <- arguments;
+    val value <- no_node();
+    val result <- no_node();
+    val owner <- no_node();
+    val role <- no_node();
+    val expected <- 0:UInt8;
+    val match <- no_node();
+    for (item in first .. past) {
+        case rows[item:InterfaceRow].payload of {
+            RecipeFormal { val mode <-, val owner_role <-, val readonly <-, val fixed <-, val raw_target <-, } -> {
+                if (argument == no_node()) return 0:UInt8;
+                value <- ordinary_argument_value(nodes, used, revision, argument);
+                if (value >= site || fixed || raw_target || checked_ref_argument(nodes, argument) ||
+                    !read_promise_actual(facts, value, home, actual)) return unsupported_callable_promise();
+                match <- match_promise_term(rows, first, past, item + 1:UInt64, members, actual, bindings, true, true, 0:UInt64);
+                if (match == no_node() && actual.type_kind == builtin_c_string()) {
+                    actual.type_kind <- builtin_string();
+                    (match <- match_promise_term(rows, first, past, item + 1:UInt64, members, actual, bindings, true, true, 0:UInt64)):void
+                };
+                if (match == unrepresented_promise_term()) return unsupported_callable_promise();
+                if (match == no_node()) {
+                    if (actual.category == (ScalarType:TypeCategory) &&
+                        (case rows[(item + 1:UInt64):InterfaceRow].payload of {
+                            RecipeBuiltin { val kind <-, } -> widens_unsigned(facts[value].kind, declared_scalar(kind));
+                            _ -> false
+                        })) return unsupported_callable_promise();
+                    return 0:UInt8
+                };
+                if (mode == ReferenceFormal || mode == PointerFormal) {
+                    if (facts[value].reception != borrowed_ref() &&
+                        (mode != PointerFormal || facts[value].reception != nullable_ptr())) return 0:UInt8;
+                    if (!readonly && facts[value].target_readonly != 0:UInt8) return 0:UInt8;
+                    role <- generic_owner_row(rows, first, past, owner_role);
+                    if (role == no_node()) return unsupported_callable_promise();
+                    owner <- facts[value].owner;
+                    if (case rows[role:InterfaceRow].payload of {
+                        RecipeOwner { val const_owner <- readonly, } -> check_owner_access(nodes, owner, !const_owner) != 0:UInt8;
+                        _ -> true
+                    }) return 0:UInt8;
+                    if (owners[role - first] != no_node() && owners[role - first] != owner) return 0:UInt8;
+                    (owners[role - first] <- owner):void
+                } else { if (mode != ValueFormal && mode != ExplicitValueFormal) { return unsupported_callable_promise() } };
+                (argument <- links[argument].next):void
+            };
+            RecipeResult -> { (result <- item):void };
+            RecipeUpperBound -> { return unsupported_callable_promise() };
+            _ -> {}
+        }
+    };
+    if (argument != no_node()) return 0:UInt8;
+    if (result == no_node()) return unsupported_callable_promise();
+    for (index in 0:UInt64 .. parameters) {
+        if (bindings[index].category == (UnknownType:TypeCategory)) return unsupported_callable_promise()
+    };
+    if ((!function_form && rows[head].callable_kind == CheckedFunction) || throws_checked) return unproved_call_target();
+    if (!read_promise_actual(facts, site, home, actual)) return unsupported_callable_promise();
+    match <- match_promise_term(rows, first, past, result + 1:UInt64, members, actual, bindings, false, false, 0:UInt64);
+    if (match == unrepresented_promise_term()) return unsupported_callable_promise();
+    if (match == no_node()) return wrong_return_type();
+    return case rows[result:InterfaceRow].payload of {
+        RecipeResult { val mode <-, val owner_role <-, val readonly <-, } -> {
+            expected <- case mode of {
+                ValueRecipe -> if (facts[site].kind == void_result() || facts[site].kind == never_result()) {
+                    0:UInt8
+                } else { independent_value() };
+                ReferenceRecipe -> borrowed_ref();
+                PointerRecipe -> nullable_ptr();
+                _ -> 0:UInt8
+            };
+            if (facts[site].reception != expected) return wrong_return_type();
+            if (mode == ValueRecipe) return 0:UInt8;
+            role <- generic_owner_row(rows, first, past, owner_role);
+            if (role == no_node() || owners[role - first] == no_node()) return unsupported_callable_promise();
+            if (owners[role - first] != facts[site].owner) return incompatible_owner();
+            if ((facts[site].target_readonly != 0:UInt8) != readonly) return wrong_return_type();
+            0:UInt8
+        };
+        _ -> unsupported_callable_promise()
+    }
+}
+
+func check_call_promises(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
+    members:const ConcreteMembers in M, rows:const ModuleInterfaces in I, published:UInt64, origin:UInt64,
+    first:UInt64, function_form:bool, throws_checked:bool, home:UInt64, site:UInt64, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner L, const owner F, const owner M, const owner I} {
+    ref invocation = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    if (inspect_invocation(nodes, revision, used, site, invocation) != OrdinaryInvocation) return unsupported_callable_promise();
+    ref arguments = make UInt64 { no_node() };
+    if (!first_sequence_entry(nodes, revision, used, invocation.arguments, ArgumentSequence, arguments)) return invalid_operand_tree();
+    val promise <- first;
+    val header <- (no_node()):InterfaceRow;
+    val issue <- 0:UInt8;
+    for (unused in 0:UInt64 .. published) {
+        if (promise == no_node()) return 0:UInt8;
+        header <- find_interface(rows, published, origin, promise);
+        if (header == (no_node()):InterfaceRow) return unsupported_callable_promise();
+        case rows[header].payload of {
+            CallablePromise { val parameters <-, val next_promise <-, } -> {
+                issue <- check_call_promise(nodes, links, facts, members, rows, header, published,
+                    parameters, arguments, site, function_form, throws_checked, home, used, revision);
+                if (issue != 0:UInt8) return issue;
+                (promise <- next_promise):void
+            };
+            _ -> { return unsupported_callable_promise() }
+        }
+    };
+    return unsupported_callable_promise()
+}
+
+func check_selected_call_promises(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    facts:const OperandFacts in F, views:const SuppliedViews in V, members:const ConcreteMembers in M,
+    imported:const ModuleInterfaces in I, published:UInt64, local:const ModuleInterfaces in J, local_count:UInt64,
+    module:UInt64, at:UInt64, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner B, const owner L, const owner F, const owner V, const owner M, const owner I, const owner J} {
+    val selected <- facts[at].call_definition;
+    if (selected < used) {
+        val local_family <- names[selected].declaration;
+        if (local_family >= used || links[local_family].first_promise == no_node()) return 0:UInt8;
+        ref method = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+        ref failure = make UInt64 { no_node() };
+        ref formals = make UInt64 { no_node() };
+        if (inspect_callable(nodes, revision, used, selected, method) != ModuleCallable ||
+            !callable_formals(nodes, revision, used, selected, formals) ||
+            !supported_value_method(nodes, links, facts, selected, formals, used, revision) ||
+            !find_signature_clause(nodes, revision, used, method.signature, ThrowsSignatureClause, failure)) return unsupported_callable_promise();
+        return check_call_promises(nodes, links, facts, members, local, local_count, module, links[local_family].first_promise,
+            method.function_form, failure != no_node() && facts[failure].checked_exception != 0:UInt8, module, at, used, revision)
+    };
+    if (at >= views.size) return 0:UInt8;
+    val family <- case views[at] of { ImportedOrdinaryValueCall { val family <-, } -> family; _ -> no_node() };
+    if (family >= published) return 0:UInt8;
+    val chosen <- links[at].imported_interface;
+    if (chosen >= published:InterfaceRow) return invalid_operand_tree();
+    return case imported[family:InterfaceRow].payload of {
+        OrdinaryValueFamily { val first_promise <-, } | first_promise != no_node() ->
+            check_call_promises(nodes, links, facts, members, imported, published, imported[family:InterfaceRow].defining_module,
+                first_promise, imported[chosen].callable_kind == CheckedFunction, imported[chosen].failure_checked != 0:UInt8,
+                module, at, used, revision);
+        _ -> 0:UInt8
+    }
+}
+
 proc check_operand_range(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
                          links:NameWork in L, selected:const SelectedExports in E, facts:OperandFacts in F,
-                         interfaces:const ModuleInterfaces in I, published:UInt64, spellings:const SourceBytes in I, spelling_used:UInt64, owners:CallOwners in O, fields:const CaughtFieldUses in X,
+                         interfaces:const ModuleInterfaces in I, published:UInt64, spellings:const SourceBytes in I, spelling_used:UInt64,
+    local_interfaces:const ModuleInterfaces in J, local_count:UInt64, owners:CallOwners in O, fields:const CaughtFieldUses in X,
                              views:const SuppliedViews in H, members:const ConcreteMembers in M,
                          cases:const ConstructorCaseFacts in C,
                 demand:const DeclarationDemands in D, generic:GenericCallWork in Q,
                          report:OperandCheckResult in R, recovery:ReturnRecovery in R,
                          first:UInt64, past:UInt64, used:UInt64,
                              revision:UInt64, context:UInt64, sealed_scope:UInt64) -> bool
-    where {const owner S, const owner N, const owner B, owner L, const owner E, owner F, const owner I,
+    where {const owner S, const owner N, const owner B, owner L, const owner E, owner F, const owner I, const owner J,
         owner O, const owner X, const owner H, const owner M, const owner C, const owner D, owner Q, owner R} {
     val at <- first;
     val diagnostic <- 0:UInt8;
@@ -19378,7 +19578,7 @@ proc check_operand_range(source:const SourceBytes in S, nodes:const ExprNodes in
                 if (at != context) { (facts[at].case_context <- context):void; };
                 if (at < demand.size) { set_text_call(facts, at, demand[at].text_call) };
                 if (at == enclosing_case) {
-                    if (!check_case(source, nodes, names, links, selected, facts, interfaces, published, spellings, spelling_used, owners, fields, views,
+                    if (!check_case(source, nodes, names, links, selected, facts, interfaces, published, spellings, spelling_used, local_interfaces, local_count, owners, fields, views,
                         members, cases, demand, generic, report, recovery, at, used, revision, context)) return false
                 } else {
                     diagnostic <- check_operand(source, nodes, names, links, selected, facts, owners,
@@ -19386,6 +19586,11 @@ proc check_operand_range(source:const SourceBytes in S, nodes:const ExprNodes in
                         report, demand.size != 0:UInt64,
                         at < demand.size && demand[at].mixed_aggregate_loan,
                         if (at < demand.size) { demand[at].callee } else { no_node() }, at, used, revision, sealed_scope);
+                    if (diagnostic == 0:UInt8 && (facts[at].call_definition < used ||
+                        links[at].imported_interface < published:InterfaceRow)) {
+                        (diagnostic <- check_selected_call_promises(nodes, names, links, facts, views, members, interfaces,
+                            published, local_interfaces, local_count, generic.module, at, used, revision)):void
+                    };
                     if (diagnostic == 0:UInt8 && !raw_operand_use_is_valid(nodes, links, facts, at, used, revision)) {
                         (diagnostic <- raw_place_use_required()):void
                     };
@@ -19436,7 +19641,7 @@ proc check_operand_range(source:const SourceBytes in S, nodes:const ExprNodes in
                         };
                         if (names[at].runtime_state == ObservesReturnValue && is_scope_block(nodes, at)) {
                             if (!finish_inferred_return_patterns(source, nodes, names, links, selected, facts, interfaces,
-                                published, spellings, spelling_used, owners, fields, views, members, cases, demand, generic, report,
+                                published, spellings, spelling_used, local_interfaces, local_count, owners, fields, views, members, cases, demand, generic, report,
                                 recovery, at, used, revision)) return false
                         };
                     }
@@ -20518,7 +20723,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
     const ref generic = make GenericCallWork {
         requests = requests; owners = mappings; inherited = inherited; module <- module; calls <- 0:UInt64; bindings <- 0:UInt64; inherited_used <- 0:UInt64; field_capacity <- 0:UInt64; lexical_fields <- imported_field_requirements; regional_roles <- false
     };
-    val ready <- check_operand_range(source, nodes, names, links, selected, facts, interfaces, published, spellings, spelling_used, owners, fields, views,
+    val ready <- check_operand_range(source, nodes, names, links, selected, facts, interfaces, published, spellings, spelling_used, local, local_count, owners, fields, views,
         members, cases, demand, generic, report, recovery,
         0:UInt64, tree.used, tree.used, tree.revision, no_node(), no_node());
     if (recovery.rejected != 0:UInt64) {

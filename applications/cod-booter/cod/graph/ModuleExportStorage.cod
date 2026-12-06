@@ -189,6 +189,8 @@ export data InterfacePayload =
     GenericArray { parameters:UInt64, required:UInt64, defaults:UInt64, } |
     GenericAbstract { parameters:UInt64, required:UInt64, defaults:UInt64, } |
     ClosedMemberTerm { marker:UInt64, } |
+    CallablePromise { parameters:UInt64, next_promise:UInt64, } |
+    OrdinaryValueFamily { first_promise:UInt64, } |
     GenericCallable {
         parameters:UInt64, constructor_of:UInt64, function_form:bool, field_initialization:bool,
         method_exit:GenericMethodExit, source_bytes:UInt64, managed_sites:UInt64, next_method:UInt64,

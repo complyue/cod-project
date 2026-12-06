@@ -215,6 +215,89 @@ func type_term_end(rows:const ModuleInterfaces in I, first:UInt64, past:UInt64, 
     }
 }
 
+export func unrepresented_promise_term() -> UInt64 { return no_node() - 1:UInt64 }
+
+# Match a completed actual type against a declaration term. A substitution
+# belongs to this declaration at this invocation.
+export func match_promise_term(rows:const ModuleInterfaces in I, first:UInt64, past:UInt64, term:UInt64,
+    members:const ConcreteMembers in M, actual:const TypeKey in A, bindings:TypeKeys in B,
+    infer:bool, follow_parent:bool, depth:UInt64) -> UInt64
+    where {const owner I, const owner M, const owner A, owner B} {
+    if (term >= past || depth >= 128:UInt64) return unrepresented_promise_term();
+    val next <- term + 1:UInt64;
+    val index <- no_node();
+    ref shape = make MemberApplication {
+        module <- 0:UInt64; declaration <- no_node(); arguments <- 0:UInt64; arity <- 0:UInt64
+    };
+    ref candidate = make TypeKey {
+        category <- (UnknownType:TypeCategory); type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
+    };
+    case rows[term:InterfaceRow].payload of {
+        RecipeBuiltin { val kind <-, val mode <-, } -> {
+            return if (matches_builtin_term(actual, kind, mode)) { next } else { no_node() }
+        };
+        RecipeNominal { val defining_module <-, val declaration <-, val mode <-, } -> {
+            if (actual.mode != canonical_element_mode(mode)) return no_node();
+            candidate <- actual;
+            for (step in 0:UInt64 .. members.abstractions.size + 2:UInt64) {
+                if (candidate.category == (BitsNominal:TypeCategory) || candidate.category == (NonBitsNominal:TypeCategory)) {
+                    return if (candidate.module == defining_module && candidate.identity == declaration) { next } else { no_node() }
+                };
+                if (!follow_parent) return no_node();
+                index <- candidate.identity;
+                if (candidate.category == (ConcreteProductType:TypeCategory)) {
+                    if (index >= members.products.size || !members.products[index].complete) return unrepresented_promise_term();
+                    (candidate <- members.products[index].parent):void
+                } else { if (candidate.category == (ConcreteAbstractType:TypeCategory)) {
+                    if (index >= members.abstractions.size || !members.abstractions[index].complete) return unrepresented_promise_term();
+                    (candidate <- members.abstractions[index].parent):void
+                } else { return no_node() } }
+            };
+            return unrepresented_promise_term()
+        };
+        RecipeTypeParameter { val binder <-, val mode <-, } -> {
+            index <- type_argument_ordinal(rows, first, past, binder);
+            if (index >= bindings.size) return unrepresented_promise_term();
+            if (infer && bindings[index].category == (UnknownType:TypeCategory)) {
+                if (mode != 0:UInt8) return unrepresented_promise_term();
+                (bindings[index] <- actual):void
+            };
+            return if (same_underlying_type(actual, bindings[index]) &&
+                actual.mode == (if (mode == 0:UInt8) { (bindings[index].mode) } else { canonical_element_mode(mode) })) {
+                next
+            } else { no_node() }
+        };
+        RecipeApplication { val defining_module <-, val declaration <-, val arguments <-, val mode <-, } -> {
+            if (actual.mode != canonical_element_mode(mode)) return no_node();
+            candidate <- actual;
+            for (step in 0:UInt64 .. members.abstractions.size + 1:UInt64) {
+                if (candidate.category != (ConcreteProductType:TypeCategory) &&
+                    candidate.category != (ConcreteAbstractType:TypeCategory) &&
+                    candidate.category != (ConcreteArrayType:TypeCategory)) return no_node();
+                if (!read_member_application(members, candidate, shape)) return unrepresented_promise_term();
+                if (shape.module == defining_module && shape.declaration == declaration) {
+                    if (shape.arity != arguments) return unrepresented_promise_term();
+                    for (child in 0:UInt64 .. arguments) {
+                        next <- match_promise_term(rows, first, past, next, members,
+                            members.arguments[shape.arguments + child], bindings, infer, false, depth + 1:UInt64);
+                        if (next >= unrepresented_promise_term()) return next
+                    };
+                    return next
+                };
+                if (!follow_parent) return no_node();
+                index <- candidate.identity;
+                if (candidate.category == (ConcreteProductType:TypeCategory)) {
+                    (candidate <- members.products[index].parent):void
+                } else { if (candidate.category == (ConcreteAbstractType:TypeCategory)) {
+                    (candidate <- members.abstractions[index].parent):void
+                } else { return no_node() } }
+            };
+            return unrepresented_promise_term()
+        };
+        _ -> { return unrepresented_promise_term() }
+    };
+}
+
 # The actual member already carries completed parent keys. Compare the
 # written bound against those keys without constructing another member.
 export func satisfies_member_bound(rows:const ModuleInterfaces in I, first:UInt64, term:UInt64, past:UInt64,

@@ -8093,7 +8093,8 @@ export func check_native_declarations(source:const SourceBytes in S, nodes:const
             kind <- names[at].kind;
             if (generic_type_binding(kind) || kind == generic_constructor_binding() ||
                 kind == generic_method_binding() || form == CProvider || form == CEntry ||
-                formal_shape == HereFormalSyntax ||
+                (form == ModuleCallablePromise && (names[at].template_body || names[at].declaration != at ||
+                    work[at].first_promise != at)) || formal_shape == HereFormalSyntax ||
                 (formal_shape == OrdinaryFormal && formal.mode != ValueFormal && formal.mode != ExplicitValueFormal)) {
                 (rows <- no_node()):void
             } else {
@@ -9322,7 +9323,7 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
                 # Private owning results have no ordinary module interface.
                 ordinary <- form == ModuleCallable && kind == callable_binding() && names[at].declaration == at &&
                     names[callable.signature].declaration != at && work[at].arithmetic_method == 0:UInt8 &&
-                    !work[at].published_extent_function;
+                    !work[at].published_extent_function && work[at].first_promise == no_node();
                 if (ordinary &&
                     !find_signature_clause(nodes, revision, used, callable.signature,
                         ThrowsSignatureClause, failure)) return no_node();
@@ -9342,7 +9343,7 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
                 if (!has_array_slot_body(views, at) && (form == CProvider || form == CEntry ||
                     (ordinary && failure == no_node() && !work[at].value_product_signature) ||
                     callback != no_node() || source_handle ||
-                    (form == ModuleCallablePromise && names[at].declaration == at))) {
+                    (form == ModuleCallablePromise && work[at].first_promise == at && !names[at].template_body))) {
                     first <- count;
                     if (ordinary && failure == no_node()) {
                         (count <- stage_array_length_family(names, work, views, at, used,
@@ -9629,7 +9630,8 @@ func publish_declaration(nodes:const ExprNodes in N, names:const NameBindings in
         ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form
             <- false; };
         ref failure = make UInt64 { no_node() };
-        if (inspect_callable(nodes, revision, used, target, callable) != ModuleCallable ||
+        val form <- inspect_callable(nodes, revision, used, target, callable);
+        if ((form != ModuleCallable && form != ModuleCallablePromise) ||
             !find_signature_clause(nodes, revision, used, callable.signature, ThrowsSignatureClause,
                 failure)) return false;
         exports[at:ExportRow].checked <- if (failure == no_node()) { 0:UInt8 } else { 1:UInt8 };

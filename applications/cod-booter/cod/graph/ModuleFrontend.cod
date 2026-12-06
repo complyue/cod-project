@@ -24,7 +24,7 @@ using "./../syntax/ParserStorage.cod" DeclarationSyntax {
     NativeSymbolDeclaration, ReferenceSymbolDeclaration, ProcedureSymbolDeclaration, ValueSymbolDeclaration,
     OtherDeclaration, GenericProductDeclaration, GenericArrayDeclaration, GenericAbstractTypeDeclaration, HandleTypeDeclaration, NamedRegion
 };
-using "./../syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable, CProvider, CEntry };
+using "./../syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, ModuleCallablePromise, LexicalCallable, CProvider, CEntry };
 using "./../syntax/ParserStorage.cod" SignatureSyntax {
     BorrowedResultClause, PointerResultClause, OtherSignatureSyntax, ScopedProcedureHead, ValueResultClause,
 };
@@ -217,7 +217,8 @@ func extended_declaration(nodes:const ExprNodes in N, revision:UInt64, used:UInt
         shape == AbstractTypeDeclaration || shape == NativeSymbolDeclaration ||
         shape == ReferenceSymbolDeclaration || shape == ProcedureSymbolDeclaration || shape == ValueSymbolDeclaration ||
         shape == LocalPublication ||
-        shape == HandleTypeDeclaration || mode == ModuleCallable || mode == CProvider || mode == CEntry || reexport))
+        shape == HandleTypeDeclaration || mode == ModuleCallable || mode == ModuleCallablePromise ||
+        mode == CProvider || mode == CEntry || reexport))
         return false;
     return shape != OtherDeclaration || mode == CProvider || mode == CEntry || reexport || module_item_publication(nodes, used, item);
 }
