@@ -2,9 +2,11 @@
 
 <a id="collections-and-builtin-containers"></a>
 
-Design revision 55 · 2026-12-05 · Source design draft
+Design revision 56 · 2026-12-05 · Source design draft
 
 ## Design authority
+
+R56 records [P-875](DesignAuthorityRegistry.md#p-875) for [vector element loans](#vector-element-loans). R55 is **continued** for indexing, typed selectors and container-specific slot contracts. Callers choose how their application identifies an element across vector operations. [User decision](../CHANGELOG.md#h-vector-element-loans-20261205)
 
 R55 applies [P-872](DesignAuthorityRegistry.md#p-872) to per-axis overloads. R54 is **continued** for reporting the actual public index domain. A fully specified stepped selection reaches a `Slice` formal and can also be iterated independently. [User decision](../CHANGELOG.md#h-range-slice-split-20261205)
 
@@ -335,6 +337,14 @@ Deque pop and map lookup return a nullable pointer to **item storage**. Empty or
 If an admitted record contains a pointer field, lookup selects the record. A caller that separately binds that field while it selects A keeps A even if the field subsequently selects B. The field follows ordinary [reference binding](CallableViewsAndCaptures.md#declared-place-aliases). Every returned reference remains subject to its [actual owner’s lifetime](RegionalOwnership.md#intrinsic-region-ownership-versus-intra-region-library-policy). The first implementation can leave the removed node in its region. The later intra-region memory manager and library work will establish reuse criteria.
 
 The [defining type’s reuse policy](RegionalOwnership.md#intrinsic-field-selection-for-reuse) must preserve those guarantees. For a linked deque a walk from the live front can follow forward links. A popped node has already been unlinked. Its detached item slot remains available to the caller when the live deque is offered for reuse. A map lookup still supplies its documented live slot, and a caller needing a snapshot copies the value.
+
+### Vector element loans
+
+The bundled vector lends an element slot for immediate use. **Using that reference to access the slot after any intervening operation on the same vector instance is author-responsibility undefined behavior.** This includes a second indexed read, a readonly query, an operation through an alias, and a growth attempt that returns with the old backing still in place. A derived loan of an inline field has the same limit. Copying or forwarding the loan preserves that limit. An operation on a different vector in the same owner does not expire it. Ordinary owner lifetime and access rules also apply.
+
+For example, copy the scalar from the first slot before looking up the second when a calculation needs both values. An independently stored sheet selected through a reference field while the slot loan is valid keeps its own identity and lifetime. The application decides how to find an element again. The module graph can save a `VisitId` across child work because published visit IDs retain their positions. An editor that reorders repeated sheets may need an occurrence ID. CoD supplies no standard `element-ref` abstraction. [Visit-vector workload](../applications/cod-booter/docs/ModuleGraph.md#checking-growth-of-the-module-visit-vector) · [Binding and target identity](CallableViewsAndCaptures.md#copying-moving-and-graph-transfer)
+
+Other containers can declare this same rule for their element loans. The [map lookup and detached deque slot](#container-pointer-results) have their own guarantees.
 
 ## Public hash result
 
