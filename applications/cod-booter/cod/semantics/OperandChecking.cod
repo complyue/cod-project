@@ -6587,6 +6587,16 @@ export func bound_runtime_actor_done(views:const SuppliedViews in V, at:UInt64)
     return at < views.size && (case views[at] of { BoundRuntimeActorDone -> true; _ -> false })
 }
 
+func invocation_result_problem(problem:UInt8, facts:const OperandFacts in F, site:UInt64,
+    order:ArgumentOrder) -> UInt8 where {const owner F} {
+    if (problem != 0:UInt8) return problem;
+    if (order == (MembershipArgumentOrder:ArgumentOrder) &&
+        facts[site].kind != never_result() &&
+        (facts[site].kind != scalar_bool() || facts[site].reception != independent_value()))
+        return wrong_operand_type();
+    return 0:UInt8
+}
+
 func check_imported_lexical_actuals(nodes:const ExprNodes in N, links:const NameWork in L, facts:OperandFacts in F,
     arguments:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner L, owner F} {
     ref argument = make UInt64 { no_node() };
@@ -18297,14 +18307,10 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                         return check_written_arithmetic(nodes, names, links, selected, facts, interfaces,
                             published, at, callee.index, arguments.index, arithmetic_name(source, nodes, callee.index), used, revision);
                     mark_receiving_dependency(nodes, names, links, facts, at, used);
-                    diagnostic <- check_direct_call(source, nodes, names, links, selected, facts, owners, views, cases, interfaces, published, report,
-                        at, callee.index, arguments.index, used, revision, source_only, mixed_aggregate_loan);
-                    if (diagnostic != 0:UInt8) return diagnostic;
-                    if (invocation_argument_order(nodes, links, used, at) == (MembershipArgumentOrder:ArgumentOrder) &&
-                        facts[at].kind != never_result() &&
-                        (facts[at].kind != scalar_bool() || facts[at].reception != independent_value()))
-                        return wrong_operand_type();
-                    return 0:UInt8
+                    return invocation_result_problem(
+                        check_direct_call(source, nodes, names, links, selected, facts, owners, views, cases, interfaces,
+                            published, report, at, callee.index, arguments.index, used, revision, source_only, mixed_aggregate_loan),
+                        facts, at, invocation_argument_order(nodes, links, used, at))
                 };
                 (EmptyCall { val callee <- callee, }) -> {
                     if (!published_syntax_id(nodes, revision, used, callee)) return invalid_operand_tree();
