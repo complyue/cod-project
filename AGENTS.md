@@ -32,7 +32,7 @@ CoD prioritizes engineering efficiency for a heavy task that draws on multiple O
 
 ## Before coding
 
-1. Identify the component, intended behavior and real acceptance workload. Clarify an ambiguous component. Read the relevant qualified contract and registry entry.
+1. Identify the component, real caller, source operation and expected result. Clarify an ambiguous component. Check the governing contract and registry entry against the latest confirmed design. During the booter sprint, question whether the existing implementation still serves that caller, consider a coherent refactor, then decide which code to reuse as written. Give correctness, performance and maintainability priority over patch size. Repeat the check when a surprising prerequisite appears or the implementation changes direction. [Sprint review](design/ImplementationArchitecture.md#work-packages-for-complete-features)
 2. Start with how that source should read and work. Include the smallest coherent seed increment for any missing confirmed capability it needs. Defer convenience only when the source stays clear and faithful. Isolate temporary substitutes and use the intended source for delivery acceptance. [Booter delivery](applications/cod-booter/README.md#initial-seed-delivery) · [AST counterexample](CHANGELOG.md#h-booter-work-method-20261122)
 3. Justify each compiler proof, snapshot, traversal, precision requirement and regression gate by tracing it to a concrete safety decision, emitted or runtime behavior, required diagnostic or other qualified obligation. Use the cheapest sound evidence sufficient for that consumer. Omit work with no such consumer. [Examples](design/ImplementationArchitecture.md#justifying-compiler-work-before-coding)
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Check the current contract and consumer before reusing sprint code
+
+<a id="h-booter-sprint-contract-review-20261206"></a>
+**H-BOOTER-SPRINT-CONTRACT-REVIEW-20261206.** In the [catalog growth discussion](codex://threads/01a24c70-4f6d-7652-88d9-ff47bb3bc821), the project user directed mainline to verify the latest contract, question the early implementation, consider a coherent refactor, then choose what to reuse. The user assigned design ongoing oversight at existing reviews, including a fresh check when a surprising prerequisite appears. The [catalog prefix decision](https://github.com/complyue/cod-project/blob/6414422580b58a19035f0569e388dc96bf7a4349/design/ConstructionAndAcquisition.md#bulk-initialization-of-a-vector-prefix) supplies the immediate case. Architecture r238 qualifies [P-876](design/DesignAuthorityRegistry.md#p-876) for this working method.
+
 ## 2026-12-06 — Reuse returned vector backing
 
 <a id="k-vector-reissued-backing-20261206"></a>
