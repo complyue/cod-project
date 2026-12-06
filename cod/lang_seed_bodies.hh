@@ -8798,8 +8798,19 @@ class BodyExtraction {
         const auto *local = std::get_if<Local>(find(operand.text));
         return local && body_.instance.bindings.at(local->binding).type.kind == Type::raw_extent;
       }
-      if (operand.kind == Kind::field && (operand.text == "prefix" || operand.text == "leftover"))
-        return known_raw_extent(*operand.children.front());
+      if (operand.kind == Kind::field) {
+        const auto &receiver = ungrouped_expression(*operand.children.front());
+        if ((operand.text == "prefix" || operand.text == "leftover") && known_raw_extent(receiver))
+          return true;
+        if (receiver.kind != Kind::name) return false;
+        const auto *local = std::get_if<Local>(find(receiver.text));
+        if (!local) return false;
+        const auto &type = body_.instance.bindings.at(local->binding).type;
+        const auto &record = type.kind == Type::region && type.target ? *type.target : type;
+        if (record.kind != Type::product) return false;
+        const auto &schema = declarations().schemas.at(record.identity);
+        return schema.fields.at(product_field(schema, operand)).type.kind == Type::raw_extent;
+      }
       return operand.kind == Kind::typed_expression && (operand.declaration_kind == "raw ptr" ||
           ((operand.declaration_kind.empty() || operand.children.size() == 2) &&
            known_raw_extent(*operand.children.front())));

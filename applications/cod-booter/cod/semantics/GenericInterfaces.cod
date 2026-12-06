@@ -994,7 +994,8 @@ func append_fit_case(source:const SourceBytes in S, nodes:const ExprNodes in N, 
         count.previous != no_node() || checked_ref_argument(nodes, invocation.arguments))) return false;
     return append_recipe(interfaces, writer, subject, 0:UInt64, 0:UInt64, make RecipeBodyFitCase {
         binding <- present.pattern; counted <- counted
-    }) && append_body_operand(source, nodes, names, work, interfaces, writer, cast.operand) &&
+    }) && (append_body_operand(source, nodes, names, work, interfaces, writer, cast.operand) ||
+        append_body_nominal_selection(source, nodes, names, work, interfaces, writer, cast.operand)) &&
         (!counted || append_body_operand(source, nodes, names, work, interfaces, writer, count.item)) &&
         append_body_block(source, nodes, names, selected, work, interfaces, writer, missing.body, depth + 1:UInt64) &&
         append_type_recipe(nodes, names, selected, work, interfaces, writer, cast.annotation) &&
@@ -1032,7 +1033,8 @@ func append_body_case(source:const SourceBytes in S, nodes:const ExprNodes in N,
         inspect_binding(nodes, writer.revision, writer.used, receiver, binding) != TypedBinding ||
         binding.owner_name >= writer.used || names[binding.owner_name].kind != owner_binding()) return false;
     return append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyCase { concrete <- concrete }) &&
-        append_body_operand(source, nodes, names, work, interfaces, writer, choice.subject) &&
+        (append_body_operand(source, nodes, names, work, interfaces, writer, choice.subject) ||
+         (!concrete && append_body_nominal_selection(source, nodes, names, work, interfaces, writer, choice.subject))) &&
         append_body_block(source, nodes, names, selected, work, interfaces, writer, unmatched_body, depth + 1:UInt64) &&
         append_recipe(interfaces, writer, reference_pattern, 0:UInt64, 0:UInt64, make RecipeBodyRefArm {
             binding <- reference_pattern; owner_role <- names[binding.owner_name].declaration; readonly <- binding.readonly

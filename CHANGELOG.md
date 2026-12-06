@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Reuse returned vector backing
+
+<a id="k-vector-reissued-backing-20261206"></a>
+**K-VECTOR-REISSUED-BACKING-20261206.** The bundled Offers claim can take an exact fit from its latest submitted extent after trying its explicit donor. The seed and checked booter fit the bounded span from the selected record under its actual regional owner. The filled and raw growth workloads reuse the returned backing at both widths. The raw case preserves the donor and saved extent on refusal, then takes the saved extent after a real move and retains the initialized vector prefix. The actual ModuleIndex growth uses the offered backing in the Offers fixture, and a later path-association refusal leaves the original VisitId published. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#bounded-regional-array-fit)
+
 ## 2026-12-06 — Check direct shallow array handoff
 
 <a id="k-checked-shallow-array-spare-20261206"></a>
