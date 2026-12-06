@@ -720,8 +720,9 @@ export func declares_fixed_loan(nodes:const ExprNodes in N, names:const NameBind
     val kind <- names[target.target_type].kind;
     val selected <- names[target.target_type].declaration;
     if (shape == BorrowedResultClause && (intrinsic_array_application(names, target.target_type) ||
-        kind == sum_type() || (kind == ordinary_selection() && selected < used &&
-            names[selected].imported_kind == sum_export())))
+        kind == sum_type() || kind == record_type() ||
+        (kind == ordinary_selection() && selected < used &&
+            (names[selected].imported_kind == sum_export() || names[selected].imported_kind == record_export()))))
         return target.owner_name < used;
     return source_place_scalar(kind) || (shape == BorrowedResultClause && result.readonly &&
         text_type(kind) &&

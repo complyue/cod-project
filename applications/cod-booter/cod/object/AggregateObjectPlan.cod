@@ -28,7 +28,7 @@ using "./../semantics/NativeDeclarations.cod" {
         PreparedSumConstructor, PreparedSumConstruction, PreparedSumArgument, PreparedSumField },
     ArraySlotElement { ProductArrayElement, SumArrayElement, ByteArrayElement }, declared_c_layout,
 };
-using "./../semantics/OperandChecking.cod" { array_bounds_checked, uses_c_record_storage, storage_locator_operand };
+using "./../semantics/OperandChecking.cod" { array_bounds_checked, uses_c_record_storage, storage_locator_operand, product_loan_result };
 using "./../semantics/OperandChecking.cod" {
     OperandFacts, has_value_product, scalar_kind, scalar_u8, never_result, independent_product_bits, independent_sum_bits,
     prepared_product_argument, selected_arithmetic_call, erased_extent, fitted_extent, absent_target,
@@ -42,7 +42,7 @@ using "./../semantics/CaseSchemas.cod" {
         FreshSumArgument, FreshSumInvocation, ImportedFreshSumInvocation, BitsConstruction, BitsFieldInitializer, BitsPlaceTransfer, InlineProductField,
         IndexedAggregateLoan, IndexedAggregateDestination, AggregateLoanInvocation,
         CaseProductField, CaseSumProjection, CaseSumReceipt, ReceiptCaseSubject, IndexedCaseSubject, LexicalSumRebind,
-        BitsValueResult, BitsReturnSnapshot, ValueCaseSubject, BorrowedSumType,
+        BitsValueResult, BitsReturnSnapshot, ValueCaseSubject, BorrowedSumType, BorrowedRecordType,
         DirectRegionAcquisition, PublishedRegionAcquisition, RegionPublication, RegionPublicationCallee, WorkspaceRegionLimit, RegionLocalAcquisition, RegionLocalTransfer, RegionParameter, ConstructionRegionOwner, RegionRootField, RegionalRootBorrow,
         RegionFactory, RegionFactoryCallee, RegionReturn, ProtectedRegionInitializer,
         RegionReferenceInitializer, RegionLocalInitializer, RegionalArrayInitializer,
@@ -1406,6 +1406,10 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             };
             ValueCaseSubject -> {};
             BorrowedSumType -> {};
+            BorrowedRecordType { val type <- value_type, } -> {
+                if (product_loan_result(facts, at) && facts[at].selection == at && storage_locator_operand(facts, at) &&
+                    !plan_record_loan(type, layouts, interfaces, published, graph_target, plans, at, true)) return at
+            };
             ValueProductFormal { val type <- value_type, } -> {
                 if (object_extent(type, layouts, interfaces, published) == 0:UInt64) return at
             };
@@ -1568,12 +1572,12 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                     extent32 <- graph_target.size32; extent64 <- graph_target.size64
                 }):void
             };
-            StoredArrayField { val receiver <-, val owner_site <-, val record <-, val field <-, } -> {
+            StoredArrayField { val receiver <-, val record <-, val field <-, } -> {
                 offset <- field_word_offset(record.defining_module, field, layouts, interfaces, published, true);
                 if (offset == no_node() || !read_backed_field(record.defining_module, field, layouts, interfaces, published, graph_field))
                     return at;
                 (plans[at] <- make ProjectStoredReference {
-                    receiver <- receiver; owner_site <- owner_site; offset <- offset; extent <- 16:UInt64; nullable <- false;
+                    receiver <- receiver; owner_site <- facts[at].owner; offset <- offset; extent <- 16:UInt64; nullable <- false;
                     offset32 <- graph_field.offset32; offset64 <- graph_field.offset64;
                     extent32 <- 16:UInt64; extent64 <- 16:UInt64
                 }):void
@@ -1587,7 +1591,7 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                     offset32 <- graph_field.offset32; offset64 <- graph_field.offset64; erased <- target.kind == builtin_void()
                 }):void
             };
-            StoredProductReference { val receiver <-, val owner_site <-, val record <-, val field <-, val target <-, val nullable <-, } -> {
+            StoredProductReference { val receiver <-, val record <-, val field <-, val target <-, val nullable <-, } -> {
                 if (target.kind == record_type() &&
                     declared_c_layout(layouts, interfaces, published, target.defining_module, target.identity)) return at;
                 offset <- field_word_offset(record.defining_module, field, layouts, interfaces, published, true);
@@ -1605,7 +1609,7 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                 if (offset == no_node() || words == 0:UInt64 || words > 1152921504606846975:UInt64 ||
                     !read_backed_field(record.defining_module, field, layouts, interfaces, published, graph_field)) return at;
                 (plans[at] <- make ProjectStoredReference {
-                    receiver <- receiver; owner_site <- owner_site; offset <- offset;
+                    receiver <- receiver; owner_site <- facts[at].owner; offset <- offset;
                     extent <- words * 8:UInt64; nullable <- nullable;
                     offset32 <- graph_field.offset32; offset64 <- graph_field.offset64;
                     extent32 <- graph_target.size32; extent64 <- graph_target.size64

@@ -1782,6 +1782,18 @@ func check_borrowed_result(nodes:const ExprNodes in N, names:const NameBindings 
         };
         return problem
     };
+    if (!pointer && declared_borrow(names, facts, target) == 0:UInt8) {
+        ref record = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
+        if (describe_type(nodes, names, selected, target, 0:UInt64, revision, used, record) &&
+            record.kind == record_type()) {
+            if (!placement || !owner_parameter(nodes, owner_site)) return unproved_owner();
+            set_fact(facts, definition, source_product_loan(), borrowed_ref(), owner_site, record.identity, 0:UInt8);
+            facts[definition].identity_module <- record.defining_module;
+            facts[definition].target_readonly <- if (signature.readonly) { 1:UInt8 } else { 0:UInt8 };
+            if (!source_only) { require_owner(facts, owner_site, OwnerPlacement:OwnerRequirement) };
+            return 0:UInt8
+        }
+    };
     val builder <- source_only && is_lexical_builder(nodes, names, target, revision, used);
     if (pointer && !source_place_scalar(names[target].kind)) return unproved_result_contract();
     val kind <- if (builder) { source_builder_loan() } else { declared_borrow(names, facts, target) };
@@ -2374,21 +2386,25 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
         (facts[at].target_readonly <- readonly):void;
         return 0:UInt8
     };
-    val sum_selection <- facts[initializer].selection;
-    if (local.mode == ReferenceLocal && facts[initializer].kind == source_sum_target() &&
-        sum_selection < used && storage_locator_operand(facts, sum_selection)) {
+    val returned_selection <- facts[initializer].selection;
+    ref result_call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    val record_result <- product_loan_result(facts, initializer) && returned_selection < used &&
+        (inspect_invocation(nodes, revision, used, returned_selection, result_call) == OrdinaryInvocation);
+    if (local.mode == ReferenceLocal && (facts[initializer].kind == source_sum_target() || record_result) &&
+        returned_selection < used && storage_locator_operand(facts, returned_selection)) {
         if (facts[initializer].reception != borrowed_ref() || facts[initializer].target_presence != present_target() ||
             facts[initializer].reservation != no_node() || case_place_requires_read(facts, initializer))
             return unproved_nonnull_borrow();
-        val sum_owner <- facts[initializer].owner;
-        if (sum_owner >= used) return unproved_owner();
-        if (required_owner != no_node() && sum_owner != required_owner)
-            return owner_conflict(nodes, sum_owner, required_owner);
+        val result_owner <- facts[initializer].owner;
+        if (result_owner >= used) return unproved_owner();
+        if (required_owner != no_node() && result_owner != required_owner)
+            return owner_conflict(nodes, result_owner, required_owner);
         if (type_name != no_node()) {
-            ref sum = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
-            if (!describe_type(nodes, names, selected, binding.annotation, 0:UInt64, revision, used, sum) ||
-                sum.kind != sum_type() || sum.identity != facts[initializer].identity ||
-                sum.defining_module != facts[initializer].identity_module) return wrong_operand_type();
+            ref aggregate = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
+            if (!describe_type(nodes, names, selected, binding.annotation, 0:UInt64, revision, used, aggregate) ||
+                aggregate.kind != (if (record_result) { record_type() } else { sum_type() }) ||
+                aggregate.identity != facts[initializer].identity ||
+                aggregate.defining_module != facts[initializer].identity_module) return wrong_operand_type();
             if (readonly == 0:UInt8 && facts[initializer].target_readonly != 0:UInt8)
                 return expected_writable_place()
         };
@@ -5996,7 +6012,7 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
             facts[at].call_definition <- definition;
             facts[at].selector_slice_callee <- slice_method;
             facts[at].selector_dispatch_argument <- selector_argument;
-            if (sum_loan_result(facts, definition)) {
+            if (sum_loan_result(facts, definition) || product_loan_result(facts, definition)) {
                 facts[at].selection <- at;
                 mark_storage_locator_operand(facts, at)
             };
@@ -6206,8 +6222,8 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
                 return unsupported_generic_type();
             diagnostic <- 0:UInt8;
             if (result_owner != no_node()) {
-                if (returned_kind == source_sum_target()) {
-                    set_fact(facts, at, source_sum_target(), borrowed_ref(), facts[result_owner].owner,
+                if (returned_kind == source_sum_target() || returned_kind == source_product_loan()) {
+                    set_fact(facts, at, returned_kind, borrowed_ref(), facts[result_owner].owner,
                         links[at].imported_type_identity, 0:UInt8);
                     facts[at].identity_module <- links[at].imported_type_module;
                     facts[at].target_readonly <- links[at].imported_target_readonly;
@@ -6614,8 +6630,10 @@ func remember_imported_call(links:NameWork in L, contracts:const ModuleInterface
     val result <- contracts[header].result_kind;
     links[at].imported_kind <- if (result == sum_type()) {
         if (contracts[header].native_reception == borrowed_ref()) { source_sum_target() } else { independent_sum_bits() }
-    } else { if (declared_result) { declared_result_kind(result) } else { result } };
-    if (result == sum_type() || result == independent_product_bits() ||
+    } else { if (result == record_type() && contracts[header].native_reception == borrowed_ref()) {
+        source_product_loan()
+    } else { if (declared_result) { declared_result_kind(result) } else { result } } };
+    if (result == sum_type() || result == independent_product_bits() || result == record_type() ||
         brand_type(result) || (!declared_result && result == scalar_enum())) {
         links[at].imported_type_module <- contracts[header].type_module;
         (links[at].imported_type_identity <- contracts[header].type_identity):void
@@ -6819,9 +6837,9 @@ func checked_fixed_loan_result(contracts:const ModuleInterfaces in I, published:
     if (role >= arity) return false;
     val anchor <- (header + 1:UInt64 + role):InterfaceRow;
     if (contracts[anchor].owner_role != role || !borrowed_reception(contracts[anchor].native_reception)) return false;
-    if (kind == source_array_loan() || kind == sum_type()) {
+    if (kind == source_array_loan() || kind == sum_type() || kind == record_type()) {
         val source_only <- contracts[row].native_function == no_node();
-        val shape <- if (kind == sum_type()) {
+        val shape <- if (kind != source_array_loan()) {
             contracts[row].native_reception == borrowed_ref() && has_nominal_identity(contracts[row])
         } else { checked_array_result_shape(contracts, row) };
         return shape &&
@@ -6844,7 +6862,8 @@ func checked_source_call(contracts:const ModuleInterfaces in I, published:UInt64
         contracts[header:InterfaceRow].native_function != no_node() || arity >= published - header ||
         (!native_scalar(result) && result != void_result() && result != never_result() &&
          !checked_static_result(contracts, header:InterfaceRow) && !checked_array_result_shape(contracts, header:InterfaceRow) &&
-         (result != sum_type() || contracts[header:InterfaceRow].native_reception != borrowed_ref()) &&
+         ((result != sum_type() && result != record_type()) ||
+          contracts[header:InterfaceRow].native_reception != borrowed_ref()) &&
          (result != scalar_enum() || !has_nominal_identity(contracts[header:InterfaceRow])) &&
          (result != independent_product_bits() || !has_nominal_identity(contracts[header:InterfaceRow]) ||
           !(product_types_checked || published_value_product(contracts, published, header))) &&
@@ -6858,7 +6877,7 @@ func checked_source_call(contracts:const ModuleInterfaces in I, published:UInt64
             contracts[header:InterfaceRow].target_readonly != 0:UInt8) return false
     };
     val first <- header + 1:UInt64;
-    if ((result == source_array_loan() || result == sum_type()) &&
+    if ((result == source_array_loan() || result == sum_type() || result == record_type()) &&
         contracts[header:InterfaceRow].native_reception == borrowed_ref() &&
         contracts[header:InterfaceRow].owner_role != static_text_owner()) return true;
     for (position in 0:UInt64 .. arity) {
@@ -8979,8 +8998,12 @@ func sum_loan_result(facts:const OperandFacts in F, definition:UInt64) -> bool w
     return facts[definition].kind == source_sum_target() && facts[definition].reception == borrowed_ref()
 }
 
+export func product_loan_result(facts:const OperandFacts in F, definition:UInt64) -> bool where {const owner F} {
+    return facts[definition].kind == source_product_loan() && facts[definition].reception == borrowed_ref()
+}
+
 func placed_loan_result(facts:const OperandFacts in F, definition:UInt64) -> bool where {const owner F} {
-    return array_loan_result(facts, definition) || sum_loan_result(facts, definition)
+    return array_loan_result(facts, definition) || sum_loan_result(facts, definition) || product_loan_result(facts, definition)
 }
 
 func first_owner_parameter(links:const NameWork in L, facts:const OperandFacts in F,
@@ -9846,10 +9869,11 @@ export func append_callable_interfaces(nodes:const ExprNodes in N, names:const N
                 if (arity >= contracts.size - count) return no_node();
                 result <- if (facts[at].kind == independent_sum_bits() || sum_loan_result(facts, at)) {
                     sum_type()
-                } else { (facts[at].kind) };
+                } else { if (product_loan_result(facts, at)) { record_type() } else { (facts[at].kind) } };
                 write_interface_header(contracts[count:InterfaceRow], module_id, at, callable_binding(), result, arity);
                 contracts[count:InterfaceRow].membership <- (FixedMethods:FamilyMembership);
-                if (result == scalar_enum() || result == sum_type() || result == independent_product_bits() || brand_type(result)) {
+                if (result == scalar_enum() || result == sum_type() || result == record_type() ||
+                    result == independent_product_bits() || brand_type(result)) {
                     publish_nominal_identity(facts, at, module_id, contracts[count:InterfaceRow])
                 };
                 if (array_loan_result(facts, at)) {
@@ -11493,6 +11517,7 @@ export func has_value_tail(facts:const OperandFacts in F, definition:UInt64, bod
     return function_form && body != no_node() && (scalar_kind(facts[body].kind) ||
         (facts[definition].kind == source_array_loan() && facts[body].kind == source_array_loan()) ||
         (sum_loan_result(facts, definition) && facts[body].kind == source_sum_target()) ||
+        (product_loan_result(facts, definition) && facts[body].kind == source_product_loan()) ||
         (facts[definition].reception == nullable_ptr() && facts[body].kind == null_literal()))
 }
 
@@ -14987,10 +15012,12 @@ func apply_prepared_generic_calls(nodes:const ExprNodes in N, links:const NameWo
 
 func checked_stored_reference(facts:const OperandFacts in F, receiver:UInt64, owner_site:UInt64,
     record:const DeclaredType in T) -> bool where {const owner F, const owner T} {
-    return facts[receiver].kind == source_product_loan() && facts[receiver].reception == borrowed_ref() &&
-        facts[receiver].target_presence == present_target() && facts[receiver].owner == owner_site &&
-        owner_site != no_node() && facts[receiver].identity == record.identity &&
-        facts[receiver].identity_module == record.defining_module
+    if (!product_loan_result(facts, receiver) || facts[receiver].target_presence != present_target() ||
+        facts[receiver].owner == no_node() || facts[receiver].identity != record.identity ||
+        facts[receiver].identity_module != record.defining_module) return false;
+    if (owner_site != no_node()) return facts[receiver].owner == owner_site;
+    val selection <- facts[receiver].selection;
+    return selection < facts.size && storage_locator_operand(facts, selection)
 }
 
 func plain_text_operand(nodes:const ExprNodes in N, facts:const OperandFacts in F,
@@ -16863,7 +16890,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 if (!checked_stored_reference(facts, receiver, owner_site, record)) return unproved_owner();
                 set_fact(facts, at, if (target.kind == closed_product_binding()) { generic_member_loan() } else { source_product_loan() },
                     if (nullable) { nullable_ptr() } else { borrowed_ref() },
-                    owner_site, target.identity, 0:UInt8);
+                    facts[receiver].owner, target.identity, 0:UInt8);
                 facts[at].identity_module <- target.defining_module;
                 facts[at].target_readonly <- if (readonly) { 1:UInt8 } else { (facts[receiver].target_readonly) };
                 if (target.kind == closed_product_binding()) { (facts[at].selection <- at):void };
