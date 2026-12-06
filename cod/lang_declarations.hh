@@ -2745,7 +2745,8 @@ public:
         auto &type = *substitutions[i];
         if (!admits_element_mode(method, i, type))
           fail(at, "element mode is outside the selected method's domain for '" + method.type_parameters[i] + "'");
-        if (!scalar_type(type) && type.kind != Type::product && type.kind != Type::sum && type.kind != Type::array)
+        if (!scalar_type(type) && !text_type(type) && type.kind != Type::product &&
+            type.kind != Type::sum && type.kind != Type::array)
           implementation_gap(at, "seed needs a scalar or nominal data type argument");
         types.push_back(std::move(type));
       }
