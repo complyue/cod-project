@@ -261,6 +261,10 @@ export func reference_symbol_shape(nullable:bool, readonly:bool) -> UInt8 {
 }
 func readonly_numeric_array() -> UInt8 { return 1:UInt8; }
 func numeric_record_array() -> UInt8 { return 2:UInt8; }
+func byte_array_shape() -> UInt8 { return 3:UInt8; }
+func numeric_array_shape(shape:UInt8) -> bool {
+    return shape == readonly_numeric_array() || shape == byte_array_shape()
+}
 func scalar_exception() -> UInt8 { return 1:UInt8; }
 
 func imported_kind(names:const NameBindings in B, selected:const SelectedExports in E, at:UInt64) -> UInt8
@@ -487,6 +491,7 @@ func array_shape(nodes:const ExprNodes in N, names:const NameBindings in B, sele
         (names[declaration.index_type].kind != builtin_u64() &&
          selected_brand_kind(names, selected, declaration.index_type) != numeric_brand_type())) return 0:UInt8;
     val element <- declaration.value_type;
+    if (names[element].kind == builtin_u8()) return byte_array_shape();
     if (numeric_native(names[element].kind)) return readonly_numeric_array();
     if (native_record_view(nodes, names, selected, element, used, revision)) return numeric_record_array();
     return 0:UInt8;
@@ -501,18 +506,17 @@ func native_array_view(nodes:const ExprNodes in N, names:const NameBindings in B
     } else {
         if (imported_kind(names, selected, at) == array_export()) { (shape <- selected[target:AstRow].shape):void; } else {};
     };
-    return shape == numeric_record_array() || (readonly && shape == readonly_numeric_array());
+    return shape == numeric_record_array() || (readonly && numeric_array_shape(shape));
 }
 
 func native_writable_byte_array(nodes:const ExprNodes in N, names:const NameBindings in B,
-    marker:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B} {
-    if (names[marker].kind != array_type()) return false;
-    ref declaration = make DeclarationSites {
-        name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
-        index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
-    };
-    return inspect_declaration(nodes, revision, used, names[marker].declaration, declaration) == ArrayTypeDeclaration &&
-        names[declaration.value_type].kind == builtin_u8()
+    selected:const SelectedExports in E, marker:UInt64, used:UInt64, revision:UInt64)
+    -> bool where {const owner N, const owner B, const owner E} {
+    val definition <- names[marker].declaration;
+    if (names[marker].kind == array_type())
+        return array_shape(nodes, names, selected, definition, used, revision) == byte_array_shape();
+    return imported_kind(names, selected, marker) == array_export() &&
+        selected[definition:AstRow].shape == byte_array_shape()
 }
 
 data NativeOwnerType {
@@ -602,8 +606,8 @@ func check_native_argument(nodes:const ExprNodes in N, names:const NameBindings 
             };
             return;
         } else {};
-        val writable_bytes <- !here && !intrinsic &&
-            native_writable_byte_array(nodes, names, declared_type, used, revision);
+        val writable_bytes <- !readonly && !here && !intrinsic &&
+            native_writable_byte_array(nodes, names, selected, declared_type, used, revision);
         if (direction != c_operation() || (!readonly && !writable_bytes) || !const_role ||
             (!byte_loan && !native_array_view(nodes, names, selected, declared_type, true, used, revision) &&
              !native_record_view(nodes, names, selected, declared_type, used, revision))) {
@@ -2060,7 +2064,7 @@ export func describe_byte_array(nodes:const ExprNodes in N, names:const NameBind
     } else {
         if (names[marker].kind != ordinary_selection() || names[marker].declaration >= used ||
             selected[names[marker].declaration:AstRow].kind != array_export() ||
-            selected[names[marker].declaration:AstRow].shape != readonly_numeric_array() || module == 0:UInt64) return false;
+            selected[names[marker].declaration:AstRow].shape != byte_array_shape() || module == 0:UInt64) return false;
         val row <- published_u64_indexed_array(contracts, published, module, declaration);
         if (row == no_node() || contracts[row:InterfaceRow].element_kind != builtin_u8()) return false
     };
@@ -2249,7 +2253,7 @@ func describe_slot_array(nodes:const ExprNodes in N, names:const NameBindings in
             # storage independently of the native numeric loan shape.
             if (module == 0:UInt64 || (kind != builtin_bool() &&
                 ((kind != builtin_u8() && kind != builtin_u64()) ||
-                 selected[selection:AstRow].shape != readonly_numeric_array()))) return 0:UInt8;
+                 !numeric_array_shape(selected[selection:AstRow].shape)))) return 0:UInt8;
             proof.element_module <- 0:UInt64;
             (proof.element_identity <- no_node()):void
         };
