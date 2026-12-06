@@ -6472,18 +6472,19 @@ class BodyExtraction {
       if (raw_array_fill(fill)) op.readiness = PayloadReadiness::raw_elements;
       const auto &actual = ordinary_operand(manager, OperandUse::ordinary_argument);
       if (actual.type == Type::never) return abrupt_place(std::move(op));
-      const auto selected = std::ranges::find_if(claims, [&](size_t id) {
-        return extraction_.method(id).parameters.front() == actual.type;
-      });
-      if (selected == claims.end()) implementation_gap(manager.at, "no managed acquisition for the selected manager type");
-      const auto id = *selected;
-      const auto &declaration = extraction_.method(id);
-      const auto method = declaration.type_parameters.empty() ? id :
-          extraction_.specialize(id, std::span{declaration.result.type->target.get(), 1}, std::span{&type, 1},
-                                 manager.at);
-      const auto &claim = extraction_.method(method);
-      if (*claim.result.type->target != type)
-        fail(manager.at, "the selected manager's private acquisition does not supply this array type");
+      const bool abstract = actual.type.kind == Type::abstract_type;
+      if (abstract) {
+        const auto &program = declarations();
+        for (size_t identity = 0; identity < program.schemas.size(); ++identity) {
+          const auto &schema = program.schemas[identity];
+          if (!schema.abstract_parent) continue;
+          const Type concrete{Type::product, schema.source->name, identity};
+          if (program.conforms_to(concrete, actual.type) && std::ranges::none_of(claims, [&](size_t id) {
+                return extraction_.method(id).parameters.front() == concrete;
+              }))
+            implementation_gap(manager.at, "no managed acquisition for " + schema.source->name + " in the selected composition");
+        }
+      }
       const auto owner = single_owner(actual, manager.at);
       if ((!expr.owner_name.empty() && named_owner(expr.owner_name, expr.at) != owner) ||
           (!contextual_owner.empty() && named_owner(contextual_owner, expr.at) != owner))
@@ -6493,17 +6494,45 @@ class BodyExtraction {
              "managed acquisition requires an actual region with allocation access");
       op.owners.insert(owner);
       op.extent_allocator = allocator;
-      OrdinaryLoans loans;
-      op.arguments = {bind_ordinary_argument(claim, 0, manager, actual, true, false, false, loans),
-                      {ArgumentMode::value, Type::uint64}};
+      struct PreparedClaim {
+        size_t method;
+        std::uint64_t discriminator;
+        OrdinaryLoans loans;
+      };
+      std::vector<PreparedClaim> prepared;
+      for (const auto id : claims) {
+        const auto &declaration = extraction_.method(id);
+        const auto receiver = declaration.parameters.front();
+        if (!(abstract ? declarations().conforms_to(receiver, actual.type) : receiver == actual.type)) continue;
+        const auto method = declaration.type_parameters.empty() ? id :
+            extraction_.specialize(id, std::span{declaration.result.type->target.get(), 1}, std::span{&type, 1}, manager.at);
+        const auto &claim = extraction_.method(method);
+        if (*claim.result.type->target != type)
+          fail(manager.at, "the selected manager's private acquisition does not supply this array type");
+        OrdinaryLoans loans;
+        const auto argument = [&] {
+          if (!abstract) return bind_ordinary_argument(claim, 0, manager, actual, true, false, false, loans);
+          auto narrow = actual;
+          narrow.type = receiver;
+          return bind_ordinary_argument(claim, 0, manager, narrow, true, false, false, loans);
+        }();
+        if (op.arguments.empty()) op.arguments = {argument, {ArgumentMode::value, Type::uint64}};
+        prepared.push_back({method, declarations().schemas.at(receiver.identity).concrete_discriminator, std::move(loans)});
+      }
+      if (prepared.empty()) implementation_gap(manager.at, "no managed acquisition for the selected manager type");
       op.argument_sources = std::vector<const Expression *>{&manager, &count};
       if (std::get<OperandCompletion>(bind_array_operand(count, Type::uint64, true, nullptr)) == OperandCompletion::abrupt)
         return abrupt_place(std::move(op));
-      const auto callee = extraction_.demand_direct_body(method, manager.at, std::move(loans.placements));
-      BoundCall edge{&expr, callee, call_allocators(claim, loans)};
-      edge.replay = replay_inputs(manager.at, false);
-      body_.calls.push_back(std::move(edge));
-      op.callee = callee;
+      std::vector<CheckedOperation::ManagedClaimArm> dispatch;
+      for (auto &arm : prepared) {
+        const auto callee = extraction_.demand_direct_body(arm.method, manager.at, std::move(arm.loans.placements));
+        BoundCall edge{&expr, callee, call_allocators(extraction_.method(arm.method), arm.loans)};
+        edge.replay = replay_inputs(manager.at, false);
+        body_.calls.push_back(std::move(edge));
+        if (abstract) dispatch.push_back({arm.discriminator, callee});
+        else op.callee = callee;
+      }
+      if (abstract) op.managed_claim_dispatch = std::make_shared<const std::vector<CheckedOperation::ManagedClaimArm>>(std::move(dispatch));
       const auto &element = declarations().arrays.at(type.identity).element;
       if (op.readiness != PayloadReadiness::raw_elements &&
           std::get<OperandCompletion>(bind_array_operand(fill, element, false, nullptr)) == OperandCompletion::abrupt)
@@ -13370,6 +13399,8 @@ class BodyExtraction {
         }
         if (operation.callee) depend(id, body_target(*operation.callee));
         if (operation.selector_dispatch) depend(id, body_target(operation.selector_dispatch->slice_callee));
+        if (operation.managed_claim_dispatch)
+          for (const auto &arm : *operation.managed_claim_dispatch) depend(id, body_target(arm.callee));
         // A function value needs no symbol capture, but its body may do native work.
         if (operation.function_value_operand && operation.type != Type::never) routes.open.push_back(id);
         if (operation.invokes_here) depend(id, slot(id, *operation.invokes_here));

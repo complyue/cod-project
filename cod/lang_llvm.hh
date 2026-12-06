@@ -938,14 +938,52 @@ class LLVMEmission {
     return chosen;
   }
 
+  llvm::Value *emit_managed_claim_dispatch(const Expression &expr, llvm::Value *manager, llvm::Value *owner,
+                                           llvm::Value *tag, llvm::Value *count) {
+    const auto &arms = *checked_.at(&expr).managed_claim_dispatch;
+    auto *missing = block("managed.claim.missing");
+    auto *done = block("managed.claim.done");
+    auto *dispatch = b_.CreateSwitch(tag, missing, arms.size());
+    std::vector<std::pair<llvm::Value *, llvm::BasicBlock *>> outcomes;
+    for (const auto &arm : arms) {
+      const auto &instance = program_->instances.at(arm.callee);
+      if (!instance.frame.inputs.front().regional_loan_owner)
+        throw std::logic_error("managed claim lacks a checked regional receiver");
+      auto *entry = block("managed.claim");
+      dispatch->addCase(b_.getInt64(arm.discriminator), entry);
+      b_.SetInsertPoint(entry);
+      const std::array<llvm::Value *, 2> owners{owner, nullptr};
+      auto *outcome = native_call(expr, methods_.at(instance.method), instance.method,
+                                  {manager, pack(count, Type::uint64)}, nullptr, owners, nullptr, nullptr, arm.callee);
+      auto *selection = view_address(propagate(outcome));
+      outcomes.emplace_back(selection, b_.GetInsertBlock());
+      b_.CreateBr(done);
+    }
+    b_.SetInsertPoint(missing);
+    b_.CreateUnreachable();
+    b_.SetInsertPoint(done);
+    auto *selection = b_.CreatePHI(b_.getPtrTy(), outcomes.size());
+    for (const auto &[value, from] : outcomes) selection->addIncoming(value, from);
+    return selection;
+  }
+
   llvm::Value *emit_array_construction(const Expression &expr, bool discard, llvm::Value *regional_owner = nullptr) {
     const auto &length = *expr.children.front();
     const auto &fill = *expr.children.back();
     const auto &fact = checked_.at(&expr);
     llvm::Value *manager = nullptr;
+    llvm::Value *manager_tag = nullptr;
     std::vector<llvm::Value *> owners;
     if (expr.construction_reuser) {
-      if (fact.callee) manager = prepare_argument(expr, 0, &owners);
+      if (fact.managed_claim_dispatch) {
+        const auto &receiver = *expr.construction_reuser;
+        auto *pair = emit_expression(receiver, Projection::slot);
+        if (!reachable()) return nullptr;
+        auto *owner = selected_owner(receiver);
+        owners = {owner, nullptr};
+        manager = b_.CreateInsertValue(empty_scalar(), load_graph_edge(pair, owner), 0);
+        manager_tag = b_.CreateLoad(b_.getInt64Ty(), graph_discriminator_address(pair, owner));
+      } else if (fact.callee) manager = prepare_argument(expr, 0, &owners);
       else emit_expression(*expr.construction_reuser, Projection::target);
       if (!reachable()) return nullptr;
     }
@@ -957,9 +995,12 @@ class LLVMEmission {
     llvm::Value *selection = nullptr;
     if (expr.construction_reuser) {
       if (!manager || owners.empty()) throw std::logic_error("managed acquisition lacks a prepared regional manager");
-      const auto method = program_->instances.at(*fact.callee).method;
-      auto *outcome = native_call(expr, methods_.at(method), method, {manager, pack(count, Type::uint64)}, nullptr, owners);
-      selection = view_address(propagate(outcome));
+      if (manager_tag) selection = emit_managed_claim_dispatch(expr, manager, owners.front(), manager_tag, count);
+      else {
+        const auto method = program_->instances.at(*fact.callee).method;
+        auto *outcome = native_call(expr, methods_.at(method), method, {manager, pack(count, Type::uint64)}, nullptr, owners);
+        selection = view_address(propagate(outcome));
+      }
       if (!reachable()) return nullptr;
     }
     llvm::Value *fill_value = nullptr;
@@ -2552,9 +2593,9 @@ class LLVMEmission {
   PreparedNativeCall prepare_native_call(const Expression &expr, size_t method, std::vector<llvm::Value *> prepared,
                                          std::vector<llvm::Value *> *here_sites,
                                          std::span<llvm::Value *const> current_owners, llvm::Value *exception_result,
-                                         llvm::Value *constructor_region = nullptr) {
+                                         llvm::Value *constructor_region = nullptr, std::optional<size_t> method_instance = {}) {
     const auto &invocation = checked_.at(&expr);
-    const auto &instance = program_->instances.at(invocation.callee.value());
+    const auto &instance = program_->instances.at(method_instance ? *method_instance : invocation.callee.value());
     if (instance.method != method) throw std::logic_error("native call disagrees with its selected method");
     const auto &layout = call_layouts_.at(method);
     prepare_native_inputs(expr, invocation, instance, prepared, current_owners, nullptr, constructor_region);
@@ -2603,9 +2644,9 @@ class LLVMEmission {
   llvm::Value *native_call(const Expression &expr, llvm::Function *target, size_t method, std::vector<llvm::Value *> arguments,
                            std::vector<llvm::Value *> *here_sites = nullptr,
                            std::span<llvm::Value *const> current_owners = {}, llvm::Value *exception_result = nullptr,
-                           llvm::Value *constructor_region = nullptr) {
+                           llvm::Value *constructor_region = nullptr, std::optional<size_t> method_instance = {}) {
     const auto prepared = prepare_native_call(expr, method, std::move(arguments), here_sites, current_owners,
-                                              exception_result, constructor_region);
+                                              exception_result, constructor_region, method_instance);
     llvm::Value *result = invoke_prepared_native(target, prepared.arguments);
     if (auto *destination = prepared.result_destination) {
       const auto &layout = call_layouts_.at(method);
@@ -2613,7 +2654,7 @@ class LLVMEmission {
         auto *present = unpack(b_.CreateExtractValue(result, 0), Type::boolean);
         auto *available = b_.CreateAnd(present, b_.CreateNot(failed(result)));
         auto *selected = b_.CreateSelect(available, destination, null_pointer());
-        const auto &type = *program_->instances.at(*checked_.at(&expr).callee).result.type;
+        const auto &type = *program_->instances.at(method_instance ? *method_instance : checked_.at(&expr).callee.value()).result.type;
         result = b_.CreateInsertValue(result, pack_view(selected, type), 0);
       } else if (layout.aggregate_destination)
         result = b_.CreateInsertValue(result, pack_address(destination), 0);

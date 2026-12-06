@@ -270,6 +270,24 @@ export proc report_stored_rejection(handle diagnostic:DiagnosticDestination in D
     return Complete
 }
 
+export proc report_stored_symbol_rejection(handle diagnostic:DiagnosticDestination in D, stage:UInt8, code:UInt8,
+    line:UInt64, column:UInt64, keys:const SourceBytes in K, key_first:UInt64, key_past:UInt64,
+    module_first:UInt64, module_past:UInt64, name_first:UInt64, name_past:UInt64, run:DiagnosticRuns in Q)
+    -> CompilerStatus where {owner D, const owner K, owner Q} {
+    if (diagnostic_budget_full(run)) return DiagnosticsIncomplete;
+    val finding <- run[0:UInt64].retained;
+    if (finding == no_node() || key_first >= key_past || key_past > keys.size ||
+        module_first >= module_past || module_past > keys.size ||
+        name_first >= name_past || name_past > keys.size) return ScratchFailed;
+    if (finding == 0:UInt64 && write_diagnostic(diagnostic, stage, code, line, column, line, column + 1:UInt64,
+        0:UInt64, 0:UInt64, 0:UInt64) != 0:UInt8) return ScratchFailed;
+    if (append_symbol_diagnostic(diagnostic, stage, code, line, column, line, column + 1:UInt64,
+        keys, key_first, key_past, keys, name_first, name_past, keys, module_first, module_past,
+        keys, name_first, name_past, finding) != 0:UInt8) return ScratchFailed;
+    run[0:UInt64].retained <- finding + 1:UInt64;
+    return Complete
+}
+
 export proc report_graph_rejection(source:const SourceBytes in S, lines:const SourceLines in S,
     handle diagnostic:DiagnosticDestination in D, stage:UInt8, code:UInt8, first:UInt64, past:UInt64, related:UInt64,
     keys:const SourceBytes in K, key_first:UInt64, key_past:UInt64, run:DiagnosticRuns in Q)

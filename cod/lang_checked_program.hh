@@ -166,6 +166,11 @@ struct CheckedOperation {
     size_t slice_callee;
   };
   std::shared_ptr<const SelectorDispatch> selector_dispatch;
+  struct ManagedClaimArm {
+    std::uint64_t discriminator;
+    size_t callee;
+  };
+  std::shared_ptr<const std::vector<ManagedClaimArm>> managed_claim_dispatch;
   // A named construction selects a body. An invocation reads its entry from
   // the prepared function value, with its ordinary arguments recorded below.
   std::optional<size_t> function_value_entry;
