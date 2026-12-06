@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Use captured Reuse policies in the bundled filled vector
+
+<a id="k-installed-vector-handoff-20261206"></a>
+**K-INSTALLED-VECTOR-HANDOFF-20261206.** The bundled filled vector captures its actual owner's abstract `Reuse` selection. Growth prepares an old-extent record for `Offers` before acquiring replacement storage and submits it to the captured instance after publication. The fieldless `noreuse` policy requires only the fresh payload reservation. The compiler's module visit table uses `noreuse` through the same filled growth. Nullable regional record locals retain their selected target across movement, including after an initial null and a later assignment. The linked VisitSlot and mixed-root workloads cover both widths, backing movement, captured instances, and refusal preserving the prior vector. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#bounded-regional-array-fit)
+
 ## 2026-12-06 — Acquire vector storage through a captured Reuse reference
 
 <a id="k-abstract-vector-acquisition-20261206"></a>

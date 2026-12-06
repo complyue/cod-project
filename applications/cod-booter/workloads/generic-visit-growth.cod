@@ -1,29 +1,34 @@
 using "std:exceptions" RegionCapacityExceededError;
+using "cod/lang" { Reuse, noreuse };
 using "reuse/vector" { Offers, SavedExtent, VectorCells, vector, PublicStore as VectorStore, bytes,
     published_extent, grow_filled };
 using "./../cod/graph/ModuleIndex.cod" { VisitId, VisitSlot { Vacant, Visiting } };
 
-region VisitBacking { ref selected:Offers, ref alternate:Offers }
+region VisitBacking { ref selected:Offers, ref alternate:Offers, ref reuser:Reuse }
 
-export proc "C" observe_generic_visit_growth(width:UInt64, maximum:UInt64) -> UInt64 {
+export proc "C" observe_generic_visit_growth(width:UInt64, maximum:UInt64, fresh:bool) -> UInt64 {
     own region work:VisitBacking <- make region(width -> ptr_bits, maximum -> max_backing_size) {
         selected = make Offers { id <- 13:UInt64; donor = null; retired = null };
-        alternate = make Offers { id <- 29:UInt64; donor = null; retired = null }
+        alternate = make Offers { id <- 29:UInt64; donor = null; retired = null };
+        reuser = make noreuse {}
     };
+    if (!fresh) { (work.reuser = work.selected):void };
     const ref original = make VectorCells[VisitSlot, VisitId](2:UInt64, make Vacant) in work;
     ref extent = make SavedExtent in work { span = original : raw ptr void in work };
-    ref table = make vector[VisitSlot, VisitId] in (work:VectorStore { selected as reuser }) {
+    ref table = make vector[VisitSlot, VisitId] in (work:VectorStore { reuser as reuser }) {
         cells = original; extent = extent; length <- 2:UInt64
     };
     (table.cells[1:VisitId] <- make Visiting {
         key_first <- 3:UInt64; key_past <- 9:UInt64; revision <- 17:UInt64
     }):void;
+    (work.reuser = work.alternate):void;
     const ref empty = make Vacant;
     try {
         grow_filled(table, 1024:UInt64, empty);
         if (table.cells.size != 1024:UInt64) return 10000:UInt64 + table.cells.size;
         val saved <- published_extent(work.selected);
-        if (saved != 288:UInt64) return 21000:UInt64 + saved;
+        if (saved != (if (fresh) { 0:UInt64 } else { 288:UInt64 }) || published_extent(work.alternate) != 0:UInt64)
+            return 21000:UInt64 + saved;
         return case table.cells[1:VisitId] of {
             Visiting { val revision <-, } -> { 1700:UInt64 + revision };
             _ -> { 2:UInt64 }
@@ -41,11 +46,13 @@ export proc "C" observe_generic_visit_growth(width:UInt64, maximum:UInt64) -> UI
 export proc "C" observe_generic_visit_hit(width:UInt64, maximum:UInt64) -> UInt64 {
     own region work:VisitBacking <- make region(width -> ptr_bits, maximum -> max_backing_size) {
         selected = make Offers { id <- 13:UInt64; donor = null; retired = null };
-        alternate = make Offers { id <- 29:UInt64; donor = null; retired = null }
+        alternate = make Offers { id <- 29:UInt64; donor = null; retired = null };
+        reuser = make noreuse {}
     };
+    (work.reuser = work.selected):void;
     const ref original = make VectorCells[VisitSlot, VisitId](2:UInt64, make Vacant) in work;
     ref extent = make SavedExtent in work { span = original : raw ptr void in work };
-    ref table = make vector[VisitSlot, VisitId] in (work:VectorStore { selected as reuser }) {
+    ref table = make vector[VisitSlot, VisitId] in (work:VectorStore { reuser as reuser }) {
         cells = original; extent = extent; length <- 2:UInt64
     };
     (table.cells[1:VisitId] <- make Visiting {
@@ -55,6 +62,7 @@ export proc "C" observe_generic_visit_hit(width:UInt64, maximum:UInt64) -> UInt6
     const ref donor = make VectorCells[VisitSlot, VisitId](4:UInt64, make Vacant) in work;
     (manager.donor = donor : raw ptr void in work):void;
     work.selected = work.alternate;
+    work.reuser = work.alternate;
     const ref initial = make Visiting {
         key_first <- 3:UInt64; key_past <- 9:UInt64; revision <- 31:UInt64
     };

@@ -1,8 +1,9 @@
 using "std:exceptions" InvalidCapacityError;
+using "cod/lang" Reuse;
 using "reuse/vector" { Offers, PublicStore as VectorStore, SavedExtent, VectorCells, vector };
 using "./../cod/graph/ModuleIndex.cod" { VisitId, VisitSlot { Vacant, Visiting } };
 
-region VisitStore { ref selected:Offers }
+region VisitStore { ref selected:Reuse }
 
 export proc "C" observe_visit_slot_fit(width:UInt64) -> UInt64 {
     own region store:VisitStore <- make region(width -> ptr_bits, 512:UInt64 -> max_backing_size) {

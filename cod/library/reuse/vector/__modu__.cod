@@ -11,17 +11,19 @@ export data Offers <: Reuse {
     ptr retired:SavedExtent,
 }
 
-region VectorStore { ref reuser:Offers }
+region VectorStore { ref reuser:Reuse }
 export type PublicStore = VectorStore;
 
 export data vector[T, I = UInt32, owner O:VectorStore] {
-    const ref reuser:Offers,
+    const ref reuser:Reuse,
     ref cells:VectorCells[T, I],
     ref extent:SavedExtent,
     length:UInt64,
 }
 
-export data WorkList[T, owner O:VectorStore] {
+region WorkListStore { ref reuser:Offers }
+
+export data WorkList[T, owner O:WorkListStore] {
     const ref reuser:Offers,
     raw ref cells:VectorCells[T, UInt64],
     ref extent:SavedExtent,
@@ -35,26 +37,11 @@ export func bytes(raw ptr span:const void in O) -> UInt64 where {const owner O} 
     }
 }
 
-export func selected_id(vector:const vector[UInt8, UInt64] in O) -> UInt64 where {const owner O:VectorStore} {
-    return vector.reuser.id
-}
-
 export func published_extent(manager:const Offers in O) -> UInt64 where {const owner O} {
     return case manager.retired of {
         null -> { 0:UInt64 }
         ref ready:const SavedExtent in O -> { bytes(ready.span) }
     }
-}
-
-func publish_replacement(vector:vector[UInt8, UInt64] in O, staged:SavedExtent in O,
-    replacement:VectorCells[UInt8, UInt64] in O, raw ptr span:void in O) -> void where {owner O:VectorStore} {
-    const ref previous = vector.cells;
-    for (index in 0:UInt64 .. vector.length) {
-        (replacement[index] <- previous[index]):void
-    };
-    (vector.cells = replacement):void;
-    (vector.extent.span = span):void;
-    (vector.reuser.retired = staged):void
 }
 
 # Withdraw the single donor only when the requested array fits the entire offer.
@@ -81,35 +68,28 @@ export proc grow_filled(destination:vector[E, I] in O, count:UInt64, initial:con
     if (count > destination.cells.size) {
         const ref previous = destination.cells;
         const ref manager = destination.reuser;
-        ref staged = make SavedExtent in O { span = destination.extent.span };
+        ptr staged:SavedExtent in O = null in O;
+        case manager of {
+            ref offered:Offers in O -> {
+                (staged = make SavedExtent in O { span = destination.extent.span }):void
+            };
+            _ -> {}
+        };
         const ref replacement = make VectorCells[E, I](count, initial) in O by manager;
         for (offset in 0:UInt64 .. destination.length) {
             (replacement[offset:I] <- previous[offset:I]):void
         };
         (destination.cells = replacement):void;
         (destination.extent.span = replacement : raw ptr void in O):void;
-        (manager.retired = staged):void
+        case manager of {
+            ref offered:Offers in O -> { (offered.retired = staged):void };
+            _ -> {}
+        }
     };
-}
-
-proc grow_managed(destination:vector[UInt8, UInt64] in O, count:UInt64) -> UInt64 where {owner O:VectorStore} {
-    if (count <= destination.cells.size || destination.length > destination.cells.size) return 10:UInt64;
-    ref staged = make SavedExtent in O { span = destination.extent.span };
-    val prior_donor_bytes <- bytes(destination.reuser.donor);
-    const ref replacement = make VectorCells[UInt8, UInt64](count, 41:UInt8) in O by destination.reuser;
-    publish_replacement(destination, staged, replacement, replacement : raw ptr void in O);
-    if (prior_donor_bytes != 0:UInt64 && bytes(destination.reuser.donor) == 0:UInt64) {
-        return 42:UInt64
-    };
-    return 73:UInt64
-}
-
-export proc grow(destination:vector[UInt8, UInt64] in O, count:UInt64) -> UInt64 where {owner O:VectorStore} {
-    return grow_managed(destination, count)
 }
 
 proc append_managed(destination:WorkList[UInt8] in O, source:const WorkList[UInt8] in O,
-    capacity:UInt64) -> UInt64 where {owner O:VectorStore} {
+    capacity:UInt64) -> UInt64 where {owner O:WorkListStore} {
     # Preserve the outgoing record and reserve its handoff before payload acquisition.
     ref retired = make SavedExtent in O { span = destination.extent.span };
     const ref replacement = make VectorCells[UInt8, UInt64](capacity, raw) in O by destination.reuser;
@@ -136,7 +116,7 @@ proc append_managed(destination:WorkList[UInt8] in O, source:const WorkList[UInt
 }
 
 export proc append_from(destination:WorkList[UInt8] in O, source:const WorkList[UInt8] in O,
-    capacity:UInt64) -> UInt64 where {owner O:VectorStore} {
+    capacity:UInt64) -> UInt64 where {owner O:WorkListStore} {
     return append_managed(destination, source, capacity)
 }
 

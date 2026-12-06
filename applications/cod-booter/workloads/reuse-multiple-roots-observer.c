@@ -2,6 +2,7 @@
 #include "cod_providers.h"
 #include <assert.h>
 #include <inttypes.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -16,6 +17,7 @@ static unsigned releases;
 static size_t reserved;
 static size_t fixed_entry_reservations;
 static size_t next_mark;
+static bool saw_initial_policy;
 static uint64_t offsets[15];
 static uint64_t reserved_end;
 
@@ -42,7 +44,15 @@ uint64_t __wrap_cod_lang_region_reserve(void *actual, uint64_t bytes, uint64_t a
     if (!format) return __real_cod_lang_region_reserve(actual, bytes, alignment);
     assert(reserved < sizeof offsets / sizeof offsets[0]);
     if (!reserved) owner = actual;
-    assert(actual == owner && format == width && alignment == 8);
+    assert(actual == owner && format == width);
+    if (reserved == 3 && bytes == 1 && alignment == 1) {
+        const uint64_t offset = __real_cod_lang_region_reserve(actual, bytes, alignment);
+        assert(!saw_initial_policy && offset > 0 &&
+               offset != COD_RUNTIME_REGION_FULL && offset != COD_RUNTIME_REGION_NO_BACKING);
+        saw_initial_policy = true;
+        return offset;
+    }
+    assert(alignment == 8);
     if (reserved < sizeof setup / sizeof setup[0]) assert(bytes == setup[reserved]);
     const uint64_t offset = __real_cod_lang_region_reserve(actual, bytes, alignment);
     if (offset == COD_RUNTIME_REGION_FULL) {
@@ -85,6 +95,7 @@ void __wrap_cod_lang_region_release(void *actual) {
         assert(word(offsets[0]) == 13 && word(offsets[1]) == 29);
         assert(locator(root) == offsets[1] && locator(root + step) == offsets[1] &&
                locator(root + 2 * step) == slot);
+        assert(locator(root + (3 * step + 7) / 8 * 8) == offsets[1]);
         assert(locator(offsets[9]) == offsets[0] && locator(offsets[11]) == offsets[1]);
         assert(locator(slot + 8) == cell && word(slot + 16) == 24);
         assert(word(cell) == 1 && word(cell + 16) == (expect_refusal ? 33u : 57u));
@@ -94,16 +105,17 @@ void __wrap_cod_lang_region_release(void *actual) {
 }
 
 int main(void) {
-    const uint64_t limits[2][2] = {{387, 368}, {411, 392}};
+    const uint64_t limits[2][2] = {{427, 408}, {451, 432}};
     for (size_t format = 0; format < 2; ++format) {
         width = format == 0 ? 32 : 64;
         for (mode = 0; mode < 2; ++mode) {
             const uint64_t limit = limits[format][mode];
             for (expect_refusal = 0; expect_refusal <= 1; ++expect_refusal) {
                 next_mark = reserved = fixed_entry_reservations = releases = 0;
+                saw_initial_policy = false;
                 uint64_t result = 0;
                 assert(cod_native_probe_entry(mode, width, limit - expect_refusal, &result) == COD_NATIVE_OK);
-                assert(result == (expect_refusal ? 1328u : 1329u) && releases == 1);
+                assert(result == (expect_refusal ? 1328u : 1329u) && releases == 1 && saw_initial_policy);
                 if (!expect_refusal) assert(reserved_end == limit);
             }
             printf("width %" PRIu64 ", mode %" PRIu64 ", exact budget %" PRIu64 "\n", width, mode, limit);
