@@ -1,4 +1,4 @@
-using "reuse/vector" { vector, grow_filled, ([]), ([]<-) };
+using "reuse/vector" { vector, grow_unfilled, ([]), ([]<-) };
 using "./../SourceStorage.cod" { SourceBytes, SourcePosition };
 using "./../syntax/ParserStorage.cod" no_node;
 using "./../NativeSource.cod" { PathOwner, PathNotReadyException, path_key };
@@ -158,8 +158,7 @@ export proc insert_visit(handle path:PathOwner in P, entry_allowed:bool, strings
     val id <- used:VisitId;
     val capacity <- visits.cells.size;
     if (used == capacity) {{
-        const ref vacant = make Vacant {};
-        grow_filled(visits, growth_capacity(capacity, used + 1:UInt64), vacant)
+        grow_unfilled(visits, growth_capacity(capacity, used + 1:UInt64))
     }};
     const ref table = strings;
     const ref mapping = index;

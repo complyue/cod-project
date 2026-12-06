@@ -102,7 +102,7 @@ export data GenericBodyOperation =
     ReadGenericControlWord { slot:UInt64, input:GenericPlace, array_count:bool, } |
     SaveGenericWord { slot:UInt64, input:GenericWord, } |
     RaiseGenericBounds { index:GenericWord, count:GenericWord, source_offset:UInt64, name_row:UInt64, } |
-    RunGenericRange { index:UInt64, lower:GenericWord, upper:GenericWord, past:UInt64, } |
+    RunGenericRange { index:UInt64, lower:GenericWord, upper:GenericWord, past:UInt64, copy_prefix:bool, } |
     TransferGenericElement { destination:GenericIndexedPlace, source:GenericElementSource, element:TypeKey, } |
     ReturnGenericElement { input:GenericIndexedPlace, element:TypeKey, } |
     SelectGenericComparison { left:GenericWord, right:GenericWord, relation:ComparisonRelation, consequent:UInt64, past:UInt64, } |
@@ -291,10 +291,11 @@ func body_binding(values:const BodyValues in V, count:UInt64, binding:UInt64) ->
     return no_node()
 }
 
-func project_body_field(field:const MemberField in F, value:BodyValue in V) -> bool
+func project_body_field(field:const MemberField in F, allow_raw_array:bool, value:BodyValue in V) -> bool
     where {const owner F, owner V} {
-    # These generic body recipes carry an ordinary reference without readiness.
-    if (field.raw_target) return false;
+    if (field.raw_target &&
+        (!allow_raw_array || field.target.category != ConcreteArrayType || field.mode != ReferenceFormal)) return false;
+    value.raw_target <- if (field.raw_target) { (RawArrayElements:RawBodyTarget) } else { (NotRaw:RawBodyTarget) };
     value.category <- field.target.category;
     value.type_kind <- field.target.type_kind;
     value.module <- field.target.module;
@@ -316,13 +317,14 @@ func owner_formal(values:const BodyValues in V, count:UInt64, role:UInt64) -> UI
 
 func read_body_place(products:const Products in M, fields:const MemberFields in M,
     values:BodyValues in V, count:UInt64,
-    binding:UInt64, field:UInt64, use_backing:bool, result:BodyValue in R) -> bool
+    binding:UInt64, field:UInt64, use_backing:bool, allow_raw_array:bool, result:BodyValue in R) -> bool
     where {const owner M, owner V, owner R} {
     val slot <- body_binding(values, count, binding);
     if (slot == no_node()) return false;
     val raw <- values[slot].raw_target;
     if (raw != (NotRaw:RawBodyTarget) && (field != no_node() ||
-        (raw != (ErasedOffer:RawBodyTarget) && raw != (FittedArray:RawBodyTarget)))) return false;
+        (raw != (ErasedOffer:RawBodyTarget) && raw != (FittedArray:RawBodyTarget) &&
+         !(allow_raw_array && raw == (RawArrayElements:RawBodyTarget))))) return false;
     copy_body_value(values[slot], result);
     result.slot <- slot;
     result.field <- no_node();
@@ -333,7 +335,7 @@ func read_body_place(products:const Products in M, fields:const MemberFields in 
     val member <- result.identity;
     if (member >= products.size || !products[member].complete) return false;
     val selected <- find_member_field(fields, products[member].first_field, field);
-    if (selected == no_node() || !project_body_field(fields[selected], result)) return false;
+    if (selected == no_node() || !project_body_field(fields[selected], allow_raw_array, result)) return false;
     result.field <- selected;
     val controller <- result.owner_formal;
     val backed_reference <- result.mode == ReferenceFormal && controller != no_node() &&
@@ -346,7 +348,7 @@ func read_body_place(products:const Products in M, fields:const MemberFields in 
 }
 
 func read_body_operand(rows:const ModuleInterfaces in I, products:const Products in M, fields:const MemberFields in M,
-    values:BodyValues in V, cursor:BodyCursor in C, use_backing:bool, result:BodyValue in R) -> bool
+    values:BodyValues in V, cursor:BodyCursor in C, use_backing:bool, allow_raw_array:bool, result:BodyValue in R) -> bool
     where {const owner I, const owner M, owner V, owner C, owner R} {
     val row <- cursor.next;
     if (row >= cursor.past) return false;
@@ -354,7 +356,7 @@ func read_body_operand(rows:const ModuleInterfaces in I, products:const Products
     return case rows[row:InterfaceRow].payload of {
         RecipeBodyOperand { val binding <-, val field <-, val owner_role <-, } -> {
             if (binding != no_node()) {
-                if (!read_body_place(products, fields, values, cursor.values, binding, field, use_backing, result)) return false;
+                if (!read_body_place(products, fields, values, cursor.values, binding, field, use_backing, allow_raw_array, result)) return false;
                 check_link_role(cursor, result);
                 return true
             };
@@ -403,7 +405,9 @@ func record_generic_place(fields:const MemberFields in F, value:const BodyValue 
     prepared.required_reference_extent <- if (field == no_node() || value.mode != ReferenceFormal) { 0:UInt64 } else {
         if (value.category == ConcreteArrayType) { 16:UInt64 } else { if (backed_record) { 1:UInt64 } else { 0:UInt64 } }
     };
-    if (value.raw_target != (NotRaw:RawBodyTarget)) return false;
+    # Array recipes retain the established header and target. The indexed
+    # operation checks element readiness separately before any payload read.
+    if (value.raw_target != (NotRaw:RawBodyTarget) && value.raw_target != (RawArrayElements:RawBodyTarget)) return false;
     if (value.slot == no_node()) return !destination;
     if (field != no_node()) {
         if (field >= fields.size || fields[field].object_offset == no_node()) return false;
@@ -478,6 +482,8 @@ func can_bind_field(destination:const BodyValue in D, input:const BodyValue in A
     if (input.category == UnknownType)
         return destination.mode == PointerFormal && (input.role == no_node() || input.role == destination.role);
     return same_body_type(destination, input) && destination.role == input.role &&
+        (input.raw_target == (NotRaw:RawBodyTarget) ||
+            (input.raw_target == (RawArrayElements:RawBodyTarget) && destination.raw_target == input.raw_target)) &&
         (!input.readonly || destination.readonly) &&
         (input.mode == ReferenceFormal || (input.mode == PointerFormal && destination.mode == PointerFormal))
 }
@@ -555,7 +561,7 @@ func finish_managed_array(rows:const ModuleInterfaces in I, products:const Produ
         (cursor.allocation != no_node() && cursor.allocation != role) || cursor.values >= values.size) return false;
     val member <- managed[first].array_member;
     cursor.next <- cursor.next + claims + 1:UInt64 + arrays[member].arity;
-    if (!read_body_operand(rows, products, fields, values, cursor, true, input) ||
+    if (!read_body_operand(rows, products, fields, values, cursor, true, false, input) ||
         (input.type_kind != record_type() && input.type_kind != abstract_type_binding()) || input.mode != ReferenceFormal ||
         input.role != role || input.readonly) return false;
     val abstract <- input.type_kind == abstract_type_binding();
@@ -584,14 +590,14 @@ func finish_managed_array(rows:const ModuleInterfaces in I, products:const Produ
         owner_formal <- no_node(); indirect <- false; address <- false;
         nullable <- false; required_reference_extent <- 0:UInt64 };
     if (cursor.emit_operations && !record_generic_place(fields, input, manager, false, !abstract)) return false;
-    if (!read_body_operand(rows, products, fields, values, cursor, false, input) || !independent_u64(input)) return false;
+    if (!read_body_operand(rows, products, fields, values, cursor, false, false, input) || !independent_u64(input)) return false;
     val count <- input.slot;
     val category <- arrays[member].element.category;
     val kind <- arrays[member].element.type_kind;
     val module <- arrays[member].element.module;
     val identity <- arrays[member].element.identity;
     if (!raw) {
-        if (!read_body_operand(rows, products, fields, values, cursor, false, input) || !supported_array_element(input) ||
+        if (!read_body_operand(rows, products, fields, values, cursor, false, false, input) || !supported_array_element(input) ||
             input.category != category || input.type_kind != kind || input.module != module ||
             input.identity != identity || input.raw_target != (NotRaw:RawBodyTarget) || input.mode == PointerFormal)
             return false;
@@ -716,14 +722,14 @@ func finish_body_make(rows:const ModuleInterfaces in I, products:const Products 
                 destination.readonly <- false;
                 destination.can_rebind <- true;
                 field_row <- find_member_field(fields, products[member].first_field, field);
-                if (field_row == no_node() || !project_body_field(fields[field_row], destination)) return false;
+                if (field_row == no_node() || !project_body_field(fields[field_row], false, destination)) return false;
                 destination.slot <- output;
                 destination.field <- field_row;
                 check_link_role(cursor, destination);
                 ordinal <- fields[field_row].ordinal;
                 if (ordinal >= field_count ||
                     (initialized[ordinal] && (!destination.can_rebind || (transfer && destination.readonly))) ||
-                    !read_body_operand(rows, products, fields, values, cursor, false, input)) return false;
+                    !read_body_operand(rows, products, fields, values, cursor, false, false, input)) return false;
                 if (transfer) {
                     if ((destination.mode != ValueFormal && destination.mode != ExplicitValueFormal) ||
                         (destination.category != ScalarType && destination.category != BitsNominal) ||
@@ -763,7 +769,7 @@ func finish_body_case(rows:const ModuleInterfaces in I, type_interfaces:const Mo
         mode <- ValueFormal; role <- no_node(); owner_formal <- no_node(); readonly <- false; can_rebind <- false; field_place <- false;
         slot <- no_node(); field <- no_node(); origin <- no_node(); lexical_fields <- false; raw_target <- (NotRaw:RawBodyTarget); layout_owner <- false; placement_owner <- false
     };
-    if (!read_body_operand(rows, products, fields, values, cursor, concrete, subject)) return false;
+    if (!read_body_operand(rows, products, fields, values, cursor, concrete, false, subject)) return false;
     if (concrete) {
         if (subject.type_kind != abstract_type_binding() || subject.mode != ReferenceFormal ||
             subject.owner_formal == no_node()) return false;
@@ -1014,8 +1020,8 @@ func finish_body_fit_case(rows:const ModuleInterfaces in I, type_interfaces:cons
     arrays:const ArrayMembers in M, arguments:const TypeKeys in M, fields:const MemberFields in M, values:BodyValues in V, cursor:BodyCursor in C,
     managed:const GenericManagedSites in D, operations:GenericBodyOperations in P, result:const BodyValue in R, offer:BodyValue in T, count:BodyValue in T,
     binding:UInt64, depth:UInt64) -> bool where {const owner I, const owner J, const owner H, const owner M, owner V, owner C, const owner D, owner P, const owner R, owner T} {
-    if (!read_body_operand(rows, products, fields, values, cursor, false, offer) || offer.raw_target != (ErasedOffer:RawBodyTarget) ||
-        !read_body_operand(rows, products, fields, values, cursor, false, count) || !independent_u64(count) ||
+    if (!read_body_operand(rows, products, fields, values, cursor, false, false, offer) || offer.raw_target != (ErasedOffer:RawBodyTarget) ||
+        !read_body_operand(rows, products, fields, values, cursor, false, false, count) || !independent_u64(count) ||
         count.field != no_node() || count.slot >= cursor.formals) return false;
     val incoming <- cursor.values;
     val branch <- cursor.operations;
@@ -1192,7 +1198,7 @@ func read_body_control_word(rows:const ModuleInterfaces in I, type_interfaces:co
             return true
         };
         RecipeBodyWordProjection { val binding <-, val field <-, val array_count <-, } -> {
-            if (!read_body_place(products, fields, values, cursor.values, binding, field, array_count, input)) return false;
+            if (!read_body_place(products, fields, values, cursor.values, binding, field, array_count, array_count, input)) return false;
             if (array_count) {
                 if (input.mode != ReferenceFormal || input.category != ConcreteArrayType) return false
             } else {
@@ -1221,10 +1227,33 @@ func read_body_control_word(rows:const ModuleInterfaces in I, type_interfaces:co
     }
 }
 
+# A managed allocation has its own live extent even on a donor hit. A
+# frozen source selection from before that allocation supplies a disjoint
+# extent under the same owner. Use the ordinary loop for other transfers.
+func is_generic_prefix_copy(operations:const GenericBodyOperations in P, first:UInt64, past:UInt64,
+    fresh:UInt64, index:UInt64) -> bool where {const owner P} {
+    if (fresh == no_node() || past != first + 1:UInt64) return false;
+    return case operations[first] of {
+        TransferGenericElement { val destination <-, val source <-, } -> {
+            if (destination.array_slot != fresh || destination.field_offset != no_node() ||
+                destination.index.input != index || destination.index.extent_part != (NoExtentPart:RecipeExtentPart))
+                return false;
+            case source of {
+                IndexedElementSource { val place <-, } ->
+                    place.array_slot < fresh && place.field_offset == no_node() &&
+                    place.owner_formal == destination.owner_formal && place.index.input == index &&
+                    place.index.extent_part == (NoExtentPart:RecipeExtentPart);
+                _ -> false
+            }
+        };
+        _ -> false
+    }
+}
+
 func finish_body_range(rows:const ModuleInterfaces in I, type_interfaces:const ModuleInterfaces in J, type_work:const NameWork in H, products:const Products in M, arrays:const ArrayMembers in M,
     arguments:const TypeKeys in M, fields:const MemberFields in M, values:BodyValues in V, cursor:BodyCursor in C,
     managed:const GenericManagedSites in D, operations:GenericBodyOperations in P, result:const BodyValue in R, input:BodyValue in T,
-    binding:UInt64, depth:UInt64) -> bool
+    binding:UInt64, fresh:UInt64, depth:UInt64) -> bool
     where {const owner I, const owner J, const owner H, const owner M, owner V, owner C, const owner D, owner P, const owner R, owner T} {
     ref lower = make GenericWord { input <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- 0:UInt64 };
     ref upper = make GenericWord { input <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- 0:UInt64 };
@@ -1257,7 +1286,9 @@ func finish_body_range(rows:const ModuleInterfaces in I, type_interfaces:const M
     cursor.normal <- true;
     if (cursor.emit_operations) {
         (operations[branch] <- make RunGenericRange {
-            index <- index; lower <- lower; upper <- upper; past <- cursor.operations
+            index <- index; lower <- lower; upper <- upper; past <- cursor.operations;
+            copy_prefix <- lower.input == no_node() && lower.literal == 0:UInt64 &&
+                is_generic_prefix_copy(operations, branch + 1:UInt64, cursor.operations, fresh, index)
         }):void
     };
     return true
@@ -1270,18 +1301,30 @@ func read_body_index(rows:const ModuleInterfaces in I, products:const Products i
     val term <- cursor.next;
     if (term >= cursor.past) return false;
     cursor.next <- term + 1:UInt64;
+    val readiness <- false;
+    val owner <- no_node();
+    val readonly <- false;
     case rows[term:InterfaceRow].payload of {
-        RecipeBodyIndex { val binding <-, val field <-, val source_offset <-, val cast_offset <-, } -> {
-            if (!read_body_place(products, fields, values, cursor.values, binding, field, true, array)) return false;
+        RecipeBodyIndex { val binding <-, val field <-, val source_offset <-, val cast_offset <-,
+            val has_readiness_assertion <-, val ready_owner <-, val ready_readonly <-, } -> {
+            if (!read_body_place(products, fields, values, cursor.values, binding, field, true, true, array)) return false;
             selection.source_offset <- source_offset;
-            (selection.cast_offset <- cast_offset):void
+            selection.cast_offset <- cast_offset;
+            readiness <- has_readiness_assertion;
+            owner <- ready_owner;
+            (readonly <- ready_readonly):void
         };
         _ -> { return false }
     };
     if (array.mode != ReferenceFormal || array.category != ConcreteArrayType ||
         array.identity >= arrays.size || !arrays[array.identity].complete ||
-        array.raw_target != (NotRaw:RawBodyTarget) || (destination && array.readonly) ||
-        array.owner_formal == no_node()) return false;
+        (destination && (array.readonly || readonly)) || array.owner_formal == no_node()) return false;
+    val raw <- array.raw_target == (RawArrayElements:RawBodyTarget);
+    if (raw) {
+        if (!destination && !readiness) return false
+    } else {
+        if (readiness || array.raw_target != (NotRaw:RawBodyTarget)) return false
+    };
     val member <- array.identity;
     val asserted <- selection.cast_offset != no_node();
     ref index = make GenericWord {
@@ -1302,6 +1345,15 @@ func read_body_index(rows:const ModuleInterfaces in I, products:const Products i
     if (typed.category != arrays[member].index.category || typed.type_kind != arrays[member].index.type_kind ||
         typed.module != arrays[member].index.module ||
         (typed.category != ScalarType && typed.identity != arrays[member].index.identity)) return false;
+    if (readiness) {
+        if ((owner != no_node() && owner != array.role) || (array.readonly && !readonly)) return false;
+        val ready_past <- read_body_type(rows, products, arrays, arguments, cursor, cursor.past, cursor.next, typed);
+        if (ready_past == no_node() || typed.category != arrays[member].element.category ||
+            typed.type_kind != arrays[member].element.type_kind || typed.module != arrays[member].element.module ||
+            typed.identity != arrays[member].element.identity) return false;
+        cursor.next <- ready_past;
+        (array.readonly <- readonly):void
+    };
     selection.domain.category <- arrays[member].index.category;
     selection.domain.type_kind <- arrays[member].index.type_kind;
     selection.domain.module <- arrays[member].index.module;
@@ -1366,7 +1418,7 @@ func finish_body_indexed_transfer(rows:const ModuleInterfaces in I, products:con
             }):void
         }
     } else {
-        if (!read_body_operand(rows, products, fields, values, cursor, false, typed) ||
+        if (!read_body_operand(rows, products, fields, values, cursor, false, false, typed) ||
             typed.mode != ReferenceFormal || typed.field != no_node() || typed.owner_formal == no_node() ||
             typed.raw_target != (NotRaw:RawBodyTarget) || typed.category != category ||
             typed.type_kind != kind || typed.module != module || typed.identity != identity) return false;
@@ -1578,7 +1630,7 @@ func read_nominal_place(rows:const ModuleInterfaces in I, products:const Product
         typed.module <- place.module;
         (typed.identity <- place.record):void
     } else {
-        if (!read_body_place(products, fields, values, cursor.values, binding, projection, true, typed) ||
+        if (!read_body_place(products, fields, values, cursor.values, binding, projection, true, false, typed) ||
             typed.category != NonBitsNominal || typed.type_kind != record_type() || typed.mode != ReferenceFormal ||
             typed.module != place.module || typed.identity != place.record) return no_node();
         check_link_role(cursor, typed)
@@ -1663,7 +1715,7 @@ func finish_body_nominal_store(rows:const ModuleInterfaces in I, products:const 
         RecordReferenceField { val fixed <-, } | erased_owner == no_node() -> fixed;
         _ -> true
     };
-    if (fixed || !read_body_operand(rows, products, fields, values, cursor, true, typed) ||
+    if (fixed || !read_body_operand(rows, products, fields, values, cursor, true, erased_owner != no_node(), typed) ||
         (typed.mode != ReferenceFormal && (erased_owner != no_node() || typed.mode != PointerFormal ||
             typed.field != no_node() || !typed.can_rebind)) || typed.role != role ||
         (typed.readonly && rows[field:InterfaceRow].target_readonly == 0:UInt8)) return false;
@@ -1720,7 +1772,11 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
     };
     val row <- no_node();
     val fitted <- no_node();
+    val preceding_array <- no_node();
+    val fresh <- no_node();
     for (step in cursor.next .. cursor.past) {
+        fresh <- preceding_array;
+        preceding_array <- no_node();
         row <- cursor.next;
         if (row >= cursor.past || (!cursor.normal &&
             !(case rows[row:InterfaceRow].payload of { RecipeBodyEnd -> true; _ -> false }))) return false;
@@ -1728,12 +1784,13 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
         case rows[row:InterfaceRow].payload of {
             RecipeBodyEnd -> { return true };
             RecipeBodyRetain { val binding <-, val source <-, val field <-, } -> {
-                if (!read_body_place(products, fields, values, cursor.values, source, field, true, input) ||
+                if (!read_body_place(products, fields, values, cursor.values, source, field, true, true, input) ||
                     !retain_body_loan(fields, values, cursor, operations, binding, input)) return false
             };
             RecipeBodyManagedArray { val claims <-, val binding <-, val owner_role <-, val source_offset <-, val line <-, val column <-, val raw <-, } -> {
                 if (!finish_managed_array(rows, products, arrays, fields, values, cursor, managed, operations,
-                    row, claims, binding, owner_role, source_offset, line, column, raw, input)) return false
+                    row, claims, binding, owner_role, source_offset, line, column, raw, input)) return false;
+                if (raw) { (preceding_array <- cursor.values - 1:UInt64):void }
             };
             RecipeBodyMake { val binding <-, val owner_role <-, val source_offset <-, } -> {
                 if (!finish_body_make(rows, products, arrays, arguments, fields, values, cursor, operations, binding, owner_role, source_offset))
@@ -1767,13 +1824,13 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
                 if (!finish_layout_return(values, cursor, operations, result, binding, alignment)) return false
             };
             RecipeBodyCountedLayoutReturn { val binding <-, val source_offset <-, } -> {
-                if (!read_body_operand(rows, products, fields, values, cursor, false, input) ||
+                if (!read_body_operand(rows, products, fields, values, cursor, false, false, input) ||
                     !finish_counted_layout_return(values, cursor, operations, result, binding, input, source_offset))
                     return false
             };
             RecipeBodyRange { val binding <-, } -> {
                 if (!finish_body_range(rows, type_interfaces, type_work, products, arrays, arguments, fields, values, cursor, managed, operations, result,
-                    input, binding, depth)) return false
+                    input, binding, fresh, depth)) return false
             };
             RecipeBodyIndexedTransfer -> {
                 if (!finish_body_indexed_transfer(rows, products, arrays, arguments, fields, values, cursor, operations,
@@ -1811,7 +1868,7 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
                 (cursor.normal <- false):void
             };
             RecipeBodyReturn -> {
-                if (!read_body_operand(rows, products, fields, values, cursor, false, input)) return false;
+                if (!read_body_operand(rows, products, fields, values, cursor, false, false, input)) return false;
                 if (result.raw_target == (FittedArray:RawBodyTarget)) {
                     if (input.category == UnknownType) {
                         if (input.role != no_node() && input.role != result.role) return false
@@ -1836,9 +1893,9 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
                 (cursor.normal <- false):void
             };
             RecipeBodyStore { val binding <-, val field <-, val transfer <-, } -> {
-                if (!read_body_place(products, fields, values, cursor.values, binding, field, false, destination) ||
+                if (!read_body_place(products, fields, values, cursor.values, binding, field, false, !transfer, destination) ||
                     !destination.can_rebind ||
-                    !read_body_operand(rows, products, fields, values, cursor, false, input)) return false;
+                    !read_body_operand(rows, products, fields, values, cursor, false, !transfer, input)) return false;
                 if (transfer) {
                     if (!destination.field_place || destination.readonly || destination.category != ScalarType ||
                         (destination.mode != ValueFormal && destination.mode != ExplicitValueFormal) ||

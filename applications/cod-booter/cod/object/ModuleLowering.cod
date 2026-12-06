@@ -1,5 +1,5 @@
 using "./NativeCommands.cod" { checked_i64_add, checked_i64_subtract, checked_i64_multiply,
-    checked_i64_divide, checked_i64_remainder, f32_arithmetic, f64_arithmetic, widen_float };
+    checked_i64_divide, checked_i64_remainder, f32_arithmetic, f64_arithmetic, widen_float, copy_bytes };
 using "./../semantics/OperandChecking.cod" { scalar_i64, scalar_f32, scalar_f64 };
 using "./NativeCommands.cod" {
     compact_bounds_failure, range_bounds_failure, copy_bounds_failure, store_bounds_failure, load_bounds_failure,
@@ -6614,7 +6614,7 @@ func lower_generic_word_parts(code:NativeCommands in C, plan:NativePlan in P,
 
 func lower_generic_range(operations:const GenericBodyOperations in O, code:NativeCommands in C,
     plan:NativePlan in P, state:LoweringState in R, frame:const GenericFrame in F,
-    index:UInt64, lower:const GenericWord in W, upper:const GenericWord in W, first:UInt64, past:UInt64) -> void
+    index:UInt64, lower:const GenericWord in W, upper:const GenericWord in W, first:UInt64, past:UInt64, copy_prefix:bool) -> void
     where {const owner O, owner C, owner P, owner R, const owner F, const owner W} {
     val start <- lower_generic_word(code, plan, frame, lower);
     val limit <- lower_generic_word(code, plan, frame, upper);
@@ -6624,6 +6624,7 @@ func lower_generic_range(operations:const GenericBodyOperations in O, code:Nativ
     val test <- new_block(plan);
     val body <- new_block(plan);
     val done <- new_block(plan);
+    if (copy_prefix) { lower_generic_prefix(operations, code, plan, state, frame, first, limit, done) };
     emit(code, plan, word_constant(), one, 1:UInt64);
     emit(code, plan, copy_word(), cursor, start);
     finish_block(code, plan, state, test);
@@ -6639,8 +6640,8 @@ func lower_generic_range(operations:const GenericBodyOperations in O, code:Nativ
     position(code, plan, state, done)
 }
 
-func lower_generic_element(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
-    frame:const GenericFrame in F, place:const GenericIndexedPlace in A, maximum:UInt64, stride:UInt64) -> UInt64
+func lower_generic_array_view(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    frame:const GenericFrame in F, place:const GenericIndexedPlace in A) -> UInt64
     where {owner C, owner P, owner R, const owner F, const owner A} {
     val controller <- generic_controller(frame, place.owner_formal);
     if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return no_node() };
@@ -6655,6 +6656,79 @@ func lower_generic_element(code:NativeCommands in C, plan:NativePlan in P, state
         access_record_reference(code, plan, state, record, view, no_node(), controller,
             place.field_offset, place.field_offset32, place.field_offset64, 16:UInt64, 16:UInt64, 16:UInt64, false)
     };
+    return view
+}
+
+func lower_generic_prefix_bytes(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    frame:const GenericFrame in F, destination:const GenericIndexedPlace in A, source:const GenericIndexedPlace in A,
+    count:UInt64, stride:UInt64, maximum:UInt64, done:UInt64) -> void
+    where {owner C, owner P, owner R, const owner F, const owner A} {
+    val nonempty <- new_block(plan);
+    val copy <- new_block(plan);
+    val fallback <- new_block(plan);
+    command(code, plan, branch_equal(), count, 0:UInt64, done, nonempty);
+    position(code, plan, state, nonempty);
+    val target <- lower_generic_array_view(code, plan, state, frame, destination);
+    val input <- lower_generic_array_view(code, plan, state, frame, source);
+    val target_count <- descriptor_load(code, plan, target, 0:UInt64);
+    val input_count <- descriptor_load(code, plan, input, 0:UInt64);
+    val fits <- array_count_fits(code, plan, count, stride, 16:UInt64);
+    val bounded <- new_slot(plan);
+    command(code, plan, compare_words(), bounded, count, target_count, at_most_words());
+    command(code, plan, word_and(), fits, fits, bounded, 0:UInt64);
+    command(code, plan, compare_words(), bounded, count, input_count, at_most_words());
+    command(code, plan, word_and(), fits, fits, bounded, 0:UInt64);
+    if (maximum != no_node()) {
+        val last <- new_slot(plan);
+        emit(code, plan, word_constant(), last, maximum + 1:UInt64);
+        command(code, plan, compare_words(), bounded, count, last, at_most_words());
+        command(code, plan, word_and(), fits, fits, bounded, 0:UInt64)
+    };
+    # If an index could fail, execute the ordinary loop so it keeps the
+    # failing site, the first failure and any earlier writes.
+    command(code, plan, branch_equal(), fits, 0:UInt64, fallback, copy);
+    position(code, plan, state, copy);
+    val target_data <- new_slot(plan);
+    val input_data <- new_slot(plan);
+    val bytes <- new_slot(plan);
+    val element_bytes <- new_slot(plan);
+    emit(code, plan, array_data(), target_data, target);
+    emit(code, plan, array_data(), input_data, input);
+    emit(code, plan, word_constant(), element_bytes, stride);
+    command(code, plan, checked_multiply(), bytes, count, element_bytes, arithmetic_fault());
+    command(code, plan, copy_bytes(), target_data, input_data, bytes, 0:UInt64);
+    finish_block(code, plan, state, done);
+    position(code, plan, state, fallback)
+}
+
+func lower_generic_prefix(operations:const GenericBodyOperations in O, code:NativeCommands in C,
+    plan:NativePlan in P, state:LoweringState in R, frame:const GenericFrame in F,
+    transfer:UInt64, count:UInt64, done:UInt64) -> void
+    where {const owner O, owner C, owner P, owner R, const owner F} {
+    val target_limit <- no_node();
+    val source_limit <- no_node();
+    case operations[transfer] of {
+        TransferGenericElement { val destination <-, val source <-, } -> case source of {
+            IndexedElementSource { val place <-, } -> case state.aggregates[frame.copy_first + transfer] of {
+                GenericElementTransfer { val stride <-, val destination_max <-, val source_max <-, } -> {
+                    target_limit <- if (destination.cast_offset == no_node()) { no_node() } else { destination_max };
+                    source_limit <- if (place.cast_offset == no_node()) { no_node() } else { source_max };
+                    lower_generic_prefix_bytes(code, plan, state, frame, destination, place, count, stride,
+                        if (target_limit < source_limit) { target_limit } else { source_limit }, done)
+                };
+                _ -> {}
+            };
+            _ -> {}
+        };
+        _ -> {}
+    }
+}
+
+func lower_generic_element(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    frame:const GenericFrame in F, place:const GenericIndexedPlace in A, maximum:UInt64, stride:UInt64) -> UInt64
+    where {owner C, owner P, owner R, const owner F, const owner A} {
+    val view <- lower_generic_array_view(code, plan, state, frame, place);
+    if (view == no_node()) return no_node();
     val index <- lower_generic_word_parts(code, plan, frame.base, place.index.input, place.index.extent_part, place.index.literal);
     if (place.cast_offset != no_node() && maximum != no_node()) {
         val limit <- new_slot(plan);
@@ -6953,8 +7027,8 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
                     name_row, plan.exception_names);
                 raise_compact_bounds(code, plan, state, operand, target, source_offset)
             };
-            RunGenericRange { val index <-, val lower <-, val upper <-, val continuation <- past, } -> {
-                lower_generic_range(operations, code, plan, state, frame, index, lower, upper, next, continuation);
+            RunGenericRange { val index <-, val lower <-, val upper <-, val continuation <- past, val copy_prefix <-, } -> {
+                lower_generic_range(operations, code, plan, state, frame, index, lower, upper, next, continuation, copy_prefix);
                 (next <- continuation):void
             };
             TransferGenericElement { val destination <-, val source <-, } -> {

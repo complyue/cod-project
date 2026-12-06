@@ -16,7 +16,7 @@ export type PublicStore = VectorStore;
 
 export data vector[T, I = UInt32, owner O:VectorStore] {
     const ref reuser:Reuse,
-    ref cells:VectorCells[T, I],
+    raw ref cells:VectorCells[T, I],
     ref extent:SavedExtent,
     length:UInt64,
 }
@@ -77,7 +77,32 @@ export proc grow_filled(destination:vector[E, I] in O, count:UInt64, initial:con
         };
         const ref replacement = make VectorCells[E, I](count, initial) in O by manager;
         for (offset in 0:UInt64 .. destination.length) {
-            (replacement[offset:I] <- previous[offset:I]):void
+            (replacement[offset:I] <- previous[offset:I] : ref const E in O):void
+        };
+        (destination.cells = replacement):void;
+        (destination.extent.span = replacement : raw ptr void in O):void;
+        case manager of {
+            ref offered:Offers in O -> { (offered.retired = staged):void };
+            _ -> {}
+        }
+    };
+}
+
+export proc grow_unfilled(destination:vector[E, I] in O, count:UInt64) -> void
+    where {E, I, owner O} {
+    if (count > destination.cells.size) {
+        const ref previous = destination.cells;
+        const ref manager = destination.reuser;
+        ptr staged:SavedExtent in O = null in O;
+        case manager of {
+            ref offered:Offers in O -> {
+                (staged = make SavedExtent in O { span = destination.extent.span }):void
+            };
+            _ -> {}
+        };
+        const ref replacement = make VectorCells[E, I](count, raw) in O by manager;
+        for (offset in 0:UInt64 .. destination.length) {
+            (replacement[offset:I] <- previous[offset:I] : ref const E in O):void
         };
         (destination.cells = replacement):void;
         (destination.extent.span = replacement : raw ptr void in O):void;
@@ -127,7 +152,7 @@ export func ([])(table:const vector[E, I] in O, id:I) -> const E in O
         val length <- table.length;
         if (index >= length) { throw IndexOutOfBoundsError(index, length) }
     '}'
-    return table.cells[id]
+    return table.cells[id] : ref const E in O
 }
 
 export func ([]<-)(table:vector[E, I] in O, value:const E in S, id:I) -> void

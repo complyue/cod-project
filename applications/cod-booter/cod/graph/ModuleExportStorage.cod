@@ -213,7 +213,10 @@ export data InterfacePayload =
     RecipeBodyRange { binding:UInt64, } |
     RecipeBodyIndexedTransfer {} |
     RecipeBodyIndexedReturn {} |
-    RecipeBodyIndex { binding:UInt64, field:UInt64, source_offset:UInt64, cast_offset:UInt64, } |
+    RecipeBodyIndex {
+        binding:UInt64, field:UInt64, source_offset:UInt64, cast_offset:UInt64,
+        has_readiness_assertion:bool, ready_owner:UInt64, ready_readonly:bool,
+    } |
     RecipeBodyCompare { relation:ComparisonRelation, } |
     RecipeBodyWord { binding:UInt64, extent_part:RecipeExtentPart, literal:UInt64, } |
     RecipeBodyU64Assertion { binding:UInt64, } |
