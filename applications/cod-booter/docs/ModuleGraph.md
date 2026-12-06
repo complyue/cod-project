@@ -743,6 +743,8 @@ The booter lowers the checked pure-bits prefix copy using the selected owner's c
 
 Both growth methods preserve the previous backing and length on allocation refusal. A path-association failure after growth can keep the new capacity with the prior prefix intact and the proposed visit unpublished. Growth prepares any old-extent handoff before acquisition and completes it after publication. The graph's `noreuse` policy needs no handoff record. [Logical indexed transfer](../../../design/RegionalOwnership.md#logical-indexed-transfer)
 
+The linked association fixture also registers Offers and captures it in the visit vector. That manager receives an exact two-row extent before the second insertion attempt. Growth takes the offered extent with one backing reservation across the original allocation and reuse, at either pointer width. When the path association fails, the visit table retains capacity for two rows, the first `VisitId` still resolves to its original `Visiting` row, and the second visit stays unpublished.
+
 Source callbacks for binding and publication capture the placement-aware index loan and select its visit field inside the callback. Graph construction installs that field once. Growth replaces the vector's backing cells, so the callbacks can borrow the current vector again from the same index and use the saved `VisitId`.
 
 ### Checking an initialized fixed byte-array reference
