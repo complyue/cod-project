@@ -1392,10 +1392,10 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                 argument_type.identity <- facts[at].identity;
                 if (!read_record_layout(argument_type, layouts, interfaces, published, graph_target)) return at
             };
-            plans[at] <- make IndexReferenceArray {
+            (plans[at] <- make IndexReferenceArray {
                 array <- index.target; index <- index.index; binding <- indexed_binding_destination(links, at);
                 extent32 <- graph_target.size32; extent64 <- graph_target.size64
-            }
+            }):void
         } else { if (facts[at].reference_index < at) {
             if (inspect_assignment(nodes, revision, used, at, assignment) != PlaceRebind) return at;
             (plans[at] <- make BindReferenceArraySlot { destination <- facts[at].reference_index; source <- assignment.input }):void
