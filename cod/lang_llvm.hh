@@ -938,6 +938,19 @@ class LLVMEmission {
     return chosen;
   }
 
+  llvm::Value *emit_managed_claim(const Expression &expr, size_t callee, llvm::Value *manager,
+                                  llvm::Value *owner, llvm::Value *count) {
+    const auto &instance = program_->instances.at(callee);
+    if (!instance.frame.inputs.front().regional_loan_owner)
+      throw std::logic_error("managed claim lacks a checked regional receiver");
+    std::vector<llvm::Value *> arguments{manager};
+    if (count) arguments.push_back(pack(count, Type::uint64));
+    const std::array<llvm::Value *, 2> owners{owner, nullptr};
+    auto *outcome = native_call(expr, methods_.at(instance.method), instance.method,
+                                std::move(arguments), nullptr, owners, nullptr, nullptr, callee);
+    return view_address(propagate(outcome));
+  }
+
   llvm::Value *emit_managed_claim_dispatch(const Expression &expr, llvm::Value *manager, llvm::Value *owner,
                                            llvm::Value *tag, llvm::Value *count) {
     const auto &arms = *checked_.at(&expr).managed_claim_dispatch;
@@ -946,16 +959,10 @@ class LLVMEmission {
     auto *dispatch = b_.CreateSwitch(tag, missing, arms.size());
     std::vector<std::pair<llvm::Value *, llvm::BasicBlock *>> outcomes;
     for (const auto &arm : arms) {
-      const auto &instance = program_->instances.at(arm.callee);
-      if (!instance.frame.inputs.front().regional_loan_owner)
-        throw std::logic_error("managed claim lacks a checked regional receiver");
       auto *entry = block("managed.claim");
       dispatch->addCase(b_.getInt64(arm.discriminator), entry);
       b_.SetInsertPoint(entry);
-      const std::array<llvm::Value *, 2> owners{owner, nullptr};
-      auto *outcome = native_call(expr, methods_.at(instance.method), instance.method,
-                                  {manager, pack(count, Type::uint64)}, nullptr, owners, nullptr, nullptr, arm.callee);
-      auto *selection = view_address(propagate(outcome));
+      auto *selection = emit_managed_claim(expr, arm.callee, manager, owner, count);
       outcomes.emplace_back(selection, b_.GetInsertBlock());
       b_.CreateBr(done);
     }
@@ -971,7 +978,7 @@ class LLVMEmission {
     return llvm::StructType::get(context_, {b_.getPtrTy(), b_.getInt64Ty(), b_.getInt64Ty()});
   }
 
-  llvm::Value *emit_inherited_array_claim(const Expression &expr, llvm::Value *scope,
+  llvm::Value *emit_inherited_claim(const Expression &expr, llvm::Value *scope,
                                          llvm::Value *owner, llvm::Value *count) {
     auto *unmanaged = b_.GetInsertBlock();
     auto *managed = block("management.inherited"), *ready = block("management.selection");
@@ -1011,15 +1018,9 @@ class LLVMEmission {
     auto *count = convert(count_value, length_format.type(), Type::uint64);
     llvm::Value *selection = nullptr;
     if (manager) {
-      if (fact.managed_claim_dispatch) selection = emit_managed_claim_dispatch(expr, manager, manager_owner, manager_tag, count);
-      else {
-        const auto method = program_->instances.at(*fact.callee).method;
-        const std::array<llvm::Value *, 2> owners{manager_owner, nullptr};
-        auto *outcome = native_call(expr, methods_.at(method), method, {manager, pack(count, Type::uint64)}, nullptr, owners);
-        selection = view_address(propagate(outcome));
-      }
+      selection = emit_selected_claim(expr, manager, manager_owner, manager_tag, count);
       if (!reachable()) return nullptr;
-    } else if (current) selection = emit_inherited_array_claim(expr, current, manager_owner, count);
+    } else if (current) selection = emit_inherited_claim(expr, current, manager_owner, count);
     llvm::Value *fill_value = nullptr;
     if (fact.readiness != PayloadReadiness::raw_elements) {
       const bool aggregate = inline_aggregate_type(element);
@@ -1054,10 +1055,16 @@ class LLVMEmission {
     return discard ? empty_scalar() : offset ? offset : storage;
   }
 
-  llvm::Value *emit_array_construction(const Expression &expr, bool discard, llvm::Value *regional_owner = nullptr) {
-    if (!expr.construction_reuser) return emit_array_storage(expr, discard, regional_owner);
-    const auto &receiver = *expr.construction_reuser;
+  llvm::Value *emit_selected_claim(const Expression &expr, llvm::Value *manager, llvm::Value *owner,
+                                   llvm::Value *discriminator, llvm::Value *count) {
     const auto &fact = checked_.at(&expr);
+    if (fact.managed_claim) return emit_managed_claim(expr, *fact.managed_claim, manager, owner, count);
+    return emit_managed_claim_dispatch(expr, manager, owner, discriminator, count);
+  }
+
+  template <typename Emit>
+  llvm::Value *with_managed_scope(const Expression &expr, Emit emit) {
+    const auto &receiver = *expr.construction_reuser;
     const auto &source = checked_.at(&receiver);
     llvm::Value *manager = nullptr, *owner = nullptr, *discriminator = nullptr;
     if (source.type.kind == Type::abstract_type) {
@@ -1066,12 +1073,6 @@ class LLVMEmission {
       owner = selected_owner(receiver);
       manager = b_.CreateInsertValue(empty_scalar(), load_graph_edge(pair, owner), 0);
       discriminator = b_.CreateLoad(b_.getInt64Ty(), graph_discriminator_address(pair, owner));
-    } else if (fact.callee) {
-      std::vector<llvm::Value *> owners;
-      manager = prepare_argument(expr, 0, &owners);
-      if (!reachable()) return nullptr;
-      owner = owners.at(0);
-      discriminator = integer(program_->schemas.at(source.type.identity).concrete_discriminator);
     } else {
       const auto selected = prepare_reference(receiver);
       if (!reachable()) return nullptr;
@@ -1086,7 +1087,7 @@ class LLVMEmission {
     b_.CreateCall(push, {owner, scope, b_.CreateExtractValue(manager, 0), discriminator});
     Control managing{control_, block("management.unwind")};
     control_ = &managing;
-    auto *result = emit_array_storage(expr, discard, regional_owner, manager, owner, discriminator);
+    auto *result = emit(manager, owner, discriminator);
     control_ = managing.parent;
     auto *completed = reachable() ? block("management.completed") : nullptr;
     if (completed) b_.CreateBr(completed);
@@ -1097,6 +1098,43 @@ class LLVMEmission {
     b_.SetInsertPoint(completed);
     b_.CreateCall(pop, {owner, scope});
     return result;
+  }
+
+  llvm::Value *emit_array_construction(const Expression &expr, bool discard, llvm::Value *regional_owner = nullptr) {
+    if (!expr.construction_reuser) return emit_array_storage(expr, discard, regional_owner);
+    return with_managed_scope(expr, [&](auto *manager, auto *owner, auto *discriminator) {
+      return emit_array_storage(expr, discard, regional_owner, manager, owner, discriminator);
+    });
+  }
+
+  llvm::Value *select_fixed_managed_offset(const Expression &expr, llvm::Value *owner, llvm::Value *selection,
+                                           llvm::Value *bytes, llvm::Value *alignment) {
+    auto *reuse = block("fixed.fit.hit"), *fresh = block("fixed.fit.miss"), *ready = block("fixed.fit.selected");
+    b_.CreateCondBr(b_.CreateIsNotNull(selection), reuse, fresh);
+    b_.SetInsertPoint(reuse);
+    auto *hit = extent_word(selection, extent_offset);
+    auto *reuse_from = b_.GetInsertBlock();
+    b_.CreateBr(ready);
+    b_.SetInsertPoint(fresh);
+    auto *miss = reserve_region_extent(owner, bytes, alignment, expr.at);
+    auto *fresh_from = b_.GetInsertBlock();
+    b_.CreateBr(ready);
+    b_.SetInsertPoint(ready);
+    auto *offset = b_.CreatePHI(b_.getInt64Ty(), 2, "fixed.storage.offset");
+    offset->addIncoming(hit, reuse_from);
+    offset->addIncoming(miss, fresh_from);
+    return offset;
+  }
+
+  llvm::Value *emit_fixed_managed(const Expression &expr, llvm::Value *owner, llvm::Value *selection,
+                                  bool read, bool discard) {
+    const auto &type = checked_.at(&expr).operand_type;
+    const auto graph = graph_target_layout(type);
+    auto *bytes = graph_size(graph, owner);
+    auto *offset = select_fixed_managed_offset(expr, owner, selection, bytes, graph_alignment(graph, owner));
+    if (type.kind == Type::product)
+      return emit_product_construction(expr, discard, owner, offset);
+    return emit_scalar_initializer(expr, read, discard, nullptr, owner, offset, bytes);
   }
 
   llvm::Value *extent_word(llvm::Value *descriptor, ExtentField field) {
@@ -6809,6 +6847,18 @@ class LLVMEmission {
       return emit_attached_native_handle(expr);
     case K::make_object: {
       if (fact.operand_type.kind == Type::array) return emit_array_construction(expr, discard);
+      if (expr.construction_reuser)
+        return with_managed_scope(expr, [&](auto *manager, auto *owner, auto *discriminator) -> llvm::Value * {
+          auto *selection = emit_selected_claim(expr, manager, owner, discriminator, nullptr);
+          if (!reachable()) return nullptr;
+          return emit_fixed_managed(expr, owner, selection, read, discard);
+        });
+      if (fact.managed_claim_dispatch) {
+        auto *owner = b_.CreateExtractValue(allocation_capability(fact.extent_allocator.value()), 1);
+        auto current = runtime("cod_lang_region_current_manager", b_.getPtrTy(), {b_.getPtrTy()});
+        auto *selection = emit_inherited_claim(expr, b_.CreateCall(current, {owner}), owner, nullptr);
+        return emit_fixed_managed(expr, owner, selection, read, discard);
+      }
       if (fact.sum_constructor) {
         const auto constructor = *fact.sum_constructor;
         const auto &layout = sum_layout(constructor.sum, fact.regional_storage);
@@ -6896,30 +6946,7 @@ class LLVMEmission {
         b_.SetInsertPoint(ready);
         return discard ? empty_scalar() : value;
       }
-      if (fact.operand_type.kind == Type::product) {
-        const auto schema = fact.operand_type.identity;
-        auto *lexical = lexical_graph_owner(expr);
-        auto *owner = fact.regional_storage ? selected_owner(expr) : lexical;
-        auto *layout = owner ? regional_product_layout(schema) : product_layout(schema);
-        const auto graph = owner ? graph_product_layout(schema) : GraphLayout{layout, layout};
-        llvm::Value *address;
-        if (lexical) {
-          if (fact.callee) implementation_gap(expr.at, "a lexical graph record constructed by an initializer call");
-          const auto &data = module_.getDataLayout();
-          auto *bytes = integer(data.getTypeAllocSize(graph.narrow).getFixedValue());
-          auto *offset = reserve_span(lexical, bytes, data.getABITypeAlign(graph.narrow).value(), expr.at);
-          address = region_address(lexical, offset, bytes);
-        } else address = owner ? reserve_graph_row(owner, graph, expr.at) : allocate_aggregate(expr, layout);
-        // A field initializer can grow the backing before the product is published.
-        auto *offset = owner && !discard ? regional_locator(owner, address) : nullptr;
-        if (const auto *root = std::get_if<CheckedOperation::PlacementRoot>(&fact.selected_root))
-          capture_placement_root(*root, schema, address, owner);
-        if (fact.callee) emit_product_initializer(expr, address, layout, owner);
-        else emit_product_initializers(expr, address, owner);
-        if (!reachable()) return nullptr;
-        if (offset) address = region_address(owner, offset, graph_size(graph, owner));
-        return discard ? empty_scalar() : address;
-      }
+      if (fact.operand_type.kind == Type::product) return emit_product_construction(expr, discard);
       llvm::Value *address;
       auto *layout = native_type(fact.operand_type);
       if (fact.extent_allocator) {
@@ -6929,14 +6956,7 @@ class LLVMEmission {
                                  data.getABITypeAlign(layout).value(), expr.at);
       } else if (fact.regional_storage) address = reserve_regional_row(selected_owner(expr), layout, expr.at);
       else address = storage_.at(*fact.place);
-      if (const auto *initializer = expr.construction_initializer()) {
-        auto *value = emit_expression(*initializer);
-        if (!reachable()) return nullptr;
-        assign_place(address, convert_result(expr, *initializer, value), expr, &CheckedOperation::operand_type);
-      }
-      if (!reachable()) return nullptr;
-      if (!read) return address;
-      return discard ? empty_scalar() : load_place(address, expr);
+      return emit_scalar_initializer(expr, read, discard, address);
     }
     case K::rethrow:
       emit_rethrow(expr, fact);
@@ -7140,6 +7160,48 @@ class LLVMEmission {
     const auto schema_id = checked_.at(&expr).operand_type.identity;
     auto *layout = regional_owner ? regional_product_layout(schema_id) : product_layout(schema_id);
     emit_product_fields(expr, schema_id, layout, address, regional_owner);
+  }
+
+  llvm::Value *emit_scalar_initializer(const Expression &expr, bool read, bool discard,
+                                       llvm::Value *address, llvm::Value *owner = nullptr,
+                                       llvm::Value *offset = nullptr, llvm::Value *bytes = nullptr) {
+    if (const auto *initializer = expr.construction_initializer()) {
+      auto *value = emit_expression(*initializer);
+      if (!reachable()) return nullptr;
+      if (offset) address = region_address(owner, offset, bytes);
+      assign_place(address, convert_result(expr, *initializer, value), expr, &CheckedOperation::operand_type);
+    }
+    if (!reachable()) return nullptr;
+    if (!read) return address;
+    return discard ? empty_scalar() : load_place(address, expr);
+  }
+
+  llvm::Value *emit_product_construction(const Expression &expr, bool discard, llvm::Value *fixed_owner = nullptr,
+                                         llvm::Value *fixed_offset = nullptr) {
+    const auto &fact = checked_.at(&expr);
+    const auto schema = fact.operand_type.identity;
+    auto *lexical = lexical_graph_owner(expr);
+    auto *owner = fixed_owner ? fixed_owner : fact.regional_storage ? selected_owner(expr) : lexical;
+    auto *layout = owner ? regional_product_layout(schema) : product_layout(schema);
+    const auto graph = owner ? graph_product_layout(schema) : GraphLayout{layout, layout};
+    llvm::Value *address;
+    if (fixed_offset) address = region_address(owner, fixed_offset, graph_size(graph, owner));
+    else if (lexical) {
+      if (fact.callee) implementation_gap(expr.at, "a lexical graph record constructed by an initializer call");
+      const auto &data = module_.getDataLayout();
+      auto *bytes = integer(data.getTypeAllocSize(graph.narrow).getFixedValue());
+      auto *offset = reserve_span(lexical, bytes, data.getABITypeAlign(graph.narrow).value(), expr.at);
+      address = region_address(lexical, offset, bytes);
+    } else address = owner ? reserve_graph_row(owner, graph, expr.at) : allocate_aggregate(expr, layout);
+    // A field initializer can grow the backing before the product is published.
+    auto *offset = fixed_offset ? fixed_offset : owner && !discard ? regional_locator(owner, address) : nullptr;
+    if (const auto *root = std::get_if<CheckedOperation::PlacementRoot>(&fact.selected_root))
+      capture_placement_root(*root, schema, address, owner);
+    if (fact.callee) emit_product_initializer(expr, address, layout, owner);
+    else emit_product_initializers(expr, address, owner);
+    if (!reachable()) return nullptr;
+    if (offset) address = region_address(owner, offset, graph_size(graph, owner));
+    return discard ? empty_scalar() : address;
   }
 
   void emit_product_fields(const Expression &expr, size_t schema_id, llvm::StructType *layout,

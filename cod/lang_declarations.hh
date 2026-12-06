@@ -98,7 +98,7 @@ class ModuleBinder {
       std::vector<Type> choices;
     };
     std::vector<NumericDefault> numeric_defaults;
-    std::vector<size_t> managed_array_claims;
+    std::vector<size_t> managed_claims;
     bool publication_ready = false;
   };
   std::vector<ModuleNames> modules_;
@@ -2117,8 +2117,10 @@ class ModuleBinder {
       if (form->result_kind == "raw ptr") {
         if (form->c_linkage || form->exporting || form->symbolic || form->implicit_scope || constructor || here ||
             !operation.empty() || form->result_const || form->kind != Form::Kind::procedure ||
-            (prepared.result.type->kind != Type::array && prepared.result.type->kind != Type::array_application))
-          implementation_gap(form->at, "a fitted result outside the ordinary writable raw array procedure");
+            (prepared.result.type->kind != Type::array && prepared.result.type->kind != Type::array_application &&
+             !scalar_type(*prepared.result.type) && !inline_aggregate_type(*prepared.result.type) &&
+             !nominal_application(*prepared.result.type) && !binder(prepared, *prepared.result.type)))
+          implementation_gap(form->at, "a fitted result outside an ordinary writable raw extent procedure");
         if (prepared.result.type->kind == Type::array &&
             !program_.bits_payload(program_.arrays.at(prepared.result.type->identity).element))
           implementation_gap(form->at, "a fitted array result outside finite bits storage");
@@ -2510,28 +2512,29 @@ class ModuleBinder {
     }
   }
 
-  void bind_managed_array_claim(size_t module) {
+  void bind_managed_claims(size_t module, const char *spelling, bool counted, const Type &reuse) {
     auto &names = modules_.at(module);
-    const auto family_name = names.callables.find("claim_vector_cells");
+    const auto family_name = names.callables.find(spelling);
     if (family_name == names.callables.end()) return;
     const auto &family = program_.families.at(family_name->second);
     if (family.module != module || family.imported_from || !family.union_members.empty() ||
         !family.declarations.empty()) return;
     std::set<size_t> receivers;
+    const size_t arity = counted ? 2 : 1;
     for (const auto id : family.methods) {
       const auto &method = program_.methods.at(id);
       const auto roles = method.input_owners();
       const auto formals = method.input_parameters();
-      if (method.module != module || method.interpretation || method.parameters.size() != 2 ||
-          method.parameters.front().kind != Type::product || method.parameters.back() != Type::uint64 ||
-          roles.size() != 1 || roles.front().read_only || formals.size() != 2 ||
+      if (method.module != module || method.interpretation || method.parameters.size() != arity ||
+          method.parameters.front().kind != Type::product ||
+          roles.size() != 1 || roles.front().read_only || formals.size() != arity ||
           formals.front().owner != roles.front().name || formals.front().read_only ||
-          !formals.back().owner.empty() || !method.result.fitted_extent() ||
-          method.result.owner != roles.front().name) return;
+          !method.result.fitted_extent() || method.result.owner != roles.front().name ||
+          (counted && (method.parameters.back() != Type::uint64 || !formals.back().owner.empty()))) return;
       const auto receiver = method.parameters.front().identity;
-      if (!program_.schemas.at(receiver).abstract_parent || !receivers.insert(receiver).second) return;
+      if (!program_.conforms_to(method.parameters.front(), reuse) || !receivers.insert(receiver).second) return;
     }
-    names.managed_array_claims = family.methods;
+    names.managed_claims.insert(names.managed_claims.end(), family.methods.begin(), family.methods.end());
   }
 
   bool register_source_modules(const SourceProgram &source, CompilationDiagnostics &diagnostics) {
@@ -2577,7 +2580,15 @@ class ModuleBinder {
     }
     if (!registered || diagnostics.has_error() || !diagnostics.continue_work()) return false;
     check_native_type_names();
-    if (source.bundled_reuse_vector) bind_managed_array_claim(*source.bundled_reuse_vector);
+    if (source.bundled_cod_lang) {
+      const auto &types = modules_.at(*source.bundled_cod_lang).types;
+      if (const auto reuse = types.find("Reuse"); reuse != types.end() && reuse->second.kind == Type::abstract_type) {
+        if (source.bundled_reuse_vector)
+          bind_managed_claims(*source.bundled_reuse_vector, "claim_vector_cells", true, reuse->second);
+        for (const auto module : source.construction_order)
+          bind_managed_claims(module, "claim_fixed", false, reuse->second);
+      }
+    }
     return true;
   }
 
