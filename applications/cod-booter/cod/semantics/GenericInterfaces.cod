@@ -14,7 +14,7 @@ using "./../syntax/ParserStorage.cod" {
     FieldSelectionSites, inspect_field_selection, name_syntax, NameSyntax { OrdinaryName },
     DirectCallSites, inspect_invocation, InvocationSyntax { OrdinaryInvocation }, checked_ref_argument,
     CaseSites, CaseArmSites, inspect_case, inspect_case_arm, inspect_reference_case, case_pattern,
-    CasePatternSyntax { NullCaseTarget, RawExtentCaseTarget }, is_scope_block, inspect_case_receiver,
+    CasePatternSyntax { NullCaseTarget, RawExtentCaseTarget, AnyCaseTarget }, is_scope_block, inspect_case_receiver,
     AssertionSites, inspect_type_assertion, inspect_bounded_erasure,
     BinarySites, inspect_binary, BinarySyntax { ComparisonBinary },
     ArithmeticOperation { Addition }, ComparisonRelation { Equal },
@@ -911,9 +911,17 @@ func append_body_case(source:const SourceBytes in S, nodes:const ExprNodes in N,
         !inspect_case_arm(nodes, writer.revision, writer.used, entry.item, present) ||
         inspect_sequence_entry(nodes, writer.revision, writer.used, entry.previous, entry) != BlockSequence ||
         entry.previous != no_node() || !inspect_case_arm(nodes, writer.revision, writer.used, entry.item, missing) ||
-        missing.guard != no_node() || present.guard != no_node() ||
-        case_pattern(nodes, writer.used, missing.pattern) != NullCaseTarget) return false;
-    if (case_pattern(nodes, writer.used, present.pattern) == RawExtentCaseTarget) {
+        missing.guard != no_node() || present.guard != no_node()) return false;
+    val concrete <- case_pattern(nodes, writer.used, present.pattern) == AnyCaseTarget;
+    if (concrete) {
+        ref written_first = make CaseArmSites { pattern <- no_node(); guard <- no_node(); body <- no_node(); arrow <- 0:UInt64 };
+        (written_first <- missing):void;
+        (missing <- present):void;
+        (present <- written_first):void
+    } else {
+        if (case_pattern(nodes, writer.used, missing.pattern) != NullCaseTarget) return false
+    };
+    if (!concrete && case_pattern(nodes, writer.used, present.pattern) == RawExtentCaseTarget) {
         return append_fit_case(source, nodes, names, selected, work, interfaces, writer,
             choice.subject, missing, present, depth)
     };
@@ -924,7 +932,7 @@ func append_body_case(source:const SourceBytes in S, nodes:const ExprNodes in N,
     if (!inspect_reference_case(nodes, writer.revision, writer.used, present.pattern, receiver) ||
         inspect_binding(nodes, writer.revision, writer.used, receiver, binding) != TypedBinding ||
         binding.owner_name >= writer.used || names[binding.owner_name].kind != owner_binding()) return false;
-    return append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyCase {}) &&
+    return append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyCase { concrete <- concrete }) &&
         append_body_operand(source, nodes, names, work, interfaces, writer, choice.subject) &&
         append_body_block(source, nodes, names, selected, work, interfaces, writer, missing.body, depth + 1:UInt64) &&
         append_recipe(interfaces, writer, present.pattern, 0:UInt64, 0:UInt64, make RecipeBodyRefArm {

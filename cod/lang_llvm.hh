@@ -5788,15 +5788,19 @@ class LLVMEmission {
       implementation_gap(expr.at, "the selected case place has no proved lifetime beyond its arm");
     const auto array_place = borrowed && subject_type.kind == Type::array
         ? std::optional{capture_array_place(subject)} : std::nullopt;
-    auto *subject_value = array_place ? nullptr : emit_expression(subject, borrowed ? Projection::target : Projection::value);
+    const bool abstract = borrowed && subject_type.kind == Type::abstract_type;
+    const auto subject_projection = abstract ? Projection::slot : borrowed ? Projection::target : Projection::value;
+    auto *subject_value = array_place ? nullptr : emit_expression(subject, subject_projection);
     if (!reachable()) return nullptr;
     const bool regional = checked_.at(&expr).regional_storage;
     const bool regional_subject = borrowed &&
         (regional || (subject_type.kind == Type::sum && checked_.at(&subject).regional_storage));
     auto *owner = array_place ? nullptr : lexical_graph_owner(subject);
     if (!array_place && !owner && regional_subject) owner = selected_owner(subject);
-    auto *offset = owner ? regional_locator(owner, subject_value) : nullptr;
-    auto *extent = owner ? graph_size(graph_target_layout(subject_type), owner) : nullptr;
+    auto *offset = owner ? (abstract ? load_graph_edge(subject_value, owner) : regional_locator(owner, subject_value)) : nullptr;
+    auto *extent = owner && !abstract ? graph_size(graph_target_layout(subject_type), owner) : nullptr;
+    auto *concrete_tag = abstract
+        ? b_.CreateLoad(b_.getInt64Ty(), graph_discriminator_address(subject_value, owner)) : nullptr;
     auto *join = block("case.join");
     auto *breaking = expr.case_breaks ? block("case.break") : nullptr;
     std::vector<std::pair<llvm::Value *, llvm::BasicBlock *>> incoming;
@@ -5812,7 +5816,7 @@ class LLVMEmission {
 
       const auto header_bytes = module_.getDataLayout().getTypeAllocSize(array_header_).getFixedValue();
       auto *selected = array_place ? resolve_array_place(*array_place, header_bytes)
-                                   : owner ? region_address(owner, offset, extent) : subject_value;
+                                   : extent ? region_address(owner, offset, extent) : subject_value;
       auto *selected_arm = block("case.matched"), *next = block("case.next");
       const auto &checked = checked_.at(&item);
       const auto pattern = checked.case_pattern;
@@ -5838,7 +5842,9 @@ class LLVMEmission {
           b_.CreateCondBr(b_.CreateIsNull(selected), next, present);
           b_.SetInsertPoint(present);
         }
-        if (pattern.constructor) {
+        if (abstract) {
+          b_.CreateCondBr(b_.CreateICmpEQ(concrete_tag, integer(pattern.code)), selected_arm, next);
+        } else if (pattern.constructor) {
           b_.CreateCondBr(sum_tag_matches(selected, *pattern.constructor), selected_arm, next);
         } else if (program_->selector_abstraction(subject_type)) {
           const Type member{Type::product, {}, pattern.code};
@@ -5858,6 +5864,11 @@ class LLVMEmission {
         const auto &binding = checked_.at(item.case_bindings.front().get());
         auto *payload = b_.CreateStructGEP(selector_snapshot_layout(binding.type), view_address(selected), 1);
         b_.CreateCall(bits_transfer(binding.type), {storage_.at(*binding.place), payload});
+      } else if (abstract && pattern.kind == P::code) {
+        const auto &binding = checked_.at(item.case_bindings.front().get());
+        const auto &loan = bindings_.at(*binding.binding).regional_loan.value();
+        b_.CreateStore(owner, loan.controller);
+        b_.CreateStore(offset, loan.offset);
       } else if (pattern.kind == P::present) {
         const auto &receiver = *item.case_bindings.front();
         const auto &binding = checked_.at(&receiver);

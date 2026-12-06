@@ -205,7 +205,7 @@ export data InterfacePayload =
     RecipeBodyInitialize { field:UInt64, transfer:bool, } |
     RecipeBodyStore { binding:UInt64, field:UInt64, transfer:bool, } |
     RecipeBodyReturn {} |
-    RecipeBodyCase {} |
+    RecipeBodyCase { concrete:bool, } |
     RecipeBodyRange { binding:UInt64, } |
     RecipeBodyIndexedTransfer {} |
     RecipeBodyIndexedReturn {} |
