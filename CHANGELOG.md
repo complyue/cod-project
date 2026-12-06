@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — State the owner allocation guarantee used by vector growth
+
+<a id="k-owner-allocation-geometry-20261205"></a>
+**K-OWNER-ALLOCATION-GEOMETRY-20261205.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) placed disjoint live allocations and compatibility with the requested layout at the owner boundary and clarified that CoD cannot copy a stored graph edge into another owner. D-22r101 derives the [vector prefix geometry](design/ConstructionAndAcquisition.md#bulk-initialization-of-a-vector-prefix) from that guarantee. Reuse plan r19 makes the foreign-owner binding rejection explicit. The [r100 transfer and element-loan rules](https://github.com/complyue/cod-project/blob/443b9a3b74d6857004ba3c09daf733dfbb76a75d/design/ConstructionAndAcquisition.md#bulk-initialization-of-a-vector-prefix) continue.
+
 ## 2026-12-05 — Bound vector element loans to immediate use
 
 <a id="h-vector-element-loans-20261205"></a>
