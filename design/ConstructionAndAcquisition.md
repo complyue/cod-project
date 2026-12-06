@@ -1,8 +1,10 @@
 # CoD construction, bits ADTs and region acquisition
 
-Design revision: 98 · Recorded: 2026-12-04 · Status: DBMR design confirmed (modes, publication and image completion); logical result destinations, named return/receiving forms and result-bound owners confirmed; bounded structural-result and receiving source rules selected; remaining conflicts/extensions and full proofs under review; whole-document approval pending; implementation incomplete.
+Design revision: 99 · Recorded: 2026-12-05 · Status: DBMR design confirmed (modes, publication and image completion); logical result destinations, named return/receiving forms and result-bound owners confirmed; bounded structural-result and receiving source rules selected; remaining conflicts/extensions and full proofs under review; whole-document approval pending; implementation incomplete.
 
 ## Design authority
+
+R99 **continues** [D-22-TRANSFER](DesignAuthorityRegistry.md#d-22-transfer) for the [vector prefix](#bulk-initialization-of-a-vector-prefix). Bits initialization and same-owner reference binding retain their existing meanings when a compiler combines their stores. [Vector bulk-transfer review](../CHANGELOG.md#k-vector-prefix-bindings-20261205)
 
 R98 **continues** r97 and [P-824](DesignAuthorityRegistry.md#p-824) for [initialization in a fitted scalar place](#initialization-in-reused-storage). The one-operand form uses the ordinary scalar value initializer and retains the chosen destination across operand effects. [Design discussion](../CHANGELOG.md#h-typed-c-views-and-values-20261204)
 
@@ -166,6 +168,19 @@ H-563 prohibits regional storage of callable-view values. H-567/H-568 separately
 | Graph transfer | Explicit destination construction and graph mapping under the selected library contract; no implicit copy/move or automatically chosen policy. |
 
 A regional field, array or generic compound may not contain callable-view values. Proving a field's bytes relocatable is insufficient. The return-only structural result proposal below introduces no stored ADT field and grants no new field permission; ordinary callable-bearing ADT eligibility remains a separate unresolved extension. D-16 bits validity and existing no-owning-resource-in-user-ADT constraints continue.
+
+### Bulk initialization of a vector prefix
+
+In the fulfillment catalog, occurrences A, F, B, F can each hold a reference to a sheet allocated independently in the same owner. Growing the occurrence array constructs new slots. Both F slots must still select the original F. Binding each new slot to its old target writes exactly the offset already stored in the corresponding source slot. The same reasoning covers a nullable field and the active alternative of a sum when the checked source construction supplies the tag and fields. [Catalog workload](CollectionsAndBuiltinContainers.md#first-interface-review-the-fulfillment-catalog) · [Backed graph pointer layout](RegionalAndLexicalStorageRefactor.md#backed-graph-pointer-layout)
+
+The compiler may implement a sequence of legal bits initializations and reference bindings with one contiguous copy under these conditions:
+
+- The source prefix is ready and the destination admits each initialization or write, including fixed-field initialization, target access and nullability. A fixed binding already initialized cannot be rebound by copying its representation.
+- The spans are disjoint, in the same actual backing, and have identical element representation for that owner's format. The copy covers the logical count times the checked stride, starting at the element storage of each array. Preserve the replacement header and its own capacity, the unused tail's promised readiness, and any representation requirements for padding or inactive alternatives.
+- The selected operation preserves each reference's original target. Its source reads, effects, possible failures, cleanup and any observable intermediate writes are respected. A user-defined indexed operation or initializer with observable work must still run. Destination slots become ready for ordinary reads only as their source operation permits.
+- Retain the checked selections across acquisition or any other operation that can move the backing. Resolve them against the actual current base before copying. If every admitted alternative meets these conditions by construction, completed layout, placement and operation facts suffice for the whole prefix. Neither a reference census nor a per-element tag scan is needed.
+
+An owner backing that moves as a whole keeps every object's offset. Replacing an array *within* that owner gives its new slots different offsets. A copied self-link, link to a neighbor, or external loan of a slot still selects its original target. When the operation explicitly constructs a different correspondence, the compiler can copy the qualifying fields and initialize the identified edges with their mapped targets before publication. Any intermediate representation must be unobservable. Any promised outside loan still has to see its original slot. Equal pointer widths or equal numeric offsets in two owners give no permission to copy stored edges between them. Constructing a graph in another owner follows the selected [graph-transfer contract](CallableViewsAndCaptures.md#copying-moving-and-graph-transfer).
 
 ## Structural result types — return-only proposal
 
