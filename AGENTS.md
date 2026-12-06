@@ -46,6 +46,8 @@ Correct routine defects against the latest confirmed contract. An authorized sub
 
 ### Review scope and completion
 
+During the booter sprint, optimize for complete features delivered through their real consumers. Put closely related changes and corrective findings in the same work package and carry the fixes through its acceptance. As the critical path changes, regroup the work and its end-to-end tests together. Design uses the consuming package in handoffs and calls attention to work that has fragmented. Mainline chooses the implementation steps, commits and PRs. [Feature delivery workflow](design/ImplementationArchitecture.md#work-packages-for-complete-features)
+
 Verify the real path, including ownership, failure and cleanup. Report actual coverage and limitations. Carry the user’s objective and completion conditions through every batch and keep uncovered paths active. A batch result closes only its own scope. Design checks remaining coverage before declaring completion, changing priority or authorizing a performance comparison. [Seed cutover](design/ImplementationArchitecture.md#seed-checker-migration-and-performance-acceptance)
 
 ## Passes and dependency changes
