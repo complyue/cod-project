@@ -1,12 +1,10 @@
 using "./ModuleGraph.cod" {
-    GraphPurpose, ModulePublications, ObjectPublications, ManagedCoverageRow, ManagedCoverageRows,
+    GraphPurpose, ModulePublications, ObjectPublications,
     compile_graph, complete_graph_profile,
 }
 
 export GraphPurpose;
 export ModulePublications;
 export ObjectPublications;
-export ManagedCoverageRow;
-export ManagedCoverageRows;
 export compile_graph;
 export complete_graph_profile;

@@ -33,8 +33,7 @@ using "./object/NativeCommands.cod" {
     NativeInitializers, NativeInitializer, DbmrSchemaIds,
 };
 using "./graph" {
-    compile_graph, complete_graph_profile, ModulePublications, ObjectPublications, ManagedCoverageRows, ManagedCoverageRow,
-    GraphPurpose { Declarations, NativeObject, HostedRun }
+    compile_graph, complete_graph_profile, ModulePublications, ObjectPublications, GraphPurpose { Declarations, NativeObject, HostedRun }
 };
 using symbol "./NativeLLVM.cod" @llvmSession;
 using "./NativeLLVM.cod" {
@@ -185,11 +184,6 @@ func fresh_graph(graph_budget:UInt64, string_limit:UInt64) -> own region :GraphR
             root_checked <- false; ready <- false
         };
         published = make ModulePublications {
-            managed_coverage = make ManagedCoverageRows(0:UInt64, make ManagedCoverageRow {
-                module <- 0:UInt64; identity <- 0:UInt64; line <- 0:UInt64; column <- 0:UInt64;
-                path_first <- 0:UInt64; path_past <- 0:UInt64; choices <- 0:UInt64
-            });
-            managed_coverage_used <- 0:UInt64;
             exports = make ModuleExports(0:UInt64, make ModuleExport {
                 module_first <- 0:UInt64; module_past <- 0:UInt64; name_first <- 0:UInt64; name_past <- 0:UInt64;
                 identity <- 0:UInt64; kind <- 0:UInt8; checked <- 0:UInt8; publishing_module <- 0:UInt64; origin_module <- 0:UInt64;

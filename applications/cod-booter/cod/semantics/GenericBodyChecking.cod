@@ -92,7 +92,9 @@ export data GenericBodyOperation =
         slot:UInt64, manager:GenericPlace, count:UInt64, fill:GenericPlace, raw:bool, owner_formal:UInt64,
         callee:UInt64, source_offset:UInt64, element:TypeKey, claims_past:UInt64,
     } |
-    ManagedClaimRequired { module:UInt64, identity:UInt64, line:UInt64, column:UInt64, } |
+    ManagedClaimRequired {
+        module:UInt64, identity:UInt64, line:UInt64, column:UInt64, path_first:UInt64, path_past:UInt64, choices:UInt64,
+    } |
     ManagedClaimChoice { module:UInt64, identity:UInt64, callee:UInt64, } |
     BindGenericPointer { destination:GenericPlace, input:GenericPlace, } |
     TransferGenericValue { destination:GenericPlace, input:GenericPlace, type:TypeKey, words:UInt64, } |
@@ -613,7 +615,8 @@ func finish_managed_array(rows:const ModuleInterfaces in I, products:const Produ
         cursor.operations <- operation + 1:UInt64;
         if (abstract) {
             (operations[cursor.operations] <- make ManagedClaimRequired {
-                module <- manager_module; identity <- manager_identity; line <- line; column <- column
+                module <- manager_module; identity <- manager_identity; line <- line; column <- column;
+                path_first <- 0:UInt64; path_past <- 0:UInt64; choices <- claims
             }):void;
             cursor.operations <- cursor.operations + 1:UInt64;
             for (site in first .. first + claims) {
