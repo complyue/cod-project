@@ -17,7 +17,7 @@ func "C" SourceRevision() throws SourceOpenException;
 func "C" SourceFile(handle path:Path in A) throws SourceOpenException
     where {const owner A};
 
-export proc "C" source_file_is_sealed(handle file:SourceFile in F) -> bool where {const owner F};
+export proc "C" source_file_is_sealed(handle file:SourceFile in F) -> UInt64 where {const owner F};
 export proc "C" inspect_source_file(handle file:SourceFile in F) -> UInt64 where {owner F};
 export proc "C" source_file_size(handle file:SourceFile in F) -> UInt64 where {const owner F};
 export proc "C" source_file_modified_high(handle file:SourceFile in F) -> UInt64 where {const owner F};

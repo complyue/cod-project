@@ -78,7 +78,7 @@ void cod_native_SourceFile_destroy_impl(uint64_t resource) {
   free(file);
 }
 
-cod_native_status cod_native_source_file_is_sealed_impl(cod_native_SourceFile_borrow loan, COD_BOOL *result) {
+cod_native_status cod_native_source_file_is_sealed_impl(cod_native_SourceFile_borrow loan, uint64_t *result) {
   const source_file *file = selected_file(loan);
   if (!file) return COD_NATIVE_BOUNDARY_ERROR;
 #if defined(__linux__)
@@ -86,7 +86,7 @@ cod_native_status cod_native_source_file_is_sealed_impl(cod_native_SourceFile_bo
   const int seals = fcntl(file->file.descriptor, F_GET_SEALS);
   *result = seals >= 0 && (seals & required) == required;
 #else
-  *result = false;
+  *result = 0;
 #endif
   return COD_NATIVE_OK;
 }
@@ -164,6 +164,7 @@ cod_native_status cod_native_map_source_bytes_impl(cod_native_SourceFile_borrow 
   *result = 0;
   return COD_NATIVE_OK;
 #else
+  (void)result;
   return COD_NATIVE_BOUNDARY_ERROR;
 #endif
 }

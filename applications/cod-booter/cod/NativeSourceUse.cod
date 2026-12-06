@@ -72,7 +72,7 @@ proc acquire_source_bytes(handle revision:SourceRevision in S, handle path:Path 
     val sealed <- source_file_is_sealed(file);
     val inspected <- inspect_source_file(file);
     if (inspected != 0:UInt64) return inspected;
-    if (sealed) return map_source_bytes(file, revision);
+    if (sealed != 0:UInt64) return map_source_bytes(file, revision);
     val size <- source_file_size(file);
     val modified_high <- source_file_modified_high(file);
     val modified_low <- source_file_modified_low(file);
