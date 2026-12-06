@@ -2506,6 +2506,8 @@ class LLVMEmission {
       } else if (definition.exception_initializer && role == definition.source->owner_parameters.size()) {
         if (!exception_region) throw std::logic_error("initializer lacks its prepared exception owner");
         prepared.push_back(exception_region);
+      } else if (definition.caller_result_owner == role) {
+        prepared.push_back(owner_identity(*invocation.owners.begin(), expr.at));
       } else if ((definition.scope_inputs && !definition.exception_initializer) || !invocation.owner_arguments.empty()) {
         prepared.push_back(owner_identity(invocation.owner_arguments.at(role), expr.at));
       } else {

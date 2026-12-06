@@ -626,6 +626,7 @@ struct CheckedMethod {
   std::optional<size_t> instance;
   std::vector<Type> parameters;
   ResultContract result;
+  std::optional<size_t> caller_result_owner;
   std::set<size_t> throws_categories;
   std::vector<Type> throws_types;
   std::vector<std::string> type_parameters;

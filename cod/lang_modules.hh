@@ -29,6 +29,7 @@ struct SourceProgram {
   std::vector<SourceModule> modules;
   std::vector<size_t> construction_order;
   std::optional<size_t> bundled_reuse_vector;
+  std::optional<size_t> bundled_os_path;
 
   bool ready_for_checking() const {
     return !modules.empty() && construction_order.size() == modules.size() &&
@@ -259,11 +260,15 @@ public:
     // Select by the canonical bundled file after normal package resolution.
     // A relative alias of that file has the same module identity.
     if (!search_.bundle.empty()) {
-      std::error_code error;
-      const auto vector = std::filesystem::weakly_canonical(search_.bundle / "reuse/vector/__modu__.cod", error);
-      if (!error)
-        if (const auto found = paths_.find(vector); found != paths_.end())
-          program_.bundled_reuse_vector = found->second;
+      const auto bundled_module = [&](const char *relative) -> std::optional<size_t> {
+        std::error_code error;
+        const auto path = std::filesystem::weakly_canonical(search_.bundle / relative, error);
+        if (!error)
+          if (const auto found = paths_.find(path); found != paths_.end()) return found->second;
+        return {};
+      };
+      program_.bundled_reuse_vector = bundled_module("reuse/vector/__modu__.cod");
+      program_.bundled_os_path = bundled_module("os/path/__modu__.cod");
     }
     return std::move(program_);
   }

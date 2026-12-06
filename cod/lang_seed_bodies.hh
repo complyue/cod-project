@@ -4604,6 +4604,13 @@ class BodyExtraction {
                                                    region_receiver, deferred, loans);
         }
       }
+      if (const auto destination = target.caller_result_owner) {
+        const auto actual = named_owner("", expr.at);
+        expect(!deferred && owner_placement(actual) == OwnerPlacement::lexical &&
+               allocator_for(actual), expr.at, "seed needs a live caller scope for canonicalize");
+        loans.owners.emplace(*destination, actual);
+        loans.placements.emplace(input_owner(*destination), OwnerPlacement::lexical);
+      }
       const auto callee = extraction_.demand_direct_body(method_id, expr.at, std::move(loans.placements));
       BoundCall edge{&expr, callee, {}};
       edge.deferred_to_supplier = deferred && supplied_group();
@@ -12661,6 +12668,8 @@ class BodyExtraction {
       if (method_) {
         const auto parameters = method_->input_parameters();
         for (size_t i = 0; i < parameters.size(); ++i) bind_input(parameters[i], method_->parameters[i]);
+        if (const auto destination = method_->caller_result_owner)
+          body_.instance.frame.owners.try_emplace(input_owner(*destination), std::nullopt);
         if (method_->sum_initializer) body_.instance.frame.owners.try_emplace(input_owner(0), std::nullopt);
         if (const auto initializer = method_->exception_initializer) {
           const auto &fields = declarations().schemas.at(*declarations().exception_types.at(*initializer).schema).fields;

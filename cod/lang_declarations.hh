@@ -2214,6 +2214,23 @@ class ModuleBinder {
              (inline_aggregate_type(input) && program_.bits_payload(input)));
         if (!aggregate_value) signature_type(prepared, input, parameter.at, false, mode != ArgumentMode::value);
       }
+      if (program.bundled_os_path == module_ && form->name == "canonicalize" &&
+          form->kind == Form::Kind::procedure && !form->c_linkage && !form->symbolic &&
+          operation.empty() && !here && !constructor && form->body && form->type_parameters.empty() &&
+          prepared.result.mode == ResultMode::borrowed_ref && prepared.result.read_only &&
+          prepared.result.type->kind == Type::product) {
+        const auto *schema = program_.schemas.at(prepared.result.type->identity).source;
+        const auto inputs = prepared.input_parameters();
+        const auto &roles = prepared.input_owners();
+        const auto destination = std::ranges::find(roles, prepared.result.owner, &OwnerParameter::name);
+        if (schema->name == "FullPath" &&
+            std::ranges::any_of(forms, [schema](const auto &declaration) { return declaration.get() == schema; }) &&
+            inputs.size() == 1 && prepared.parameters.front() == *prepared.result.type &&
+            argument_mode(inputs.front()) == ArgumentMode::borrowed_ref && inputs.front().read_only &&
+            destination != roles.end() && !destination->read_only && !destination->root &&
+            !destination->explicit_parameter && inputs.front().owner != destination->name)
+          prepared.caller_result_owner = destination - roles.begin();
+      }
       if (structural_owner) {
         if (prepared.result.borrowed()) implementation_gap(structural_owner->at, "a borrowed structural-owner result");
         const auto required = resolve_signature(*structural_owner->root, structural_owner->at);
