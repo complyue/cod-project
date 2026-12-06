@@ -1346,9 +1346,11 @@ class ModuleBinder {
         if (field.raw_target && (mode != PlaceKind::reference ||
             (type.kind != Type::array && type.kind != Type::array_application)))
           implementation_gap(field.at, "raw generic fields outside non-null array references");
+        const bool abstract_capture = type.kind == Type::abstract_type && recipe.owner_root_schema &&
+            mode == PlaceKind::reference && field.fixed_binding && !field.raw_target;
         if (type.kind != Type::parameter && !nominal_application(type) &&
             !scalar_type(type) && type.kind != Type::product && type.kind != Type::sum &&
-            !(type.kind == Type::array && mode != PlaceKind::value))
+            !(type.kind == Type::array && mode != PlaceKind::value) && !abstract_capture)
           implementation_gap(field.at, "field representation for type '" + type_name(type) + "'");
         fields.push_back({&field, std::move(type), mode});
       });

@@ -4884,7 +4884,12 @@ class LLVMEmission {
     auto *base = graph_root_address(owner, layout);
     auto *selected = graph_field_address(layout, base, root.field, owner);
     auto *target = load_graph_edge(selected, owner);
-    store_graph_edge(instance_root_slot(schema, address, owner), owner, target);
+    auto *destination = instance_root_slot(schema, address, owner);
+    store_graph_edge(destination, owner, target);
+    if (program_->schemas.at(root.schema).fields.at(root.field).type.kind == Type::abstract_type) {
+      auto *tag = b_.CreateLoad(b_.getInt64Ty(), graph_discriminator_address(selected, owner));
+      b_.CreateStore(tag, graph_discriminator_address(destination, owner));
+    }
   }
   llvm::Value *load_instance_root(llvm::Value *slot, llvm::Value *owner, const Type &type) {
     return graph_target(owner, load_graph_edge(slot, owner), type);
@@ -5678,10 +5683,10 @@ class LLVMEmission {
     const auto &operand = *expr.children.front();
     const auto &source = checked_.at(&operand);
     if (test.stored_concrete_test) {
-      const auto selected = select_region_root(operand, Projection::slot);
+      auto *slot = emit_expression(operand, Projection::slot);
       if (!reachable()) return nullptr;
       if (discard) return empty_scalar();
-      auto *tag = b_.CreateLoad(b_.getInt64Ty(), graph_discriminator_address(selected.address, selected.owner));
+      auto *tag = b_.CreateLoad(b_.getInt64Ty(), graph_discriminator_address(slot, selected_owner(operand)));
       return pack(b_.CreateICmpEQ(tag, integer(*test.stored_concrete_test)), Type::boolean);
     }
     auto *target = emit_expression(operand, source.view ? Projection::target : Projection::value);
@@ -6611,6 +6616,8 @@ class LLVMEmission {
         const auto &description = program_->schemas[schema].fields[number];
         llvm::Value *field = slot;
         if (projection != Projection::slot && description.stores_target()) {
+          if (description.type.kind == Type::abstract_type)
+            implementation_gap(expr.at, "reading an abstract field needs a prepared concrete selection");
           if (owner) {
             if (description.type.kind == Type::raw_extent) {
               if (discard && !erased_raw_extent(description.type)) return empty_scalar();

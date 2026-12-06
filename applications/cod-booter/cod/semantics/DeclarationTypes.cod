@@ -4,7 +4,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload { DecimalLiteral };
 using "./NameResolution.cod" { builtin_f32, builtin_f64 };
 using "./../syntax/ParserStorage.cod" DeclarationSyntax {
     NominalRecord, NativeRecord, EnumTypeDeclaration, NominalSum, ArrayTypeDeclaration, NamedRegion,
-    NumericBrandDeclaration, OpaqueBrandDeclaration
+    NumericBrandDeclaration, OpaqueBrandDeclaration, AbstractTypeDeclaration
 };
 using "./../syntax/ParserStorage.cod" FormalMode {
     ValueFormal, ExplicitValueFormal, PlaceFormal, InitializingPlaceFormal, ReferenceFormal, PointerFormal
@@ -1491,6 +1491,11 @@ export func publish_type_interfaces(nodes:const ExprNodes in N, names:const Name
                                 revision, used, facts[at].storage, declaration, facts, interfaces)):void;
         };
         if (count == no_node()) return count;
+        if (shape == AbstractTypeDeclaration) {
+            if (count >= interfaces.size) return no_node();
+            write_interface_header(interfaces[count:InterfaceRow], defining_module, at, abstract_type_binding(), 0:UInt8, 0:UInt64);
+            (count <- count + 1:UInt64):void
+        };
         if (shape == NumericBrandDeclaration || shape == OpaqueBrandDeclaration) {
             if (count >= interfaces.size || work[at].scalar_backing == 0:UInt8) return no_node();
             write_interface_header(interfaces[count:InterfaceRow], defining_module, at,

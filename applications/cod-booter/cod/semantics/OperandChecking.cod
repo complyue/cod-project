@@ -17111,7 +17111,9 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 if (facts[receiver].kind != generic_member_loan() || facts[receiver].reception != borrowed_ref() ||
                     facts[receiver].identity != member || facts[receiver].owner != owner_site ||
                     facts[receiver].target_presence != present_target()) return unproved_owner();
-                set_fact(facts, at, source_product_loan(), borrowed_ref(), owner_site, target.identity, 0:UInt8);
+                set_fact(facts, at, if (target.kind == abstract_type_binding()) {
+                    abstract_root_loan()
+                } else { source_product_loan() }, borrowed_ref(), owner_site, target.identity, 0:UInt8);
                 facts[at].identity_module <- target.defining_module;
                 facts[at].selection <- at;
                 facts[at].target_readonly <- if (readonly) { 1:UInt8 } else { (facts[receiver].target_readonly) };

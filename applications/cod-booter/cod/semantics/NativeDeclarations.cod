@@ -7968,7 +7968,8 @@ export func check_native_declarations(source:const SourceBytes in S, nodes:const
                 facts, views, at, used, revision)
         };
         if (rows != no_node()) {
-            if (shape == ArrayTypeDeclaration || shape == NumericBrandDeclaration || shape == OpaqueBrandDeclaration) {
+            if (shape == ArrayTypeDeclaration || shape == NumericBrandDeclaration || shape == OpaqueBrandDeclaration ||
+                shape == AbstractTypeDeclaration) {
                 (rows <- rows + 1:UInt64):void
             } else {
                 if (shape == NominalRecord || shape == NativeRecord || shape == NominalSum || shape == NamedRegion ||

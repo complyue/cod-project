@@ -5584,21 +5584,21 @@ class BodyExtraction {
     const CheckedSchema::Field &required_instance_root(size_t schema, const Location &at) const {
       const auto &fields = declarations().schemas.at(schema).fields;
       if (fields.size() != 1 || fields.front().storage != PlaceKind::reference ||
-          fields.front().type.kind != Type::product || declarations().builder_type(fields.front().type) ||
+          (fields.front().type.kind != Type::product && fields.front().type.kind != Type::abstract_type) ||
+          declarations().builder_type(fields.front().type) ||
           fields.front().source->raw_target)
-        implementation_gap(at, "a structural owner schema outside one required product reference");
+        implementation_gap(at, "a structural owner schema outside one required record or abstract reference");
       return fields.front();
     }
 
-    CheckedOperation::PlacementRoot bind_placement_root(const Expression &expr, size_t owner,
-                                                        size_t required_schema) const {
+    CheckedOperation::PlacementRoot bind_placement_root(const Expression &expr, size_t owner, size_t required_schema,
+                                                        const CheckedSchema::Field &required) const {
       const auto controller = region_controller(owner);
       if (!controller || !find(expr.owner_name))
         implementation_gap(expr.at, "instance-bound root selection outside a named owning region");
       const auto &region = body_.instance.storage.at(*controller).type;
       expect(region.target && region.target->kind == Type::region_schema, expr.at,
              "instance-bound root selection needs a structural region");
-      const auto &required = required_instance_root(required_schema, expr.at);
       const std::string *source_name = &required.source->name;
       if (const auto &view = expr.owner_root_view) {
         const auto selected = resolve_annotation(view->schema, expr.at);
@@ -5635,7 +5635,10 @@ class BodyExtraction {
       if (const auto required = schema.owner_root_schema) {
         if (target != AggregateTarget::object || inline_placement || !op.regional_storage)
           implementation_gap(expr.at, "instance-bound product construction outside the named owning-region route");
-        op.selected_root = bind_placement_root(expr, owner, *required);
+        const auto &root = required_instance_root(*required, expr.at);
+        if (root.type.kind == Type::abstract_type && !schema.placement_root_field)
+          implementation_gap(expr.at, "capturing an abstract owner root needs its fixed field");
+        op.selected_root = bind_placement_root(expr, owner, *required, root);
       } else if (expr.owner_root_view) {
         implementation_gap(expr.at, "an adapted owner view without an instance-bound product requirement");
       }
@@ -8294,8 +8297,7 @@ class BodyExtraction {
       op.type = Type::boolean;
       if (source.type == Type::null_ref) return op;
       const auto &type = source.type;
-      if (type.kind == Type::abstract_type && source.regional_storage && source.product_field &&
-          source.operand_type.kind == Type::region_schema) {
+      if (type.kind == Type::abstract_type && source.regional_storage && source.product_field) {
         const auto *required = std::get_if<Type>(&target);
         expect(required && required->kind == Type::product && program.conforms_to(*required, type),
                expr.at, "the stored abstract type test needs a concrete conformer");
@@ -8865,6 +8867,8 @@ class BodyExtraction {
       const auto &owner = *method_->structural_owner;
       if (base.kind != Kind::name || base.text != owners().at(owner.role).name) return {};
       const auto &root = required_instance_root(owner.schema, expr.at);
+      if (root.type.kind == Type::abstract_type)
+        implementation_gap(expr.at, "an abstract root selection through a structural owner formal");
       if (expr.text != root.source->name) fail(expr.at, "unknown structural owner root '" + expr.text + "'");
       if (!owner.receiver) implementation_gap(expr.at, "structural owner root without a unique receiving instance");
       expect(owner_placement(input_owner(owner.role)) == OwnerPlacement::region, expr.at,

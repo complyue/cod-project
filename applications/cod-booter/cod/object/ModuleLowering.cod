@@ -49,7 +49,7 @@ using "./AggregateObjectPlan.cod" {
         ReceiveRegionParameter, BorrowConstructingRegion, ReturnRegionHolder, ReceiveProtectedRegion, ProjectRegionRoot, InitializeRegionRoot, InitializeRegionLocal,
         SumConstructorEntry, SumConstructorField, SumConstructorArgument, CallSumConstructor,
         DeliverBitsResult, SnapshotBitsReturn, ReceiveBitsCall, ArithmeticCopies, SnapshotProductArgument, SnapshotProductLocal,
-        ConstructReferenceRecord, ReadProductRootReceiver, RetainRecordLoan, ReceiveBackedProduct, ProjectStoredReference,
+        ConstructReferenceRecord, ReadProductRootReceiver, RetainRecordLoan, ReceiveBackedProduct, ProjectStoredReference, ProjectStoredAbstract,
         InitializeStoredReference, InitializeBitsField, ReceiveCaseFields, ReceiveBitsField, ReceiveTextField, LexicalSumTag,
         ProjectBitsField, ProjectRecordField, ConstructArray, IndexArray, ReplaceBits, GenericOperationCopy, GenericOperationLayout, GenericRecordFieldLayout, GenericRecordLayout, GenericArrayLayout, GenericManagedArrayLayout, GenericElementRead, GenericElementTransfer, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField, MeasureRawLayout, FitArrayExtent, FitFixedExtent
     }
@@ -4721,6 +4721,16 @@ func graph_field_address(code:NativeCommands in C, plan:NativePlan in P, state:L
     command(code, plan, advance_bytes(), destination, base, offset, 1:UInt64)
 }
 
+func project_stored_abstract(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
+    state:LoweringState in R, at:UInt64, receiver:UInt64, offset32:UInt64, offset64:UInt64)
+    -> void where {const owner F, owner C, owner P, owner R} {
+    val controller <- record_place_controller(facts, code, plan, state, receiver);
+    if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+    val width <- new_slot(plan);
+    command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
+    graph_field_address(code, plan, state, slot(at), slot(receiver), width, offset32, offset64)
+}
+
 func access_graph_reference(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
     cell:UInt64, target:UInt64, controller:UInt64, width:UInt64, extent32:UInt64, extent64:UInt64, nullable:bool)
     -> void where {owner C, owner P, owner R} {
@@ -6917,7 +6927,7 @@ func lower_reference_record(nodes:const ExprNodes in N, names:const NameBindings
     links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F,
     sites:const CompletionSites in S, code:NativeCommands in C, plan:NativePlan in P,
     state:LoweringState in R, at:UInt64, owner_site:UInt64, words:UInt64, first:UInt64,
-    root:UInt64, root_offset32:UInt64, root_offset64:UInt64, formal_region:bool, lexical_graph:bool,
+    root:UInt64, root_offset32:UInt64, root_offset64:UInt64, abstract_root:bool, formal_region:bool, lexical_graph:bool,
     size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F,
         const owner S, owner C, owner P, owner R} {
@@ -6983,7 +6993,20 @@ func lower_reference_record(nodes:const ExprNodes in N, names:const NameBindings
         val width <- new_slot(plan);
         command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
         graph_field_address(code, plan, state, root_slot, slot(at), width, root_offset32, root_offset64);
-        access_graph_reference(code, plan, state, root_slot, slot(root), controller, width, 0:UInt64, 0:UInt64, false)
+        if (abstract_root) {
+            val locator_word <- new_slot(plan);
+            val source_tag <- new_slot(plan);
+            val captured_tag <- new_slot(plan);
+            val discriminator <- new_slot(plan);
+            access_graph_edge(code, plan, state, width, slot(root), locator_word, false);
+            command(code, plan, offset_address(), source_tag, slot(root), 1:UInt64, 0:UInt64);
+            emit(code, plan, load_target(), discriminator, source_tag);
+            access_graph_edge(code, plan, state, width, root_slot, locator_word, true);
+            command(code, plan, offset_address(), captured_tag, root_slot, 1:UInt64, 0:UInt64);
+            emit(code, plan, store_target(), captured_tag, discriminator)
+        } else {
+            access_graph_reference(code, plan, state, root_slot, slot(root), controller, width, 0:UInt64, 0:UInt64, false)
+        }
     };
     initialize_aggregate_fields(nodes, names, links, interfaces, facts, sites, code, plan, state,
         slot(at), no_node(), first, controller, locator, extent, forwarded);
@@ -8224,10 +8247,10 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 return
             };
             ConstructReferenceRecord { val owner_site <-, val words <-, val first <-, val root <-,
-                val root_offset32 <-, val root_offset64 <-, val formal_region <-, val lexical_graph <-,
+                val root_offset32 <-, val root_offset64 <-, val abstract_root <-, val formal_region <-, val lexical_graph <-,
                 val size32 <-, val align32 <-, val size64 <-, val align64 <-, } -> {
                 lower_reference_record(nodes, names, links, interfaces, facts, sites, code, plan, state,
-                    at, owner_site, words, first, root, root_offset32, root_offset64, formal_region, lexical_graph,
+                    at, owner_site, words, first, root, root_offset32, root_offset64, abstract_root, formal_region, lexical_graph,
                     size32, align32, size64, align64);
                 return
             };
@@ -8247,6 +8270,12 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 access_record_reference(code, plan, state, slot(receiver), slot(at), no_node(),
                     record_place_controller(facts, code, plan, state, receiver), offset, offset32, offset64,
                     extent, extent32, extent64, nullable);
+                return
+            };
+            ProjectStoredAbstract { val receiver <-, val offset32 <-, val offset64 <-, } -> {
+                lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, receiver);
+                if (!state.live || plan.diagnostic != 0:UInt8) return;
+                project_stored_abstract(facts, code, plan, state, at, receiver, offset32, offset64);
                 return
             };
             ProjectRegionRoot { val owner_site <-, val offset32 <-, val offset64 <-, val scalar_bytes <-, val extent32 <-, val extent64 <-,

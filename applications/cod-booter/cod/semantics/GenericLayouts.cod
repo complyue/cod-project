@@ -1,5 +1,5 @@
 using "./../syntax/ParserStorage.cod" { no_node, FormalMode { ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal } };
-using "./NameResolution.cod" { NameBindings, native_scalar, record_type, array_type, numeric_brand_type, builtin_u32, builtin_u64, builtin_string };
+using "./NameResolution.cod" { NameBindings, native_scalar, record_type, array_type, abstract_type_binding, numeric_brand_type, builtin_u32, builtin_u64, builtin_string };
 using "./AggregateSchemas.cod" { AggregateFacts, graph_scalar_size, align_graph_size };
 using "./../graph/ModuleExportStorage.cod" {
     BackedLayout, InterfaceRow,
@@ -69,10 +69,13 @@ func read_nominal(names:const NameBindings in B, schemas:const AggregateFacts in
         kind <- imported[row:InterfaceRow].interface_kind;
         (storage <- imported[row:InterfaceRow].aggregate_storage):void
     };
-    if (kind != enum_type() && kind != numeric_brand_type() && kind != sum_type() && kind != record_type()) return false;
+    if (kind != enum_type() && kind != numeric_brand_type() && kind != sum_type() && kind != record_type() &&
+        kind != abstract_type_binding()) return false;
     if ((kind == sum_type() || kind == record_type()) &&
         storage != CoDBitsAggregate && storage != CLayoutBitsRecord && storage != NonBitsAggregate) return false;
-    result.category <- if (storage == NonBitsAggregate) { (NonBitsNominal:TypeCategory) } else { (BitsNominal:TypeCategory) };
+    result.category <- if (storage == NonBitsAggregate || kind == abstract_type_binding()) {
+        (NonBitsNominal:TypeCategory)
+    } else { (BitsNominal:TypeCategory) };
     result.type_kind <- kind;
     result.module <- module;
     (result.identity <- declaration):void;
@@ -119,6 +122,7 @@ func append_field(members:ConcreteMembers in M, layouts:Layouts in W, product:UI
 func field_words(schemas:const AggregateFacts in A, imported:const ModuleInterfaces in I, ranges:const RecipeRanges in C,
     members:const ConcreteMembers in M, target:const TypeKey in T, mode:FormalMode) -> UInt64
     where {const owner A, const owner I, const owner C, const owner M, const owner T} {
+    if (target.type_kind == abstract_type_binding()) return 2:UInt64;
     if (mode == ReferenceFormal || mode == PointerFormal || target.category == ScalarType ||
         (target.category == BitsNominal && target.type_kind == enum_type())) return 1:UInt64;
     if (target.category == ConcreteProductType) return members.products[target.identity].object_words;
@@ -141,6 +145,13 @@ func measure_backed_field(schemas:const AggregateFacts in A, local:const ModuleI
     val module <- members.fields[field].target.module;
     val identity <- members.fields[field].target.identity;
     val mode <- members.fields[field].mode;
+    if (kind == abstract_type_binding()) {
+        members.fields[field].backed.size32 <- 16:UInt64;
+        members.fields[field].backed.align32 <- 8:UInt64;
+        members.fields[field].backed.size64 <- 16:UInt64;
+        (members.fields[field].backed.align64 <- 8:UInt64):void;
+        return
+    };
     if (mode == ReferenceFormal || mode == PointerFormal) {
         members.fields[field].backed.size32 <- 4:UInt64;
         members.fields[field].backed.align32 <- 4:UInt64;
@@ -221,7 +232,9 @@ func place_backed_field(members:ConcreteMembers in M, product:UInt64, field:UInt
 
 func finish_product(members:ConcreteMembers in M, product:UInt64) -> bool where {owner M} {
     if (members.products[product].root_schema != no_node() && members.products[product].root_member == no_node()) {
-        place_backed_field(members, product, members.products[product].root_field);
+        val field <- members.products[product].root_field;
+        if (members.fields[field].target.type_kind == abstract_type_binding()) return false;
+        place_backed_field(members, product, field);
         val words <- members.products[product].object_words;
         if (words != no_node()) {
             (members.products[product].object_words <- if (words < 1152921504606846975:UInt64) {
@@ -306,7 +319,7 @@ func fill_product(names:const NameBindings in B, schemas:const AggregateFacts in
         case rows[cursor.next:InterfaceRow].payload of {
             RecipeRequiredRoot { val schema_module <-, val schema <-, val target_module <-, val target_declaration <-, val readonly <-, } -> {
                 if (!read_nominal(names, schemas, imported, ranges, target_module, target_declaration, field_type) ||
-                    field_type.type_kind != record_type() ||
+                    (field_type.type_kind != record_type() && field_type.type_kind != abstract_type_binding()) ||
                     !complete_required_root(members, layouts, product, schema_module, schema, rows[cursor.next:InterfaceRow].declaration,
                         field_type, readonly)) return false;
                 (cursor.next <- cursor.next + 1:UInt64):void
@@ -317,6 +330,7 @@ func fill_product(names:const NameBindings in B, schemas:const AggregateFacts in
     val recipe <- no_node();
     val words <- no_node();
     val root <- members.products[product].root_field;
+    val captures_root <- false;
     ref last_field = make UInt64 { no_node() };
     for (remaining in cursor.next .. past) {
         if (cursor.next == past) return finish_product(members, product);
@@ -327,6 +341,10 @@ func fill_product(names:const NameBindings in B, schemas:const AggregateFacts in
                 if (!read_type(names, schemas, rows, local, imported, ranges, members, layouts, active_defaults,
                     cursor, field_type, depth + 1:UInt64)) return false;
                 if (raw_target && (mode != ReferenceFormal || field_type.category != ConcreteArrayType)) return false;
+                captures_root <- root != no_node() && rows[recipe:InterfaceRow].declaration == root_member &&
+                    mode == ReferenceFormal && fixed && !raw_target &&
+                    same_type(field_type, members.fields[root].target) && (readonly || !members.fields[root].readonly);
+                if (field_type.type_kind == abstract_type_binding() && !captures_root) return false;
                 if (mode == ValueFormal || mode == ExplicitValueFormal) {
                     if (field_type.category == NonBitsNominal ||
                         (field_type.category == ConcreteProductType &&
@@ -344,10 +362,7 @@ func fill_product(names:const NameBindings in B, schemas:const AggregateFacts in
                     measure_backed_field(schemas, local, imported, ranges, members, last_field);
                     place_backed_field(members, product, last_field)
                 };
-                if (root != no_node() && rows[recipe:InterfaceRow].declaration == root_member &&
-                    field_type.type_kind == record_type() && field_type.module == members.fields[root].target.module &&
-                    field_type.identity == members.fields[root].target.identity &&
-                    (readonly || !members.fields[root].readonly)) {
+                if (captures_root) {
                     (members.products[product].root_member <- last_field):void
                 }
             };
