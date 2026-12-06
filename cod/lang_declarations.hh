@@ -1035,10 +1035,13 @@ class ModuleBinder {
   void register_abstract_types(const SourceModule &source, const TypeSynonymTargets &synonyms) {
     const auto first = program_.abstract_types.size();
     for (const auto &form : source.forms()) if (form->kind == Form::Kind::abstract_type) {
-      const Type type{Type::abstract_type, form->name, program_.abstract_types.size()};
+      const bool generic = !form->type_parameters.empty();
+      const auto id = generic ? program_.abstract_templates.size() : program_.abstract_types.size();
+      const Type type{generic ? Type::abstract_template : Type::abstract_type, form->name, id};
       if (!module_names().types.emplace(form->name, type).second)
         fail(form->at, "duplicate type binding '" + form->name + "'");
-      program_.abstract_types.push_back({form.get()});
+      if (generic) program_.abstract_templates.push_back({form.get()});
+      else program_.abstract_types.push_back({form.get()});
     }
     for (auto &type : std::span(program_.abstract_types).subspan(first)) if (type.source->parent_type) {
       const auto parent = resolve_declaration_head(*type.source->parent_type, synonyms);
@@ -1350,9 +1353,19 @@ class ModuleBinder {
     supply_nominal_defaults(type, family, nominal_defaults_);
   }
 
+  std::optional<Type> bind_abstract_parent(const Form &definition) const {
+    if (!definition.parent_type) return {};
+    auto parent = nominal_recipe_type(*definition.parent_type, definition, definition.at);
+    if ((parent.kind != Type::abstract_type && parent.kind != Type::abstract_application) ||
+        parent.element_mode != ElementMode::unspecified)
+      fail(definition.at, "a parent must name an abstract type");
+    return parent;
+  }
+
   bool bind_product_template(ProductTemplate &recipe, CompilationDiagnostics *diagnostics) const {
     const auto &definition = *recipe.source;
     if (!check_schema_part(diagnostics, [&] { collect_nominal_defaults(definition); })) return false;
+    if (!check_schema_part(diagnostics, [&] { recipe.abstract_parent = bind_abstract_parent(definition); })) return false;
     if (const auto &owner = definition.placement_owner) {
       const auto required = resolve_type(*owner->root);
       if (required.kind != Type::region_schema)
@@ -1386,21 +1399,6 @@ class ModuleBinder {
     return valid;
   }
 
-  void register_concrete_discriminator(CheckedSchema &schema) {
-    const auto &definition = *schema.source;
-    std::uint64_t discriminator = 0;
-    const auto append = [&](unsigned char byte) {
-      discriminator = (discriminator * 131 + byte + 1) % (std::uint64_t{1} << 56);
-    };
-    for (const char byte : definition.at.filename()) append(static_cast<unsigned char>(byte));
-    append(0);
-    for (const char byte : definition.name) append(static_cast<unsigned char>(byte));
-    const auto [prior, inserted] = program_.concrete_definitions.emplace(discriminator, &definition);
-    if (!discriminator || (!inserted && prior->second != &definition))
-      implementation_gap(definition.at, "a colliding concrete type discriminator");
-    schema.concrete_discriminator = discriminator;
-  }
-
   bool bind_sum_template(SumTemplate &recipe, CompilationDiagnostics *diagnostics) const {
     if (!check_schema_part(diagnostics, [&] { collect_nominal_defaults(*recipe.source); })) return false;
     if (recipe.source->parent_type)
@@ -1427,6 +1425,7 @@ class ModuleBinder {
   bool register_nominal_types(const SourceModule &source, CompilationDiagnostics *diagnostics) {
     synonym_targets_ = complete_type_synonym_targets(source);
     const auto &synonyms = synonym_targets_;
+    const auto first_abstract_template = program_.abstract_templates.size();
     register_abstract_types(source, synonyms);
     for (const auto &form : source.forms()) {
       if (form->kind != Form::Kind::numeric_brand && form->kind != Form::Kind::opaque_brand) continue;
@@ -1448,7 +1447,7 @@ class ModuleBinder {
     const auto first_sum = program_.sums.size();
     for (const auto &form : source.forms()) {
       if (form->placement_owner && (form->kind != Form::Kind::data || form->type_parameters.empty() ||
-                                   form->c_data || form->parent_type))
+                                   form->c_data))
         implementation_gap(form->placement_owner->at, "structural owner requirements outside ordinary generic products");
       if (form->kind == Form::Kind::sum_data) {
         register_sum_type(*form);
@@ -1502,7 +1501,7 @@ class ModuleBinder {
       else if (!exception) {
         program_.schemas.push_back({form.get(), {}, kind == Type::product});
         program_.schemas.back().abstract_parent = abstract_parent;
-        if (abstract_parent) register_concrete_discriminator(program_.schemas.back());
+        if (abstract_parent) nominal_layouts_.register_concrete_discriminator(program_.schemas.back());
       }
     }
     // Nominal declarations and imported types supply identities to every
@@ -1514,6 +1513,13 @@ class ModuleBinder {
         fail(target.at, "unknown type synonym target '" + canonical.name + "'");
       if (!module_names().types.emplace(form->name, canonical).second)
         fail(form->at, "duplicate type binding '" + form->name + "'");
+    }
+    for (size_t id = first_abstract_template; id < program_.abstract_templates.size(); ++id) {
+      auto &recipe = program_.abstract_templates[id];
+      if (!check_schema_part(diagnostics, [&] {
+        collect_nominal_defaults(*recipe.source);
+        recipe.parent = bind_abstract_parent(*recipe.source);
+      })) return false;
     }
     for (size_t id = first_template; id < program_.product_templates.size(); ++id)
       if (!bind_product_template(program_.product_templates[id], diagnostics)) return false;
@@ -2215,9 +2221,9 @@ class ModuleBinder {
           const auto type = resolve_signature(parameter.type, parameter.at);
           if (type.kind != Type::array || parameter.owner.empty() || parameter.read_only || parameter.fixed_binding)
             fail(parameter.at, "ref var requires a writable owner-qualified named array binding");
-          if (form->kind != Form::Kind::procedure || !operation.empty() || !form->body || here || form->symbolic ||
+          if (!operation.empty() || !form->body || here || form->symbolic ||
               form->c_linkage || prepared.result.borrowed())
-            implementation_gap(parameter.at, "ref var named-array input outside an ordinary procedure with an independent result");
+            implementation_gap(parameter.at, "ref var named-array input outside an ordinary callable with an independent result");
         } else if (parameter.selects_caller_place()) {
           if (resolve_signature(parameter.type, parameter.at) != Type::string || parameter.read_only || parameter.fixed_binding)
             fail(parameter.at, "a direct String place parameter requires writable val var storage");

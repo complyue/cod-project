@@ -30,7 +30,7 @@ using "./ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./ParserStorage.cod" SyntaxRole { ModuleItemRole, ModuleSelectionItemRole };
 using "./ParserStorage.cod" ExprPayload {
     CallableDefinition, CEntryDefinition, ModulePathSyntax, ModuleSelection, AllMembers, ChosenMembers, ChosenMember,
-    HandleType, NominalParent, RecordDefinition, GenericRecordDefinition, AbstractType, TypeSynonym, ScalarBrand,
+    HandleType, NominalParent, RecordDefinition, GenericRecordDefinition, AbstractType, GenericAbstractType, TypeSynonym, ScalarBrand,
     HandleSymbol, ValueSymbol, ReferenceSymbol, Publication,
     ArrayDefinition, GenericArrayDefinition, EnumMember, EnumDefinition, SumDefinition, SumArm, RegionDefinition,
     BulkModuleSelection, DefaultPublicSet, DefaultMark, NumericDefaults,
@@ -484,8 +484,14 @@ func parse_nominal_type(source:const SourceBytes in S, tokens:const Tokens in T,
     } else {};
     if (!parse_module_name(source, tokens, nodes, result, past)) return;
     val name <- result.root;
-    val generic <- !abstract && !native && punct_at(source, tokens, result.next, past) == LEFT_BRACKET;
-    if (generic && !parse_product_parameters(source, tokens, nodes, result, past)) return;
+    val generic <- !native && punct_at(source, tokens, result.next, past) == LEFT_BRACKET;
+    if (generic) {
+        if (abstract) {
+            if (!parse_type_parameters(source, tokens, nodes, result, past)) return
+        } else {
+            if (!parse_product_parameters(source, tokens, nodes, result, past)) return
+        }
+    };
     val parameters <- result.root;
     if (!generic && !native && punct_pair_at(source, tokens, result.next, past, EQUAL, COLON)) {
         result.next <- result.next + 1:UInt64;
@@ -504,6 +510,7 @@ func parse_nominal_type(source:const SourceBytes in S, tokens:const Tokens in T,
         return
     }
     if (abstract && punct_at(source, tokens, result.next, past) == EQUAL) {
+        if (generic) { result.diagnostic <- expected_type(); return };
         result.next <- result.next + 1:UInt64;
         val at <- result.next;
         if (at < past &&
@@ -521,21 +528,36 @@ func parse_nominal_type(source:const SourceBytes in S, tokens:const Tokens in T,
         return
     };
     val descriptor <- name;
-    if (!generic && punct_pair_at(source, tokens, result.next, past, LESS_THAN, COLON)) { # '<:'
+    ref parent_link = make NoLink {};
+    if (punct_pair_at(source, tokens, result.next, past, LESS_THAN, COLON)) { # '<:'
         val parent_at <- tokens[result.next].first;
         result.next <- result.next + 1:UInt64;
-        if (!parse_identifier(source, tokens, nodes, result, past, expected_type())) return;
-        val parent <- result.root;
-        append_syntax_node(nodes, result, syntax_first(nodes, result.used, name), syntax_past(nodes, result.used, parent),
-                           make NominalParent {
-            name <- make NodeId { revision <- result.revision; index <- name; };
-            parent_type <- make NodeId { revision <- result.revision; index <- parent; };
-            anchor <- parent_at;
-        });
-        if (result.diagnostic != 0:UInt8) return;
-        (descriptor <- result.root):void;
+        if (generic) {
+            if (!parse_named_type(source, tokens, nodes, result, past)) return;
+            parent_link = make LinkTo { node <- make NodeId { revision <- result.revision; index <- result.root } };
+            {}
+        } else {
+            if (!parse_identifier(source, tokens, nodes, result, past, expected_type())) return;
+            val parent <- result.root;
+            append_syntax_node(nodes, result, syntax_first(nodes, result.used, name), syntax_past(nodes, result.used, parent),
+                               make NominalParent {
+                name <- make NodeId { revision <- result.revision; index <- name; };
+                parent_type <- make NodeId { revision <- result.revision; index <- parent; };
+                anchor <- parent_at;
+            });
+            if (result.diagnostic != 0:UInt8) return;
+            (descriptor <- result.root):void
+        };
     } else {};
     if (abstract) {
+        if (generic) {
+            append_syntax_node(nodes, result, first, tokens[result.next - 1:UInt64].past, make GenericAbstractType {
+                name <- make NodeId { revision <- result.revision; index <- name };
+                parameters <- make NodeId { revision <- result.revision; index <- parameters };
+                parent_type <- parent_link
+            });
+            return
+        };
         append_syntax_node(nodes, result, first, syntax_past(nodes, result.used, descriptor), make AbstractType {
             heading <- make NodeId { revision <- result.revision; index <- descriptor; };
         });
@@ -557,6 +579,7 @@ func parse_nominal_type(source:const SourceBytes in S, tokens:const Tokens in T,
         append_syntax_node(nodes, result, first, end, make GenericRecordDefinition {
             name <- make NodeId { revision <- result.revision; index <- name };
             parameters <- make NodeId { revision <- result.revision; index <- parameters };
+            parent_type <- parent_link;
             fields <- entries;
         });
         return

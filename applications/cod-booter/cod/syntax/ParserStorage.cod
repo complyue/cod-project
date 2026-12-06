@@ -69,7 +69,7 @@ export data ExprPayload =
     | HandleType { name:NodeId, parent_type:NodeLink, parent_at:UInt64, }
     | NominalParent { name:NodeId, parent_type:NodeId, anchor:UInt64, }
     | RecordDefinition { heading:NodeId, fields:NodeLink, native:bool, }
-    | GenericRecordDefinition { name:NodeId, parameters:NodeId, fields:NodeLink, }
+    | GenericRecordDefinition { name:NodeId, parameters:NodeId, parent_type:NodeLink, fields:NodeLink, }
     | SumDefinition { heading:NodeId, last_arm:NodeId, }
     | SumArm { name:NodeId, previous:NodeLink, fields:NodeLink, }
     | RegionDefinition { name:NodeId, fields:NodeLink, }
@@ -78,6 +78,7 @@ export data ExprPayload =
     | RegionConstructionBinder { name:NodeId, schema:NodeId, }
     | RegionOption { operand:NodeId, previous:NodeLink, kind:UInt8, }
     | AbstractType { heading:NodeId, }
+    | GenericAbstractType { name:NodeId, parameters:NodeId, parent_type:NodeLink, }
     | TypeSynonym { name:NodeId, target:NodeId, }
     | ScalarBrand { name:NodeId, backing:NodeId, numeric:bool, }
     | HandleSymbol { name:NodeId, marker:NodeId, }
@@ -1950,6 +1951,7 @@ export enum DeclarationSyntax:UInt8 {
     NumericBrandDeclaration,
     OpaqueBrandDeclaration,
     GenericArrayDeclaration,
+    GenericAbstractTypeDeclaration,
 }
 
 export data DeclarationSites {
@@ -2180,8 +2182,9 @@ export func inspect_declaration(nodes:const ExprNodes in N, revision:UInt64, use
                         !optional_syntax_link(nodes, revision, at, fields, sites.entries)) return InvalidDeclaration:DeclarationSyntax;
                     return if (native) { NativeRecord:DeclarationSyntax } else { NominalRecord:DeclarationSyntax };
                 };
-                (GenericRecordDefinition { val name <-, val fields <-, }) -> {
+                (GenericRecordDefinition { val name <-, val parent <- parent_type, val fields <-, }) -> {
                     if (!declaration_name(nodes, revision, at, name, false, sites) ||
+                        !optional_syntax_link(nodes, revision, at, parent, sites.parent_type) ||
                         !optional_syntax_link(nodes, revision, at, fields, sites.entries))
                         return InvalidDeclaration:DeclarationSyntax;
                     GenericProductDeclaration:DeclarationSyntax
@@ -2217,6 +2220,15 @@ export func inspect_declaration(nodes:const ExprNodes in N, revision:UInt64, use
                 (AbstractType { val heading <- heading, }) -> {
                     if (!nominal_heading(nodes, revision, at, heading, sites)) return InvalidDeclaration:DeclarationSyntax;
                     AbstractTypeDeclaration:DeclarationSyntax
+                };
+                GenericAbstractType { val name <-, val parameters <-, val parent <- parent_type, } -> {
+                    if (!declaration_name(nodes, revision, at, name, false, sites) ||
+                        !published_syntax_id(nodes, revision, at, parameters) ||
+                        type_list_count(nodes, parameters.index) == 0:UInt64 ||
+                        !optional_syntax_link(nodes, revision, at, parent, sites.parent_type))
+                        return InvalidDeclaration:DeclarationSyntax;
+                    sites.entries <- parameters.index;
+                    GenericAbstractTypeDeclaration:DeclarationSyntax
                 };
                 (HandleType { val name <- name, val parent <- parent_type, }) -> {
                     if (!declaration_name(nodes, revision, at, name, false, sites) ||

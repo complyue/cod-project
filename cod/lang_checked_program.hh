@@ -369,6 +369,7 @@ struct ProductTemplate {
   std::vector<CheckedSchema::Field> fields;
   std::optional<size_t> initializer = {};
   std::optional<size_t> owner_root_schema = {};
+  std::optional<Type> abstract_parent = {};
 };
 
 struct CheckedSum {
@@ -394,6 +395,12 @@ struct SumTemplate {
 struct CheckedAbstractType {
   const Form *source;
   std::optional<size_t> parent = {};
+  std::optional<Type> application = {};
+};
+
+struct AbstractTemplate {
+  const Form *source;
+  std::optional<Type> parent = {};
 };
 
 struct SelectorAbstractions {
@@ -795,7 +802,7 @@ struct CheckedProgram {
     return exception_type(category);
   }
   std::deque<CheckedSchema> schemas;
-  std::map<std::uint64_t, const Form *> concrete_definitions;
+  std::map<std::uint64_t, std::string> concrete_definitions;
   std::vector<size_t> range_schemas;
   std::vector<size_t> slice_schemas;
   bool range_failures = false;
@@ -810,6 +817,7 @@ struct CheckedProgram {
   std::vector<SumTemplate> sum_templates;
   std::deque<CheckedSum> sums;
   std::vector<CheckedAbstractType> abstract_types;
+  std::vector<AbstractTemplate> abstract_templates;
   SelectorAbstractions selector_abstractions{};
   bool selector_abstraction(const Type &type) const {
     return type.kind == Type::abstract_type &&
@@ -845,6 +853,8 @@ struct CheckedProgram {
     return type.kind == Type::sum && sums.at(type.identity).placement_sensitive();
   }
   const Form &type_family(const Type &type) const {
+    if (type.kind == Type::abstract_template || type.kind == Type::abstract_application)
+      return *abstract_templates.at(type.identity).source;
     if (type.kind == Type::array_template || type.kind == Type::array_application)
       return *array_templates.at(type.identity).source;
     if (type.kind == Type::sum_template || type.kind == Type::sum_application)
@@ -857,6 +867,7 @@ struct CheckedProgram {
     case Type::product: application = &schemas.at(member.identity).application; break;
     case Type::sum: application = &sums.at(member.identity).application; break;
     case Type::array: application = &arrays.at(member.identity).application; break;
+    case Type::abstract_type: application = &abstract_types.at(member.identity).application; break;
     default: return nullptr;
     }
     return *application ? &**application : nullptr;
