@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Bound vector element loans to immediate use
+
+<a id="h-vector-element-loans-20261205"></a>
+**H-VECTOR-ELEMENT-LOANS-20261205.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) chose author-responsibility UB for accessing a vector element through a reference after another operation on the same vector. The user declined a standard `element-ref` and left index and occurrence stability to the application. [P-875](design/DesignAuthorityRegistry.md#p-875) applies this rule to the [previous bulk-initialization and handoff review](https://github.com/complyue/cod-project/blob/7d91a05375072ad1854909ead80ea30dafde1db1/design/ConstructionAndAcquisition.md#bulk-initialization-of-a-vector-prefix). The vector can use a direct bulk copy for qualifying prefix slots and recycle old storage without tracking its callers’ loans.
+
 ## 2026-12-05 — Resolve bundled paths under scoped parent modes
 
 <a id="k-scoped-path-parent-20261205"></a>
