@@ -3398,14 +3398,25 @@ func managed_coverage_count(bodies:const GenericObjectBodies in F, operations:co
 }
 
 func write_managed_coverage_site(coverage:GenericBodyOperations in G, next:UInt64,
-    operation:const GenericBodyOperation in F, path_first:UInt64, path_past:UInt64, choices:UInt64)
+    operations:const GenericBodyOperations in F, at:UInt64, path_first:UInt64, path_past:UInt64, choices:UInt64)
     -> bool where {owner G, const owner F} {
-    case operation of {
+    case operations[at] of {
         ManagedClaimRequired { val module <-, val identity <-, val line <-, val column <-, } -> {
             (coverage[next] <- make ManagedClaimRequired {
                 module <- module; identity <- identity; line <- line; column <- column;
                 choices <- choices; path_first <- path_first; path_past <- path_past
             }):void;
+            return true
+        };
+        _ -> { return false }
+    }
+}
+
+func write_managed_coverage_choice(coverage:GenericBodyOperations in G, next:UInt64,
+    operations:const GenericBodyOperations in F, at:UInt64) -> bool where {owner G, const owner F} {
+    case operations[at] of {
+        ManagedClaimChoice { val module <-, val identity <-, val callee <-, } -> {
+            (coverage[next] <- make ManagedClaimChoice { module <- module; identity <- identity; callee <- callee }):void;
             return true
         };
         _ -> { return false }
@@ -3424,11 +3435,11 @@ func copy_managed_coverage(bodies:const GenericObjectBodies in F, units:const Na
                 ConstructGenericManagedArray { val claims_past <-, } -> {
                     if (claims_past != no_node()) {
                         required <- operation + 1:UInt64;
-                        if (!write_managed_coverage_site(coverage, next, operations[required],
+                        if (!write_managed_coverage_site(coverage, next, operations, required,
                             units[method].name_first, units[method].name_past, claims_past - required - 1:UInt64)) return false;
                         next <- next + 1:UInt64;
                         for (choice in required + 1:UInt64 .. claims_past) {
-                            coverage[next] <- operations[choice];
+                            if (!write_managed_coverage_choice(coverage, next, operations, choice)) return false;
                             (next <- next + 1:UInt64):void
                         }
                     }
@@ -3442,13 +3453,14 @@ func copy_managed_coverage(bodies:const GenericObjectBodies in F, units:const Na
 
 func write_graph_initializer(initializers:NativeInitializers in G, at:UInt64, progress:const ModuleProgressRows in R,
     initializer:UInt64, next_function:UInt64) -> void where {owner G, const owner R} {
-    initializers[at] <- make NativeInitializer {
-        ordinal <- initializer; retained <- progress[0:UInt64].initializer_retained;
-        actor_outcomes <- progress[0:UInt64].actor_outcomes;
-        command_only <- progress[0:UInt64].command_only_initializer;
-        fragments <- if (progress[0:UInt64].initializer_frame_words != 0:UInt64) { next_function } else { no_node() };
-        frame_words <- progress[0:UInt64].initializer_frame_words
-    }
+    val frame_words <- progress[0:UInt64].initializer_frame_words;
+    val fragments <- if (frame_words != 0:UInt64) { next_function } else { no_node() };
+    initializers[at].ordinal <- initializer;
+    initializers[at].retained <- progress[0:UInt64].initializer_retained;
+    initializers[at].actor_outcomes <- progress[0:UInt64].actor_outcomes;
+    initializers[at].command_only <- progress[0:UInt64].command_only_initializer;
+    initializers[at].fragments <- fragments;
+    initializers[at].frame_words <- frame_words;
 }
 
 proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgressRows in R,
