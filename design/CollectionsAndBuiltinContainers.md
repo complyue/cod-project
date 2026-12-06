@@ -2,9 +2,11 @@
 
 <a id="collections-and-builtin-containers"></a>
 
-Design revision 59 · 2026-12-06 · Source design draft
+Design revision 60 · 2026-12-06 · Source design draft
 
 ## Design authority
+
+R60 records the preferred function APIs of [bundled allocating collections](#storage-for-allocating-collections) under [P-879](DesignAuthorityRegistry.md#p-879). R59 is **continued** for instance capture, detached loans and the existing deque workload. [User decision](../CHANGELOG.md#h-reuse-procedure-in-function-20261206)
 
 R59 **continues** [P-878](DesignAuthorityRegistry.md#p-878) for the [existing booter deque](#bootstrap-linked-deque). Its two push methods acquire links through the instance’s captured manager. The zero-argument constructor, structural placement and detached pop loan continue. [Retrofit decision](../CHANGELOG.md#h-existing-collection-reuse-20261206)
 
@@ -150,6 +152,8 @@ The growable vector remains the planned bundled provider for append, logical len
 Separate list, queue and stack representations would duplicate operations already served here. The editor needs an occurrence's position in a pinned revision. A stable handle across unrelated edits or constant-time splicing would need another consumer. Call-scoped variadic packs support their declared item modes and ordered forwarding, with their existing call lifetime. They acquire no independent storage or structural mutation API. Matrix shapes, slicing rules and origins belong to the defining library. The dedicated exception batch retains its owning handoff. This edition introduces no general collection of independently owned elements. The telemetry example motivates a codec-specific experiment, with no additional bundled type.
 
 ### Storage for allocating collections
+
+Prefer `func` for the ordinary operations of bundled in-memory collections, including mutations through a writable receiver. A [procedural Reuse policy](SymbolicDynamicScope.md#reuse-operations-in-functions) can serve these methods.
 
 Implement each bundled collection that acquires storage with its placement-selected Reuse manager from its first delivery. Use its fixed `reuser` reference for the initial and replacement backing, entries and nodes that the collection itself acquires. In the destination collection’s methods, use `make … by self.reuser` or the equivalent through the destination receiver. Submit storage eligible for retirement to that same manager under the collection’s loan and publication rules. A fixed-storage view over an existing plotting column has no acquisition or retirement to perform. [Managed construction](ConstructionAndAcquisition.md#managed-backing-construction)
 
