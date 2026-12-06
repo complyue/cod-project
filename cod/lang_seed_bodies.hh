@@ -1745,7 +1745,11 @@ class BodyExtraction {
       bool guarded;
     };
     struct AggregateReturn { const Expression *site; Type destination; };
-    struct BorrowedReturn { const Expression *site; size_t owner; };
+    struct BorrowedReturn {
+      const Expression *site;
+      size_t owner;
+      bool regional;
+    };
     struct OwningOperandUse {
       const Expression *site;
       const ResultContract *result = nullptr;
@@ -2362,16 +2366,18 @@ class BodyExtraction {
            arithmetic_operation_name(method.operation)) && method.here.empty();
     }
 
-    static bool regional_bits_loan_result(const CheckedProgram &program, const CheckedMethod &method) {
+    static bool regional_place_result(const CheckedProgram &program, const CheckedMethod &method) {
       const auto &result = method.result;
-      return result.type && result.borrowed() && program.bits_payload(*result.type) &&
+      if (!result.type || !result.borrowed()) return false;
+      if (result.mode == ResultMode::borrowed_ref && reference_aggregate(program, *result.type)) return true;
+      return program.bits_payload(*result.type) &&
           (method.operation == "[]" ||
            (result.mode == ResultMode::borrowed_ref && result.type->kind == Type::sum));
     }
 
     static bool transports_ordinary_loan(const CheckedProgram &program, const CheckedMethod &method) {
       return ordinary_loan_callable(method) && method.result.type &&
-          (method.operation == "[]" || regional_bits_loan_result(program, method) ||
+          (method.operation == "[]" || regional_place_result(program, method) ||
            (method.result.mode == ResultMode::value &&
             (scalar_type(*method.result.type) || *method.result.type == Type::void_type ||
              (arithmetic_operation_name(method.operation) && program.bits_payload(*method.result.type)))));
@@ -2436,10 +2442,19 @@ class BodyExtraction {
       if (!contract.borrowed()) return takes_complete_value(expr, value, *contract.type);
       const auto owner = borrowed_result_owner(contract, expr.at);
       check_borrowed_result(contract, owner, value, expr.at);
-      exit.regional_borrowed_result = method_ && ordinary_loan_callable(*method_) &&
-          owner_placement(owner) == OwnerPlacement::region &&
+      exit.regional_borrowed_result = returns_regional_loan(contract, owner);
+    }
+
+    bool returns_regional_loan(const ResultContract &contract, size_t owner) const {
+      return method_ && ordinary_loan_callable(*method_) && owner_placement(owner) == OwnerPlacement::region &&
           ((contract.mode == ResultMode::borrowed_ref && contract.type->kind == Type::array) ||
-           regional_bits_loan_result(declarations(), *method_));
+           regional_place_result(declarations(), *method_));
+    }
+
+    BorrowedReturn prepare_borrowed_return(const Expression &site, const ResultContract &contract,
+                                           const Location &at) {
+      const auto owner = borrowed_result_owner(contract, at);
+      return {&site, owner, returns_regional_loan(contract, owner)};
     }
 
     static void check_borrowed_result(const ResultContract &contract, size_t owner,
@@ -4068,15 +4083,15 @@ class BodyExtraction {
       const bool array_result = result_owner && target.result.mode == ResultMode::borrowed_ref &&
           target.result.type && target.result.type->kind == Type::array;
       const bool static_array_result = array_result && owner == static_literal_owner && target.result.read_only;
-      const bool bits_region_result = result_owner && regional_bits_loan_result(program, target) &&
+      const bool placed_region_result = result_owner && regional_place_result(program, target) &&
           facts.owner_placement(owner) == OwnerPlacement::region;
       if (argument.type.kind == Type::raw_extent || (result_owner && target.result.fitted_extent()) ||
-          bits_region_result || (array_result && !static_array_result)) {
+          placed_region_result || (array_result && !static_array_result)) {
         expect(!deferred && !target.source->c_linkage && target.here.empty() &&
                facts.owner_placement(owner) == OwnerPlacement::region, at,
                "seed needs a synchronous bounded extent or array result in a selected region");
         loans.placements.emplace(input_owner(loan.role), OwnerPlacement::region);
-        if (array_result || bits_region_result) {
+        if (array_result || placed_region_result) {
           expect(ordinary_loan_callable(target), at, "seed needs an ordinary call for a regional borrowed result");
           loans.regional_borrowed_result = true;
         }
@@ -7167,14 +7182,15 @@ class BodyExtraction {
           placement == OwnerPlacement::region) {
         const auto &selection = ungrouped_expression(input);
         const auto &selected = body_.instance.operations.at(&selection);
-        const bool borrowed_bits_result = selected.callee && selected.borrowed_result && declarations().bits_payload(type);
+        const bool retained_call_result = selected.callee && selected.borrowed_result &&
+            (selected.regional_borrowed_result || declarations().bits_payload(type));
         const bool retained_selection = selection.kind == Kind::name && selected.binding &&
             (body_.instance.bindings.at(*selected.binding).retained_regional_target ||
              body_.instance.bindings.at(*selected.binding).regional_case_record);
         const bool regional_reference_field = !nullable &&
             ((fixed && type.kind == Type::array) || extraction_.reference_product(type)) &&
             selection.kind == Kind::field && selected.product_field && selected.regional_storage;
-        binding.retained_regional_target = text_type(type) || regional_array || borrowed_bits_result ||
+        binding.retained_regional_target = text_type(type) || regional_array || retained_call_result ||
             retained_selection || regional_reference_field ||
             (selection.kind == Kind::make_object && type.kind == Type::product && selected.regional_storage);
       }
@@ -10530,6 +10546,7 @@ class BodyExtraction {
         check_borrowed_result(result, returned.owner, source, returned.site->children.front()->at);
       auto operation = value_return(*result.type);
       operation.borrowed_result = true;
+      operation.regional_borrowed_result = returned.regional;
       add_operation(body.instance, *returned.site, std::move(operation));
       return Type::never;
     }
@@ -10889,7 +10906,7 @@ class BodyExtraction {
           if (construction || (loan_recipe_site(input) && scalar_recipe_site(input))) {
             require_executable_expression(item);
             const auto &contract = result_contract();
-            const BorrowedReturn returned{&item, borrowed_result_owner(contract, input.at)};
+            const auto returned = prepare_borrowed_return(item, contract, input.at);
             std::vector<OperandRecipe> recipes;
             const auto value = construction
                 ? bind_construction(input, AggregateTarget::object, recipes, {}, &*contract.type)
@@ -12898,7 +12915,7 @@ class BodyExtraction {
             if (const auto use = owning_operand_use(*outer))
               return remember(*outer, finish_owning_operand_use(*use, source));
             if (contract.borrowed() && (scalar_type(source.type) || inline_aggregate_type(source.type))) {
-              const BorrowedReturn returned{outer, borrowed_result_owner(contract, outer->at)};
+              const auto returned = prepare_borrowed_return(*outer, contract, outer->at);
               end.type = bind_borrowed_return(body_, contract, returned, source);
               return end;
             }
