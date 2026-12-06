@@ -21,7 +21,8 @@ using "./../syntax/ParserStorage.cod" CaseFieldMode { CaseFieldValue };
 using "./../syntax/ParserStorage.cod" HandleBindingSyntax { OwnHandleBinding, BorrowHandleBinding };
 using "./GenericBodyChecking.cod" {
     plan_generic_field_body, selected_generic_array, GenericManagedSite, GenericManagedSites, GenericObjectCounts, GenericObjectBodies, GenericObjectBody, GenericBodyPlan,
-    GenericBodyOperations, GenericBodyOperation { NoGenericOperation, ManagedClaimChoice, GenericFormalPlacement },
+    GenericBodyOperations, GenericBodyOperation { NoGenericOperation, ManagedClaimRequired, ManagedClaimChoice,
+        ManagedClaimCall, GenericFormalPlacement },
 };
 using "./GenericTypes.cod" { GenericMethodKey, GenericMethodEntry, GenericMethodEntries, equal_generic_methods, find_generic_method, intrinsic_array_declaration, type_argument_ordinal, same_type };
 using "./../graph/ModuleExportStorage.cod" {
@@ -227,7 +228,7 @@ using "./CaseSchemas.cod" {
         RegionReferenceInitializer, RegionLocalInitializer, RegionalArrayInitializer,
         ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer,
         StoredProductReference, StoredProductAlias, StoredRecordCaseReceiver, StoredExtentField, ProductMemberFormal, ProductRootInput,
-        PlacedProductMember, ProductMemberInitializer, ProductMemberField, ProductMemberRecordField, ProductRootReceiver }
+        PlacedProductMember, ProductMemberLocal, ProductMemberInitializer, ProductMemberField, ProductMemberRecordField, ProductRootReceiver }
 }
 using "./ExceptionPayload.cod" {
     CaughtFieldUses, CaughtFieldUse { CaughtField }, unknown_exception_field
@@ -15401,21 +15402,23 @@ func prepare_object_generic_keys(published:UInt64,
     return capacity
 }
 
-proc finish_object_generic_calls(nodes:const ExprNodes in N, links:const NameWork in L, rows:const ModuleInterfaces in I, published:UInt64,
+proc finish_object_generic_calls(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    revision:UInt64, node_count:UInt64, rows:const ModuleInterfaces in I, published:UInt64,
     local:const ModuleInterfaces in J, local_count:UInt64, products:const Products in M, arrays:const ArrayMembers in M, arguments:const TypeKeys in M, fields:const MemberFields in M,
     work:GenericCallWork in W, cases:const ConstructorCaseFacts in C, entries:const GenericMethodEntries in G, method_count:UInt64,
     requests:const GenericBodyRequests in Q, managed:GenericManagedSites in D, used:UInt64, published_arguments:const TypeKeys in G, published_fields:const GenericBodyOperations in G, base:UInt64,
     ref var bodies:GenericObjectBodies in P, ref var operations:GenericBodyOperations in P,
     ref var staged_arguments:TypeKeys in P,
     counts:GenericObjectCounts in P, facts:OperandFacts in F, report:OperandCheckResult in R) -> bool
-    where {const owner N, const owner L, const owner I, const owner J, const owner M, owner W, const owner C, const owner G, const owner Q, owner D, owner P, owner F, owner R} {
+    where {const owner N, const owner B, const owner L, const owner I, const owner J, const owner M, owner W, const owner C, const owner G, const owner Q, owner D, owner P, owner F, owner R} {
     if (work.calls == 0:UInt64 && work.inherited_used == 0:UInt64) return true;
     bodies = make GenericObjectBodies(used, make GenericObjectBody {
         method <- make GenericMethodEntry {
             key <- make GenericMethodKey {
                 interface_row <- no_node(); argument_first <- 0:UInt64; argument_past <- 0:UInt64
             };
-            ordinal <- no_node(); allocation <- no_node(); fields_first <- 0:UInt64; fields_past <- 0:UInt64
+            ordinal <- no_node(); allocation <- no_node(); fields_first <- 0:UInt64; fields_past <- 0:UInt64;
+            claims_first <- 0:UInt64; claims_past <- 0:UInt64
         };
         body <- make GenericBodyPlan {
             allocation <- no_node(); first_operation <- 0:UInt64; past_operation <- 0:UInt64;
@@ -15428,9 +15431,10 @@ proc finish_object_generic_calls(nodes:const ExprNodes in N, links:const NameWor
     ref bad = make UInt64 { no_node() };
     val capacity <- prepare_object_generic_keys(published, arguments, requests, used, facts, entries, method_count, published_arguments,
         base, selected, first, bodies, counts, bad);
-    if (capacity == no_node() || work.inherited_used >= no_node() - capacity)
+    if (capacity == no_node() || work.inherited_used >= no_node() - capacity ||
+        used >= no_node() - capacity - work.inherited_used)
         return operand_problem(report, bad, unsupported_generic_type());
-    operations = make GenericBodyOperations(capacity + work.inherited_used, make NoGenericOperation {}) in P;
+    operations = make GenericBodyOperations(capacity + work.inherited_used + used, make NoGenericOperation {}) in P;
     staged_arguments = make TypeKeys(counts.argument_used, make TypeKey {
         category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
     }) in P;
@@ -15439,7 +15443,9 @@ proc finish_object_generic_calls(nodes:const ExprNodes in N, links:const NameWor
 
     if (!apply_prepared_generic_calls(nodes, links, work, cases, entries, method_count, published_fields, bodies, operations, selected, facts, report))
         return false;
-    return finish_inherited_claims(work, entries, method_count, bodies, selected, operations, counts, facts, report)
+    if (!finish_inherited_claims(work, entries, method_count, bodies, selected, operations, counts, facts, report)) return false;
+    return record_managed_call_coverage(nodes, names, links, cases, facts, revision, node_count, work, requests, used,
+        entries, method_count, published_fields, bodies, operations, selected, counts)
 }
 
 func finish_inherited_claims(work:const GenericCallWork in W, entries:const GenericMethodEntries in G, method_count:UInt64,
@@ -15533,6 +15539,10 @@ func complete_object_generic_bodies(rows:const ModuleInterfaces in I, published:
                     bodies[group].method.allocation <- completed.allocation;
                     bodies[group].method.fields_first <- completed.past_operation;
                     bodies[group].method.fields_past <- completed.fields_past;
+                    if (requests[request].managed_first != requests[request].managed_past) {
+                        bodies[group].method.claims_first <- completed.first_operation;
+                        bodies[group].method.claims_past <- completed.past_operation
+                    };
                     counts.field_used <- counts.field_used + (completed.fields_past - completed.past_operation);
                     bodies[group].body.allocation <- completed.allocation;
                     bodies[group].body.first_operation <- completed.first_operation;
@@ -15548,6 +15558,255 @@ func complete_object_generic_bodies(rows:const ModuleInterfaces in I, published:
         };
     };
     (counts.argument_used <- argument_next):void
+}
+
+data ManagedCallFinding {
+    needed:bool, full_composition:bool, missing_module:UInt64, missing_identity:UInt64,
+    line:UInt64, column:UInt64,
+}
+
+func direct_capture_locals(nodes:const ExprNodes in N, names:const NameBindings in B,
+    binding:UInt64, owner_site:UInt64, used:UInt64, revision:UInt64)
+    -> bool where {const owner N, const owner B} {
+    val definition <- enclosing_callable(nodes, names, names[binding].scope);
+    if (definition >= used || enclosing_callable(nodes, names, names[owner_site].scope) != definition) return false;
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
+    ref tail = make UInt64 { no_node() };
+    val form <- inspect_callable(nodes, revision, used, definition, callable);
+    if ((form != ModuleCallable && form != CEntry) ||
+        is_scope_block(nodes, callable.body) || !block_tail(nodes, revision, used, callable.body, tail)) return false;
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
+    val binding_seen <- false;
+    val owner_seen <- false;
+    val item <- tail;
+    for (unused in 0:UInt64 .. used) {
+        if (item == no_node()) return binding_seen && owner_seen;
+        if (inspect_sequence_entry(nodes, revision, used, item, entry) != BlockSequence) return false;
+        if (entry.item == binding) { (binding_seen <- true):void };
+        if (entry.item == owner_site) { (owner_seen <- true):void };
+        if (binding_seen && owner_seen) return true;
+        (item <- entry.previous):void
+    };
+    return false
+}
+
+func unchanged_capture_binding(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, facts:const OperandFacts in F, binding:UInt64, used:UInt64, revision:UInt64)
+    -> bool where {const owner N, const owner B, const owner L, const owner F} {
+    ref assignment = make AssignmentSites { destination <- no_node(); input <- no_node(); operator_at <- 0:UInt64 };
+    val actual <- no_node();
+    for (site in binding + 1:UInt64 .. used) {
+        if (facts[site].kind == generic_member_loan() &&
+            inspect_assignment(nodes, revision, used, site, assignment) == PlaceRebind &&
+            names[assignment.destination].declaration == binding) return false;
+        if (links[site].imported_ref_slot || checked_ref_argument(nodes, site)) {
+            actual <- (ordinary_argument_value(nodes, used, revision, site)):UInt64;
+            if (actual < used && names[actual].declaration == binding) return false
+        }
+    };
+    return true
+}
+
+func has_managed_call_arm(claims:const GenericBodyOperations in C, first:UInt64, past:UInt64,
+    module:UInt64, identity:UInt64) -> bool where {const owner C} {
+    for (arm in first .. past) {
+        if (case claims[arm] of {
+            ManagedClaimChoice { val origin <- module, val target <- identity, } -> origin == module && target == identity;
+            _ -> false
+        }) return true
+    };
+    return false
+}
+
+func captured_call_binding(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    cases:const ConstructorCaseFacts in C, facts:const OperandFacts in F, used:UInt64, revision:UInt64, value:UInt64)
+    -> UInt64 where {const owner N, const owner B, const owner L, const owner C, const owner F} {
+    if (value >= used || names[value].kind != local_binding()) return no_node();
+    ref local = make LocalBindingSites { binding <- no_node(); initializer <- no_node();
+        mode <- (ReferenceLocal:LocalMode); declaration_const <- false };
+    val binding <- names[value].declaration;
+    for (unused in 0:UInt64 .. value) {
+        if (binding >= value || !unchanged_capture_binding(nodes, names, links, facts, binding, used, revision)) return no_node();
+        if (case cases[binding] of { ProductMemberLocal -> true; _ -> false }) return binding;
+        if (!inspect_local_binding(nodes, revision, used, binding, local) || local.mode != ReferenceLocal ||
+            names[local.initializer].kind != local_binding() || names[local.initializer].declaration >= binding) return no_node();
+        (binding <- names[local.initializer].declaration):void
+    };
+    return no_node()
+}
+
+func check_captured_call_claim(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    cases:const ConstructorCaseFacts in C, facts:const OperandFacts in F, used:UInt64, revision:UInt64, module:UInt64,
+    value:UInt64, claims:const GenericBodyOperations in G, first:UInt64, past:UInt64,
+    finding:ManagedCallFinding in R)
+    -> bool where {const owner N, const owner B, const owner L, const owner C, const owner F, const owner G, owner R} {
+    val binding <- captured_call_binding(nodes, names, links, cases, facts, used, revision, value);
+    if (binding == no_node()) return false;
+    val construction <- case cases[binding] of { ProductMemberLocal { val construction <-, } -> construction; _ -> no_node() };
+    if (construction >= binding) return false;
+    val owner_site <- no_node();
+    val root <- case cases[construction] of {
+        PlacedProductMember { val actual_owner <- owner_site, val root <-, } -> { owner_site <- actual_owner; root };
+        _ -> no_node()
+    };
+    if (owner_site >= construction || root >= construction || !fixed_generic_region(cases, owner_site) ||
+        !direct_capture_locals(nodes, names, binding, owner_site, used, revision)) return false;
+    val field <- case cases[root] of {
+        RegionRootField { val owner <- owner_site, val field <-, val stored <-, val value_type <-, }
+            | owner == owner_site && stored && value_type.kind == abstract_type_binding() -> field;
+        _ -> no_node()
+    };
+    if (field == no_node()) return false;
+    val acquisition <- case cases[owner_site] of { RegionLocalAcquisition { val input <-, } -> input; _ -> no_node() };
+    val initial_past <- no_node();
+    val initial_first <- case cases[acquisition] of {
+        DirectRegionAcquisition { val first_initializer <-, val last_initializer <-, } -> {
+            initial_past <- last_initializer + 1:UInt64;
+            (first_initializer)
+        };
+        _ -> no_node()
+    };
+    if (initial_first >= initial_past || initial_past > acquisition) return false;
+    val initialized <- false;
+    val concrete_module <- no_node();
+    val concrete_identity <- no_node();
+    for (item in initial_first .. initial_past) {
+        case cases[item] of {
+            RegionReferenceInitializer { val place <- acquisition, val slot <- field, val value_type <-, }
+                | place == acquisition && slot == field -> {
+                if (value_type.kind != record_type()) return false;
+                initialized <- true;
+                concrete_module <- if (value_type.defining_module == 0:UInt64) { module } else { (value_type.defining_module) };
+                (concrete_identity <- value_type.identity):void
+            };
+            RegionLocalInitializer { val place <- acquisition, } | place == acquisition -> { return false };
+            _ -> {}
+        };
+        if (concrete_identity != no_node() && !has_managed_call_arm(claims, first, past, concrete_module, concrete_identity)) {
+            finding.missing_module <- concrete_module;
+            finding.missing_identity <- concrete_identity;
+            return true
+        }
+    };
+    if (!initialized) return false;
+    ref assignment = make AssignmentSites { destination <- no_node(); input <- no_node(); operator_at <- 0:UInt64 };
+    val definition <- enclosing_callable(nodes, names, names[binding].scope);
+    val prior <- false;
+    for (site in owner_site + 1:UInt64 .. used) {
+        # A direct placement only follows earlier statements in this
+        # invocation. A nested callable can run before its written position.
+        prior <- site < construction || names[site].scope != names[binding].scope;
+        if (prior && facts[site].kind == owned_region_value() && facts[site].owner == owner_site &&
+            (site < construction || enclosing_callable(nodes, names, names[site].scope) != definition)) return false;
+        if (prior && (case cases[site] of {
+            RegionLocalTransfer { val source <-, } -> region_identity(names, source) == owner_site;
+            _ -> false
+        }) && (site < construction || enclosing_callable(nodes, names, names[site].scope) != definition)) return false;
+        if (prior && facts[site].kind == abstract_root_loan() &&
+            inspect_assignment(nodes, revision, used, site, assignment) == PlaceRebind &&
+            (case cases[assignment.destination] of {
+                RegionRootField { val owner <- owner_site, val slot <- field, } ->
+                    region_identity(names, owner) == owner_site && slot == field;
+                _ -> false
+            }) && (site < construction || enclosing_callable(nodes, names, names[site].scope) != definition)) {
+            if (facts[assignment.input].kind != source_product_loan()) return false;
+            concrete_module <- facts[assignment.input].identity_module;
+            if (concrete_module == 0:UInt64) { (concrete_module <- module):void };
+            (concrete_identity <- facts[assignment.input].identity):void;
+            if (concrete_identity == no_node()) return false;
+            if (!has_managed_call_arm(claims, first, past, concrete_module, concrete_identity)) {
+                finding.missing_module <- concrete_module;
+                finding.missing_identity <- concrete_identity;
+                return true
+            }
+        }
+    };
+    return true
+}
+
+func check_managed_call(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    cases:const ConstructorCaseFacts in C, facts:const OperandFacts in F, used:UInt64, revision:UInt64,
+    module:UInt64, request:const GenericBodyRequest in Q, ordinary:bool, claims:const GenericBodyOperations in G,
+    first:UInt64, past:UInt64, finding:ManagedCallFinding in R)
+    -> bool where {const owner N, const owner B, const owner L, const owner C, const owner F, const owner Q, const owner G, owner R} {
+    val argument <- no_node();
+    for (site in first .. past) {
+        case claims[site] of {
+            ManagedClaimRequired { val formal <-, val line <-, val column <-, val choices <-, } -> {
+                if (choices == 0:UInt64 || choices >= past - site) return false;
+                (finding.needed <- true):void;
+                if (!ordinary || formal == no_node()) {
+                    (finding.full_composition <- true):void
+                } else {
+                    argument <- request.argument;
+                    for (unused in 0:UInt64 .. formal) {
+                        if (argument < used) { (argument <- links[argument].next):void }
+                    };
+                    if (!check_captured_call_claim(nodes, names, links, cases, facts, used, revision, module,
+                        ordinary_argument_value(nodes, used, revision, argument), claims, site + 1:UInt64,
+                        site + 1:UInt64 + choices, finding)) {
+                        (finding.full_composition <- true):void
+                    };
+                    if (finding.missing_identity != no_node()) {
+                        finding.line <- line;
+                        finding.column <- column;
+                        return true
+                    }
+                }
+            };
+            _ -> {}
+        }
+    };
+    return true
+}
+
+func record_managed_call_coverage(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    cases:const ConstructorCaseFacts in C, facts:const OperandFacts in F, revision:UInt64, used:UInt64,
+    work:const GenericCallWork in W, requests:const GenericBodyRequests in Q, count:UInt64,
+    entries:const GenericMethodEntries in G, method_count:UInt64, published:const GenericBodyOperations in G,
+    bodies:const GenericObjectBodies in P, operations:GenericBodyOperations in P, selected:const GenericContractSelections in K,
+    counts:GenericObjectCounts in P) -> bool
+    where {const owner N, const owner B, const owner L, const owner C, const owner F,
+        const owner W, const owner Q, const owner G, owner P, const owner K} {
+    ref finding = make ManagedCallFinding {
+        needed <- false; full_composition <- false; missing_module <- no_node(); missing_identity <- no_node();
+        line <- 0:UInt64; column <- 0:UInt64
+    };
+    val method <- no_node();
+    val choice <- no_node();
+    val ok <- false;
+    val ordinary <- false;
+    val at <- counts.used;
+    for (call in 0:UInt64 .. count) {
+        choice <- selected[call];
+        if (choice == no_node()) return false;
+        finding.needed <- false;
+        finding.full_composition <- false;
+        finding.missing_identity <- no_node();
+        ordinary <- call < work.calls && !requests[call].inherited;
+        if (choice < method_count) {
+            method <- entries[choice].ordinal;
+            (ok <- check_managed_call(nodes, names, links, cases, facts, used, revision, work.module, requests[call],
+                ordinary, published, entries[choice].claims_first, entries[choice].claims_past, finding)):void
+        } else {
+            choice <- choice - method_count;
+            method <- bodies[choice].method.ordinal;
+            (ok <- check_managed_call(nodes, names, links, cases, facts, used, revision, work.module, requests[call],
+                ordinary, operations, bodies[choice].method.claims_first, bodies[choice].method.claims_past, finding)):void
+        };
+        if (!ok) return false;
+        if (finding.needed) {
+            if (at >= operations.size) return false;
+            operations[at] <- make ManagedClaimCall {
+                method <- method; full_composition <- finding.full_composition;
+                missing_module <- finding.missing_module; missing_identity <- finding.missing_identity;
+                line <- finding.line; column <- finding.column
+            };
+            (at <- at + 1:UInt64):void
+        }
+    };
+    (counts.claim_calls <- at - counts.used):void;
+    return true
 }
 
 func apply_prepared_generic_calls(nodes:const ExprNodes in N, links:const NameWork in L, work:GenericCallWork in W,
@@ -19825,7 +20084,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
             member_fields, generic, cases, prepared, managed, request_count, generic.field_capacity + extra_fields, facts, report))
             return false
     } else {
-        if (!finish_object_generic_calls(nodes, links, interfaces, published, local, local_count, products, arrays, arguments,
+        if (!finish_object_generic_calls(nodes, names, links, tree.revision, tree.used, interfaces, published, local, local_count, products, arrays, arguments,
             member_fields, generic, cases, entries, method_count, prepared, managed, request_count, published_arguments, published_fields,
             method_base, bodies, operations, staged_arguments, counts, facts, report)) return false
     };
