@@ -75,7 +75,7 @@ using "./../semantics/GenericBodyChecking.cod" {
     GenericPlace, GenericWord, GenericIndexedPlace, GenericElementSource,
     GenericElementSource { IndexedElementSource, BorrowedElementSource },
     GenericObjectBodies, GenericBodyOperations, GenericBodyOperation { NoGenericOperation,
-        AllocateGenericProduct, AllocateGenericRecord, TransferGenericOffer, EraseGenericArray, StoreGenericRecordPointer, RetainGenericLoan, ConstructGenericManagedArray, ManagedClaimChoice, BindGenericPointer, TransferGenericValue, AccessGenericOffer, ReadGenericControlWord, SaveGenericWord, RaiseGenericBounds, RunGenericRange, TransferGenericElement, ReturnGenericElement, SelectGenericComparison, SelectGenericPointer, SelectGenericFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
+        AllocateGenericProduct, AllocateGenericRecord, TransferGenericOffer, EraseGenericArray, StoreGenericRecordPointer, RetainGenericLoan, ConstructGenericManagedArray, ManagedClaimChoice, BindGenericPointer, InvokeGenericLoanCall, TransferGenericValue, AccessGenericOffer, ReadGenericControlWord, SaveGenericWord, RaiseGenericBounds, RunGenericRange, TransferGenericElement, ReturnGenericElement, SelectGenericComparison, SelectGenericPointer, SelectGenericFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
     },
 };
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFacts;
@@ -7022,6 +7022,31 @@ func lower_generic_managed_array(operations:const GenericBodyOperations in O, co
     close_manager_scope(code, plan, state, controller, scope, abandoned, outer_failure, outer_actor)
 }
 
+func lower_generic_loan_call(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    frame:const GenericFrame in F, first:const GenericPlace in A, second:const GenericPlace in A,
+    callee:UInt64, owner_formal:UInt64, first_locator:bool, second_locator:bool, pass_owner:bool) -> void
+    where {owner C, owner P, owner R, const owner F, const owner A} {
+    val controller <- generic_controller(frame, owner_formal);
+    if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+    val receiver <- lower_generic_place(code, plan, state, frame, first);
+    val input <- lower_generic_place(code, plan, state, frame, second);
+    val first_word <- if (first_locator) { generic_reference(code, plan, state, receiver, controller, true) } else { receiver };
+    val second_word <- if (second_locator) { generic_reference(code, plan, state, input, controller, true) } else { input };
+    val view <- no_node();
+    if (pass_owner) {
+        view <- new_slot(plan);
+        val unused_chain <- new_slot(plan);
+        emit(code, plan, word_constant(), unused_chain, 0:UInt64);
+        write_storage_owner_view(code, plan, view, controller, unused_chain)
+    };
+    emit(code, plan, pass_argument(), first_word, 0:UInt64);
+    if (pass_owner) { emit(code, plan, pass_argument(), view, 0:UInt64) };
+    emit(code, plan, pass_argument(), second_word, 0:UInt64);
+    val completion <- new_slot(plan);
+    command(code, plan, invoke_function(), callee, completion, call_category(), call_site());
+    propagate_invocation_failure(code, plan, state, completion, no_node())
+}
+
 func lower_generic_operations(operations:const GenericBodyOperations in O,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, frame:const GenericFrame in F,
     first:UInt64, past:UInt64) -> void where {const owner O, owner C, owner P, owner R, const owner F} {
@@ -7036,6 +7061,10 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
         if (at == past || !state.live || plan.diagnostic != 0:UInt8) return;
         next <- at + 1:UInt64;
         case operations[at] of {
+            InvokeGenericLoanCall { val callee <-, val first <-, val second <-, val owner_formal <-,
+                val first_locator <-, val second_locator <-, val pass_owner <-, } ->
+                lower_generic_loan_call(code, plan, state, frame, first, second, callee, owner_formal,
+                    first_locator, second_locator, pass_owner);
             AllocateGenericProduct { val slot <-, val words <-, val owner_role <-, val source_offset <-,
                 val size32 <-, val align32 <-, val size64 <-, val align64 <-, } ->
                 lower_generic_allocation(code, plan, state, frame, slot, words, owner_role, source_offset,

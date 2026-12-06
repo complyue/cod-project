@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Share the prepared vector handoff
+
+<a id="k-vector-prepared-handoff-20261206"></a>
+**K-VECTOR-PREPARED-HANDOFF-20261206.** Filled and raw bundled growth now submit the prepared whole-array extent through the same CoD Offers procedure after publishing the replacement. The checked generic call retains both actual-owner selections across growth and resolves the private method from its defining contract. The seed's direct shallow array handoff uses the same CoD submission and also admits the bundled `noreuse` policy. The linked mixed-root and VisitSlot cases exercise both widths, captured instances, actual relocation and independent reservation refusals. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#bounded-regional-array-fit)
+
 ## 2026-12-06 — Retain an invalid filesystem component until path use
 
 <a id="h-invalid-path-component-20261206"></a>

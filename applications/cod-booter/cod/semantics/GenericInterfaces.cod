@@ -33,7 +33,7 @@ using "./../syntax/ParserStorage.cod" {
 using "./NameResolution.cod" {
     NameBindings, NameWork, builtin_type_kind, builtin_void, builtin_u64, type_parameter_binding, type_application_binding, product_application_binding,
     generic_product_binding, generic_array_binding, array_application_binding, applied_array_binding, raw_array_fill, intrinsic_array_family, builtin_u32, closed_array_binding, closed_product_binding,
-    generic_method_binding, generic_constructor_binding, owner_binding, layout_nbytes_spelling, layout_alignment_spelling, size_member_spelling,
+    generic_method_binding, generic_constructor_binding, callable_binding, owner_binding, layout_nbytes_spelling, layout_alignment_spelling, size_member_spelling,
     unsupported_generic_export, formal_binding, loop_index, lexical_owner, local_binding, find_named_field, record_type, ordinary_selection,
 };
 using "./ExceptionTypes.cod" { bounds_constructor_callee, first_bounds_argument };
@@ -51,7 +51,7 @@ using "./../graph/ModuleExportStorage.cod" {
     InterfacePayload { NoInterfacePayload, GenericProduct, GenericArray, GenericCallable, ClosedMemberTerm, RecipeParameter, RecipeOwner,
         RecipeRequiredRoot,
         RecipeFormal, RecipeField, RecipeResult, RecipeBuiltin, RecipeNominal, RecipeTypeParameter, RecipeApplication,
-        RecipeNullInitializer, RecipeReturnNull,
+        RecipeNullInitializer, RecipeReturnNull, RecipeBodyLoanCall,
         RecipeBodyOperand, RecipeBodyOfferField, RecipeBodyRawTarget, RecipeBodyPointerLocal, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyRetain, RecipeBodyManagedArray, RecipeManagedClaim, RecipeBodyMake, RecipeBodyMakeOffer, RecipeBodyNominalField, RecipeBodyNominalStore, RecipeBodyInitialize, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyRefArm, RecipeBodyEnd, RecipeBodyFitCase, RecipeBodyExtentReturn, RecipeBodyCompare, RecipeBodyWord, RecipeBodyU64Assertion, RecipeBodyWordProjection, RecipeBodyWordLocal, RecipeBodyBoundsRaise, RecipeBodyRange, RecipeBodyIndexedTransfer, RecipeBodyIndexedReturn, RecipeBodyIndex },
 };
 
@@ -939,6 +939,40 @@ func append_body_store(source:const SourceBytes in S, nodes:const ExprNodes in N
     }) && append_body_operand(source, nodes, names, work, interfaces, writer, assignment.input)
 }
 
+func append_body_loan_call(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
+    work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, at:UInt64) -> bool
+    where {const owner S, const owner N, const owner B, const owner L, owner I, owner W} {
+    if (writer.fitted_claim == no_node()) return false;
+    ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    if (inspect_invocation(nodes, writer.revision, writer.used, at, call) != OrdinaryInvocation ||
+        call.callee >= writer.used || names[call.callee].kind != callable_binding()) return false;
+    val definition <- names[call.callee].declaration;
+    if (definition >= writer.used || names[definition].declaration != definition ||
+        work[definition].next_method != no_node()) return false;
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    ref result = make UInt64 { no_node() };
+    ref signature = make SignatureSites {
+        previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
+    };
+    if (inspect_callable(nodes, writer.revision, writer.used, definition, callable) != ModuleCallable ||
+        callable.function_form || !find_signature_clause(nodes, writer.revision, writer.used, callable.signature,
+            ValueResultClause, result) || result >= writer.used ||
+        inspect_signature(nodes, writer.revision, writer.used, result, signature) != ValueResultClause ||
+        signature.annotation >= writer.used || names[signature.annotation].kind != builtin_void()) return false;
+    ref first = make UInt64 { no_node() };
+    if (!first_sequence_entry(nodes, writer.revision, writer.used, call.arguments, ArgumentSequence, first) ||
+        first >= writer.used || work[first].next != call.arguments || first == call.arguments ||
+        checked_ref_argument(nodes, first) || checked_ref_argument(nodes, call.arguments)) return false;
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    if (inspect_sequence_entry(nodes, writer.revision, writer.used, first, entry) != ArgumentSequence) return false;
+    val receiver <- entry.item;
+    if (inspect_sequence_entry(nodes, writer.revision, writer.used, call.arguments, entry) != ArgumentSequence) return false;
+    return append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyLoanCall {
+        definition <- definition
+    }) && append_body_operand(source, nodes, names, work, interfaces, writer, receiver) &&
+        append_body_operand(source, nodes, names, work, interfaces, writer, entry.item)
+}
+
 func append_fit_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W,
     subject:UInt64, missing:const CaseArmSites in C, present:const CaseArmSites in C, depth:UInt64) -> bool
@@ -1288,7 +1322,8 @@ func append_body_block(source:const SourceBytes in S, nodes:const ExprNodes in N
                     if (!append_body_range(source, nodes, names, selected, work, interfaces, writer, at, range, depth))
                         return false
                 } else {
-                    if (!append_body_store(source, nodes, names, selected, work, interfaces, writer, at, work[item].next != no_node()))
+                    if (!append_body_loan_call(source, nodes, names, work, interfaces, writer, at) &&
+                        !append_body_store(source, nodes, names, selected, work, interfaces, writer, at, work[item].next != no_node()))
                         return false
                 } } }
             };

@@ -91,7 +91,12 @@ export proc grow_filled(destination:vector[E, I] in O, count:UInt64, initial:con
         (destination.cells = replacement):void;
         (destination.extent.span = replacement : raw ptr void in O):void;
         case manager of {
-            ref offered:Offers in O -> { (offered.retired = staged):void };
+            ref offered:Offers in O -> {
+                case staged of {
+                    null -> {}
+                    ref prepared:SavedExtent in O -> { submit_vector_spare(offered, prepared) }
+                }
+            };
             _ -> {}
         }
     };
@@ -116,7 +121,12 @@ export proc grow_unfilled(destination:vector[E, I] in O, count:UInt64) -> void
         (destination.cells = replacement):void;
         (destination.extent.span = replacement : raw ptr void in O):void;
         case manager of {
-            ref offered:Offers in O -> { (offered.retired = staged):void };
+            ref offered:Offers in O -> {
+                case staged of {
+                    null -> {}
+                    ref prepared:SavedExtent in O -> { submit_vector_spare(offered, prepared) }
+                }
+            };
             _ -> {}
         }
     };

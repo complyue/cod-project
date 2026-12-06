@@ -1,7 +1,7 @@
 using "./CaseSchemas.cod" published_erased_offer_field;
 using "./DeclarationTypes.cod" brand_backing;
 using "./NameResolution.cod" abstract_type_binding;
-using "./NameResolution.cod" { NameWork, builtin_u8, builtin_u32, builtin_u64, numeric_brand_type, builtin_void, builtin_f32, builtin_f64, record_type, source_call_scalar };
+using "./NameResolution.cod" { NameWork, builtin_u8, builtin_u32, builtin_u64, numeric_brand_type, builtin_void, builtin_f32, builtin_f64, record_type, source_call_scalar, callable_binding };
 using "./../syntax/ParserStorage.cod" { no_node, ComparisonRelation, FormalMode, FormalMode { ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal } };
 using "./GenericTypes.cod" {
     Products, ArrayMembers, TypeKeys, TypeKey, MemberFields, MemberField, TypeCategory,
@@ -10,14 +10,14 @@ using "./GenericTypes.cod" {
     matches_member_application, find_member_field, type_argument_ordinal, array_recipe_past, array_recipe_body,
 };
 using "./../graph/ModuleExportStorage.cod" {
-    InterfaceRow,
+    InterfaceRow, ModuleInterfaceRow, InterfaceCallableKind { CheckedProcedure },
     ModuleInterfaces, sum_type, find_interface, generic_array_interface, generic_recipe_arity,
     AggregateStorage { CoDBitsAggregate },
     RecipeExtentPart, RecipeExtentPart { NoExtentPart, ExtentBytes, PrefixBytes, LeftoverBytes },
     RecipeResultMode { ValueRecipe, ReferenceRecipe, PointerRecipe, FittedRecipe },
     InterfacePayload { RecipeParameter, RecipeApplication, RecipeTypeParameter, RecipeBuiltin, RecipeNominal,
         RecipeFormal, RecipeOwner, RecipeResult, RecipeBodyOperand, RecipeBodyOfferField, RecipeBodyRawTarget, RecipeBodyPointerLocal, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyRetain, RecipeBodyManagedArray, RecipeBodyMake, RecipeBodyMakeOffer, RecipeBodyNominalField, RecipeBodyNominalStore, RecipeBodyInitialize, RecipeBodyStore,
-        RawExtentField, RecordReferenceField, RecordConformance,
+        RawExtentField, RecordReferenceField, RecordConformance, RecipeBodyLoanCall,
         RecipeBodyCase, RecipeBodyCompare, RecipeBodyWord, RecipeBodyU64Assertion, RecipeBodyWordProjection, RecipeBodyWordLocal, RecipeBodyBoundsRaise, RecipeBodyRange, RecipeBodyIndexedTransfer, RecipeBodyIndexedReturn, RecipeBodyIndex, RecipeBodyFitCase, RecipeBodyExtentReturn, RecipeBodyReturn, RecipeBodyRefArm, RecipeBodyEnd },
 };
 
@@ -104,6 +104,10 @@ export data GenericBodyOperation =
         line:UInt64, column:UInt64,
     } |
     BindGenericPointer { destination:GenericPlace, input:GenericPlace, } |
+    InvokeGenericLoanCall {
+        callee:UInt64, first:GenericPlace, second:GenericPlace, owner_formal:UInt64,
+        first_locator:bool, second_locator:bool, pass_owner:bool,
+    } |
     TransferGenericValue { destination:GenericPlace, input:GenericPlace, type:TypeKey, words:UInt64, } |
     ReadGenericControlWord { slot:UInt64, input:GenericPlace, array_count:bool, } |
     SaveGenericWord { slot:UInt64, input:GenericWord, } |
@@ -807,7 +811,10 @@ func finish_body_case(rows:const ModuleInterfaces in I, type_interfaces:const Mo
             subject.owner_formal == no_node()) return false;
         (values[subject.owner_formal].layout_owner <- true):void
     } else {
-        if (subject.category != ConcreteProductType || subject.mode != PointerFormal) return false
+        val regional_record <- subject.category == NonBitsNominal && subject.type_kind == record_type() &&
+            subject.owner_formal != no_node();
+        if ((subject.category != ConcreteProductType && !regional_record) || subject.mode != PointerFormal) return false;
+        if (regional_record) { (values[subject.owner_formal].placement_owner <- true):void }
     };
     val incoming <- cursor.values;
     val branch <- cursor.operations;
@@ -1806,6 +1813,53 @@ func finish_body_nominal_store(rows:const ModuleInterfaces in I, products:const 
     return true
 }
 
+func matches_generic_loan(formal:const ModuleInterfaceRow in I, selected:const BodyValue in V) -> bool
+    where {const owner I, const owner V} {
+    return formal.field_mode == ReferenceFormal && !formal.source_allocates &&
+        formal.owner_role == 0:UInt64 && (formal.target_readonly != 0:UInt8 || !selected.readonly) &&
+        formal.type_identity == selected.identity && formal.type_module == selected.module &&
+        selected.category == NonBitsNominal && selected.type_kind == record_type() &&
+        selected.mode == ReferenceFormal && selected.raw_target == (NotRaw:RawBodyTarget) &&
+        selected.owner_formal != no_node() && selected.slot != no_node()
+}
+
+func finish_body_loan_call(interfaces:const ModuleInterfaces in I, fields:const MemberFields in F,
+    values:BodyValues in V, cursor:BodyCursor in C, operations:GenericBodyOperations in P,
+    module:UInt64, definition:UInt64, first:const BodyValue in R, second:const BodyValue in S) -> bool
+    where {const owner I, const owner F, owner V, owner C, owner P, const owner R, const owner S} {
+    val head <- find_interface(interfaces, cursor.type_interfaces_count, module, definition);
+    if (head == (no_node()):InterfaceRow || interfaces[head].entry_count != 2:UInt64 ||
+        interfaces[head].interface_kind != callable_binding() || interfaces[head].callable_kind != CheckedProcedure ||
+        interfaces[head].failure_identity != no_node() ||
+        interfaces[head].has_here != 0:UInt8 || interfaces[head].path_policy_module != 0:UInt64) return false;
+    val receiver <- (head:UInt64 + 1:UInt64):InterfaceRow;
+    val payload <- (head:UInt64 + 2:UInt64):InterfaceRow;
+    if (!matches_generic_loan(interfaces[receiver], first) || !matches_generic_loan(interfaces[payload], second) ||
+        first.owner_formal != second.owner_formal || interfaces[payload].native_passes_owner != 0:UInt8)
+        return false;
+    (values[first.owner_formal].placement_owner <- true):void;
+    if (cursor.emit_operations) {
+        if (interfaces[head].native_function == no_node() || cursor.operations >= operations.size) return false;
+        ref receiver_place = make GenericPlace {
+            slot <- no_node(); offset <- no_node(); offset32 <- no_node(); offset64 <- no_node(); scalar_bytes <- 0:UInt64;
+            owner_formal <- no_node(); indirect <- false; address <- false; nullable <- false; required_reference_extent <- 0:UInt64
+        };
+        ref payload_place = make GenericPlace {
+            slot <- no_node(); offset <- no_node(); offset32 <- no_node(); offset64 <- no_node(); scalar_bytes <- 0:UInt64;
+            owner_formal <- no_node(); indirect <- false; address <- false; nullable <- false; required_reference_extent <- 0:UInt64
+        };
+        if (!record_generic_place(fields, first, receiver_place, false, true) ||
+            !record_generic_place(fields, second, payload_place, false, true)) return false;
+        operations[cursor.operations] <- make InvokeGenericLoanCall {
+            callee <- interfaces[head].native_function; first <- receiver_place; second <- payload_place;
+            owner_formal <- first.owner_formal; first_locator <- interfaces[receiver].storage_locator;
+            second_locator <- interfaces[payload].storage_locator; pass_owner <- interfaces[receiver].native_passes_owner != 0:UInt8
+        };
+        (cursor.operations <- cursor.operations + 1:UInt64):void
+    };
+    return true
+}
+
 func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const ModuleInterfaces in J, type_work:const NameWork in H, products:const Products in M,
     arrays:const ArrayMembers in M, arguments:const TypeKeys in M, fields:const MemberFields in M,
     values:BodyValues in V, cursor:BodyCursor in C,
@@ -1943,6 +1997,12 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
                     if (!legal_body_return(result, input) || !record_generic_return(fields, input, operations, cursor)) return false
                 } };
                 (cursor.normal <- false):void
+            };
+            RecipeBodyLoanCall { val definition <-, } -> {
+                if (!read_body_operand(rows, products, fields, values, cursor, false, false, destination) ||
+                    !read_body_operand(rows, products, fields, values, cursor, false, false, input) ||
+                    !finish_body_loan_call(type_interfaces, fields, values, cursor, operations,
+                        rows[row:InterfaceRow].defining_module, definition, destination, input)) return false
             };
             RecipeBodyStore { val binding <-, val field <-, val transfer <-, } -> {
                 if (!read_body_place(products, fields, values, cursor.values, binding, field, false, !transfer, destination) ||

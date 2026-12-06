@@ -2801,9 +2801,10 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         products = member_products; arrays = array_members; arguments = member_arguments; fields = member_fields;
         imported_fields = imported_fields
     };
+    val fitted_claim <- managed_vector_claim(views, result.frontend.tree.root);
     val generic_prefix <- stage_generic_interfaces(source, nodes, names, selected, work, staged_interfaces,
         published_interfaces, spellings, interface_count, interface_report,
-        used, revision, progress[0:UInt64].identity, 0:UInt64, result.has_closed_application, managed_vector_claim(views, result.frontend.tree.root));
+        used, revision, progress[0:UInt64].identity, 0:UInt64, result.has_closed_application, fitted_claim);
     if (generic_prefix == no_node() ||
         (has_member_requests &&
          !prepare_generic_constructions(nodes, names, selected, work, aggregate_facts, staged_interfaces,
@@ -3133,9 +3134,11 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     # Publish completed loan signatures before declaration-only fallbacks.
     val loan_prefix <- named_prefix;
-    if (operands.regional_roles || operands.array_placement || result.has_closed_application || source_cases || object_cases) {
+    val loan_recipe_past <- if (fitted_claim != no_node()) { generic_prefix } else { 0:UInt64 };
+    if (operands.regional_roles || operands.array_placement || result.has_closed_application || source_cases || object_cases ||
+        loan_recipe_past != 0:UInt64) {
         (loan_prefix <- append_callable_interfaces(nodes, names, work, facts, views, routines, staged, count, cases, used,
-            revision, publication.module_identity, false, true, object_base, named_prefix, staged_interfaces, operands)):void
+            revision, publication.module_identity, false, true, object_base, named_prefix, loan_recipe_past, staged_interfaces, operands)):void
     };
     if (loan_prefix != no_node()) {
         val family_rows <- ordinary_value_family_rows(nodes, names, work, facts, staged, count,
@@ -3170,7 +3173,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     if (interfaces != no_node() && (native || declared != no_node() || source_cases)) {
         (interfaces <- append_callable_interfaces(nodes, names, work, facts, views, routines, staged, count, cases, used,
             revision, publication.module_identity, declared == no_node(), false,
-                                                  object_base, interfaces, staged_interfaces,
+                                                  object_base, interfaces, loan_recipe_past, staged_interfaces,
                                                       operands)):void;
     };
     if (operands.diagnostic != 0:UInt8) {

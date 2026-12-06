@@ -31,7 +31,7 @@ using "./../graph/ModuleExportStorage.cod" {
     RecipeResultMode { ValueRecipe, ReferenceRecipe, PointerRecipe },
     begins_generic_body,
     InterfacePayload { GenericCallable, GenericProduct, GenericArray, RecipeApplication, RecipeParameter, RecipeTypeParameter, RecipeBuiltin, RecipeNominal,
-        RecipeOwner, RecipeFormal, RecipeResult, RecipeReturnNull,
+        RecipeOwner, RecipeFormal, RecipeResult, RecipeReturnNull, RecipeBodyLoanCall,
         RecipeBodyManagedArray, RecipeManagedClaim, RecipeBodyMake, RecipeBodyOfferField, RecipeBodyRawTarget, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyCompare, RecipeBodyFitCase, RecipeBodyExtentReturn, RecipeBodyEnd },
 };
 using "./GenericTypes.cod" { Products, ArrayMembers, TypeKeys, TypeKey, MemberFields,
@@ -10152,16 +10152,30 @@ export func append_ordinary_value_families(nodes:const ExprNodes in N, names:con
     return count
 }
 
+# A private method reached by a published generic body needs the same
+# completed loan contract as an ordinary imported call.
+func generic_loan_contract_needed(contracts:const ModuleInterfaces in I, recipe_past:UInt64, method:UInt64)
+    -> bool where {const owner I} {
+    for (row in 0:UInt64 .. recipe_past) {
+        if (case contracts[row:InterfaceRow].payload of {
+            RecipeBodyLoanCall { val definition <-, } -> definition == method;
+            _ -> false
+        }) return true
+    };
+    return false
+}
+
 export func append_callable_interfaces(nodes:const ExprNodes in N, names:const NameBindings in B,
                                    links:const NameWork in L, facts:const OperandFacts in F, views:const SuppliedViews in V,
                                        routines:const ScopedRoutineContracts in H, exports:const ModuleExports in E, export_count:UInt64,
                                        cases:const ConstructorCaseFacts in C, used:UInt64, revision:UInt64,
-                                   module_id:UInt64, product_only:bool, checked_loans_only:bool, base:UInt64, start:UInt64,
+                                       module_id:UInt64, product_only:bool, checked_loans_only:bool, base:UInt64, start:UInt64,
+                                       loan_recipe_past:UInt64,
                                        contracts:ModuleInterfaces in I,
                                    report:OperandCheckResult in R) -> UInt64
     where {const owner N, const owner B, const owner L, const owner F, const owner V, const owner E,
            const owner H, const owner C, owner I, owner R} {
-    if (start > contracts.size || export_count > exports.size) return no_node();
+    if (start > contracts.size || loan_recipe_past > start || export_count > exports.size) return no_node();
     val source_only <- base == no_node();
     if (!source_only && !checked_loans_only) {
         val escaped <- exported_c_record_formal(nodes, links, facts, exports, export_count, module_id, used, revision);
@@ -10197,7 +10211,8 @@ export func append_callable_interfaces(nodes:const ExprNodes in N, names:const N
             find_signature_clause(nodes, revision, used, callable.signature, ThrowsSignatureClause, failure) &&
             failure == no_node() && publishes_ordinary_call(exports, export_count, module_id, at, false);
         placement <- ordinary && !readonly_product && !placed_loan_result(facts, at) && links[at].next_method == no_node() &&
-            publishes_ordinary_call(exports, export_count, module_id, at, false) &&
+            (publishes_ordinary_call(exports, export_count, module_id, at, false) ||
+             generic_loan_contract_needed(contracts, loan_recipe_past, at)) &&
             callable_has_placement_signature(nodes, links, facts, at, callable.signature, report.regional_roles,
                 published_array_read_completion(views, at) == NoArrayRead, used, revision);
         checked_loan <- placement || readonly_product;
