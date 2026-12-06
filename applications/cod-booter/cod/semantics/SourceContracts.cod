@@ -20,7 +20,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
     RangeHeader, RangeLoop, AnnotatedBinding, Call, EmptyCall, NamedConstruction, BracedInitializer, ReserveStorage,
     InitializerTransfer, InitializerRebind, AugmentedTransfer,
     ProtectedBlock, CatchClause, CatchHandler, CatchBinding,
-    CaseExpression, CaseArm, ConstructorCasePattern, ReferenceCasePattern, CaseValueReceiver, CheckedTypeAssertion, TypeMembership,
+    CaseExpression, CaseArm, ConstructorCasePattern, ReferenceCasePattern, CaseFieldReceiver, CheckedTypeAssertion, TypeMembership,
     HereInvocation, HereSupply, HereReceiver, ContinueValue, BreakVoid, Formal, BindSymbolEffect, TypedIntegerLiteral
 };
 using "./DeclarationDemand.cod" { DeclarationDemands, published_local_family };
@@ -764,7 +764,7 @@ func checked_function_operation(nodes:const ExprNodes in N, names:const NameBind
             CaseArm -> true;
             ConstructorCasePattern -> true;
             ReferenceCasePattern -> facts[at].reception == borrowed_ref();
-            CaseValueReceiver -> true;
+            CaseFieldReceiver -> true;
             Conditional -> true;
             ReturningCondition -> true;
             BlockSyntax -> true;

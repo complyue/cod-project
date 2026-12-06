@@ -50,7 +50,7 @@ using "./AggregateObjectPlan.cod" {
         SumConstructorEntry, SumConstructorField, SumConstructorArgument, CallSumConstructor,
         DeliverBitsResult, SnapshotBitsReturn, ReceiveBitsCall, ArithmeticCopies, SnapshotProductArgument, SnapshotProductLocal,
         ConstructReferenceRecord, ReadProductRootReceiver, RetainRecordLoan, ReceiveBackedProduct, ProjectStoredReference,
-        InitializeStoredReference, InitializeBitsField, ReceiveBitsFields, ReceiveBitsField,
+        InitializeStoredReference, InitializeBitsField, ReceiveCaseFields, ReceiveBitsField, ReceiveTextField, LexicalSumTag,
         ProjectBitsField, ProjectRecordField, ConstructArray, IndexArray, ReplaceBits, GenericOperationCopy, GenericOperationLayout, GenericRecordFieldLayout, GenericRecordLayout, GenericArrayLayout, GenericManagedArrayLayout, GenericElementRead, GenericElementTransfer, CopyProduct, CopySum, CopyAlternative, CopyField, CopyCRecord, CopyCField, MeasureRawLayout, FitArrayExtent, FitFixedExtent
     }
 };
@@ -3044,13 +3044,13 @@ func lower_conditional(nodes:const ExprNodes in N, names:const NameBindings in B
     if (yes_continues || no_continues) { position(code, plan, state, joined); } else {};
 }
 
-func receive_case_bits(facts:const OperandFacts in F, state:LoweringState in R,
+func receive_case_fields(facts:const OperandFacts in F, state:LoweringState in R,
     code:NativeCommands in C, plan:NativePlan in P, subject:UInt64, pattern:UInt64)
     -> void where {const owner F, owner R, owner C, owner P} {
     val used <- state.aggregates.size;
     if (pattern >= used) return;
     val first <- case state.aggregates[pattern] of {
-        ReceiveBitsFields { val first <-, } -> first;
+        ReceiveCaseFields { val first <-, } -> first;
         _ -> no_node()
     };
     if (first == no_node()) return;
@@ -3070,6 +3070,13 @@ func receive_case_bits(facts:const OperandFacts in F, state:LoweringState in R,
                     emit(code, plan, allocate_words(), slot(receipt), words);
                     copy_bits_between_placements(code, plan, state, slot(receipt), address, layout, no_node(), controller)
                 };
+                (receipt <- next):void
+            };
+            ReceiveTextField { val offset <-, val next <-, } -> {
+                if (controller != no_node()) { plan.diagnostic <- invalid_native_module(); return };
+                address <- new_slot(plan);
+                command(code, plan, offset_address(), address, slot(subject), offset, 0:UInt64);
+                emit(code, plan, load_target(), slot(receipt), address);
                 (receipt <- next):void
             };
             _ -> { plan.diagnostic <- invalid_native_module(); return }
@@ -3252,7 +3259,7 @@ func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, l
             }
         }
     } } };
-    receive_case_bits(facts, state, code, plan, subject, pattern);
+    receive_case_fields(facts, state, code, plan, subject, pattern);
     val guard <- syntax.guard;
     if (guard != no_node()) {
         lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, guard);
@@ -7076,11 +7083,17 @@ func lower_construction(nodes:const ExprNodes in N, names:const NameBindings in 
     val body <- construction.contents;
     val words <- facts[at].product_words;
     if (words != 0:UInt64) {
+        val tag <- case state.aggregates[at] of {
+            LexicalSumTag { val tag <-, } -> tag;
+            _ -> no_node()
+        };
+        val discriminant <- if (tag == no_node()) { no_node() } else { new_slot(plan) };
         emit(code, plan, allocate_words(), slot(at), words);
         ref tail = make UInt64 { no_node() };
         ref item = make UInt64 { no_node() };
-        if (!block_tail(nodes, state.syntax_revision, state.syntax_used, body, tail) ||
-            !first_sequence_entry(nodes, state.syntax_revision, state.syntax_used, tail, BlockSequence, item)) {
+        if ((!reservation || tag == no_node()) &&
+            (!block_tail(nodes, state.syntax_revision, state.syntax_used, body, tail) ||
+             !first_sequence_entry(nodes, state.syntax_revision, state.syntax_used, tail, BlockSequence, item))) {
             plan.diagnostic <- invalid_native_module();
             return;
         };
@@ -7089,7 +7102,14 @@ func lower_construction(nodes:const ExprNodes in N, names:const NameBindings in 
         ref operands = make AssignmentSites { destination <- no_node(); input <- no_node(); operator_at <- 0:UInt64; };
         val input <- no_node();
         for (unused in 0:UInt64 .. syntax_len(nodes)) {
-            if (item == no_node() || !state.live || plan.diagnostic != 0:UInt8) return;
+            if (!state.live || plan.diagnostic != 0:UInt8) return;
+            if (item == no_node()) {
+                if (tag != no_node()) {
+                    emit(code, plan, word_constant(), discriminant, tag);
+                    emit(code, plan, store_target(), slot(at), discriminant)
+                };
+                return
+            };
             if (inspect_sequence_entry(nodes, state.syntax_revision, state.syntax_used, item, entry) != BlockSequence) {
                 plan.diagnostic <- invalid_native_module();
                 return;

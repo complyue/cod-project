@@ -38,7 +38,8 @@ using "./../syntax/ParserStorage.cod" {
     CaseSites, inspect_case, CaseArmSites, inspect_case_arm, case_pattern,
     MembershipSites, inspect_type_membership,
     CasePatternSyntax { NamedCaseMember, ConstructorCaseTarget, AnyCaseTarget, ReferenceCaseTarget }, inspect_case_receiver,
-    ConstructorCaseSites, inspect_constructor_case, CaseReceiverSites, inspect_case_value_receiver,
+    ConstructorCaseSites, inspect_constructor_case, CaseReceiverSites, inspect_case_field_receiver,
+    CaseFieldMode { CaseFieldValue },
     SequenceEntry, inspect_sequence_entry, SequenceSyntax { ArgumentSequence, BlockSequence, CaseReceiverSequence, FormalSequence },
     FieldSelectionSites, inspect_field_selection, name_syntax, NameSyntax { OrdinaryName },
     CallableSites, inspect_callable, CallableSyntax { ModuleCallable, LexicalCallable },
@@ -51,7 +52,7 @@ using "./../syntax/ParserStorage.cod" {
 };
 using "./NameResolution.cod" {
     named_region_schema, owned_region_binding, owned_region_actual_binding, region_identity, dbmr_publish_binding,
-    NameBindings, NameWork, builtin_bool, builtin_u8, builtin_u32, builtin_u64, builtin_void, record_type,
+    NameBindings, NameWork, builtin_bool, builtin_u8, builtin_u32, builtin_u64, builtin_void, builtin_string, record_type,
     find_named_field, locate_named_field, locate_record_field, array_type, formal_binding, ordinary_selection,
     owner_binding, local_binding, callable_binding, here_receiver_binding, native_scalar, record_initializer_label, enclosing_callable,
     readonly_sum_loan_parameter, sum_constructor_binding, unsupported_structural_owner, same_name, fixed_raw_field_target,
@@ -101,7 +102,7 @@ export data ConstructorCaseFact =
         readonly:bool, writable:bool, demand_on_use:bool,
     } |
     CaseConstructor { case_site:UInt64, defining_module:UInt64, declaration:UInt64, ordinal:UInt64, representative:UInt64, } |
-    CaseFieldReceipt { case_site:UInt64, arm:UInt64, pattern:UInt64, field:UInt64, value_type:DeclaredType, } |
+    CaseFieldReceipt { case_site:UInt64, arm:UInt64, pattern:UInt64, field:UInt64, value_type:DeclaredType, mode:CaseFieldMode, } |
     CaseProductField { receiver:UInt64, field:UInt64, ordinal:UInt64, record:DeclaredType, value_type:DeclaredType, } |
     CaseSumReceipt { receipt:UInt64, arm:UInt64, value_type:DeclaredType, } |
     CaseSumProjection { receiver:UInt64, field:UInt64, ordinal:UInt64, receipt:UInt64, arm:UInt64, record:DeclaredType, value_type:DeclaredType, } |
@@ -118,6 +119,7 @@ export data ConstructorCaseFact =
         array_member:UInt64, element:DeclaredType, index_binds_storage:bool,
     } |
     LexicalSumReference { construction:UInt64, owner_site:UInt64, readonly:bool, } |
+    LexicalTextSumConstruction { value_type:DeclaredType, fields:UInt64, field_count:UInt64, words:UInt64, tag:UInt64, } |
     ConstructedProductReference { construction:UInt64, owner_site:UInt64, readonly:bool, } |
     StoredArrayElementReference { input:UInt64, value_type:DeclaredType, readonly:bool, } |
     AssertedArrayElement { value_type:DeclaredType, } |
@@ -1244,10 +1246,10 @@ func remember_case_constructor(facts:ConstructorCaseFacts in F, pattern:UInt64, 
 }
 
 func remember_case_field(facts:ConstructorCaseFacts in F, receipt:UInt64, choice:UInt64, arm:UInt64, pattern:UInt64,
-    field:UInt64, type:const DeclaredType in T)
+    field:UInt64, type:const DeclaredType in T, mode:CaseFieldMode)
     -> void where {owner F, const owner T} {
     facts[receipt] <- make CaseFieldReceipt {
-        case_site <- choice; arm <- arm; pattern <- pattern; field <- field; value_type <- type
+        case_site <- choice; arm <- arm; pattern <- pattern; field <- field; value_type <- type; mode <- mode;
     };
     return
 }
@@ -1264,14 +1266,14 @@ func prepare_case_fields(source:const SourceBytes in S, nodes:const ExprNodes in
     if (!first_sequence_entry(nodes, revision, used, tail, CaseReceiverSequence, item))
         return case_problem(report, pattern, 94:UInt8);
     ref receive = make CaseReceiverSites {
-        previous <- no_node(); destination <- no_node(); selected_field <- no_node();
+        previous <- no_node(); destination <- no_node(); selected_field <- no_node(); mode <- (CaseFieldValue:CaseFieldMode);
     };
     ref received = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- 0:UInt64 };
     val selector <- no_node();
     val field <- no_node();
     for (unused in 0:UInt64 .. used) {
         if (item == no_node()) return true;
-        if (!inspect_case_value_receiver(nodes, revision, used, item, receive) ||
+        if (!inspect_case_field_receiver(nodes, revision, used, item, receive) ||
             work[item].enclosing_case_arm != arm)
             return case_problem(report, item, 94:UInt8);
         selector <- if (receive.selected_field == no_node()) { (receive.destination) }
@@ -1284,10 +1286,15 @@ func prepare_case_fields(source:const SourceBytes in S, nodes:const ExprNodes in
                 constructor, selector, used, received)
         };
         if (field == no_node()) return case_problem(report, selector, unproved_case_field());
-        if (!native_scalar(received.kind) && received.kind != enum_type() && !brand_type(received.kind) &&
-            !case_bits_type(received, aggregate, interfaces, published))
-            return case_problem(report, selector, 94:UInt8);
-        remember_case_field(facts, item, choice, arm, pattern, field, received);
+        if (received.kind == builtin_string()) {
+            if (receive.mode == CaseFieldValue) return case_problem(report, item, 94:UInt8)
+        } else {
+            if (receive.mode != CaseFieldValue ||
+                (!native_scalar(received.kind) && received.kind != enum_type() && !brand_type(received.kind) &&
+                 !case_bits_type(received, aggregate, interfaces, published)))
+                return case_problem(report, selector, 94:UInt8)
+        };
+        remember_case_field(facts, item, choice, arm, pattern, field, received, receive.mode);
         if (item == tail) return true;
         (item <- work[item].next):void
     };
@@ -1378,6 +1385,16 @@ func prepare_direct_sum_case(source:const SourceBytes in S, nodes:const ExprNode
             sum.kind <- type.kind;
             sum.defining_module <- type.defining_module;
             type.identity
+        };
+        LexicalSumReference { val construction <-, } -> {
+            case facts[construction] of {
+                LexicalTextSumConstruction { val type <- value_type, } -> {
+                    sum.kind <- type.kind;
+                    sum.defining_module <- type.defining_module;
+                    type.identity
+                };
+                _ -> no_node()
+            }
         };
         _ -> no_node()
     };
@@ -1472,9 +1489,9 @@ func prepare_received_sum_case(source:const SourceBytes in S, nodes:const ExprNo
     val arm <- work[receipt].enclosing_case_arm;
     if (arm == no_node()) return true;
     ref receiver = make CaseReceiverSites {
-        previous <- no_node(); destination <- no_node(); selected_field <- no_node();
+        previous <- no_node(); destination <- no_node(); selected_field <- no_node(); mode <- (CaseFieldValue:CaseFieldMode);
     };
-    if (!inspect_case_value_receiver(nodes, revision, used, receipt, receiver))
+    if (!inspect_case_field_receiver(nodes, revision, used, receipt, receiver))
         return case_problem(report, subject, unproved_sum_subject());
     val outer <- enclosing_receipt_case(nodes, work, at, arm, used, revision);
     if (outer == no_node()) return case_problem(report, subject, unproved_sum_subject());
@@ -3680,8 +3697,6 @@ func prepare_lexical_sum_reference(nodes:const ExprNodes in N, names:const NameB
     };
     if (!bound_sum_constructor_type(names, selected, work, interfaces, published, syntax.requested, used, type))
         return case_problem(report, syntax.requested, unselected_case_constructor());
-    if (!case_bits_type(type, aggregate, interfaces, published))
-        return case_problem(report, input, unsupported_bits_construction());
     ref binding = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false;
     };
@@ -3695,8 +3710,24 @@ func prepare_lexical_sum_reference(nodes:const ExprNodes in N, names:const NameB
             annotation.identity != type.identity)
             return case_problem(report, binding.annotation, wrong_construction_type())
     };
-    if (!prepare_bits_construction(nodes, names, selected, work, interfaces, published, facts,
-        input, at, type, used, revision, report)) return false;
+    if (case_bits_type(type, aggregate, interfaces, published)) {
+        if (!prepare_bits_construction(nodes, names, selected, work, interfaces, published, facts,
+            input, at, type, used, revision, report)) return false
+    } else {
+        if (type.defining_module != 0:UInt64 || type.identity >= aggregate.size ||
+            aggregate[type.identity].storage != (NonBitsAggregate:AggregateStorage))
+            return case_problem(report, input, unsupported_bits_construction());
+        ref fields = make UInt64 { no_node() };
+        ref tag = make UInt64 { no_node() };
+        if (!local_bits_schema(nodes, names, work, type, syntax.requested, used, revision, fields, tag))
+            return case_problem(report, syntax.requested, wrong_construction_type());
+        val count <- local_bits_field_count(nodes, work, fields, used, revision);
+        if (count == no_node()) return case_problem(report, input, unsupported_bits_construction());
+        (facts[input] <- make LexicalTextSumConstruction {
+            value_type <- type; fields <- fields; field_count <- count;
+            words <- aggregate[type.identity].words; tag <- tag
+        }):void
+    };
     facts[at] <- make LexicalSumReference { construction <- input; owner_site <- lexical_owner; readonly <- binding.readonly; };
     return true
 }
@@ -5337,6 +5368,7 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
                 if (!prepare_bits_initializers(source, nodes, names, selected, work, spellings, spelling_used,
                     interfaces, published, aggregate, views, imported_fields, facts, site, fields, type, begin, end, used, revision, report)) return false
             };
+            LexicalTextSumConstruction -> {};
             DirectRegionAcquisition {
                 val schema <-, val schema_module <-, val fields <-, val begin <- first_initializer, val end <- last_initializer,
             } -> {

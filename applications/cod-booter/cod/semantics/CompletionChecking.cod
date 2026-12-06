@@ -21,7 +21,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
 using "./../syntax/ParserStorage.cod" ExprPayload {
     IndexSelection, NameReference, IntegerLiteral, TypedIntegerLiteral, BooleanLiteral, ComparisonExpression,
     ReturningCondition, Conditional, Disjunction, Conjunction, Parenthesized, FieldSelection, EmptyCall,
-    CaseExpression, CaseArm, ConstructorCasePattern, ReferenceCasePattern, CaseValueReceiver, BlockSyntax, BlockItem, ReturnValue,
+    CaseExpression, CaseArm, ConstructorCasePattern, ReferenceCasePattern, CaseFieldReceiver, BlockSyntax, BlockItem, ReturnValue,
     Call, ArgumentItem, RangeHeader, RangeLoop, LocalBinding, ArithmeticExpression,
 };
 using "./../syntax/ParserStorage.cod" ExprPayload {
@@ -2706,7 +2706,7 @@ func array_reader_operation(nodes:const ExprNodes in N, facts:const OperandFacts
             CaseArm -> true;
             ConstructorCasePattern -> true;
             ReferenceCasePattern -> true;
-            CaseValueReceiver -> true;
+            CaseFieldReceiver -> true;
             BlockSyntax -> true;
             BlockItem -> true;
             ReturnValue -> true;
