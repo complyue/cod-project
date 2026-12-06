@@ -813,7 +813,8 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
     result.first_scoped <- first_scoped;
     result.requires_operand_checks <- result.requires_operand_checks || first_scoped != no_node();
     result.has_closed_application <- names.has_closed_application;
-    if (!emit_object || first_extended_declaration(nodes, work, result.frontend.tree, false) != no_node() ||
+    if (!emit_object || result.has_scalar_symbols ||
+        first_extended_declaration(nodes, work, result.frontend.tree, false) != no_node() ||
         uses_native_boundary(nodes, result.frontend.tree.used)) {
         ref declarations = make NativeDeclarationResult { diagnostic <- 0:UInt8; node <- no_node(); source_interface_rows <- no_node() };
         if (!check_native_declarations(source, nodes, bindings, work, selected, interfaces, interface_used,
