@@ -3125,7 +3125,10 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
     if (state.diagnostic != 0:UInt8) return;
     val regional_scalar <- shape == BracedConstruction && construction.queried_operand == no_node() &&
         source_call_scalar(bindings[requested].kind);
-    if (managed && !array_initializer && !regional_scalar) {
+    val managed_record <- managed && shape == BracedConstruction && construction.queried_operand == no_node() &&
+        construction.placement != no_node() && !adapted && record_initializer &&
+        !product_application_binding(bindings[requested].kind);
+    if (managed && !array_initializer && !regional_scalar && !managed_record) {
         reject_name(state, reuser, unsupported_managed_construction());
         return
     };
@@ -3215,7 +3218,7 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
         };
         return;
     } else {};
-    if (managed && regional_scalar) {
+    if (managed) {
         resolve_expression(source, nodes, bindings, work, state, reuser);
         if (state.diagnostic != 0:UInt8) return
     };

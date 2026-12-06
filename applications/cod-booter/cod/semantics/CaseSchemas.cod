@@ -1,3 +1,4 @@
+using "./NativeDeclarations.cod" SuppliedView { PreparedFixedConstruction };
 using "./GenericTypes.cod" { Products, ArrayMembers, MemberFields, ImportedProductFields, TypeKeys, find_member_field, type_argument_ordinal, matches_member_application,
     TypeCategory { BitsNominal, NonBitsNominal, ConcreteArrayType, ScalarType }, };
 using "./NameResolution.cod" { is_array_construction, is_repeated_indexed_initializer,
@@ -3840,6 +3841,7 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
     val formal_region <- false;
     val scoped_owner <- owner_site < facts.size && (case facts[owner_site] of { ConstructionRegionOwner -> true; _ -> false });
     val regional <- owner_site < at && local_region_owner(facts, owner_site);
+    val owner_formal <- owner_site < at && owner_constraint_syntax(nodes, owner_site) == WritableOwnerConstraint;
     for (unused in 0:UInt64 .. used) {
         if (item == no_node()) {
             facts[at] <- make ReferenceRecordConstruction {
@@ -3868,7 +3870,7 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
                     return case_problem(report, assignment.destination, unsupported_bits_construction())
             } else {
                 if (!read_local_reference_field(nodes, names, selected, views, interfaces, published, aggregate,
-                    field, regional, array, used, revision) || (!array.fixed && owner_site == names[at].scope && !lexical_graph))
+                    field, regional || owner_formal, array, used, revision) || (!array.fixed && owner_site == names[at].scope && !lexical_graph))
                     return case_problem(report, assignment.destination, unsupported_bits_construction())
             };
             if (array.raw_target && array.nullable) {
@@ -3876,6 +3878,8 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
                     return case_problem(report, assignment.destination, unsupported_bits_construction());
                 (formal_region <- owner_constraint_syntax(nodes, owner_site) != NotOwnerConstraint):void
             };
+            if (owner_formal && array.target_kind == record_type() && !array.nullable &&
+                (!array.fixed || !array.readonly)) { (formal_region <- true):void };
             if (array.target_kind == closed_product_binding() && !regional)
                 return case_problem(report, assignment.destination, unsupported_bits_construction());
             if (root_initializer && !array.nullable) {
@@ -4277,25 +4281,39 @@ func prepare_product_reference(source:const SourceBytes in S, nodes:const ExprNo
         requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
         initializer <- no_node(); contents <- no_node()
     };
-    if (input >= at || lexical_owner >= used || names[input].scope != lexical_owner ||
-        inspect_construction(nodes, revision, used, input, syntax) != BracedConstruction ||
-        syntax.queried_operand != no_node())
-        return true;
+    if (input >= at || lexical_owner >= used || names[input].scope != lexical_owner) return true;
+    val managed <- case views[input] of {
+        PreparedFixedConstruction { val target <-, val requested <-, val initializer <-, }
+            | target == record_type() -> {
+            syntax.requested <- requested;
+            syntax.contents <- initializer;
+            true
+        };
+        _ -> false
+    };
+    if (!managed && (inspect_construction(nodes, revision, used, input, syntax) != BracedConstruction ||
+        syntax.queried_operand != no_node())) return true;
     ref type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     if (!describe_type(nodes, names, selected, syntax.requested, 0:UInt64, revision, used, type) ||
         type.kind != record_type())
         return true;
-    val regional <- syntax.placement != no_node();
+    val regional <- managed || syntax.placement != no_node();
     val owner_site <- lexical_owner;
     val owner_formal <- false;
-    if (regional) {
+    if (managed) {
+        (owner_site <- case facts[input] of {
+            ReferenceRecordConstruction { val owner <- owner_site, } -> owner;
+            _ -> no_node()
+        }):void;
+        if (owner_site >= input) return case_problem(report, input, unsupported_bits_construction())
+    } else { if (regional) {
         owner_formal <- names[syntax.placement].kind == owner_binding();
         if (!owner_formal && names[syntax.placement].kind != owned_region_binding()) return true;
         owner_site <- names[syntax.placement].declaration;
         if (owner_site >= syntax.placement ||
             (!owner_formal && !local_region_owner(facts, owner_site)))
             return case_problem(report, syntax.placement, unsupported_bits_construction())
-    };
+    } };
     val placed_bits <- regional && type.defining_module == 0:UInt64 && type.identity < aggregate.size &&
         !aggregate[type.identity].declared_c && case_bits_type(type, aggregate, interfaces, published);
     val reference_record <- false;
@@ -4307,7 +4325,7 @@ func prepare_product_reference(source:const SourceBytes in S, nodes:const ExprNo
             has_inline_aggregate_field(nodes, names, selected, work, type.identity, used, revision))) {
             if (local.declaration_const || regional) {
                 val reference_shape <- local_reference_field_record(nodes, names, selected, interfaces, published,
-                    aggregate, views, work, type.identity, !regional, regional && !owner_formal, used, revision);
+                    aggregate, views, work, type.identity, !regional, regional, used, revision);
                 reference_record <- reference_shape != (UnrepresentedReferenceRecord:ReferenceRecordSchema);
                 (lexical_graph <- reference_shape == (LexicalSelfReferenceRecord:ReferenceRecordSchema)):void
             };
@@ -4333,7 +4351,7 @@ func prepare_product_reference(source:const SourceBytes in S, nodes:const ExprNo
             return case_problem(report, binding.annotation, wrong_construction_type())
     };
     if (reference_record || placed_bits) {
-        if (!prepare_reference_record(source, nodes, names, selected, work, spellings, spelling_used,
+        if (!managed && !prepare_reference_record(source, nodes, names, selected, work, spellings, spelling_used,
             interfaces, published, aggregate, views, imported_fields, facts, input, type, owner_site, false, lexical_graph,
             syntax.contents, used, revision, report)) return false
     } else {
@@ -5205,6 +5223,17 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
             }
         };
         case views[at] of {
+            PreparedFixedConstruction { val target <-, val requested <-, val owner_site <-, val initializer <-, }
+                | target == record_type() -> {
+                if (owner_site >= at ||
+                    (!local_region_owner(facts, owner_site) && names[owner_site].kind != owner_binding()) ||
+                    !describe_type(nodes, names, selected, requested, 0:UInt64, revision, used, product) ||
+                    product.kind != record_type()) return case_problem(report, requested, unsupported_bits_construction());
+                if (!prepare_reference_record(source, nodes, names, selected, work, spellings, spelling_used,
+                    interfaces, published, aggregate, views, imported_fields, facts, at, product, owner_site,
+                    false, false, initializer, used, revision, report)) return false;
+                if (first == no_node()) { (first <- at):void }
+            };
             BoundPlacedMemberInitializer { val member <-, val owner_site <-, } -> {
                 if (!prepare_placed_product_member(source, nodes, names, selected, work, products, arrays, member_fields, module,
                     spellings, spelling_used, interfaces, published, aggregate, views, imported_fields, facts,

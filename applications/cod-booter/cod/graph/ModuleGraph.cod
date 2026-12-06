@@ -142,7 +142,7 @@ using "./../semantics/NativeDeclarations.cod" { forwarded_array_reader, finish_a
 using "./../semantics/SourceContracts.cod" { finish_text_predicates, finish_closed_source_functions, object_exit_exports, complete_object_scoped_exits, publish_object_call_exits, finish_text_writer_contracts, finish_niladic_procedure };
 using "./../semantics/NativeDeclarations.cod" {
     ModulePublication, NativeDeclarationResult, prepare_module_calls, prepare_object_array_operands, check_module_interfaces,
-    complete_named_array_operands, prepare_managed_claim_families, prepare_fixed_scalar_site, managed_vector_claim, published_closed_product_field,
+    complete_named_array_operands, prepare_managed_claim_families, prepare_fixed_construction_site, managed_vector_claim, published_closed_product_field,
     publish_interfaces, first_source_handle_callable, first_byte_function, finish_byte_function, first_array_slot_work,
     finish_array_slot_body, first_source_call_profile, readonly_indexed_byte_reader, prepared_formatting_method,
     publish_module_exports, publish_namespace_bindings, has_object_native_interface, stage_object_native_interfaces, prepare_object_native_calls, SuppliedViews, SuppliedView { NoSuppliedView, CheckedReadonlyReader },
@@ -1122,7 +1122,7 @@ func bind_graph_names(source:const SourceBytes in S, nodes:const ExprNodes in V,
     };
     ref reuser = make UInt64 { no_node() };
     for (at in 0:UInt64 .. used) {
-        prepare_fixed_scalar_site(nodes, names, views, at, used, result.frontend.tree.revision, fixed, reuser)
+        prepare_fixed_construction_site(nodes, names, views, at, used, result.frontend.tree.revision, fixed, reuser)
     };
     ref checked = make NativeDeclarationResult { diagnostic <- 0:UInt8; node <- no_node(); source_interface_rows <- no_node() };
     val prepared <- prepare_module_calls(nodes, names, selected, interfaces, interface_count, facts, work, views,

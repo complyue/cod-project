@@ -5099,11 +5099,10 @@ func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, link
     close_manager_scope(code, plan, state, controller, scope, abandoned, outer_failure, outer_actor)
 }
 
-func lower_fixed_scalar_storage(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
-    interfaces:const ModuleInterfaces in I, facts:const OperandFacts in F, sites:const CompletionSites in S,
-    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
-    at:UInt64, initializer:UInt64, controller:UInt64, view:UInt64, manager:UInt64, bytes:UInt64)
-    -> void where {const owner N, const owner B, const owner L, const owner I, const owner F, const owner S, owner C, owner P, owner R} {
+func select_fixed_storage(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
+    state:LoweringState in R, at:UInt64, controller:UInt64, view:UInt64, manager:UInt64,
+    extent:UInt64, width:UInt64, align32:UInt64, align64:UInt64, located:UInt64)
+    -> UInt64 where {const owner F, owner C, owner P, owner R} {
     val selection <- new_slot(plan);
     val present <- new_slot(plan);
     val claim <- facts[at].call_definition;
@@ -5133,8 +5132,6 @@ func lower_fixed_scalar_storage(nodes:const ExprNodes in N, names:const NameBind
         }
     };
     val offset <- new_slot(plan);
-    val extent <- new_slot(plan);
-    emit(code, plan, word_constant(), extent, bytes);
     val fresh <- new_block(plan);
     val fitted <- new_block(plan);
     val ready <- new_block(plan);
@@ -5143,20 +5140,44 @@ func lower_fixed_scalar_storage(nodes:const ExprNodes in N, names:const NameBind
     emit(code, plan, load_target(), offset, descriptor_word(code, plan, selection, extent_offset_word()));
     finish_block(code, plan, state, ready);
     position(code, plan, state, fresh);
-    val reserved <- reserve_regional_locator(code, plan, state, controller, extent, bytes, syntax_first(nodes, state.syntax_used, at));
+    val reserved <- reserve_backed_locator(code, plan, state, controller, extent, width, align32, align64, located);
     emit(code, plan, copy_word(), offset, reserved);
     finish_block(code, plan, state, ready);
     position(code, plan, state, ready);
-    lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, initializer);
-    if (!state.live || plan.diagnostic != 0:UInt8) return;
-    command(code, plan, region_address(), slot(at), controller, offset, extent);
-    emit(code, plan, scalar_store(bytes), slot(at), slot(initializer))
+    return offset
 }
 
-func lower_fixed_scalar(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+func lower_fixed_storage(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in I, facts:const OperandFacts in F, sites:const CompletionSites in S,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
-    at:UInt64, initializer:UInt64, reuser:UInt64, bytes:UInt64)
+    at:UInt64, initializer:UInt64, controller:UInt64, view:UInt64, manager:UInt64,
+    size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64, scalar_bytes:UInt64)
+    -> void where {const owner N, const owner B, const owner L, const owner I, const owner F, const owner S, owner C, owner P, owner R} {
+    val extent <- new_slot(plan);
+    val width <- no_node();
+    if (size32 != size64 || align32 != align64) {
+        width <- new_slot(plan);
+        command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64)
+    };
+    choose_graph_word(code, plan, state, extent, width, size32, size64);
+    val offset <- select_fixed_storage(facts, code, plan, state, at, controller, view, manager,
+        extent, width, align32, align64, syntax_first(nodes, state.syntax_used, at));
+    if (scalar_bytes == 0:UInt64) {
+        initialize_aggregate_fields(nodes, names, links, interfaces, facts, sites, code, plan, state,
+            slot(at), no_node(), initializer, controller, offset, extent, false);
+    } else {
+        lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, initializer)
+    };
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    command(code, plan, region_address(), slot(at), controller, offset, extent);
+    if (scalar_bytes != 0:UInt64) { emit(code, plan, scalar_store(scalar_bytes), slot(at), slot(initializer)) }
+}
+
+func lower_fixed_construction(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in I, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    at:UInt64, initializer:UInt64, reuser:UInt64,
+    size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64, scalar_bytes:UInt64)
     -> void where {const owner N, const owner B, const owner L, const owner I, const owner F, const owner S, owner C, owner P, owner R} {
     if (reuser != no_node()) {
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, reuser);
@@ -5167,8 +5188,8 @@ func lower_fixed_scalar(nodes:const ExprNodes in N, names:const NameBindings in 
     if (plan.diagnostic != 0:UInt8) return;
     val controller <- descriptor_load(code, plan, view, 0:UInt64);
     if (reuser == no_node()) {
-        lower_fixed_scalar_storage(nodes, names, links, interfaces, facts, sites, code, plan, state,
-            at, initializer, controller, view, no_node(), bytes);
+        lower_fixed_storage(nodes, names, links, interfaces, facts, sites, code, plan, state,
+            at, initializer, controller, view, no_node(), size32, align32, size64, align64, scalar_bytes);
         return
     };
     val manager <- new_slot(plan);
@@ -5182,8 +5203,8 @@ func lower_fixed_scalar(nodes:const ExprNodes in N, names:const NameBindings in 
     val abandoned <- new_block(plan);
     state.exception_target <- abandoned;
     state.actor_target <- abandoned;
-    lower_fixed_scalar_storage(nodes, names, links, interfaces, facts, sites, code, plan, state,
-        at, initializer, controller, view, manager, bytes);
+    lower_fixed_storage(nodes, names, links, interfaces, facts, sites, code, plan, state,
+        at, initializer, controller, view, manager, size32, align32, size64, align64, scalar_bytes);
     close_manager_scope(code, plan, state, controller, scope, abandoned, outer_failure, outer_actor)
 }
 
@@ -7328,6 +7349,25 @@ func lower_null_fields(code:NativeCommands in C, plan:NativePlan in P, state:Low
     position(code, plan, state, ready)
 }
 
+func reserve_backed_locator(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    controller:UInt64, bytes:UInt64, width:UInt64, align32:UInt64, align64:UInt64, located:UInt64)
+    -> UInt64 where {owner C, owner P, owner R} {
+    if (align32 == align64) return reserve_regional_locator(code, plan, state, controller, bytes, align32, located);
+    val offset <- new_slot(plan);
+    val small <- new_block(plan);
+    val wide <- new_block(plan);
+    val done <- new_block(plan);
+    command(code, plan, branch_equal(), width, 32:UInt64, small, wide);
+    position(code, plan, state, small);
+    emit(code, plan, copy_word(), offset, reserve_regional_locator(code, plan, state, controller, bytes, align32, located));
+    finish_block(code, plan, state, done);
+    position(code, plan, state, wide);
+    emit(code, plan, copy_word(), offset, reserve_regional_locator(code, plan, state, controller, bytes, align64, located));
+    finish_block(code, plan, state, done);
+    position(code, plan, state, done);
+    return offset
+}
+
 func reserve_backed_record(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
     target:UInt64, controller:UInt64, size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64, located:UInt64)
     -> UInt64 where {owner C, owner P, owner R} {
@@ -7335,21 +7375,8 @@ func reserve_backed_record(code:NativeCommands in C, plan:NativePlan in P, state
     val width <- new_slot(plan);
     command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
     choose_graph_word(code, plan, state, bytes, width, size32, size64);
-    if (align32 == align64) {
-        reserve_regional_extent(code, plan, state, target, controller, bytes, align32, located);
-        return bytes
-    };
-    val small <- new_block(plan);
-    val wide <- new_block(plan);
-    val done <- new_block(plan);
-    command(code, plan, branch_equal(), width, 32:UInt64, small, wide);
-    position(code, plan, state, small);
-    reserve_regional_extent(code, plan, state, target, controller, bytes, align32, located);
-    finish_block(code, plan, state, done);
-    position(code, plan, state, wide);
-    reserve_regional_extent(code, plan, state, target, controller, bytes, align64, located);
-    finish_block(code, plan, state, done);
-    position(code, plan, state, done);
+    val offset <- reserve_backed_locator(code, plan, state, controller, bytes, width, align32, align64, located);
+    command(code, plan, region_address(), target, controller, offset, bytes);
     return bytes
 }
 
@@ -8692,8 +8719,8 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 return
             };
             ConstructRegionalScalar { val bytes <-, val initializer <-, val reuser <-, } -> {
-                lower_fixed_scalar(nodes, names, links, interfaces, facts, sites, code, plan, state,
-                    at, initializer, reuser, bytes);
+                lower_fixed_construction(nodes, names, links, interfaces, facts, sites, code, plan, state,
+                    at, initializer, reuser, bytes, bytes, bytes, bytes, bytes);
                 return
             };
             ConstructBits { val words <-, val tag <-, val first <-, } -> {
@@ -8728,7 +8755,14 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
             };
             ConstructReferenceRecord { val owner_site <-, val words <-, val first <-, val root <-,
                 val root_offset32 <-, val root_offset64 <-, val abstract_root <-, val formal_region <-, val lexical_graph <-,
-                val size32 <-, val align32 <-, val size64 <-, val align64 <-, } -> {
+                val size32 <-, val align32 <-, val size64 <-, val align64 <-, val reuser <-, } -> {
+                if (reuser != no_node() || facts[at].call_definition != no_node()) {
+                    if (size32 == 0:UInt64 || size64 == 0:UInt64 || align32 == 0:UInt64 || align64 == 0:UInt64 ||
+                        lexical_graph || root != no_node()) { plan.diagnostic <- invalid_native_module(); return };
+                    lower_fixed_construction(nodes, names, links, interfaces, facts, sites, code, plan, state,
+                        at, first, reuser, size32, align32, size64, align64, 0:UInt64);
+                    return
+                };
                 lower_reference_record(nodes, names, links, interfaces, facts, sites, code, plan, state,
                     at, owner_site, words, first, root, root_offset32, root_offset64, abstract_root, formal_region, lexical_graph,
                     size32, align32, size64, align64);

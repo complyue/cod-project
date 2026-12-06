@@ -251,7 +251,7 @@ using "./NativeDeclarations.cod" {
 };
 using "./NativeDeclarations.cod" { prepared_workspace_loans, workspace_sum_output, published_reference_field_record };
 using "./NativeDeclarations.cod" SuppliedView {
-    NoSuppliedView, ManagedClaimMethod, ManagedClaimFamilies, PreparedFixedScalar,
+    NoSuppliedView, ManagedClaimMethod, ManagedClaimFamilies, PreparedFixedConstruction,
     PreparedArrayLengthMethod, ImportedArrayLengthCall, ImportedSourceTextCall, ImportedTextWriterCall, BoundReferenceSymbol, PreparedTextInstallation,
     ObjectTextRelay, BoundTextInvocation, ObjectTextInstallation,
     SuppliedArrayView, PreparedNativeLoanCall, PreparedNativeOperand, PreparedObjectAcquisition, BoundHandleLoan, NativeHereForward,
@@ -1840,7 +1840,14 @@ func check_fitted_result(nodes:const ExprNodes in N, names:const NameBindings in
     ref binding = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
     };
-    if (!private_region_callable(nodes, names, links, definition, used, revision) ||
+    val family <- names[definition].declaration;
+    val managed_claim <- case views[used - 1:UInt64] of {
+        ManagedClaimFamilies { val fixed <-, } -> fixed != no_node() && fixed == family;
+        _ -> false
+    };
+    val private_entry <- if (managed_claim) { private_region_family(nodes, names, family, used, revision) }
+        else { private_region_callable(nodes, names, links, definition, used, revision) };
+    if (!private_entry ||
         inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable || callable.function_form ||
         signature.readonly || !inspect_type_annotation(nodes, revision, used, signature.annotation, binding) ||
         binding.owner_name == no_node() || binding.target_type >= views.size)
@@ -2878,10 +2885,9 @@ func check_managed_reuser(nodes:const ExprNodes in N, names:const NameBindings i
     return 0:UInt8
 }
 
-func fixed_claim_formal(nodes:const ExprNodes in N, names:const NameBindings in B,
-    links:const NameWork in L, facts:const OperandFacts in F, method:UInt64, used:UInt64, revision:UInt64)
-    -> UInt64 where {const owner N, const owner B, const owner L, const owner F} {
-    if (method >= used || !private_region_callable(nodes, names, links, method, used, revision) ||
+func fixed_claim_formal(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F, method:UInt64, used:UInt64, revision:UInt64)
+    -> UInt64 where {const owner N, const owner L, const owner F} {
+    if (method >= used ||
         facts[method].kind != fitted_extent() || has_raw_array_layout(facts, method)) return no_node();
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     ref formal = make UInt64 { no_node() };
@@ -2907,11 +2913,18 @@ func bundled_reuse_type(interfaces:const ModuleInterfaces in I, published:UInt64
     return identity
 }
 
+func matches_fixed_result(facts:const OperandFacts in F, method:UInt64, target:const DeclaredType in T)
+    -> bool where {const owner F, const owner T} {
+    return facts[method].scalar_backing == target.kind &&
+        (target.kind != record_type() || (facts[method].identity == target.identity &&
+            facts[method].identity_module == target.defining_module))
+}
+
 func select_fixed_claim(nodes:const ExprNodes in N, names:const NameBindings in B,
     links:const NameWork in L, facts:const OperandFacts in F, views:const SuppliedViews in V,
     selected:const SelectedExports in E, interfaces:const ModuleInterfaces in I, published:UInt64,
-    target:UInt8, reuser:UInt64, used:UInt64, revision:UInt64) -> UInt64
-    where {const owner N, const owner B, const owner L, const owner F, const owner V, const owner E, const owner I} {
+    target:const DeclaredType in T, reuser:UInt64, used:UInt64, revision:UInt64) -> UInt64
+    where {const owner N, const owner B, const owner L, const owner F, const owner V, const owner E, const owner I, const owner T} {
     val family <- no_node();
     val module <- no_node();
     case views[used - 1:UInt64] of {
@@ -2921,7 +2934,7 @@ func select_fixed_claim(nodes:const ExprNodes in N, names:const NameBindings in 
         };
         _ -> {}
     };
-    if (family == no_node()) return no_node();
+    if (family == no_node() || !private_region_family(nodes, names, family, used, revision)) return no_node();
     val identity <- bundled_reuse_type(interfaces, published, module);
     if (identity == no_node()) return no_node();
     const ref required = make DeclaredType { kind <- abstract_type_binding(); defining_module <- module; identity <- identity };
@@ -2932,16 +2945,16 @@ func select_fixed_claim(nodes:const ExprNodes in N, names:const NameBindings in 
     val matches <- false;
     for (candidate in 0:UInt64 .. used) {
         if (method == no_node()) {
-            if (picked == no_node() || facts[picked].scalar_backing != target) return no_node();
+            if (picked == no_node() || !matches_fixed_result(facts, picked, target)) return no_node();
             return picked
         };
-        formal <- fixed_claim_formal(nodes, names, links, facts, method, used, revision);
+        formal <- fixed_claim_formal(nodes, links, facts, method, used, revision);
         if (formal == no_node()) return no_node();
         concrete.defining_module <- facts[formal].identity_module;
         concrete.identity <- facts[formal].identity;
         if (!direct_record_conformance(nodes, names, selected, interfaces, published, concrete, required, used, revision))
             return no_node();
-        matches <- if (reuser == no_node()) { facts[method].scalar_backing == target } else {
+        matches <- if (reuser == no_node()) { matches_fixed_result(facts, method, target) } else {
             facts[reuser].identity == concrete.identity && facts[reuser].identity_module == concrete.defining_module
         };
         if (matches) {
@@ -2953,12 +2966,11 @@ func select_fixed_claim(nodes:const ExprNodes in N, names:const NameBindings in 
     return no_node()
 }
 
-func check_fixed_scalar(nodes:const ExprNodes in N, names:const NameBindings in B,
+func check_fixed_acquisition(nodes:const ExprNodes in N, names:const NameBindings in B,
     links:const NameWork in L, facts:OperandFacts in F, views:const SuppliedViews in V, owners:CallOwners in O,
     selected:const SelectedExports in E, interfaces:const ModuleInterfaces in I, published:UInt64,
-    at:UInt64, target:UInt8, owner_site:UInt64, initializer:UInt64, reuser:UInt64, used:UInt64, revision:UInt64) -> UInt8
-    where {const owner N, const owner B, const owner L, owner F, const owner V, owner O, const owner E, const owner I} {
-    if (initializer >= at) return invalid_operand_tree();
+    at:UInt64, target:const DeclaredType in T, owner_site:UInt64, reuser:UInt64, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner B, const owner L, owner F, const owner V, owner O, const owner E, const owner I, const owner T} {
     val actual <- owner_site;
     if (reuser != no_node()) {
         if (reuser >= at) return invalid_operand_tree();
@@ -2976,10 +2988,35 @@ func check_fixed_scalar(nodes:const ExprNodes in N, names:const NameBindings in 
         published, target, reuser, used, revision);
     if (reuser != no_node()) {
         if (claim == no_node()) return missing_scoped_claim();
-        val formal <- fixed_claim_formal(nodes, names, links, facts, claim, used, revision);
+        val formal <- fixed_claim_formal(nodes, links, facts, claim, used, revision);
         val diagnostic <- record_owner_argument(nodes, facts, owners, formal, actual, reuser, at);
         if (diagnostic != 0:UInt8) return diagnostic
     };
+    facts[at].call_definition <- claim;
+    facts[at].allocation_owner <- actual;
+    if (claim != no_node() &&
+        storage_locator_operand(facts, fixed_claim_formal(nodes, links, facts, claim, used, revision))) {
+        mark_storage_locator_operand(facts, at)
+    };
+    mark_allocation_before_initializers(facts, at);
+    if (owner_parameter(nodes, actual)) {
+        require_owner(facts, actual, ManagedAllocator:OwnerRequirement);
+        require_regional_owner(facts, actual)
+    };
+    return 0:UInt8
+}
+
+func check_fixed_scalar(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, facts:OperandFacts in F, views:const SuppliedViews in V, owners:CallOwners in O,
+    selected:const SelectedExports in E, interfaces:const ModuleInterfaces in I, published:UInt64,
+    at:UInt64, target:UInt8, owner_site:UInt64, initializer:UInt64, reuser:UInt64, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner B, const owner L, owner F, const owner V, owner O, const owner E, const owner I} {
+    if (initializer >= at) return invalid_operand_tree();
+    const ref shape = make DeclaredType { kind <- target; defining_module <- 0:UInt64; identity <- no_node() };
+    val diagnostic <- check_fixed_acquisition(nodes, names, links, facts, views, owners, selected, interfaces,
+        published, at, shape, owner_site, reuser, used, revision);
+    if (diagnostic != 0:UInt8 || (reuser != no_node() && facts[reuser].kind == never_result())) return diagnostic;
+    val actual <- facts[at].allocation_owner;
     val kind <- declared_scalar(target);
     val nbytes <- graph_scalar_size(target);
     if (nbytes == 0:UInt64) return unsupported_product_layout();
@@ -2993,19 +3030,8 @@ func check_fixed_scalar(nodes:const ExprNodes in N, names:const NameBindings in 
         set_fact(facts, at, kind, borrowed_ref(), actual, 0:UInt64, 0:UInt8)
     };
     facts[at].scalar_backing <- target;
-    facts[at].call_definition <- claim;
-    facts[at].allocation_owner <- actual;
     set_byte_place(facts, at, nbytes == 1:UInt64);
     set_region_scalar_bytes(facts, at, nbytes);
-    if (claim != no_node() &&
-        storage_locator_operand(facts, fixed_claim_formal(nodes, names, links, facts, claim, used, revision))) {
-        mark_storage_locator_operand(facts, at)
-    };
-    mark_allocation_before_initializers(facts, at);
-    if (owner_parameter(nodes, actual)) {
-        require_owner(facts, actual, ManagedAllocator:OwnerRequirement);
-        require_regional_owner(facts, actual)
-    };
     return 0:UInt8
 }
 
@@ -4766,8 +4792,16 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
                 IndexedAggregateLoan { val consumer <-, } -> consumer == argument;
                 _ -> false
             });
-        val region_root <- operand < cases.size && facts[operand].selection == operand &&
-            (case cases[operand] of {
+        val local_declaration <- names[operand].declaration;
+        val root_projection <- if (names[operand].kind == local_binding() && local_declaration < operand &&
+            local_declaration < cases.size) {
+            case cases[local_declaration] of {
+                RegionalRootBorrow { val projection <-, } -> projection;
+                _ -> operand
+            }
+        } else { operand };
+        val region_root <- root_projection < cases.size && facts[root_projection].selection == root_projection &&
+            (case cases[root_projection] of {
                 RegionRootField { val owner_site <-, } -> owner_site == facts[operand].owner;
                 _ -> false
             });
@@ -4787,7 +4821,7 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
         # their prepared formals. Check this initialized record on its own.
         if (checked_ref_argument(nodes, argument)) return unproved_owner();
         if (source_only) {
-            if (!(slot_call && permits_scoped_loan) &&
+            if (!(permits_scoped_loan && (slot_call || region_root)) &&
                 !receipt_loan_signature(nodes, links, facts, definition, first, used, revision,
                     allow_writable_array, scoped_aggregate_call, mixed_aggregate_loan))
                 return unproved_owner()
@@ -5518,6 +5552,10 @@ func check_value_family(nodes:const ExprNodes in N, links:const NameWork in L, f
                         array_lengths:bool, views:const SuppliedViews in V, report:OperandCheckResult in R) -> bool
     where {const owner N, const owner L, const owner F, const owner V, owner R} {
     val function_form <- is_function(nodes, family);
+    val fixed_claim_family <- case views[used - 1:UInt64] of {
+        ManagedClaimFamilies { val fixed <-, } -> fixed == family;
+        _ -> false
+    };
     val formatter <- prepared_formatting_method(views, family);
     val object_relay <- family < views.size && (case views[family] of { ObjectTextRelay -> true; _ -> false });
     val method <- family;
@@ -5532,7 +5570,9 @@ func check_value_family(nodes:const ExprNodes in N, links:const NameWork in L, f
         if (is_function(nodes, method) != function_form ||
             !callable_formals(nodes, revision, used, method, formals) ||
             (!array_lengths && !text_writer && !object_relay && !formatter &&
-                !supported_value_method(nodes, links, facts, method, formals, used, revision)) ||
+                !supported_value_method(nodes, links, facts, method, formals, used, revision) &&
+                !(fixed_claim_family && fixed_claim_formal(nodes, links, facts, method, used, revision) == formals &&
+                    formals != no_node())) ||
             (formatter && !prepared_formatting_method(views, method)) ||
             (object_relay && !(case views[method] of { ObjectTextRelay -> true; _ -> false })))
             return operand_problem(report, method, unsupported_value_family());
@@ -16999,6 +17039,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     if (names[at].kind == static_array_literal_binding()) return check_static_array(nodes, names, links, facts, views, at, used, revision);
     if (names[at].kind == function_value_reference())
         return check_function_value_entry(nodes, names, links, facts, at, used, revision);
+    val record_reuser <- no_node();
     val array_problem <- 0:UInt8;
     val contextual <- no_node();
     val actual_owner <- no_node();
@@ -17096,7 +17137,8 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     published, receiver, writer, writer_piece, used, revision);
                 if (array_problem != 0:UInt8) return array_problem
             };
-            PreparedFixedScalar { val target <-, val owner_site <-, val initializer <-, val reuser <-, } -> {
+            PreparedFixedConstruction { val target <-, val owner_site <-, val initializer <-, val reuser <-, }
+                | target != record_type() -> {
                 return check_fixed_scalar(nodes, names, links, facts, views, owners, selected, interfaces, published,
                     at, target, owner_site, initializer, reuser, used, revision)
             };
@@ -17311,6 +17353,16 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     };
                     facts[at].allocation_owner <- owner_site;
                     mark_allocation_before_initializers(facts, at)
+                };
+                if (!root_initializer && (formal_region || region_placement_access(nodes, owner_site) == WritableRegionHolder)) {
+                    record_reuser <- case views[at] of {
+                        PreparedFixedConstruction { val selected_reuser <- reuser, } -> selected_reuser;
+                        _ -> no_node()
+                    };
+                    array_problem <- check_fixed_acquisition(nodes, names, links, facts, views, owners,
+                        selected, interfaces, published, at, record, owner_site, record_reuser, used, revision);
+                    if (array_problem != 0:UInt8 || (record_reuser != no_node() && facts[record_reuser].kind == never_result()))
+                        return array_problem
                 };
                 return check_reference_record(nodes, facts, links, cases, at, record, owner_site, count, begin, last, used)
             };
@@ -19359,9 +19411,9 @@ func scopes_may_share_owner(nodes:const ExprNodes in N, managed:UInt64, use_owne
 # Close the missing claims through checked owner substitutions and reject
 # only when a reached preparation can supply the corresponding manager.
 func check_managed_claim_coverage(nodes:const ExprNodes in N, links:const NameWork in L,
-    facts:const OperandFacts in F, views:const SuppliedViews in V, owners:const CallOwners in O,
+    facts:const OperandFacts in F, views:const SuppliedViews in V, cases:const ConstructorCaseFacts in C, owners:const CallOwners in O,
     used:UInt64, fixed_claim:UInt64, report:OperandCheckResult in R)
-    -> bool where {const owner N, const owner L, const owner F, const owner V, const owner O, owner R} {
+    -> bool where {const owner N, const owner L, const owner F, const owner V, const owner C, const owner O, owner R} {
     ref missing = make MissingManagedClaims(used, make MissingManagedClaim {
         source <- no_node(); owner <- no_node(); next <- no_node()
     });
@@ -19373,9 +19425,10 @@ func check_managed_claim_coverage(nodes:const ExprNodes in N, links:const NameWo
         covered <- case views[at] of {
             PreparedArrayConstruction { val reuser <-, } ->
                 reuser != no_node() || (fixed_claim == no_node() && facts[at].inherited_claims_first != no_node());
-            PreparedFixedScalar { val reuser <-, } ->
+            PreparedFixedConstruction { val reuser <-, } ->
                 reuser != no_node() || (fixed_claim != no_node() && facts[at].call_definition == fixed_claim);
-            _ -> false
+            _ -> fixed_claim != no_node() && facts[at].call_definition == fixed_claim && at < cases.size &&
+                (case cases[at] of { ReferenceRecordConstruction -> true; _ -> false })
         };
         if (actual < used && !covered &&
             (owner_parameter(nodes, actual) || region_placement_access(nodes, actual) == WritableRegionHolder)) {
@@ -19412,7 +19465,7 @@ func check_managed_claim_coverage(nodes:const ExprNodes in N, links:const NameWo
                 first_operand <- length;
                 (last_operand <- fill):void
             };
-            PreparedFixedScalar { val reuser <-, val initializer <-, } |
+            PreparedFixedConstruction { val reuser <-, val initializer <-, } |
                 fixed_claim != no_node() && facts[at].call_definition == fixed_claim && reuser != no_node() -> {
                 scope_owner <- facts[reuser].owner;
                 first_operand <- initializer;
@@ -19440,9 +19493,9 @@ func check_managed_claim_coverage(nodes:const ExprNodes in N, links:const NameWo
 array FixedClaimChecks[UInt64]:bool;
 
 func check_scoped_manager_claims(nodes:const ExprNodes in N, links:const NameWork in L,
-    facts:const OperandFacts in F, views:const SuppliedViews in V, owners:const CallOwners in O,
+    facts:const OperandFacts in F, views:const SuppliedViews in V, cases:const ConstructorCaseFacts in C, owners:const CallOwners in O,
     used:UInt64, report:OperandCheckResult in R)
-    -> bool where {const owner N, const owner L, const owner F, const owner V, const owner O, owner R} {
+    -> bool where {const owner N, const owner L, const owner F, const owner V, const owner C, const owner O, owner R} {
     ref checked = make FixedClaimChecks(used, false);
     val counted_checked <- false;
     val claim <- no_node();
@@ -19450,14 +19503,14 @@ func check_scoped_manager_claims(nodes:const ExprNodes in N, links:const NameWor
         case views[at] of {
             PreparedArrayConstruction { val reuser <-, } | reuser != no_node() -> {
                 if (!counted_checked) {
-                    if (!check_managed_claim_coverage(nodes, links, facts, views, owners, used, no_node(), report)) return false;
+                    if (!check_managed_claim_coverage(nodes, links, facts, views, cases, owners, used, no_node(), report)) return false;
                     (counted_checked <- true):void
                 }
             };
-            PreparedFixedScalar { val reuser <-, } | reuser != no_node() -> {
+            PreparedFixedConstruction { val reuser <-, } | reuser != no_node() -> {
                 claim <- facts[at].call_definition;
                 if (claim < used && !checked[claim]) {
-                    if (!check_managed_claim_coverage(nodes, links, facts, views, owners, used, claim, report)) return false;
+                    if (!check_managed_claim_coverage(nodes, links, facts, views, cases, owners, used, claim, report)) return false;
                     (checked[claim] <- true):void
                 }
             };
@@ -19620,7 +19673,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         }))) { (report.regional_roles <- true):void };
         if (at < views.size && (case views[at] of {
             PreparedArrayConstruction { val reuser <-, } -> reuser != no_node();
-            PreparedFixedScalar -> true;
+            PreparedFixedConstruction -> true;
             _ -> false
         })) {
             report.regional_roles <- true;
@@ -19782,7 +19835,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
     close_owner_requirement(facts, owners, tree.used, (LexicalAllocator:OwnerRequirement));
     close_owner_requirement(facts, owners, tree.used, (ManagedAllocator:OwnerRequirement));
     close_owner_requirement(facts, owners, tree.used, (OwnerPlacement:OwnerRequirement));
-    if (managed_scopes && !check_scoped_manager_claims(nodes, links, facts, views, owners, tree.used, report)) return false;
+    if (managed_scopes && !check_scoped_manager_claims(nodes, links, facts, views, cases, owners, tree.used, report)) return false;
     report.regional_roles <- report.regional_roles || generic.regional_roles;
     if (report.regional_roles &&
         !close_regional_owner_requirements(nodes, names, links, facts, owners, tree.used, tree.revision, report)) return false;

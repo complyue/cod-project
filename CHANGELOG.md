@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Construct reference-bearing records through a checked Reuse scope
+
+<a id="k-checked-fixed-managed-record-20261206"></a>
+**K-CHECKED-FIXED-MANAGED-RECORD-20261206.** The booter checks braced record construction against the concrete manager and the exact nominal fitted result. The original destination and field loans survive movement during initialization. The linked catalog node checks 12-byte and 24-byte requests under the actual owner, the exact fit and fresh budgets, refusal, nested acquisition and aliasing of both original sheet targets. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#bounded-regional-array-fit)
+
 ## 2026-12-06 — Acquire fixed scalars through a checked Reuse scope
 
 <a id="k-checked-fixed-managed-scalar-20261206"></a>
