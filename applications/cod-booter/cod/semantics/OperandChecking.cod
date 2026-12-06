@@ -6157,6 +6157,13 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
                        revision:UInt64, source_only:bool, mixed_aggregate_loan:bool) -> UInt8
     where {const owner S, const owner N, const owner B, const owner L, const owner E, owner F, owner O,
         const owner H, const owner C, const owner I, owner R} {
+    # The ordinary call paths can prepare a membership call's key first.
+    # Native adapters and here invocations use their own argument schedule.
+    if (invocation_argument_order(nodes, links, used, at) == (MembershipArgumentOrder:ArgumentOrder) &&
+        (links[at].expects_here != 0:UInt8 ||
+         (names[callee].kind != callable_binding() && names[callee].kind != ordinary_selection()) ||
+         has_object_native_call(views, at) || has_prepared_native_loans(views, at)))
+        return unproved_call_target();
     val member_head <- ungrouped(nodes, revision, used, callee);
     if (member_head < at && shallow_spare_selector(links, member_head) &&
         (facts[member_head].shallow_spare < published || facts[member_head].kind == never_result())) {
