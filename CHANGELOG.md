@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Carry outstanding effect requirements to the entry
+
+<a id="k-effect-propagation-at-entry-20261206"></a>
+**K-EFFECT-PROPAGATION-AT-ENTRY-20261206.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50), the project user asked to make the propagation and entry-checking model explicit. D-10r315, D-07r267, D-30r62 and D-ARCH-REVIEW r239 **continue** [P-880](design/DesignAuthorityRegistry.md#p-880) and the [earlier entry-checking contract](https://github.com/complyue/cod-project/blob/bf24fbc0c0edf6ac21a49d1cf71fbe336e5604e8/design/SymbolicDynamicScope.md#call-path-binding-checks). A reusable caller carries each callee family’s requirements after local supply. In the catalog report, an entry that installs `@audit` before the call covers the mixed lookup family. A first installation after the call is too late. The [family union and branch-local discharge](#h-booter-branch-local-effect-requirements-20261125) retain their scope.
+
 ## 2026-12-06 — Mix function and procedure methods under one family
 
 <a id="h-mixed-method-families-20261206"></a>
