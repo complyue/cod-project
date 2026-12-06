@@ -1,5 +1,5 @@
 using "reuse/vector" { Offers, VectorCells };
-using "./visit-slot-fit-manager.cod" { FitManager, fit_bytes };
+using "./visit-slot-fit-manager.cod" { FitManager, FixedCell, fit_bytes, fit_fixed_bytes };
 using "./../cod/graph/ModuleIndex.cod" { VisitId, VisitSlot { Vacant } };
 
 region Backing { marker:UInt64 }
@@ -24,6 +24,27 @@ export proc "C" observe_generic_bounded_fit(width:UInt64) -> UInt64 {
         fit_bytes(manager, absent, 0:UInt64, 91:UInt64) != 91:UInt64) return 1:UInt64;
     if (fit_bytes(byte_manager, narrow, 2:UInt64, 91:UInt64) != 18:UInt64 ||
         bytes[7:UInt32] != 29:UInt8 || donor.size != 2:UInt64) return 2:UInt64;
+    val other_width <- if (width == 32:UInt64) { 64:UInt64 } else { 32:UInt64 };
+    own region other:Backing <- make region(other_width -> ptr_bits, 2048:UInt64 -> max_backing_size) {
+        marker <- 29:UInt64
+    };
+    const ref scalar_slots = make FitManager[UInt64, UInt32] in other { marker <- 29:UInt64 };
+    const ref fixed_slots = make FitManager[FixedCell, UInt32] in other { marker <- 29:UInt64 };
+    val cell_size <- if (width == 32:UInt64) { 16:UInt64 } else { 24:UInt64 };
+    val remainder_fit <- if (width == 32:UInt64) { 16:UInt64 } else { 91:UInt64 };
+    if (fit_fixed_bytes(fixed_slots, absent, 91:UInt64) != 91:UInt64 ||
+        fit_fixed_bytes(fixed_slots, narrow, 91:UInt64) != cell_size) return 5:UInt64;
+    const ref fixed_donor = make VectorCells[UInt8](24:UInt64, 93:UInt8) in store;
+    raw ptr fixed_offer = fixed_donor : raw ptr void in store;
+    case fixed_offer:VectorCells[UInt8](1:UInt64) of {
+        null -> { return 6:UInt64 }
+        raw ptr first -> {
+            if (fit_fixed_bytes(scalar_slots, first.leftover, 91:UInt64) != 8:UInt64 ||
+                fit_fixed_bytes(fixed_slots, first.leftover, 91:UInt64) != remainder_fit ||
+                first.leftover.nbytes != 23:UInt64 ||
+                fixed_donor[23:UInt32] != 93:UInt8) return 7:UInt64
+        }
+    };
     const ref padded = make VectorCells[UInt8](294:UInt64, 43:UInt8) in store;
     raw ptr larger = padded : raw ptr void in store;
     case larger:VectorCells[UInt8](1:UInt64) of {
