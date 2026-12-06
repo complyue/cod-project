@@ -688,13 +688,16 @@ static void report_symbol(const cod_booter_symbol_diagnostic *diagnostic) {
     const unsigned char *spelling = importer + diagnostic->importer_size;
     const unsigned char *module = spelling + diagnostic->spelling_size;
     const unsigned char *definition = module + diagnostic->module_size;
+    const bool missing_claim = diagnostic->location.code == 152;
     write_path_bytes(importer, diagnostic->importer_size);
-    fprintf(stderr, ":%" PRIu64 ":%" PRIu64 ": error: declaration conflicts with a protected symbol name '",
+    fprintf(stderr, ":%" PRIu64 ":%" PRIu64 ": error: ",
             diagnostic->location.first.line, diagnostic->location.first.column);
+    fputs(missing_claim ? "no linked managed acquisition for manager '" :
+                         "declaration conflicts with a protected symbol name '", stderr);
     write_path_bytes(spelling, diagnostic->spelling_size);
     fputs("' (canonical '", stderr);
     write_path_bytes(module, diagnostic->module_size);
-    fputs("::@", stderr);
+    fputs(missing_claim ? "::" : "::@", stderr);
     write_path_bytes(definition, diagnostic->definition_size);
     fputs("')\n", stderr);
 }

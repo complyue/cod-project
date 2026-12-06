@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Acquire vector storage through a captured Reuse reference
+
+<a id="k-abstract-vector-acquisition-20261206"></a>
+**K-ABSTRACT-VECTOR-ACQUISITION-20261206.** The seed and the booter's imported generic object path select a linked managed-array claim from the captured regional `Reuse` reference. The linked control checks the same growth body with `Offers` and `noreuse` at both pointer widths, after root rebinding and with real backing movement. The object path checks the selected composition before publishing the artifact. A later conformer with no linked claim is diagnosed at the managed construction and leaves the previous object intact. A third conformer can still be used in a reference that demands no acquisition. The installed vector's abstract capture and conditional handoff remain open. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#bounded-regional-array-fit)
+
 ## 2026-12-06 — Select a concrete vector claim from the bundled family
 
 <a id="k-concrete-vector-claim-family-20261206"></a>

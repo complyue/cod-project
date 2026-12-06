@@ -603,9 +603,19 @@ func append_managed_array_recipe(source:const SourceBytes in S, nodes:const Expr
         count.previous != no_node() || checked_ref_argument(nodes, tail) || checked_ref_argument(nodes, fill.previous))
         return false;
     val raw <- names[fill.item].kind == raw_array_fill();
+    val source_offset <- syntax_first(nodes, writer.used, site);
+    val claim_offset <- syntax_first(nodes, writer.used, manager);
+    val line <- 1:UInt64;
+    val line_first <- 0:UInt64;
+    for (offset in 0:UInt64 .. claim_offset) {
+        if (source[offset] == 10:UInt8) {
+            line <- line + 1:UInt64;
+            (line_first <- offset + 1:UInt64):void
+        }
+    };
     if (!append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyManagedArray {
         binding <- at; claims <- writer.fitted_claim_count; owner_role <- names[construction.placement].declaration;
-        source_offset <- syntax_first(nodes, writer.used, site); raw <- raw
+        source_offset <- source_offset; line <- line; column <- claim_offset - line_first + 1:UInt64; raw <- raw
     })) return false;
     val method <- writer.fitted_claim;
     for (candidate in 0:UInt64 .. writer.fitted_claim_count) {
