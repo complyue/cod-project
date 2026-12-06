@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Retain ordinary borrowed record results across growth
+
+<a id="k-ordinary-record-results-20261205"></a>
+**K-ORDINARY-RECORD-RESULTS-20261205.** The seed and checked booter preserve the selected target of a fixed ordinary borrowed record result. A caller-owned path record with a stored array reference survives cleanup and later region growth at both pointer widths. The linked controls retain two independent results after the input bytes change, keep access and owner roles through a renamed import, and preserve earlier outputs on readonly and wrong-owner rejection. The object-built booter passes the hosted package and 8 MiB dependency depth controls. [Checked record results](applications/cod-booter/docs/ModuleGraph.md#returning-an-ordinary-borrowed-record) · [Path contract](design/DesignAuthorityRegistry.md#p-864)
+
 ## 2026-12-05 — Acquire editable booter source revisions in CoD
 
 <a id="k-cod-editable-source-acquisition-20261205"></a>

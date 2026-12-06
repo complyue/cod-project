@@ -1152,6 +1152,13 @@ An ordinary borrowed array result carries the selected whole array, its caller-s
 
 For supported fixed imported calls, the defining interface publishes the intrinsic member shape and the result's owner role and access. A re-export preserves that defining view. The linked static relay uses a direct address and retains identity, size and the `SheetRow` index. The regional relay reads through its input after growth and returns the prior selection across a real move, a handled refusal and the no-move path. The checked object profile still has a located limit for a returned array in a moving lexical span. [Borrowed result owner](../../../design/RegionalOwnership.md#owner-qualified-reference-arguments)
 
+
+#### Returning an ordinary borrowed record
+
+A supported fixed method can construct or select a reference-bearing record in an explicit actual owner and return a readonly or writable reference under that owner. The checked interface retains the record's defining type, target access and the parameter role that supplies the owner. The caller and callee use the same placement view. A regional return freezes its owner-base locator before cleanup. The caller resolves it after successful cleanup and can retain the selection across later region growth. A stable lexical placement uses its direct address.
+
+The path-record workload copies a temporary byte loan into an explicit caller owner twice. The two results retain their own bytes and same-owner fields after the input is overwritten. The regional form also covers cleanup and caller growth, handled budget refusal and no-move execution at both pointer widths. Returning a callee-local record under the caller's owner or writing through a readonly result fails checking. A moving lexical span still requires a represented placement. The bundled `canonicalize` call's implicit use-site destination is a separate part of the public path work. [Borrowed result owner](../../../design/RegionalOwnership.md#owner-qualified-reference-arguments)
+
 #### Checking imported fixed ordinary overloads
 
 A supported defining family publishes a complete range of methods with ordinary signature and formal rows. Each method carries its defining identity and arity. Object mode also validates its executable entry against the defining visit. The caller checks the family selected by the import path, including source-preserving re-exports. A family outside the represented profile yields a located limit when its contract is needed.

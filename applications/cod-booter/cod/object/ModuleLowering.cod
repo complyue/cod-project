@@ -60,7 +60,7 @@ using "./../semantics/OperandChecking.cod" { membership_plan, discarded_result_m
 using "./../semantics/OperandChecking.cod" MembershipPlan { KnownNonmember, KnownMember, PresentMember, ConstructorMember };
 using "./../semantics/OperandChecking.cod" { generic_member_loan, source_sum_target, independent_sum_bits, source_array_loan, source_product_loan, independent_product_bits, received_product, received_sum };
 using "./../semantics/OperandChecking.cod" borrowed_member_result;
-using "./../semantics/OperandChecking.cod" { storage_locator_operand, region_scalar_bytes };
+using "./../semantics/OperandChecking.cod" { storage_locator_operand, region_scalar_bytes, product_loan_result };
 using "./../semantics/OperandChecking.cod" OwnerRequirement { ManagedAllocator, LexicalAllocator };
 using "./../semantics/OperandChecking.cod" requires_regional_owner;
 using "./../semantics/OperandChecking.cod" GenericOperand { GenericInvocation, GenericTemporary, GenericStorageInvocation };
@@ -2285,6 +2285,22 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
         return
     };
     if (result_area != no_node()) { emit(code, plan, copy_word(), slot(at), result_area) };
+    if (product_loan_result(facts, at) && storage_locator_operand(facts, at)) {
+        val record_owner <- facts[at].owner;
+        val controller <- direct_record_controller(facts, code, plan, state, at);
+        if (controller == no_node() && moving_array_owner(state, record_owner)) {
+            plan.node <- at;
+            plan.diagnostic <- native_unsupported();
+            return
+        };
+        case state.aggregates[at] of {
+            RetainRecordLoan { val size32 <-, val size64 <-, } -> {
+                resolve_storage_range_from(facts, code, plan, state, record_owner, controller, slot(at), size32, size64)
+            };
+            _ -> { (plan.diagnostic <- invalid_native_module()):void }
+        };
+        return
+    };
     if (facts[at].kind == source_array_loan() ||
         (facts[at].kind == source_sum_target() && storage_locator_operand(facts, at))) {
         val owner_site <- facts[at].owner;
@@ -4030,6 +4046,8 @@ func retained_region_extent(nodes:const ExprNodes in N, facts:const OperandFacts
     val selection <- facts[input].selection;
     if (source_kind == source_sum_target() && selection < facts.size &&
         storage_locator_operand(facts, selection)) return 1:UInt64;
+    if (source_kind == source_product_loan() && selection < state.aggregates.size &&
+        storage_locator_operand(facts, selection) && retained_record_loan(state, selection)) return 1:UInt64;
     if ((source_kind == source_product_loan() || source_kind == source_sum_target()) &&
         selection < state.aggregates.size && (case state.aggregates[selection] of {
             IndexArray -> true;
@@ -7135,9 +7153,20 @@ func finish_region_return(code:NativeCommands in C, plan:NativePlan in P, state:
 }
 
 func save_return_word(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
-    state:LoweringState in R, result:UInt64, site:UInt64, destination:UInt64, prepared:UInt64) -> void
+    state:LoweringState in R, result:UInt64, site:UInt64, value:UInt64, destination:UInt64, prepared:UInt64) -> void
     where {const owner F, owner C, owner P, owner R} {
     emit(code, plan, copy_word(), destination, prepared);
+    if (product_loan_result(facts, result)) {
+        val loan_owner <- facts[result].owner;
+        val controller <- direct_record_controller(facts, code, plan, state, value);
+        if (controller == no_node() && moving_array_owner(state, loan_owner)) {
+            plan.node <- site;
+            plan.diagnostic <- native_unsupported();
+            return
+        };
+        retain_storage_address_from(facts, code, plan, state, loan_owner, controller, destination);
+        return
+    };
     if (facts[result].kind == source_array_loan() ||
         (facts[result].kind == source_sum_target() && facts[result].reception == borrowed_ref())) {
         val owner_site <- facts[result].owner;
@@ -7216,7 +7245,7 @@ func lower_return(nodes:const ExprNodes in N, names:const NameBindings in B, lin
             (prepared <- slot(at)):void
         };
         if (state.return_slot != no_node()) {
-            save_return_word(facts, code, plan, state, names[at].scope, at, state.return_slot, prepared)
+            save_return_word(facts, code, plan, state, names[at].scope, at, value, state.return_slot, prepared)
         }
     } };
     state.local_return <- true;
@@ -10262,7 +10291,7 @@ func lower_activation(nodes:const ExprNodes in N, tree:const ParseResult in T, n
             return;
         } else {};
         if (has_value_tail(facts, scope, body, callable.function_form)) {
-            save_return_word(facts, code, plan, state, scope, body, returned_word(), slot(body));
+            save_return_word(facts, code, plan, state, scope, body, body, returned_word(), slot(body));
             if (observes_value) { emit(code, plan, word_constant(), return_ready, 1:UInt64) }
         };
         if (retains) { enter_startup_successor(code, plan, successor, foreign, fatal) };
