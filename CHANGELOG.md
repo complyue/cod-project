@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Borrow direct text from a lexical sum case
+
+<a id="k-lexical-sum-text-reception-20261206"></a>
+**K-LEXICAL-SUM-TEXT-RECEPTION-20261206.** The checked booter constructs a lexical nominal sum with a direct `String` field through the selected `(<-)` initializer. A fresh reference in the selected constructor case receives the text under the actual owner before the guard. The path-component witness checks both navigation tags and the original `.cod` bytes. Initializer failures before and after the text write escape without a ready result. Declaration checking and provider generation use the checked field and owner facts. Object emission uses the completed lexical layout. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#direct-text-fields-in-lexical-sums) · [Direct String fields](design/Utf8Strings.md#direct-string-fields)
+
 ## 2026-12-06 — Use the bundled host lookup for module keys
 
 <a id="k-bundled-module-host-lookup-20261206"></a>

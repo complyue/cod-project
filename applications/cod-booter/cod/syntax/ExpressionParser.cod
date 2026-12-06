@@ -47,13 +47,14 @@ using "./ParserStorage.cod" ExprPayload {
     CheckedTypeAssertion, RefReadinessAssertion, BoundedErasure, TypeMembership, DiscardedExpression,
     TextLiteral, ArithmeticExpression, ComparisonExpression, ReferenceIdentity, Concatenation, BindSymbolEffect, InstallSymbolEffect,
     BooleanCasePattern, IntegerCasePattern, NullCasePattern, MemberCasePattern, ReferenceCasePattern, RawExtentCasePattern,
-    ConstructorCasePattern, ValueCasePattern, SliceCasePattern, CaseValueReceiver, CaseArm, CaseExpression, CaseFailure, CaseFallthrough,
+    ConstructorCasePattern, ValueCasePattern, SliceCasePattern, CaseFieldReceiver, CaseArm, CaseExpression, CaseFailure, CaseFallthrough,
     MisplacedCaseItem, DeclaredPlaceAlias,
 };
 using "./ParserStorage.cod" { LocalMode, ReturningMode, ArithmeticOperation, ComparisonRelation, BinaryOperands, SourceSpan,
     capacity_hint_option, max_capacity_option, ptr_bits_option, publish_hint_option,
 };
 using "./ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, PointerLocal, ExceptionLocal, RawPointerLocal };
+using "./ParserStorage.cod" CaseFieldMode { CaseFieldValue, CaseFieldRef, CaseFieldConstRef };
 using "./ParserStorage.cod" ReturningMode { InferredReturnMode, ValueReturnMode, ReferenceReturnMode, PointerReturnMode };
 using "./Lexer.cod" eager_arithmetic_code;
 using "./ParserStorage.cod" ArithmeticOperation {
@@ -1422,16 +1423,26 @@ func append_case_pattern(source:const SourceBytes in S, token:const Token in T,
     append_syntax_node(nodes, result, token.first, token.past, make MemberCasePattern {});
 }
 
-func parse_case_value_receiver(source:const SourceBytes in S, tokens:const Tokens in T, nodes:ExprNodes in A,
+func parse_case_field_receiver(source:const SourceBytes in S, tokens:const Tokens in T, nodes:ExprNodes in A,
                                result:ParseResult in R, past:UInt64, preceding:UInt64) -> bool
     where {const owner S, const owner T, owner A, owner R} {
     val start <- result.next;
-    if (start >= past || !val_word(source, tokens[start])) {
+    if (start >= past) {
         result.diagnostic <- unsupported_case_pattern();
         return false;
     };
     val first <- tokens[start].first;
-    result.next <- start + 1:UInt64;
+    val mode <- (CaseFieldValue:CaseFieldMode);
+    if (!val_word(source, tokens[start])) {
+        val readonly <- const_word(source, tokens[start]);
+        if (readonly) { (result.next <- start + 1:UInt64):void };
+        if (result.next >= past || !ref_word(source, tokens[result.next])) {
+            result.diagnostic <- unsupported_case_pattern();
+            return false
+        };
+        mode <- if (readonly) { CaseFieldConstRef:CaseFieldMode } else { CaseFieldRef:CaseFieldMode }
+    };
+    result.next <- result.next + 1:UInt64;
     if (result.next < past && reserved_lexical_binder(source, tokens[result.next])) {
         result.diagnostic <- expected_name();
         return false;
@@ -1439,7 +1450,12 @@ func parse_case_value_receiver(source:const SourceBytes in S, tokens:const Token
     if (!parse_identifier(source, tokens, nodes, result, past, expected_name())) return false;
     val destination <- result.root;
     val operator <- result.next;
-    if (!punct_pair_at(source, tokens, operator, past, LESS_THAN, MINUS)) {
+    val binding_operator <- if (mode == CaseFieldValue) {
+        punct_pair_at(source, tokens, operator, past, LESS_THAN, MINUS)
+    } else {
+        punct_at(source, tokens, operator, past) == EQUAL
+    };
+    if (!binding_operator) {
         result.diagnostic <- expected_binding_operator();
         return false;
     };
@@ -1463,11 +1479,12 @@ func parse_case_value_receiver(source:const SourceBytes in S, tokens:const Token
         previous = make LinkTo { node <- make NodeId { revision <- result.revision; index <- preceding; }; };
         {};
     };
-    append_syntax_node(nodes, result, first, last, make CaseValueReceiver {
+    append_syntax_node(nodes, result, first, last, make CaseFieldReceiver {
         previous <- previous;
         destination <- make NodeId { revision <- result.revision; index <- destination; };
         selected_field <- selected;
-        transfer_at <- tokens[operator].first;
+        operator_at <- tokens[operator].first;
+        mode <- mode;
     });
     return result.diagnostic == 0:UInt8;
 }
@@ -1505,7 +1522,7 @@ func parse_constructor_case(source:const SourceBytes in S, tokens:const Tokens i
     for (unused in result.next .. past) {
         if (punct_at(source, tokens, result.next, past) == RIGHT_BRACE)
             return finish_constructor_case(tokens, nodes, result, first, constructor, receiver);
-        if (!parse_case_value_receiver(source, tokens, nodes, result, past, receiver)) return false;
+        if (!parse_case_field_receiver(source, tokens, nodes, result, past, receiver)) return false;
         receiver <- result.root;
     };
     result.diagnostic <- expected_block_close();

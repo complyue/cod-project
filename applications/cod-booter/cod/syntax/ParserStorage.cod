@@ -33,6 +33,7 @@ export enum SyntaxRole:UInt8 {
 }
 
 export enum LocalMode:UInt8 { ValueLocal, ReferenceLocal, PointerLocal, ExceptionLocal, RawPointerLocal, }
+export enum CaseFieldMode:UInt8 { CaseFieldValue, CaseFieldRef, CaseFieldConstRef, }
 export enum ReturningMode:UInt8 { InferredReturnMode, ValueReturnMode, ReferenceReturnMode, PointerReturnMode, }
 export enum ArithmeticOperation:UInt8 { Addition, Subtraction, Multiplication, Division, Remainder, }
 export enum ComparisonRelation:UInt8 { Equal, Unequal, Less, AtMost, Greater, AtLeast, }
@@ -158,7 +159,10 @@ export data ExprPayload =
     | ValueCasePattern { binding:NodeId, }
     | SliceCasePattern { start:NodeLink, stop:NodeLink, step:NodeLink, supplied:UInt8, stop_inclusive:bool, }
     | ConstructorCasePattern { constructor:NodeId, receivers:NodeLink, }
-    | CaseValueReceiver { previous:NodeLink, destination:NodeId, selected_field:NodeLink, transfer_at:UInt64, }
+    | CaseFieldReceiver {
+        previous:NodeLink, destination:NodeId, selected_field:NodeLink, operator_at:UInt64,
+        mode:CaseFieldMode,
+    }
     | CaseArm { pattern:NodeLink, guard:NodeLink, body:NodeId, arrow:UInt64, }
     | CaseExpression { subject:NodeId, items:NodeLink, }
     | CaseFailure {}
@@ -451,7 +455,7 @@ export func inspect_sequence_entry(nodes:const ExprNodes in N, revision:UInt64, 
                         TypeSequence:SequenceSyntax
                     } else { InvalidSequence:SequenceSyntax }
                 };
-                (CaseValueReceiver { val previous <- previous, val destination <- destination, }) -> {
+                (CaseFieldReceiver { val previous <- previous, val destination <- destination, }) -> {
                     return if (read_sequence_links(nodes, revision, at, previous, destination, entry)) {
                         CaseReceiverSequence:SequenceSyntax
                     } else { InvalidSequence:SequenceSyntax }
@@ -2579,13 +2583,13 @@ export func inspect_case_arm(nodes:const ExprNodes in N, revision:UInt64, used:U
     };
 }
 
-export data CaseReceiverSites { previous:UInt64, destination:UInt64, selected_field:UInt64, }
+export data CaseReceiverSites { previous:UInt64, destination:UInt64, selected_field:UInt64, mode:CaseFieldMode, }
 
-func is_case_value_receiver(nodes:const ExprNodes in N, at:UInt64) -> bool where {const owner N} {
+func is_case_field_receiver(nodes:const ExprNodes in N, at:UInt64) -> bool where {const owner N} {
     return case nodes[at:AstRow] of {
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
-                (CaseValueReceiver) -> { true };
+                (CaseFieldReceiver) -> { true };
                 (_) -> { false };
             }
         };
@@ -2593,30 +2597,33 @@ func is_case_value_receiver(nodes:const ExprNodes in N, at:UInt64) -> bool where
     };
 }
 
-export func inspect_case_value_receiver(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+export func inspect_case_field_receiver(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
                                         sites:CaseReceiverSites in R) -> bool where {const owner N, owner R} {
     if (at >= used || at >= nodes.size) return false;
+    val operator_width <- 1:UInt64;
     return case nodes[at:AstRow] of {
         (Vacant) -> { false };
         (Occupied { val syntax <- node, }) -> {
             case syntax.payload of {
-                (CaseValueReceiver { val previous <- previous, val destination <- destination,
-                                     val selected <- selected_field, val transfer_at <- transfer_at, }) -> {
+                (CaseFieldReceiver { val previous <- previous, val destination <- destination,
+                                     val selected <- selected_field, val operator_at <-, val mode <-, }) -> {
                     if (!published_syntax_id(nodes, revision, at, destination) ||
                         name_syntax(nodes, at, destination.index) != (OrdinaryName:NameSyntax) ||
                         !optional_syntax_link(nodes, revision, at, previous, sites.previous) ||
                         !optional_syntax_link(nodes, revision, at, selected, sites.selected_field)) return false;
-                    if (sites.previous != no_node() && !is_case_value_receiver(nodes, sites.previous)) return false;
+                    if (sites.previous != no_node() && !is_case_field_receiver(nodes, sites.previous)) return false;
                     if (sites.selected_field != no_node() &&
                         name_syntax(nodes, at, sites.selected_field) != (OrdinaryName:NameSyntax)) return false;
+                    if (mode == (CaseFieldValue:CaseFieldMode)) { (operator_width <- 2:UInt64):void };
                     if (syntax_first(nodes, at, destination.index) < syntax.span.first ||
-                        syntax_past(nodes, at, destination.index) > transfer_at ||
-                        transfer_at >= syntax.span.past || syntax.span.past - transfer_at < 2:UInt64)
+                        syntax_past(nodes, at, destination.index) > operator_at ||
+                        operator_at >= syntax.span.past || syntax.span.past - operator_at < operator_width)
                         return false;
                     if (sites.selected_field != no_node() &&
-                        (syntax_first(nodes, at, sites.selected_field) < transfer_at + 2:UInt64 ||
+                        (syntax_first(nodes, at, sites.selected_field) < operator_at + operator_width ||
                          syntax_past(nodes, at, sites.selected_field) > syntax.span.past)) return false;
                     sites.destination <- destination.index;
+                    sites.mode <- mode;
                     true
                 };
                 (_) -> { false };
@@ -2632,11 +2639,11 @@ func valid_case_receiver_sequence(nodes:const ExprNodes in N, revision:UInt64, p
     val past <- end;
     val current <- tail;
     ref item = make CaseReceiverSites {
-        previous <- no_node(); destination <- no_node(); selected_field <- no_node();
+        previous <- no_node(); destination <- no_node(); selected_field <- no_node(); mode <- (CaseFieldValue:CaseFieldMode);
     };
     for (unused in 0:UInt64 .. pattern) {
         if (current == no_node()) return true;
-        if (!inspect_case_value_receiver(nodes, revision, pattern, current, item) ||
+        if (!inspect_case_field_receiver(nodes, revision, pattern, current, item) ||
             syntax_first(nodes, pattern, current) <= first || syntax_past(nodes, pattern, current) >= past)
             return false;
         past <- syntax_first(nodes, pattern, current);
