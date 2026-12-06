@@ -55,7 +55,7 @@ using "./NameResolution.cod" {
     find_named_field, locate_named_field, locate_record_field, array_type, formal_binding, ordinary_selection,
     owner_binding, local_binding, callable_binding, here_receiver_binding, native_scalar, record_initializer_label, enclosing_callable,
     readonly_sum_loan_parameter, sum_constructor_binding, unsupported_structural_owner, same_name, fixed_raw_field_target,
-    closed_product_binding, construction_region_binding
+    closed_product_binding, construction_region_binding, ordinary_aggregate_loan_type
 };
 using "./../graph/ModuleExports.cod" { SelectedExports, array_export, record_export, sum_export, callable_export,
     ordinary_callable_shape, generic_callable_export, workspace_limit_export };
@@ -305,7 +305,7 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const 
             case_pattern(nodes, used, at) == ConstructorCaseTarget)
             return true;
         if (product_value_type(names, selected, explicit_value_result_type(nodes, revision, used, at), used) ||
-            borrowed_aggregate_annotation(nodes, names, selected, used, revision, at) != no_node()) return true;
+            borrowed_aggregate_annotation(nodes, names, used, revision, at) != no_node()) return true;
         if (inspect_field_selection(nodes, revision, used, at, field) &&
             (names[field.field].kind == size_member_spelling() ||
              inspect_field_selection(nodes, revision, used, field.receiver, field))) return true;
@@ -1617,7 +1617,7 @@ func prepare_borrowed_field_sum_case(source:const SourceBytes in S, nodes:const 
 }
 
 func borrowed_aggregate_annotation(nodes:const ExprNodes in N, names:const NameBindings in B,
-    selected:const SelectedExports in E, used:UInt64, revision:UInt64, clause:UInt64) -> UInt64 where {const owner N, const owner B, const owner E} {
+    used:UInt64, revision:UInt64, clause:UInt64) -> UInt64 where {const owner N, const owner B} {
     ref signature = make SignatureSites {
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
     };
@@ -1627,12 +1627,8 @@ func borrowed_aggregate_annotation(nodes:const ExprNodes in N, names:const NameB
     if (clause >= used || inspect_signature(nodes, revision, used, clause, signature) != BorrowedResultClause ||
         !inspect_type_annotation(nodes, revision, used, signature.annotation, target) || target.owner_name >= used)
         return no_node();
-    val marker <- target.target_type;
-    if (names[marker].kind == sum_type() || names[marker].kind == record_type()) return marker;
-    val selection <- names[marker].declaration;
-    return if (names[marker].kind == ordinary_selection() && selection < used &&
-        (selected[selection:AstRow].kind == sum_export() || selected[selection:AstRow].kind == record_export())) {
-        marker
+    return if (ordinary_aggregate_loan_type(nodes, names, target.target_type, used, revision)) {
+        target.target_type
     } else { no_node() }
 }
 
@@ -4808,7 +4804,7 @@ export func needs_constructor_case_plan(nodes:const ExprNodes in N, names:const 
              inspect_signature(nodes, revision, used, at, signature) == StructuralOwnerSignatureClause) ||
             (names[at].declaration > at && names[at].declaration < used &&
              inspect_signature(nodes, revision, used, at, signature) == OwningRegionResultClause)) return true;
-        if (borrowed_aggregate_annotation(nodes, names, selected, used, revision, at) != no_node()) return true;
+        if (borrowed_aggregate_annotation(nodes, names, used, revision, at) != no_node()) return true;
         type_at <- explicit_value_result_type(nodes, revision, used, at);
         if (type_at < used && (names[type_at].kind == sum_type() ||
             product_value_type(names, selected, type_at, used))) return true;
@@ -4881,7 +4877,7 @@ func prepare_bits_value_result(nodes:const ExprNodes in N, names:const NameBindi
     val annotation <- explicit_value_result_type(nodes, revision, used, result);
     if (result == no_node()) {
         if (!find_signature_clause(nodes, revision, used, callable.signature, BorrowedResultClause, result)) return true;
-        val target <- borrowed_aggregate_annotation(nodes, names, selected, used, revision, result);
+        val target <- borrowed_aggregate_annotation(nodes, names, used, revision, result);
         if (target == no_node()) return true;
         ref loan_type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
         if (!describe_type(nodes, names, selected, target, 0:UInt64, revision, used, loan_type))

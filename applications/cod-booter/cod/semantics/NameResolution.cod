@@ -702,6 +702,16 @@ export func source_place_scalar(kind:UInt8) -> bool {
     return kind == builtin_u64() || kind == builtin_bool()
 }
 
+export func ordinary_aggregate_loan_type(nodes:const ExprNodes in N, names:const NameBindings in B,
+    marker:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B} {
+    val kind <- names[marker].kind;
+    if (kind == record_type()) return !is_lexical_builder(nodes, names, marker, revision, used);
+    if (kind == sum_type()) return true;
+    val selected <- names[marker].declaration;
+    return kind == ordinary_selection() && selected < used &&
+        (names[selected].imported_kind == sum_export() || names[selected].imported_kind == record_export())
+}
+
 export func declares_fixed_loan(nodes:const ExprNodes in N, names:const NameBindings in B,
     signature:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B} {
     ref clause = make UInt64 { no_node() };
@@ -718,11 +728,8 @@ export func declares_fixed_loan(nodes:const ExprNodes in N, names:const NameBind
     };
     if (!inspect_type_annotation(nodes, revision, used, result.annotation, target)) return false;
     val kind <- names[target.target_type].kind;
-    val selected <- names[target.target_type].declaration;
     if (shape == BorrowedResultClause && (intrinsic_array_application(names, target.target_type) ||
-        kind == sum_type() || kind == record_type() ||
-        (kind == ordinary_selection() && selected < used &&
-            (names[selected].imported_kind == sum_export() || names[selected].imported_kind == record_export()))))
+        ordinary_aggregate_loan_type(nodes, names, target.target_type, used, revision)))
         return target.owner_name < used;
     return source_place_scalar(kind) || (shape == BorrowedResultClause && result.readonly &&
         text_type(kind) &&
