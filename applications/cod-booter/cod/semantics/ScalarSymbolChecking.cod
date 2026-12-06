@@ -15,7 +15,7 @@ using "./../graph/ModuleExportStorage.cod" {
 using "./NameResolution.cod" { NameBindings, NameWork, enclosing_callable, shallow_spare_call };
 using "./OperandChecking.cod" { OperandFacts, CallOwners, scopes_may_share_owner };
 using "./NativeDeclarations.cod" {
-    SuppliedViews, SuppliedView { ScalarSymbolRead, ScalarSymbolInstallation, ManagedClaimFamilies, PreparedFixedConstruction, PreparedArrayConstruction }, prepared_native_scalars_only,
+    SuppliedViews, SuppliedView { ScalarSymbolRead, ScalarSymbolInstallation, ImportedOrdinaryValueCall, ManagedClaimFamilies, PreparedFixedConstruction, PreparedArrayConstruction }, prepared_native_scalars_only,
 };
 using "./CompletionChecking.cod" {
     CompletionSites, can_continue, checked_route, CheckedRoute { OpenCheckedRoute },
@@ -255,6 +255,19 @@ func select_path_policy(policy_module:UInt64 in P, policy_symbol:UInt64 in P, mo
     return true
 }
 
+# Deferred method selection already has the selected family view. Its
+# requirement is available before the call has a concrete method entry.
+func imported_scalar_requirement_header(work:const NameWork in W, views:const SuppliedViews in V,
+    at:UInt64) -> UInt64 where {const owner W, const owner V} {
+    if (at < views.size) {
+        case views[at] of {
+            ImportedOrdinaryValueCall { val family <-, } -> { return family };
+            _ -> {}
+        }
+    };
+    return work[at].imported_interface:UInt64
+}
+
 export func discover_path_policy(work:const NameWork in W, views:const SuppliedViews in V,
     interfaces:const ModuleInterfaces in I, count:UInt64, used:UInt64,
     home:UInt64, default_site:UInt64, policy_module:UInt64 in P, policy_symbol:UInt64 in P,
@@ -273,7 +286,7 @@ export func discover_path_policy(work:const NameWork in W, views:const SuppliedV
     val length <- 0:UInt64;
     for (at in 0:UInt64 .. used) {
         if (shallow_spare_call(work, at)) { (has_scalar_needs <- true):void };
-        header <- work[at].imported_interface:UInt64;
+        header <- imported_scalar_requirement_header(work, views, at);
         if (header < count && interfaces[header:InterfaceRow].scalar_needs_count != 0:UInt64) {
             first <- interfaces[header:InterfaceRow].scalar_needs_first;
             length <- interfaces[header:InterfaceRow].scalar_needs_count;
@@ -365,9 +378,9 @@ func propagate_scalar_family(nodes:const ExprNodes in N, names:const NameBinding
     return at
 }
 
-func scalar_call_header(work:const NameWork in W, facts:const OperandFacts in F, at:UInt64) -> UInt64
-    where {const owner W, const owner F} {
-    val imported <- work[at].imported_interface:UInt64;
+func scalar_call_header(work:const NameWork in W, facts:const OperandFacts in F, views:const SuppliedViews in V,
+    at:UInt64) -> UInt64 where {const owner W, const owner F, const owner V} {
+    val imported <- imported_scalar_requirement_header(work, views, at);
     return if (imported == no_node()) { (facts[at].shallow_spare:UInt64) } else { imported }
 }
 
@@ -551,7 +564,7 @@ func check_scalar_family(nodes:const ExprNodes in N, names:const NameBindings in
                     same_path_policy(policy_module, policy_symbol, home, contract.module, contract.identity);
                 _ -> false
             };
-            header <- scalar_call_header(work, facts, at);
+            header <- scalar_call_header(work, facts, views, at);
             definition <- effect_call_definition(nodes, names, views, facts, scopes, roles, at, root, revision);
             family <- no_node();
             if ((definition < root || header < count) && invocation_reached(nodes, sites, at, used, revision)) {
@@ -652,7 +665,7 @@ export func check_scalar_requirements(nodes:const ExprNodes in N, names:const Na
                 };
                 _ -> {}
             };
-            header <- scalar_call_header(work, facts, at);
+            header <- scalar_call_header(work, facts, views, at);
             if (header < count && interfaces[header:InterfaceRow].scalar_needs_count != 0:UInt64 &&
                 invocation_reached(nodes, sites, at, used, revision)) {
                 first <- interfaces[header:InterfaceRow].scalar_needs_first;

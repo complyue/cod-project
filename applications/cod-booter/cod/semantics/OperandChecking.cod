@@ -5578,7 +5578,6 @@ func check_value_family(nodes:const ExprNodes in N, links:const NameWork in L, f
                         family:UInt64, used:UInt64, revision:UInt64, text_writer:bool,
                         array_lengths:bool, views:const SuppliedViews in V, report:OperandCheckResult in R) -> bool
     where {const owner N, const owner L, const owner F, const owner V, owner R} {
-    val function_form <- is_function(nodes, family);
     val fixed_claim_family <- case views[used - 1:UInt64] of {
         ManagedClaimFamilies { val fixed <-, } -> fixed == family;
         _ -> false
@@ -5594,8 +5593,7 @@ func check_value_family(nodes:const ExprNodes in N, links:const NameWork in L, f
             if (first_duplicate == no_node()) return true;
             return operand_problem(report, first_duplicate, duplicate_value_signature())
         };
-        if (is_function(nodes, method) != function_form ||
-            !callable_formals(nodes, revision, used, method, formals) ||
+        if (!callable_formals(nodes, revision, used, method, formals) ||
             (!array_lengths && !text_writer && !object_relay && !formatter &&
                 !supported_value_method(nodes, links, facts, method, formals, used, revision) &&
                 !(fixed_claim_family && fixed_claim_formal(nodes, links, facts, method, used, revision) == formals &&
@@ -8853,7 +8851,9 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         if (family_method != family_past) return operand_problem(report, at, unproved_call_target());
         if (!prepare_imported_value_actuals(nodes, links, call.arguments, used, revision))
             return operand_problem(report, at, invalid_operand_tree());
-        supplied[at] <- make ImportedOrdinaryValueCall { first <- family_first; past <- family_past; arguments <- call.arguments };
+        supplied[at] <- make ImportedOrdinaryValueCall {
+            family <- header_index; first <- family_first; past <- family_past; arguments <- call.arguments
+        };
         if (required == no_node()) { (required <- at):void };
         return true
     };
@@ -10221,7 +10221,6 @@ func stage_ordinary_value_family(nodes:const ExprNodes in N, links:const NameWor
     ref first = make UInt64 { no_node() };
     ref failure = make UInt64 { no_node() };
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
-    val function_form <- is_function(nodes, head);
     val header <- (no_node()):InterfaceRow;
     for (unused in 0:UInt64 .. used) {
         if (method == no_node()) {
@@ -10231,7 +10230,6 @@ func stage_ordinary_value_family(nodes:const ExprNodes in N, links:const NameWor
             return next
         };
         if (inspect_callable(nodes, revision, used, method, callable) != ModuleCallable ||
-            callable.function_form != function_form ||
             !callable_formals(nodes, revision, used, method, first) ||
             !supported_value_method(nodes, links, facts, method, first, used, revision) ||
             !find_signature_clause(nodes, revision, used, callable.signature, ThrowsSignatureClause, failure) ||
@@ -10242,7 +10240,7 @@ func stage_ordinary_value_family(nodes:const ExprNodes in N, links:const NameWor
         if (next >= rows.size || arity >= rows.size - next) return start;
         header <- next:InterfaceRow;
         write_interface_header(rows[header], module, method, callable_binding(), kind, arity);
-        rows[header].callable_kind <- if (function_form) {
+        rows[header].callable_kind <- if (callable.function_form) {
             (CheckedFunction:InterfaceCallableKind)
         } else { (CheckedProcedure:InterfaceCallableKind) };
         rows[header].membership <- FixedMethods;

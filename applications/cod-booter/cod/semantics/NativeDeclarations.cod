@@ -1934,7 +1934,7 @@ export data SuppliedView =
     CheckedArrayReaderForward { completion:ArrayReadCompletion, } |
     PreparedArrayLengthMethod { type_module:UInt64, type_identity:UInt64, } |
     ImportedArrayLengthCall { first:UInt64, past:UInt64, argument:UInt64, input:UInt64, } |
-    ImportedOrdinaryValueCall { first:UInt64, past:UInt64, arguments:UInt64, } |
+    ImportedOrdinaryValueCall { family:UInt64, first:UInt64, past:UInt64, arguments:UInt64, } |
     ImportedSourceTextCall { family:UInt64, first:UInt64, past:UInt64, } |
     ImportedTextWriterCall { family:UInt64, past:UInt64, } |
     PreparedTextInstallation { operation:UInt64, name:UInt64, input:UInt64, previous:UInt64, } |

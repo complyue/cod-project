@@ -1,7 +1,7 @@
 using "cod/lang" noreuse;
 using "reuse/vector" vector;
 using "./../object/NativeCommands.cod" { dbmr_shape, dbmr_definition, dbmr_field, dbmr_member, concrete_type_word, word_constant };
-using "./ModuleExportStorage.cod" { BackedLayout, enum_type, scalar_need_interface, shallow_array_spare_interface, InterfacePayload { ScalarIncomingNeed } };
+using "./ModuleExportStorage.cod" { BackedLayout, enum_type, scalar_need_interface, shallow_array_spare_interface, ordinary_value_family_interface, InterfacePayload { ScalarIncomingNeed } };
 using "./ModuleExports.cod" index_out_of_bounds_identity;
 using "./../semantics/NameResolution.cod" named_value_export;
 using "./../semantics/OperandChecking.cod" { ordinary_value_family_rows, append_ordinary_value_families };
@@ -828,7 +828,8 @@ proc append_scalar_needs(names:const NameBindings in N, requirements:const Scala
     for (header in 0:UInt64 .. headers) {
         definition <- rows[header:InterfaceRow].declaration;
         if ((rows[header:InterfaceRow].interface_kind == callable_binding() ||
-             rows[header:InterfaceRow].interface_kind == shallow_array_spare_interface()) &&
+             rows[header:InterfaceRow].interface_kind == shallow_array_spare_interface() ||
+             rows[header:InterfaceRow].interface_kind == ordinary_value_family_interface()) &&
             rows[header:InterfaceRow].defining_module == home && definition < used) {
             family <- names[definition].declaration;
             first <- past;
