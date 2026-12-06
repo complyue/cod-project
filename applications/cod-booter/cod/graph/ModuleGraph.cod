@@ -4250,6 +4250,21 @@ func admitted_managed_claim(coverage:const ManagedCoverageRows in G, first:UInt6
     return false
 }
 
+func first_uncovered_manager(interfaces:const ModuleInterfaces in I, published:UInt64,
+    coverage:const ManagedCoverageRows in G, group:UInt64, choices:UInt64) -> UInt64
+    where {const owner I, const owner G} {
+    val module <- coverage[group].module;
+    val identity <- coverage[group].identity;
+    for (row in 0:UInt64 .. published) {
+        if ((case interfaces[row:InterfaceRow].payload of {
+            RecordConformance { val parent_module <-, val parent <-, } -> parent_module == module && parent == identity;
+            _ -> false
+        }) && !admitted_managed_claim(coverage, group + 1:UInt64, group + 1:UInt64 + choices,
+            interfaces[row:InterfaceRow].defining_module, interfaces[row:InterfaceRow].declaration)) return row
+    };
+    return no_node()
+}
+
 proc complete_managed_coverage(handle diagnostic:DiagnosticDestination in D, coverage:const ManagedCoverageRows in G, used:UInt64,
     published:const ModulePublications in G, strings:const StringTable in G, index:const ModuleIndex in G,
     run:DiagnosticRuns in G) -> CompilerStatus where {owner D, owner G} {
@@ -4259,29 +4274,21 @@ proc complete_managed_coverage(handle diagnostic:DiagnosticDestination in D, cov
     ref policy_path = make CanonicalKeyRange { first <- 0:UInt64; past <- 0:UInt64 };
     val group <- 0:UInt64;
     val choices <- 0:UInt64;
+    val missing <- no_node();
     val origin <- 0:UInt64;
     for (step in 0:UInt64 .. used) {
         if (group == used) return Complete;
         choices <- coverage[group].choices;
         if (choices == 0:UInt64 || choices >= used - group) return ScratchFailed;
-        for (cursor in 0:UInt64 .. published.interface_used) {
-            case interfaces[cursor:InterfaceRow].payload of {
-                RecordConformance { val parent_module <-, val parent <-, } -> {
-                    if (parent_module == coverage[group].module && parent == coverage[group].identity) {
-                        origin <- interfaces[cursor:InterfaceRow].defining_module;
-                        if (!admitted_managed_claim(coverage, group + 1:UInt64, group + 1:UInt64 + choices,
-                            origin, interfaces[cursor:InterfaceRow].declaration)) {
-                            if (!checked_module_key(index.visits, index.visits.length, strings.used, origin, policy_path))
-                                return ScratchFailed;
-                            return rejected_after(report_stored_symbol_rejection(diagnostic, module_binding_failed(),
-                                unsupported_generic_type(), coverage[group].line, coverage[group].column,
-                                keys, coverage[group].path_first, coverage[group].path_past, policy_path.first, policy_path.past,
-                                interfaces[cursor:InterfaceRow].name_first, interfaces[cursor:InterfaceRow].name_past, run))
-                        }
-                    }
-                };
-                _ -> {}
-            }
+        missing <- (first_uncovered_manager(interfaces, published.interface_used, coverage, group, choices)):UInt64;
+        if (missing != no_node()) {
+            origin <- interfaces[missing:InterfaceRow].defining_module;
+            if (!checked_module_key(index.visits, index.visits.length, strings.used, origin, policy_path))
+                return ScratchFailed;
+            return rejected_after(report_stored_symbol_rejection(diagnostic, module_binding_failed(),
+                unsupported_generic_type(), coverage[group].line, coverage[group].column,
+                keys, coverage[group].path_first, coverage[group].path_past, policy_path.first, policy_path.past,
+                interfaces[missing:InterfaceRow].name_first, interfaces[missing:InterfaceRow].name_past, run))
         };
         (group <- group + 1:UInt64 + choices):void
     };
