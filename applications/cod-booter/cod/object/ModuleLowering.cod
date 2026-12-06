@@ -6600,14 +6600,19 @@ func lower_generic_managed_array(code:NativeCommands in C, plan:NativePlan in P,
     val controller <- generic_controller(frame, owner_formal);
     if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
     val selected_manager <- lower_generic_place(code, plan, state, frame, manager);
-    val locator <- generic_reference(code, plan, state, selected_manager, controller, true);
-    val view <- new_slot(plan);
-    val unused_chain <- new_slot(plan);
-    emit(code, plan, word_constant(), unused_chain, 0:UInt64);
-    write_storage_owner_view(code, plan, view, controller, unused_chain);
-    val selection <- new_slot(plan);
-    val present <- new_slot(plan);
-    invoke_managed_claim(code, plan, state, callee, locator, view, frame.base + count, selection, present);
+    val view <- no_node();
+    val selection <- no_node();
+    val present <- no_node();
+    if (callee != no_node()) {
+        val locator <- generic_reference(code, plan, state, selected_manager, controller, true);
+        view <- new_slot(plan);
+        val unused_chain <- new_slot(plan);
+        emit(code, plan, word_constant(), unused_chain, 0:UInt64);
+        write_storage_owner_view(code, plan, view, controller, unused_chain);
+        selection <- new_slot(plan);
+        present <- new_slot(plan);
+        invoke_managed_claim(code, plan, state, callee, locator, view, frame.base + count, selection, present)
+    };
     val initial <- no_node();
     if (!raw) {
         val target <- lower_generic_place(code, plan, state, frame, fill);
@@ -6623,8 +6628,13 @@ func lower_generic_managed_array(code:NativeCommands in C, plan:NativePlan in P,
         } }
     };
     val storage <- new_slot(plan);
-    initialize_managed_storage(code, plan, state, storage, selection, present, view, frame.base + count, initial, source_offset,
-        stride, alignment, 16:UInt64, layout, no_node(), stride == 1:UInt64, layout != no_node());
+    if (callee == no_node()) {
+        reserve_initialized_array(code, plan, state, storage, frame.base + count, initial, controller, no_node(), source_offset,
+            stride, alignment, 16:UInt64, layout, no_node(), stride == 1:UInt64, layout != no_node(), false)
+    } else {
+        initialize_managed_storage(code, plan, state, storage, selection, present, view, frame.base + count, initial, source_offset,
+            stride, alignment, 16:UInt64, layout, no_node(), stride == 1:UInt64, layout != no_node())
+    };
     command(code, plan, region_locator(), frame.base + result, controller, storage, 0:UInt64)
 }
 

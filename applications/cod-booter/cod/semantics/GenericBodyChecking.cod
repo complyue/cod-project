@@ -562,7 +562,8 @@ func finish_managed_array(rows:const ModuleInterfaces in I, products:const Produ
     };
     val output <- cursor.values;
     if (cursor.emit_operations) {
-        if (cursor.operations >= operations.size || managed[dependency].ordinal == no_node()) return false;
+        if (cursor.operations >= operations.size ||
+            (managed[dependency].request != no_node() && managed[dependency].ordinal == no_node())) return false;
         operations[cursor.operations] <- make ConstructGenericManagedArray {
             slot <- output; manager <- manager; count <- count; fill <- fill; raw <- raw; owner_formal <- controller;
             callee <- managed[dependency].ordinal; source_offset <- source_offset;
