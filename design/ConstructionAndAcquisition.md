@@ -1,8 +1,10 @@
 # CoD construction, bits ADTs and region acquisition
 
-Design revision: 101 · Recorded: 2026-12-05 · Status: DBMR design confirmed (modes, publication and image completion); logical result destinations, named return/receiving forms and result-bound owners confirmed; bounded structural-result and receiving source rules selected; remaining conflicts/extensions and full proofs under review; whole-document approval pending; implementation incomplete.
+Design revision: 102 · Recorded: 2026-12-06 · Status: DBMR design confirmed (modes, publication and image completion); logical result destinations, named return/receiving forms and result-bound owners confirmed; bounded structural-result and receiving source rules selected; remaining conflicts/extensions and full proofs under review; whole-document approval pending; implementation incomplete.
 
 ## Design authority
+
+R102 applies [P-879](DesignAuthorityRegistry.md#p-879) to [managed backing construction](#managed-backing-construction) in functions. R101/P-836 are **continued** for the selected owner, scope, destination preparation and failure behavior. [User decision](../CHANGELOG.md#h-reuse-procedure-in-function-20261206)
 
 R101 **continues** r100. The [owner allocation guarantee](#independent-owner-allocations) supplies the disjoint storage and element layout used in [vector growth](#bulk-initialization-of-a-vector-prefix). Stored graph references follow the same-backing rule in [P-853](DesignAuthorityRegistry.md#p-853). [Design clarification](../CHANGELOG.md#k-owner-allocation-geometry-20261205)
 
@@ -950,6 +952,8 @@ ref next = make WorkCells(capacity, raw) in O by self.reuser
 ```
 
 `in O` selects the actual owner. The optional `by` clause selects the current manager for that actual owner during construction. If the new object is itself a managed collection, its placement still establishes its own root binding. In `make WorkCells(capacity, raw) by self.reuser`, the manager’s checked actual owner can supply the omitted placement when it agrees with the ordinary placement context and allocation access is available. An explicit or contextually required owner must agree with the manager’s actual owner. Selecting a manager grants no additional target or allocation access. For a standalone managed construction `by pool` selects the written, [root-registered manager](RegionalOwnership.md#constructing-a-registered-reuse-manager). [Instance binding](RegionalOwnership.md#owner-root-binding-at-placement)
+
+A `func` can reach a procedural manager through this operation, including its inherited form. The policy receives the effective bindings at the acquisition. Written constructor arguments, fill and initializer code retain the permissions of their own lexical sites. [Reuse operations in functions](SymbolicDynamicScope.md#reuse-operations-in-functions)
 
 Evaluate the owner and manager once. Establish the binding before preparing any constructor arguments, including an array’s count and fill. A nested `make … in O` without `by` uses the current manager for that actual owner, including in synchronously called helpers and in the manager’s own bookkeeping code. A helper may name the same owner `R`. An explicit nested `by` temporarily selects its own manager. A different actual owner uses its own current binding, or ordinary owner allocation when it has none. The binding covers destination acquisition, initialization, result preparation and the associated cleanup. On normal delivery or abrupt exit, restore the previous binding before the surrounding computation resumes.
 

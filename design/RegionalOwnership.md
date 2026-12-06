@@ -1,8 +1,10 @@
 # CoD regional ownership: syntax, semantics and use
 
-Design revision: 166 · Recorded: 2026-12-04 · Status: design draft with scoped confirmed requirements.
+Design revision: 167 · Recorded: 2026-12-06 · Status: design draft with scoped confirmed requirements.
 
 ## Design authority
+
+R167 applies [P-879](DesignAuthorityRegistry.md#p-879) to [Reuse policy entry](#intrinsic-field-selection-for-reuse) through a function’s storage operation. R166/P-844 are **continued** for manager identity, defining-module selection, ownership and the empty checked-exception ceiling. [User decision](../CHANGELOG.md#h-reuse-procedure-in-function-20261206)
 
 R166 specifies [layout queries on typed raw pointers](#layout-queries-on-typed-raw-pointers) under [P-858](DesignAuthorityRegistry.md#p-858). R165 and P-824/P-830/P-853 are **continued** for actual owner, bounded offers, fit and graph offsets. A generic reuser can size an allocation before the first donor exists. [User decision](../CHANGELOG.md#h-raw-pointer-layout-20261204)
 
@@ -920,7 +922,7 @@ The intrinsic owner written `in handle` is read-only and has no Reuse manager. T
 
 The bundled module `"cod/lang"` declares the nominal abstract type `Reuse` and the symbolic procedure family `@reuse`. Its source belongs at `cod/library/cod/lang/__modu__.cod`. Concrete managers such as `LinkedReuse` and `SizeClassReuse` live in libraries and declare ordinary nominal conformance. The caller selects the manager instance that receives offers.
 
-The public declarations in `"cod/lang"` give the policy both borrowed arguments explicitly.
+The public declarations in `"cod/lang"` give the policy both borrowed arguments explicitly. A function can reach this procedure through the Reuse `spare` operation. It carries the policy’s incoming effect requirements under the [function call rules](SymbolicDynamicScope.md#reuse-operations-in-functions).
 
 ```cod
 export type Reuse
