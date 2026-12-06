@@ -1172,7 +1172,10 @@ func prepare_generic_aggregates(operations:const GenericBodyOperations in O, use
                     nominal.defining_module <- if (type.module == prefixes.module) { 0:UInt64 } else { (type.module) };
                     nominal.identity <- type.identity;
                     if (product_layout.align32 != 0:UInt64) {
-                        (graph <- product_layout):void
+                        graph.size32 <- product_layout.size32;
+                        graph.align32 <- product_layout.align32;
+                        graph.size64 <- product_layout.size64;
+                        (graph.align64 <- product_layout.align64):void
                     } else {
                         if (!read_fixed_type_layout(nominal, layouts, interfaces, prefixes.imported, graph)) return false
                     };

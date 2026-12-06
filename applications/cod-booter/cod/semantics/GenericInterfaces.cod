@@ -611,14 +611,18 @@ func find_managed_claim_location(source:const SourceBytes in S, offset:UInt64, l
     return
 }
 
+func append_managed_claim(interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, site:UInt64, method:UInt64)
+    -> bool where {owner I, owner W} {
+    return append_recipe(interfaces, writer, site, 0:UInt64, 0:UInt64, make RecipeManagedClaim { definition <- method })
+}
+
 func append_managed_dependencies(interfaces:ModuleInterfaces in I, writer:RecipeWriter in W,
     work:const NameWork in L, site:UInt64, family:UInt64, count:UInt64) -> bool
     where {owner I, owner W, const owner L} {
     if (count >= no_node() - writer.managed_sites) return false;
     val method <- family;
     for (candidate in 0:UInt64 .. count) {
-        if (!append_recipe(interfaces, writer, site, 0:UInt64, 0:UInt64, make RecipeManagedClaim { definition <- method }))
-            return false;
+        if (!append_managed_claim(interfaces, writer, site, method)) return false;
         (method <- work[method].next_method):void
     };
     writer.managed_sites <- writer.managed_sites + count;

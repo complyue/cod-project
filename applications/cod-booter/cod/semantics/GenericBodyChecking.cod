@@ -774,17 +774,15 @@ func prepare_managed_product(rows:const ModuleInterfaces in I, products:const Pr
         (!abstract && managed[dependency].request != no_node() && managed[dependency].ordinal == no_node())) return false;
     if (abstract && (operations.size - operation < 2:UInt64 || claims > operations.size - operation - 2:UInt64))
         return false;
-    ref manager = make GenericPlace { slot <- no_node(); offset <- no_node();
-        offset32 <- no_node(); offset64 <- no_node(); scalar_bytes <- 0:UInt64;
-        owner_formal <- no_node(); indirect <- false; address <- false;
-        nullable <- false; required_reference_extent <- 0:UInt64 };
-    if (!record_generic_place(fields, input, manager, false, !abstract)) return false;
+    if (!record_generic_place(fields, input, product.manager, false, !abstract)) return false;
     product.slot <- cursor.values;
-    product.manager <- manager;
     product.owner_formal <- controller;
     product.callee <- if (abstract) { no_node() } else { (managed[dependency].ordinal) };
     product.words <- words;
-    product.layout <- products[member].backed;
+    product.layout.size32 <- products[member].backed.size32;
+    product.layout.align32 <- products[member].backed.align32;
+    product.layout.size64 <- products[member].backed.size64;
+    product.layout.align64 <- products[member].backed.align64;
     product.source_offset <- source_offset;
     product.claims_past <- if (abstract) { operation + 2:UInt64 + claims } else { no_node() };
     product.manager_module <- manager_module;
@@ -1278,7 +1276,12 @@ func finish_body_fit_case(rows:const ModuleInterfaces in I, type_interfaces:cons
     if (cursor.emit_operations) {
         ref layout = make BackedLayout { offset32 <- 0:UInt64; offset64 <- 0:UInt64;
             size32 <- 0:UInt64; align32 <- 0:UInt64; size64 <- 0:UInt64; align64 <- 0:UInt64 };
-        if (target.category == ConcreteProductType) { (layout <- products[target.identity].backed):void };
+        if (target.category == ConcreteProductType) {
+            layout.size32 <- products[target.identity].backed.size32;
+            layout.align32 <- products[target.identity].backed.align32;
+            layout.size64 <- products[target.identity].backed.size64;
+            (layout.align64 <- products[target.identity].backed.align64):void
+        };
         (operations[branch] <- make SelectGenericFit {
             type <- target; offer <- offer_slot; count <- count_slot; owner_formal <- formal;
             reception <- incoming; present <- present; past <- cursor.operations; product_layout <- layout
