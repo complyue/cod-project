@@ -78,7 +78,7 @@ using "./../syntax/ParserStorage.cod" ArithmeticOperation;
 using "./../syntax/ParserStorage.cod" ComparisonRelation { Equal, Unequal };
 using "./../syntax/ParserStorage.cod" InvocationSyntax { OrdinaryInvocation, EffectfulInvocation };
 using "./../syntax/ParserStorage.cod" TextLiteralSyntax { InteriorNulLiteral };
-using "./../syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable, CEntry };
+using "./../syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, ModuleCallablePromise, LexicalCallable, CEntry };
 using "./../syntax/ParserStorage.cod" LocalMode { ValueLocal, ReferenceLocal, PointerLocal, ExceptionLocal, RawPointerLocal };
 using "./../syntax/ParserStorage.cod" TextLiteralSyntax { NulFreeLiteral };
 using "./../syntax/ParserStorage.cod" { DirectInvocationSyntax { DirectInvocationReady }, HereSites,
@@ -1200,6 +1200,7 @@ func copy_fact(facts:OperandFacts in F, destination:UInt64, source:UInt64) -> vo
     facts[destination].array_member <- facts[source].array_member;
     set_byte_place(facts, destination, has_byte_place(facts, source));
     set_region_scalar_bytes(facts, destination, region_scalar_bytes(facts, source));
+    if (placed_word_loan(facts, source)) { mark_storage_locator_operand(facts, destination) };
     facts[destination].array_place <- with_array_payload_readiness(facts[destination].array_place, array_payload_readiness(facts, source));
     set_c_record_storage(facts, destination, uses_c_record_storage(facts, source));
     facts[destination].array_element_module <- facts[source].array_element_module;
@@ -2063,6 +2064,15 @@ func check_signature(nodes:const ExprNodes in N, names:const NameBindings in B, 
     };
     check_signature_clauses(nodes, names, links, facts, selected, cases, views, report, definition,
         links[head].next, source_only, array_placement, used, revision);
+    if (report.diagnostic == 0:UInt8 && (module_callable || has_fixed_value_signature(facts, definition)) &&
+        facts[definition].kind == scalar_u64() && facts[definition].reception == nullable_ptr()) {
+        ref first = make UInt64 { no_node() };
+        if (first_sequence_entry(nodes, revision, used, sites.parameter_tail, FormalSequence, first) &&
+            first < used && facts[first].kind == generic_member_loan() &&
+            facts[first].owner == facts[definition].owner && storage_locator_operand(facts, first)) {
+            mark_storage_locator_operand(facts, definition)
+        }
+    };
     if (report.diagnostic == 0:UInt8 && facts[definition].kind == function_value_result() &&
         (!module_callable || callable.body == no_node() || names[definition].declaration != definition ||
          links[definition].next_method != no_node() || links[definition].active != no_node())) {
@@ -2687,6 +2697,7 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
     facts[at].reservation <- facts[initializer].reservation;
     set_byte_place(facts, at, has_byte_place(facts, initializer));
     set_region_scalar_bytes(facts, at, region_scalar_bytes(facts, initializer));
+    if (placed_word_loan(facts, initializer)) { mark_storage_locator_operand(facts, at) };
     if (immutable_text_kind(kind) && !local.declaration_const && region_placement_access(nodes, owner_site) != NotRegionHolder) {
         set_operand_text_nul(facts, at, 0:UInt64)
     } else {
@@ -5423,7 +5434,7 @@ func check_prepared_native_loans(nodes:const ExprNodes in N, names:const NameBin
 # The family signature check uses the already completed parameter rows.
 # An unsupported method leaves the entire family outside this profile.
 func fixed_value_clauses(nodes:const ExprNodes in N, signature:UInt64, used:UInt64, revision:UInt64,
-    record_result:bool, caller_destination:UInt64) -> bool
+    record_result:bool, pointer_result:bool, caller_destination:UInt64) -> bool
     where {const owner N} {
     ref clause = make SignatureSites {
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false;
@@ -5435,6 +5446,7 @@ func fixed_value_clauses(nodes:const ExprNodes in N, signature:UInt64, used:UInt
         form <- inspect_signature(nodes, revision, used, item, clause);
         if (form != SignatureHead && form != ValueResultClause && form != ThrowsSignatureClause &&
             !(record_result && form == BorrowedResultClause) &&
+            !(pointer_result && form == PointerResultClause) &&
             !(form == OwnerSignatureClause && (clause.readonly || item == caller_destination))) return false;
         (item <- clause.previous):void
     };
@@ -5474,14 +5486,24 @@ func source_value_signature(nodes:const ExprNodes in N, names:const NameBindings
     };
     ref result = make UInt64 { no_node() };
     ref failure = make UInt64 { no_node() };
-    if (!fixed_value_clauses(nodes, callable.signature, used, revision, false, no_node()) ||
-        !find_signature_clause(nodes, revision, used, callable.signature, ThrowsSignatureClause, failure) || failure != no_node() ||
-        !find_signature_clause(nodes, revision, used, callable.signature, ValueResultClause, result) ||
-        inspect_signature(nodes, revision, used, result, clause) != ValueResultClause ||
-        clause.annotation >= used || (names[clause.annotation].kind != builtin_void() &&
-            names[clause.annotation].kind != builtin_bottom() && !admitted_value_type(names, selected, clause.annotation, used)) ||
-        inspect_signature(nodes, revision, used, clause.previous, clause) != SignatureHead)
-        return false;
+    if (!find_signature_clause(nodes, revision, used, callable.signature, ThrowsSignatureClause, failure) || failure != no_node() ||
+        !find_signature_clause(nodes, revision, used, callable.signature, PointerResultClause, result)) return false;
+    val pointer <- result != no_node();
+    if (!fixed_value_clauses(nodes, callable.signature, used, revision, false, pointer, no_node())) return false;
+    if (pointer) {
+        ref target = make BindingSites {
+            name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+        };
+        if (inspect_signature(nodes, revision, used, result, clause) != PointerResultClause ||
+            !inspect_type_annotation(nodes, revision, used, clause.annotation, target) ||
+            target.target_type >= used || names[target.target_type].kind != builtin_u64()) return false
+    } else {
+        if (!find_signature_clause(nodes, revision, used, callable.signature, ValueResultClause, result) ||
+            inspect_signature(nodes, revision, used, result, clause) != ValueResultClause ||
+            clause.annotation >= used || (names[clause.annotation].kind != builtin_void() &&
+                names[clause.annotation].kind != builtin_bottom() && !admitted_value_type(names, selected, clause.annotation, used)) ||
+            inspect_signature(nodes, revision, used, clause.previous, clause) != SignatureHead) return false
+    };
     val formal <- no_node();
     val annotation <- no_node();
     if (!callable_formals(nodes, revision, used, definition, formal)) return false;
@@ -5513,12 +5535,13 @@ func source_value_family(nodes:const ExprNodes in N, names:const NameBindings in
 func supported_value_method(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
                             definition:UInt64, first:UInt64, used:UInt64, revision:UInt64) -> bool
     where {const owner N, const owner L, const owner F} {
-    if (facts[definition].kind != void_result() && facts[definition].kind != never_result() &&
+    val pointer <- facts[definition].reception == nullable_ptr() && placed_word_loan(facts, definition);
+    if (!pointer && facts[definition].kind != void_result() && facts[definition].kind != never_result() &&
         (!scalar_kind(facts[definition].kind) || facts[definition].reception != independent_value())) return false;
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
     if (inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable ||
         callable.body == no_node()) return false;
-    if (!fixed_value_clauses(nodes, callable.signature, used, revision, false, no_node())) return false;
+    if (!fixed_value_clauses(nodes, callable.signature, used, revision, false, pointer, no_node())) return false;
     val formal <- first;
     val kind <- 0:UInt8;
     val readonly_loan <- false;
@@ -6486,6 +6509,7 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
                 facts[at].selection <- at;
                 mark_storage_locator_operand(facts, at)
             };
+            if (placed_word_loan(facts, at)) { (facts[at].selection <- at):void };
             set_loans_local_handle(facts, at, loans_local_handle);
             set_loans_scoped_aggregate(facts, at, loans_scoped_aggregate);
             facts[at].array_place <- with_array_slot_loan(facts[at].array_place, loans_array_slot);
@@ -6745,6 +6769,11 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
                     if (result_owner == static_text_owner()) { static_text_owner() } else { (facts[result_owner].owner) },
                     0:UInt64, 0:UInt8);
                 facts[at].target_readonly <- links[at].imported_target_readonly;
+                if (returned_kind == scalar_u64() && interfaces[result_header].storage_locator &&
+                    facts[at].reception == nullable_ptr()) {
+                    facts[at].selection <- at;
+                    mark_storage_locator_operand(facts, at)
+                };
                 if (returned_kind == c_string_kind()) { set_operand_text_nul(facts, at, (nul_absent():UInt64)); };
             } else {
                 if (returned_kind == scalar_enum() ||
@@ -9494,6 +9523,11 @@ func scalar_loan_result(facts:const OperandFacts in F, definition:UInt64) -> boo
     return borrowed_reception(facts[definition].reception) && (kind == scalar_u64() || kind == scalar_bool())
 }
 
+# A nullable word-sized field loan uses the first record formal's placement.
+export func placed_word_loan(facts:const OperandFacts in F, at:UInt64) -> bool where {const owner F} {
+    return facts[at].kind == scalar_u64() && borrowed_reception(facts[at].reception) && storage_locator_operand(facts, at)
+}
+
 func static_loan_result(facts:const OperandFacts in F, definition:UInt64) -> bool where {const owner F} {
     return (immutable_text_kind(facts[definition].kind) || facts[definition].kind == source_array_loan()) &&
         facts[definition].reception == borrowed_ref() &&
@@ -10258,6 +10292,12 @@ func stage_ordinary_value_family(nodes:const ExprNodes in N, links:const NameWor
         } else { (CheckedProcedure:InterfaceCallableKind) };
         rows[header].membership <- FixedMethods;
         rows[header].failure_identity <- no_node();
+        if (placed_word_loan(facts, method)) {
+            rows[header].storage_locator <- true;
+            rows[header].owner_role <- first_owner_parameter(links, facts, first, facts[method].owner, arity);
+            rows[header].native_reception <- facts[method].reception;
+            (rows[header].target_readonly <- facts[method].target_readonly):void
+        };
         if (kind == scalar_enum() || brand_type(kind)) {
             (publish_nominal_identity(facts, method, module, rows[header])):void
         };
@@ -10492,7 +10532,8 @@ export func append_callable_interfaces(nodes:const ExprNodes in N, names:const N
                             else { first_owner_parameter(links, facts, first, facts[at].owner, arity) } };
                 };
                 if (loan_result) {
-                    (contracts[count:InterfaceRow].native_reception <- facts[at].reception):void
+                    contracts[count:InterfaceRow].native_reception <- facts[at].reception;
+                    (contracts[count:InterfaceRow].storage_locator <- placed_word_loan(facts, at)):void
                 };
                 formal <- first;
                 for (row in count + 1:UInt64 .. count + 1:UInt64 + arity) {
@@ -10825,6 +10866,13 @@ func conditional_arm_result() -> UInt8 { 2:UInt8 }
 export func borrowed_member_result(facts:const OperandFacts in F, at:UInt64) -> bool where {const owner F} {
     return facts[at].kind == generic_member_loan() && facts[at].reception == borrowed_ref() &&
         facts[at].target_presence == present_target() && facts[at].owner != no_node()
+}
+
+func module_callable_item(nodes:const ExprNodes in N, item:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N} {
+    ref declaration = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    val form <- inspect_callable(nodes, revision, used, item, declaration);
+    return form == ModuleCallable || form == ModuleCallablePromise
 }
 
 # List entries carry the reached normal tail type. Explicit discard still
@@ -11394,6 +11442,7 @@ func prepare_reference_case(nodes:const ExprNodes in N, names:const NameBindings
     facts[pattern].identity_module <- module;
     set_byte_place(facts, pattern, has_byte_place(facts, subject));
     set_region_scalar_bytes(facts, pattern, region_scalar_bytes(facts, subject));
+    if (placed_word_loan(facts, subject)) { mark_storage_locator_operand(facts, pattern) };
     facts[pattern].target_readonly <- if (subject_readonly || receiver.readonly) { 1:UInt8 } else { 0:UInt8 };
     if (kind == c_string_kind()) { set_operand_text_nul(facts, pattern, (nul_absent():UInt64)) };
     return 0:UInt8
@@ -12367,7 +12416,7 @@ func arithmetic_signature(nodes:const ExprNodes in N, links:const NameWork in L,
         else { no_node() };
     if (inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable ||
         !find_signature_clause(nodes, revision, used, callable.signature, ThrowsSignatureClause, failure) ||
-        !fixed_value_clauses(nodes, callable.signature, used, revision, loan, caller_destination) ||
+        !fixed_value_clauses(nodes, callable.signature, used, revision, loan, false, caller_destination) ||
         !callable_formals(nodes, revision, used, definition, first) || first >= used) return false;
     val second <- links[first].next;
     if (second != no_node() && (second >= used || links[second].next != no_node())) return false;
@@ -18199,12 +18248,9 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     facts[receiver].identity != member || facts[receiver].owner != owner_site ||
                     facts[receiver].target_presence != present_target()) return unproved_owner();
                 if (kind != array_type()) {
-                    if (facts[receiver].target_readonly != 0:UInt8) {
-                        set_result(facts, at, declared_scalar(kind))
-                    } else {
-                        set_fact(facts, at, declared_scalar(kind), borrowed_ref(), owner_site, 0:UInt64, 0:UInt8);
-                        (facts[at].target_readonly <- if (readonly || fixed) { 1:UInt8 } else { 0:UInt8 }):void
-                    };
+                    set_fact(facts, at, declared_scalar(kind), borrowed_ref(), owner_site, 0:UInt64, 0:UInt8);
+                    (facts[at].target_readonly <- if (readonly || fixed) { 1:UInt8 }
+                        else { (facts[receiver].target_readonly) }):void;
                     return 0:UInt8
                 };
                 set_fact(facts, at, source_array_loan(), borrowed_ref(), owner_site, no_node(), 0:UInt8);
@@ -18784,7 +18830,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     if (sequence == InvalidSequence) return invalid_operand_tree();
     if (sequence == BlockSequence || sequence == ModuleSequence) {
         check_sequence_item(nodes, facts, at, entry, sequence == ModuleSequence &&
-            names[entry.item].kind == callable_binding() && names[entry.item].declaration == entry.item);
+            names[entry.item].kind == callable_binding() && module_callable_item(nodes, entry.item, used, revision));
         return 0:UInt8;
     };
     ref caught = make CatchSites { name <- no_node(); annotation <- no_node(); readonly <- false; };
@@ -20501,8 +20547,10 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         return false;
     } else {};
     val fixed_signature <- false;
+    val fixed_locator <- false;
     for (at in 0:UInt64 .. tree.used) {
-        (fixed_signature <- has_fixed_value_signature(facts, at)):void;
+        fixed_signature <- has_fixed_value_signature(facts, at);
+        (fixed_locator <- fixed_signature && storage_locator_operand(facts, at)):void;
         if (!fixed_signature) { set_fact(facts, at, 0:UInt8, 0:UInt8, no_node(), 0:UInt64, 0:UInt8) };
         facts[at].needs_target <- 0:UInt8;
         reset_case_scan_flags(facts, at);
@@ -20538,6 +20586,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         facts[at].passes_owner <- 0:UInt8;
         set_text_assertion_check(facts, at, false);
         facts[at].operation_checks <- if (fixed_signature) { 8388608:UInt64 } else { 0:UInt64 };
+        if (fixed_locator) { mark_storage_locator_operand(facts, at) };
         set_arithmetic_fixed_context(facts, at, links[at].arithmetic_method != 0:UInt8 || named_value_method(links, at));
         set_operand_text_intrinsic(facts, at, 0:UInt8);
         facts[at].text_method <- no_node();

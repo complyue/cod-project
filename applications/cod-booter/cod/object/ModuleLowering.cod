@@ -1,3 +1,4 @@
+using "./../semantics/OperandChecking.cod" placed_word_loan;
 using "./NativeCommands.cod" { checked_i64_add, checked_i64_subtract, checked_i64_multiply,
     checked_i64_divide, checked_i64_remainder, f32_arithmetic, f64_arithmetic, widen_float, copy_bytes };
 using "./../semantics/OperandChecking.cod" { scalar_i64, scalar_f32, scalar_f64 };
@@ -1385,14 +1386,14 @@ func resolve_storage_address(facts:const OperandFacts in F, code:NativeCommands 
 }
 
 func nullable_storage_address_from(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
-    state:LoweringState in R, owner_site:UInt64, controller:UInt64, address:UInt64, retain:bool) -> void
+    state:LoweringState in R, owner_site:UInt64, controller:UInt64, address:UInt64, extent:UInt64, retain:bool) -> void
     where {const owner F, owner C, owner P, owner R} {
     val present <- new_block(plan);
     val ready <- new_block(plan);
     command(code, plan, branch_equal(), address, 0:UInt64, ready, present);
     position(code, plan, state, present);
     if (retain) { retain_storage_address_from(facts, code, plan, state, owner_site, controller, address) }
-    else { resolve_storage_range_from(facts, code, plan, state, owner_site, controller, address, 1:UInt64, 1:UInt64) };
+    else { resolve_storage_range_from(facts, code, plan, state, owner_site, controller, address, extent, extent) };
     finish_block(code, plan, state, ready);
     position(code, plan, state, ready)
 }
@@ -1400,7 +1401,7 @@ func nullable_storage_address_from(facts:const OperandFacts in F, code:NativeCom
 func nullable_storage_address(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
     state:LoweringState in R, owner_site:UInt64, address:UInt64, retain:bool) -> void
     where {const owner F, owner C, owner P, owner R} {
-    nullable_storage_address_from(facts, code, plan, state, owner_site, region_controller(state, owner_site), address, retain)
+    nullable_storage_address_from(facts, code, plan, state, owner_site, region_controller(state, owner_site), address, 1:UInt64, retain)
 }
 
 func new_destination(code:NativeCommands in C, plan:NativePlan in P) -> UInt64 where {owner C, owner P} {
@@ -2302,6 +2303,16 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
         return
     };
     if (result_area != no_node()) { emit(code, plan, copy_word(), slot(at), result_area) };
+    if (placed_word_loan(facts, at)) {
+        val controller <- direct_record_controller(facts, code, plan, state, at);
+        if (controller == no_node() && moving_array_owner(state, facts[at].owner)) {
+            plan.node <- at;
+            plan.diagnostic <- native_unsupported();
+            return
+        };
+        nullable_storage_address_from(facts, code, plan, state, facts[at].owner, controller, slot(at), 8:UInt64, false);
+        return
+    };
     if (product_loan_result(facts, at) && storage_locator_operand(facts, at)) {
         receive_record_call_result(facts, code, plan, state, at);
         return
@@ -2517,14 +2528,19 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
         retained_sum <- inspect_local_binding(nodes, state.syntax_revision, state.syntax_used, declaration, sum_binding) &&
             retained_region_extent(nodes, facts, state, declaration, sum_binding) != 0:UInt64
     };
-    if (rebind && (retained_record_loan(state, declaration) || regional_text || retained_sum)) {
+    if (rebind && (retained_record_loan(state, declaration) || regional_text || retained_sum ||
+        (declaration < place && placed_word_loan(facts, declaration)))) {
         val captured_record <- captured_place(code, plan, state, place);
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
         if (!state.live || plan.diagnostic != 0:UInt8) return;
         val retained <- new_slot(plan);
         emit(code, plan, copy_word(), retained, slot(input));
         val binding_controller <- direct_record_controller(facts, code, plan, state, declaration);
-        retain_storage_address_from(facts, code, plan, state, facts[declaration].owner, binding_controller, retained);
+        if (placed_word_loan(facts, declaration) && facts[declaration].reception == nullable_ptr()) {
+            nullable_storage_address_from(facts, code, plan, state, facts[declaration].owner, binding_controller, retained, 8:UInt64, true)
+        } else {
+            retain_storage_address_from(facts, code, plan, state, facts[declaration].owner, binding_controller, retained)
+        };
         if (captured_record == no_node()) { emit(code, plan, copy_word(), slot(declaration), retained) }
         else { emit(code, plan, store_target(), captured_record, retained) };
         emit(code, plan, copy_word(), slot(at), slot(input));
@@ -3201,11 +3217,12 @@ func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, l
     if (selection != no_node()) {
         emit(code, plan, copy_word(), slot(subject), selection);
         val controller <- direct_record_controller(facts, code, plan, state, subject);
+        val extent <- if (placed_word_loan(facts, subject)) { 8:UInt64 } else { 1:UInt64 };
         if (selected_target_presence(facts, subject) == present_target()) {
-            val bytes <- if (facts[subject].kind == source_sum_target()) { 8:UInt64 } else { 1:UInt64 };
+            val bytes <- if (facts[subject].kind == source_sum_target()) { 8:UInt64 } else { extent };
             resolve_storage_range_from(facts, code, plan, state, facts[subject].owner, controller, slot(subject), bytes, bytes)
         } else {
-            nullable_storage_address_from(facts, code, plan, state, facts[subject].owner, controller, slot(subject), false)
+            nullable_storage_address_from(facts, code, plan, state, facts[subject].owner, controller, slot(subject), extent, false)
         }
     };
     if (loads_target) {
@@ -3256,7 +3273,7 @@ func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, l
             plan.diagnostic <- native_unsupported();
             return
         };
-        val target <- if (selection != no_node() && retained_record_loan(state, pattern)) {
+        val target <- if (selection != no_node() && (retained_record_loan(state, pattern) || placed_word_loan(facts, pattern))) {
             selection
         } else { slot(subject) };
         emit(code, plan, copy_word(), slot(pattern), target)
@@ -3376,7 +3393,8 @@ func lower_case(nodes:const ExprNodes in N, names:const NameBindings in B, links
     # A declined guard can move the subject before the next arm.
     val selection <- no_node();
     val owner_site <- facts[subject].owner;
-    if (facts[subject].kind == source_sum_target() || facts[subject].kind == source_product_loan()) {
+    if (facts[subject].kind == source_sum_target() || facts[subject].kind == source_product_loan() ||
+        placed_word_loan(facts, subject)) {
         val controller <- direct_record_controller(facts, code, plan, state, subject);
         if (controller != no_node() || incoming_storage_view(facts, owner_site) != no_node()) {
             selection <- new_slot(plan);
@@ -3384,7 +3402,7 @@ func lower_case(nodes:const ExprNodes in N, names:const NameBindings in B, links
             if (selected_target_presence(facts, subject) == present_target()) {
                 retain_storage_address_from(facts, code, plan, state, owner_site, controller, selection)
             } else {
-                (nullable_storage_address_from(facts, code, plan, state, owner_site, controller, selection, true)):void
+                (nullable_storage_address_from(facts, code, plan, state, owner_site, controller, selection, 1:UInt64, true)):void
             }
         }
     };
@@ -4068,6 +4086,7 @@ func retained_region_extent(nodes:const ExprNodes in N, facts:const OperandFacts
     at:UInt64, binding:const LocalBindingSites in I) -> UInt64
     where {const owner N, const owner F, const owner R, const owner I} {
     val owner_site <- facts[at].owner;
+    if (placed_word_loan(facts, at)) return 8:UInt64;
     if (returned_generic_pointer(nodes, facts, state, binding) &&
         (at >= state.here.size || !state.here[at].captured_slot)) return 1:UInt64;
     if (binding.mode != ReferenceLocal || facts[at].reception != borrowed_ref() ||
@@ -4184,7 +4203,7 @@ func lower_binding(nodes:const ExprNodes in N, names:const NameBindings in B, li
             emit(code, plan, copy_word(), slot(at), slot(initializer));
             val controller <- direct_record_controller(facts, code, plan, state, at);
             if (binding.mode == PointerLocal) {
-                nullable_storage_address_from(facts, code, plan, state, facts[at].owner, controller, slot(at), true)
+                nullable_storage_address_from(facts, code, plan, state, facts[at].owner, controller, slot(at), retained_extent, true)
             } else { retain_storage_address_from(facts, code, plan, state, facts[at].owner, controller, slot(at)) }
         };
         return
@@ -8113,7 +8132,8 @@ func save_return_word(facts:const OperandFacts in F, code:NativeCommands in C, p
     state:LoweringState in R, result:UInt64, site:UInt64, value:UInt64, destination:UInt64, prepared:UInt64) -> void
     where {const owner F, owner C, owner P, owner R} {
     emit(code, plan, copy_word(), destination, prepared);
-    if (product_loan_result(facts, result)) {
+    val nullable_word <- placed_word_loan(facts, result);
+    if (nullable_word || product_loan_result(facts, result)) {
         val loan_owner <- facts[result].owner;
         val controller <- direct_record_controller(facts, code, plan, state, value);
         if (controller == no_node() && moving_array_owner(state, loan_owner)) {
@@ -8121,7 +8141,9 @@ func save_return_word(facts:const OperandFacts in F, code:NativeCommands in C, p
             plan.diagnostic <- native_unsupported();
             return
         };
-        retain_storage_address_from(facts, code, plan, state, loan_owner, controller, destination);
+        if (nullable_word) {
+            nullable_storage_address_from(facts, code, plan, state, loan_owner, controller, destination, 8:UInt64, true)
+        } else { retain_storage_address_from(facts, code, plan, state, loan_owner, controller, destination) };
         return
     };
     if (facts[result].kind == source_array_loan() ||
@@ -8285,6 +8307,18 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
         return
     };
     if (declaration < state.aggregates.size) {
+        if (placed_word_loan(facts, declaration)) {
+            if (captured == no_node()) { emit(code, plan, copy_word(), slot(at), slot(declaration)) }
+            else { emit(code, plan, load_target(), slot(at), captured) };
+            val owner_site <- facts[declaration].owner;
+            val loan_controller <- direct_record_controller(facts, code, plan, state, declaration);
+            if (facts[declaration].reception == nullable_ptr()) {
+                nullable_storage_address_from(facts, code, plan, state, owner_site, loan_controller, slot(at), 8:UInt64, false)
+            } else {
+                resolve_storage_range_from(facts, code, plan, state, owner_site, loan_controller, slot(at), 8:UInt64, 8:UInt64)
+            };
+            return
+        };
         case state.aggregates[declaration] of {
             RetainRecordLoan { val size32 <-, val size64 <-, } -> {
                 if (captured == no_node()) { emit(code, plan, copy_word(), slot(at), slot(declaration)) }
@@ -8352,7 +8386,7 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
                 emit(code, plan, copy_word(), slot(at), slot(declaration));
                 val controller <- direct_record_controller(facts, code, plan, state, declaration);
                 if (binding.mode == PointerLocal) {
-                    nullable_storage_address_from(facts, code, plan, state, facts[declaration].owner, controller, slot(at), false)
+                    nullable_storage_address_from(facts, code, plan, state, facts[declaration].owner, controller, slot(at), width, false)
                 } else {
                     resolve_storage_range_from(facts, code, plan, state, facts[declaration].owner, controller, slot(at), width, width)
                 };
