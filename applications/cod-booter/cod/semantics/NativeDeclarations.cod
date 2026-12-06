@@ -2760,14 +2760,14 @@ export func prepare_managed_claim_families(source:const SourceBytes in S, nodes:
     val fixed <- no_node();
     for (definition in 0:UInt64 .. root) {
         if (names[definition].declaration == definition &&
-            inspect_callable(nodes, revision, used, definition, callable) == ModuleCallable && !callable.function_form &&
+            inspect_callable(nodes, revision, used, definition, callable) == ModuleCallable &&
             find_signature_clause(nodes, revision, used, callable.signature, SignatureHead, clause) &&
             inspect_signature(nodes, revision, used, clause, signature) == SignatureHead &&
             find_signature_clause(nodes, revision, used, callable.signature, FittedResultClause, clause)) {
             {{
                 val first <- syntax_first(nodes, used, signature.name);
                 val past <- syntax_past(nodes, used, signature.name);
-                if (bundled_vector && vector == no_node() && source_spelling_is(source, first, past, "claim_vector_cells")) {
+                if (bundled_vector && !callable.function_form && vector == no_node() && source_spelling_is(source, first, past, "claim_vector_cells")) {
                     (vector <- definition):void
                 };
                 if (fixed == no_node() && source_spelling_is(source, first, past, "claim_fixed")) {

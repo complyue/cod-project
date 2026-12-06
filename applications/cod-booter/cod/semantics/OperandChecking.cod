@@ -1860,8 +1860,8 @@ func check_fitted_result(nodes:const ExprNodes in N, names:const NameBindings in
     val private_entry <- if (managed_claim) { private_region_family(nodes, names, family, used, revision) }
         else { private_region_callable(nodes, names, links, definition, used, revision) };
     if (!private_entry ||
-        inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable || callable.function_form ||
-        signature.readonly || !inspect_type_annotation(nodes, revision, used, signature.annotation, binding) ||
+        inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable ||
+        (callable.function_form && !managed_claim) || signature.readonly || !inspect_type_annotation(nodes, revision, used, signature.annotation, binding) ||
         binding.owner_name == no_node() || binding.target_type >= views.size)
         return unproved_result_contract();
     val owner_site <- names[binding.owner_name].declaration;
@@ -2912,7 +2912,7 @@ func fixed_claim_formal(nodes:const ExprNodes in N, links:const NameWork in L, f
         facts[method].kind != fitted_extent() || has_raw_array_layout(facts, method)) return no_node();
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     ref formal = make UInt64 { no_node() };
-    if (inspect_callable(nodes, revision, used, method, callable) != ModuleCallable || callable.function_form ||
+    if (inspect_callable(nodes, revision, used, method, callable) != ModuleCallable ||
         !signature_formals(nodes, revision, used, callable.signature, formal) || formal >= used ||
         links[formal].next != no_node() || facts[formal].kind != source_product_loan() ||
         facts[formal].owner != facts[method].owner || facts[formal].reception != borrowed_ref() ||
@@ -3009,6 +3009,8 @@ func check_fixed_acquisition(nodes:const ExprNodes in N, names:const NameBinding
         published, target, reuser, used, revision);
     if (reuser != no_node()) {
         if (claim == no_node()) return missing_scoped_claim();
+        if (!is_function(nodes, claim) && is_function(nodes, enclosing_callable(nodes, names, names[at].scope)))
+            return procedure_call_in_function();
         val formal <- fixed_claim_formal(nodes, links, facts, claim, used, revision);
         val diagnostic <- record_owner_argument(nodes, facts, owners, formal, actual, reuser, at);
         if (diagnostic != 0:UInt8) return diagnostic
