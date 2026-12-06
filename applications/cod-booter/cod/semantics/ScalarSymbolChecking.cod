@@ -591,50 +591,48 @@ func check_scalar_family(nodes:const ExprNodes in N, names:const NameBindings in
 export data ScalarRequirement {
     family:UInt64, module:UInt64, identity:UInt64,
 }
-export array ScalarRequirementRows[UInt64]:ScalarRequirement;
-export data ScalarRequirements { ref rows:ScalarRequirementRows, used:UInt64 }
+export type ScalarRequirementId =: UInt64
+export array ScalarRequirementRows[ScalarRequirementId]:ScalarRequirement;
 
-func push_requirement(requirements:ScalarRequirements in R, family:UInt64, module:UInt64, identity:UInt64)
-    -> bool where {owner R} {
-    val used <- requirements.used;
-    if (used == requirements.rows.size) {
+func push_requirement(ref var rows:ScalarRequirementRows in R, count:UInt64 in R,
+    family:UInt64, module:UInt64, identity:UInt64) -> bool where {owner R} {
+    val used <- count;
+    if (used == rows.size) {
         val next <- if (used == 0:UInt64) { 8:UInt64 } else {
             if (used > no_node() / 2:UInt64) { no_node() } else { used * 2:UInt64 }
         };
         if (next == no_node()) return false;
-        const ref previous = requirements.rows;
+        const ref previous = rows;
         ref replacement = make ScalarRequirementRows(next, make ScalarRequirement {
             family <- no_node(); module <- 0:UInt64; identity <- no_node()
         }) in R;
-        for (i in 0:UInt64 .. used) { (replacement[i] <- previous[i]):void };
-        (requirements.rows = replacement):void
+        for (i in 0:UInt64 .. used) { (replacement[i:ScalarRequirementId] <- previous[i:ScalarRequirementId]):void };
+        (rows = replacement):void
     };
-    requirements.rows[used] <- make ScalarRequirement { family <- family; module <- module; identity <- identity };
-    (requirements.used <- used + 1:UInt64):void;
+    rows[used:ScalarRequirementId] <- make ScalarRequirement { family <- family; module <- module; identity <- identity };
+    (count <- used + 1:UInt64):void;
     return true
 }
 
-func note_scalar_symbol(symbols:ScalarRequirements in R, module:UInt64, identity:UInt64) -> bool
+func note_scalar_symbol(ref var symbols:ScalarRequirementRows in R, count:UInt64 in R, module:UInt64, identity:UInt64) -> bool
     where {owner R} {
-    for (i in 0:UInt64 .. symbols.used) {
-        if (symbols.rows[i].module == module && symbols.rows[i].identity == identity) return true
+    for (i in 0:UInt64 .. count) {
+        if (symbols[i:ScalarRequirementId].module == module && symbols[i:ScalarRequirementId].identity == identity) return true
     };
-    return push_requirement(symbols, no_node(), module, identity)
+    return push_requirement(symbols, count, no_node(), module, identity)
 }
 
 # Complete requirement sets before object emission. Each locally supplied
 # use is covered before it can add a symbol to the visible family.
 export func check_scalar_requirements(nodes:const ExprNodes in N, names:const NameBindings in B,
     work:const NameWork in W, views:const SuppliedViews in V, interfaces:const ModuleInterfaces in I, count:UInt64,
-    facts:const OperandFacts in D, owners:const CallOwners in D, sites:const CompletionSites in X, requirements:ScalarRequirements in R,
+    facts:const OperandFacts in D, owners:const CallOwners in D, sites:const CompletionSites in X, ref var requirements:ScalarRequirementRows in R, requirement_count:UInt64 in R,
     root:UInt64, revision:UInt64, entry:bool, home:UInt64, policy_module:UInt64, policy_symbol:UInt64) -> UInt64
     where {const owner N, const owner B, const owner W, const owner V, const owner I, const owner D, const owner X, owner R} {
-    ref symbols = make ScalarRequirements {
-        rows = make ScalarRequirementRows(0:UInt64, make ScalarRequirement {
-            family <- no_node(); module <- 0:UInt64; identity <- no_node()
-        });
-        used <- 0:UInt64
-    };
+    ref symbols = make ScalarRequirementRows(0:UInt64, make ScalarRequirement {
+        family <- no_node(); module <- 0:UInt64; identity <- no_node()
+    });
+    ref symbol_count = make UInt64 { 0:UInt64 };
     val used <- root + 1:UInt64;
     val origin <- 0:UInt64;
     val identity <- no_node();
@@ -650,7 +648,7 @@ export func check_scalar_requirements(nodes:const ExprNodes in N, names:const Na
             case views[at] of {
                 ScalarSymbolRead { val contract <-, } -> {
                     origin <- if (contract.module == 0:UInt64) { home } else { (contract.module) };
-                    if (!note_scalar_symbol(symbols, origin, contract.identity)) return at
+                    if (!note_scalar_symbol(symbols, symbol_count, origin, contract.identity)) return at
                 };
                 _ -> {}
             };
@@ -663,7 +661,7 @@ export func check_scalar_requirements(nodes:const ExprNodes in N, names:const Na
                 for (item in first .. first + length) {
                     case interfaces[item:InterfaceRow].payload of {
                         ScalarIncomingNeed { val module <-, val identity <-, } -> {
-                            if (!note_scalar_symbol(symbols, module, identity)) return at
+                            if (!note_scalar_symbol(symbols, symbol_count, module, identity)) return at
                         };
                         _ -> { return at }
                     }
@@ -671,7 +669,7 @@ export func check_scalar_requirements(nodes:const ExprNodes in N, names:const Na
             }
         }
     };
-    if (symbols.used == 0:UInt64) return no_node();
+    if (symbol_count == 0:UInt64) return no_node();
     ref scopes = make ManagedScopes(activated, make ManagedScope {
         site <- no_node(); owner <- no_node(); first <- 0:UInt64; past <- 0:UInt64;
         manager_first <- 0:UInt64; manager_past <- 0:UInt64
@@ -683,15 +681,15 @@ export func check_scalar_requirements(nodes:const ExprNodes in N, names:const Na
     close_inherited_managers(nodes, facts, owners, sites, scopes, roles, used, revision);
     ref families = make ScalarFamilies(used, false);
     val problem <- no_node();
-    for (i in 0:UInt64 .. symbols.used) {
+    for (i in 0:UInt64 .. symbol_count) {
         for (at in 0:UInt64 .. used) { (families[at] <- false):void };
-        origin <- symbols.rows[i].module;
-        identity <- symbols.rows[i].identity;
+        origin <- symbols[i:ScalarRequirementId].module;
+        identity <- symbols[i:ScalarRequirementId].identity;
         problem <- check_scalar_family(nodes, names, work, views, interfaces, count, facts, sites, scopes, roles,
             origin, identity, families, home, root, revision, entry, origin == policy_module && identity == policy_symbol);
         if (problem != no_node()) return problem;
         for (family in 0:UInt64 .. root) {
-            if (families[family] && !push_requirement(requirements, family, origin, identity)) return family
+            if (families[family] && !push_requirement(requirements, requirement_count, family, origin, identity)) return family
         }
     };
     return no_node()

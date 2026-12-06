@@ -18,7 +18,7 @@ using "ASCII" ASCII { SPACE, LEFT_PAREN, RIGHT_PAREN, COLON };
 using "./../semantics/FormattingProcedures.cod" { prepare_formatting_procedures, finish_formatting_procedures };
 using "./../semantics/ScopedTextChecking.cod" { check_scoped_effect_requirements, needs_ambient_handle_requirements };
 using "./../semantics/ScalarSymbolChecking.cod" {
-    ScalarRequirements, ScalarRequirementRows, ScalarRequirement, discover_path_policy, check_scalar_requirements,
+    ScalarRequirementId, ScalarRequirementRows, ScalarRequirement, discover_path_policy, check_scalar_requirements,
 };
 using "./../syntax/Lexer.cod" source_spelling_is;
 using "./ModuleExportStorage.cod" SourceWriter { NoSourceWriter };
@@ -814,10 +814,10 @@ func publish_conformance(bytes:const SourceBytes in S, rows:ModuleInterfaces in 
     }
 }
 
-proc append_scalar_needs(names:const NameBindings in N, requirements:const ScalarRequirements in R,
+proc append_scalar_needs(names:const NameBindings in N, requirements:const ScalarRequirementRows in R, requirement_count:UInt64,
     ref var rows:ModuleInterfaces in G, headers:UInt64, home:UInt64, policy_module:UInt64,
     policy_symbol:UInt64, used:UInt64) -> UInt64 where {const owner N, const owner R, owner G} {
-    if (requirements.used == 0:UInt64) return headers;
+    if (requirement_count == 0:UInt64) return headers;
     val past <- headers;
     val family <- no_node();
     val definition <- no_node();
@@ -831,15 +831,15 @@ proc append_scalar_needs(names:const NameBindings in N, requirements:const Scala
             rows[header:InterfaceRow].defining_module == home && definition < used) {
             family <- names[definition].declaration;
             first <- past;
-            for (i in 0:UInt64 .. requirements.used) {
-                if (requirements.rows[i].family == family) {
+            for (i in 0:UInt64 .. requirement_count) {
+                if (requirements[i:ScalarRequirementId].family == family) {
                     if (past == no_node() - 1:UInt64) return no_node();
                     if (past == rows.size) {
                         reserve_interfaces(rows, past, growth_capacity(rows.size, past + 1:UInt64))
                     };
                     write_interface_header(rows[past:InterfaceRow], home, family, scalar_need_interface(), 0:UInt8, 0:UInt64);
-                    origin <- requirements.rows[i].module;
-                    symbol_identity <- requirements.rows[i].identity;
+                    origin <- requirements[i:ScalarRequirementId].module;
+                    symbol_identity <- requirements[i:ScalarRequirementId].identity;
                     rows[past:InterfaceRow].payload <- make ScalarIncomingNeed {
                         module <- origin; identity <- symbol_identity;
                         command_default <- origin == policy_module && symbol_identity == policy_symbol
@@ -1470,7 +1470,7 @@ func check_startup_places(nodes:const ExprNodes in N, names:const NameBindings i
 func check_scalar_symbols(nodes:const ExprNodes in N, names:const NameBindings in B, work:const NameWork in W,
     views:const SuppliedViews in V, interfaces:const ModuleInterfaces in I, count:UInt64,
     facts:const OperandFacts in F, owners:const CallOwners in F, sites:const CompletionSites in C,
-    policy_module:UInt64, policy_symbol:UInt64, requirements:ScalarRequirements in A, home:UInt64,
+    policy_module:UInt64, policy_symbol:UInt64, ref var requirements:ScalarRequirementRows in A, requirement_count:UInt64 in A, home:UInt64,
     result:ModuleBindingResult in R) -> bool
     where {const owner N, const owner B, const owner W, const owner V, const owner I, const owner F,
         const owner C, owner A, owner R} {
@@ -1483,7 +1483,7 @@ func check_scalar_symbols(nodes:const ExprNodes in N, names:const NameBindings i
         return false
     };
     val problem <- check_scalar_requirements(nodes, names, work, views, interfaces, count, facts, owners, sites,
-        requirements, root, revision, result.entry, home, policy_module, policy_symbol);
+        requirements, requirement_count, root, revision, result.entry, home, policy_module, policy_symbol);
     if (problem == no_node()) return true;
     binding_diagnostic(nodes, result, module_completion_failed(), 213:UInt8, problem);
     return false
@@ -1674,7 +1674,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
                             owners:CallOwners in W,
                         sites:CompletionSites in W, ref var commands:NativeCommands in W, ordinary_capacity:UInt64,
                         views:const SuppliedViews in H, routines:ScopedRoutineContracts in H, text:ScopedTextOutcomes in H,
-                        policy_module:UInt64, policy_symbol:UInt64, scalar_needs:ScalarRequirements in H,
+                        policy_module:UInt64, policy_symbol:UInt64, ref var scalar_needs:ScalarRequirementRows in H, scalar_need_count:UInt64 in H,
                         ambient_handles:bool,
                         cases:const ConstructorCaseFacts in H, aggregate:const AggregateFacts in H,
                         constructions:const ExceptionConstructionFacts in H, fields:const CaughtFieldUses in H,
@@ -1756,7 +1756,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         if (checked && routines.size != 0:UInt64) { publish_object_call_exits(nodes, names, exits, routines, used, revision) }
     };
     checked <- checked && check_scalar_symbols(nodes, names, work, views, interfaces, interface_count, facts, owners, sites,
-        policy_module, policy_symbol, scalar_needs, progress[0:UInt64].identity, result);
+        policy_module, policy_symbol, scalar_needs, scalar_need_count, progress[0:UInt64].identity, result);
     if (checked && result.has_host_callables) {
         ref active_actor = make bool { false };
         val host_problem <- check_host_invocations(nodes, result.frontend.tree, names, facts, sites, views, active_actor);
@@ -2121,7 +2121,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
                                 interface_count:UInt64, aggregate_facts:const AggregateFacts in A,
                                 local:const ModuleInterfaces in J, local_count:UInt64,
                                 views:SuppliedViews in H, routines:ScopedRoutineContracts in H,
-                                policy_module:UInt64, policy_symbol:UInt64, scalar_needs:ScalarRequirements in H,
+                                policy_module:UInt64, policy_symbol:UInt64, ref var scalar_needs:ScalarRequirementRows in H, scalar_need_count:UInt64 in H,
                                     text_outcomes:ScopedTextOutcomes in H,
                                 members:const ConcreteMembers in M, cases:const ConstructorCaseFacts in C,
                                 module:UInt64, first:UInt64, caught_field:UInt64,
@@ -2276,7 +2276,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
     };
     if (!check_startup_places(nodes, names, work, facts, sites, result) ||
         (!executable && !check_scalar_symbols(nodes, names, work, views, interfaces, interface_count, facts, owners, sites,
-            policy_module, policy_symbol, scalar_needs, module, result)) ||
+            policy_module, policy_symbol, scalar_needs, scalar_need_count, module, result)) ||
         !finish_graph_omitted_void(nodes, omitted_void, sites, demand, facts, result, used)) return false;
     if (!executable && result.has_host_callables) {
         ref active_actor = make bool { false };
@@ -3012,12 +3012,10 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         progress[0:UInt64].identity, result.path_default_site, policy_module, policy_symbol, has_scalar_needs))
         return ScratchFailed;
     result.has_scalar_symbols <- has_scalar_needs;
-    ref scalar_needs = make ScalarRequirements {
-        rows = make ScalarRequirementRows(0:UInt64, make ScalarRequirement {
-            family <- no_node(); module <- 0:UInt64; identity <- no_node()
-        });
-        used <- 0:UInt64
-    };
+    ref scalar_needs = make ScalarRequirementRows(0:UInt64, make ScalarRequirement {
+        family <- no_node(); module <- 0:UInt64; identity <- no_node()
+    });
+    ref scalar_need_count = make UInt64 { 0:UInt64 };
     val needs_routine_contracts <- if (native) {
         required != no_node() || object_exit_exports(nodes, names, work, used, revision)
     } else {
@@ -3054,7 +3052,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         try {
             (exception_checked <- check_graph_exception_body(source, nodes, selected, names, work, spellings,
                 spelling_size, published_interfaces, interface_count, aggregate_facts, staged_interfaces, native_prefix,
-                views, routines, policy_module, policy_symbol, scalar_needs, text,
+                views, routines, policy_module, policy_symbol, scalar_needs, scalar_need_count, text,
                 members, cases, progress[0:UInt64].identity, constructed, caught_field, first_imported_text, native, ambient_handles,
                 constructions, fields, facts, owners, sites, entries, method_count, published_arguments, published_fields,
                 generic_bodies, generic_operations, generic_arguments, generic_counts,
@@ -3103,7 +3101,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             work, published_interfaces, interface_count, initializers, initializer_used, dbmr_schemas, dbmr_schema_used,
             spellings, spelling_size,
             progress, facts, owners, sites, commands, ordinary_capacity,
-            views, routines, text, policy_module, policy_symbol, scalar_needs, ambient_handles, cases, aggregate_facts,
+            views, routines, text, policy_module, policy_symbol, scalar_needs, scalar_need_count, ambient_handles, cases, aggregate_facts,
             constructions, fields, staged_interfaces, native_prefix, members, entries, method_count, published_arguments, published_fields,
             generic_bodies, generic_operations, generic_arguments, generic_counts, generic_units, target, result, keys, key_first, key_past, run);
         if (checked_unit != Complete) return checked_unit;
@@ -3299,7 +3297,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             };
         }
     };
-    interfaces <- append_scalar_needs(names, scalar_needs, staged_interfaces, interfaces,
+    interfaces <- append_scalar_needs(names, scalar_needs, scalar_need_count, staged_interfaces, interfaces,
         publication.module_identity, policy_module, policy_symbol, used);
     if (interfaces == no_node()) return ScratchFailed;
     val default_count <- 0:UInt64;
