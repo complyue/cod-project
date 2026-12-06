@@ -26,7 +26,7 @@ using "./ParserStorage.cod" {
     no_node, IndexSites, inspect_index_selection,
 };
 using "./ParserStorage.cod" ExprPayload {
-    IntegerLiteral, TypedIntegerLiteral, DecimalLiteral, EnumInteger, NameReference, IndexedReadName, IndexedTransferName, Call, EmptyCall, ReturnValue, ReturnVoid,
+    IntegerLiteral, TypedIntegerLiteral, DecimalLiteral, EnumInteger, NameReference, IndexedReadName, IndexedTransferName, ContainsName, Call, EmptyCall, ReturnValue, ReturnVoid,
     ContinueValue, ContinueVoid, BreakValue, BreakVoid,
     CallableDefinition, CallablePromise, ScopedProcedureDefinition, ProcedureActivation, CProviderDeclaration,
         CEntryDefinition,
@@ -3659,7 +3659,7 @@ enum FixedInfixOperation:UInt8 {
     NoFixedInfix,
     AddInfix, SubtractInfix, MultiplyInfix, DivideInfix, RemainderInfix,
     EqualInfix, UnequalInfix, LessInfix, AtMostInfix, GreaterInfix, AtLeastInfix,
-    IsInfix, IsNotInfix, MembershipInfix, ConcatenateInfix, AndInfix, OrInfix,
+    IsInfix, IsNotInfix, MembershipInfix, InInfix, NotInInfix, ConcatenateInfix, AndInfix, OrInfix,
     HalfOpenRangeInfix, InclusiveRangeInfix,
 }
 
@@ -3692,6 +3692,12 @@ func classify_fixed_infix(source:const SourceBytes in S, tokens:const Tokens in 
     infix.past <- following;
     if (isa_word(source, tokens[first]))
         return select_infix(infix, (MembershipInfix:FixedInfixOperation), equality_binding());
+    if (in_word(source, tokens[first]))
+        return select_infix(infix, (InInfix:FixedInfixOperation), equality_binding());
+    if (not_word(source, tokens[first]) && following < past && in_word(source, tokens[following])) {
+        infix.past <- following + 1:UInt64;
+        return select_infix(infix, (NotInInfix:FixedInfixOperation), equality_binding())
+    };
     if (is_word(source, tokens[first])) {
         if (following < past && not_word(source, tokens[following])) {
             infix.past <- following + 1:UInt64;
@@ -3751,6 +3757,35 @@ func arithmetic_operation(operation:FixedInfixOperation) -> ArithmeticOperation 
     }
 }
 
+# Formal argument order belongs to contains. Preparation later follows the
+# written operand order, which is key before collection for both spellings.
+func append_membership_call(nodes:ExprNodes in A, result:ParseResult in R,
+    key:UInt64, collection:UInt64, operator_first:UInt64, operator_past:UInt64, negative:bool) -> void
+    where {owner A, owner R} {
+    val first <- syntax_first(nodes, result.used, key);
+    val end <- syntax_past(nodes, result.used, collection);
+    append_syntax_node(nodes, result, operator_first, operator_past, make ContainsName {});
+    if (result.diagnostic != 0:UInt8) return;
+    val callee <- result.root;
+    append_argument(nodes, result, syntax_first(nodes, result.used, collection), end,
+        no_node(), collection, false, no_node());
+    if (result.diagnostic != 0:UInt8) return;
+    val first_argument <- result.root;
+    append_argument(nodes, result, first, syntax_past(nodes, result.used, key),
+        first_argument, key, false, no_node());
+    if (result.diagnostic != 0:UInt8) return;
+    val tail <- result.root;
+    append_syntax_node(nodes, result, first, end, make Call {
+        callee <- make NodeId { revision <- result.revision; index <- callee };
+        argument_tail <- make NodeId { revision <- result.revision; index <- tail };
+        opening <- operator_first
+    });
+    if (negative && result.diagnostic == 0:UInt8) {
+        val query <- result.root;
+        append_negation(nodes, result, first, query)
+    } else {}
+}
+
 func parse_infix(source:const SourceBytes in S, tokens:const Tokens in T,
                  nodes:ExprNodes in A, result:ParseResult in R,
                  past:UInt64, minimum:UInt8) -> bool
@@ -3793,6 +3828,11 @@ func parse_infix(source:const SourceBytes in S, tokens:const Tokens in T,
     val right <- result.root;
     val first <- syntax_first(nodes, result.used, left);
     val end <- syntax_past(nodes, result.used, right);
+    if (operation == (InInfix:FixedInfixOperation) || operation == (NotInInfix:FixedInfixOperation)) {
+        append_membership_call(nodes, result, left, right, tokens[infix.first].first, tokens[infix.past - 1:UInt64].past,
+            operation == (NotInInfix:FixedInfixOperation));
+        return result.diagnostic == 0:UInt8
+    };
     if (operation == (AndInfix:FixedInfixOperation) || operation == (OrInfix:FixedInfixOperation)) {
         ref lhs = make NodeId { revision <- result.revision; index <- left };
         ref rhs = make NodeId { revision <- result.revision; index <- right };

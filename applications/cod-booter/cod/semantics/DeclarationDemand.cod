@@ -1,3 +1,4 @@
+using "cod/lang" noreuse;
 using "./../Deque" { deque, push_back, pop_back };
 using "./../syntax/ParserStorage.cod" {
     ExprNodes, no_node, CallableSites, module_item_publication, signature_formals, SignatureSites, inspect_signature,
@@ -289,6 +290,7 @@ func require_called_contracts(nodes:const ExprNodes in N, names:const NameBindin
 # Follow its bound source edges without demanding that proof of unrelated Bool readers.
 func require_byte_completions(views:const SuppliedViews in V, demand:DeclarationDemands in D,
     used:UInt64, count:UInt64 in Q) -> UInt64 where {const owner V, owner D, owner Q} {
+    ref reuser = make noreuse {};
     ref pending = make deque[UInt64]();
     for (definition in 0:UInt64 .. used) {
         if (prepared_byte_function(views, definition, true)) {

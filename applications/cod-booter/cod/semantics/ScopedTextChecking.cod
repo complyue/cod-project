@@ -1,3 +1,4 @@
+using "cod/lang" noreuse;
 using "./OperandChecking.cod" { operand_text_intrinsic };
 using "./../Deque" { deque, push_back, pop_back };
 using "./../syntax/ParserStorage.cod" {
@@ -206,6 +207,7 @@ func record_text_installation_uses(nodes:const ExprNodes in N, facts:const Opera
     if (mode != LogicalAnd && mode != LogicalOr && mode != LogicalNot) {
         return record_text_call_prefix(nodes, facts, sites, uses, at, prefix, used, revision)
     };
+    ref reuser = make noreuse {};
     ref later = make deque[UInt64]();
     for (unused in 0:UInt64 .. used) {
         if (at >= used) return false;

@@ -2141,12 +2141,14 @@ class ModuleBinder {
            form->c_linkage || form->symbolic || here))
         implementation_gap(form->at, "static result outside an ordinary text or array reference");
       if (form->result_kind == "raw ptr") {
+        const bool fixed_claim_function = form->kind == Form::Kind::function && form->name == "claim_fixed";
         if (form->c_linkage || form->exporting || form->symbolic || form->implicit_scope || constructor || here ||
-            !operation.empty() || form->result_const || form->kind != Form::Kind::procedure ||
+            !operation.empty() || form->result_const ||
+            (form->kind != Form::Kind::procedure && !fixed_claim_function) ||
             (prepared.result.type->kind != Type::array && prepared.result.type->kind != Type::array_application &&
              !scalar_type(*prepared.result.type) && !inline_aggregate_type(*prepared.result.type) &&
              !nominal_application(*prepared.result.type) && !binder(prepared, *prepared.result.type)))
-          implementation_gap(form->at, "a fitted result outside an ordinary writable raw extent procedure");
+          implementation_gap(form->at, "a fitted result outside a supported private raw extent callable");
         if (prepared.result.type->kind == Type::array &&
             !program_.bits_payload(program_.arrays.at(prepared.result.type->identity).element))
           implementation_gap(form->at, "a fitted array result outside finite bits storage");
@@ -2366,8 +2368,6 @@ class ModuleBinder {
       const auto nominal = module_names().types.find(form->name);
       if (nominal != module_names().types.end() && nominal->second.kind == Type::product_template) {
         auto &product = program_.product_templates.at(nominal->second.identity);
-        if (product.owner_root_schema)
-          implementation_gap(form->at, "a generic constructor for a product with an instance-bound root");
         if (product.initializer) fail(form->at, "duplicate generic product initializer");
         if (product.module != module_ || !form->body || form->exporting ||
             form->c_linkage || form->symbolic || form->operation ||

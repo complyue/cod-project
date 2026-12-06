@@ -6251,14 +6251,15 @@ class LLVMEmission {
   void emit_product_initializer(const Expression &expr, llvm::Value *destination,
                                 llvm::StructType *layout, llvm::Value *region) {
     const auto &fact = checked_.at(&expr);
-    const auto &fields = program_->schemas.at(fact.type.identity).fields;
-    std::vector<llvm::AllocaInst *> slots;
+    const auto &schema = program_->schemas.at(fact.type.identity);
+    std::vector<llvm::AllocaInst *> slots(schema.fields.size(), nullptr);
     std::vector<llvm::Value *> arguments;
-    for (const auto &field : fields) {
+    for (size_t ordinal = 0; ordinal < schema.fields.size(); ++ordinal) {
+      if (schema.placement_root_field == ordinal) continue;
       auto *selection = slot(b_.getPtrTy(), "initializer.reference");
-      slots.push_back(selection);
+      slots[ordinal] = selection;
       auto *carrier = b_.CreateInsertValue(empty_scalar(), b_.CreatePtrToInt(selection, b_.getInt64Ty()), 0);
-      arguments.push_back(b_.CreateInsertValue(carrier, b_.getInt32(tag(field.type)), 1));
+      arguments.push_back(b_.CreateInsertValue(carrier, b_.getInt32(tag(schema.fields[ordinal].type)), 1));
     }
     const auto method = program_->instances.at(*fact.callee).method;
     const auto graph = region ? graph_product_layout(fact.type.identity) : GraphLayout{layout, layout};
@@ -6267,6 +6268,7 @@ class LLVMEmission {
     if (!reachable()) return;
     if (region) destination = region_address(region, offset, graph_size(graph, region));
     for (size_t i = 0; i < slots.size(); ++i) {
+      if (!slots[i]) continue;
       auto *target = load(slots[i]);
       if (region) {
         auto *field = graph_field_address(graph, destination, i, region);
@@ -6867,7 +6869,8 @@ class LLVMEmission {
         const auto &description = program_->schemas[schema].fields[number];
         llvm::Value *field = slot;
         if (projection != Projection::slot && description.stores_target()) {
-          if (description.type.kind == Type::abstract_type)
+          if (description.type.kind == Type::abstract_type &&
+              (owner || program_->schemas[schema].placement_root_field != number))
             implementation_gap(expr.at, "reading an abstract field needs a prepared concrete selection");
           if (owner) {
             if (description.type.kind == Type::raw_extent) {
@@ -6919,6 +6922,12 @@ class LLVMEmission {
       return emit_attached_native_handle(expr);
     case K::make_object: {
       if (fact.operand_type.kind == Type::array) return emit_array_construction(expr, discard);
+      if (fact.lexical_noreuse) {
+        emit_expression(*expr.construction_reuser, Projection::target);
+        if (!reachable()) return nullptr;
+        auto *address = emit_product_construction(expr, discard);
+        return !reachable() || !read || discard ? address : load_place(address, expr);
+      }
       if (expr.construction_reuser)
         return with_managed_scope(expr, [&](auto *manager, auto *owner, auto *discriminator) -> llvm::Value * {
           auto *selection = emit_selected_claim(expr, manager, owner, discriminator, nullptr);
@@ -7269,6 +7278,12 @@ class LLVMEmission {
     auto *offset = fixed_offset ? fixed_offset : owner && !discard ? regional_locator(owner, address) : nullptr;
     if (const auto *root = std::get_if<CheckedOperation::PlacementRoot>(&fact.selected_root))
       capture_placement_root(*root, schema, address, owner);
+    if (const auto *root = std::get_if<CheckedOperation::LexicalPlacementRoot>(&fact.selected_root)) {
+      if (owner) implementation_gap(expr.at, "capturing a local root in a backed lexical product");
+      auto *manager = binding_address(root->binding, root->place);
+      auto *field = b_.CreateStructGEP(layout, address, *program_->schemas[schema].placement_root_field);
+      b_.CreateStore(manager, field);
+    }
     if (fact.callee) emit_product_initializer(expr, address, layout, owner);
     else emit_product_initializers(expr, address, owner);
     if (!reachable()) return nullptr;

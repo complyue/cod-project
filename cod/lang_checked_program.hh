@@ -197,8 +197,10 @@ struct CheckedOperation {
   std::optional<size_t> region_holder;
   std::optional<size_t> construction_binder_slot;
   struct PlacementRoot { size_t schema, field; };
+  struct LexicalPlacementRoot { size_t binding; std::optional<size_t> place; };
   struct InstanceRoot { size_t receiver; };
-  std::variant<std::monostate, PlacementRoot, InstanceRoot> selected_root;
+  std::variant<std::monostate, PlacementRoot, LexicalPlacementRoot, InstanceRoot> selected_root;
+  bool lexical_noreuse = false;
   struct ProjectReference {};
   // Retain this prepared operand's actual owner when the call returns normally.
   struct BorrowedCallOwner { size_t operand; };

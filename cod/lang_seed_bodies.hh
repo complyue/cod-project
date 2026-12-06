@@ -1222,7 +1222,9 @@ class BodyExtraction {
       inputs.owners = base_method.input_owners();
       const auto &schema = declarations_.declarations_.schemas.at(type.identity);
       expect(!schema.fields.empty(), at, "seed needs explicit pointer fields for this generic product initializer");
-      for (const auto &field : schema.fields) {
+      for (size_t ordinal = 0; ordinal < schema.fields.size(); ++ordinal) {
+        if (schema.placement_root_field == ordinal) continue;
+        const auto &field = schema.fields[ordinal];
         expect(field.storage == PlaceKind::pointer && !field.source->fixed_binding && !field.source->read_only,
                field.source->at, "seed needs a writable pointer field for this generic product initializer");
         auto &parameter = inputs.parameters.emplace_back(*field.source);
@@ -3427,7 +3429,6 @@ class BodyExtraction {
     CheckedOperation call_shallow_spare(const Expression &expr, const Expression &member) {
       expect(!expr.has_here_body() && expr.children.size() == 2 && member.children.size() == 1, expr.at,
              "a shallow spare needs one whole array");
-      if (form_.kind == Form::Kind::function) fail(expr.at, "a function cannot invoke a storage handoff");
       const auto &receiver = *member.children.front();
       const auto &item = *expr.children[1];
       expect(item.kind != Kind::named_argument && !item.spread && !item.checked_ref_argument, item.at,
@@ -4522,6 +4523,11 @@ class BodyExtraction {
         return call_named_procedure(expr, deferred);
       }
       CheckedOperation op;
+      if (expr.collection_membership_syntax) {
+        if (visible_local(expr.text) || names().native_operations.contains(expr.text) || find_here(expr))
+          implementation_gap(expr.at, "collection membership through an indirect or native contains");
+        op.argument_order = {1, 0};
+      }
       if (indexed_write(expr)) {
         if (!prepared_first) prepared_first = prepare_indexed_receiver(expr);
         if (!selects_free_indexed_operation(prepared_first)) {
@@ -5725,7 +5731,45 @@ class BodyExtraction {
       return fields.front();
     }
 
-    CheckedOperation::PlacementRoot bind_placement_root(const Expression &expr, size_t owner, size_t required_schema,
+    const std::string &placement_root_name(const Expression &expr, size_t required_schema,
+                                           const CheckedSchema::Field &required) const {
+      if (!expr.owner_root_view) return required.source->name;
+      const auto &view = *expr.owner_root_view;
+      const auto selected = resolve_annotation(view.schema, expr.at);
+      expect(selected.kind == Type::region_schema && selected.identity == required_schema, expr.at,
+             "the adapted owner schema must match the product's root requirement");
+      expect(view.aliases.size() == 1 && view.aliases.front().second.text == required.source->name,
+             expr.at, "the owner adaptation must map the required root name exactly once");
+      return view.aliases.front().first.text;
+    }
+
+    std::optional<Type> bundled_noreuse_type() const {
+      const auto &source = extraction_.declarations_.source_;
+      if (!source.bundled_cod_lang) return {};
+      const auto &types = extraction_.declarations_.modules_.at(*source.bundled_cod_lang).types;
+      const auto found = types.find("noreuse");
+      return found == types.end() ? std::nullopt : std::optional{found->second};
+    }
+
+    CheckedOperation::LexicalPlacementRoot bind_lexical_placement_root(const Expression &expr,
+                                                                       const std::string &name,
+                                                                       const CheckedSchema::Field &required) {
+      const auto &names = declaration_scope().names;
+      const auto entry = names.find(name);
+      const auto *local = entry == names.end() ? nullptr : std::get_if<Local>(&entry->second);
+      if (!local || local->owner || find(name) != &entry->second)
+        fail(expr.at, "missing directly declared lexical owner root '" + name + "'");
+      const auto &binding = body_.instance.bindings.at(local->binding);
+      if (binding.value_binding || binding.nullable || binding.readiness != PayloadReadiness::ready ||
+          (!required.readonly_target() && binding.read_only) ||
+          !declarations().conforms_to(binding.type, required.type))
+        fail(expr.at, "owner root '" + name + "' must supply the required type, reference mode and target access");
+      if (binding.type != bundled_noreuse_type())
+        implementation_gap(expr.at, "a lexical placement root other than the bundled noreuse manager");
+      return {local->binding, local->place};
+    }
+
+    CheckedOperation::PlacementRoot bind_placement_root(const Expression &expr, size_t owner, const std::string &source_name,
                                                         const CheckedSchema::Field &required) const {
       const auto controller = region_controller(owner);
       if (!controller || !find(expr.owner_name))
@@ -5733,26 +5777,36 @@ class BodyExtraction {
       const auto &region = body_.instance.storage.at(*controller).type;
       expect(region.target && region.target->kind == Type::region_schema, expr.at,
              "instance-bound root selection needs a structural region");
-      const std::string *source_name = &required.source->name;
-      if (const auto &view = expr.owner_root_view) {
-        const auto selected = resolve_annotation(view->schema, expr.at);
-        expect(selected.kind == Type::region_schema && selected.identity == required_schema, expr.at,
-               "the adapted owner schema must match the product's root requirement");
-        expect(view->aliases.size() == 1 && view->aliases.front().second.text == required.source->name,
-               expr.at, "the owner adaptation must map the required root name exactly once");
-        source_name = &view->aliases.front().first.text;
-      }
       const auto &fields = declarations().schemas.at(region.target->identity).fields;
       const auto selected = std::ranges::find_if(fields, [&](const auto &field) {
-        return field.source->name == *source_name;
+        return field.source->name == source_name;
       });
-      if (selected == fields.end()) fail(expr.at, "unknown selected owner root '" + *source_name + "'");
+      if (selected == fields.end()) fail(expr.at, "unknown selected owner root '" + source_name + "'");
       if (selected->storage != PlaceKind::reference || selected->type != required.type ||
           selected->source->raw_target || (!required.readonly_target() && selected->readonly_target()))
-        fail(expr.at, "owner root '" + *source_name + "' must supply the required type, reference mode and target access");
+        fail(expr.at, "owner root '" + source_name + "' must supply the required type, reference mode and target access");
       const auto ordinal = static_cast<size_t>(selected - fields.begin());
       require_ready_root(owner, ordinal, expr.at);
       return {region.target->identity, ordinal};
+    }
+
+    void prepare_product_root(CheckedOperation &operation, const Expression &expr, const CheckedSchema &schema,
+                              size_t owner, bool object_placement) {
+      if (const auto required = schema.owner_root_schema) {
+        if (!object_placement)
+          implementation_gap(expr.at, "instance-bound product construction in an inline place");
+        const auto &root = required_instance_root(*required, expr.at);
+        if (root.type.kind == Type::abstract_type && !schema.placement_root_field)
+          implementation_gap(expr.at, "capturing an abstract owner root needs its fixed field");
+        const auto &name = placement_root_name(expr, *required, root);
+        if (operation.regional_storage)
+          operation.selected_root = bind_placement_root(expr, owner, name, root);
+        else if (!owner && schema.placement_root_field)
+          operation.selected_root = bind_lexical_placement_root(expr, name, root);
+        else implementation_gap(expr.at, "instance-bound construction outside the current lexical owner or a named region");
+      } else if (expr.owner_root_view) {
+        implementation_gap(expr.at, "an adapted owner view without an instance-bound product requirement");
+      }
     }
 
     CheckedOperation make_product(const Expression &expr, const Type &type, AggregateTarget target,
@@ -5768,16 +5822,7 @@ class BodyExtraction {
       auto op = aggregate_construction(type, owner, target, expr.at);
       if (op.regional_storage && target == AggregateTarget::object) op.extent_allocator = allocator_for(owner);
       const auto &schema = declarations().schemas.at(type.identity);
-      if (const auto required = schema.owner_root_schema) {
-        if (target != AggregateTarget::object || inline_placement || !op.regional_storage)
-          implementation_gap(expr.at, "instance-bound product construction outside the named owning-region route");
-        const auto &root = required_instance_root(*required, expr.at);
-        if (root.type.kind == Type::abstract_type && !schema.placement_root_field)
-          implementation_gap(expr.at, "capturing an abstract owner root needs its fixed field");
-        op.selected_root = bind_placement_root(expr, owner, *required, root);
-      } else if (expr.owner_root_view) {
-        implementation_gap(expr.at, "an adapted owner view without an instance-bound product requirement");
-      }
+      prepare_product_root(op, expr, schema, owner, target == AggregateTarget::object && !inline_placement);
       const auto order = product_initializers(schema, expr);
       const auto placement = inline_placement.value_or(FieldPlacement{owner, op.regional_storage});
       std::set<size_t> supplied;
@@ -5928,6 +5973,7 @@ class BodyExtraction {
         implementation_gap(expr.at, "allocating by a product constructor in a named exception owner");
       auto op = aggregate_construction(type, owner, AggregateTarget::object, expr.at);
       const auto placement = op.regional_storage ? OwnerPlacement::region : OwnerPlacement::lexical;
+      prepare_product_root(op, expr, declarations().schemas.at(type.identity), owner, true);
       bind_product_initializer(op, expr, type, initializer, owner, placement);
       return op;
     }
@@ -6611,7 +6657,6 @@ class BodyExtraction {
            (!expr.initializer_block || expr.constructor_arguments ||
             (!scalar_type(type) && type.kind != Type::product))))
         implementation_gap(manager.at, "managed acquisition for this construction shape");
-      if (form_.kind == Form::Kind::function) fail(manager.at, "a function cannot invoke a managed acquisition procedure");
       if (!counted && type.kind == Type::product) {
         const auto &schema = declarations().schemas.at(type.identity);
         if (schema.application && declarations().product_templates.at(schema.application->identity).initializer)
@@ -6628,7 +6673,17 @@ class BodyExtraction {
           (!contextual_owner.empty() && named_owner(contextual_owner, expr.at) != owner))
         fail(manager.at, "managed construction requires the manager's actual owner");
       const auto allocator = allocator_for(owner);
-      expect(allocator && owner_placement(owner) == OwnerPlacement::region, manager.at,
+      const auto placement = owner_placement(owner);
+      const bool captured_lexical_root = actual.product_field && actual.operand_type.kind == Type::product &&
+          declarations().schemas.at(actual.operand_type.identity).placement_root_field == actual.product_field;
+      if (allocator && placement == OwnerPlacement::lexical && captured_lexical_root &&
+          !counted && type.kind == Type::product) {
+        // A root captured in the admitted lexical placement can only be noreuse.
+        op = make_product(expr, type, AggregateTarget::object, nullptr, {}, owner);
+        op.lexical_noreuse = true;
+        return op;
+      }
+      expect(allocator && placement == OwnerPlacement::region, manager.at,
              "managed acquisition requires an actual region with allocation access");
       op.owners.insert(owner);
       op.extent_allocator = allocator;
@@ -10247,6 +10302,7 @@ class BodyExtraction {
         methods.argument_order = std::move(binding.argument_order);
         methods.argument_sources = std::move(binding.argument_sources);
       }
+      if (expr.collection_membership_syntax) methods.argument_order = {1, 0};
       const auto parameters = first->input_parameters();
       bool borrowed_input = false, dependent_scalar = false, nested_loan = false;
       bool plain_call = single_method && site != CallSite::deferred && !first->source->c_linkage;
@@ -10280,6 +10336,7 @@ class BodyExtraction {
     std::optional<OperandCall> operand_invocation(const Expression &expr, bool deferred = false) {
       if (!deferred)
         if (auto ordinary = method_operand_call(expr, CallSite::value)) return ordinary;
+      if (expr.collection_membership_syntax) return {};
       if (expr.kind != Kind::call || expr.lexical_symbol_call || expr.has_here_body() || visible_local(expr.text) ||
           std::ranges::none_of(expr.children, [&](const auto &argument) {
             return scalar_recipe_site(written_argument(*argument));
