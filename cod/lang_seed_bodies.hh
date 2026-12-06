@@ -3423,6 +3423,61 @@ class BodyExtraction {
              expr.children.front()->definition && expr.children.front()->definition->implicit_scope;
     }
 
+    CheckedOperation call_shallow_spare(const Expression &expr, const Expression &member) {
+      expect(!expr.has_here_body() && expr.children.size() == 2 && member.children.size() == 1, expr.at,
+             "a shallow spare needs one whole array");
+      if (form_.kind == Form::Kind::function) fail(expr.at, "a function cannot invoke a storage handoff");
+      const auto &receiver = *member.children.front();
+      const auto &item = *expr.children[1];
+      expect(item.kind != Kind::named_argument && !item.spread && !item.checked_ref_argument, item.at,
+             "a shallow spare takes a positional whole-array argument");
+      CheckedOperation op;
+      op.argument_sources.emplace();
+      op.argument_sources->push_back(&receiver);
+      const auto &manager = ordinary_operand(receiver, OperandUse::ordinary_argument);
+      if (manager.type == Type::never) {
+        op.arguments.push_back({ArgumentMode::value, Type::never});
+        return abrupt_place(std::move(op));
+      }
+      const auto &spares = extraction_.declarations_.shallow_array_spares_;
+      const auto provider = spares.find(manager.type.identity);
+      if (manager.type.kind != Type::product || !manager.view || manager.nullable_view || provider == spares.end())
+        implementation_gap(member.at, "no linked shallow array handoff for the selected manager");
+      const auto owner = single_owner(manager, receiver.at);
+      expect(owner_placement(owner) == OwnerPlacement::region && allocator_for(owner), receiver.at,
+             "a shallow handoff needs the manager's writable actual region");
+      const auto &target = extraction_.method(provider->second);
+      OrdinaryLoans loans;
+      op.arguments.push_back(bind_ordinary_argument(target, 0, receiver, manager, true, false, false, loans));
+
+      op.argument_sources->push_back(&item);
+      const auto &selection = ordinary_operand(item, OperandUse::array_view);
+      if (selection.type == Type::never) {
+        op.arguments.push_back({ArgumentMode::value, Type::never});
+        return abrupt_place(std::move(op));
+      }
+      expect(selection.type.kind == Type::array && selection.view && !selection.read_only &&
+             !selection.nullable_view && selection.readiness != PayloadReadiness::raw_slot,
+             item.at, "a shallow handoff needs a writable whole-array selection");
+      expect(single_owner(selection, item.at) == owner, item.at,
+             "a shallow handoff needs an array in the manager's actual owner");
+      auto extent = selection;
+      extent.type = raw_extent_type();
+      extent.readiness = PayloadReadiness::ready;
+      auto argument = bind_ordinary_argument(target, 1, item, extent, true, false, false, loans);
+      argument.erase_array_extent = true;
+      op.arguments.push_back(std::move(argument));
+      op.type = Type::void_type;
+      op.operand_type = Type::void_type;
+      const auto callee = extraction_.demand_direct_body(provider->second, member.at, std::move(loans.placements));
+      op.callee = callee;
+      op.owner_arguments.push_back(owner);
+      BoundCall edge{&expr, callee, call_allocators(target, loans)};
+      edge.replay = replay_inputs(member.at, false);
+      body_.calls.push_back(std::move(edge));
+      return op;
+    }
+
     CheckedOperation call_function_value(const Expression &expr) {
       const auto &source = *expr.children.front();
       expect(ungrouped_expression(source).kind == Kind::call && !expr.has_here_body(), expr.at,
@@ -11557,6 +11612,7 @@ class BodyExtraction {
         return call(expr, discard_iteration_result ? CallSite::exception_source : CallSite::value).value();
       case Kind::value_call: {
         const auto &callee = ungrouped_expression(*expr.children.front());
+        if (callee.kind == Kind::field && callee.text == "spare") return call_shallow_spare(expr, callee);
         if (callee.kind == Kind::field && callee.text == "layout_nbytes") {
           const auto &receiver = extract(*callee.children.front());
           if (receiver.type == Type::never) {

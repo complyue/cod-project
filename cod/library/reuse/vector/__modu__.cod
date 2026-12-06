@@ -62,6 +62,15 @@ proc claim_vector_cells(manager:noreuse in O, count:UInt64) -> raw ptr VectorCel
     return null in O
 }
 
+proc submit_vector_spare(manager:Offers in O, prepared:SavedExtent in O) -> void where {owner O} {
+    (manager.retired = prepared):void
+}
+
+proc spare_array(manager:Offers in O, raw ptr item:void in O) -> void where {owner O} {
+    const ref prepared = make SavedExtent in O { span = item };
+    submit_vector_spare(manager, prepared)
+}
+
 # Preserve the previous backing until the replacement has been filled and copied.
 export proc grow_filled(destination:vector[E, I] in O, count:UInt64, initial:const E in F) -> void
     where {E, I, owner O, const owner F} {

@@ -2,3 +2,5 @@
 export type Reuse;
 
 export data noreuse <: Reuse {}
+
+proc spare_array(manager:noreuse in O, raw ptr item:void in O) -> void where {owner O} {}
