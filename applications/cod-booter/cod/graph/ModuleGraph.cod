@@ -1,3 +1,4 @@
+using "cod/lang" noreuse;
 using "reuse/vector" vector;
 using "./../object/NativeCommands.cod" { dbmr_shape, dbmr_definition, dbmr_field, dbmr_member, concrete_type_word, word_constant };
 using "./ModuleExportStorage.cod" { BackedLayout, enum_type };
@@ -1895,6 +1896,7 @@ data HostCallSite {
 array HostCallSites[UInt64]:HostCallSite;
 
 func close_host_requirements(calls:HostCallSites in C, used:UInt64) -> void where {owner C} {
+    ref reuser = make noreuse {};
     ref pending = make deque[UInt64]();
     for (at in 0:UInt64 .. used) {
         if (calls[at].requirement != no_node()) { push_back(pending, at) }
@@ -1930,6 +1932,7 @@ func close_host_requirements(calls:HostCallSites in C, used:UInt64) -> void wher
 func enter_required_calls(calls:HostCallSites in C, facts:const OperandFacts in F, root:UInt64,
     used:UInt64) -> void where {owner C, const owner F} {
     if (calls[root].requirement == no_node()) return;
+    ref reuser = make noreuse {};
     ref pending = make deque[UInt64]();
     calls[root].entered <- true;
     push_back(pending, root);

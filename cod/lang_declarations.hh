@@ -2366,8 +2366,6 @@ class ModuleBinder {
       const auto nominal = module_names().types.find(form->name);
       if (nominal != module_names().types.end() && nominal->second.kind == Type::product_template) {
         auto &product = program_.product_templates.at(nominal->second.identity);
-        if (product.owner_root_schema)
-          implementation_gap(form->at, "a generic constructor for a product with an instance-bound root");
         if (product.initializer) fail(form->at, "duplicate generic product initializer");
         if (product.module != module_ || !form->body || form->exporting ||
             form->c_linkage || form->symbolic || form->operation ||

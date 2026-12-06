@@ -1222,7 +1222,9 @@ class BodyExtraction {
       inputs.owners = base_method.input_owners();
       const auto &schema = declarations_.declarations_.schemas.at(type.identity);
       expect(!schema.fields.empty(), at, "seed needs explicit pointer fields for this generic product initializer");
-      for (const auto &field : schema.fields) {
+      for (size_t ordinal = 0; ordinal < schema.fields.size(); ++ordinal) {
+        if (schema.placement_root_field == ordinal) continue;
+        const auto &field = schema.fields[ordinal];
         expect(field.storage == PlaceKind::pointer && !field.source->fixed_binding && !field.source->read_only,
                field.source->at, "seed needs a writable pointer field for this generic product initializer");
         auto &parameter = inputs.parameters.emplace_back(*field.source);
@@ -5760,6 +5762,20 @@ class BodyExtraction {
       return {region.target->identity, ordinal};
     }
 
+    void prepare_product_root(CheckedOperation &operation, const Expression &expr, const CheckedSchema &schema,
+                              size_t owner, bool object_placement) {
+      if (const auto required = schema.owner_root_schema) {
+        if (!object_placement || !operation.regional_storage)
+          implementation_gap(expr.at, "instance-bound product construction outside the named owning-region route");
+        const auto &root = required_instance_root(*required, expr.at);
+        if (root.type.kind == Type::abstract_type && !schema.placement_root_field)
+          implementation_gap(expr.at, "capturing an abstract owner root needs its fixed field");
+        operation.selected_root = bind_placement_root(expr, owner, *required, root);
+      } else if (expr.owner_root_view) {
+        implementation_gap(expr.at, "an adapted owner view without an instance-bound product requirement");
+      }
+    }
+
     CheckedOperation make_product(const Expression &expr, const Type &type, AggregateTarget target,
                                   ConstructionBinding *binding = nullptr, std::optional<FieldPlacement> inline_placement = {},
                                   std::optional<size_t> managed_owner = {}) {
@@ -5773,16 +5789,7 @@ class BodyExtraction {
       auto op = aggregate_construction(type, owner, target, expr.at);
       if (op.regional_storage && target == AggregateTarget::object) op.extent_allocator = allocator_for(owner);
       const auto &schema = declarations().schemas.at(type.identity);
-      if (const auto required = schema.owner_root_schema) {
-        if (target != AggregateTarget::object || inline_placement || !op.regional_storage)
-          implementation_gap(expr.at, "instance-bound product construction outside the named owning-region route");
-        const auto &root = required_instance_root(*required, expr.at);
-        if (root.type.kind == Type::abstract_type && !schema.placement_root_field)
-          implementation_gap(expr.at, "capturing an abstract owner root needs its fixed field");
-        op.selected_root = bind_placement_root(expr, owner, *required, root);
-      } else if (expr.owner_root_view) {
-        implementation_gap(expr.at, "an adapted owner view without an instance-bound product requirement");
-      }
+      prepare_product_root(op, expr, schema, owner, target == AggregateTarget::object && !inline_placement);
       const auto order = product_initializers(schema, expr);
       const auto placement = inline_placement.value_or(FieldPlacement{owner, op.regional_storage});
       std::set<size_t> supplied;
@@ -5933,6 +5940,7 @@ class BodyExtraction {
         implementation_gap(expr.at, "allocating by a product constructor in a named exception owner");
       auto op = aggregate_construction(type, owner, AggregateTarget::object, expr.at);
       const auto placement = op.regional_storage ? OwnerPlacement::region : OwnerPlacement::lexical;
+      prepare_product_root(op, expr, declarations().schemas.at(type.identity), owner, true);
       bind_product_initializer(op, expr, type, initializer, owner, placement);
       return op;
     }

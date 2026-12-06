@@ -6251,14 +6251,15 @@ class LLVMEmission {
   void emit_product_initializer(const Expression &expr, llvm::Value *destination,
                                 llvm::StructType *layout, llvm::Value *region) {
     const auto &fact = checked_.at(&expr);
-    const auto &fields = program_->schemas.at(fact.type.identity).fields;
-    std::vector<llvm::AllocaInst *> slots;
+    const auto &schema = program_->schemas.at(fact.type.identity);
+    std::vector<llvm::AllocaInst *> slots(schema.fields.size(), nullptr);
     std::vector<llvm::Value *> arguments;
-    for (const auto &field : fields) {
+    for (size_t ordinal = 0; ordinal < schema.fields.size(); ++ordinal) {
+      if (schema.placement_root_field == ordinal) continue;
       auto *selection = slot(b_.getPtrTy(), "initializer.reference");
-      slots.push_back(selection);
+      slots[ordinal] = selection;
       auto *carrier = b_.CreateInsertValue(empty_scalar(), b_.CreatePtrToInt(selection, b_.getInt64Ty()), 0);
-      arguments.push_back(b_.CreateInsertValue(carrier, b_.getInt32(tag(field.type)), 1));
+      arguments.push_back(b_.CreateInsertValue(carrier, b_.getInt32(tag(schema.fields[ordinal].type)), 1));
     }
     const auto method = program_->instances.at(*fact.callee).method;
     const auto graph = region ? graph_product_layout(fact.type.identity) : GraphLayout{layout, layout};
@@ -6267,6 +6268,7 @@ class LLVMEmission {
     if (!reachable()) return;
     if (region) destination = region_address(region, offset, graph_size(graph, region));
     for (size_t i = 0; i < slots.size(); ++i) {
+      if (!slots[i]) continue;
       auto *target = load(slots[i]);
       if (region) {
         auto *field = graph_field_address(graph, destination, i, region);

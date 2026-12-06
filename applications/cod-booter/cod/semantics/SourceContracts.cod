@@ -1,3 +1,4 @@
+using "cod/lang" noreuse;
 using "./OperandChecking.cod" { operand_has_omitted_result, operand_text_intrinsic };
 using "./../Deque" { deque, push_back, pop_back };
 using "./CaseSchemas.cod" { ConstructorCaseFacts, ConstructorCaseFact { BitsConstruction, ReferenceRecordConstruction,
@@ -531,6 +532,7 @@ func collect_text_writer_operations(nodes:const ExprNodes in N, names:const Name
 # its reverse callers once; a cycle or an open dependency has no leaf.
 func complete_text_writer_exits(operations:const TextWriterOperations in P, exits:TextWriterExits in E, used:UInt64)
     -> void where {const owner P, owner E} {
+    ref reuser = make noreuse {};
     ref pending = make deque[UInt64]();
     for (method in 0:UInt64 .. used) {
         if (operations[method].leaf != (UnknownTextExit:TextWriterExit)) {
@@ -1025,6 +1027,7 @@ func remember_function_effect(row:FunctionEffects in R, category:FunctionEffect)
 func propagate_function_effect(calls:const FunctionCallGraph in P, local:const FunctionEffectRows in L,
     outcomes:FunctionEffectRows in O, used:UInt64, category:FunctionEffect)
     -> void where {const owner P, const owner L, owner O} {
+    ref reuser = make noreuse {};
     ref stack = make deque[UInt64]();
     for (at in 0:UInt64 .. used) {
         if (has_function_effect(local[at], category)) {

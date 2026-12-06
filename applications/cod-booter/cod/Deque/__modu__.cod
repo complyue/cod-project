@@ -1,10 +1,15 @@
+using "cod/lang" Reuse;
+
+region DequeStore { ref reuser:Reuse }
+
 data Link[T] {
     item:T,
     ptr previous:Link[T],
     ptr next:Link[T],
 }
 
-export data deque[T] {
+export data deque[T, owner O:DequeStore] {
+    const ref reuser:Reuse,
     ptr first:Link[T],
     ptr last:Link[T],
 }
@@ -16,7 +21,7 @@ func deque() -> ref deque[T] in R where {T, owner R} {
 
 export func push_front(queue:deque[T] in O, item:const T in I) -> void
     where {T, owner O, const owner I} {
-    ref added = make Link[T] in O { item <- item; previous = null; next = queue.first; };
+    ref added = make Link[T] in O by queue.reuser { item <- item; previous = null; next = queue.first; };
     case queue.first of {
         (null) -> { (queue.last = added):void; };
         (ref first:Link[T] in O) -> { (first.previous = added):void; };
@@ -26,7 +31,7 @@ export func push_front(queue:deque[T] in O, item:const T in I) -> void
 
 export func push_back(queue:deque[T] in O, item:const T in I) -> void
     where {T, owner O, const owner I} {
-    ref added = make Link[T] in O { item <- item; previous = queue.last; next = null; };
+    ref added = make Link[T] in O by queue.reuser { item <- item; previous = queue.last; next = null; };
     case queue.last of {
         (null) -> { (queue.first = added):void; };
         (ref last:Link[T] in O) -> { (last.next = added):void; };
