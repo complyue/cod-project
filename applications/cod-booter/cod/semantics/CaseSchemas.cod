@@ -1953,6 +1953,12 @@ func describe_inline_product(facts:const ConstructorCaseFacts in F, site:UInt64,
         _ -> site
     };
     case facts[origin] of {
+        BorrowedRecordType { val product <- value_type, } -> {
+            type.kind <- product.kind;
+            type.defining_module <- product.defining_module;
+            type.identity <- product.identity;
+            return true
+        };
         IndexedAggregateLoan { val product <- element, } -> {
             if (product.kind != record_type()) return false;
             type.kind <- product.kind;

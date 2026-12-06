@@ -8856,8 +8856,9 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
                 header_index + contracts[header].entry_count, interface_count))
             return operand_problem(report, at, unsupported_imported_call())
     };
+    val needs_path_policy <- header != (no_node()):InterfaceRow && contracts[header].path_policy_module != 0:UInt64;
     if (source_only && !obligation && !handles && !array_read && !source_here && !bottom && !borrowed_result &&
-        !product_values) return true;
+        !product_values && !needs_path_policy) return true;
     if (header == (no_node()):InterfaceRow || contracts[header].interface_kind != callable_binding()) {
         if (obligation || !source_only) return operand_problem(report, at, unsupported_imported_call());
         return true

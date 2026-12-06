@@ -114,6 +114,7 @@ export data ModuleBindingResult {
     requires_operand_checks:bool,
     has_host_callables:bool,
     has_scalar_symbols:bool,
+    path_default_site:UInt64,
     has_deferred_catch:bool,
     has_source_bodies:bool,
     has_closed_application:bool,

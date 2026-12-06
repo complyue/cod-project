@@ -30,3 +30,5 @@ export proc "C" host_path_read_link(handle lookup:HostPathLookup in H) -> UInt8 
 export proc "C" host_path_namespace_root(handle lookup:HostPathLookup in H) -> UInt8 where {owner H};
 
 export proc "C" host_path_finish(handle lookup:HostPathLookup in H, directory:UInt8) -> UInt8 where {owner H};
+
+export proc "C" host_path_read_anchor(handle lookup:HostPathLookup in H) -> UInt8 where {owner H};

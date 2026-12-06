@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Resolve bundled paths under scoped parent modes
+
+<a id="k-scoped-path-parent-20261205"></a>
+**K-SCOPED-PATH-PARENT-20261205.** On Linux, bundled `canonicalize` resolves symlink targets under the active `@fs_root_parent` mode. A relative link to `../..` at the selected `/dev/shm` mount follows the host, stays at the mount or raises checked `IOException` according to the mode. An absolute link can select `/dev` independently. The checked hosted command keeps the bundled default live through normal and unwinding shutdown. The seed and checked C bridge exercise explicit scope and restoration through an imported relay. The checker diagnoses missing supply through the relay or an unrelated same-named symbol, and leaves existing provider and object outputs intact. [Bootstrap profile](applications/cod-booter/docs/ModuleGraph.md#using-bundled-filesystem-paths) · [P-864](design/DesignAuthorityRegistry.md#p-864)
+
 ## 2026-12-05 — Retain bundled POSIX host path results
 
 <a id="k-bundled-posix-host-path-20261205"></a>

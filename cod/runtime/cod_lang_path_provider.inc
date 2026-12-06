@@ -58,6 +58,7 @@ enum {
     COD_PATH_NO_MEMORY = 2,
     COD_PATH_SYMLINK = 3,
     COD_PATH_PARENT_CROSSING = 4,
+    COD_PATH_OTHER_MOUNT = 5,
 };
 
 struct cod_host_path_lookup {
@@ -157,6 +158,15 @@ static uint8_t host_path_read_link_at(struct cod_host_path_lookup *lookup, int f
     }
     free(bytes);
     return COD_PATH_FAILED;
+}
+
+static uint8_t host_path_descriptor_name(struct cod_host_path_lookup *lookup, int fd) {
+    char path[64];
+    const int length = snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
+    if (length < 0 || (size_t)length >= sizeof(path)) return COD_PATH_FAILED;
+    const uint8_t status = host_path_read_link_at(lookup, AT_FDCWD, path);
+    if (status == COD_PATH_RESOLVED && lookup->bytes[0] != '/') return COD_PATH_FAILED;
+    return status;
 }
 #endif
 
@@ -306,15 +316,28 @@ uint32_t cod_native_host_path_finish_impl(cod_native_HostPathLookup_borrow loan,
     }
     if ((directory && !S_ISDIR(info.st_mode)) || info.st_nlink == 0)
         return COD_PATH_NATIVE_OK;
-    char path[64];
-    const int length = snprintf(path, sizeof(path), "/proc/self/fd/%d", lookup->current);
-    if (length < 0 || (size_t)length >= sizeof(path)) return COD_PATH_NATIVE_OK;
-    *status = host_path_read_link_at(lookup, AT_FDCWD, path);
-    if (*status == COD_PATH_RESOLVED && lookup->bytes[0] != '/')
-        *status = COD_PATH_FAILED;
+    *status = host_path_descriptor_name(lookup, lookup->current);
 #else
     (void)loan;
     (void)directory;
+#endif
+    return COD_PATH_NATIVE_OK;
+}
+
+uint32_t cod_native_host_path_read_anchor_impl(cod_native_HostPathLookup_borrow loan, uint8_t *status) {
+#if defined(STATX_MNT_ID)
+    struct cod_host_path_lookup *lookup = host_path_lookup(loan);
+    struct statx location;
+    *status = host_path_observe_location(lookup->current, &location);
+    if (*status == COD_PATH_RESOLVED) {
+        if (location.stx_mnt_id != lookup->anchor_location.stx_mnt_id)
+            *status = COD_PATH_OTHER_MOUNT;
+        else
+            *status = host_path_descriptor_name(lookup, lookup->anchor);
+    }
+#else
+    (void)loan;
+    *status = COD_PATH_FAILED;
 #endif
     return COD_PATH_NATIVE_OK;
 }

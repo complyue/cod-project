@@ -1233,6 +1233,7 @@ func check_constructor_arguments(nodes:const ExprNodes in N, names:const NameBin
         scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- NoArrayRead; source_numeric_fault <- false; source_writer <- NoSourceWriter; object_view <- make NoCallableObjectView {};
         array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
         closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; placement_signature <- false; no_user_nominal_exit <- false;
+        path_policy_module <- 0:UInt64; path_policy_symbol <- no_node();
         array_slot_failures <- make ByteArrayFailures {
             bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
         }
@@ -1512,6 +1513,7 @@ func scalar_symbol_contract(nodes:const ExprNodes in N, names:const NameBindings
         };
         contract.module <- 0:UInt64;
         contract.identity <- definition;
+        contract.command_default <- false;
         return inspect_declaration(nodes, revision, used, definition, declaration) == ValueSymbolDeclaration &&
             describe_scalar_symbol_type(nodes, names, selected, declaration.value_type, 0:UInt64, used, revision,
                 contract.payload)
@@ -1521,6 +1523,7 @@ func scalar_symbol_contract(nodes:const ExprNodes in N, names:const NameBindings
     if (!scalar_symbol_shape(shape)) return false;
     contract.module <- selected[definition:AstRow].origin_module;
     contract.identity <- selected[definition:AstRow].identity;
+    contract.command_default <- selected[definition:AstRow].checked != 0:UInt8;
     contract.payload.kind <- if (shape == enum_symbol_shape()) { enum_type() } else { builtin_u64() };
     contract.payload.defining_module <- selected[definition:AstRow].owner_module;
     contract.payload.identity <- selected[definition:AstRow].owner_identity;
@@ -1574,7 +1577,7 @@ func check_handle_expressions(nodes:const ExprNodes in N, names:const NameBindin
     where {const owner N, const owner B, const owner E, owner W, owner V, owner R} {
     ref local = make BoundHandleSites { binding <- no_node(); initializer <- no_node(); readonly <- false; };
     ref contract = make ScalarSymbolContract {
-        module <- 0:UInt64; identity <- 0:UInt64;
+        module <- 0:UInt64; identity <- 0:UInt64; command_default <- false;
         payload <- make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- 0:UInt64 }
     };
     val local_mode <- InvalidHandleBinding;
@@ -1757,6 +1760,7 @@ export data ManagedClaimRecipe { first:UInt64, body:UInt64, past:UInt64, owner_r
 export data ScalarSymbolContract {
     module:UInt64,
     identity:UInt64,
+    command_default:bool,
     payload:DeclaredType,
 }
 
@@ -5288,6 +5292,7 @@ func check_local_here(nodes:const ExprNodes in N, names:const NameBindings in B,
         scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- NoArrayRead; source_numeric_fault <- false; source_writer <- NoSourceWriter; object_view <- make NoCallableObjectView {};
         array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
         closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; placement_signature <- false; no_user_nominal_exit <- false;
+        path_policy_module <- 0:UInt64; path_policy_symbol <- no_node();
         array_slot_failures <- make ByteArrayFailures {
             bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
         }
@@ -7277,6 +7282,7 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
             scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- NoArrayRead; source_numeric_fault <- false; source_writer <- NoSourceWriter; object_view <- make NoCallableObjectView {};
             array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
             closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; placement_signature <- false; no_user_nominal_exit <- false;
+            path_policy_module <- 0:UInt64; path_policy_symbol <- no_node();
             array_slot_failures <- make ByteArrayFailures {
                 bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
             }
