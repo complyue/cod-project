@@ -1,4 +1,4 @@
-using "./../semantics/NameResolution.cod" numeric_brand_type;
+using "./../semantics/NameResolution.cod" { numeric_brand_type, shallow_spare_call };
 using "./../semantics/DeclarationTypes.cod" brand_backing;
 using "./../semantics/OperandChecking.cod" {
     arithmetic_call_kind, arithmetic_copy_modes, arithmetic_left_owner, arithmetic_right_owner, ordinary_argument_value,
@@ -10,13 +10,13 @@ using "./../syntax/ParserStorage.cod" {
     ReservationInitializerSites, inspect_reservation_initializer, DirectCallSites, inspect_invocation,
     InvocationSyntax { OrdinaryInvocation }, SequenceEntry, inspect_sequence_entry, first_sequence_entry, SequenceSyntax { ArgumentSequence },
     BinarySites, inspect_binary, BinarySyntax { ArithmeticBinary },
-    ArithmeticOperation { Addition }, ComparisonRelation { Equal }, no_node,
+    ArithmeticOperation { Addition }, ComparisonRelation { Equal }, no_node, ungrouped,
 };
 using "./../semantics/AggregateSchemas.cod" { AggregateFacts, graph_scalar_size };
 using "./../graph/ModuleExportStorage.cod" {
     BackedLayout, InterfaceRow,
     ModuleInterfaces, find_interface, named_region_interface, sum_type, enum_type, checked_sum_constructor,
-    InterfacePayload { ConstructorField }, AggregateStorage { NonBitsAggregate }
+    InterfacePayload { ConstructorField, ShallowArraySpare }, AggregateStorage { NonBitsAggregate }
 };
 using "./../semantics/DeclarationTypes.cod" DeclaredType;
 using "./../semantics/GenericTypes.cod" { Products, TypeKey, TypeCategory { BitsNominal } };
@@ -146,6 +146,9 @@ export data ObjectAggregateOperation =
     InitializeStoredExtent { operand:UInt64, offset:UInt64, next:UInt64, offset32:UInt64, offset64:UInt64, erased:bool, } |
     ProjectStoredExtent { receiver:UInt64, owner_site:UInt64, offset:UInt64, offset32:UInt64, offset64:UInt64, erased:bool, } |
     EraseRegionalArray { operand:UInt64, stride:UInt64, } |
+    RetireRegionalArray {
+        receiver:UInt64, item:UInt64, stride:UInt64, callee:UInt64, locator:bool, pass_owner:bool,
+    } |
     MeasureRawLayout { receiver:UInt64, size32:UInt64, size64:UInt64, stride:UInt64, } |
     FitArrayExtent { stride:UInt64, alignment:UInt64, } |
     FitFixedExtent { operand:UInt64, size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64, };
@@ -886,6 +889,51 @@ func packed_element_stride(type:const DeclaredType in T, layouts:const Aggregate
     return interfaces[header:InterfaceRow].backed.size32
 }
 
+func regional_offer_stride(facts:const OperandFacts in F, layouts:const AggregateFacts in L,
+    interfaces:const ModuleInterfaces in I, published:UInt64, array:UInt64) -> UInt64
+    where {const owner F, const owner L, const owner I} {
+    if (facts[array].array_element_identity == no_node())
+        return if (facts[array].array_scalar == scalar_u8()) { 1:UInt64 } else { 8:UInt64 };
+    ref element = make DeclaredType {
+        kind <- sum_type(); defining_module <- facts[array].array_element_module; identity <- facts[array].array_element_identity
+    };
+    return packed_element_stride(element, layouts, interfaces, published)
+}
+
+func plan_shallow_spare(nodes:const ExprNodes in N, facts:const OperandFacts in F, layouts:const AggregateFacts in L,
+    interfaces:const ModuleInterfaces in I, published:UInt64, plans:ObjectAggregateSites in P,
+    at:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner F, const owner L, const owner I, owner P} {
+    ref invocation = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    ref field = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
+    ref argument = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    if (inspect_invocation(nodes, revision, used, at, invocation) != OrdinaryInvocation ||
+        !inspect_field_selection(nodes, revision, used, ungrouped(nodes, revision, used, invocation.callee), field) ||
+        inspect_sequence_entry(nodes, revision, used, invocation.arguments, argument) != ArgumentSequence)
+        return false;
+    val provider <- facts[at].shallow_spare;
+    if (facts[at].kind == never_result()) {
+        plans[at] <- make RetireRegionalArray {
+            receiver <- field.receiver; item <- argument.item; stride <- 0:UInt64;
+            callee <- no_node(); locator <- false; pass_owner <- false
+        };
+        return true
+    };
+    if (provider >= published || interfaces[provider].native_function == no_node()) return false;
+    val stride <- regional_offer_stride(facts, layouts, interfaces, published, argument.item);
+    if (stride == 0:UInt64) return false;
+    return case interfaces[provider].payload of {
+        ShallowArraySpare { val locator <-, val pass_owner <-, } -> {
+            plans[at] <- make RetireRegionalArray {
+                receiver <- field.receiver; item <- argument.item; stride <- stride;
+                callee <- interfaces[provider].native_function; locator <- locator; pass_owner <- pass_owner
+            };
+            true
+        };
+        _ -> false
+    }
+}
+
 func record_array_index(interfaces:const ModuleInterfaces in I, local_types:const ModuleInterfaces in K,
     prefixes:const LayoutPrefixes in B, c_layouts:const ABIStorageRows in C, layouts:const AggregateFacts in L,
     type:const DeclaredType in T, plans:ObjectAggregateSites in P, at:UInt64, array:UInt64, index:UInt64, use_c_layout:bool)
@@ -1298,7 +1346,6 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
     val record_reuser <- no_node();
     val erase_operand <- no_node();
     val erase_stride <- 1:UInt64;
-    ref erased_element = make DeclaredType { kind <- sum_type(); defining_module <- 0:UInt64; identity <- no_node() };
     for (back in 0:UInt64 .. used) {
         at <- used - back - 1:UInt64;
         if (!prepare_allocation(views, layouts, interfaces, local_types, prefixes, c_layouts, plans,
@@ -1352,17 +1399,15 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                 size64 <- graph_target.size64; align64 <- graph_target.align64
             }):void
         };
+        if (shallow_spare_call(links, at) && (facts[at].shallow_spare < published || facts[at].kind == never_result()) &&
+            !plan_shallow_spare(nodes, facts, layouts, interfaces, published, plans, at, used, revision))
+            return at;
         if ((facts[at].kind == erased_extent() || facts[at].kind == never_result()) &&
             inspect_bounded_erasure(nodes, revision, used, at, assertion)) {
             erase_operand <- assertion.operand;
             if (facts[erase_operand].kind == source_array_loan()) {
-                erase_stride <- 1:UInt64;
-                if (facts[erase_operand].array_element_identity != no_node()) {
-                    erased_element.defining_module <- facts[erase_operand].array_element_module;
-                    erased_element.identity <- facts[erase_operand].array_element_identity;
-                    erase_stride <- packed_element_stride(erased_element, layouts, interfaces, published);
-                    if (erase_stride == 0:UInt64) return at
-                };
+                erase_stride <- regional_offer_stride(facts, layouts, interfaces, published, erase_operand);
+                if (erase_stride == 0:UInt64) return at;
                 (plans[at] <- make EraseRegionalArray { operand <- erase_operand; stride <- erase_stride }):void
             } else {
                 if (facts[at].kind == never_result() || facts[erase_operand].kind == fitted_extent() ||

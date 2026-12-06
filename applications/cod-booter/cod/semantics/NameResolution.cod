@@ -256,7 +256,8 @@ export data NameWorkSlot {
     membership_guard:UInt64,
     arm_case:UInt64,
     preceding_arithmetic:InterfaceRow,
-    # Array uses occupy bits 0–7, named method uses 8–9, imported nominal closure 10, and indexing dispatch 11–15.
+    # Array uses occupy bits 0–7, named methods 8–9, and imported nominal closure 10.
+    # Indexing dispatch uses bits 11–15. Shallow spare uses 16 for the selector and 17 for the call.
     array_use:UInt64,
     selected_sum_argument_call:UInt64,
     product_type_site:UInt64,
@@ -337,6 +338,30 @@ export func selected_index_destination(work:const NameWork in W, at:UInt64) -> b
 
 export func selected_indexed_transfer(work:const NameWork in W, at:UInt64) -> bool where {const owner W} {
     return work[at].array_use / 32768:UInt64 % 2:UInt64 != 0:UInt64
+}
+
+export func shallow_spare_selector(work:const NameWork in W, at:UInt64) -> bool where {const owner W} {
+    return work[at].array_use / 65536:UInt64 % 2:UInt64 != 0:UInt64
+}
+
+export func shallow_spare_call(work:const NameWork in W, at:UInt64) -> bool where {const owner W} {
+    return work[at].array_use / 131072:UInt64 % 2:UInt64 != 0:UInt64
+}
+
+func mark_shallow_spare_selector(source:const SourceBytes in S, nodes:const ExprNodes in N, work:NameWork in W,
+    call:UInt64, callee:UInt64, arguments:UInt64, used:UInt64, revision:UInt64) -> void
+    where {const owner S, const owner N, owner W} {
+    val head <- ungrouped(nodes, revision, used, callee);
+    ref field = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
+    if (!inspect_field_selection(nodes, revision, used, head, field) ||
+        !source_spelling_is(source, syntax_first(nodes, used, field.field), syntax_past(nodes, used, field.field), "spare"))
+        return;
+    if (!shallow_spare_selector(work, head)) { (work[head].array_use <- work[head].array_use + 65536:UInt64):void };
+    if (!shallow_spare_call(work, call)) { (work[call].array_use <- work[call].array_use + 131072:UInt64):void };
+    ref argument = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    if (inspect_sequence_entry(nodes, revision, used, arguments, argument) == ArgumentSequence && argument.previous == no_node()) {
+        (work[argument.item].array_use <- with_raw_array_receiver(work[argument.item].array_use)):void
+    }
 }
 
 export func next_written_argument(work:const NameWork in W, first:UInt64, current:UInt64, indexed_transfer:bool)
@@ -4580,6 +4605,8 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     resolve_expression(source, nodes, bindings, work, state, callee.index);
                     reject_noncallable_shadow(nodes, bindings, work, state, callee.index);
                     if (state.diagnostic != 0:UInt8) return;
+                    mark_shallow_spare_selector(source, nodes, work, at, callee.index, arguments.index,
+                        state.syntax_used, state.syntax_revision);
                     if (bindings[callee.index].kind == dbmr_publish_binding()) {
                         remember(bindings, at, callee.index, dbmr_publish_binding());
                         resolve_list(source, nodes, bindings, work, state, arguments.index, true, false, false);
@@ -4618,6 +4645,9 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     };
                     resolve_expression(source, nodes, bindings, work, state, callee.index);
                     reject_noncallable_shadow(nodes, bindings, work, state, callee.index);
+                    if (state.diagnostic != 0:UInt8) return;
+                    mark_shallow_spare_selector(source, nodes, work, at, callee.index, no_node(),
+                        state.syntax_used, state.syntax_revision);
                     if (bindings[callee.index].kind == dbmr_publish_binding()) {
                         remember(bindings, at, callee.index, dbmr_publish_binding())
                     };

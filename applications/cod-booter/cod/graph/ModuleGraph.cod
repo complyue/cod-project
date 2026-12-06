@@ -184,7 +184,7 @@ using "./../semantics/OperandChecking.cod" OwnerRequirement { NoOwnerRequirement
 using "./../semantics/OperandChecking.cod" {
     OperandFact, OperandFacts, OwnerEvidence, CallOwners, OperandCheckResult, ReturnRecovery, rejected_return_result, wrong_return_type,
     OmittedVoidNeeds, OmittedVoidNeed, apply_omitted_void_uses, unproved_result_contract, void_result,
-        prepare_imported_calls, ScopedTextOutcomes, ScopedTextOutcome, collect_text_outcomes, first_explicit_completion_contract, append_callable_interfaces, arithmetic_interface_capacity, append_arithmetic_interfaces, mark_literal_source_bodies, append_array_slot_interfaces,
+        prepare_imported_calls, ScopedTextOutcomes, ScopedTextOutcome, collect_text_outcomes, first_explicit_completion_contract, append_callable_interfaces, append_shallow_spare_interface, arithmetic_interface_capacity, append_arithmetic_interfaces, mark_literal_source_bodies, append_array_slot_interfaces,
     check_source_value_families, unproved_text_receiver, scalar_kind, local_place,
     named_value_interface_capacity, append_named_value_interfaces,
     observes_host_argument_count, observes_host_argument_item, omit_unentered_host_callable, never_result, bound_runtime_actor_done,
@@ -3214,6 +3214,11 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         (interfaces <- publish_callable_views(staged, export_uses, callable_uses, named_count, export_count,
             publication.module_identity, revision, native, staged_interfaces, interfaces)):void
     };
+    if (interfaces != no_node() && (workspace.bundled_managed_vector || workspace.reuse_module == publication.module_identity)) {
+        reserve_interfaces(staged_interfaces, interfaces, interfaces + 1:UInt64);
+        (interfaces <- append_shallow_spare_interface(source, nodes, names, work, facts, staged_interfaces,
+            interfaces, used, revision, publication.module_identity, object_base)):void
+    };
     if (interfaces == no_node()) {
         report_scratch_error(diagnostic, 1:UInt32);
         return ScratchFailed;
@@ -3938,6 +3943,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             owner <- no_node(); identity <- 0:UInt64; reservation <- no_node(); product_words <- 0:UInt64; product_field <- no_node();
             word_offset <- 0:UInt64; last_initializer <- no_node(); call_definition <- no_node();
             selector_slice_callee <- no_node(); selector_dispatch_argument <- no_node(); object_callee <- no_node();
+            shallow_spare <- (no_node()):InterfaceRow;
             inherited_claims_first <- no_node(); inherited_claims_past <- no_node();
             imported_arithmetic <- (no_node()):InterfaceRow;
             arithmetic_left_kind <- 0:UInt8; arithmetic_right_kind <- 0:UInt8; arithmetic_argument_kind <- 0:UInt8;
