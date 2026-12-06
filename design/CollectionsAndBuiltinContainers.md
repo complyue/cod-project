@@ -2,9 +2,11 @@
 
 <a id="collections-and-builtin-containers"></a>
 
-Design revision 56 · 2026-12-05 · Source design draft
+Design revision 57 · 2026-12-06 · Source design draft
 
 ## Design authority
+
+R57 records [P-877](DesignAuthorityRegistry.md#p-877) for [parsing and using a path component](#parsing-and-using-a-path-component). R56 and [P-864](DesignAuthorityRegistry.md#p-864) are **continued** for the three valid alternatives, pure joins and host lookup. The closed sum gains a fourth alternative so callers can retain and report malformed input before deciding whether to use it. [User decision](../CHANGELOG.md#h-invalid-path-component-20261206)
 
 R56 records [P-875](DesignAuthorityRegistry.md#p-875) for [vector element loans](#vector-element-loans). R55 is **continued** for indexing, typed selectors and container-specific slot contracts. Callers choose how their application identifies an element across vector operations. [User decision](../CHANGELOG.md#h-vector-element-loans-20261205)
 
@@ -157,7 +159,7 @@ Choose the vocabulary a caller recognizes at the point of use. The bundled growa
 
 The bundled path library gives three different roles public names. An `FsRoot` denotes a filesystem root as reached in a host namespace, for example the POSIX namespace root, a selected mounted filesystem at `/mnt/data`, a Windows drive root such as `C:\`, or a UNC share root. An ordinary package directory is a `FullPath` and works as the left operand of a join. Recognizing the initial `/` in an absolute spelling needs no OS query. Establishing that an interior directory is a mount point requires mount information from the host. On Windows, `C:out` depends on the drive’s working directory and cannot supply a fully qualified path by itself. [Windows path syntax](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file#fully-qualified-vs-relative-paths)
 
-A `SubPath` is a sequence of relative components. A `FullPath` has a root and a path from it and can name a destination that has yet to be created. Parsing a whole component selects an alternative of the closed sum `PathComponent`: `CurrentDir` for `.`, `ParentDir` for `..`, or `PathName` carrying the component text for names such as `.cod`. The two navigation alternatives have no payload. A caller matching the three cases can render or interpret every step. These spellings are recognized inside filesystem paths. CoD field selection and range expressions retain their grammar. [Sum constructors](DomainLanguageDesign.md#named-sum-constructors)
+A `SubPath` is a sequence of relative components. A `FullPath` has a root and a path from it and can name a destination that has yet to be created. The closed sum `PathComponent` describes the result of parsing one whole component. Its three valid alternatives are `CurrentDir` for `.`, `ParentDir` for `..`, and `PathName` carrying the spelling of a name such as `.cod`. The two navigation alternatives have no payload. The fourth alternative retains [invalid input](#parsing-and-using-a-path-component). These spellings are recognized inside filesystem paths. CoD field selection and range expressions retain their grammar. [Sum constructors](DomainLanguageDesign.md#named-sum-constructors)
 
 The ordinary `/` overload concatenates relative components in written order. A root or full path followed by a subpath gives a full path. Two subpaths compose to a subpath. Join is I/O-free. Keep `link/../out` intact so a symlink named `link` can select a different parent during resolution. Preserve a final directory requirement such as `file/.`; resolving it can fail if `file` is a regular file. The current directory in a `CurrentDir` step is the directory reached so far in this path. A bounded view can borrow spelling from its live inputs, or a caller can render a chain once into scratch. A retained path needs backing that covers its lifetime. CoD text and the native pathname boundary follow the [UTF-8 and interior-NUL rules](Utf8Strings.md#operating-system-paths). [Slash family](ScalarUnitsAndIndexTypes.md#eager-arithmetic-and-fixed-operators)
 
@@ -172,6 +174,14 @@ The free procedure `canonicalize(full)` resolves an existing target and returns 
 | `RejectCrossing` | Raise checked `IOException` at that step even if the outside target exists. |
 
 Apply the mode when resolving a parent step at the actual selected root, including a step reached through symlink resolution. For a host root whose parent is itself, no crossing occurs. Ordinary parent steps elsewhere follow the host. This option governs upward traversal at that root. A symlink can independently select another target. If lookup reaches a different root, the returned full path names the resolved target in the host namespace. A resolved spelling describes the successful query at the time it ran. [Linux mount traversal](https://docs.kernel.org/filesystems/path-lookup.html) · [Booter package resolver](../applications/cod-booter/docs/ModuleGraph.md#using-bundled-filesystem-paths)
+
+#### Parsing and using a path component
+
+The bundled free function `os/path.parse_component(text)` takes a readonly `String` and returns an immutable `PathComponent` in the full lexical scope of the call. Parsing performs no I/O. Every component spelling has a normal result, including empty text and text containing U+0000. A caller may retain, match, forward or display any of the four alternatives after reusing the input scratch. Both `PathName` and `InvalidPathComponent` retain the original spelling for that lifetime. Allocation follows the ordinary storage failure rules. [CoD text and OS paths](Utf8Strings.md#operating-system-paths)
+
+`InvalidPathComponent { spelling, reason, byte_offset }` exposes three readonly fields. `spelling` is the complete original `String`. `reason` identifies the violated component rule. `byte_offset` is a zero-based `UInt64` position in the original UTF-8 encoding. On POSIX the reasons are `EmptyComponent`, `ContainsSeparator` for `/`, and `ContainsNul` for U+0000. Empty input reports position zero, where a component was expected. For nonempty input the first offending byte in written order determines the reason and position.
+
+The first operation that requires a usable path step, such as forming a `SubPath` from the component, raises the library’s checked `InvalidPathComponentException` for the invalid alternative. It does so before producing the path or submitting it to the OS. The exception retains the spelling, reason and position under ordinary exception ownership. Its diagnostic identifies the attempted operation, describes the violated rule, gives the byte offset and quotes the spelling with control characters escaped. For example, `parse_component("图/out")` returns `InvalidPathComponent` with reason `ContainsSeparator` and offset 3. Attempting to use `parse_component("a\0b")` as a step reports the NUL at byte 1 and displays the trailing `b`. A caller can inspect either result without triggering the exception. Once a valid `SubPath` is formed, the existing join and lookup contracts apply. [Exception object owners](ExceptionControl.md#exception-object-owners-and-release)
 
 ## Workloads for the collection design
 
