@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Select fixed storage before managed initialization in the seed
+
+<a id="k-fixed-managed-construction-20261206"></a>
+**K-FIXED-MANAGED-CONSTRUCTION-20261206.** The seed shares manager preparation and scoped selection across counted backing and braced fixed scalar or record acquisition. The linked fixed-slot workload checks exact hit, fresh and refusal boundaries and a throwing nested allocation after a hit. A reference-bearing record keeps both original targets across real movement through same-owner inherited allocation at both widths. The booter checks and links an ordinary private fixed fitted result and rejects a different target type with the same size. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#bounded-regional-array-fit)
+
 ## 2026-12-06 — Reuse validation of an assembled package suffix
 
 <a id="k-package-suffix-validation-20261206"></a>

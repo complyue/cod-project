@@ -1833,9 +1833,9 @@ func check_borrowed_result(nodes:const ExprNodes in N, names:const NameBindings 
 }
 
 func check_fitted_result(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, facts:OperandFacts in F,
-    views:const SuppliedViews in V, definition:UInt64, signature:const SignatureSites in S,
+    selected:const SelectedExports in E, views:const SuppliedViews in V, definition:UInt64, signature:const SignatureSites in S,
     revision:UInt64, used:UInt64) -> UInt8
-    where {const owner N, const owner B, const owner L, owner F, const owner V, const owner S} {
+    where {const owner N, const owner B, const owner L, owner F, const owner E, const owner V, const owner S} {
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     ref binding = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
@@ -1856,8 +1856,19 @@ func check_fitted_result(nodes:const ExprNodes in N, names:const NameBindings in
             require_regional_owner(facts, owner_site);
             return 0:UInt8
         };
-        _ -> { return unproved_result_contract() }
-    }
+        _ -> {}
+    };
+    ref target = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
+    if (!describe_fixed_raw_target(nodes, names, selected, views, signature.annotation,
+        binding.target_type, used, revision, target) ||
+        (graph_scalar_size(target.kind) == 0:UInt64 && !fixed_aggregate_raw_target(target.kind)))
+        return unproved_result_contract();
+    set_fact(facts, definition, fitted_extent(), nullable_ptr(), owner_site, target.identity, 0:UInt8);
+    facts[definition].identity_module <- target.defining_module;
+    facts[definition].scalar_backing <- target.kind;
+    require_owner(facts, owner_site, OwnerPlacement:OwnerRequirement);
+    require_regional_owner(facts, owner_site);
+    return 0:UInt8
 }
 
 func check_signature_clauses(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
@@ -1946,7 +1957,7 @@ func check_signature_clauses(nodes:const ExprNodes in N, names:const NameBinding
                 signature, shape == PointerResultClause, source_only, array_placement, revision, used)):void
         };
         if (shape == FittedResultClause) {
-            (report.diagnostic <- check_fitted_result(nodes, names, links, facts, views, definition, signature, revision, used)):void
+            (report.diagnostic <- check_fitted_result(nodes, names, links, facts, selected, views, definition, signature, revision, used)):void
         };
         if (shape == ThrowsSignatureClause) {
             if (failure_seen) {
@@ -11713,7 +11724,9 @@ func check_selected_return(nodes:const ExprNodes in N, facts:const OperandFacts 
             else { owner_conflict(nodes, owner_site, expected_owner) }
     };
     val mode <- facts[value].reception;
-    if (facts[result].kind == fitted_extent() && facts[result].array_member != facts[value].array_member)
+    if (facts[result].kind == fitted_extent() &&
+        (facts[result].array_member != facts[value].array_member ||
+         facts[result].scalar_backing != facts[value].scalar_backing))
         return wrong_return_type();
     if (!same_operand_type(facts, value, result) || (mode != borrowed_ref() && !(pointer && mode == nullable_ptr())))
         return wrong_return_type();

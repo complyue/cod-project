@@ -1183,10 +1183,12 @@ class BodyExtraction {
       });
       const auto &result = *completed.result.type;
       if (completed.result.fitted_extent()) {
-        const auto &array = *result.target;
-        if (array.kind != Type::array ||
-            !declarations_.declarations_.bits_payload(declarations_.declarations_.arrays.at(array.identity).element))
-          implementation_gap(source.source->at, "a fitted array result outside finite bits storage");
+        const auto &target = *result.target;
+        if (target.kind == Type::array) {
+          if (!declarations_.declarations_.bits_payload(declarations_.declarations_.arrays.at(target.identity).element))
+            implementation_gap(source.source->at, "a fitted array result outside finite bits storage");
+        } else if (!scalar_type(target) && !inline_aggregate_type(target))
+          implementation_gap(source.source->at, "a fitted result needs a bounded target layout");
       }
       if (!completed.result.borrowed() && inline_aggregate_type(result) && !declarations_.declarations_.bits_payload(result))
         implementation_gap(source.source->at, "generic aggregate result outside finite bits storage");
@@ -1194,6 +1196,13 @@ class BodyExtraction {
       ++generated_methods_;
     }
     return id->second;
+  }
+
+  size_t specialize_managed_claim(size_t base, const Type &requested, const Location &at) {
+    const auto &definition = method(base);
+    if (definition.type_parameters.empty()) return base;
+    const auto &target = *definition.result.type->target;
+    return specialize(base, std::span{&target, 1}, std::span{&requested, 1}, at);
   }
 
   size_t product_initializer(size_t base, const Type &type, OwnerPlacement placement, const Location &at) {
@@ -5635,15 +5644,17 @@ class BodyExtraction {
     }
 
     CheckedOperation make_product(const Expression &expr, const Type &type, AggregateTarget target,
-                                  ConstructionBinding *binding = nullptr, std::optional<FieldPlacement> inline_placement = {}) {
+                                  ConstructionBinding *binding = nullptr, std::optional<FieldPlacement> inline_placement = {},
+                                  std::optional<size_t> managed_owner = {}) {
       expect(expr.kind == Kind::make_object && !expr.constructor_arguments && expr.initializer_block,
              expr.at, "seed needs a complete braced product initializer");
-      const auto owner = named_owner(expr.owner_name, expr.at, false, true);
+      const auto owner = managed_owner ? *managed_owner : named_owner(expr.owner_name, expr.at, false, true);
       if (!owner && !inline_placement)
         expect(declarations().bits_payload(type) ||
                (target == AggregateTarget::object && !in_iteration() && extraction_.reference_product(type)),
                expr.at, "seed needs a complete braced product with an admitted allocation owner");
       auto op = aggregate_construction(type, owner, target, expr.at);
+      if (op.regional_storage && target == AggregateTarget::object) op.extent_allocator = allocator_for(owner);
       const auto &schema = declarations().schemas.at(type.identity);
       if (const auto required = schema.owner_root_schema) {
         if (target != AggregateTarget::object || inline_placement || !op.regional_storage)
@@ -5675,10 +5686,11 @@ class BodyExtraction {
       return op;
     }
 
-    CheckedOperation make_scalar(const Expression &expr, const Type &type) {
+    CheckedOperation make_scalar(const Expression &expr, const Type &type,
+                                 std::optional<size_t> managed_owner = {}) {
       expect(!expr.constructor_arguments && (!supplied_body() || delayed_supplier_body()),
              expr.at, "seed needs a scalar reservation or make by init with an admitted owner");
-      const auto owner = named_owner(expr.owner_name, expr.at, false, true);
+      const auto owner = managed_owner ? *managed_owner : named_owner(expr.owner_name, expr.at, false, true);
       CheckedOperation op;
       op.type = op.operand_type = type;
       op.view = true;
@@ -6367,7 +6379,7 @@ class BodyExtraction {
       if (expr.construction_reuser) {
         if (target != AggregateTarget::object || expr.construction_type_query || expr.owner_root_view)
           implementation_gap(expr.construction_reuser->at, "managed construction in this placement");
-        return make_managed_array(expr, construction_type(expr), contextual_owner);
+        return make_managed(expr, construction_type(expr), contextual_owner);
       }
       CheckedOperation op;
       const auto &spelling = expr.annotation ? expr.annotation->name : expr.text;
@@ -6467,34 +6479,27 @@ class BodyExtraction {
       return fill.kind == Kind::name && fill.text == "raw" && !fill.checked_ref_argument && !fill.spread;
     }
 
-    CheckedOperation make_managed_array(const Expression &expr, const Type &type, const std::string &contextual_owner) {
+    CheckedOperation make_managed(const Expression &expr, const Type &type, const std::string &contextual_owner) {
       const auto &manager = *expr.construction_reuser;
-      const auto &claims = names().managed_array_claims;
-      if (claims.empty() || type.kind != Type::array || !expr.constructor_arguments || expr.children.size() != 2 ||
-          expr.initializer_block || supplied_body())
-        implementation_gap(manager.at, "managed construction for this manager and array shape");
+      const bool counted = type.kind == Type::array;
+      const auto *count = counted && expr.children.size() == 2 ? expr.children.front().get() : nullptr;
+      if (supplied_body() ||
+          (counted ? (!count || !expr.constructor_arguments || expr.initializer_block) :
+           (!expr.initializer_block || expr.constructor_arguments ||
+            (!scalar_type(type) && type.kind != Type::product))))
+        implementation_gap(manager.at, "managed acquisition for this construction shape");
       if (form_.kind == Form::Kind::function) fail(manager.at, "a function cannot invoke a managed acquisition procedure");
+      if (!counted && type.kind == Type::product) {
+        const auto &schema = declarations().schemas.at(type.identity);
+        if (schema.application && declarations().product_templates.at(schema.application->identity).initializer)
+          implementation_gap(expr.at, "managed product construction through a named initializer");
+      }
+
       CheckedOperation op;
       op.type = op.operand_type = type;
       op.view = true;
-      const auto &count = *expr.children.front();
-      const auto &fill = *expr.children.back();
-      if (raw_array_fill(fill)) op.readiness = PayloadReadiness::raw_elements;
       const auto &actual = ordinary_operand(manager, OperandUse::ordinary_argument);
       if (actual.type == Type::never) return abrupt_place(std::move(op));
-      const bool abstract = actual.type.kind == Type::abstract_type;
-      if (abstract) {
-        const auto &program = declarations();
-        for (size_t identity = 0; identity < program.schemas.size(); ++identity) {
-          const auto &schema = program.schemas[identity];
-          if (!schema.abstract_parent) continue;
-          const Type concrete{Type::product, schema.source->name, identity};
-          if (program.conforms_to(concrete, actual.type) && std::ranges::none_of(claims, [&](size_t id) {
-                return extraction_.method(id).parameters.front() == concrete;
-              }))
-            implementation_gap(manager.at, "no managed acquisition for " + schema.source->name + " in the selected composition");
-        }
-      }
       const auto owner = single_owner(actual, manager.at);
       if ((!expr.owner_name.empty() && named_owner(expr.owner_name, expr.at) != owner) ||
           (!contextual_owner.empty() && named_owner(contextual_owner, expr.at) != owner))
@@ -6504,6 +6509,24 @@ class BodyExtraction {
              "managed acquisition requires an actual region with allocation access");
       op.owners.insert(owner);
       op.extent_allocator = allocator;
+
+      const auto &claims = names().managed_claims;
+      const auto accepts_shape = [&](size_t id) {
+        return extraction_.method(id).parameters.size() == (counted ? 2u : 1u);
+      };
+      const bool abstract = actual.type.kind == Type::abstract_type;
+      if (abstract) {
+        const auto &program = declarations();
+        for (size_t identity = 0; identity < program.schemas.size(); ++identity) {
+          const auto &schema = program.schemas[identity];
+          if (!schema.abstract_parent) continue;
+          const Type concrete{Type::product, schema.source->name, identity};
+          if (program.conforms_to(concrete, actual.type) && std::ranges::none_of(claims, [&](size_t id) {
+                return accepts_shape(id) && extraction_.method(id).parameters.front() == concrete;
+              }))
+            implementation_gap(manager.at, "no managed acquisition for " + schema.source->name + " in the selected composition");
+        }
+      }
       struct PreparedClaim {
         size_t method;
         std::uint64_t discriminator;
@@ -6512,52 +6535,60 @@ class BodyExtraction {
       std::vector<PreparedClaim> prepared;
       std::set<size_t> scope_claims;
       for (const auto id : claims) {
-        const auto &declaration = extraction_.method(id);
-        const auto receiver = declaration.parameters.front();
+        if (!accepts_shape(id)) continue;
+        const auto &definition = extraction_.method(id);
+        const auto receiver = definition.parameters.front();
         if (!(abstract ? declarations().conforms_to(receiver, actual.type) : receiver == actual.type)) continue;
-        const auto method = declaration.type_parameters.empty() ? id :
-            extraction_.specialize(id, std::span{declaration.result.type->target.get(), 1}, std::span{&type, 1}, manager.at);
+        const auto method = extraction_.specialize_managed_claim(id, type, manager.at);
         const auto &claim = extraction_.method(method);
         if (*claim.result.type->target != type)
-          fail(manager.at, "the selected manager's private acquisition does not supply this array type");
+          fail(manager.at, "the selected manager's private acquisition does not supply the requested type " + type_name(type));
         OrdinaryLoans loans;
-        const auto argument = [&] {
-          if (!abstract) return bind_ordinary_argument(claim, 0, manager, actual, true, false, false, loans);
-          auto narrow = actual;
-          narrow.type = receiver;
-          return bind_ordinary_argument(claim, 0, manager, narrow, true, false, false, loans);
-        }();
-        if (op.arguments.empty()) op.arguments = {argument, {ArgumentMode::value, Type::uint64}};
+        auto narrow = actual;
+        narrow.type = receiver;
+        (void)bind_ordinary_argument(claim, 0, manager, narrow, true, false, false, loans);
         prepared.push_back({method, declarations().schemas.at(receiver.identity).concrete_discriminator, std::move(loans)});
         scope_claims.insert(id);
       }
-      if (prepared.empty()) implementation_gap(manager.at, "no managed acquisition for the selected manager type");
-      op.argument_sources = std::vector<const Expression *>{&manager, &count};
+      if (prepared.empty()) implementation_gap(manager.at, "no managed acquisition for the selected manager and request shape");
+
       const auto first_call = body_.calls.size();
       const auto first_allocation = body_.managed_allocations.size();
       const auto complete_scope = [&] {
         body_.manager_scopes.push_back({*allocator, std::move(scope_claims), first_call, body_.calls.size(),
                                        first_allocation, body_.managed_allocations.size()});
       };
-      if (std::get<OperandCompletion>(bind_array_operand(count, Type::uint64, true, nullptr)) == OperandCompletion::abrupt) {
+      if (count && std::get<OperandCompletion>(bind_array_operand(*count, Type::uint64, true, nullptr)) == OperandCompletion::abrupt) {
         complete_scope();
         return abrupt_place(std::move(op));
       }
       std::vector<CheckedOperation::ManagedClaimArm> dispatch;
+      std::optional<size_t> direct;
       for (auto &arm : prepared) {
         const auto callee = extraction_.demand_direct_body(arm.method, manager.at, std::move(arm.loans.placements));
         BoundCall edge{&expr, callee, call_allocators(extraction_.method(arm.method), arm.loans)};
         edge.replay = replay_inputs(manager.at, false);
         body_.calls.push_back(std::move(edge));
         if (abstract) dispatch.push_back({arm.discriminator, callee});
-        else op.callee = callee;
+        else direct = callee;
       }
-      if (abstract) op.managed_claim_dispatch = std::make_shared<const std::vector<CheckedOperation::ManagedClaimArm>>(std::move(dispatch));
-      const auto &element = declarations().arrays.at(type.identity).element;
-      const bool fills = op.readiness == PayloadReadiness::raw_elements ||
-          std::get<OperandCompletion>(bind_array_operand(fill, element, false, nullptr)) != OperandCompletion::abrupt;
+      if (counted) {
+        const auto &fill = *expr.children.back();
+        if (raw_array_fill(fill)) op.readiness = PayloadReadiness::raw_elements;
+        else if (std::get<OperandCompletion>(bind_array_operand(fill, declarations().arrays.at(type.identity).element,
+                                                               false, nullptr)) == OperandCompletion::abrupt)
+          op = abrupt_place(std::move(op));
+      } else {
+        op = scalar_type(type) ? make_scalar(expr, type, owner)
+                               : make_product(expr, type, AggregateTarget::object, nullptr, {}, owner);
+        op.extent_allocator = allocator;
+        op.regional_storage = true;
+      }
       complete_scope();
-      return fills ? std::move(op) : abrupt_place(std::move(op));
+      op.managed_claim = direct;
+      if (abstract)
+        op.managed_claim_dispatch = std::make_shared<const std::vector<CheckedOperation::ManagedClaimArm>>(std::move(dispatch));
+      return op;
     }
 
     CheckedOperation make_array(const Expression &expr, const Type &type, ConstructionBinding *binding,
@@ -7294,11 +7325,12 @@ class BodyExtraction {
             (body_.instance.bindings.at(*selected.binding).retained_regional_target ||
              body_.instance.bindings.at(*selected.binding).regional_case_record);
         const bool regional_reference_field = !nullable &&
-            ((fixed && type.kind == Type::array) || extraction_.reference_product(type)) &&
+            (type.kind == Type::product || (fixed && (type.kind == Type::array || scalar_type(type)))) &&
             selection.kind == Kind::field && selected.product_field && selected.regional_storage;
         binding.retained_regional_target = text_type(type) || regional_array || retained_call_result ||
             retained_selection || regional_reference_field ||
-            (selection.kind == Kind::make_object && type.kind == Type::product && selected.regional_storage);
+            (selection.kind == Kind::make_object && selected.regional_storage &&
+             (type.kind == Type::product || (fixed && scalar_type(type))));
       }
       if (initial && initial->readiness != PayloadReadiness::ready) {
         expect(local_reference_use(expr) == OperandUse::reference_binding, expr.at,
@@ -11818,9 +11850,11 @@ class BodyExtraction {
 
     static void record_extent_allocation(BoundBody &body, const Expression &site, const CheckedOperation &operation) {
       const auto &allocator = operation.extent_allocator;
-      // Arrays and text prepare their operands before allocation. A scalar
-      // reserves before running its initializer, even if the latter throws.
-      if (!allocator || (operation.type == Type::never && !scalar_type(operation.operand_type))) return;
+      // Fixed objects reserve before their initializers, even when those
+      // initializers throw. Arrays and text may exit before reservation.
+      const bool reserves_first = scalar_type(operation.operand_type) ||
+          (operation.operand_type.kind == Type::product && site.kind == Kind::make_object);
+      if (!allocator || (operation.type == Type::never && !reserves_first)) return;
       if (allocator->kind == Allocator::input) body.allocations.insert(allocator->place);
       if (!site.construction_reuser) body.managed_allocations.push_back(&site);
     }
@@ -13333,15 +13367,22 @@ class BodyExtraction {
     const auto *site = body.managed_allocations[allocation];
     auto &op = body.instance.operations.at(site);
     const auto type = op.operand_type;
-    if (type.kind != Type::array)
+    const bool counted = type.kind == Type::array;
+    if (!counted && !scalar_type(type) && !(type.kind == Type::product && !site->constructor_arguments))
       implementation_gap(site->at, "an inherited managed acquisition for this construction shape");
     const auto &definition = method(claim);
-    const auto concrete = definition.parameters.front().identity;
-    const auto discriminator = declarations_.declarations_.schemas.at(concrete).concrete_discriminator;
-    const auto closed = definition.type_parameters.empty() ? claim :
-        specialize(claim, std::span{definition.result.type->target.get(), 1}, std::span{&type, 1}, site->at);
+    const auto &concrete = definition.parameters.front();
+    const auto discriminator = declarations_.declarations_.schemas.at(concrete.identity).concrete_discriminator;
+    const auto &candidates = declarations_.modules_.at(definition.module).managed_claims;
+    const auto matching = std::ranges::find_if(candidates, [&](size_t id) {
+      const auto &candidate = method(id);
+      return candidate.parameters.front() == concrete && candidate.parameters.size() == (counted ? 2u : 1u);
+    });
+    if (matching == candidates.end())
+      implementation_gap(site->at, "the inherited manager has no linked claim for the requested construction shape");
+    const auto closed = specialize_managed_claim(*matching, type, site->at);
     if (*method(closed).result.type->target != type)
-      implementation_gap(site->at, "the inherited manager has no linked claim for the requested array");
+      implementation_gap(site->at, "the inherited manager has no linked claim for the requested type " + type_name(type));
     const auto callee = demand_direct_body(closed, site->at, {{input_owner(0), OwnerPlacement::region}});
     auto arms = op.managed_claim_dispatch ? *op.managed_claim_dispatch
                                          : std::vector<CheckedOperation::ManagedClaimArm>{};
@@ -13553,6 +13594,7 @@ class BodyExtraction {
           if (!constructor.parent || constructor.source->kind != Form::Kind::function) routes.open.push_back(id);
         }
         if (operation.callee) depend(id, body_target(*operation.callee));
+        if (operation.managed_claim) depend(id, body_target(*operation.managed_claim));
         if (operation.selector_dispatch) depend(id, body_target(operation.selector_dispatch->slice_callee));
         if (operation.managed_claim_dispatch)
           for (const auto &arm : *operation.managed_claim_dispatch) depend(id, body_target(arm.callee));

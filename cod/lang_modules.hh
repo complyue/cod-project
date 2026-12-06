@@ -28,6 +28,7 @@ struct SourceModule {
 struct SourceProgram {
   std::vector<SourceModule> modules;
   std::vector<size_t> construction_order;
+  std::optional<size_t> bundled_cod_lang;
   std::optional<size_t> bundled_reuse_vector;
   std::optional<size_t> bundled_os_path;
 
@@ -267,6 +268,7 @@ public:
           if (const auto found = paths_.find(path); found != paths_.end()) return found->second;
         return {};
       };
+      program_.bundled_cod_lang = bundled_module("cod/lang/__modu__.cod");
       program_.bundled_reuse_vector = bundled_module("reuse/vector/__modu__.cod");
       program_.bundled_os_path = bundled_module("os/path/__modu__.cod");
     }

@@ -166,6 +166,7 @@ struct CheckedOperation {
     size_t slice_callee;
   };
   std::shared_ptr<const SelectorDispatch> selector_dispatch;
+  std::optional<size_t> managed_claim;
   struct ManagedClaimArm {
     std::uint64_t discriminator;
     size_t callee;
