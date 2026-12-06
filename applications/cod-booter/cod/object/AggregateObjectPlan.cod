@@ -55,6 +55,8 @@ using "./../semantics/CaseSchemas.cod" {
     }
 };
 
+using "./../semantics/OperandChecking.cod" abstract_root_loan;
+
 export data ObjectAggregateOperation =
     NoObjectAggregateOperation {} |
     ConstructNullFields { count:UInt64, } |
@@ -382,6 +384,7 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
     val commands <- ordinary;
     val copy <- 0:UInt64;
     for (at in 0:UInt64 .. sites) {
+        if (facts[at].kind == abstract_root_loan()) { (commands <- add_commands(commands, 32:UInt64)):void };
         case plans[at] of {
             CallSumConstructor -> { (commands <- add_commands(commands, 48:UInt64)):void };
             SumConstructorEntry -> { (commands <- add_commands(commands, 2:UInt64)):void };

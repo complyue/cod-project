@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Retain fixed local loans of abstract managers
+
+<a id="k-fixed-abstract-manager-loans-20261206"></a>
+**K-FIXED-ABSTRACT-MANAGER-LOANS-20261206.** A fixed local reference can retain a manager selected at a private RAM root or a placed collection field. The seed and booter preserve the actual owner, selected locator and concrete discriminator for direct type and identity tests. Linked checks cover root rebinding between same-type manager instances, forced backing relocation, growth refusal, equal locations in distinct owners and separate formal roles supplied by the same actual owner. Wrong-owner annotations and rebinding a fixed loan receive located diagnostics. The generic vector's managed acquisition and shallow handoff dispatch remain open. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#bounded-regional-array-fit)
+
 ## 2026-12-06 — Capture abstract manager instances in regional collections
 
 <a id="k-regional-abstract-manager-capture-20261206"></a>

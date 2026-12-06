@@ -210,7 +210,7 @@ using "./NativeDeclarations.cod" SuppliedView { BoundHandleSymbolRead, AmbientHa
     ScalarSymbolRead, ScalarSymbolInstallation, BoundHostProcessExit, BoundHostWorkingDirectory, BoundRuntimeActorDone };
 using "./NameResolution.cod" TypeAssertionSelection { FoldedAssertionOperand, ConstantEnumAssertion, ValueEnumAssertion, ConstantNumericAssertion, UnsignedValueAssertion, FittedArrayHead, FixedAggregateFit };
 using "./AggregateSchemas.cod" { AggregateFacts, graph_scalar_size };
-using "./DeclarationTypes.cod" { type_module, type_identity, DeclaredType, describe_type, describe_record_member, lexical_builder_conforms, direct_record_conformance,
+using "./DeclarationTypes.cod" { type_module, type_identity, DeclaredType, describe_type, describe_record_member, lexical_builder_conforms, direct_record_conformance, abstract_type_marker,
     local_sum_constructor, SumConstructorPosition,
     selected_brand_kind, brand_backing, positive_integer_fits, numeric_literal_code, floating_literal_range,
     integer_literal_fits, integer_literal_bits };
@@ -2317,6 +2317,24 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
          !(case views[native_owner] of { BoundHandleLoan -> true; _ -> false }))) return native_loan_required();
     val required_owner <- if (intrinsic) { native_owner } else {
         if (binding.owner_name == no_node()) { no_node() } else { (names[binding.owner_name].declaration) }
+    };
+    if (facts[initializer].kind == abstract_root_loan()) {
+        if (local.mode != ReferenceLocal || !local.declaration_const) return unproved_operand();
+        val abstract_owner <- facts[initializer].owner;
+        if (abstract_owner >= used) return unproved_owner();
+        if (required_owner != no_node() && required_owner != abstract_owner)
+            return owner_conflict(nodes, abstract_owner, required_owner);
+        if (type_name != no_node()) {
+            if (!abstract_type_marker(names, selected, type_name) ||
+                type_identity(names, selected, type_name) != facts[initializer].identity ||
+                type_module(names, selected, type_name, 0:UInt64) != facts[initializer].identity_module)
+                return wrong_operand_type();
+            if (readonly == 0:UInt8 && facts[initializer].target_readonly != 0:UInt8)
+                return expected_writable_place()
+        };
+        copy_fact(facts, at, initializer);
+        if (readonly != 0:UInt8) { (facts[at].target_readonly <- readonly):void };
+        return 0:UInt8
     };
     if (selector_value(facts[initializer].kind)) {
         if (local.mode != ValueLocal || type_name != no_node() || required_owner != no_node())
@@ -11827,7 +11845,7 @@ func check_group(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
         kind == null_literal() || kind == fitted_extent() || selector_value(kind) ||
         selector_abstraction(kind) || facts[inner].selector_field ||
         (kind == source_array_loan() && facts[inner].reception == borrowed_ref()) || sum_loan_result(facts, inner) ||
-        borrowed_member_result(facts, inner) ||
+        borrowed_member_result(facts, inner) || kind == abstract_root_loan() ||
         facts[inner].reception == nullable_ptr()) {
         copy_fact(facts, at, inner);
         return 0:UInt8;
@@ -15676,6 +15694,12 @@ func check_reference_identity(nodes:const ExprNodes in N, names:const NameBindin
     val right_null <- facts[right].kind == null_literal();
     if (left_null && right_null) return unproved_operand();
     if (!left_null && !right_null) {
+        if (facts[left].kind == abstract_root_loan() && facts[right].kind == abstract_root_loan()) {
+            if (facts[left].identity != facts[right].identity ||
+                facts[left].identity_module != facts[right].identity_module) return unproved_operand();
+            set_result(facts, at, scalar_bool());
+            return 0:UInt8
+        };
         if ((immutable_text_kind(facts[left].kind) || facts[left].kind == source_array_loan()) &&
             (immutable_text_kind(facts[right].kind) || facts[right].kind == source_array_loan()) &&
             facts[left].owner == static_text_owner() && facts[right].owner == static_text_owner()) {
@@ -15779,7 +15803,6 @@ func check_type_membership(nodes:const ExprNodes in N, names:const NameBindings 
     if (!describe_type(nodes, names, selected, target, 0:UInt64, revision, used, required))
         return unsupported_type_membership();
     if (actual == abstract_type_binding()) {
-        if (facts[operand].selection != operand) return unsupported_type_membership();
         ref abstraction = make DeclaredType {
             kind <- actual; defining_module <- facts[operand].identity_module; identity <- facts[operand].identity
         };
