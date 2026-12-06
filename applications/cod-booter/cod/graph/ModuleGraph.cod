@@ -17,7 +17,7 @@ using "ASCII" ASCII { SPACE, LEFT_PAREN, RIGHT_PAREN, COLON };
 using "./../semantics/FormattingProcedures.cod" { prepare_formatting_procedures, finish_formatting_procedures };
 using "./../semantics/ScopedTextChecking.cod" { check_scoped_effect_requirements, needs_ambient_handle_requirements };
 using "./../semantics/ScalarSymbolChecking.cod" {
-    PathPolicy, PathPolicyFamilies, discover_path_policy, unproved_path_policy, unproved_scalar_symbol,
+    PathPolicyFamilies, discover_path_policy, unproved_path_policy, unproved_scalar_symbol,
 };
 using "./../syntax/Lexer.cod" source_spelling_is;
 using "./ModuleExportStorage.cod" SourceWriter { NoSourceWriter };
@@ -1345,11 +1345,11 @@ func check_startup_places(nodes:const ExprNodes in N, names:const NameBindings i
 func check_scalar_symbols(nodes:const ExprNodes in N, names:const NameBindings in B, work:const NameWork in W,
     views:const SuppliedViews in V, interfaces:const ModuleInterfaces in I, count:UInt64,
     facts:const OperandFacts in F, sites:const CompletionSites in C,
-    policy:const PathPolicy in P, families:PathPolicyFamilies in A, home:UInt64,
+    policy_module:UInt64, policy_symbol:UInt64, families:PathPolicyFamilies in A, home:UInt64,
     result:ModuleBindingResult in R) -> bool
     where {const owner N, const owner B, const owner W, const owner V, const owner I, const owner F,
-        const owner C, const owner P, owner A, owner R} {
-    if (!result.has_scalar_symbols && policy.module == 0:UInt64) return true;
+        const owner C, owner A, owner R} {
+    if (!result.has_scalar_symbols && policy_module == 0:UInt64) return true;
     val root <- result.frontend.tree.root;
     val revision <- result.frontend.tree.revision;
     val installation <- result.path_default_site;
@@ -1358,10 +1358,12 @@ func check_scalar_symbols(nodes:const ExprNodes in N, names:const NameBindings i
         return false
     };
     val problem <- if (result.has_scalar_symbols) {
-        unproved_scalar_symbol(nodes, names, work, views, sites, root, revision, result.entry, home, policy)
+        unproved_scalar_symbol(nodes, names, work, views, sites, root, revision, result.entry, home,
+            policy_module, policy_symbol)
     } else { no_node() };
     if (problem == no_node()) {
-        (problem <- unproved_path_policy(nodes, names, work, views, interfaces, count, facts, sites, policy,
+        (problem <- unproved_path_policy(nodes, names, work, views, interfaces, count, facts, sites,
+            policy_module, policy_symbol,
             families, home, root, revision, result.entry)):void
     };
     if (problem == no_node()) return true;
@@ -1554,7 +1556,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
                             owners:CallOwners in W,
                         sites:CompletionSites in W, ref var commands:NativeCommands in W, ordinary_capacity:UInt64,
                         views:const SuppliedViews in H, routines:ScopedRoutineContracts in H, text:ScopedTextOutcomes in H,
-                        policy:const PathPolicy in H, path_families:PathPolicyFamilies in H,
+                        policy_module:UInt64, policy_symbol:UInt64, path_families:PathPolicyFamilies in H,
                         ambient_handles:bool,
                         cases:const ConstructorCaseFacts in H, aggregate:const AggregateFacts in H,
                         constructions:const ExceptionConstructionFacts in H, fields:const CaughtFieldUses in H,
@@ -1636,7 +1638,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         if (checked && routines.size != 0:UInt64) { publish_object_call_exits(nodes, names, exits, routines, used, revision) }
     };
     checked <- checked && check_scalar_symbols(nodes, names, work, views, interfaces, interface_count, facts, sites,
-        policy, path_families, progress[0:UInt64].identity, result);
+        policy_module, policy_symbol, path_families, progress[0:UInt64].identity, result);
     if (checked && result.has_host_callables) {
         ref active_actor = make bool { false };
         val host_problem <- check_host_invocations(nodes, result.frontend.tree, names, facts, sites, views, active_actor);
@@ -1999,7 +2001,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
                                 interface_count:UInt64, aggregate_facts:const AggregateFacts in A,
                                 local:const ModuleInterfaces in J, local_count:UInt64,
                                 views:SuppliedViews in H, routines:ScopedRoutineContracts in H,
-                                policy:const PathPolicy in H, path_families:PathPolicyFamilies in H,
+                                policy_module:UInt64, policy_symbol:UInt64, path_families:PathPolicyFamilies in H,
                                     text_outcomes:ScopedTextOutcomes in H,
                                 members:const ConcreteMembers in M, cases:const ConstructorCaseFacts in C,
                                 module:UInt64, first:UInt64, caught_field:UInt64,
@@ -2154,7 +2156,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
     };
     if (!check_startup_places(nodes, names, work, facts, sites, result) ||
         (!executable && !check_scalar_symbols(nodes, names, work, views, interfaces, interface_count, facts, sites,
-            policy, path_families, module, result)) ||
+            policy_module, policy_symbol, path_families, module, result)) ||
         !finish_graph_omitted_void(nodes, omitted_void, sites, demand, facts, result, used)) return false;
     if (!executable && result.has_host_callables) {
         ref active_actor = make bool { false };
@@ -2876,10 +2878,11 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     val first_imported_text <- if (native) { no_node() } else { first_imported_text_use(views, used) };
     val ambient_handles <- needs_ambient_handle_requirements(views, used);
-    ref policy = make PathPolicy { module <- 0:UInt64; identity <- no_node() };
+    ref policy_module = make UInt64 { 0:UInt64 };
+    ref policy_symbol = make UInt64 { no_node() };
     if (!discover_path_policy(work, views, published_interfaces, interface_count, used,
-        progress[0:UInt64].identity, result.path_default_site, policy)) return ScratchFailed;
-    ref path_families = make PathPolicyFamilies(if (policy.module != 0:UInt64) { used } else { 0:UInt64 }, false);
+        progress[0:UInt64].identity, result.path_default_site, policy_module, policy_symbol)) return ScratchFailed;
+    ref path_families = make PathPolicyFamilies(if (policy_module != 0:UInt64) { used } else { 0:UInt64 }, false);
     val needs_routine_contracts <- if (native) {
         required != no_node() || object_exit_exports(nodes, names, work, used, revision)
     } else {
@@ -2889,7 +2892,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         make NoInterfacePayload {});
     val needs_exception_path <- constructed != no_node() || caught_field != no_node() ||
         (!native && (required_site != no_node() || declared != no_node() || required != no_node() || source_helper != no_node() ||
-                     native_body_evidence != no_node() || needs_routine_contracts || ambient_handles || policy.module != 0:UInt64 ||
+                     native_body_evidence != no_node() || needs_routine_contracts || ambient_handles || policy_module != 0:UInt64 ||
                      byte_function != no_node() || array_slot_work != no_node() ||
                      result.requires_operand_checks));
     val needs_text_outcomes <- if (native) { required != no_node() } else { first_imported_text != no_node() };
@@ -2916,7 +2919,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         try {
             (exception_checked <- check_graph_exception_body(source, nodes, selected, names, work, spellings,
                 spelling_size, published_interfaces, interface_count, aggregate_facts, staged_interfaces, native_prefix,
-                views, routines, policy, path_families, text,
+                views, routines, policy_module, policy_symbol, path_families, text,
                 members, cases, progress[0:UInt64].identity, constructed, caught_field, first_imported_text, native, ambient_handles,
                 constructions, fields, facts, owners, sites, entries, method_count, published_arguments, published_fields,
                 generic_bodies, generic_operations, generic_arguments, generic_counts,
@@ -2965,7 +2968,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             work, published_interfaces, interface_count, initializers, initializer_used, dbmr_schemas, dbmr_schema_used,
             spellings, spelling_size,
             progress, facts, owners, sites, commands, ordinary_capacity,
-            views, routines, text, policy, path_families, ambient_handles, cases, aggregate_facts,
+            views, routines, text, policy_module, policy_symbol, path_families, ambient_handles, cases, aggregate_facts,
             constructions, fields, staged_interfaces, native_prefix, members, entries, method_count, published_arguments, published_fields,
             generic_bodies, generic_operations, generic_arguments, generic_counts, generic_units, target, result, keys, key_first, key_past, run);
         if (checked_unit != Complete) return checked_unit;
@@ -3024,8 +3027,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     if (result.path_default_site < used) {
         for (at in 0:UInt64 .. named_count) {
-            if (staged[at:ExportRow].kind == symbol_export() && staged[at:ExportRow].origin_module == policy.module &&
-                staged[at:ExportRow].identity == policy.identity) {
+            if (staged[at:ExportRow].kind == symbol_export() && staged[at:ExportRow].origin_module == policy_module &&
+                staged[at:ExportRow].identity == policy_symbol) {
                 (staged[at:ExportRow].checked <- 1:UInt8):void
             }
         }
@@ -3152,10 +3155,10 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             if (no_user_nominal_exit(sites, defining_site)) {
                 (staged_interfaces[index:InterfaceRow].no_user_nominal_exit <- true):void
             };
-            if (policy.module != 0:UInt64 && names[defining_site].declaration < used &&
+            if (policy_module != 0:UInt64 && names[defining_site].declaration < used &&
                 path_families[names[defining_site].declaration]) {
-                staged_interfaces[index:InterfaceRow].path_policy_module <- policy.module;
-                (staged_interfaces[index:InterfaceRow].path_policy_symbol <- policy.identity):void
+                staged_interfaces[index:InterfaceRow].path_policy_module <- policy_module;
+                (staged_interfaces[index:InterfaceRow].path_policy_symbol <- policy_symbol):void
             }
         }
     };
