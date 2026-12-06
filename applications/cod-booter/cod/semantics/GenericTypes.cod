@@ -6,7 +6,7 @@ using "./../graph/ModuleExportStorage.cod" {
 
 # Concrete product IDs index Products. Ordinary nominal IDs retain their defining declaration.
 export enum TypeCategory:UInt8 { UnknownType, ScalarType, BitsNominal, ConcreteProductType, ConcreteArrayType, NonBitsNominal, }
-export data TypeKey { category:TypeCategory, type_kind:UInt8, module:UInt64, identity:UInt64, }
+export data TypeKey { category:TypeCategory, type_kind:UInt8, mode:UInt8, module:UInt64, identity:UInt64, }
 export array TypeKeys[UInt64]:TypeKey;
 
 # Module zero has no source declarations. This key names the intrinsic array family.
@@ -26,8 +26,17 @@ export array GenericMethodEntries[UInt64]:GenericMethodEntry;
 
 export func same_type(left:const TypeKey in L, right:const TypeKey in R) -> bool
     where {const owner L, const owner R} {
+    return left.mode == right.mode && same_underlying_type(left, right)
+}
+
+export func same_underlying_type(left:const TypeKey in L, right:const TypeKey in R) -> bool
+    where {const owner L, const owner R} {
     return left.category == right.category && left.type_kind == right.type_kind &&
         left.module == right.module && left.identity == right.identity
+}
+
+export func canonical_element_mode(mode:UInt8) -> UInt8 {
+    return if (mode == 1:UInt8) { 0:UInt8 } else { mode }
 }
 
 export func equal_generic_methods(left:const GenericMethodKey in L, left_arguments:const TypeKeys in A,
@@ -161,8 +170,8 @@ export func matches_member_application(rows:const ModuleInterfaces in I, first:U
     result:UInt64, module:UInt64, declaration:UInt64, arity:UInt64) -> bool where {const owner I} {
     if (result >= past || arity >= past - result) return false;
     if (!(case rows[result:InterfaceRow].payload of {
-        RecipeApplication { val defining_module <-, val origin <- declaration, val arguments <-, } ->
-            defining_module == module && origin == declaration && arguments == arity;
+        RecipeApplication { val defining_module <-, val origin <- declaration, val arguments <-, val mode <-, } ->
+            defining_module == module && origin == declaration && arguments == arity && mode == 0:UInt8;
         _ -> false
     })) return false;
     val ordinal <- 0:UInt64;
@@ -172,7 +181,7 @@ export func matches_member_application(rows:const ModuleInterfaces in I, first:U
             if (ordinal >= arity) return false;
             binder <- rows[site:InterfaceRow].declaration;
             if (!(case rows[(result + 1:UInt64 + ordinal):InterfaceRow].payload of {
-                RecipeTypeParameter { val parameter <- binder, } -> parameter == binder;
+                RecipeTypeParameter { val parameter <- binder, val mode <-, } -> parameter == binder && mode == 0:UInt8;
                 _ -> false
             })) return false;
             (ordinal <- ordinal + 1:UInt64):void

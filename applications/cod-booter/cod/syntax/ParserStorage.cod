@@ -45,7 +45,8 @@ export data ExprPayload =
     | DecimalLiteral {}
     | NameReference {}
     | AppliedType { name:NodeId, arguments:NodeId, }
-    | TypeListItem { previous:NodeLink, item:NodeId, fallback:NodeLink, count:UInt64, required:UInt64, }
+    | TypeListItem { previous:NodeLink, item:NodeId, fallback:NodeLink, count:UInt64, required:UInt64,
+        modes:UInt8, fallback_mode:UInt8, }
     | ParseReport { diagnostic:UInt8, }
     | ErrorReport { role:SyntaxRole, report:NodeId, }
     | MisplacedCaseItem { expression:NodeId, }
@@ -181,7 +182,7 @@ export data ExprPayload =
       }
     | HereFormal { previous:NodeLink, signature:NodeId, }
     | OwnerConstraint { previous:NodeLink, declared_owner:NodeId, readonly:bool, }
-    | TypeConstraint { previous:NodeId, type_name:NodeId, }
+    | TypeConstraint { previous:NodeId, type_name:NodeId, modes:UInt8, }
     | ValueResult { previous:NodeId, type_name:NodeId, readonly:bool, explicit_value:bool, }
     | BorrowedResult { previous:NodeId, owner_qualified_type:NodeId, readonly:bool, }
     | PointerResult { previous:NodeId, owner_qualified_type:NodeId, readonly:bool, }
@@ -1987,6 +1988,19 @@ export func type_list_count(nodes:const ExprNodes in N, at:UInt64) -> UInt64 whe
             _ -> 0:UInt64
         };
         Vacant -> 0:UInt64
+    }
+}
+
+export func type_item_modes(nodes:const ExprNodes in N, at:UInt64, fallback:bool) -> UInt8
+    where {const owner N} {
+    if (at >= nodes.size) return 0:UInt8;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            TypeListItem { val modes <-, val fallback_mode <-, } -> if (fallback) { fallback_mode } else { modes };
+            TypeConstraint { val modes <-, } | !fallback -> modes;
+            _ -> 0:UInt8
+        };
+        Vacant -> 0:UInt8
     }
 }
 

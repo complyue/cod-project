@@ -120,7 +120,7 @@ using "./../syntax/ParserStorage.cod" {
     ungrouped,
     local_resource_name, inspect_default_set, BulkSelectionSites, inspect_bulk_selection,
     TypeApplicationSites, GenericProductSites, inspect_type_application, inspect_generic_product, type_list_count,
-    type_parameter_default, required_type_argument_count,
+    type_parameter_default, required_type_argument_count, type_item_modes,
     numeric_default_types,
 };
 using "./../syntax/ParserInput.cod" ParseResult;
@@ -316,6 +316,10 @@ func set_named_value_export(work:NameWork in W, at:UInt64, enabled:bool) -> void
 
 export func indexed_write_destination(work:const NameWork in W, at:UInt64) -> bool where {const owner W} {
     return work[at].array_use / 2048:UInt64 % 2:UInt64 != 0:UInt64
+}
+
+export func indexed_binding_destination(work:const NameWork in W, at:UInt64) -> bool where {const owner W} {
+    return indexed_write_destination(work, at) && work[at].array_use % 8:UInt64 == 2:UInt64
 }
 
 export func selected_indexed_call(work:const NameWork in W, at:UInt64) -> bool where {const owner W} {
@@ -1601,6 +1605,10 @@ func resolve_template_application(source:const SourceBytes in S, nodes:const Exp
     for (ordinal in 0:UInt64 .. count) {
         if (inspect_sequence_entry(nodes, revision, at, argument, entry) != TypeSequence) {
             reject_name(state, at, invalid_module_tree());
+            return
+        };
+        if (state.generic_method != no_node() && type_item_modes(nodes, argument, false) != 0:UInt8) {
+            reject_name(state, argument, unsupported_generic_type());
             return
         };
         state.inside_type_argument <- true;

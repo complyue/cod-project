@@ -221,6 +221,20 @@ inline std::vector<Token> tokenize(const std::shared_ptr<const IndexedSource> &r
 
 enum class ArgumentMode { value, borrowed_read, borrowed_ref, borrowed_ptr, borrowed_handle, owning_exception, owning_region };
 
+enum class ElementMode : unsigned char { unspecified = 0, value = 1, reference = 2, pointer = 4 };
+
+inline unsigned element_mode_bit(ElementMode mode) { return static_cast<unsigned>(mode); }
+
+inline std::string_view element_mode_name(ElementMode mode) {
+  switch (mode) {
+  case ElementMode::value: return "val";
+  case ElementMode::reference: return "ref";
+  case ElementMode::pointer: return "ptr";
+  case ElementMode::unspecified: return {};
+  }
+  return {};
+}
+
 struct Type {
   enum Kind { integer, uint8, uint32, uint64, boolean, void_type, procedure, float32, float64,
               named, unit, quantity, product, region_schema, region, regional, array, reference, null_ref, abstract_type, arguments, parameter,
@@ -247,6 +261,7 @@ struct Type {
   bool owned = false;
   bool pure_callable = false;
   bool value_result = false;
+  ElementMode element_mode = ElementMode::unspecified;
   // Defining representation, completed before a nominal scalar type is used.
   Kind scalar_backing = void_type;
   Type(Kind kind = void_type, std::string name = {}, size_t identity = 0)
@@ -267,13 +282,22 @@ struct Type {
     return unresolved(*this) == unresolved(other);
   }
   bool operator==(const Type &other) const {
-    return kind == other.kind && name == other.name && identity == other.identity &&
+    return kind == other.kind && name == other.name && identity == other.identity && element_mode == other.element_mode &&
            parameters == other.parameters && bounds == other.bounds && variadic == other.variadic && owned == other.owned && pure_callable == other.pure_callable && value_result == other.value_result &&
            throws_types == other.throws_types && owner_bounds == other.owner_bounds && owners == other.owners && argument_modes == other.argument_modes && const_views == other.const_views && nullable_views == other.nullable_views &&
            same_capture_contract(other) &&
            ((!target && !other.target) || (target && other.target && *target == *other.target));
   }
 };
+inline Type apply_element_mode(Type type, ElementMode mode) {
+  if (mode != ElementMode::unspecified) type.element_mode = mode;
+  return type;
+}
+
+inline ElementMode concrete_element_mode(ElementMode mode) {
+  return mode == ElementMode::unspecified ? ElementMode::value : mode;
+}
+
 inline Type raw_extent_type(Type target = Type::void_type) {
   Type type{Type::raw_extent};
   type.target = std::make_shared<Type>(std::move(target));
@@ -375,6 +399,10 @@ inline std::string type_name(const Type &type) {
     auto name = type.name + "[";
     for (size_t i = 0; i < type.parameters.size(); ++i) {
       if (i) name += ", ";
+      if (const auto mode = element_mode_name(type.parameters[i].element_mode); !mode.empty()) {
+        name += mode;
+        name += ' ';
+      }
       name += type_name(type.parameters[i]);
     }
     return name + "]";
@@ -439,7 +467,7 @@ struct Expression {
   std::unique_ptr<Expression> binding_name_error, annotation_error;
   std::shared_ptr<Form> definition = {};
   bool preceding_operator = false;
-  bool indexed_transfer_syntax = false;
+  bool indexed_write_syntax = false;
   enum SelectorField : unsigned { selector_start = 1, selector_stop = 2, selector_step = 4 };
   unsigned selector_fields = 0;
   std::array<const Expression *, 3> selector_operands() const {
@@ -576,7 +604,13 @@ struct ReceivingHeader {
   std::vector<ReceivingItem> items;
   bool from_for = false;
 };
-struct TypeParameter { std::string name; std::optional<Type> bound; Location at; std::optional<Type> default_type = {}; };
+struct TypeParameter {
+  std::string name;
+  std::optional<Type> bound;
+  Location at;
+  std::optional<Type> default_type = {};
+  unsigned element_modes = 0;
+};
 struct OwnerParameter {
   std::string name;
   std::optional<Type> root;
@@ -1260,11 +1294,39 @@ class Parser {
     type_depth(type, at);
     return type;
   }
+  ElementMode parse_element_mode() {
+    if (take("val")) return ElementMode::value;
+    if (take("ref")) return ElementMode::reference;
+    if (take("ptr")) return ElementMode::pointer;
+    return ElementMode::unspecified;
+  }
+
+  unsigned parse_element_modes() {
+    if (!take("(")) return 0;
+    unsigned modes = 0;
+    do {
+      const auto at = peek().at;
+      const auto mode = element_mode_bit(parse_element_mode());
+      if (!mode) fail(at, "expected val, ref or ptr in the element-mode set");
+      if (modes & mode) fail(at, "duplicate element mode");
+      modes |= mode;
+    } while (take("|"));
+    expect(")");
+    return modes;
+  }
+
+  Type parse_nominal_argument() {
+    const auto mode = parse_element_mode();
+    auto type = parse_type();
+    type.element_mode = mode;
+    return type;
+  }
+
   void parse_nominal_arguments(Type &type) {
     if (!take("[")) return;
     if (type.kind != Type::named)
       fail(peek().at, "type arguments require a nominal type name");
-    do { type.parameters.push_back(parse_type()); } while (take(","));
+    do { type.parameters.push_back(parse_nominal_argument()); } while (take(","));
     expect("]");
   }
   void nominal_type_parameters(Form &form, bool allow_placement = false) {
@@ -1281,12 +1343,14 @@ class Parser {
         form.placement_owner->structural_root = true;
         break;
       }
+      const auto modes = parse_element_modes();
       auto parameter = ordinary_name();
       if (!names.insert(parameter.text).second)
         fail(parameter.at, "duplicate type parameter '" + parameter.text + "'");
       TypeParameter declaration{std::move(parameter.text), {}, parameter.at};
+      declaration.element_modes = modes;
       if (take("=")) {
-        declaration.default_type = parse_type();
+        declaration.default_type = parse_nominal_argument();
         defaulted = true;
       } else if (defaulted) {
         fail(parameter.at, "a required type parameter cannot follow a defaulted parameter");
@@ -1685,10 +1749,12 @@ class Parser {
         }
         form.owner_parameters.push_back(std::move(parameter));
       } else {
+        const auto modes = parse_element_modes();
         auto parameter = ordinary_name();
         for (const auto &previous : form.type_parameters)
           if (previous.name == parameter.text) fail(parameter.at, "duplicate type parameter '" + parameter.text + "'");
         TypeParameter type_parameter{parameter.text, {}, parameter.at};
+        type_parameter.element_modes = modes;
         if (take("<:")) type_parameter.bound = parse_type();
         form.type_parameters.push_back(std::move(type_parameter));
       }
@@ -3051,12 +3117,9 @@ class Parser {
       assignment->text = "[]" + assignment->text;
       assignment->children = std::move(left->children);
       assignment->children.push_back(expression(0, attachment, owner_projection));
-      if (assignment->text == "[]<-") {
-        assignment->indexed_transfer_syntax = true;
-        // Keep the ordinary formal order. The checked call retains the
-        // written selector-before-source order for preparation.
-        std::rotate(assignment->children.begin() + 1, assignment->children.end() - 1, assignment->children.end());
-      }
+      assignment->indexed_write_syntax = true;
+      // Keep formal order while preserving selector-before-source preparation.
+      std::rotate(assignment->children.begin() + 1, assignment->children.end() - 1, assignment->children.end());
       return assignment;
     }
     if (minimum == 0 && is("<-")) {

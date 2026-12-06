@@ -187,7 +187,7 @@ export data InterfacePayload =
     ClosedMemberTerm { marker:UInt64, } |
     GenericCallable {
         parameters:UInt64, constructor_of:UInt64, function_form:bool, null_initialization:bool,
-        method_exit:GenericMethodExit, source_bytes:UInt64, managed_sites:UInt64,
+        method_exit:GenericMethodExit, source_bytes:UInt64, managed_sites:UInt64, next_method:UInt64,
     } |
     RecipeBodyOperand { binding:UInt64, field:UInt64, owner_role:UInt64, } |
     RecipeBodyOfferField {
@@ -217,7 +217,7 @@ export data InterfacePayload =
     RecipeBodyReturn {} |
     RecipeBodyCase { concrete:bool, } |
     RecipeBodyRange { binding:UInt64, } |
-    RecipeBodyIndexedTransfer {} |
+    RecipeBodyIndexedWrite { binds_target:bool, } |
     RecipeBodyIndexedReturn {} |
     RecipeBodyIndex {
         binding:UInt64, field:UInt64, source_offset:UInt64, cast_offset:UInt64,
@@ -235,7 +235,7 @@ export data InterfacePayload =
     RecipeBodyEnd {} |
     RecipeReturnNull { owner_role:UInt64, } |
     RecipeNullInitializer { field:UInt64, owner_role:UInt64, } |
-    RecipeParameter { default_terms:UInt64, } |
+    RecipeParameter { default_terms:UInt64, modes:UInt8, } |
     RecipeOwner { readonly:bool, } |
     RecipeRequiredRoot {
         schema_module:UInt64, schema:UInt64, target_module:UInt64, target_declaration:UInt64,
@@ -244,10 +244,10 @@ export data InterfacePayload =
     RecipeField { mode:FormalMode, readonly:bool, fixed:bool, raw_target:bool, } |
     RecipeFormal { mode:FormalMode, owner_role:UInt64, readonly:bool, fixed:bool, raw_target:bool, } |
     RecipeResult { mode:RecipeResultMode, owner_role:UInt64, readonly:bool, } |
-    RecipeBuiltin { kind:UInt8, } |
-    RecipeNominal { defining_module:UInt64, declaration:UInt64, } |
-    RecipeTypeParameter { binder:UInt64, } |
-    RecipeApplication { defining_module:UInt64, declaration:UInt64, arguments:UInt64, } |
+    RecipeBuiltin { kind:UInt8, mode:UInt8, } |
+    RecipeNominal { defining_module:UInt64, declaration:UInt64, mode:UInt8, } |
+    RecipeTypeParameter { binder:UInt64, mode:UInt8, } |
+    RecipeApplication { defining_module:UInt64, declaration:UInt64, arguments:UInt64, mode:UInt8, } |
     CheckedExceptionFields {} |
     RebindableArrayField {} |
     RawArrayField { fixed:bool, } |
@@ -344,7 +344,7 @@ export func begins_generic_body(rows:const ModuleInterfaces in I, site:UInt64) -
         RecipeBodyReturn -> true;
         RecipeBodyCase -> true;
         RecipeBodyRange -> true;
-        RecipeBodyIndexedTransfer -> true;
+        RecipeBodyIndexedWrite -> true;
         RecipeBodyIndexedReturn -> true;
         RecipeBodyCompare -> true;
         RecipeBodyWordLocal -> true;

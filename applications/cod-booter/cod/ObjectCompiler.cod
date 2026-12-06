@@ -248,7 +248,7 @@ func fresh_graph(graph_budget:UInt64, string_limit:UInt64) -> own region :GraphR
             });
             method_fields = make GenericBodyOperations(0:UInt64, make NoGenericOperation {});
             method_arguments = make TypeKeys(0:UInt64, make TypeKey {
-                category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
+                category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
             });
             command_used <- 0:UInt64;
             unit_used <- 0:UInt64;
