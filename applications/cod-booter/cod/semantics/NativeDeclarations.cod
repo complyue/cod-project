@@ -1781,6 +1781,9 @@ export data SuppliedView =
     CheckedArrayMember { member:UInt64, schema:NamedArraySchema, } |
     PendingArrayConstruction { inputs:ArrayConstructionInputs, } |
     ManagedVectorClaim { definition:UInt64, } |
+    ManagedClaimMethod {
+        manager_module:UInt64, manager_identity:UInt64, first:UInt64, body:UInt64, past:UInt64, owner_role:UInt64,
+    } |
     PendingManagedArrayConstruction { inputs:ArrayConstructionInputs, reuser:UInt64, claim:UInt64, } |
     BoundGenericCall { header:UInt64, past:UInt64, arguments:UInt64, } |
     SuppliedArrayView { type_module:UInt64, type_identity:UInt64, owner_role:UInt64, body:UInt64, readonly:bool, byte_elements:bool,
@@ -1849,7 +1852,7 @@ export data SuppliedView =
         array_member:UInt64,
         element_module:UInt64, element_identity:UInt64, c_record:bool,
         index_module:UInt64, index_identity:UInt64, index_backing:UInt8,
-        reuser:UInt64, claim:UInt64, generic_manager:DeclaredType, claim_recipe:ManagedClaimRecipe, } |
+        reuser:UInt64, claim:UInt64, generic_claim:bool, } |
     EmptySumArrayFill { construction:UInt64, sum:UInt64, arm:UInt64, } |
     PreparedByteFunction { enum_result:bool, completion:ArrayReadCompletion, } |
     PreparedScalarLiteral { kind:UInt8, } |
@@ -2734,10 +2737,7 @@ func prepare_ordinary_array_construction(nodes:const ExprNodes in N, names:const
         index_module <- index.defining_module;
         index_identity <- index.identity;
         index_backing <- index.backing; reuser <- no_node(); claim <- no_node();
-        generic_manager <- make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
-        claim_recipe <- make ManagedClaimRecipe {
-            first <- no_node(); body <- no_node(); past <- no_node(); owner_role <- no_node()
-        }
+        generic_claim <- false
     };
     return true
 }
@@ -2758,9 +2758,8 @@ func managed_vector_claim_spelling(source:const SourceBytes in S, first:UInt64, 
 }
 
 export func prepare_managed_vector_claim(source:const SourceBytes in S, nodes:const ExprNodes in N,
-    names:const NameBindings in B, work:const NameWork in W,
-    views:SuppliedViews in V, root:UInt64, used:UInt64, revision:UInt64) -> void
-    where {const owner S, const owner N, const owner B, const owner W, owner V} {
+    names:const NameBindings in B, views:SuppliedViews in V, root:UInt64, used:UInt64, revision:UInt64) -> void
+    where {const owner S, const owner N, const owner B, owner V} {
     if (root != used - 1:UInt64) return;
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     ref signature = make SignatureSites {
@@ -2769,7 +2768,7 @@ export func prepare_managed_vector_claim(source:const SourceBytes in S, nodes:co
     };
     ref clause = make UInt64 { no_node() };
     for (definition in 0:UInt64 .. root) {
-        if (names[definition].declaration == definition && work[definition].next_method == no_node() &&
+        if (names[definition].declaration == definition &&
             inspect_callable(nodes, revision, used, definition, callable) == ModuleCallable && !callable.function_form &&
             find_signature_clause(nodes, revision, used, callable.signature, SignatureHead, clause) &&
             inspect_signature(nodes, revision, used, clause, signature) == SignatureHead &&
@@ -2977,9 +2976,9 @@ export func select_generic_fitted_claim(rows:const ModuleInterfaces in I, prefix
 }
 
 func prepare_completed_array_construction(views:SuppliedViews in V, at:UInt64,
-    inputs:const ArrayConstructionInputs in S, reuser:UInt64, claim:UInt64,
-    manager:const DeclaredType in M, recipe:const ManagedClaimRecipe in M, report:NativeDeclarationResult in R) -> bool
-    where {owner V, const owner S, const owner M, owner R} {
+    inputs:const ArrayConstructionInputs in S, reuser:UInt64, claim:UInt64, generic_claim:bool,
+    report:NativeDeclarationResult in R) -> bool
+    where {owner V, const owner S, owner R} {
     return case views[inputs.requested] of {
         CheckedArrayMember { val member <-, val schema <-, } -> {
             if (schema.element == (StringArrayElement:ArraySlotElement)) {
@@ -2992,7 +2991,7 @@ func prepare_completed_array_construction(views:SuppliedViews in V, at:UInt64,
                 element <- schema.element; element_module <- schema.element_module; element_identity <- schema.element_identity;
                 c_record <- schema.c_record; index_module <- schema.index.defining_module;
                 index_identity <- schema.index.identity; index_backing <- schema.index.backing;
-                reuser <- reuser; claim <- claim; generic_manager <- manager; claim_recipe <- recipe
+                reuser <- reuser; claim <- claim; generic_claim <- generic_claim
             }):void;
             true
         };
@@ -3003,6 +3002,28 @@ func prepare_completed_array_construction(views:SuppliedViews in V, at:UInt64,
     }
 }
 
+func prepare_local_managed_claims(local:const ModuleInterfaces in I, prefix:UInt64, module:UInt64,
+    member:const ArrayMember in A, work:const NameWork in W, views:SuppliedViews in V, family:UInt64, used:UInt64)
+    -> bool where {const owner I, const owner A, const owner W, owner V} {
+    ref manager = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
+    ref recipe = make ManagedClaimRecipe { first <- no_node(); body <- no_node(); past <- no_node(); owner_role <- no_node() };
+    val method <- family;
+    val header <- no_node();
+    for (candidate in 0:UInt64 .. used) {
+        if (method == no_node()) return true;
+        if (method >= used) return false;
+        header <- (find_interface(local, prefix, module, method)):UInt64;
+        if (!select_generic_fitted_claim(local, prefix, header, member, module, manager, recipe)) return false;
+        if (!(case views[method] of { NoSuppliedView -> true; ManagedClaimMethod -> true; _ -> false })) return false;
+        views[method] <- make ManagedClaimMethod {
+            manager_module <- manager.defining_module; manager_identity <- manager.identity;
+            first <- recipe.first; body <- recipe.body; past <- recipe.past; owner_role <- recipe.owner_role
+        };
+        (method <- work[method].next_method):void
+    };
+    return false
+}
+
 export func complete_named_array_operands(members:const ConcreteMembers in M, aggregate:const AggregateFacts in A,
     work:const NameWork in W, contracts:const ModuleInterfaces in C, published:UInt64,
     local:const ModuleInterfaces in I, prefix:UInt64, visit_module:UInt64,
@@ -3010,14 +3031,6 @@ export func complete_named_array_operands(members:const ConcreteMembers in M, ag
     where {const owner M, const owner A, const owner W, const owner C, const owner I, owner V, owner R} {
     val claim <- managed_vector_claim(views, used - 1:UInt64);
     val header <- if (claim == no_node()) { no_node() } else { (find_interface(local, prefix, visit_module, claim)):UInt64 };
-    ref manager = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
-    ref nominal = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
-    ref recipe = make ManagedClaimRecipe {
-        first <- no_node(); body <- no_node(); past <- no_node(); owner_role <- no_node()
-    };
-    const ref direct = make ManagedClaimRecipe {
-        first <- no_node(); body <- no_node(); past <- no_node(); owner_role <- no_node()
-    };
     for (at in 0:UInt64 .. used) {
         case views[at] of {
             CompletedArrayMember { val member <-, } -> {
@@ -3025,15 +3038,15 @@ export func complete_named_array_operands(members:const ConcreteMembers in M, ag
                     return false
             };
             PendingArrayConstruction { val inputs <-, } -> {
-                if (!prepare_completed_array_construction(views, at, inputs, no_node(), no_node(), nominal, direct, report))
+                if (!prepare_completed_array_construction(views, at, inputs, no_node(), no_node(), false, report))
                     return false
             };
             PendingManagedArrayConstruction { val inputs <-, val reuser <-, val definition <- claim, } -> {
                 if (definition == claim && header != no_node()) {
                     case views[inputs.requested] of {
                         CheckedArrayMember { val member <-, } -> {
-                            if (!select_generic_fitted_claim(local, prefix, header, members.arrays[member],
-                                visit_module, manager, recipe)) {
+                            if (!prepare_local_managed_claims(local, prefix, visit_module, members.arrays[member], work,
+                                views, claim, used)) {
                                 reject_declaration(report, reuser, unsupported_generic_type());
                                 return false
                             }
@@ -3043,10 +3056,10 @@ export func complete_named_array_operands(members:const ConcreteMembers in M, ag
                             return false
                         }
                     };
-                    if (!prepare_completed_array_construction(views, at, inputs, reuser, definition, manager, recipe, report))
+                    if (!prepare_completed_array_construction(views, at, inputs, reuser, definition, true, report))
                         return false
                 } else {
-                    if (!prepare_completed_array_construction(views, at, inputs, reuser, definition, nominal, direct, report))
+                    if (!prepare_completed_array_construction(views, at, inputs, reuser, definition, false, report))
                         return false
                 }
             };
