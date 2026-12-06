@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Organize booter sprints around complete feature delivery
+
+<a id="h-feature-delivery-throughput-20261206"></a>
+**H-FEATURE-DELIVERY-THROUGHPUT-20261206.** In [sprint planning](codex://threads/01a246ac-6781-7dd0-b1a9-3ef8c0b016de), the project user selected complete feature throughput as the sprint objective and authorized mainline to regroup closely related changes and their coarse-grained tests as needed. The [Reuse sprint](codex://threads/01a249d2-e054-7e33-8640-61094e053797) places the raw visit-vector tail in its consuming package. On December 6 the user asked [design](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) to reinforce that method and fold corrective findings into larger deliveries. Architecture r237 and [P-876](design/DesignAuthorityRegistry.md#p-876) extend the [existing delivery responsibilities](https://github.com/complyue/cod-project/blob/4ded98817d89eae4df951ae240e83c1c1a5cccda/design/ImplementationArchitecture.md#design-review-and-delivery-responsibilities).
+
 ## 2026-12-06 — Check the Reuse managers a seed call can receive
 
 <a id="k-seed-captured-manager-coverage-20261206"></a>

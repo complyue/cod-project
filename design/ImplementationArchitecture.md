@@ -2,6 +2,8 @@
 
 ## Design authority
 
+R237 applies the user’s [sprint delivery direction](../CHANGELOG.md#h-feature-delivery-throughput-20261206) to [work packages for complete features](#work-packages-for-complete-features). R236 and [D-ARCH-REVIEW](DesignAuthorityRegistry.md#d-arch-review) are **continued** for design authority, mainline delivery and the correctness of supported programs. [P-876](DesignAuthorityRegistry.md#p-876)
+
 R236 applies the [CoD implementation rule](#choosing-cod-or-native-code) to the booter, its libraries and production compiler under [P-859](DesignAuthorityRegistry.md#p-859). R235 and P-593/P-594 are **continued** for seed-private C++, host operations and CoD-defined native interfaces. The Reuse manager and indexed source revision establish the first two migration boundaries. [User decision](../CHANGELOG.md#h-cod-first-implementation-20261204)
 
 R235 applies [P-853](DesignAuthorityRegistry.md#p-853) to the regional cycle and scalar-field acceptance cases. R234 is **continued** for target selection, allocation order and failure. A live graph target now has a positive offset. [Decision](../CHANGELOG.md#h-backed-graph-ptr-bits-20261203)
@@ -581,6 +583,16 @@ Development mainline implements, verifies and publishes within the agreed design
 Before holding delivery, the reviewer starts from the confirmed requirement and works through the simplest faithful behavior on the actual input. For live handlers, ordinary replay lets cleanup observe the captured 7 and the caller observe its restored 29. Proving that omission preserves every observable result matters if the compiler proposes to skip replay. Ordinary replay remains available as a design even when the current emitter still needs work to support it. If the ordinary path would violate an ownership guarantee or exceed an agreed resource limit, identify that concrete conflict. When a gate serves only the proposed shortcut, design withdraws it and corrects its handoff. [Justifying compiler work](#justifying-compiler-work-before-coding) · [Handler emission](#emission-boundary-for-live-handler-installations)
 
 For example, if the user asks whether a redesigned AST is in production, the design discussion can inspect the public commit and ask what the production driver still needs. If the supplied results cover object emission but omit provider generation, the reviewer identifies the missing comparison and asks mainline for its result. Mainline owns the comparison, repair and implementation push. The reviewer reports the outcome or the outstanding blocker to the user.
+
+### Work packages for complete features
+
+During the booter sprint, use a complete behavior in a real consumer as the unit of delivery. Identify what the caller should be able to do, the dependencies that determine when it can work, and the observable result that establishes completion. Merge closely related compiler, runtime and library changes into that package. Put small corrective findings with the first feature that needs them and carry them through the same acceptance. When a dependency changes the critical path, mainline can regroup both the work and its tests.
+
+Choose a small set of whole workloads that together demonstrate the feature, including its required failure and cleanup behavior. Use focused reproductions where they locate a defect or resolve a decision. Mainline can implement several related changes together and substantially revise provisional code and fixtures as the workload takes shape. Run the affected end-to-end regression and full self-bootstrap at package acceptance where applicable, or earlier when their result can change the next decision. An intermediate merge records the behavior it demonstrates. The package stays open until its consumer satisfies the agreed contract.
+
+For example, the module index needs its bundled vector to grow with the captured manager, preserve the initialized visit prefix and publish each new row before exposing its ID. Its raw spare tail, manager selection and backing handoff belong to that delivery. For a different consumer, validation of a logical module suffix belongs with the multi-root resolver that uses it for probes and diagnostics. [Visit-vector acceptance](../applications/cod-booter/docs/ModuleGraph.md#checking-growth-of-the-module-visit-vector) · [Package path acceptance](../applications/cod-booter/docs/ModuleGraph.md#using-bundled-filesystem-paths)
+
+Design identifies the consuming feature when handing off a correction and checks the open acceptance conditions when reviewing a milestone. If related fixes have become independent deliveries, or repeated verification is holding up the same consumer, design asks mainline to regroup them. Mainline retains ownership of the implementation sequence and publication boundaries. [Design review responsibilities](#design-review-and-delivery-responsibilities)
 
 ### Pull request authorization and design evidence
 
