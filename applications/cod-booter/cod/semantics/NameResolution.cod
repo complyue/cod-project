@@ -3239,7 +3239,8 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
             resolve_adapted_placement(source, nodes, bindings, work, state, owner_name)
         } else {
             resolve_owner(source, nodes, bindings, work, state, owner_name, state.used,
-                text_initializer || array_initializer || regional_scalar || (record_initializer && shape == BracedConstruction))
+                text_initializer || array_initializer || regional_scalar || generic_constructor ||
+                (record_initializer && shape == BracedConstruction))
         };
         if (state.diagnostic != 0:UInt8) return;
     } else {};

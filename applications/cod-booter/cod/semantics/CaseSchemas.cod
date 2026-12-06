@@ -32,7 +32,7 @@ using "./../syntax/ParserStorage.cod" {
     IndexSites, inspect_index_selection, owner_constraint_syntax,
     DirectCallSites, direct_invocation, DirectInvocationSyntax { DirectInvocationReady }, NamedArgumentSites, inspect_named_argument,
     AssignmentSites, inspect_assignment, AssignmentSyntax { PlaceTransfer, PlaceRebind, FieldTransfer, FieldRebind, OtherAssignmentSyntax },
-    ConstructionSites, inspect_construction, ConstructionSyntax { BracedConstruction, StorageReservation },
+    ConstructionSites, inspect_construction, ConstructionSyntax { BracedConstruction, PositionalConstruction, StorageReservation },
     OwnerRootViewSites, inspect_single_owner_root_view, StructuralOwnerSites, inspect_structural_owner,
     RegionBindingSites, RegionConstructionSites, RegionConstructionBinderSites,
     inspect_region_binding, inspect_region_construction, inspect_region_construction_binder,
@@ -203,7 +203,7 @@ export data ConstructorCaseFact =
     } |
     PlacedProductMember {
         member:UInt64, owner_site:UInt64, words:UInt64, fields:UInt64,
-        first_initializer:UInt64, last_initializer:UInt64, root:UInt64,
+        first_initializer:UInt64, last_initializer:UInt64, root:UInt64, initialize_nulls:bool,
         root_ordinal:UInt64, root_offset32:UInt64, root_offset64:UInt64,
         size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64,
     } |
@@ -4140,7 +4140,7 @@ func prepare_product_root(source:const SourceBytes in S, nodes:const ExprNodes i
     spellings:const SourceBytes in G, spelling_used:UInt64, interfaces:const ModuleInterfaces in G, published:UInt64,
     member_fields:const MemberFields in M, placement:UInt64, owner_site:UInt64,
     schema_module:UInt64, required_schema:UInt64, root_field:UInt64, module:UInt64, used:UInt64, revision:UInt64,
-    report:DeclaredExpressionResult in R) -> bool
+    niladic:bool, report:DeclaredExpressionResult in R) -> bool
     where {const owner S, const owner N, const owner B, const owner E, const owner W, owner F, const owner G, const owner M, owner R} {
     ref view = make OwnerRootViewSites {
         owner_name <- no_node(); schema <- no_node(); actual_root <- no_node(); required_root <- no_node()
@@ -4157,7 +4157,7 @@ func prepare_product_root(source:const SourceBytes in S, nodes:const ExprNodes i
             return case_problem(report, view.required_root, unknown_region_root())
     } else {
         if (names[placement].declaration != owner_site ||
-            !(case facts[owner_site] of { ConstructionRegionOwner -> true; _ -> false }))
+            (!niladic && !(case facts[owner_site] of { ConstructionRegionOwner -> true; _ -> false })))
             return case_problem(report, placement, unsupported_bits_construction())
     };
     val actual_schema <- case facts[owner_site] of {
@@ -4199,7 +4199,7 @@ func prepare_placed_product_member(source:const SourceBytes in S, nodes:const Ex
     spellings:const SourceBytes in G, spelling_used:UInt64, interfaces:const ModuleInterfaces in G, published:UInt64,
     aggregate:const AggregateFacts in A, views:const SuppliedViews in V, imported_fields:const ImportedProductFields in M,
     facts:ConstructorCaseFacts in F, at:UInt64, member:UInt64, owner_site:UInt64, used:UInt64,
-    revision:UInt64, report:DeclaredExpressionResult in R) -> bool
+    revision:UInt64, niladic:bool, report:DeclaredExpressionResult in R) -> bool
     where {const owner S, const owner N, const owner B, const owner E, const owner W, const owner M, const owner G,
         const owner A, const owner V, owner F, owner R} {
     if (member >= products.size || owner_site >= at ||
@@ -4211,10 +4211,15 @@ func prepare_placed_product_member(source:const SourceBytes in S, nodes:const Ex
     };
     ref first = make UInt64 { no_node() };
     ref last = make UInt64 { no_node() };
-    if (inspect_construction(nodes, revision, used, at, syntax) != BracedConstruction ||
-        !block_tail(nodes, revision, at, syntax.contents, last) ||
-        !first_sequence_entry(nodes, revision, at, last, BlockSequence, first))
-        return case_problem(report, at, unsupported_bits_construction());
+    val shape <- inspect_construction(nodes, revision, used, at, syntax);
+    if (niladic) {
+        if (shape != PositionalConstruction || syntax.contents != no_node())
+            return case_problem(report, at, unsupported_bits_construction())
+    } else {
+        if (shape != BracedConstruction || !block_tail(nodes, revision, at, syntax.contents, last) ||
+            !first_sequence_entry(nodes, revision, at, last, BlockSequence, first))
+            return case_problem(report, at, unsupported_bits_construction())
+    };
     val imported <- products[member].module != module;
     val header <- if (imported) {
         (find_interface(interfaces, published, products[member].module, products[member].declaration)):UInt64
@@ -4230,7 +4235,7 @@ func prepare_placed_product_member(source:const SourceBytes in S, nodes:const Ex
         (root <- syntax.placement):void;
         if (!prepare_product_root(source, nodes, names, selected, work, facts, spellings, spelling_used, interfaces, published,
             member_fields, root, owner_site, products[member].root_schema_module, products[member].root_schema,
-            products[member].root_field, module, used, revision, report)) return false;
+            products[member].root_field, module, used, revision, niladic, report)) return false;
         if (root_member != no_node()) {
             (root_ordinal <- member_fields[root_member].ordinal):void
         };
@@ -4255,7 +4260,7 @@ func prepare_placed_product_member(source:const SourceBytes in S, nodes:const Ex
             facts[at] <- make PlacedProductMember {
                 member <- member; owner_site <- owner_site; words <- words;
                 fields <- products[member].field_count; first_initializer <- first; last_initializer <- last;
-                root <- root; root_ordinal <- root_ordinal;
+                root <- root; root_ordinal <- root_ordinal; initialize_nulls <- niladic;
                 root_offset32 <- root_offset32; root_offset64 <- root_offset64;
                 size32 <- products[member].backed.size32; align32 <- products[member].backed.align32;
                 size64 <- products[member].backed.size64; align64 <- products[member].backed.align64
@@ -5330,15 +5335,21 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
                 if (first == no_node()) { (first <- at):void }
             };
             PreparedGenericConstruction { val member <-, val owner_site <-, val capture_root <-, } | capture_root -> {
-                if (!prepare_lexical_product_root(source, nodes, names, work, spellings, spelling_used,
-                    interfaces, published, module, reuse_module, products, member_fields, facts,
-                    at, member, owner_site, used, revision, report)) return false;
+                if (owner_site == names[at].scope) {
+                    if (!prepare_lexical_product_root(source, nodes, names, work, spellings, spelling_used,
+                        interfaces, published, module, reuse_module, products, member_fields, facts,
+                        at, member, owner_site, used, revision, report)) return false
+                } else {
+                    if (!prepare_placed_product_member(source, nodes, names, selected, work, products, arrays, member_fields, module,
+                        spellings, spelling_used, interfaces, published, aggregate, views, imported_fields, facts,
+                        at, member, owner_site, used, revision, true, report)) return false
+                };
                 if (first == no_node()) { (first <- at):void }
             };
             BoundPlacedMemberInitializer { val member <-, val owner_site <-, } -> {
                 if (!prepare_placed_product_member(source, nodes, names, selected, work, products, arrays, member_fields, module,
                     spellings, spelling_used, interfaces, published, aggregate, views, imported_fields, facts,
-                    at, member, owner_site, used, revision, report)) return false;
+                    at, member, owner_site, used, revision, false, report)) return false;
                 if (first == no_node()) { (first <- at):void }
             };
             ArraySlotFormal {

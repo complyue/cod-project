@@ -7797,7 +7797,7 @@ func lower_reference_record(nodes:const ExprNodes in N, names:const NameBindings
     sites:const CompletionSites in S, code:NativeCommands in C, plan:NativePlan in P,
     state:LoweringState in R, at:UInt64, owner_site:UInt64, words:UInt64, first:UInt64,
     root:UInt64, root_offset32:UInt64, root_offset64:UInt64, abstract_root:bool, formal_region:bool, lexical_graph:bool,
-    size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64) -> void
+    size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64, initialize_nulls:bool) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F,
         const owner S, owner C, owner P, owner R} {
     val direct <- if (lexical_graph) { lexical_record_controller(facts, code, plan, state, at) } else {
@@ -7858,9 +7858,26 @@ func lower_reference_record(nodes:const ExprNodes in N, names:const NameBindings
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, root);
         if (!state.live || plan.diagnostic != 0:UInt8) return;
         current_initializer_target(code, plan, state, slot(at), controller, locator, extent, forwarded);
-        val root_slot <- new_slot(plan);
         val width <- new_slot(plan);
         command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
+        if (initialize_nulls) {
+            if (size32 % 4:UInt64 != 0:UInt64 || size64 % 8:UInt64 != 0:UInt64) {
+                plan.diagnostic <- invalid_native_module();
+                return
+            };
+            val narrow <- new_block(plan);
+            val wide <- new_block(plan);
+            val clear <- new_block(plan);
+            command(code, plan, branch_equal(), width, 32:UInt64, narrow, wide);
+            position(code, plan, state, narrow);
+            initialize_null_fields(code, plan, slot(at), size32 / 4:UInt64, true);
+            finish_block(code, plan, state, clear);
+            position(code, plan, state, wide);
+            initialize_null_fields(code, plan, slot(at), size64 / 8:UInt64, false);
+            finish_block(code, plan, state, clear);
+            position(code, plan, state, clear)
+        };
+        val root_slot <- new_slot(plan);
         graph_field_address(code, plan, state, root_slot, slot(at), width, root_offset32, root_offset64);
         if (abstract_root) {
             copy_abstract_selection(code, plan, state, slot(root), root_slot, width)
@@ -9171,7 +9188,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
             };
             ConstructReferenceRecord { val owner_site <-, val words <-, val first <-, val root <-,
                 val root_offset32 <-, val root_offset64 <-, val abstract_root <-, val formal_region <-, val lexical_graph <-,
-                val size32 <-, val align32 <-, val size64 <-, val align64 <-, val reuser <-, } -> {
+                val size32 <-, val align32 <-, val size64 <-, val align64 <-, val reuser <-, val initialize_nulls <-, } -> {
                 if (reuser != no_node() || facts[at].call_definition != no_node()) {
                     if (size32 == 0:UInt64 || size64 == 0:UInt64 || align32 == 0:UInt64 || align64 == 0:UInt64 ||
                         lexical_graph || root != no_node()) { plan.diagnostic <- invalid_native_module(); return };
@@ -9181,7 +9198,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 };
                 lower_reference_record(nodes, names, links, interfaces, facts, sites, code, plan, state,
                     at, owner_site, words, first, root, root_offset32, root_offset64, abstract_root, formal_region, lexical_graph,
-                    size32, align32, size64, align64);
+                    size32, align32, size64, align64, initialize_nulls);
                 return
             };
             ReadProductRootReceiver { val formal <-, } -> {

@@ -2607,7 +2607,7 @@ func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameB
     where {const owner N, const owner B, const owner E, const owner W, const owner A, owner I, const owner G, owner M, owner V, owner R} {
     ref requests = make GenericConstructionRequests(used, make GenericConstructionRequest {
         first <- no_node(); past <- no_node(); site <- no_node(); owner_site <- no_node();
-        form <- NoConstruction; has_arguments <- false; fitted_target <- false; lexical <- false
+        form <- NoConstruction; has_arguments <- false; fitted_target <- false
     });
     ref construction = make ConstructionSites {
         requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
@@ -2649,8 +2649,7 @@ func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameB
                         (construction.placement == no_node() ||
                          (names[construction.placement].kind == lexical_owner() &&
                           names[construction.placement].declaration == owner_site))) {
-                        requests[requested].owner_site <- owner_site;
-                        (requests[requested].lexical <- true):void
+                        (requests[requested].owner_site <- owner_site):void
                     }
                 } }
             }

@@ -897,7 +897,10 @@ func finish_body_make(rows:const ModuleInterfaces in I, products:const Products 
                     if ((destination.mode != ValueFormal && destination.mode != ExplicitValueFormal) ||
                         (destination.category != ScalarType && destination.category != BitsNominal) ||
                         (input.mode != ValueFormal && input.mode != ExplicitValueFormal && input.mode != ReferenceFormal) ||
-                        !same_body_type(destination, input)) return false
+                        !same_body_type(destination, input)) return false;
+                    if (input.owner_formal != no_node()) {
+                        (values[input.owner_formal].placement_owner <- true):void
+                    }
                 } else {
                     if (!can_bind_field(destination, input)) return false
                 };

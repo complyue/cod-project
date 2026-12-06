@@ -94,6 +94,7 @@ export data ObjectAggregateOperation =
         owner_site:UInt64, words:UInt64, first:UInt64, root:UInt64, root_offset32:UInt64, root_offset64:UInt64,
         abstract_root:bool, formal_region:bool, reuser:UInt64,
         size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64, lexical_graph:bool,
+        initialize_nulls:bool,
     } |
     ReadProductRootReceiver { formal:UInt64, } |
     RetainRecordLoan { size32:UInt64, size64:UInt64, } |
@@ -420,10 +421,13 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
                 (commands <- add_commands(commands, words * 2:UInt64 + 12:UInt64)):void;
             InitializeFittedNullFields { val count <-, } ->
                 (commands <- add_commands(commands, count * 4:UInt64 + 24:UInt64)):void;
-            ConstructReferenceRecord { val size32 <-, val root <-, val abstract_root <-, } | size32 != 0:UInt64 -> {
+            ConstructReferenceRecord { val size32 <-, val size64 <-, val root <-, val abstract_root <-, val initialize_nulls <-, } | size32 != 0:UInt64 -> {
                 (commands <- add_commands(commands, if (abstract_root) { 96:UInt64 } else {
                     if (root == no_node()) { 64:UInt64 } else { 72:UInt64 }
-                })):void
+                })):void;
+                if (initialize_nulls) {
+                    (commands <- add_commands(commands, size32 / 2:UInt64 + size64 / 4:UInt64 + 16:UInt64)):void
+                }
             };
             InitializeBitsField { val layout <-, val offset32 <-, } -> {
                 copy <- copy_command_count(plans, layout);
@@ -704,10 +708,11 @@ func stored_extent_offset(layouts:const AggregateFacts in L, interfaces:const Mo
 
 func prepare_placed_product_fields(cases:const ConstructorCaseFacts in C, links:const NameWork in N,
     plans:ObjectAggregateSites in P, at:UInt64, owner_site:UInt64, words:UInt64, first:UInt64, last:UInt64,
-    root:UInt64, root_offset32:UInt64, root_offset64:UInt64, size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64)
+    root:UInt64, root_offset32:UInt64, root_offset64:UInt64, size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64, initialize_nulls:bool)
     -> UInt64 where {const owner C, const owner N, owner P} {
     if (words == 0:UInt64 || words == no_node() || size32 == 0:UInt64 || size64 == 0:UInt64 ||
         align32 == 0:UInt64 || align64 == 0:UInt64) return at;
+    if (initialize_nulls && (root == no_node() || first != no_node() || last != no_node())) return at;
     val item <- first;
     val next <- no_node();
     for (unused in 0:UInt64 .. at + 1:UInt64) {
@@ -720,7 +725,7 @@ func prepare_placed_product_fields(cases:const ConstructorCaseFacts in C, links:
                     _ -> false
                 });
                 formal_region <- false; reuser <- no_node();
-                size32 <- size32; align32 <- align32; size64 <- size64; align64 <- align64; lexical_graph <- false
+                size32 <- size32; align32 <- align32; size64 <- size64; align64 <- align64; lexical_graph <- false; initialize_nulls <- initialize_nulls
             };
             return no_node()
         };
@@ -786,7 +791,7 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
                 owner_site <- owner_site; words <- words; first <- first; root <- no_node();
                 root_offset32 <- no_node(); root_offset64 <- no_node(); abstract_root <- false; formal_region <- formal_region; reuser <- reuser;
                 size32 <- shape.size32; align32 <- shape.align32;
-                size64 <- shape.size64; align64 <- shape.align64; lexical_graph <- lexical_graph
+                size64 <- shape.size64; align64 <- shape.align64; lexical_graph <- lexical_graph; initialize_nulls <- false
             };
             return no_node()
         };
@@ -1739,9 +1744,9 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             };
             PlacedProductMember { val owner_site <-, val words <-, val first <- first_initializer,
                 val last <- last_initializer, val root <-, val root_offset32 <-, val root_offset64 <-,
-                val size32 <-, val align32 <-, val size64 <-, val align64 <-, } -> {
+                val size32 <-, val align32 <-, val size64 <-, val align64 <-, val initialize_nulls <-, } -> {
                 problem <- prepare_placed_product_fields(cases, links, plans, at, owner_site, words, first, last, root,
-                    root_offset32, root_offset64, size32, align32, size64, align64);
+                    root_offset32, root_offset64, size32, align32, size64, align64, initialize_nulls);
                 if (problem != no_node()) return problem
             };
             ProductMemberField { val receiver <-, val owner_site <-, val offset <-, val kind <-,
