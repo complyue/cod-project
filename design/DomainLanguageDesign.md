@@ -1,12 +1,16 @@
 # Domain language design: discussion and decision tracker
 
-Discussion revision: 265
+Discussion revision: 267
 
 Recorded: 2026-12-06
 
 Phase: coordinated language/SNN design, implementation planning and validation.
 
 ## Design authority
+
+R267 **continues** r266/[P-880](DesignAuthorityRegistry.md#p-880). Ordinary calls and indexing propagate outstanding family requirements to the caller. The [entry check](SymbolicDynamicScope.md#call-path-binding-checks) diagnoses missing supply. [Clarification](../CHANGELOG.md#k-effect-propagation-at-entry-20261206)
+
+R266 applies [P-880](DesignAuthorityRegistry.md#p-880) to [standalone declarations](#standalone-callable-declarations). R265 is **continued** for ordinary call permissions, argument-based dispatch and checking declarations at demanded calls. [User decision](../CHANGELOG.md#h-mixed-method-families-20261206)
 
 R265 qualifies the function/procedure boundary for the [Reuse protocol](SymbolicDynamicScope.md#reuse-operations-in-functions) under [P-879](DesignAuthorityRegistry.md#p-879). R264 is **continued** for lexical function bodies and ordinary calls. [User decision](../CHANGELOG.md#h-reuse-procedure-in-function-20261206)
 
@@ -389,7 +393,7 @@ Hold `desk` fixed. At `desk.quote(parcel)`, a `Letter` supplied through a common
 
 Two calls on the same object illustrate the distinction. Given a `Child` with its own stored `id` and `score` method, a `Parent` reference reads the parent’s `id` but can invoke the child’s `score()`. An ancestor implementation reached by `super` can itself call an ordinary member on `self`, which again uses the actual child. Both references retain the same object throughout. Selecting a more specific body preserves readonly access. [Field shadowing](#product-storage-inheritance) · [Super-calls](#super-calls-in-oo-bodies)
 
-For indexing, keep **family priority** separate from **specificity within a family**. A fixed free two-index value transfer can specialize an operation for which the concrete receiver provides a variadic implementation. An explicit pack expansion admits only variadic methods. Two equally good, unrelated abstract defaults give an ambiguity even when a free method could handle the call. A selected method’s missing effect or runtime failure propagates at that call. The pre-2.0 caller must supply the incoming effects of each family the call can reach, after accounting for local installations. A lower family that cannot win adds no obligation. Ahead-of-time compilation covers the possible selections in the chosen module interpretation and can emit a direct call when the actual type is known. [Indexing examples and evaluation order](CollectionsAndBuiltinContainers.md#receiver-families-for-indexing) · [Family-wide effects](SymbolicDynamicScope.md#family-wide-effect-requirements-before-20) · [AOT coverage](AheadOfTimeExecutionPreparation.md#actual-type-dispatch-and-wpo-coverage)
+For indexing, keep **family priority** separate from **specificity within a family**. A fixed free two-index value transfer can specialize an operation for which the concrete receiver provides a variadic implementation. An explicit pack expansion admits only variadic methods. Two equally good, unrelated abstract defaults give an ambiguity even when a free method could handle the call. A runtime failure from the selected method propagates at that call. For each family the call can select, the pre-2.0 checker adds its outstanding effects to the caller’s requirements after accounting for local installations. It diagnoses missing supply when checking the compiled entry. A lower family that cannot win adds no obligation. Ahead-of-time compilation covers the possible selections in the chosen module interpretation and can emit a direct call when the actual type is known. [Indexing examples and evaluation order](CollectionsAndBuiltinContainers.md#receiver-families-for-indexing) · [Family-wide effects](SymbolicDynamicScope.md#family-wide-effect-requirements-before-20) · [AOT coverage](AheadOfTimeExecutionPreparation.md#actual-type-dispatch-and-wpo-coverage)
 
 #### When a dotted call uses a free callable
 
@@ -1114,7 +1118,7 @@ With a complete public signature, `;` ends a declaration, `{ … }` supplies one
 
 A declaration supplies requirements, not an executable dispatch candidate. Ordinary body-bearing methods compete under the existing applicability/specificity rules. An applicable inherited or generic body may satisfy a more-specific declaration if it meets that declaration's result, kind, access and owner obligations. A declaration does not implicitly introduce a negative or abstract override that blocks an otherwise applicable body.
 
-A demanded call requires an applicable implementation satisfying the applicable declarations in its selected module world. A result or callable-kind mismatch is an error even if a particular caller discards the result or could otherwise accept it. Multiple declarations remain compatible obligations; declaration order supplies no tie-breaker, and a local annotation cannot waive a conflicting contract. Ordinary overload selection still does not dispatch on result types.
+A demanded call requires an applicable implementation satisfying the applicable declarations in its selected module world. A bodyless `func` requires a function target. A bodyless `proc` admits a function or procedure target. A result mismatch or a target exceeding an applicable callable-kind ceiling is an error even for a caller that could invoke the body independently. Multiple applicable declarations bind together. The ordinary argument rules select the method, independently of result type and declaration order. In a mixed family, caller permission depends on the possible selected targets. Each call contributes the visible family’s union to its caller after discharging bindings supplied at that call. The enclosing function or procedure carries the remainder to its own callers. [Method families and callable kinds](SymbolicDynamicScope.md#callable-declarations-and-methods)
 
 Declaration visibility, import/extension permission, explicit nominal conformance and selected module contexts remain governed by D-10/D-15. A declaration performs no capture or execution and does not manufacture a body, publish an unselected adapter or select general result covariance/effect subtyping. Earlier compiler support is recorded in the [archived source capability reference](https://github.com/complyue/cod-project/blob/b7fd6327984f537e2256ca14383bbeedd7e833bd/tests/cod/language/README.md).
 
