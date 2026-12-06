@@ -1,9 +1,10 @@
 using "std:exceptions" { RegionCapacityExceededError, IndexOutOfBoundsError, InexactError };
+using "cod/lang" Reuse;
 using "reuse/vector" { Offers, PublicStore as VectorStore, SavedExtent, VectorCells, vector };
 using "./vector-prefix-transfer.cod" { copy_prefix, copy_at };
 using "./../cod/graph/ModuleIndex.cod" { VisitId, VisitSlot { Vacant, Visiting } };
 
-region VisitStore { ref manager:Offers }
+region VisitStore { ref manager:Reuse }
 
 func copy_visit_prefix(source:const VectorCells[VisitSlot, VisitId] in S,
     destination:VectorCells[VisitSlot, VisitId] in D, length:UInt64) -> void where {const owner S, owner D} {
@@ -59,7 +60,7 @@ export proc "C" observe_visit_growth(width:UInt64, maximum:UInt64) -> UInt64 {
             _ -> { 4:UInt64 }
         }
     } catch (failure:const RegionCapacityExceededError) {
-        if (visits.cells.size != 2:UInt64 || visits.reuser.id != 13:UInt64) return 5:UInt64;
+        if (visits.cells.size != 2:UInt64 || visits.reuser is not store.manager) return 5:UInt64;
         return case visits.cells[1:VisitId] of {
             Visiting { val revision <-, } -> { 1800:UInt64 + revision };
             _ -> { 6:UInt64 }

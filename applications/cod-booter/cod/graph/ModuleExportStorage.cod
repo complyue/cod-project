@@ -194,6 +194,7 @@ export data InterfacePayload =
         readonly:bool, fixed:bool, clear:bool, owner_role:UInt64,
     } |
     RecipeBodyRawTarget { binding:UInt64, owner_role:UInt64, } |
+    RecipeBodyPointerLocal { binding:UInt64, owner_role:UInt64, readonly:bool, } |
     RecipeBodyLayoutReturn { binding:UInt64, alignment:bool, } |
     RecipeBodyCountedLayoutReturn { binding:UInt64, source_offset:UInt64, } |
     RecipeBodyRetain { binding:UInt64, source:UInt64, field:UInt64, } |
@@ -326,6 +327,7 @@ export func begins_generic_body(rows:const ModuleInterfaces in I, site:UInt64) -
         RecipeBodyNominalStore -> true;
         RecipeBodyOfferField -> true;
         RecipeBodyRawTarget -> true;
+        RecipeBodyPointerLocal -> true;
         RecipeBodyLayoutReturn -> true;
         RecipeBodyCountedLayoutReturn -> true;
         RecipeBodyStore -> true;

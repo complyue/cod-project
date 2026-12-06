@@ -7261,7 +7261,10 @@ class BodyExtraction {
       const auto placement = owner_placement(owner);
       binding.adaptive_array_target = !receiving && !value && !nullable && named_array(declarations(), type) &&
           (placement == OwnerPlacement::region || (!placement && body_.instance.frame.owners.contains(owner)));
-      if (!receiving && !value && !null && initial->view && !initial->prepared_reference &&
+      if (!receiving && !value && nullable && extraction_.reference_product(type) &&
+          !initial->prepared_reference && placement == OwnerPlacement::region) {
+        binding.retained_regional_target = true;
+      } else if (!receiving && !value && !null && initial->view && !initial->prepared_reference &&
           placement == OwnerPlacement::region) {
         const auto &selection = ungrouped_expression(input);
         const auto &selected = body_.instance.operations.at(&selection);
@@ -7284,7 +7287,9 @@ class BodyExtraction {
       }
       if (receiving && supplied_group() && !value && !handed_invocation_owner(owner))
         supplier_lived_receivers_.insert(local.binding);
-      return local_declaration(type, local, value);
+      auto operation = local_declaration(type, local, value);
+      if (null && binding.retained_regional_target) operation.owners.insert(owner);
+      return operation;
     }
 
     OperandUse local_reference_use(const Expression &declaration) const {

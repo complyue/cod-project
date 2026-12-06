@@ -24,7 +24,8 @@ using "./graph/ModuleExportStorage.cod" {
     InterfacePayload { NoInterfacePayload }, AggregateStorage { UnprovedAggregate }
 };
 using "./graph/ModuleExportStorage.cod" InterfaceCallableKind { NoCallableKind };
-using "reuse/vector" { Offers, SavedExtent, VectorCells, vector };
+using "cod/lang" { Reuse, noreuse };
+using "reuse/vector" { SavedExtent, VectorCells, vector };
 using "./graph/ModuleIndex.cod" { VisitId, ModuleIndex, PathVisits, no_visit, CanonicalKeyRange, checked_module_key };
 using "./StringTable.cod" { StringTable, StringEntries, StringBuckets, no_string };
 using "./graph/ModuleIndex.cod" { VisitSlot, VisitSlot { Vacant } };
@@ -55,7 +56,7 @@ using "./semantics/GenericBodyChecking.cod" { GenericBodyOperations, GenericBody
 using "./semantics/GenericTypes.cod" { GenericMethodEntries, GenericMethodEntry, GenericMethodKey, TypeKeys, TypeKey, TypeCategory { UnknownType } }
 
 region GraphRoot {
-    ref reuser:Offers,
+    ref reuser:Reuse,
     ref strings:StringTable,
     ref index:ModuleIndex,
     ref packages:PackageInputs,
@@ -154,7 +155,7 @@ proc write_providers(visits:const vector[VisitSlot, VisitId] in G, keys:const So
 
 func fresh_graph(graph_budget:UInt64, string_limit:UInt64) -> own region :GraphRoot {
     return make region(workspace_limit(graph_budget) -> max_backing_size) preparing:GraphRoot {
-        reuser = make Offers { id <- 0:UInt64; donor = null; retired = null };
+        reuser = make noreuse {};
         strings = make StringTable {
             bytes = make SourceBytes(0:UInt64, 0:UInt8);
             entries = make StringEntries(0:UInt64, raw);
