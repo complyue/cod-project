@@ -10552,17 +10552,17 @@ func stage_reference_sites(names:const NameBindings in B, views:const SuppliedVi
         input <- no_node();
         if (sites[at].event != skipped_operand()) {
             case views[at] of {
-                ScalarSymbolRead { val identity <-, } -> {
-                    references[at].module <- module;
-                    references[at].identity <- identity;
+                ScalarSymbolRead { val contract <-, } -> {
+                    references[at].module <- if (contract.module == 0:UInt64) { module } else { contract.module };
+                    references[at].identity <- contract.identity;
                     (references[at].operation <- make ReadSymbolWord {}):void
                 };
-                ScalarSymbolInstallation { val identity <-, val operand <- input, } -> {
+                ScalarSymbolInstallation { val contract <-, val operand <- input, } -> {
                     scope <- names[at].scope;
                     if (scope >= used || operand >= at || sites[at].delayed_action != no_node() ||
                         sites[at].supplied_body != no_node()) return at;
-                    references[at].module <- module;
-                    references[at].identity <- identity;
+                    references[at].module <- if (contract.module == 0:UInt64) { module } else { contract.module };
+                    references[at].identity <- contract.identity;
                     group <- if (can_continue(sites, operand)) {
                         symbol_installation_group(references, plan, scope, at, used, false)
                     } else { no_node() };

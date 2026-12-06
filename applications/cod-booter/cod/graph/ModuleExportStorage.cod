@@ -11,6 +11,7 @@ export data "C" ModuleExport {
     kind:UInt8,
     # Exception types carry checkedness. Ordinary callable exports mark a
     # declared failure contract that a selected source call must check.
+    # A scalar symbol can mark its proved command-prefix default here.
     checked:UInt8,
     publishing_module:UInt64,
     origin_module:UInt64,
@@ -308,6 +309,8 @@ export data ModuleInterfaceRow {
     storage_locator:bool,
     placement_signature:bool,
     no_user_nominal_exit:bool,
+    path_policy_module:UInt64,
+    path_policy_symbol:UInt64,
 }
 export type InterfaceRow =: UInt64
 export func begins_generic_body(rows:const ModuleInterfaces in I, site:UInt64) -> bool where {const owner I} {
@@ -405,6 +408,8 @@ export func write_interface_header(row:ModuleInterfaceRow in R, defining_module:
     row.storage_locator <- false;
     row.placement_signature <- false;
     row.no_user_nominal_exit <- false;
+    row.path_policy_module <- 0:UInt64;
+    row.path_policy_symbol <- no_node();
     return;
 }
 
@@ -454,6 +459,7 @@ export func write_payload_row(interfaces:ModuleInterfaces in I, row:UInt64, modu
         scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- (NoArrayRead:ArrayReadCompletion); source_numeric_fault <- false; source_writer <- (NoSourceWriter:SourceWriter); object_view <- make NoCallableObjectView {};
         array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
         closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; placement_signature <- false; no_user_nominal_exit <- false;
+        path_policy_module <- 0:UInt64; path_policy_symbol <- no_node();
         array_slot_failures <- make ByteArrayFailures {
             bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
         }
@@ -481,6 +487,7 @@ export func write_object_view(interfaces:ModuleInterfaces in I, at:UInt64, publi
         object_view <- view;
         array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
         closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; placement_signature <- false; no_user_nominal_exit <- false;
+        path_policy_module <- 0:UInt64; path_policy_symbol <- no_node();
         array_slot_failures <- make ByteArrayFailures {
             bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
         }

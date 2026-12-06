@@ -112,7 +112,7 @@ using "./../graph/ModuleExports.cod" {
     native_handle_export, record_export, array_export, nominal_exception_export, callable_export, enum_export, sum_export, ordinary_callable_shape,
     array_slot_callable_shape, named_value_family_shape,
     symbol_export, abstract_type_export, lexical_builder_export, scalar_type_export, aggregate_export_shape, numeric_record_shape,
-    niladic_void_procedure_symbol_shape,
+    niladic_void_procedure_symbol_shape, u64_symbol_shape, enum_symbol_shape, scalar_symbol_shape,
     CheckedSelections, CheckedSelection { SelectedResource }, StagedExportNames, StagedExportUses, SelectionSpelling { SourceSpelling, GraphSpelling },
     checked_selection_site, project_public_import, same_selection_spelling,
     generic_product_export, generic_array_export, generic_callable_export, brand_export, region_schema_export,
@@ -391,6 +391,13 @@ func check_nominal_parent(nodes:const ExprNodes in N, names:const NameBindings i
     reject_declaration(report, form, cyclic_nominal_parent());
 }
 
+func describe_scalar_symbol_type(nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, annotation:UInt64, module:UInt64, used:UInt64, revision:UInt64,
+    payload:DeclaredType in R) -> bool where {const owner N, const owner B, const owner E, owner R} {
+    return describe_type(nodes, names, selected, annotation, module, revision, used, payload) &&
+        (payload.kind == builtin_u64() || payload.kind == enum_type())
+}
+
 func check_type_declaration(nodes:const ExprNodes in N, names:const NameBindings in B,
                             selected:const SelectedExports in E, work:const NameWork in W, interfaces:const ModuleInterfaces in I,
                             interface_used:UInt64, facts:const AggregateFacts in F, form:UInt64, used:UInt64, revision:UInt64,
@@ -407,7 +414,9 @@ func check_type_declaration(nodes:const ExprNodes in N, names:const NameBindings
         return shape
     };
     if (shape == ValueSymbolDeclaration) {
-        if (names[declaration.value_type].kind != builtin_u64())
+        ref payload = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- 0:UInt64 };
+        if (!describe_scalar_symbol_type(nodes, names, selected, declaration.value_type, 0:UInt64,
+            used, revision, payload))
             { reject_declaration(report, declaration.value_type, 212:UInt8); };
         return shape
     };
@@ -1224,6 +1233,7 @@ func check_constructor_arguments(nodes:const ExprNodes in N, names:const NameBin
         scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- NoArrayRead; source_numeric_fault <- false; source_writer <- NoSourceWriter; object_view <- make NoCallableObjectView {};
         array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
         closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; placement_signature <- false; no_user_nominal_exit <- false;
+        path_policy_module <- 0:UInt64; path_policy_symbol <- no_node();
         array_slot_failures <- make ByteArrayFailures {
             bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
         }
@@ -1491,11 +1501,45 @@ func trace_installed_handle(nodes:const ExprNodes in N, names:const NameBindings
     return false
 }
 
+func scalar_symbol_contract(nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, name:UInt64, used:UInt64, revision:UInt64,
+    contract:ScalarSymbolContract in R) -> bool where {const owner N, const owner B, const owner E, owner R} {
+    val definition <- names[name].declaration;
+    if (definition >= used) return false;
+    if (names[name].kind == value_symbol_binding()) {
+        ref declaration = make DeclarationSites {
+            name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
+            index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
+        };
+        ref payload = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- 0:UInt64 };
+        if (inspect_declaration(nodes, revision, used, definition, declaration) != ValueSymbolDeclaration ||
+            !describe_scalar_symbol_type(nodes, names, selected, declaration.value_type, 0:UInt64, used, revision,
+                payload)) return false;
+        contract.module <- 0:UInt64;
+        contract.identity <- definition;
+        contract.command_default <- false;
+        contract.payload.kind <- payload.kind;
+        contract.payload.defining_module <- payload.defining_module;
+        contract.payload.identity <- payload.identity;
+        return true
+    };
+    if (names[name].kind != symbolic_selection() || selected[definition:AstRow].kind != symbol_export()) return false;
+    val shape <- selected[definition:AstRow].shape;
+    if (!scalar_symbol_shape(shape)) return false;
+    contract.module <- selected[definition:AstRow].origin_module;
+    contract.identity <- selected[definition:AstRow].identity;
+    contract.command_default <- selected[definition:AstRow].checked != 0:UInt8;
+    contract.payload.kind <- if (shape == enum_symbol_shape()) { enum_type() } else { builtin_u64() };
+    contract.payload.defining_module <- selected[definition:AstRow].owner_module;
+    contract.payload.identity <- selected[definition:AstRow].owner_identity;
+    return true
+}
+
 func check_effect_installation(nodes:const ExprNodes in N, names:const NameBindings in B,
                                selected:const SelectedExports in E, work:NameWork in W,
-                               views:SuppliedViews in V,
+                               views:SuppliedViews in V, contract:ScalarSymbolContract in Q,
                                at:UInt64, used:UInt64, revision:UInt64, report:NativeDeclarationResult in R) -> bool
-    where {const owner N, const owner B, const owner E, owner W, owner V, owner R} {
+    where {const owner N, const owner B, const owner E, owner W, owner V, owner Q, owner R} {
     return case nodes[at:AstRow] of {
         (Vacant) -> { return false; };
         (Occupied { val syntax <- node, }) -> {
@@ -1514,9 +1558,9 @@ func check_effect_installation(nodes:const ExprNodes in N, names:const NameBindi
                         reject_declaration(report, at, mismatched_symbol_installation());
                         return false;
                     };
-                    if (names[name.index].kind == value_symbol_binding()) {
+                    if (scalar_symbol_contract(nodes, names, selected, name.index, used, revision, contract)) {
                         views[at] <- make ScalarSymbolInstallation {
-                            identity <- names[name.index].declaration; input <- acquisition.index
+                            contract <- contract; input <- acquisition.index
                         };
                         return true
                     };
@@ -1537,6 +1581,10 @@ func check_handle_expressions(nodes:const ExprNodes in N, names:const NameBindin
                               report:NativeDeclarationResult in R) -> bool
     where {const owner N, const owner B, const owner E, owner W, owner V, owner R} {
     ref local = make BoundHandleSites { binding <- no_node(); initializer <- no_node(); readonly <- false; };
+    ref contract = make ScalarSymbolContract {
+        module <- 0:UInt64; identity <- 0:UInt64; command_default <- false;
+        payload <- make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- 0:UInt64 }
+    };
     val local_mode <- InvalidHandleBinding;
     for (at in 0:UInt64 .. used) {
         local_mode <- inspect_handle_binding(nodes, revision, used, at, local);
@@ -1547,12 +1595,14 @@ func check_handle_expressions(nodes:const ExprNodes in N, names:const NameBindin
         if (local_mode == OwnHandleBinding &&
             !attach_handle_acquisition(nodes, names, selected, work, at, local.initializer, no_node(), used, revision, report))
             return false;
-        if (names[at].kind == value_symbol_binding() && names[at].scope < used &&
-            name_syntax(nodes, used, at) == SymbolicName) {
-            views[at] <- make ScalarSymbolRead { identity <- names[at].declaration };
-            (work[at].value_kind <- builtin_u64()):void
+        if (names[at].scope < used && name_syntax(nodes, used, at) == SymbolicName &&
+            scalar_symbol_contract(nodes, names, selected, at, used, revision, contract)) {
+            views[at] <- make ScalarSymbolRead { contract <- contract };
+            work[at].value_kind <- contract.payload.kind;
+            work[at].value_module <- contract.payload.defining_module;
+            (work[at].value_identity <- contract.payload.identity):void
         };
-        if (!check_effect_installation(nodes, names, selected, work, views,
+        if (!check_effect_installation(nodes, names, selected, work, views, contract,
             at, used, revision, report)) return false;
     };
     ref acquired = make HandleConstructionSites { marker <- no_node(); arguments <- no_node(); actual_owner <- no_node(); };
@@ -1712,6 +1762,13 @@ export data NamedArraySchema {
 
 export data ManagedClaimRecipe { first:UInt64, body:UInt64, past:UInt64, owner_role:UInt64, }
 
+export data ScalarSymbolContract {
+    module:UInt64,
+    identity:UInt64,
+    command_default:bool,
+    payload:DeclaredType,
+}
+
 export data SuppliedView =
     NoSuppliedView {} |
     BrandedArraySchema { element:DeclaredType, index:ArrayIndexDomain, } |
@@ -1757,8 +1814,8 @@ export data SuppliedView =
     BoundNativeHere { supplier:UInt64, actual_owner:UInt64, offers:UInt64, first:UInt64, arity:UInt64, } |
     PreparedObjectNativeHere { header:UInt64, supplier:UInt64, actual_owner:UInt64,
         formal:UInt64, offers:UInt64, width:UInt64, native_supplier_group:bool, first:UInt64, arity:UInt64, } |
-    ScalarSymbolRead { identity:UInt64, } |
-    ScalarSymbolInstallation { identity:UInt64, input:UInt64, } |
+    ScalarSymbolRead { contract:ScalarSymbolContract, } |
+    ScalarSymbolInstallation { contract:ScalarSymbolContract, input:UInt64, } |
     BoundHandleLoan { marker:UInt64, owner_site:UInt64, readonly:bool, } |
     BoundHandleSymbolRead {
         symbol_module:UInt64, symbol_identity:UInt64, type_module:UInt64, type_identity:UInt64, owner_site:UInt64,
@@ -5240,6 +5297,7 @@ func check_local_here(nodes:const ExprNodes in N, names:const NameBindings in B,
         scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- NoArrayRead; source_numeric_fault <- false; source_writer <- NoSourceWriter; object_view <- make NoCallableObjectView {};
         array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
         closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; placement_signature <- false; no_user_nominal_exit <- false;
+        path_policy_module <- 0:UInt64; path_policy_symbol <- no_node();
         array_slot_failures <- make ByteArrayFailures {
             bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
         }
@@ -7229,6 +7287,7 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
             scalar_object_body <- false; scalar_source_body <- false; array_read_completion <- NoArrayRead; source_numeric_fault <- false; source_writer <- NoSourceWriter; object_view <- make NoCallableObjectView {};
             array_slot_checked <- false; slot_target_invariant <- false; source_allocates <- false;
             closed_member_parameter <- false; regional_owner_required <- false; storage_locator <- false; placement_signature <- false; no_user_nominal_exit <- false;
+            path_policy_module <- 0:UInt64; path_policy_symbol <- no_node();
             array_slot_failures <- make ByteArrayFailures {
                 bounds <- false; out_of_memory <- false; region_capacity <- false; invalid_capacity <- false
             }
@@ -9382,6 +9441,17 @@ func publish_declaration(nodes:const ExprNodes in N, names:const NameBindings in
         index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false;
     };
     val shape <- inspect_declaration(nodes, revision, used, target, declaration);
+    if (kind == value_symbol_binding()) {
+        ref payload = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- 0:UInt64 };
+        if (shape != ValueSymbolDeclaration ||
+            !describe_scalar_symbol_type(nodes, names, selected, declaration.value_type, publication.module_identity,
+                used, revision, payload)) return false;
+        exports[at:ExportRow].kind <- symbol_export();
+        exports[at:ExportRow].shape <- if (payload.kind == enum_type()) { enum_symbol_shape() } else { u64_symbol_shape() };
+        exports[at:ExportRow].owner_module <- payload.defining_module;
+        exports[at:ExportRow].owner_identity <- payload.identity;
+        return true
+    };
     if (kind == named_region_schema()) {
         if (shape != NamedRegion) return false;
         (exports[at:ExportRow].kind <- region_schema_export()):void;

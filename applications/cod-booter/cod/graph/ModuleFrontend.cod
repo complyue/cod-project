@@ -57,7 +57,7 @@ using "./../semantics/DeclarationDemand.cod" { DeclarationDemand, DeclarationDem
 using "./../syntax" { FrontendResult, ParseResult };
 using "./ModuleExports.cod" {
     SelectedExports, exception_type_export, error_root_identity, CheckedSelections, symbol_export, sum_export,
-    niladic_void_procedure_symbol_shape,
+    niladic_void_procedure_symbol_shape, scalar_symbol_shape,
 };
 using "./../semantics/NameResolution.cod" {
     protected_symbol_name, unsupported_procedure_symbol, unsupported_scoped_procedure,
@@ -114,6 +114,7 @@ export data ModuleBindingResult {
     requires_operand_checks:bool,
     has_host_callables:bool,
     has_scalar_symbols:bool,
+    path_default_site:UInt64,
     has_deferred_catch:bool,
     has_source_bodies:bool,
     has_closed_application:bool,
@@ -684,6 +685,11 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
     val procedure_diagnostic <- 0:UInt8;
     val scope <- no_node();
     for (at in 0:UInt64 .. used) {
+        if (!result.has_scalar_symbols && selected[at:AstRow].kind == symbol_export() &&
+            scalar_symbol_shape(selected[at:AstRow].shape)) {
+            result.has_scalar_symbols <- true;
+            (result.requires_operand_checks <- true):void
+        };
         if (!emit_object && !result.has_source_bodies &&
             bound_source_body(nodes, bindings, revision, used, at, local_callable)) {
             (result.has_source_bodies <- true):void
@@ -808,7 +814,8 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
     result.first_scoped <- first_scoped;
     result.requires_operand_checks <- result.requires_operand_checks || first_scoped != no_node();
     result.has_closed_application <- names.has_closed_application;
-    if (!emit_object || first_extended_declaration(nodes, work, result.frontend.tree, false) != no_node() ||
+    if (!emit_object || result.has_scalar_symbols ||
+        first_extended_declaration(nodes, work, result.frontend.tree, false) != no_node() ||
         uses_native_boundary(nodes, result.frontend.tree.used)) {
         ref declarations = make NativeDeclarationResult { diagnostic <- 0:UInt8; node <- no_node(); source_interface_rows <- no_node() };
         if (!check_native_declarations(source, nodes, bindings, work, selected, interfaces, interface_used,
