@@ -2,6 +2,8 @@
 
 ## Design authority
 
+R238 applies the user’s [review order for the booter sprint](../CHANGELOG.md#h-booter-sprint-contract-review-20261206) to [P-876](DesignAuthorityRegistry.md#p-876). R237 is **continued** for complete-feature delivery and mainline autonomy. Design uses existing handoffs and material milestones to check the implementation choice against the current contract and its consumer.
+
 R237 applies the user’s [sprint delivery direction](../CHANGELOG.md#h-feature-delivery-throughput-20261206) to [work packages for complete features](#work-packages-for-complete-features). R236 and [D-ARCH-REVIEW](DesignAuthorityRegistry.md#d-arch-review) are **continued** for design authority, mainline delivery and the correctness of supported programs. [P-876](DesignAuthorityRegistry.md#p-876)
 
 R236 applies the [CoD implementation rule](#choosing-cod-or-native-code) to the booter, its libraries and production compiler under [P-859](DesignAuthorityRegistry.md#p-859). R235 and P-593/P-594 are **continued** for seed-private C++, host operations and CoD-defined native interfaces. The Reuse manager and indexed source revision establish the first two migration boundaries. [User decision](../CHANGELOG.md#h-cod-first-implementation-20261204)
@@ -593,6 +595,10 @@ Choose a small set of whole workloads that together demonstrate the feature, inc
 For example, the module index needs its bundled vector to grow with the captured manager, preserve the initialized visit prefix and publish each new row before exposing its ID. Its raw spare tail, manager selection and backing handoff belong to that delivery. For a different consumer, validation of a logical module suffix belongs with the multi-root resolver that uses it for probes and diagnostics. [Visit-vector acceptance](../applications/cod-booter/docs/ModuleGraph.md#checking-growth-of-the-module-visit-vector) · [Package path acceptance](../applications/cod-booter/docs/ModuleGraph.md#using-bundled-filesystem-paths)
 
 Design identifies the consuming feature when handing off a correction and checks the open acceptance conditions when reviewing a milestone. If related fixes have become independent deliveries, or repeated verification is holding up the same consumer, design asks mainline to regroup them. Mainline retains ownership of the implementation sequence and publication boundaries. [Design review responsibilities](#design-review-and-delivery-responsibilities)
+
+At these reviews, inspect how the current contract and the real caller informed the choice of code. Before coding during the booter sprint, mainline checks that the governing specification still applies under the latest confirmed design. It assesses whether the existing implementation serves the source operation, considers a coherent refactor that improves the code, then decides which parts merit reuse as written. Patch size is secondary. When a surprising prerequisite appears or the approach changes, repeat the check. If a proposed dependency arises from an early implementation limit, design asks which source operation needs it and what observable result would fail without it. Raise drift promptly within the same work package.
+
+The fulfillment catalog binds occurrences A, F, B, F to sheets in one owner. Its vector grows by copying the initialized prefix into new disjoint slots of the same layout. The direct `memcpy` preserves both offsets for F. After writing 41 to F itself, fresh lookups of both occurrences must each read 41. Review the actual growth emission and that result. General write-through transfer into a referenced sheet serves a different source operation and remains outside this growth dependency. [Bulk prefix contract](ConstructionAndAcquisition.md#bulk-initialization-of-a-vector-prefix)
 
 ### Pull request authorization and design evidence
 
