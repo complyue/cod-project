@@ -18,6 +18,18 @@ export func path_prefix_size(base:const PathBytes in B, first:UInt64, past:UInt6
     return count + 1:UInt64
 }
 
+export func parent_path_past(path:const PathBytes in P, first:UInt64, past:UInt64)
+    -> UInt64 where {const owner P} {
+    if (first >= past || past > path.size || past - first == 1:UInt64 ||
+        path[first] != separator()) return first;
+    val at <- past;
+    for (step in first + 1:UInt64 .. past) {
+        at <- at - 1:UInt64;
+        if (path[at] == separator()) return at
+    };
+    return first + 1:UInt64
+}
+
 # Leave one byte available to a consumer that needs a C terminator.
 export func measure_path_join(base:const PathBytes in B, first:UInt64, past:UInt64,
     tail:const PathBytes in T, start:UInt64, end:UInt64, absolute:bool)

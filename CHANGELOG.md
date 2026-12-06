@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Share host path composition and lend sealed source bytes
+
+<a id="k-shared-host-input-20261205"></a>
+**K-SHARED-HOST-INPUT-20261205.** Importer-relative module paths now use the shared CoD path renderer and the importer's canonical graph key. Linked package and graph controls retain symlink identity, package precedence, the 8 MiB stack depth boundary, and previous outputs on rejection. On Linux the scoped source revision can map an opened file with write, grow and shrink seals. The linked parser and diagnostics borrow the actual mapping and report the same positions as an owned read, including EOF and empty input. Unsealed and future-write-only inputs still use owned reads. Mapping and index allocation failures preserve the OS error and previous outputs and release the acquired resources. [Source acquisition](applications/cod-booter/docs/ModuleGraph.md#acquiring-an-indexed-source-revision-in-cod) · [Module paths](applications/cod-booter/docs/ModuleGraph.md#using-bundled-filesystem-paths)
+
 ## 2026-12-05 — Join typed filesystem paths into the caller scope
 
 <a id="k-bundled-path-composition-20261205"></a>

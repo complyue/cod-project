@@ -1,3 +1,7 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 #include "path_owner.h"
 
 #include "cod_source.h"
@@ -74,6 +78,19 @@ void cod_native_SourceFile_destroy_impl(uint64_t resource) {
   free(file);
 }
 
+cod_native_status cod_native_source_file_is_sealed_impl(cod_native_SourceFile_borrow loan, uint64_t *result) {
+  const source_file *file = selected_file(loan);
+  if (!file) return COD_NATIVE_BOUNDARY_ERROR;
+#if defined(__linux__)
+  const int required = F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK;
+  const int seals = fcntl(file->file.descriptor, F_GET_SEALS);
+  *result = seals >= 0 && (seals & required) == required;
+#else
+  *result = 0;
+#endif
+  return COD_NATIVE_OK;
+}
+
 cod_native_status cod_native_inspect_source_file_impl(cod_native_SourceFile_borrow loan, uint64_t *result) {
   source_file *file = selected_file(loan);
   if (!file) return COD_NATIVE_BOUNDARY_ERROR;
@@ -107,7 +124,7 @@ cod_native_status cod_native_source_file_modified_low_impl(cod_native_SourceFile
 cod_native_status cod_native_allocate_source_bytes_impl(cod_native_SourceRevision_borrow loan, uint64_t size,
                                                           uint64_t *result) {
   cod_source_revision *revision = selected_revision(loan);
-  if (!revision || revision->view.bytes || revision->line_storage.bytes) return COD_NATIVE_BOUNDARY_ERROR;
+  if (!revision || revision->backing != COD_SOURCE_UNACQUIRED) return COD_NATIVE_BOUNDARY_ERROR;
   if (size > (uint64_t)PTRDIFF_MAX) {
     *result = source_error_number((cod_source_error){COD_SOURCE_TOO_LARGE, 0});
     return COD_NATIVE_OK;
@@ -119,8 +136,37 @@ cod_native_status cod_native_allocate_source_bytes_impl(cod_native_SourceRevisio
   }
   revision->view.bytes = bytes;
   revision->view.size = (size_t)size;
+  revision->backing = COD_SOURCE_OWNED;
   *result = 0;
   return COD_NATIVE_OK;
+}
+
+/* CoD checks seals before inspecting the size on this same live descriptor. */
+cod_native_status cod_native_map_source_bytes_impl(cod_native_SourceFile_borrow input,
+                                                   cod_native_SourceRevision_borrow target, uint64_t *result) {
+  const source_file *file = selected_file(input);
+  cod_source_revision *revision = selected_revision(target);
+  if (!file || !revision || revision->backing != COD_SOURCE_UNACQUIRED) return COD_NATIVE_BOUNDARY_ERROR;
+#if defined(__linux__)
+  const size_t size = file->info.size;
+  const unsigned char *bytes = NULL;
+  if (size) {
+    void *mapping = mmap(NULL, size, PROT_READ, MAP_PRIVATE, file->file.descriptor, 0);
+    if (mapping == MAP_FAILED) {
+      *result = errno;
+      return COD_NATIVE_OK;
+    }
+    bytes = mapping;
+  }
+  revision->view.bytes = bytes;
+  revision->view.size = size;
+  revision->backing = COD_SOURCE_MAPPED;
+  *result = 0;
+  return COD_NATIVE_OK;
+#else
+  (void)result;
+  return COD_NATIVE_BOUNDARY_ERROR;
+#endif
 }
 
 cod_native_status cod_native_read_source_bytes_impl(cod_native_SourceFile_borrow input,
@@ -128,7 +174,7 @@ cod_native_status cod_native_read_source_bytes_impl(cod_native_SourceFile_borrow
                                                       uint64_t offset, uint64_t *result) {
   source_file *file = selected_file(input);
   cod_source_revision *revision = selected_revision(target);
-  if (!file || !revision || !revision->view.bytes || revision->line_storage.bytes ||
+  if (!file || !revision || revision->backing != COD_SOURCE_OWNED || revision->line_storage.bytes ||
       offset >= revision->view.size) return COD_NATIVE_BOUNDARY_ERROR;
   unsigned char *buffer = (unsigned char *)revision->view.bytes;
   cod_source_error error = {COD_SOURCE_OK, 0};
@@ -163,7 +209,8 @@ cod_native_status cod_native_publish_source_revision_impl(cod_native_SourceRevis
 cod_native_status cod_native_source_index_allocate_impl(cod_native_SourceRevision_borrow pending, uint64_t count,
                                                        uint64_t *error) {
   cod_source_revision *source = selected_revision(pending);
-  if (!source || source->line_storage.bytes || !count) return COD_NATIVE_BOUNDARY_ERROR;
+  if (!source || source->backing == COD_SOURCE_UNACQUIRED || source->line_storage.bytes || !count)
+    return COD_NATIVE_BOUNDARY_ERROR;
   cod_source_status status = count > (uint64_t)PTRDIFF_MAX ? COD_SOURCE_TOO_LARGE :
       cod_source_reserve_lines(source, (size_t)count);
   /* The callback receives a writable loan of initialized numeric rows. */

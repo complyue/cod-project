@@ -1,7 +1,7 @@
 using "./NativeSource.cod" {
-    Path, SourceRevision, SourceFile, SourceOpenException, inspect_source_file, source_file_size,
+    Path, SourceRevision, SourceFile, SourceOpenException, source_file_is_sealed, inspect_source_file, source_file_size,
     source_file_modified_high, source_file_modified_low, allocate_source_bytes, read_source_bytes,
-    source_file_received, source_changed_error, publish_source_revision,
+    source_file_received, source_changed_error, map_source_bytes, publish_source_revision,
     source_index_bytes, source_index_allocate, source_index_fill,
 };
 using "./SourceStorage.cod" { SourceBytes, SourceLines };
@@ -66,11 +66,13 @@ proc fill_source_bytes(handle file:SourceFile in F, handle revision:SourceRevisi
     return 0:UInt64
 }
 
-proc read_editable_source(handle revision:SourceRevision in S, handle path:Path in P)
+proc acquire_source_bytes(handle revision:SourceRevision in S, handle path:Path in P)
     -> UInt64 throws SourceOpenException where {owner S, const owner P} {
     own handle file:SourceFile <- make own handle SourceFile(path);
+    val sealed <- source_file_is_sealed(file);
     val inspected <- inspect_source_file(file);
     if (inspected != 0:UInt64) return inspected;
+    if (sealed != 0:UInt64) return map_source_bytes(file, revision);
     val size <- source_file_size(file);
     val modified_high <- source_file_modified_high(file);
     val modified_low <- source_file_modified_low(file);
@@ -88,8 +90,8 @@ proc read_editable_source(handle revision:SourceRevision in S, handle path:Path 
 
 export proc prepare_source_revision(handle revision:SourceRevision in S, handle path:Path in P)
     -> void throws SourceOpenException where {owner S, const owner P} {
-    val read_error <- read_editable_source(revision, path);
-    if (read_error != 0:UInt64) { throw SourceOpenException { os_error <- read_error } };
+    val acquisition_error <- acquire_source_bytes(revision, path);
+    if (acquisition_error != 0:UInt64) { throw SourceOpenException { os_error <- acquisition_error } };
     val index_error <- build_source_index(revision);
     if (index_error != 0:UInt64) { throw SourceOpenException { os_error <- index_error } };
     publish_source_revision(revision):void

@@ -63,39 +63,6 @@ cod_native_status cod_native_prepare_root_impl(cod_native_PathOwner_borrow loan,
     return COD_NATIVE_OK;
 }
 
-static int prepare_child(cod_booter_path_owner *destination, const cod_booter_path_owner *parent,
-                         cod_native_prepare_child_view2 decoded, uint64_t used) {
-    const uint8_t *decoded_bytes = cod_native_prepare_child_view2_data(decoded);
-    if (destination->state != COD_BOOTER_PATH_EMPTY || parent->state != COD_BOOTER_PATH_CANONICAL ||
-        !used || used > decoded.count || !decoded_bytes || used >= (uint64_t)PTRDIFF_MAX) return EINVAL;
-    const size_t length = (size_t)used;
-    if (memchr(decoded_bytes, 0, length)) return EINVAL;
-    size_t prefix = 0;
-    if (decoded_bytes[0] != '/') {
-        const char *separator = strrchr(parent->bytes, '/');
-        if (!separator) return EINVAL;
-        prefix = (size_t)(separator - parent->bytes) + 1;
-    }
-    if (prefix > (size_t)PTRDIFF_MAX - length - 1) return EOVERFLOW;
-    char *path = malloc(prefix + length + 1);
-    if (!path) return ENOMEM;
-    memcpy(path, parent->bytes, prefix);
-    memcpy(path + prefix, decoded_bytes, length);
-    path[prefix + length] = 0;
-    const int error = publish_canonical(destination, path);
-    free(path);
-    return error;
-}
-
-cod_native_status cod_native_prepare_child_impl(cod_native_PathOwner_borrow loan, cod_native_Path_borrow base,
-                                                cod_native_prepare_child_view2 decoded, uint64_t used, uint64_t *result) {
-    cod_booter_path_owner *destination = path_owner(loan);
-    const cod_booter_path_owner *parent = cod_booter_path_selected(base);
-    if (!destination || !parent) return COD_NATIVE_BOUNDARY_ERROR;
-    *result = (uint64_t)prepare_child(destination, parent, decoded, used);
-    return COD_NATIVE_OK;
-}
-
 static const char *candidate_path(const uint8_t *bytes, uint64_t count, uint64_t used) {
     if (!bytes || !used || used >= count || used >= (uint64_t)PTRDIFF_MAX ||
         bytes[0] != '/' || bytes[used] != 0 || memchr(bytes, 0, (size_t)used)) return NULL;
