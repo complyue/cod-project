@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-06 — Reuse returned nodes in the installed deque
+
+<a id="k-installed-deque-managed-links-20261206"></a>
+**K-INSTALLED-DEQUE-MANAGED-LINKS-20261206.** The [installed deque](https://github.com/complyue/cod-project/blob/8cb2fd9ce28c46caa8e4d9e1e58405d78a5131e3/applications/cod-booter/cod/Deque/__modu__.cod) captures a registered manager at niladic construction. Both pushes acquire a fixed node through that manager before initializing the item and linking the node. The six compiler callers register a lexical `noreuse` root. The checked lexical stack returns 291317 with a detached item read after another push. The regional caller retains its manager across root rebinding. At each width it returns 172931 with a wide budget and 1729 when the final push is refused, after the preceding push succeeds with a fitting returned extent. The same budget with `noreuse` refuses that preceding push. A missing required root is diagnosed and preserves the prior object. [P-878](design/DesignAuthorityRegistry.md#p-878) · [P-879](design/DesignAuthorityRegistry.md#p-879)
+
+## 2026-12-06 — Link ordinary collection membership calls
+
+<a id="k-ordinary-membership-calls-20261206"></a>
+**K-ORDINARY-MEMBERSHIP-CALLS-20261206.** The seed and booter implement the ordinary CoD `contains` route for `in` and `not in`. The checked reader prepares the key before the collection and preserves the selected ordinary call's formal order. A renamed import distinguishes a present zero from a miss. The linked preparation trace returns 12, 112, 201 and 212. A non-Boolean result is diagnosed with the prior object intact. The native adapter route with a separate argument schedule receives a located implementation diagnostic. The [catalog interfaces and providers](design/CollectionsAndBuiltinContainers.md#first-interface-review-the-fulfillment-catalog) remain their own delivery. [P-868](design/DesignAuthorityRegistry.md#p-868)
+
 ## 2026-12-06 — Carry outstanding effect requirements to the entry
 
 <a id="k-effect-propagation-at-entry-20261206"></a>
