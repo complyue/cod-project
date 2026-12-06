@@ -796,11 +796,21 @@ class BodyExtraction {
     ReplayInput input;
     std::map<size_t, CallCompletions::Guard> unresolved_supplies;
   };
+  struct ManagerScope {
+    Allocator owner;
+    std::set<size_t> claims;
+    size_t first_call, past_call;
+    size_t first_allocation, past_allocation;
+  };
   struct BoundBody {
     CheckedInstance instance;
     OwnerPlacements input_placements;
     std::set<size_t> allocations;
     std::vector<BoundCall> calls;
+    std::vector<const Expression *> managed_allocations;
+    // Inner scopes are completed before the enclosing scope.
+    std::vector<ManagerScope> manager_scopes;
+    std::set<size_t> inherited_claim_calls;
     std::vector<ReplayCall> replay_calls;
     std::vector<BoundHereInvocation> here_invocations;
     std::vector<size_t> here_exit_calls;
@@ -6500,6 +6510,7 @@ class BodyExtraction {
         OrdinaryLoans loans;
       };
       std::vector<PreparedClaim> prepared;
+      std::set<size_t> scope_claims;
       for (const auto id : claims) {
         const auto &declaration = extraction_.method(id);
         const auto receiver = declaration.parameters.front();
@@ -6518,11 +6529,20 @@ class BodyExtraction {
         }();
         if (op.arguments.empty()) op.arguments = {argument, {ArgumentMode::value, Type::uint64}};
         prepared.push_back({method, declarations().schemas.at(receiver.identity).concrete_discriminator, std::move(loans)});
+        scope_claims.insert(id);
       }
       if (prepared.empty()) implementation_gap(manager.at, "no managed acquisition for the selected manager type");
       op.argument_sources = std::vector<const Expression *>{&manager, &count};
-      if (std::get<OperandCompletion>(bind_array_operand(count, Type::uint64, true, nullptr)) == OperandCompletion::abrupt)
+      const auto first_call = body_.calls.size();
+      const auto first_allocation = body_.managed_allocations.size();
+      const auto complete_scope = [&] {
+        body_.manager_scopes.push_back({*allocator, std::move(scope_claims), first_call, body_.calls.size(),
+                                       first_allocation, body_.managed_allocations.size()});
+      };
+      if (std::get<OperandCompletion>(bind_array_operand(count, Type::uint64, true, nullptr)) == OperandCompletion::abrupt) {
+        complete_scope();
         return abrupt_place(std::move(op));
+      }
       std::vector<CheckedOperation::ManagedClaimArm> dispatch;
       for (auto &arm : prepared) {
         const auto callee = extraction_.demand_direct_body(arm.method, manager.at, std::move(arm.loans.placements));
@@ -6534,10 +6554,10 @@ class BodyExtraction {
       }
       if (abstract) op.managed_claim_dispatch = std::make_shared<const std::vector<CheckedOperation::ManagedClaimArm>>(std::move(dispatch));
       const auto &element = declarations().arrays.at(type.identity).element;
-      if (op.readiness != PayloadReadiness::raw_elements &&
-          std::get<OperandCompletion>(bind_array_operand(fill, element, false, nullptr)) == OperandCompletion::abrupt)
-        return abrupt_place(std::move(op));
-      return op;
+      const bool fills = op.readiness == PayloadReadiness::raw_elements ||
+          std::get<OperandCompletion>(bind_array_operand(fill, element, false, nullptr)) != OperandCompletion::abrupt;
+      complete_scope();
+      return fills ? std::move(op) : abrupt_place(std::move(op));
     }
 
     CheckedOperation make_array(const Expression &expr, const Type &type, ConstructionBinding *binding,
@@ -11796,13 +11816,13 @@ class BodyExtraction {
       }
     }
 
-    static void record_extent_allocation(BoundBody &body, const CheckedOperation &operation) {
+    static void record_extent_allocation(BoundBody &body, const Expression &site, const CheckedOperation &operation) {
       const auto &allocator = operation.extent_allocator;
       // Arrays and text prepare their operands before allocation. A scalar
       // reserves before running its initializer, even if the latter throws.
-      if (allocator && allocator->kind == Allocator::input &&
-          (operation.type != Type::never || scalar_type(operation.operand_type)))
-        body.allocations.insert(allocator->place);
+      if (!allocator || (operation.type == Type::never && !scalar_type(operation.operand_type))) return;
+      if (allocator->kind == Allocator::input) body.allocations.insert(allocator->place);
+      if (!site.construction_reuser) body.managed_allocations.push_back(&site);
     }
 
     void record_replay_departure(ReplayCompletion completion, ReplayPaths paths) {
@@ -12203,7 +12223,7 @@ class BodyExtraction {
           (expr.kind == Kind::transfer && use != OperandUse::bits_initializer) ||
           op.builtin == BuiltinOperation::array_transfer)) note_case_guard_write();
       observe_replay_completion(expr, op, prepared_defer, use);
-      if (expr.kind == Kind::make_object) record_extent_allocation(body_, op);
+      if (expr.kind == Kind::make_object) record_extent_allocation(body_, expr, op);
       if (op.symbol) {
         if (expr.kind == Kind::symbol || expr.kind == Kind::touch) record_symbol_need(*op.symbol);
         if ((expr.kind == Kind::effect || expr.kind == Kind::procedure_effect) &&
@@ -12543,7 +12563,7 @@ class BodyExtraction {
             ? apply_operand_call(extraction, body, *recipe.site, *call, std::move(values[i]))
             : std::move(values[i].operation);
         if (const auto *construction = std::get_if<PreparedConstruction>(&recipe.inputs)) {
-          record_extent_allocation(body, operation);
+          record_extent_allocation(body, *recipe.site, operation);
           if (const auto *fields = std::get_if<PendingFieldWrites>(&construction->operands); fields && fields->initializer)
             operation = apply_initializer(extraction, body, *recipe.site, *fields->initializer,
                                           {std::move(operation), values[i].method});
@@ -13263,6 +13283,136 @@ class BodyExtraction {
     const auto &target = *bodies_[call.callee].outline;
     const auto owner = target.owners.at(role).value();
     return owner ? Allocator{Allocator::input, null_target - 1 - owner} : Allocator{Allocator::lexical};
+  }
+
+  bool may_share_manager(const BoundBody &body, const Allocator &left, const Allocator &right) const {
+    if (left == right) return true;
+    if (left.kind != Allocator::input || right.kind != Allocator::input) return false;
+    const auto facts = owner_facts(body);
+    const auto left_placement = facts.owner_placement(input_owner(left.place));
+    const auto right_placement = facts.owner_placement(input_owner(right.place));
+    return (!left_placement || *left_placement == OwnerPlacement::region) &&
+           (!right_placement || *right_placement == OwnerPlacement::region);
+  }
+
+  bool collect_local_manager_claims(const BoundBody &body, const Allocator &owner,
+                                    size_t ordinal, bool allocation, std::set<size_t> &claims) const {
+    // Inner selections appear first. A different input role can share the
+    // controller, but only an exact role proves the incoming link shadowed.
+    for (const auto &scope : body.manager_scopes) {
+      const auto first = allocation ? scope.first_allocation : scope.first_call;
+      const auto past = allocation ? scope.past_allocation : scope.past_call;
+      if (ordinal < first || ordinal >= past || !may_share_manager(body, scope.owner, owner)) continue;
+      claims.insert(scope.claims.begin(), scope.claims.end());
+      if (scope.owner == owner) return true;
+    }
+    return false;
+  }
+
+  struct ManagerReach {
+    using Input = std::pair<size_t, Allocator>;
+    size_t completed = 0;
+    std::map<Input, std::set<size_t>> known;
+    std::deque<std::pair<Input, size_t>> pending;
+
+    void enter(size_t callee, size_t role, size_t claim) {
+      const Input input{callee, {Allocator::input, role}};
+      if (known[input].insert(claim).second) pending.emplace_back(input, claim);
+    }
+  };
+
+  template <typename Pass>
+  void visit_manager_input(const BoundCall &call, Pass pass) const {
+    for (const auto &[formal, _] : bodies_[call.callee].instance.frame.owners) {
+      const auto role = null_target - 1 - formal;
+      if (const auto owner = call_allocator(call, role)) pass(role, *owner);
+    }
+  }
+
+  void prepare_inherited_claim(BoundBody &body, size_t allocation, size_t claim, ManagerReach &reach) {
+    const auto *site = body.managed_allocations[allocation];
+    auto &op = body.instance.operations.at(site);
+    const auto type = op.operand_type;
+    if (type.kind != Type::array)
+      implementation_gap(site->at, "an inherited managed acquisition for this construction shape");
+    const auto &definition = method(claim);
+    const auto concrete = definition.parameters.front().identity;
+    const auto discriminator = declarations_.declarations_.schemas.at(concrete).concrete_discriminator;
+    const auto closed = definition.type_parameters.empty() ? claim :
+        specialize(claim, std::span{definition.result.type->target.get(), 1}, std::span{&type, 1}, site->at);
+    if (*method(closed).result.type->target != type)
+      implementation_gap(site->at, "the inherited manager has no linked claim for the requested array");
+    const auto callee = demand_direct_body(closed, site->at, {{input_owner(0), OwnerPlacement::region}});
+    auto arms = op.managed_claim_dispatch ? *op.managed_claim_dispatch
+                                         : std::vector<CheckedOperation::ManagedClaimArm>{};
+    const auto prior = std::ranges::find(arms, discriminator, &CheckedOperation::ManagedClaimArm::discriminator);
+    if (prior != arms.end()) {
+      if (prior->callee != callee)
+        implementation_gap(site->at, "inherited interpretations select different claims for this manager");
+      return;
+    }
+    arms.push_back({discriminator, callee});
+    op.managed_claim_dispatch = std::make_shared<const std::vector<CheckedOperation::ManagedClaimArm>>(std::move(arms));
+    const auto owner = op.extent_allocator.value();
+    body.inherited_claim_calls.insert(body.calls.size());
+    body.calls.push_back({site, callee, {{0, owner}}});
+    // The selected claim itself runs under this binding, including its
+    // bookkeeping allocations. A fit miss bypasses only the direct reserve.
+    reach.enter(callee, 0, claim);
+  }
+
+  bool prepare_inherited_managers(ManagerReach &reach) {
+    const auto ready = bodies_.size();
+    // Newly checked bodies seed written selections once. Later rounds
+    // consume only new (body, input role, claim) facts and newly demanded bodies.
+    for (; reach.completed < ready; ++reach.completed) {
+      auto &body = bodies_[reach.completed];
+      if (body.manager_scopes.empty()) continue;
+      for (size_t edge = 0; edge < body.calls.size(); ++edge) {
+        const auto &call = body.calls[edge];
+        visit_manager_input(call, [&](size_t role, const Allocator &owner) {
+          std::set<size_t> claims;
+          collect_local_manager_claims(body, owner, edge, false, claims);
+          for (const auto claim : claims) reach.enter(call.callee, role, claim);
+        });
+      }
+      for (size_t allocation = 0; allocation < body.managed_allocations.size(); ++allocation) {
+        const auto &op = body.instance.operations.at(body.managed_allocations[allocation]);
+        std::set<size_t> claims;
+        collect_local_manager_claims(body, op.extent_allocator.value(), allocation, true, claims);
+        for (const auto claim : claims) prepare_inherited_claim(body, allocation, claim, reach);
+      }
+    }
+    std::deque<std::pair<ManagerReach::Input, size_t>> waiting_for_body;
+    while (!reach.pending.empty()) {
+      const auto [input, claim] = reach.pending.front();
+      reach.pending.pop_front();
+      const auto &[id, actual] = input;
+      if (id >= ready) {
+        waiting_for_body.emplace_back(input, claim);
+        continue;
+      }
+      auto &body = bodies_[id];
+      for (size_t edge = 0; edge < body.calls.size(); ++edge) {
+        if (body.inherited_claim_calls.contains(edge)) continue;
+        const auto &call = body.calls[edge];
+        visit_manager_input(call, [&](size_t role, const Allocator &owner) {
+          if (actual != owner) return;
+          std::set<size_t> local;
+          if (!collect_local_manager_claims(body, owner, edge, false, local))
+            reach.enter(call.callee, role, claim);
+        });
+      }
+      for (size_t allocation = 0; allocation < body.managed_allocations.size(); ++allocation) {
+        const auto &op = body.instance.operations.at(body.managed_allocations[allocation]);
+        if (op.extent_allocator.value() != actual) continue;
+        std::set<size_t> local;
+        if (!collect_local_manager_claims(body, actual, allocation, true, local))
+          prepare_inherited_claim(body, allocation, claim, reach);
+      }
+    }
+    reach.pending = std::move(waiting_for_body);
+    return ready < bodies_.size();
   }
 
   const SymbolBindings &supplier_drain_supplies(const Outline &outline) const {
@@ -14414,13 +14564,16 @@ class BodyExtraction {
     explicit ExecutableBinding(BodyExtraction &extraction) : extraction_(extraction) {}
 
     CompletedResults run() {
-      while (next_ < extraction_.bodies_.size() || !pending_patterns_.empty()) {
-        for (; next_ < extraction_.bodies_.size(); ++next_)
-          if (!visited_ahead_.erase(next_)) collect(next_);
-        auto patterns = std::exchange(pending_patterns_, {});
-        for (const auto &row : patterns) extraction_.complete_result(pattern_destination(row.first), results_);
-        for (auto &[id, pending] : patterns) collect_patterns(id, std::move(pending));
-      }
+      ManagerReach manager_reach;
+      do {
+        while (next_ < extraction_.bodies_.size() || !pending_patterns_.empty()) {
+          for (; next_ < extraction_.bodies_.size(); ++next_)
+            if (!visited_ahead_.erase(next_)) collect(next_);
+          auto patterns = std::exchange(pending_patterns_, {});
+          for (const auto &row : patterns) extraction_.complete_result(pattern_destination(row.first), results_);
+          for (auto &[id, pending] : patterns) collect_patterns(id, std::move(pending));
+        }
+      } while (extraction_.prepare_inherited_managers(manager_reach));
       return std::move(results_);
     }
   };
