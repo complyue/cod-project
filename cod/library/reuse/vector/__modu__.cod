@@ -44,16 +44,32 @@ export func published_extent(manager:const Offers in O) -> UInt64 where {const o
     }
 }
 
-# Withdraw the single donor only when the requested array fits the entire offer.
+# Prefer the explicit donor, then try the returned backing. Withdraw only an exact fit.
 proc claim_vector_cells(manager:Offers in O, count:UInt64) -> raw ptr VectorCells[E, I] in O where {E, I, owner O} {
     raw ptr offered = manager.donor;
     case offered:VectorCells[E, I](count) of {
-        null -> { return null in O }
+        null -> {};
         raw ptr fitted -> {
-            if (fitted.prefix.nbytes != 0:UInt64) return null in O;
-            if (fitted.leftover.nbytes != 0:UInt64) return null in O;
-            (manager.donor = null in O):void;
-            return fitted
+            if (fitted.prefix.nbytes == 0:UInt64) {
+                if (fitted.leftover.nbytes == 0:UInt64) {
+                    (manager.donor = null in O):void;
+                    return fitted
+                }
+            }
+        }
+    };
+    case manager.retired of {
+        null -> { return null in O };
+        ref previous:SavedExtent in O -> {
+            case previous.span:VectorCells[E, I](count) of {
+                null -> { return null in O };
+                raw ptr fitted -> {
+                    if (fitted.prefix.nbytes != 0:UInt64) return null in O;
+                    if (fitted.leftover.nbytes != 0:UInt64) return null in O;
+                    (manager.retired = null in O):void;
+                    return fitted
+                }
+            }
         }
     }
 }

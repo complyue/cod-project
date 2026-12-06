@@ -75,7 +75,7 @@ using "./../semantics/GenericBodyChecking.cod" {
     GenericPlace, GenericWord, GenericIndexedPlace, GenericElementSource,
     GenericElementSource { IndexedElementSource, BorrowedElementSource },
     GenericObjectBodies, GenericBodyOperations, GenericBodyOperation { NoGenericOperation,
-        AllocateGenericProduct, AllocateGenericRecord, TransferGenericOffer, EraseGenericArray, StoreGenericRecordPointer, RetainGenericLoan, ConstructGenericManagedArray, ManagedClaimChoice, BindGenericPointer, InvokeGenericLoanCall, TransferGenericValue, AccessGenericOffer, ReadGenericControlWord, SaveGenericWord, RaiseGenericBounds, RunGenericRange, TransferGenericElement, ReturnGenericElement, SelectGenericComparison, SelectGenericPointer, SelectGenericFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
+        AllocateGenericProduct, AllocateGenericRecord, TransferGenericOffer, EraseGenericArray, LoadGenericRecordPointer, StoreGenericRecordPointer, RetainGenericLoan, ConstructGenericManagedArray, ManagedClaimChoice, BindGenericPointer, InvokeGenericLoanCall, TransferGenericValue, AccessGenericOffer, ReadGenericControlWord, SaveGenericWord, RaiseGenericBounds, RunGenericRange, TransferGenericElement, ReturnGenericElement, SelectGenericComparison, SelectGenericPointer, SelectGenericFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
     },
 };
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFacts;
@@ -7143,6 +7143,21 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
                         if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
                         operand <- lower_generic_place(code, plan, state, frame, input);
                         assemble_array_offer(code, plan, frame.base + selection, operand, controller, stride)
+                    };
+                    _ -> { plan.diagnostic <- invalid_native_module(); return }
+                }
+            };
+            LoadGenericRecordPointer { val place <-, val slot <-, } -> {
+                case state.aggregates[frame.copy_first + at] of {
+                    GenericRecordFieldLayout { val offset32 <-, val offset64 <-, } -> {
+                        controller <- generic_controller(frame, place.receiver.owner_formal);
+                        if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+                        operand <- lower_generic_place(code, plan, state, frame, place.receiver);
+                        width <- new_slot(plan);
+                        target <- new_slot(plan);
+                        command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
+                        graph_field_address(code, plan, state, target, operand, width, offset32, offset64);
+                        access_graph_edge(code, plan, state, width, target, frame.base + slot, false)
                     };
                     _ -> { plan.diagnostic <- invalid_native_module(); return }
                 }

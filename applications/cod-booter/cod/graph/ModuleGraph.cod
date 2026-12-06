@@ -2894,14 +2894,18 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         return Rejected
     };
     if (operands.actor_use) { (result.has_host_callables <- true):void };
+    # A local fitted claim consumes the defining record fields while checking its body.
+    val early_types <- native || fitted_claim != no_node();
     val native_prefix <- generic_prefix;
-    if (native) {
+    if (early_types) {
         native_prefix <- publish_type_interfaces(nodes, names, selected, work, aggregate_facts, used,
             revision, progress[0:UInt64].identity, generic_prefix, staged_interfaces);
         if (native_prefix == no_node()) {
             report_scratch_error(diagnostic, 1:UInt32);
             return ScratchFailed
-        };
+        }
+    };
+    if (native) {
         if (has_object_native_interface(names, selected, used)) {
             native_prefix <- stage_object_native_interfaces(nodes, names, selected, work, used, revision,
                 progress[0:UInt64].identity, native_prefix, staged_interfaces);
@@ -3188,7 +3192,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         if (!mark_scalar_bodies(nodes, names, work, facts, used, revision,
             staged_interfaces, interfaces, commands, progress[0:UInt64].command_count)) return ScratchFailed;
     };
-    if (!native && interfaces != no_node()) {
+    if (!early_types && interfaces != no_node()) {
         (interfaces <- publish_type_interfaces(nodes, names, selected, work, aggregate_facts, used,
                                                result.frontend.tree.revision, publication.module_identity, interfaces, staged_interfaces)):void;
     } else {};
