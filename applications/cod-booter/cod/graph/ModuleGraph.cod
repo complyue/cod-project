@@ -4250,12 +4250,10 @@ func admitted_managed_claim(coverage:const ManagedCoverageRows in G, first:UInt6
     return false
 }
 
-proc complete_managed_coverage(handle diagnostic:DiagnosticDestination in D, objects:const ObjectPublications in G,
+proc complete_managed_coverage(handle diagnostic:DiagnosticDestination in D, coverage:const ManagedCoverageRows in G, used:UInt64,
     published:const ModulePublications in G, strings:const StringTable in G, index:const ModuleIndex in G,
     run:DiagnosticRuns in G) -> CompilerStatus where {owner D, owner G} {
-    val used <- objects.managed_coverage_used;
     if (used == 0:UInt64) return Complete;
-    const ref coverage = objects.managed_coverage;
     const ref interfaces = published.interfaces;
     const ref keys = strings.bytes;
     ref policy_path = make CanonicalKeyRange { first <- 0:UInt64; past <- 0:UInt64 };
@@ -4327,7 +4325,8 @@ export proc compile_graph(handle input:Path in A, handle diagnostic:DiagnosticDe
             strings, index, packages, published, objects,
             revision, key.id, key.first, key.past, 0:UInt64, failure, target, run);
         if (checked != Complete) return checked;
-        val coverage <- complete_managed_coverage(diagnostic, objects, published, strings, index, run);
+        val coverage <- complete_managed_coverage(diagnostic, objects.managed_coverage, objects.managed_coverage_used,
+            published, strings, index, run);
         if (coverage != Complete || purpose != (HostedRun:GraphPurpose) ||
             objects.host_launch_paths / 32:UInt64 % 2:UInt64 == 0:UInt64) return coverage;
         return complete_hosted_project(opened, canonical, diagnostic, key, strings, packages, objects, run)
