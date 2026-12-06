@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Check direct shallow array handoff
+
+<a id="k-checked-shallow-array-spare-20261206"></a>
+**K-CHECKED-SHALLOW-ARRAY-SPARE-20261206.** The checked booter binds `pool.spare(item)` to the private CoD provider of the concrete bundled manager. The actual regional owner and full array extent survive preparation and movement. The linked checks match the seed for empty and raw backing, byte, word and finite-bits sum extents, independent operand and bookkeeping refusal, and the noreuse path. Wrong-owner and readonly loans are diagnosed before output publication. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#bounded-regional-array-fit)
+
 ## 2026-12-06 — Share the prepared vector handoff
 
 <a id="k-vector-prepared-handoff-20261206"></a>

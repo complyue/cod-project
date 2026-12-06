@@ -1,5 +1,5 @@
 using "reuse/vector" { vector };
-using "./NameResolution.cod" { layout_nbytes_spelling, layout_alignment_spelling };
+using "./NameResolution.cod" { layout_nbytes_spelling, layout_alignment_spelling, shallow_spare_selector };
 using "./../NativeLLVM.cod" { llvm_decimal_bits, llvm_exact_integer_float, llvm_widen_binary32 };
 using "./NameResolution.cod" { builtin_f32, builtin_f64 };
 using "./../syntax/ParserStorage.cod" earlier_region_option;
@@ -29,9 +29,9 @@ using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow,
     generic_callable_interface, generic_recipe_arity, closed_member_term_interface, GenericMethodExit, GenericMethodExit { UnprovedMethodBody, EmptyMethodBody, NullMethodResult, FieldOperationsBody },
     RecipeResultMode { ValueRecipe, ReferenceRecipe, PointerRecipe },
-    begins_generic_body,
+    begins_generic_body, shallow_array_spare_interface,
     InterfacePayload { GenericCallable, GenericProduct, GenericArray, RecipeApplication, RecipeParameter, RecipeTypeParameter, RecipeBuiltin, RecipeNominal,
-        RecipeOwner, RecipeFormal, RecipeResult, RecipeReturnNull, RecipeBodyLoanCall,
+        RecipeOwner, RecipeFormal, RecipeResult, RecipeReturnNull, RecipeBodyLoanCall, ShallowArraySpare,
         RecipeBodyManagedArray, RecipeManagedClaim, RecipeBodyMake, RecipeBodyOfferField, RecipeBodyRawTarget, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyCompare, RecipeBodyFitCase, RecipeBodyExtentReturn, RecipeBodyEnd },
 };
 using "./GenericTypes.cod" { Products, ArrayMembers, TypeKeys, TypeKey, MemberFields,
@@ -344,6 +344,7 @@ export data OperandFact {
     selector_dispatch_argument:UInt64,
     imported_arithmetic:InterfaceRow,
     object_callee:UInt64,
+    shallow_spare:InterfaceRow,
     inherited_claims_first:UInt64,
     inherited_claims_past:UInt64,
     allocation_owner:UInt64,
@@ -1134,6 +1135,7 @@ func set_fact(facts:OperandFacts in F, at:UInt64, kind:UInt8, reception:UInt8,
     facts[at].owner <- owner_site;
     facts[at].identity <- identity;
     facts[at].reservation <- no_node();
+    facts[at].shallow_spare <- (no_node()):InterfaceRow;
     facts[at].checked_exception <- checked_exception;
     facts[at].identity_module <- 0:UInt64;
     facts[at].scalar_backing <- 0:UInt8;
@@ -3600,7 +3602,8 @@ func contiguous_regional_array(nodes:const ExprNodes in N, names:const NameBindi
             PreparedArrayConstruction { val placement <-, val owner <- owner_site, val element <-, val reuser <-, } ->
                 facts[selected].allocation_owner == owner_site &&
                 (reuser != no_node() ||
-                 (placement != no_node() && owner == owner_site && (element == ByteArrayElement || element == SumArrayElement)));
+                 (placement != no_node() && owner == owner_site &&
+                    (element == ByteArrayElement || element == UInt64ArrayElement || element == SumArrayElement)));
             _ -> false
         }) return true;
         if (names[selected].kind != local_binding()) return false;
@@ -6057,6 +6060,76 @@ func check_selector(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt
     return 0:UInt8
 }
 
+func find_shallow_spare(interfaces:const ModuleInterfaces in I, published:UInt64, module:UInt64, manager:UInt64)
+    -> InterfaceRow where {const owner I} {
+    val header <- 0:UInt64;
+    for (unused in 0:UInt64 .. published) {
+        if (header >= published || interfaces[header:InterfaceRow].entry_count >= published - header)
+            return (no_node()):InterfaceRow;
+        if (case interfaces[header:InterfaceRow].payload of {
+            ShallowArraySpare { val manager_module <-, val manager_identity <-, } ->
+                manager_module == module && manager_identity == manager;
+            _ -> false
+        }) return header:InterfaceRow;
+        (header <- header + 1:UInt64 + interfaces[header:InterfaceRow].entry_count):void
+    };
+    return (no_node()):InterfaceRow
+}
+
+func check_shallow_spare(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    facts:OperandFacts in F, views:const SuppliedViews in V, interfaces:const ModuleInterfaces in I,
+    report:OperandCheckResult in R, provider:InterfaceRow, at:UInt64, receiver:UInt64, arguments:UInt64, used:UInt64, revision:UInt64,
+    source_only:bool) -> UInt8
+    where {const owner N, const owner B, const owner L, owner F, const owner V, const owner I, owner R} {
+    ref actual = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    if (arguments == no_node() || inspect_sequence_entry(nodes, revision, used, arguments, actual) != ArgumentSequence ||
+        actual.previous != no_node() || checked_ref_argument(nodes, arguments)) return wrong_argument_count();
+    if (is_function(nodes, enclosing_callable(nodes, names, names[at].scope))) return procedure_call_in_function();
+    if (facts[receiver].kind == never_result()) {
+        set_result(facts, at, never_result());
+        return 0:UInt8
+    };
+    if ((facts[receiver].kind != source_product_loan() && facts[receiver].kind != product_kind()) ||
+        facts[receiver].reception != borrowed_ref() || facts[receiver].target_readonly != 0:UInt8 ||
+        facts[receiver].target_presence != present_target()) return expected_writable_place();
+    if (provider == (no_node()):InterfaceRow || (!source_only && interfaces[provider].native_function == no_node()))
+        return unproved_call_target();
+    val item <- actual.item;
+    if (facts[item].kind == never_result()) {
+        set_result(facts, at, never_result());
+        (facts[at].shallow_spare <- provider):void;
+        return 0:UInt8
+    };
+    val owner_site <- facts[receiver].owner;
+    if (owner_site != facts[item].owner) return owner_conflict(nodes, owner_site, facts[item].owner);
+    if (facts[item].kind != source_array_loan() || facts[item].reception != borrowed_ref() ||
+        facts[item].target_readonly != 0:UInt8 || facts[item].target_presence != present_target() ||
+        uses_c_record_storage(facts, item)) return expected_writable_place();
+    val access <- region_placement_access(nodes, owner_site);
+    return case interfaces[provider].payload of {
+        ShallowArraySpare { val reserves_storage <-, } -> {
+            if (access != WritableRegionHolder) {
+                if (access == ReadonlyRegionHolder || owner_site >= at ||
+                    owner_constraint_syntax(nodes, owner_site) != WritableOwnerConstraint ||
+                    !private_region_callable(nodes, names, links, enclosing_callable(nodes, names, names[at].scope),
+                        used, revision)) return unproved_owner();
+                require_owner(facts, owner_site, if (reserves_storage) {
+                    (ManagedAllocator:OwnerRequirement)
+                } else { (OwnerPlacement:OwnerRequirement) });
+                require_regional_owner(facts, owner_site);
+                (report.regional_roles <- true):void
+            };
+            if (!contiguous_regional_array(nodes, names, facts, views, item, owner_site, used, revision))
+                return unsupported_product_layout();
+            only_void(facts, at);
+            facts[at].shallow_spare <- provider;
+            if (reserves_storage) { (facts[at].allocation_owner <- owner_site):void };
+            return 0:UInt8
+        };
+        _ -> unproved_call_target()
+    }
+}
+
 func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
                        selected:const SelectedExports in E, facts:OperandFacts in F,
                        owners:CallOwners in O, views:const SuppliedViews in H, cases:const ConstructorCaseFacts in C,
@@ -6065,6 +6138,14 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
                        revision:UInt64, source_only:bool, mixed_aggregate_loan:bool) -> UInt8
     where {const owner S, const owner N, const owner B, const owner L, const owner E, owner F, owner O,
         const owner H, const owner C, const owner I, owner R} {
+    val member_head <- ungrouped(nodes, revision, used, callee);
+    if (member_head < at && shallow_spare_selector(links, member_head) &&
+        (facts[member_head].shallow_spare < published || facts[member_head].kind == never_result())) {
+        ref field = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
+        if (!inspect_field_selection(nodes, revision, used, member_head, field)) return invalid_operand_tree();
+        return check_shallow_spare(nodes, names, links, facts, views, interfaces, report,
+            facts[member_head].shallow_spare, at, field.receiver, arguments, used, revision, source_only)
+    };
     if (names[at].kind == raised_call_operand()) {
         val head <- ungrouped(nodes, revision, used, callee);
         if (bounds_constructor_callee(names, selected, head))
@@ -10163,6 +10244,53 @@ func generic_loan_contract_needed(contracts:const ModuleInterfaces in I, recipe_
         }) return true
     };
     return false
+}
+
+# Only the canonical bundled modules publish this private operation.
+# The declaration view carries the contract without an executable ordinal.
+export func append_shallow_spare_interface(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    names:const NameBindings in B, links:const NameWork in L, facts:const OperandFacts in F,
+    contracts:ModuleInterfaces in I, start:UInt64, used:UInt64, revision:UInt64, module:UInt64, base:UInt64)
+    -> UInt64 where {const owner S, const owner N, const owner B, const owner L, const owner F, owner I} {
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    ref first = make UInt64 { no_node() };
+    ref failure = make UInt64 { no_node() };
+    val definition <- no_node();
+    val name <- no_node();
+    for (site in 0:UInt64 .. used) {
+        if (definition == no_node() && names[site].kind == callable_binding() && names[site].declaration == site &&
+            inspect_callable(nodes, revision, used, site, callable) == ModuleCallable && !callable.function_form) {
+            name <- definition_name(nodes, revision, used, site);
+            if (source_spelling_is(source, syntax_first(nodes, used, name), syntax_past(nodes, used, name), "spare_array"))
+                { (definition <- site):void }
+        }
+    };
+    if (definition == no_node()) return start;
+    if (links[definition].next_method != no_node() || facts[definition].kind != void_result() ||
+        !find_signature_clause(nodes, revision, used, callable.signature, ThrowsSignatureClause, failure) ||
+        failure != no_node() || !callable_formals(nodes, revision, used, definition, first) || first >= used)
+        return start;
+    val second <- links[first].next;
+    val owner_site <- facts[first].owner;
+    if (second >= used || links[second].next != no_node() || owner_site >= used ||
+        owner_constraint_syntax(nodes, owner_site) != WritableOwnerConstraint ||
+        facts[second].owner != owner_site || facts[first].reception != borrowed_ref() ||
+        facts[first].target_readonly != 0:UInt8 || facts[first].identity_module != 0:UInt64 ||
+        (facts[first].kind != source_product_loan() && facts[first].kind != product_kind()) ||
+        facts[second].kind != erased_extent() || facts[second].reception != nullable_ptr() ||
+        facts[second].target_readonly != 0:UInt8 || facts[second].passes_owner != 0:UInt8)
+        return start;
+    if (start >= contracts.size) return no_node();
+    val row <- start:InterfaceRow;
+    write_interface_header(contracts[row], module, definition, shallow_array_spare_interface(), void_result(), 0:UInt64);
+    contracts[row].payload <- make ShallowArraySpare {
+        manager_module <- module; manager_identity <- facts[first].identity;
+        locator <- storage_locator_operand(facts, first); pass_owner <- facts[first].passes_owner != 0:UInt8;
+        reserves_storage <- owner_requirement_code(facts[owner_site].owner_requirement) >=
+            owner_requirement_code((ManagedAllocator:OwnerRequirement))
+    };
+    if (base != no_node()) { (contracts[row].native_function <- base + definition):void };
+    return start + 1:UInt64
 }
 
 export func append_callable_interfaces(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -18384,6 +18512,20 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     ref field = make FieldSelectionSites { receiver <- no_node(); field <- no_node(); };
     if (inspect_field_selection(nodes, revision, used, at, field)) {
         val receiver <- field.receiver;
+        if (shallow_spare_selector(links, at)) {
+            if (facts[receiver].kind == never_result()) {
+                set_result(facts, at, never_result());
+                return 0:UInt8
+            };
+            if (facts[receiver].kind == source_product_loan() || facts[receiver].kind == product_kind()) {
+                val spare_provider <- find_shallow_spare(interfaces, published, facts[receiver].identity_module, facts[receiver].identity);
+                if (spare_provider != (no_node()):InterfaceRow) {
+                    only_void(facts, at);
+                    facts[at].shallow_spare <- spare_provider;
+                    return 0:UInt8
+                }
+            }
+        };
         val binding <- names[receiver].declaration;
         if (host_argument_projection(links, at)) {
             if (names[field.field].kind != size_member_spelling()) return unknown_product_field();

@@ -43,7 +43,7 @@ using "./../semantics/OperandChecking.cod" { erased_extent, fitted_extent, typed
 using "./AggregateObjectPlan.cod" {
     ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity,
     ObjectAggregateOperation {
-        EraseBoundedPlace, EraseRegionalArray, InitializeStoredExtent, ProjectStoredExtent,
+        EraseBoundedPlace, EraseRegionalArray, RetireRegionalArray, InitializeStoredExtent, ProjectStoredExtent,
         NoObjectAggregateOperation, ConstructNullFields, InitializeFittedNullFields, InitializeFittedArray, ConstructBits, ConstructRegionalScalar, AcquireRegion, WorkspaceRegionLimitValue,
         BindRegion, TransferRegion,
         ReceiveRegionParameter, BorrowConstructingRegion, ReturnRegionHolder, ReceiveProtectedRegion, ProjectRegionRoot, InitializeRegionRoot, InitializeRegionLocal,
@@ -5566,6 +5566,42 @@ func assemble_array_offer(code:NativeCommands in C, plan:NativePlan in P,
     assemble_extent(code, plan, result, offset, bytes)
 }
 
+func lower_shallow_array_spare(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in I, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64,
+    receiver:UInt64, item:UInt64, stride:UInt64, callee:UInt64, locator:bool, pass_owner:bool) -> void
+    where {const owner N, const owner B, const owner L, const owner I, const owner F, const owner S,
+        owner C, owner P, owner R} {
+    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, receiver);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    val owner_site <- facts[receiver].owner;
+    val controller <- extent_region_controller(facts, code, plan, state, owner_site);
+    if (plan.diagnostic != 0:UInt8) return;
+    val manager <- new_slot(plan);
+    command(code, plan, region_locator(), manager, controller, slot(receiver), 0:UInt64);
+    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, item);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    if (callee == no_node() || stride == 0:UInt64) { plan.diagnostic <- invalid_native_module(); return };
+    val extent <- new_slot(plan);
+    assemble_array_offer(code, plan, extent, slot(item), controller, stride);
+    if (!locator) {
+        val present <- new_slot(plan);
+        emit(code, plan, word_constant(), present, 1:UInt64);
+        command(code, plan, region_address(), manager, controller, manager, present)
+    };
+    val owner_input <- no_node();
+    if (pass_owner) {
+        owner_input <- new_slot(plan);
+        prepare_storage_owner_view(nodes, facts, code, plan, state, owner_site, owner_input)
+    };
+    emit(code, plan, source_site(), call_site(), syntax_first(nodes, state.syntax_used, at));
+    emit(code, plan, pass_argument(), manager, 0:UInt64);
+    if (pass_owner) { emit(code, plan, pass_argument(), owner_input, 0:UInt64) };
+    emit(code, plan, pass_argument(), extent, 0:UInt64);
+    command(code, plan, invoke_function(), callee, slot(at), call_category(), call_site());
+    propagate_invocation_failure(code, plan, state, slot(at), no_node())
+}
+
 # Fit an aligned selection against the original bounded offer. A whole
 # array carries the validated count. A fixed target uses only its extent.
 func select_extent_fit(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
@@ -8852,6 +8888,11 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
             };
             EraseRegionalArray { val operand <-, val stride <-, } -> {
                 lower_array_erasure(nodes, names, links, interfaces, facts, sites, code, plan, state, at, operand, stride);
+                return
+            };
+            RetireRegionalArray { val receiver <-, val item <-, val stride <-, val callee <-, val locator <-, val pass_owner <-, } -> {
+                lower_shallow_array_spare(nodes, names, links, interfaces, facts, sites, code, plan, state,
+                    at, receiver, item, stride, callee, locator, pass_owner);
                 return
             };
             EraseBoundedPlace { val operand <-, val size32 <-, val size64 <-, } -> {
