@@ -3461,6 +3461,7 @@ func write_graph_initializer(initializers:NativeInitializers in G, at:UInt64, pr
     initializers[at].command_only <- progress[0:UInt64].command_only_initializer;
     initializers[at].fragments <- fragments;
     initializers[at].frame_words <- frame_words;
+    return
 }
 
 proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgressRows in R,
