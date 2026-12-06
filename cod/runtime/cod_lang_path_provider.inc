@@ -342,25 +342,41 @@ uint32_t cod_native_host_path_read_anchor_impl(cod_native_HostPathLookup_borrow 
     return COD_PATH_NATIVE_OK;
 }
 
-uint32_t cod_native_host_path_realpath_impl(
-    cod_native_HostPathLookup_borrow loan, cod_native_host_path_realpath_view1 path, uint8_t *status) {
+int cod_lang_host_path_resolve(const char *path, size_t length, char **resolved, size_t *resolved_length) {
 #if defined(__unix__) || defined(__APPLE__)
-    const uint8_t *input = host_path_data(path.native_base, path.count, path.owner, path.offset, path.storage);
-    if (!input || path.count < 2 || path.count > SIZE_MAX || input[0] != '/' ||
-        input[path.count - 1] || memchr(input, 0, path.count - 1) ||
-        !cod_utf8_valid(input, path.count - 1)) {
-        *status = COD_PATH_FAILED;
-        return COD_PATH_NATIVE_OK;
-    }
-    char *canonical = realpath((const char *)input, NULL);
-    if (!canonical) {
-        *status = errno == ENOMEM ? COD_PATH_NO_MEMORY : COD_PATH_FAILED;
-        return COD_PATH_NATIVE_OK;
-    }
-    size_t count = strlen(canonical);
+    if (!cod_utf8_valid((const uint8_t *)path, length)) return EILSEQ;
+    char *canonical = realpath(path, NULL);
+    if (!canonical) return errno;
+    const size_t count = strlen(canonical);
     if (!cod_utf8_valid((const uint8_t *)canonical, count)) {
         free(canonical);
+        return EILSEQ;
+    }
+    *resolved = canonical;
+    *resolved_length = count;
+    return 0;
+#else
+    (void)path;
+    (void)length;
+    (void)resolved;
+    (void)resolved_length;
+    return ENOSYS;
+#endif
+}
+
+uint32_t cod_native_host_path_realpath_impl(
+    cod_native_HostPathLookup_borrow loan, cod_native_host_path_realpath_view1 path, uint8_t *status) {
+    const uint8_t *input = host_path_data(path.native_base, path.count, path.owner, path.offset, path.storage);
+    if (!input || path.count < 2 || path.count > SIZE_MAX || input[0] != '/' ||
+        input[path.count - 1] || memchr(input, 0, path.count - 1)) {
         *status = COD_PATH_FAILED;
+        return COD_PATH_NATIVE_OK;
+    }
+    char *canonical;
+    size_t count;
+    const int error = cod_lang_host_path_resolve((const char *)input, path.count - 1, &canonical, &count);
+    if (error) {
+        *status = error == ENOMEM ? COD_PATH_NO_MEMORY : COD_PATH_FAILED;
         return COD_PATH_NATIVE_OK;
     }
     struct cod_host_path_lookup *lookup = host_path_lookup(loan);
@@ -368,11 +384,6 @@ uint32_t cod_native_host_path_realpath_impl(
     lookup->bytes = canonical;
     lookup->count = count;
     *status = COD_PATH_RESOLVED;
-#else
-    (void)loan;
-    (void)path;
-    *status = COD_PATH_FAILED;
-#endif
     return COD_PATH_NATIVE_OK;
 }
 
