@@ -407,8 +407,9 @@ export proc write_provider_call_views(header:StringBuilder in H, stubs:StringBui
                 (find_interface(rows, prefix.interfaces, rows[input:InterfaceRow].type_module,
                     rows[input:InterfaceRow].type_identity)):UInt64
             };
-            if (view_type == no_node() || rows[input:InterfaceRow].target_readonly == 0:UInt8 ||
-                !write_provider_view(header, stubs, target_layouts, name, index, true, true, rows, prefix.interfaces,
+            if (view_type == no_node() ||
+                !write_provider_view(header, stubs, target_layouts, name, index,
+                                     rows[input:InterfaceRow].target_readonly != 0:UInt8, true, rows, prefix.interfaces,
                                      view_type, spellings, prefix.spellings)) return false;
         };
     };

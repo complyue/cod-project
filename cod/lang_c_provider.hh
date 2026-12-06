@@ -163,7 +163,7 @@ inline void emit_c_call(const CheckedProgram &program, const CheckedNativeOperat
     const auto &input = operation.inputs[i];
     inputs.push_back(describe_c_argument(input, enums));
     if (input.type.kind == Type::array || input.type.kind == Type::product)
-      emit_c_view(program, input.type, true, name, i, layouts, header, stubs, true);
+      emit_c_view(program, input.type, input.read_only, name, i, layouts, header, stubs, true);
   }
   const auto &result = *operation.contract.result.type;
   const cod_provider_callable shape{

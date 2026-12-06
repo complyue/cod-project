@@ -1,0 +1,36 @@
+using "std:exceptions" IOException;
+using "std:os-storage" { raise_lookup_io, raise_lookup_oom };
+using "./PathPrimitives.cod" {
+    HostPathLookup, HostPathLookupFailure, PathBytes, host_path_realpath, host_path_size, host_path_copy,
+};
+
+export PathBytes;
+export data FullPath {
+    const ref bytes:PathBytes,
+    root_past:UInt64,
+}
+
+region LookupScratch {}
+
+export proc canonicalize(full:const FullPath in I) -> ref const FullPath in D throws IOException
+    where {const owner I, owner D} {
+    try {
+        own handle lookup:HostPathLookup <- make own handle HostPathLookup();
+        own region scratch:LookupScratch <- make region {};
+        val size <- full.bytes.size;
+        ref spelling = make PathBytes(size + 1:UInt64, 0:UInt8) in scratch;
+        for (index in 0:UInt64 .. size) { spelling[index] <- full.bytes[index] };
+        val lookup_status <- host_path_realpath(lookup, spelling);
+        if (lookup_status == 2:UInt8) { raise_lookup_oom() };
+        if (lookup_status != 0:UInt8) { raise_lookup_io() };
+        val resolved_size <- host_path_size(lookup);
+        ref snapshot = make PathBytes(resolved_size, 0:UInt8) in scratch;
+        if (host_path_copy(lookup, snapshot) != 0:UInt8) { raise_lookup_io() };
+        ref retained = make PathBytes(resolved_size, 0:UInt8) in D;
+        for (index in 0:UInt64 .. resolved_size) { retained[index] <- snapshot[index] };
+        const ref result = make FullPath in D { bytes = retained; root_past <- 1:UInt64 };
+        return result
+    } catch (failure:const HostPathLookupFailure) {
+        raise_lookup_oom()
+    }
+}

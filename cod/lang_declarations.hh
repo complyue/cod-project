@@ -48,7 +48,7 @@ class ModuleBinder {
   struct ModuleNames {
     std::map<std::string, size_t> callables;
     std::map<std::string, size_t> native_operations;
-    std::map<std::string, cod_lang_export_kind> text_primitives;
+    std::map<std::string, cod_lang_export_kind> intrinsic_operations;
     std::set<std::string> workspace_limit_selections;
     std::map<size_t, size_t> imports;
     std::set<std::string> imported_aliases;
@@ -70,7 +70,7 @@ class ModuleBinder {
     std::map<size_t, std::set<size_t>> generic_sum_initializers;
     bool binds_other_than_enum_member(const std::string &name) const {
       return callables.contains(name) || native_operations.contains(name) || symbols.contains(name) ||
-          values.contains(name) || types.contains(name) || text_primitives.contains(name) || workspace_limit_selections.contains(name);
+          values.contains(name) || types.contains(name) || intrinsic_operations.contains(name) || workspace_limit_selections.contains(name);
     }
     struct Resource {
       enum class Kind { symbol, callable, type, native_operation } kind;
@@ -1606,8 +1606,10 @@ class ModuleBinder {
         if (text && (argument_mode(parameter) != ArgumentMode::borrowed_ref || !owner->read_only || !parameter.read_only))
           fail(parameter.at, "C text parameters require readonly loans under a const owner");
         if (view) {
-          if (!owner->read_only || !parameter.read_only)
-            implementation_gap(parameter.at, "C operation loans other than readonly views under a const owner");
+          const bool writable_bytes = !first_operand && type.kind == Type::array &&
+              program_.arrays.at(type.identity).element == Type::uint8;
+          if (!owner->read_only || (!parameter.read_only && !writable_bytes))
+            implementation_gap(parameter.at, "C operation loans outside the readonly view or writable byte-array profile");
           if (type.kind == Type::array) check_native_array(type, true, parameter.at);
           else if (type.kind == Type::product && !native_record_layout(type, parameter.at))
             implementation_gap(parameter.at, "C record loans outside the numeric record profile");
@@ -1624,7 +1626,7 @@ class ModuleBinder {
         if (!scalar_type(type) || branded(type))
           implementation_gap(parameter.at, boundary + " bits arguments outside the generated scalar profile");
       }
-      inputs.push_back({type, role});
+      inputs.push_back({type, role, false, !view || parameter.read_only});
     }
     for (size_t i = 0; i < form.owner_parameters.size(); ++i)
       if (std::ranges::none_of(inputs, [&](const auto &input) { return input.owner == i; }))
@@ -1783,13 +1785,24 @@ class ModuleBinder {
         continue;
       }
       if ((form->kind == Form::Kind::using_resource || form->kind == Form::Kind::import_resource) &&
+          form->path == COD_LANG_OS_STORAGE_MODULE) {
+        if (program.bundled_os_path != module_ || form->using_symbol || form->selected_members || form->exporting)
+          fail(form->at, "operation belongs to the bundled path implementation");
+        std::optional<cod_lang_export_kind> kind;
+        if (form->name == COD_LANG_RAISE_LOOKUP_IO_NAME) kind = COD_LANG_RAISE_LOOKUP_IO_EXPORT;
+        if (form->name == COD_LANG_RAISE_LOOKUP_OOM_NAME) kind = COD_LANG_RAISE_LOOKUP_OOM_EXPORT;
+        if (!kind || !module_names().intrinsic_operations.emplace(form->alias, *kind).second)
+          fail(form->at, "invalid private path operation selection");
+        continue;
+      }
+      if ((form->kind == Form::Kind::using_resource || form->kind == Form::Kind::import_resource) &&
           form->path == COD_LANG_TEXT_STORAGE_MODULE && !form->using_symbol) {
         if (form->selected_members) implementation_gap(form->at, "member selection outside an enum");
         const auto kind = text_storage_kind(form->name);
         if (!kind) fail(form->at, "unknown text storage selection '" + form->name + "'");
         if (kind != COD_LANG_BUILDER_STORAGE_EXPORT) {
           if (form->exporting) implementation_gap(form->at, "re-exporting a private text storage primitive");
-          if (!module_names().text_primitives.emplace(form->alias, *kind).second)
+          if (!module_names().intrinsic_operations.emplace(form->alias, *kind).second)
             fail(form->at, "duplicate text storage selection");
           continue;
         }
@@ -1849,7 +1862,8 @@ class ModuleBinder {
         continue;
       if ((form->kind == Form::Kind::using_resource || form->kind == Form::Kind::import_resource) &&
           (form->path == COD_LANG_EXCEPTION_MODULE || form->path == COD_LANG_TEXT_STORAGE_MODULE ||
-           form->path == COD_LANG_COMPILER_WORKSPACE_MODULE) && !form->using_symbol) continue;
+           form->path == COD_LANG_COMPILER_WORKSPACE_MODULE || form->path == COD_LANG_OS_STORAGE_MODULE) &&
+          !form->using_symbol) continue;
       if (form->kind == Form::Kind::using_resource && form->symbolic &&
           form->path == COD_LANG_IO_MODULE && form->name == COD_LANG_PRINT_NAME) {
         if (form->resource_nature == Form::ResourceNature::variable)
@@ -2214,6 +2228,23 @@ class ModuleBinder {
              (inline_aggregate_type(input) && program_.bits_payload(input)));
         if (!aggregate_value) signature_type(prepared, input, parameter.at, false, mode != ArgumentMode::value);
       }
+      if (program.bundled_os_path == module_ && form->name == "canonicalize" &&
+          form->kind == Form::Kind::procedure && !form->c_linkage && !form->symbolic &&
+          operation.empty() && !here && !constructor && form->body && form->type_parameters.empty() &&
+          prepared.result.mode == ResultMode::borrowed_ref && prepared.result.read_only &&
+          prepared.result.type->kind == Type::product) {
+        const auto *schema = program_.schemas.at(prepared.result.type->identity).source;
+        const auto inputs = prepared.input_parameters();
+        const auto &roles = prepared.input_owners();
+        const auto destination = std::ranges::find(roles, prepared.result.owner, &OwnerParameter::name);
+        if (schema->name == "FullPath" &&
+            std::ranges::any_of(forms, [schema](const auto &declaration) { return declaration.get() == schema; }) &&
+            inputs.size() == 1 && prepared.parameters.front() == *prepared.result.type &&
+            argument_mode(inputs.front()) == ArgumentMode::borrowed_ref && inputs.front().read_only &&
+            destination != roles.end() && !destination->read_only && !destination->root &&
+            !destination->explicit_parameter && inputs.front().owner != destination->name)
+          prepared.caller_result_owner = destination - roles.begin();
+      }
       if (structural_owner) {
         if (prepared.result.borrowed()) implementation_gap(structural_owner->at, "a borrowed structural-owner result");
         const auto required = resolve_signature(*structural_owner->root, structural_owner->at);
@@ -2393,14 +2424,14 @@ class ModuleBinder {
     for (const auto &[name, operation] : module_names().native_operations)
       if (module_names().types.contains(name) || module_names().callables.contains(name) || module_names().symbols.contains(name))
         fail(program_.native_operations[operation].contract.source->at, "native provider conflicts with the binding '" + name + "'");
-    for (const auto &[name, primitive] : module_names().text_primitives)
+    for (const auto &[name, primitive] : module_names().intrinsic_operations)
       if (module_names().callables.contains(name) || module_names().types.contains(name) ||
           module_names().symbols.contains(name) || module_names().native_operations.contains(name))
-        fail({source.path.string()}, "text storage primitive conflicts with the binding '" + name + "'");
+        fail({source.path.string()}, "intrinsic operation conflicts with the binding '" + name + "'");
     for (const auto &name : module_names().workspace_limit_selections)
       if (module_names().callables.contains(name) || module_names().types.contains(name) ||
           module_names().symbols.contains(name) || module_names().native_operations.contains(name) ||
-          module_names().text_primitives.contains(name))
+          module_names().intrinsic_operations.contains(name))
         fail({source.path.string()}, "private workspace limit conflicts with the binding '" + name + "'");
     for (const auto &[name, member] : module_names().enum_members)
       if (module_names().binds_other_than_enum_member(name))

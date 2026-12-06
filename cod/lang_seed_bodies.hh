@@ -3145,6 +3145,7 @@ class BodyExtraction {
         const bool byte = input.type == Type::uint8 && actual.type == input.type && actual.view && !actual.mixed_view;
         expect(text || byte || ((input.type.kind == Type::array || input.type.kind == Type::product) && actual.type == input.type),
                at, "C provider needs a loan of the declared type and access");
+        if (!input.read_only && actual.read_only) fail(at, "C provider needs a writable byte-array target");
       }
       const auto owner = handle ? native_loan(actual, input.type, at) : single_owner(actual, at);
       CheckedArgument argument{handle ? ArgumentMode::borrowed_handle : ArgumentMode::borrowed_ref, actual.type};
@@ -3269,8 +3270,8 @@ class BodyExtraction {
     }
 
     std::optional<BuiltinOperation> selected_text_operation(const std::string &name) const {
-      const auto primitive = names().text_primitives.find(name);
-      if (primitive == names().text_primitives.end()) return {};
+      const auto primitive = names().intrinsic_operations.find(name);
+      if (primitive == names().intrinsic_operations.end()) return {};
       if (primitive->second == COD_LANG_BUILDER_APPEND_EXPORT) return BuiltinOperation::builder_append;
       return text_access(primitive->second);
     }
@@ -4412,6 +4413,20 @@ class BodyExtraction {
           return call_local(expr, *local, region_receiver, deferred);
       if (!expr.preceding_operator && !visible_local(expr.text)) {
         if (const auto *formal = find_here(expr)) return invoke_here(expr, *formal, deferred);
+        if (const auto primitive = names().intrinsic_operations.find(expr.text);
+            primitive != names().intrinsic_operations.end() &&
+            (primitive->second == COD_LANG_RAISE_LOOKUP_IO_EXPORT ||
+             primitive->second == COD_LANG_RAISE_LOOKUP_OOM_EXPORT)) {
+          expect(expr.children.empty() && !expr.has_here_body() && !deferred && form_.kind == Form::Kind::procedure,
+                 expr.at, "expected an immediate niladic path failure operation");
+          const auto category = primitive->second == COD_LANG_RAISE_LOOKUP_IO_EXPORT
+              ? ExceptionCategory::io_exception : ExceptionCategory::out_of_memory;
+          record_exception_departure(category);
+          op.type = Type::never;
+          op.operand_type = declarations().exception_type(exception_id(category));
+          op.builtin = BuiltinOperation::raise_lookup_failure;
+          return op;
+        }
         if (const auto builtin = selected_text_operation(expr.text))
           return std::get<CheckedOperation>(bind_text_operation(expr, *builtin));
         const auto native = names().native_operations.find(expr.text);
@@ -4603,6 +4618,13 @@ class BodyExtraction {
           op.arguments[i] = bind_ordinary_argument(target, i, source, arg, selected->methods.size() == 1,
                                                    region_receiver, deferred, loans);
         }
+      }
+      if (const auto destination = target.caller_result_owner) {
+        const auto actual = named_owner("", expr.at);
+        expect(!deferred && owner_placement(actual) == OwnerPlacement::lexical &&
+               allocator_for(actual), expr.at, "seed needs a live caller scope for canonicalize");
+        loans.owners.emplace(*destination, actual);
+        loans.placements.emplace(input_owner(*destination), OwnerPlacement::lexical);
       }
       const auto callee = extraction_.demand_direct_body(method_id, expr.at, std::move(loans.placements));
       BoundCall edge{&expr, callee, {}};
@@ -6039,7 +6061,7 @@ class BodyExtraction {
       CheckedOperation call(const Expression &expr) const {
         const auto *family = declarations.ordinary_family(module, expr.text);
         expect(!lookup(expr.text) && !names().native_operations.contains(expr.text) &&
-               !names().text_primitives.contains(expr.text) && family && !family->symbol &&
+               !names().intrinsic_operations.contains(expr.text) && family && !family->symbol &&
                !family->methods.empty() && family->declarations.empty(), expr.at,
                "seed needs a selected ordinary declaration for this call type query");
         std::vector<CheckedOperation> operands;
@@ -8091,7 +8113,7 @@ class BodyExtraction {
 
     void require_throw_call_cause(const Expression &source) const {
       if (visible_local(source.text) || visible_here_formal(source.text) || family(source.text) ||
-          names().native_operations.contains(source.text) || names().text_primitives.contains(source.text)) return;
+          names().native_operations.contains(source.text) || names().intrinsic_operations.contains(source.text)) return;
       const auto selected = names().types.find(source.text);
       if (selected != names().types.end() && selected->second.kind == Type::exception &&
           standard_wrapper(selected->second.identity))
@@ -9869,7 +9891,7 @@ class BodyExtraction {
       if (expr.kind != Kind::call || expr.lexical_symbol_call || eager_operator_site(expr) ||
           expr.text == "[]<-" || expr.children.empty() ||
           expr.has_here_body() || visible_local(expr.text) || visible_here_formal(expr.text) ||
-          names().native_operations.contains(expr.text) || names().text_primitives.contains(expr.text) ||
+          names().native_operations.contains(expr.text) || names().intrinsic_operations.contains(expr.text) ||
           std::ranges::any_of(expr.children, [](const auto &argument) {
             return written_argument(*argument).kind == Kind::here_body || argument->spread;
           })) return {};
@@ -9980,7 +10002,7 @@ class BodyExtraction {
       }
 
       const auto selected = names().native_operations.find(expr.text);
-      if (selected == names().native_operations.end() || names().text_primitives.contains(expr.text)) return {};
+      if (selected == names().native_operations.end() || names().intrinsic_operations.contains(expr.text)) return {};
       const auto &native = declarations().native_operations.at(selected->second);
       if (native.has_here() || std::ranges::none_of(native.inputs, [&](const auto &input) {
             return input.borrows() ? !deferred && text_type(input.type) : scalar_type(input.type);
@@ -12661,6 +12683,8 @@ class BodyExtraction {
       if (method_) {
         const auto parameters = method_->input_parameters();
         for (size_t i = 0; i < parameters.size(); ++i) bind_input(parameters[i], method_->parameters[i]);
+        if (const auto destination = method_->caller_result_owner)
+          body_.instance.frame.owners.try_emplace(input_owner(*destination), std::nullopt);
         if (method_->sum_initializer) body_.instance.frame.owners.try_emplace(input_owner(0), std::nullopt);
         if (const auto initializer = method_->exception_initializer) {
           const auto &fields = declarations().schemas.at(*declarations().exception_types.at(*initializer).schema).fields;

@@ -105,9 +105,9 @@ proc emit_view_element(name:const String in N, index:UInt64, representation:Scal
     else { emit_scalar(representation); }
 }
 
-proc emit_view_data_signature(name:const String in N, index:UInt64, representation:ScalarSpelling)
+proc emit_view_data_signature(name:const String in N, index:UInt64, representation:ScalarSpelling, readonly:bool)
     -> void where {const owner N} {
-    emit("const ");
+    if (readonly) { emit("const ") };
     emit_view_element(name, index, representation);
     emit(" *");
     emit_view_name(name, index, false);
@@ -129,13 +129,13 @@ proc emit_view_header(name:const String in N, index:UInt64, readonly:bool, repre
     emit_view_name(name, index, false);
     emit(";\n");
     if (outbound) {
-        emit_view_data_signature(name, index, representation);
+        emit_view_data_signature(name, index, representation, readonly);
         emit(";\n")
     };
     return;
 }
 
-proc emit_view_layout(name:const String in N, index:UInt64, representation:ScalarSpelling, outbound:bool)
+proc emit_view_layout(name:const String in N, index:UInt64, representation:ScalarSpelling, readonly:bool, outbound:bool)
     -> void where {const owner N} {
     emit("_Static_assert(sizeof(");
     emit_view_name(name, index, false);
@@ -150,8 +150,14 @@ proc emit_view_layout(name:const String in N, index:UInt64, representation:Scala
         emit(", offset) == 3 * sizeof(uint64_t) && offsetof(");
         emit_view_name(name, index, false);
         emit(", storage) == 4 * sizeof(uint64_t), \"unexpected native loan layout\");\n");
-        emit_view_data_signature(name, index, representation);
-        emit(" {\n    return cod_array_data(loan.native_base, loan.count, loan.owner, loan.offset, loan.storage,\n");
+        emit_view_data_signature(name, index, representation, readonly);
+        emit(" {\n    return ");
+        if (!readonly) {
+            emit("(");
+            emit_view_element(name, index, representation);
+            emit(" *)")
+        };
+        emit("cod_array_data(loan.native_base, loan.count, loan.owner, loan.offset, loan.storage,\n");
         emit("                          sizeof(*loan.native_base), _Alignof(");
         emit_view_element(name, index, representation);
         emit("));\n}\n");
@@ -174,6 +180,7 @@ export proc write_provider_view(header:StringBuilder in H, stubs:StringBuilder i
         if (interfaces[type_row:InterfaceRow].entry_count != 0:UInt64) return false
     } else { if (!byte && (!outbound || kind != record_type())) return false };
     val element <- if (byte || kind == record_type()) { kind } else { (interfaces[type_row:InterfaceRow].element_kind) };
+    if (outbound && !readonly && (kind != array_type() || element != builtin_u8())) return false;
     val representation <- scalar_spelling(element);
     if (element == record_type()) {
         val record <- if (kind == record_type()) { type_row } else {
@@ -205,6 +212,6 @@ export proc write_provider_view(header:StringBuilder in H, stubs:StringBuilder i
         if (representation == (UnsupportedScalar:ScalarSpelling)) return false;
     };
     {{ effect @sout = header; emit_view_header(name, index, readonly, representation, outbound); }};
-    {{ effect @sout = stubs; emit_view_layout(name, index, representation, outbound); }};
+    {{ effect @sout = stubs; emit_view_layout(name, index, representation, readonly, outbound); }};
     return true;
 }

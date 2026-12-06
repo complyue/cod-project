@@ -1530,6 +1530,8 @@ int cod_lang_lexical_working_directory(void **allocations, void **result) {
     return COD_WORKING_DIRECTORY_READY;
 }
 
+#include "cod_lang_path_provider.inc"
+
 static int utf8_boundary(const struct cod_text *text, uint64_t at) {
     return at == text->size || (text->bytes[at] & 0xc0) != 0x80;
 }

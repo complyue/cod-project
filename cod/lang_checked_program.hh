@@ -51,7 +51,7 @@ enum class BuiltinOperation {
   erase_extent, fit_extent, init_fitted_array, init_fitted_scalar, init_fitted_product, select_raw_element,
   layout_bytes, layout_alignment, layout_array_bytes,
   extent_bytes, extent_alignment, extent_prefix, extent_leftover, extent_size,
-  dbmr_publish
+  dbmr_publish, raise_lookup_failure
 };
 inline std::optional<BuiltinOperation> text_access(std::optional<cod_lang_export_kind> primitive) {
   if (primitive == COD_LANG_TEXT_SIZE_EXPORT) return BuiltinOperation::text_size;
@@ -482,6 +482,7 @@ struct CheckedNativeInput {
   Type type;
   std::optional<size_t> owner;
   bool intrinsic_handle_owner = false;
+  bool read_only = true;
   bool borrows() const { return owner.has_value() || intrinsic_handle_owner; }
 };
 
@@ -626,6 +627,7 @@ struct CheckedMethod {
   std::optional<size_t> instance;
   std::vector<Type> parameters;
   ResultContract result;
+  std::optional<size_t> caller_result_owner;
   std::set<size_t> throws_categories;
   std::vector<Type> throws_types;
   std::vector<std::string> type_parameters;

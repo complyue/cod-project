@@ -34,7 +34,7 @@ using "./../NativeModuleInputs.cod" DirectoryStorageException;
 using "./../packages/LoadPackageInputs.cod" load_package_inputs;
 using "./../packages" {
     PackageInputs, PackageEdge, prepare_logical_dependency, report_package_issue, prepare_bundled_module_paths,
-    matches_host_module, matches_runtime_module, matches_managed_vector_module,
+    matches_host_module, matches_host_path_module, matches_runtime_module, matches_managed_vector_module,
     package_issue, package_delivery_failure, dependency_diagnostics_incomplete,
 }
 using "./../NativeDiagnostics.cod" {
@@ -1012,7 +1012,7 @@ func bind_graph_names(source:const SourceBytes in S, nodes:const ExprNodes in V,
                       names:NameBindings in W, work:NameWork in W, facts:AggregateFacts in F,
                       views:SuppliedViews in H,
                       result:ModuleBindingResult in R, native:bool, allow_structural:bool,
-                      bundled_managed_vector:bool, recovery:ProductTypeRecovery in P) -> bool
+                      bundled_managed_vector:bool, bundled_host_path:bool, recovery:ProductTypeRecovery in P) -> bool
     where {const owner S, owner V, owner W, const owner G, const owner C, owner F, owner H, owner R, owner P} {
     ref members = make ExportResolutionResult { diagnostic <- 0:UInt8; node <- no_node(); };
     if (!resolve_enum_selections(source, nodes, result.frontend.tree.used, result.frontend.tree.revision,
@@ -1032,7 +1032,7 @@ func bind_graph_names(source:const SourceBytes in S, nodes:const ExprNodes in V,
     };
     val used <- result.frontend.tree.used;
     if (!bind_selected_module_recovering(source, nodes, checked_selections, checked_used, selected, names,
-        work, interfaces, interface_count, facts, views, native, allow_structural, result, recovery))
+        work, interfaces, interface_count, facts, views, native, allow_structural, bundled_host_path, result, recovery))
         return false;
     ref expressions = make DeclaredExpressionResult { diagnostic <- 0:UInt8; node <- no_node(); };
     if (!prepare_type_uses(source, nodes, names, selected, work, spellings, interfaces, interface_count,
@@ -2307,6 +2307,7 @@ data ModuleBindingWorkspace {
     const ref object_prefixes:const ObjectPrefixes,
     interface_allowance:UInt64,
     bundled_managed_vector:bool,
+    bundled_host_path:bool,
     const ref facts:OperandFacts,
     const ref owners:CallOwners,
     const ref sites:CompletionSites,
@@ -2551,7 +2552,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     if (!bind_graph_names(source, nodes, spellings, spelling_size, checked_selections, checked_used,
                           published_interfaces, interface_count, selected, names, work,
-                          aggregate_facts, views, result, native, structural, workspace.bundled_managed_vector, recovery)) {
+                          aggregate_facts, views, result, native, structural, workspace.bundled_managed_vector,
+                          workspace.bundled_host_path, recovery)) {
         if (recovery.count != 0:UInt64) {
             val reported <- report_product_type_failures(source, lines, diagnostic, nodes, work,
                 recovery, used, keys, key_first, key_past, run);
@@ -3615,7 +3617,9 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             value_module <- 0:UInt64; value_identity <- 0:UInt64; value_kind <- 0:UInt8; expects_here <- 0:UInt8;
         });
         ref facts = make OperandFacts(parsed_tree.used, make OperandFact {
-            kind <- 0:UInt8; reception <- 0:UInt8; checked_exception <- 0:UInt8; identity_module <- 0:UInt64;
+            kind <- 0:UInt8; reception <- 0:UInt8; checked_exception <- 0:UInt8;
+            raises_lookup_failure <- false; caller_owned_result <- false;
+                identity_module <- 0:UInt64;
                 target_readonly <- 0:UInt8; needs_target <- 0:UInt8;
             array_place <- 0:UInt64; array_scalar <- 0:UInt8; array_element_module <- 0:UInt64; array_element_identity <- no_node();
             array_member <- no_node(); array_intrinsic <- false; array_literal_elements <- 0:UInt8;
@@ -3727,6 +3731,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             checked_selections = checked_selections; callable_uses = callable_uses; object_prefixes = object_prefixes;
             interface_allowance <- interface_allowance; facts = facts;
             bundled_managed_vector <- matches_managed_vector_module(packages, graph_bytes, key_first, key_past);
+            bundled_host_path <- matches_host_path_module(packages, graph_bytes, key_first, key_past);
             owners = owners; sites = sites;
         };
         const ref checked_methods = objects.methods;

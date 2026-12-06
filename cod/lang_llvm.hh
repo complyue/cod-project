@@ -2506,6 +2506,8 @@ class LLVMEmission {
       } else if (definition.exception_initializer && role == definition.source->owner_parameters.size()) {
         if (!exception_region) throw std::logic_error("initializer lacks its prepared exception owner");
         prepared.push_back(exception_region);
+      } else if (definition.caller_result_owner == role) {
+        prepared.push_back(owner_identity(*invocation.owners.begin(), expr.at));
       } else if ((definition.scope_inputs && !definition.exception_initializer) || !invocation.owner_arguments.empty()) {
         prepared.push_back(owner_identity(invocation.owner_arguments.at(role), expr.at));
       } else {
@@ -6222,6 +6224,10 @@ class LLVMEmission {
       [[fallthrough]];
     }
     case K::value_call: case K::call: case K::behave: case K::perform: case K::pipeline: case K::processor_composition: {
+      if (fact.builtin == BuiltinOperation::raise_lookup_failure) {
+        fail_path(static_cast<ExceptionCategory>(fact.operand_type.identity), expr.at);
+        return nullptr;
+      }
       if (fact.builtin == BuiltinOperation::dbmr_publish) return publish_dbmr_region(expr, fact);
       if (fact.owns_exception_result) return discard_exception(expr);
       if (fact.invokes_handler) return invoke_scoped_effect(expr, fact);

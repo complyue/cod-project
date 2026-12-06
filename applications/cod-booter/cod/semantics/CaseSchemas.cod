@@ -55,7 +55,7 @@ using "./NameResolution.cod" {
     find_named_field, locate_named_field, locate_record_field, array_type, formal_binding, ordinary_selection,
     owner_binding, local_binding, callable_binding, here_receiver_binding, native_scalar, record_initializer_label, enclosing_callable,
     readonly_sum_loan_parameter, sum_constructor_binding, unsupported_structural_owner, same_name, fixed_raw_field_target,
-    closed_product_binding, construction_region_binding, ordinary_aggregate_loan_type
+    closed_product_binding, construction_region_binding, ordinary_aggregate_loan_type, caller_scope_result_owner
 };
 using "./../graph/ModuleExports.cod" { SelectedExports, array_export, record_export, sum_export, callable_export,
     ordinary_callable_shape, generic_callable_export, workspace_limit_export };
@@ -1784,7 +1784,8 @@ func prepare_borrowed_aggregate_use(nodes:const ExprNodes in N, names:const Name
     };
     if (selected[site:AstRow].kind != callable_export() || selected[site:AstRow].shape != ordinary_callable_shape()) return;
     val header <- find_interface(interfaces, published, selected[site:AstRow].origin_module, selected[site:AstRow].identity);
-    if (header:UInt64 >= published || interfaces[header].owner_role >= interfaces[header].entry_count) return;
+    if (header:UInt64 >= published || (interfaces[header].owner_role >= interfaces[header].entry_count &&
+        interfaces[header].owner_role != caller_scope_result_owner())) return;
     if (interfaces[header].result_kind == record_type()) {
         (facts[at] <- make BorrowedRecordType {
             value_type <- make DeclaredType {

@@ -205,7 +205,7 @@ proc resolve_bundled_module(handle destination:PathOwner in P, bundle:const Sour
     return if (prepared == 0:UInt64) { Complete } else { OpenFailed }
 }
 
-enum BundledModule:UInt8 { HostOS, HostRuntime, ManagedVector, }
+enum BundledModule:UInt8 { HostOS, HostPath, HostRuntime, ManagedVector, }
 
 func retain_bundled_module(packages:PackageInputs in G, key:const SourceBytes in K, selection:BundledModule)
     -> CompilerStatus where {owner G, const owner K} {
@@ -213,6 +213,7 @@ func retain_bundled_module(packages:PackageInputs in G, key:const SourceBytes in
     for (index in 0:UInt64 .. key.size) { (retained[index] <- key[index]):void };
     case selection of {
         HostOS -> { (packages.host_module = retained):void };
+        HostPath -> { (packages.host_path_module = retained):void };
         HostRuntime -> { (packages.runtime_module = retained):void };
         ManagedVector -> { (packages.managed_vector_module = retained):void }
     };
@@ -243,6 +244,9 @@ export proc prepare_bundled_module_paths(packages:PackageInputs in G) -> Compile
         own handle os_path:PathOwner <- make own handle PathOwner();
         val os <- read_installed_bundled_module(packages, directory, os_path, "os", (HostOS:BundledModule));
         if (os != Complete) return os;
+        own handle path_module:PathOwner <- make own handle PathOwner();
+        val paths <- read_installed_bundled_module(packages, directory, path_module, "os/path", (HostPath:BundledModule));
+        if (paths != Complete) return paths;
         own handle runtime_path:PathOwner <- make own handle PathOwner();
         val runtime <- read_installed_bundled_module(packages, directory, runtime_path, "runtime", (HostRuntime:BundledModule));
         if (runtime != Complete) return runtime;
@@ -274,6 +278,11 @@ export func matches_host_module(packages:const PackageInputs in G, keys:const So
 export func matches_runtime_module(packages:const PackageInputs in G, keys:const SourceBytes in G,
     first:UInt64, past:UInt64) -> bool where {const owner G} {
     return matches_bundled_key(packages.runtime_module, keys, first, past)
+}
+
+export func matches_host_path_module(packages:const PackageInputs in G, keys:const SourceBytes in G,
+    first:UInt64, past:UInt64) -> bool where {const owner G} {
+    return matches_bundled_key(packages.host_path_module, keys, first, past)
 }
 
 export func matches_managed_vector_module(packages:const PackageInputs in G, keys:const SourceBytes in G,
