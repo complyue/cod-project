@@ -38,7 +38,7 @@ using "./../packages/LoadPackageInputs.cod" load_package_inputs;
 using "./../packages/PackageModuleResolution.cod" prepare_relative_module;
 using "./../packages" {
     PackageInputs, PackageEdge, prepare_logical_dependency, report_package_issue, prepare_bundled_module_paths,
-    matches_host_module, matches_host_path_module, matches_runtime_module, matches_managed_vector_module,
+    matches_host_module, matches_host_path_module, matches_runtime_module, matches_managed_vector_module, matches_reuse_module,
     package_issue, package_delivery_failure, dependency_diagnostics_incomplete,
 }
 using "./../NativeDiagnostics.cod" {
@@ -142,7 +142,7 @@ using "./../semantics/NativeDeclarations.cod" { forwarded_array_reader, finish_a
 using "./../semantics/SourceContracts.cod" { finish_text_predicates, finish_closed_source_functions, object_exit_exports, complete_object_scoped_exits, publish_object_call_exits, finish_text_writer_contracts, finish_niladic_procedure };
 using "./../semantics/NativeDeclarations.cod" {
     ModulePublication, NativeDeclarationResult, prepare_module_calls, prepare_object_array_operands, check_module_interfaces,
-    complete_named_array_operands, prepare_managed_vector_claim, managed_vector_claim, published_closed_product_field,
+    complete_named_array_operands, prepare_managed_claim_families, prepare_fixed_scalar_site, managed_vector_claim, published_closed_product_field,
     publish_interfaces, first_source_handle_callable, first_byte_function, finish_byte_function, first_array_slot_work,
     finish_array_slot_body, first_source_call_profile, readonly_indexed_byte_reader, prepared_formatting_method,
     publish_module_exports, publish_namespace_bindings, has_object_native_interface, stage_object_native_interfaces, prepare_object_native_calls, SuppliedViews, SuppliedView { NoSuppliedView, CheckedReadonlyReader },
@@ -1079,7 +1079,7 @@ func bind_graph_names(source:const SourceBytes in S, nodes:const ExprNodes in V,
                       names:NameBindings in W, work:NameWork in W, facts:AggregateFacts in F,
                       views:SuppliedViews in H,
                       result:ModuleBindingResult in R, native:bool, allow_structural:bool,
-                      bundled_managed_vector:bool, bundled_host_path:bool, recovery:ProductTypeRecovery in P) -> bool
+                      bundled_managed_vector:bool, reuse_module:UInt64, bundled_host_path:bool, recovery:ProductTypeRecovery in P) -> bool
     where {const owner S, owner V, owner W, const owner G, const owner C, owner F, owner H, owner R, owner P} {
     ref members = make ExportResolutionResult { diagnostic <- 0:UInt8; node <- no_node(); };
     if (!resolve_enum_selections(source, nodes, result.frontend.tree.used, result.frontend.tree.revision,
@@ -1114,9 +1114,15 @@ func bind_graph_names(source:const SourceBytes in S, nodes:const ExprNodes in V,
         };
         return false
     };
-    if (bundled_managed_vector) {
-        prepare_managed_vector_claim(source, nodes, names, views,
-            result.frontend.tree.root, used, result.frontend.tree.revision)
+    prepare_managed_claim_families(source, nodes, names, views,
+        result.frontend.tree.root, used, result.frontend.tree.revision, bundled_managed_vector, reuse_module);
+    ref fixed = make ConstructionSites {
+        requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
+        initializer <- no_node(); contents <- no_node()
+    };
+    ref reuser = make UInt64 { no_node() };
+    for (at in 0:UInt64 .. used) {
+        prepare_fixed_scalar_site(nodes, names, views, at, used, result.frontend.tree.revision, fixed, reuser)
     };
     ref checked = make NativeDeclarationResult { diagnostic <- 0:UInt8; node <- no_node(); source_interface_rows <- no_node() };
     val prepared <- prepare_module_calls(nodes, names, selected, interfaces, interface_count, facts, work, views,
@@ -2464,6 +2470,7 @@ data ModuleBindingWorkspace {
     const ref object_prefixes:const ObjectPrefixes,
     interface_allowance:UInt64,
     bundled_managed_vector:bool,
+    reuse_module:UInt64,
     bundled_host_path:bool,
     const ref facts:OperandFacts,
     const ref owners:CallOwners,
@@ -2711,7 +2718,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     if (!bind_graph_names(source, nodes, spellings, spelling_size, checked_selections, checked_used,
                           published_interfaces, interface_count, selected, names, work,
                           aggregate_facts, views, result, native, structural, workspace.bundled_managed_vector,
-                          workspace.bundled_host_path, recovery)) {
+                          workspace.reuse_module, workspace.bundled_host_path, recovery)) {
         if (recovery.count != 0:UInt64) {
             val reported <- report_product_type_failures(source, lines, diagnostic, nodes, work,
                 recovery, used, keys, key_first, key_past, run);
@@ -3997,12 +4004,16 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             count <- 0:UInt64; used <- 0:UInt64; field_used <- 0:UInt64; argument_used <- 0:UInt64
         };
         const val binding_finding <- run[0:UInt64].retained;
+        if (matches_reuse_module(packages, graph_bytes, key_first, key_past)) {
+            (packages.reuse_module_id <- (progress[0:UInt64].identity)):void
+        };
         const ref binding_workspace = make ModuleBindingWorkspace {
             names = names; work = work;
             staged = staged; export_names = export_names; export_uses = export_uses; defaults = staged_defaults;
             checked_selections = checked_selections; callable_uses = callable_uses; object_prefixes = object_prefixes;
             interface_allowance <- interface_allowance; facts = facts;
             bundled_managed_vector <- matches_managed_vector_module(packages, graph_bytes, key_first, key_past);
+            reuse_module <- packages.reuse_module_id;
             bundled_host_path <- matches_host_path_module(packages, graph_bytes, key_first, key_past);
             owners = owners; sites = sites;
         };

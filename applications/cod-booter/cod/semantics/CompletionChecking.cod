@@ -50,8 +50,8 @@ using "./NativeDeclarations.cod" SuppliedView {
     PreparedNativeSourceHere, PreparedSynchronousLoanHere, SourceLoanProcedureCall
 };
 using "./NativeDeclarations.cod" SuppliedView { OrdinaryHereCall };
-using "./NativeDeclarations.cod" SuppliedView { PreparedArrayConstruction };
-using "./../syntax/ParserStorage.cod" inspect_managed_array_construction;
+using "./NativeDeclarations.cod" SuppliedView { PreparedArrayConstruction, PreparedFixedScalar };
+using "./../syntax/ParserStorage.cod" inspect_managed_construction;
 using "./NativeDeclarations.cod" { has_prepared_native_loans, has_object_native_call, prepared_native_scalars_only,
     prepared_deferred_handle_owner, prepared_synchronous_group, checked_native_supplier_owner, mixed_native_here_call,
     SuppliedView { BoundHandleLoan, PreparedObjectAcquisition, BoundHandleSymbolInstallation } };
@@ -712,8 +712,9 @@ func prepare_context(nodes:const ExprNodes in N, names:const NameBindings in B,
         inherit_context(sites, at, construction.contents, guard, incoming, replacing);
         return;
     };
-    val reuser <- inspect_managed_array_construction(nodes, revision, used, at, construction);
-    if (reuser != no_node()) {
+    ref reuser = make UInt64 { no_node() };
+    val managed_shape <- inspect_managed_construction(nodes, revision, used, at, construction, reuser);
+    if (managed_shape == PositionalConstruction || managed_shape == BracedConstruction) {
         inherit_context(sites, at, reuser, guard, incoming, replacing);
         inherit_context(sites, at, construction.contents, guard, incoming, replacing);
         if (facts[reuser].kind == never_result()) {
@@ -1518,10 +1519,12 @@ func operands_can_complete(nodes:const ExprNodes in N, sites:const CompletionSit
     val shape <- inspect_construction(nodes, revision, used, at, construction);
     if (shape == StorageReservation || shape == PositionalConstruction || shape == BracedConstruction)
         return can_continue(sites, construction.contents);
-    val reuser <- inspect_managed_array_construction(nodes, revision, used, at, construction);
+    ref reuser = make UInt64 { no_node() };
+    val managed_shape <- inspect_managed_construction(nodes, revision, used, at, construction, reuser);
     if (reuser != no_node()) {
         if (!can_continue(sites, reuser)) return false;
         if (include_managed_fill) return can_continue(sites, construction.contents);
+        if (managed_shape == BracedConstruction) return true;
         # Claim entry follows manager and count preparation and precedes the fill.
         ref fill = make SequenceEntry { previous <- no_node(); item <- no_node(); };
         return inspect_sequence_entry(nodes, revision, used, construction.contents, fill) == ArgumentSequence &&
@@ -2226,6 +2229,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         return unproved_region_after_entry();
     val managed <- at < views.size && (case views[at] of {
         PreparedArrayConstruction { val reuser <-, } -> reuser != no_node();
+        PreparedFixedScalar { val reuser <-, } -> reuser != no_node();
         _ -> false
     });
     val synchronous_array_allocation <- delayed && sites[at].registration == no_node() &&

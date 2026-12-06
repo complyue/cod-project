@@ -24,7 +24,7 @@ using "./../semantics/GenericBodyChecking.cod" { GenericElementSource { IndexedE
 using "./../semantics/NameResolution.cod" { NameWork, record_type, named_region_schema, array_type, builtin_void, builtin_u8, builtin_u32, builtin_u64, closed_product_binding, abstract_type_binding };
 using "./../semantics/NameResolution.cod" TypeAssertionSelection { FittedArrayHead };
 using "./../semantics/NativeDeclarations.cod" {
-    SuppliedViews, SuppliedView { PreparedArrayConstruction, PreparedGenericConstruction, ObjectScalarIndex,
+    SuppliedViews, SuppliedView { PreparedArrayConstruction, PreparedFixedScalar, PreparedGenericConstruction, ObjectScalarIndex,
         PreparedSumConstructor, PreparedSumConstruction, PreparedSumArgument, PreparedSumField },
     ArraySlotElement { ProductArrayElement, SumArrayElement, ByteArrayElement }, declared_c_layout,
 };
@@ -33,7 +33,7 @@ using "./../syntax/ParserStorage.cod" CaseFieldMode { CaseFieldValue };
 using "./../semantics/OperandChecking.cod" {
     OperandFacts, has_value_product, scalar_kind, scalar_u8, never_result, independent_product_bits, independent_sum_bits,
     prepared_product_argument, selected_arithmetic_call, erased_extent, fitted_extent, absent_target,
-    source_array_loan, source_product_loan, source_sum_target, generic_member_loan,
+    source_array_loan, source_product_loan, source_sum_target, generic_member_loan, fixed_scalar_storage_type,
     raw_layout_use, raw_layout_alignment, raw_layout_counted, has_raw_array_layout, void_result, immutable_text_kind,
 };
 using "./../semantics/CaseSchemas.cod" {
@@ -67,6 +67,7 @@ export data ObjectAggregateOperation =
     SumConstructorArgument { operand:UInt64, next_formal:UInt64, } |
     CallSumConstructor { definition:UInt64, first:UInt64, ordered:UInt64, owner_site:UInt64, tag:UInt64, } |
     ConstructBits { words:UInt64, tag:UInt64, first:UInt64, } |
+    ConstructRegionalScalar { bytes:UInt64, initializer:UInt64, reuser:UInt64, } |
     LexicalSumTag { tag:UInt64, } |
     DeliverBitsResult { layout:UInt64, } |
     SnapshotBitsReturn { words:UInt64, layout:UInt64, } |
@@ -1204,7 +1205,9 @@ func read_fixed_extent_layout(facts:const OperandFacts in F, layouts:const Aggre
         return true
     };
     val kind <- if (source == source_product_loan()) { record_type() }
-        else { if (source == source_sum_target()) { sum_type() } else { (facts[at].scalar_backing) } };
+        else { if (source == source_sum_target()) { sum_type() } else {
+            if (facts[at].scalar_backing != 0:UInt8) { (facts[at].scalar_backing) } else { fixed_scalar_storage_type(source) }
+        } };
     const ref type = make DeclaredType {
         kind <- kind; defining_module <- facts[at].identity_module; identity <- facts[at].identity
     };
@@ -1299,6 +1302,15 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
         at <- used - back - 1:UInt64;
         if (!prepare_allocation(views, layouts, interfaces, local_types, prefixes, c_layouts, plans,
             at, uses_c_record_storage(facts, at), facts[at].object_callee != no_node())) return at;
+        case views[at] of {
+            PreparedFixedScalar { val target <-, val initializer <-, val reuser <-, } |
+                facts[at].allocation_owner != no_node() -> {
+                (plans[at] <- make ConstructRegionalScalar {
+                    bytes <- graph_scalar_size(target); initializer <- initializer; reuser <- reuser
+                }):void
+            };
+            _ -> {}
+        };
         if (facts[at].kind == generic_member_loan() &&
             inspect_reservation_initializer(nodes, revision, used, at, fitted)) {
             fitted_member <- facts[at].identity;
