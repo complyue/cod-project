@@ -534,7 +534,7 @@ struct CheckedBinding {
   bool retained_regional_target = false;
   bool retained_abstract_target = false;
   bool adaptive_array_target = false;
-  bool regional_case_record = false;
+  bool regional_case_target = false;
   // Rebinding or an exposed binding slot can still require the native slot.
   bool native_reference_slot = false;
   bool array_selection_slot = false;

@@ -7651,7 +7651,7 @@ class LLVMEmission {
         binding.regional_loan = loan;
         continue;
       }
-      if ((span_frame && span_frame->record_bindings.contains(i)) || declaration.regional_case_record ||
+      if ((span_frame && span_frame->record_bindings.contains(i)) || declaration.regional_case_target ||
           (declaration.retained_regional_target && !declaration.native_reference_slot)) {
         binding.regional_loan = make_regional_loan(declaration);
         continue;

@@ -2412,6 +2412,7 @@ class BodyExtraction {
       if (result.mode == ResultMode::borrowed_ref && reference_aggregate(program, *result.type)) return true;
       return program.bits_payload(*result.type) &&
           (method.operation == "[]" ||
+           (result.nullable() && scalar_type(*result.type)) ||
            (result.mode == ResultMode::borrowed_ref && result.type->kind == Type::sum));
     }
 
@@ -7133,7 +7134,7 @@ class BodyExtraction {
       } else {
         check_slot(bindings, target, expr.at);
         const auto &binding = bindings.at(*target.binding);
-        if (!binding.regional_case_record && !binding.adaptive_array_target && !binding.retained_regional_target)
+        if (!binding.regional_case_target && !binding.adaptive_array_target && !binding.retained_regional_target)
           native_slot = target.binding;
         op.regional_storage = destination.regional_storage;
       }
@@ -7530,7 +7531,7 @@ class BodyExtraction {
             (selected.regional_borrowed_result || declarations().bits_payload(type));
         const bool retained_selection = selection.kind == Kind::name && selected.binding &&
             (body_.instance.bindings.at(*selected.binding).retained_regional_target ||
-             body_.instance.bindings.at(*selected.binding).regional_case_record);
+             body_.instance.bindings.at(*selected.binding).regional_case_target);
         const bool regional_reference_field = !nullable &&
             (type.kind == Type::product || (fixed && (type.kind == Type::array || scalar_type(type)))) &&
             selection.kind == Kind::field && selected.product_field && selected.regional_storage;
@@ -9372,8 +9373,8 @@ class BodyExtraction {
       BoundCase input{&expr, {}};
       input.nullable_subject = subject.targets.contains(null_target);
       input.regional_subject = abstract || placement == OwnerPlacement::region ||
-          (borrowed && subject.type.kind == Type::product && subject.owners.size() == 1 &&
-           owner_placement(*subject.owners.begin()) == OwnerPlacement::region);
+          (borrowed && (subject.type.kind == Type::product || scalar_type(subject.type)) &&
+           subject.owners.size() == 1 && owner_placement(*subject.owners.begin()) == OwnerPlacement::region);
       if (expr.case_resumes)
         expect(scalar_type(subject.type) && (!subject.view || (borrowed && !subject.nullable_view)), expr.at,
                "seed case fallthrough needs scalar bits or a live non-null scalar place");
@@ -9648,8 +9649,8 @@ class BodyExtraction {
         const auto &type = concrete_record ? *concrete_record : scan.subject_type;
         const auto local = declare(binding.at, binding.text, type, snapshot, read_only,
                                    binding.fixed_binding, owner);
-        if (!snapshot && type.kind == Type::product && scan.input.regional_subject)
-          body_.instance.bindings.at(local.binding).regional_case_record = true;
+        if (!snapshot && (type.kind == Type::product || scalar_type(type)) && scan.input.regional_subject)
+          body_.instance.bindings.at(local.binding).regional_case_target = true;
         auto operation = place_operand(body_.instance, local);
         if (scan.replay) add_operation(body_.instance, binding, std::move(operation));
         else remember(binding, std::move(operation));
