@@ -203,7 +203,7 @@ export data ConstructorCaseFact =
     } |
     PlacedProductMember {
         member:UInt64, owner_site:UInt64, words:UInt64, fields:UInt64,
-        first_initializer:UInt64, last_initializer:UInt64, root:UInt64, initialize_nulls:bool,
+        first_initializer:UInt64, last_initializer:UInt64, root:UInt64, by_constructor:bool,
         root_ordinal:UInt64, root_offset32:UInt64, root_offset64:UInt64,
         size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64,
     } |
@@ -4260,7 +4260,7 @@ func prepare_placed_product_member(source:const SourceBytes in S, nodes:const Ex
             facts[at] <- make PlacedProductMember {
                 member <- member; owner_site <- owner_site; words <- words;
                 fields <- products[member].field_count; first_initializer <- first; last_initializer <- last;
-                root <- root; root_ordinal <- root_ordinal; initialize_nulls <- niladic;
+                root <- root; root_ordinal <- root_ordinal; by_constructor <- niladic;
                 root_offset32 <- root_offset32; root_offset64 <- root_offset64;
                 size32 <- products[member].backed.size32; align32 <- products[member].backed.align32;
                 size64 <- products[member].backed.size64; align64 <- products[member].backed.align64

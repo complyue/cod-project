@@ -22,7 +22,7 @@ using "./../syntax/ParserStorage.cod" {
     ConditionalSites, inspect_conditional, TypedIntegerSites, inspect_typed_integer,
     IndexSites, inspect_index_selection, RangeSites, RangeBounds, inspect_range_loop, inspect_range_header,
     ConstructionSites, inspect_construction, inspect_managed_construction, inspect_managed_array_construction, ConstructionSyntax { BracedConstruction },
-    AssignmentSyntax { PlaceRebind, PlaceTransfer, FieldTransfer, FieldRebind }, NodeLink { NoLink, LinkTo }, AstSlot { Vacant, Occupied },
+    AssignmentSyntax { OtherAssignmentSyntax, PlaceRebind, PlaceTransfer, FieldTransfer, FieldRebind }, NodeLink { NoLink, LinkTo }, AstSlot { Vacant, Occupied },
     ExprPayload { NullLiteral, DiscardedExpression, RaiseValue },
     CallableSites, inspect_callable, SignatureSites, inspect_signature, find_signature_clause,
     SequenceSyntax { TypeSequence, FormalSequence, BlockSequence, ArgumentSequence }, BindingSyntax { TypedBinding, BareBinding },
@@ -53,7 +53,7 @@ using "./../graph/ModuleExportStorage.cod" {
     InterfacePayload { NoInterfacePayload, GenericProduct, GenericArray, GenericAbstract, GenericCallable, ClosedMemberTerm, RecipeParameter, RecipeOwner, RecipeUpperBound,
         RecipeRequiredRoot,
         RecipeFormal, RecipeField, RecipeResult, RecipeBuiltin, RecipeNominal, RecipeTypeParameter, RecipeApplication, RawExtentField,
-        RecipeNullInitializer, RecipeReturnNull, RecipeBodyLoanCall,
+        RecipeNullInitializer, RecipeWordInitializer, RecipeReturnNull, RecipeBodyLoanCall,
         RecipeBodyOperand, RecipeBodyOfferField, RecipeBodyRawTarget, RecipeBodyPointerLocal, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyRetain, RecipeBodyManagedArray, RecipeBodyManagedProduct, RecipeManagedClaim, RecipeBodyMake, RecipeBodyMakeOffer, RecipeBodyNominalField, RecipeBodyNominalStore, RecipeBodyInitialize, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyRefArm, RecipeBodyEnd, RecipeBodyFitCase, RecipeBodyExtentReturn, RecipeBodyCompare, RecipeBodyWord, RecipeBodyU64Assertion, RecipeBodyWordProjection, RecipeBodyWordLocal, RecipeBodyBoundsRaise, RecipeBodyRange, RecipeBodyIndexedWrite, RecipeBodyIndexedReturn, RecipeBodyIndex },
 };
 
@@ -465,7 +465,7 @@ func append_null_initializer(interfaces:ModuleInterfaces in I, writer:RecipeWrit
 
 # Record a straight-line constructor's actual bound operations. The consuming
 # phase decides field membership, readiness and the destination owner role.
-func append_null_initializers(nodes:const ExprNodes in N, names:const NameBindings in B,
+func append_field_initializers(nodes:const ExprNodes in N, names:const NameBindings in B,
     work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, body:UInt64) -> bool
     where {const owner N, const owner B, const owner L, owner I, owner W} {
     ref tail = make UInt64 { no_node() };
@@ -475,6 +475,8 @@ func append_null_initializers(nodes:const ExprNodes in N, names:const NameBindin
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
     ref assignment = make AssignmentSites { destination <- no_node(); input <- no_node(); operator_at <- 0:UInt64 };
     ref owner_role = make UInt64 { no_node() };
+    ref literal = make TypedIntegerSites { magnitude <- 0:UInt64; annotation <- no_node() };
+    val operation <- OtherAssignmentSyntax;
     val statement <- no_node();
     val expression <- no_node();
     val destination <- no_node();
@@ -484,13 +486,22 @@ func append_null_initializers(nodes:const ExprNodes in N, names:const NameBindin
         if (inspect_sequence_entry(nodes, writer.revision, writer.used, at, entry) != BlockSequence) return false;
         statement <- ungrouped(nodes, writer.revision, writer.used, entry.item);
         expression <- discarded_operand(nodes, writer, statement);
-        if (inspect_assignment(nodes, writer.revision, writer.used, expression, assignment) != PlaceRebind) return false;
+        operation <- inspect_assignment(nodes, writer.revision, writer.used, expression, assignment);
+        if (operation != PlaceRebind && operation != PlaceTransfer) return false;
         destination <- ungrouped(nodes, writer.revision, writer.used, assignment.destination);
         input <- ungrouped(nodes, writer.revision, writer.used, assignment.input);
-        if (destination >= writer.used || names[destination].kind != formal_binding() ||
-            !written_null_owner(nodes, names, writer, input, owner_role)) return false;
-        if (!append_null_initializer(interfaces, writer, expression, names[destination].declaration, owner_role))
-            return false;
+        if (destination >= writer.used || names[destination].kind != formal_binding()) return false;
+        if (operation == PlaceRebind) {
+            if (!written_null_owner(nodes, names, writer, input, owner_role) ||
+                !append_null_initializer(interfaces, writer, expression, names[destination].declaration, owner_role))
+                return false
+        } else {
+            if (!inspect_typed_integer(nodes, writer.revision, writer.used, input, literal) ||
+                names[literal.annotation].kind != builtin_u64() ||
+                !append_recipe(interfaces, writer, expression, 0:UInt64, 0:UInt64, make RecipeWordInitializer {
+                    field <- names[destination].declaration; value <- literal.magnitude
+                })) return false
+        };
         (at <- work[at].next):void
     };
     return false
@@ -1465,13 +1476,13 @@ func append_method_exit(nodes:const ExprNodes in N, names:const NameBindings in 
 
 func seal_callable_recipe(nodes:const ExprNodes in N, interfaces:ModuleInterfaces in I, writer:const RecipeWriter in W,
     start:UInt64, site:UInt64, name:UInt64, parameters:UInt64, constructor_of:UInt64, function_form:bool,
-    null_initialization:bool, method_exit:GenericMethodExit, source_bytes:UInt64, next_method:UInt64) -> void
+    field_initialization:bool, method_exit:GenericMethodExit, source_bytes:UInt64, next_method:UInt64) -> void
     where {const owner N, owner I, const owner W} {
     write_payload_row(interfaces, start, writer.module, site, generic_callable_interface(), writer.next - start - 1:UInt64,
         syntax_first(nodes, writer.used, name), syntax_past(nodes, writer.used, name),
         make GenericCallable {
             parameters <- parameters; constructor_of <- constructor_of; function_form <- function_form;
-            null_initialization <- null_initialization; method_exit <- method_exit; source_bytes <- source_bytes;
+            field_initialization <- field_initialization; method_exit <- method_exit; source_bytes <- source_bytes;
             managed_sites <- writer.managed_sites; next_method <- next_method
         })
 }
@@ -1518,7 +1529,7 @@ func stage_callable_recipe(source:const SourceBytes in S, nodes:const ExprNodes 
     val shape <- SignatureHead;
     val mode <- ValueRecipe;
     val body_first <- no_node();
-    val null_initialization <- false;
+    val field_initialization <- false;
     val method_exit <- UnprovedMethodBody;
     for (unused in 0:UInt64 .. writer.used) {
         if (clause == no_node()) {
@@ -1526,9 +1537,9 @@ func stage_callable_recipe(source:const SourceBytes in S, nodes:const ExprNodes 
                 !append_members(nodes, names, selected, work, interfaces, writer, formals, false)) return false;
             body_first <- writer.next;
             writer.managed_sites <- 0:UInt64;
-            null_initialization <- constructor_of != no_node() &&
-                append_null_initializers(nodes, names, work, interfaces, writer, callable.body);
-            if (!null_initialization) { (writer.next <- body_first):void };
+            field_initialization <- constructor_of != no_node() &&
+                append_field_initializers(nodes, names, work, interfaces, writer, callable.body);
+            if (!field_initialization) { (writer.next <- body_first):void };
             if (constructor_of == no_node()) {
                 method_exit <- append_method_exit(nodes, names, interfaces, writer, callable.body);
                 if (method_exit == UnprovedMethodBody) {
@@ -1542,7 +1553,7 @@ func stage_callable_recipe(source:const SourceBytes in S, nodes:const ExprNodes 
             };
             if (writer.exhausted) return false;
             seal_callable_recipe(nodes, interfaces, writer, start, site, name, count, constructor_of,
-                callable.function_form, null_initialization, method_exit, source.size, work[site].next_method);
+                callable.function_form, field_initialization, method_exit, source.size, work[site].next_method);
             return true
         };
         shape <- inspect_signature(nodes, writer.revision, site, clause, syntax);

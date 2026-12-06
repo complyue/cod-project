@@ -17889,8 +17889,8 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 if (owner_site >= used) return unproved_owner();
                 if (capture_root) {
                     if (at >= cases.size || !(case cases[at] of {
-                        PlacedProductMember { val owner <- owner_site, val initialize_nulls <-, }
-                            -> initialize_nulls && owner == owner_site;
+                        PlacedProductMember { val owner <- owner_site, val by_constructor <-, }
+                            -> by_constructor && owner == owner_site;
                         LexicalProductRoot { val binding <-, val module <-, val identity <-, val readonly <-, } ->
                             binding < at && facts[binding].owner == owner_site &&
                             facts[binding].identity_module == module && facts[binding].identity == identity &&
@@ -18125,10 +18125,10 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 return 0:UInt8
             };
             PlacedProductMember { val member <-, val owner_site <-, val fields <-, val first <- first_initializer,
-                val last <- last_initializer, val root_ordinal <-, val initialize_nulls <-, } -> {
+                val last <- last_initializer, val root_ordinal <-, val by_constructor <-, } -> {
                 facts[at].allocation_owner <- owner_site;
                 mark_allocation_before_initializers(facts, at);
-                if (initialize_nulls) {
+                if (by_constructor) {
                     if (first != no_node() || last != no_node() || root_ordinal >= fields) return invalid_operand_tree();
                     set_fact(facts, at, generic_member_loan(), borrowed_ref(), owner_site, member, 0:UInt8);
                     return 0:UInt8

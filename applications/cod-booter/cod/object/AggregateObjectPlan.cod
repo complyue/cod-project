@@ -20,7 +20,7 @@ using "./../graph/ModuleExportStorage.cod" {
     InterfacePayload { ConstructorField, ShallowArraySpare }, AggregateStorage { NonBitsAggregate }
 };
 using "./../semantics/DeclarationTypes.cod" DeclaredType;
-using "./../semantics/GenericTypes.cod" { Products, TypeKey, TypeCategory { BitsNominal } };
+using "./../semantics/GenericTypes.cod" { ConcreteMembers, MemberField, Products, TypeKey, TypeCategory { BitsNominal } };
 using "./../semantics/GenericBodyChecking.cod" { GenericElementSource { IndexedElementSource, BorrowedElementSource }, GenericBodyOperations, GenericBodyOperation { AccessGenericOffer, AllocateGenericRecord, TransferGenericOffer, EraseGenericArray, LoadGenericRecordPointer, StoreGenericRecordPointer, ConstructGenericManagedArray, TransferGenericValue, WriteGenericElement, ReturnGenericElement, ReturnGenericLayout, ReturnGenericArrayLayout, SelectGenericFit } };
 using "./../semantics/NameResolution.cod" { NameWork, record_type, named_region_schema, array_type, builtin_void, builtin_u8, builtin_u32, builtin_u64, closed_product_binding, abstract_type_binding };
 using "./../semantics/NameResolution.cod" TypeAssertionSelection { FittedArrayHead };
@@ -60,9 +60,15 @@ using "./../semantics/OperandChecking.cod" abstract_root_loan;
 
 export data ObjectAggregateOperation =
     NoObjectAggregateOperation {} |
-    ConstructNullFields { count:UInt64, } |
-    ConstructCapturedNullRecord { words:UInt64, root:UInt64, offset:UInt64, } |
-    InitializeFittedNullFields { count:UInt64, } |
+    MemberInitializer {
+        first:UInt64, count:UInt64, words:UInt64, size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64,
+    } |
+    MemberInitializerField {
+        next:UInt64, value:UInt64, word:UInt64, offset32:UInt64, bytes32:UInt64, offset64:UInt64, bytes64:UInt64,
+    } |
+    ConstructMember { member:UInt64, count:UInt64, } |
+    ConstructCapturedMember { member:UInt64, words:UInt64, root:UInt64, offset:UInt64, } |
+    InitializeFittedMember { member:UInt64, count:UInt64, } |
     InitializeFittedArray { stride:UInt64, words:UInt64, layout:UInt64, } |
     SumConstructorEntry { words:UInt64, first_field:UInt64, owner_role:UInt64, } |
     SumConstructorField { offset:UInt64, } |
@@ -94,7 +100,7 @@ export data ObjectAggregateOperation =
         owner_site:UInt64, words:UInt64, first:UInt64, root:UInt64, root_offset32:UInt64, root_offset64:UInt64,
         abstract_root:bool, formal_region:bool, reuser:UInt64,
         size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64, lexical_graph:bool,
-        initialize_nulls:bool,
+        constructor_member:UInt64,
     } |
     ReadProductRootReceiver { formal:UInt64, } |
     RetainRecordLoan { size32:UInt64, size64:UInt64, } |
@@ -412,21 +418,18 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
             SumConstructorEntry -> { (commands <- add_commands(commands, 2:UInt64)):void };
             SumConstructorArgument -> { (commands <- add_commands(commands, 1:UInt64)):void };
             SumConstructorField -> { (commands <- add_commands(commands, 1:UInt64)):void };
-            ConstructNullFields { val count <-, } -> {
-                (commands <- add_commands(commands, if (facts[at].allocation_owner == no_node()) {
-                    count * 2:UInt64 + 4:UInt64
-                } else { count * 4:UInt64 + 80:UInt64 })):void
-            };
-            ConstructCapturedNullRecord { val words <-, } ->
-                (commands <- add_commands(commands, words * 2:UInt64 + 12:UInt64)):void;
-            InitializeFittedNullFields { val count <-, } ->
-                (commands <- add_commands(commands, count * 4:UInt64 + 24:UInt64)):void;
-            ConstructReferenceRecord { val size32 <-, val size64 <-, val root <-, val abstract_root <-, val initialize_nulls <-, } | size32 != 0:UInt64 -> {
+            ConstructMember { val count <-, } ->
+                (commands <- add_commands(commands, count * 7:UInt64 + 96:UInt64)):void;
+            ConstructCapturedMember { val words <-, } ->
+                (commands <- add_commands(commands, words * 3:UInt64 + 12:UInt64)):void;
+            InitializeFittedMember { val count <-, } ->
+                (commands <- add_commands(commands, count * 7:UInt64 + 24:UInt64)):void;
+            ConstructReferenceRecord { val size32 <-, val root <-, val abstract_root <-, val constructor_member <-, val words <-, } | size32 != 0:UInt64 -> {
                 (commands <- add_commands(commands, if (abstract_root) { 96:UInt64 } else {
                     if (root == no_node()) { 64:UInt64 } else { 72:UInt64 }
                 })):void;
-                if (initialize_nulls) {
-                    (commands <- add_commands(commands, size32 / 2:UInt64 + size64 / 4:UInt64 + 16:UInt64)):void
+                if (constructor_member != no_node()) {
+                    (commands <- add_commands(commands, words * 7:UInt64)):void
                 }
             };
             InitializeBitsField { val layout <-, val offset32 <-, } -> {
@@ -708,11 +711,11 @@ func stored_extent_offset(layouts:const AggregateFacts in L, interfaces:const Mo
 
 func prepare_placed_product_fields(cases:const ConstructorCaseFacts in C, links:const NameWork in N,
     plans:ObjectAggregateSites in P, at:UInt64, owner_site:UInt64, words:UInt64, first:UInt64, last:UInt64,
-    root:UInt64, root_offset32:UInt64, root_offset64:UInt64, size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64, initialize_nulls:bool)
+    root:UInt64, root_offset32:UInt64, root_offset64:UInt64, size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64, constructor_member:UInt64)
     -> UInt64 where {const owner C, const owner N, owner P} {
     if (words == 0:UInt64 || words == no_node() || size32 == 0:UInt64 || size64 == 0:UInt64 ||
         align32 == 0:UInt64 || align64 == 0:UInt64) return at;
-    if (initialize_nulls && (root == no_node() || first != no_node() || last != no_node())) return at;
+    if (constructor_member != no_node() && (root == no_node() || first != no_node() || last != no_node())) return at;
     val item <- first;
     val next <- no_node();
     for (unused in 0:UInt64 .. at + 1:UInt64) {
@@ -725,7 +728,7 @@ func prepare_placed_product_fields(cases:const ConstructorCaseFacts in C, links:
                     _ -> false
                 });
                 formal_region <- false; reuser <- no_node();
-                size32 <- size32; align32 <- align32; size64 <- size64; align64 <- align64; lexical_graph <- false; initialize_nulls <- initialize_nulls
+                size32 <- size32; align32 <- align32; size64 <- size64; align64 <- align64; lexical_graph <- false; constructor_member <- constructor_member
             };
             return no_node()
         };
@@ -791,7 +794,7 @@ func prepare_reference_record(cases:const ConstructorCaseFacts in C, links:const
                 owner_site <- owner_site; words <- words; first <- first; root <- no_node();
                 root_offset32 <- no_node(); root_offset64 <- no_node(); abstract_root <- false; formal_region <- formal_region; reuser <- reuser;
                 size32 <- shape.size32; align32 <- shape.align32;
-                size64 <- shape.size64; align64 <- shape.align64; lexical_graph <- lexical_graph; initialize_nulls <- false
+                size64 <- shape.size64; align64 <- shape.align64; lexical_graph <- lexical_graph; constructor_member <- no_node()
             };
             return no_node()
         };
@@ -1026,11 +1029,6 @@ func prepare_allocation(views:const SuppliedViews in V, layouts:const AggregateF
                 definition <- definition; first <- first_argument; ordered <- first_formal_argument;
                 owner_site <- owner_site; tag <- tag
             }):void;
-            true
-        };
-        PreparedGenericConstruction { val fields <- null_fields, } -> {
-            if (fields > 1152921504606846975:UInt64) return false;
-            (plans[at] <- make ConstructNullFields { count <- fields }):void;
             true
         };
         PreparedArrayConstruction {
@@ -1332,9 +1330,52 @@ func prepare_raw_layout(facts:const OperandFacts in F, layouts:const AggregateFa
     return true
 }
 
+func prepare_member_initializer_field(plans:ObjectAggregateSites in P, row:UInt64, next:UInt64,
+    field:const MemberField in F) -> void where {owner P, const owner F} {
+    (plans[row] <- make MemberInitializerField {
+        next <- next; value <- field.constructor_word; word <- field.object_offset;
+        offset32 <- field.backed.offset32; bytes32 <- field.backed.size32;
+        offset64 <- field.backed.offset64; bytes64 <- field.backed.size64
+    }):void
+}
+
+# Prepare one initializer per concrete member used by the object. The emitter
+# needs constants and offsets, with no loan of another visit's member table.
+func prepare_member_initializer(members:const ConcreteMembers in M, plans:ObjectAggregateSites in P,
+    member:UInt64, base:UInt64, field_base:UInt64) -> bool where {const owner M, owner P} {
+    if (member >= members.product_count) return false;
+    val row <- base + member;
+    if (case plans[row] of { MemberInitializer -> true; _ -> false }) return true;
+    const ref product = members.products[member];
+    if (product.initializer_problem != 0:UInt8 ||
+        product.field_count > 1152921504606846975:UInt64 ||
+        product.backed.align32 == 0:UInt64 || product.backed.align64 == 0:UInt64) return false;
+    val field <- product.first_field;
+    val root <- product.root_member;
+    if (field != no_node() && field == root) { (field <- members.fields[field].next):void };
+    val start <- if (field == no_node()) { no_node() } else { field_base + field };
+    val count <- if (root == no_node()) { product.field_count } else { product.field_count - 1:UInt64 };
+    val next <- no_node();
+    for (unused in 0:UInt64 .. count) {
+        if (field >= members.field_count) return false;
+        next <- members.fields[field].next;
+        if (next != no_node() && next == root) { (next <- members.fields[next].next):void };
+        prepare_member_initializer_field(plans, field_base + field,
+            if (next == no_node()) { no_node() } else { field_base + next }, members.fields[field]);
+        (field <- next):void
+    };
+    if (field != no_node()) return false;
+    (plans[row] <- make MemberInitializer {
+        first <- start; count <- count; words <- product.object_words;
+        size32 <- product.backed.size32; align32 <- product.backed.align32;
+        size64 <- product.backed.size64; align64 <- product.backed.align64
+    }):void;
+    return true
+}
+
 export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt64,
     cases:const ConstructorCaseFacts in C, links:const NameWork in N,
-    facts:const OperandFacts in F, layouts:const AggregateFacts in L, views:const SuppliedViews in L, products:const Products in L,
+    facts:const OperandFacts in F, layouts:const AggregateFacts in L, views:const SuppliedViews in L, members:const ConcreteMembers in L,
     interfaces:const ModuleInterfaces in I, published:UInt64, local_types:const ModuleInterfaces in K,
     local:UInt64, module:UInt64, c_layouts:const ABIStorageRows in A,
     operations:const GenericBodyOperations in O, operation_count:UInt64, generic_first:UInt64,
@@ -1342,6 +1383,9 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
     where {const owner S, const owner C, const owner N, const owner F, const owner L, const owner I, const owner K,
            const owner A, const owner O, owner P} {
     val used <- cases.size;
+    const ref products = members.products;
+    val constructor_base <- generic_first + operation_count;
+    val constructor_fields <- constructor_base + members.product_count;
     ref prefixes = make LayoutPrefixes { operations <- used; imported <- published; local <- local; module <- module };
     val at <- no_node();
     val offset <- no_node();
@@ -1416,6 +1460,12 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             (plans[at] <- make BindReferenceArraySlot { destination <- facts[at].reference_index; source <- assignment.input }):void
         } };
         case views[at] of {
+            PreparedGenericConstruction { val member <-, } -> {
+                if (!prepare_member_initializer(members, plans, member, constructor_base, constructor_fields)) return at;
+                (plans[at] <- make ConstructMember {
+                    member <- constructor_base + member; count <- products[member].field_count
+                }):void
+            };
             PreparedFixedConstruction { val target <-, val initializer <-, val reuser <-, } |
                 target != record_type() && facts[at].allocation_owner != no_node() -> {
                 (plans[at] <- make ConstructRegionalScalar {
@@ -1427,8 +1477,10 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
         if (facts[at].kind == generic_member_loan() &&
             inspect_reservation_initializer(nodes, revision, used, at, fitted)) {
             fitted_member <- facts[at].identity;
-            if (fitted_member >= products.size || products[fitted_member].field_count > 1152921504606846975:UInt64) return at;
-            (plans[at] <- make InitializeFittedNullFields { count <- products[fitted_member].field_count }):void
+            if (!prepare_member_initializer(members, plans, fitted_member, constructor_base, constructor_fields)) return at;
+            (plans[at] <- make InitializeFittedMember {
+                member <- constructor_base + fitted_member; count <- products[fitted_member].field_count
+            }):void
         };
         layout_use <- raw_layout_use(facts, at);
         if (layout_use != 0:UInt64 && !prepare_raw_layout(facts, layouts, products, interfaces, published, plans,
@@ -1737,7 +1789,9 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             LexicalProductRoot { val binding <-, val offset <-, val words <-, } -> {
                 if (binding >= at || words < 2:UInt64 || words > 1152921504606846975:UInt64 ||
                     offset > words - 2:UInt64) return at;
-                (plans[at] <- make ConstructCapturedNullRecord { words <- words; root <- binding; offset <- offset }):void
+                (plans[at] <- make ConstructCapturedMember {
+                    member <- constructor_base + facts[at].identity; words <- words; root <- binding; offset <- offset
+                }):void
             };
             ProductMemberLocal -> {};
             ProductMemberInitializer -> {};
@@ -1747,9 +1801,10 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             };
             PlacedProductMember { val owner_site <-, val words <-, val first <- first_initializer,
                 val last <- last_initializer, val root <-, val root_offset32 <-, val root_offset64 <-,
-                val size32 <-, val align32 <-, val size64 <-, val align64 <-, val initialize_nulls <-, } -> {
+                val size32 <-, val align32 <-, val size64 <-, val align64 <-, val by_constructor <-, } -> {
                 problem <- prepare_placed_product_fields(cases, links, plans, at, owner_site, words, first, last, root,
-                    root_offset32, root_offset64, size32, align32, size64, align64, initialize_nulls);
+                    root_offset32, root_offset64, size32, align32, size64, align64,
+                    if (by_constructor) { constructor_base + facts[at].identity } else { no_node() });
                 if (problem != no_node()) return problem
             };
             ProductMemberField { val receiver <-, val owner_site <-, val offset <-, val kind <-,

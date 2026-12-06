@@ -1807,7 +1807,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         };
     };
     if (!checked || !write_bound_commands(nodes, names, work, interfaces, interface_count, facts, sites,
-        constructions, fields, commands, ordinary_capacity, views, cases, aggregate, members.products, local_types, type_prefix,
+        constructions, fields, commands, ordinary_capacity, views, cases, aggregate, members, local_types, type_prefix,
         target, storage, progress[0:UInt64].identity, generic_bodies, generic_operations,
         generic_counts.count, generic_counts.used, generic_units, plan, result,
         progress[0:UInt64].function_base, program, startup, initializers,
@@ -2847,7 +2847,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         declaration <- no_node();
         target <- make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
         mode <- ValueFormal; readonly <- false; fixed <- false; raw_target <- false; next <- no_node(); ordinal <- no_node();
-        object_offset <- no_node(); object_words <- no_node();
+        object_offset <- no_node(); object_words <- no_node(); constructor_word <- 0:UInt64;
         backed <- make BackedLayout { size32 <- 0:UInt64; align32 <- 0:UInt64; offset32 <- 0:UInt64;
             size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64 }
     });
@@ -2858,6 +2858,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         request_imported_product_fields(published_interfaces, interface_count, selected, imported_fields_site, used, imported_fields)
     };
     ref members = make ConcreteMembers {
+        product_count <- 0:UInt64; field_count <- 0:UInt64;
         products = member_products; arrays = array_members; abstractions = abstract_members;
         arguments = member_arguments; fields = member_fields;
         imported_fields = imported_fields

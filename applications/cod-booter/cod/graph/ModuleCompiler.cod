@@ -1,5 +1,5 @@
 using "./../semantics/GenericBodyChecking.cod" { GenericObjectBodies, GenericBodyOperations };
-using "./../semantics/GenericTypes.cod" Products;
+using "./../semantics/GenericTypes.cod" ConcreteMembers;
 using "./../syntax/ParserStorage.cod" { ExprNodes, no_node };
 using "./../semantics/NativeDeclarations.cod" SuppliedViews;
 using "./ModuleExportStorage.cod" ModuleInterfaces;
@@ -28,7 +28,7 @@ export proc write_bound_commands(nodes:const ExprNodes in N, bindings:const Name
                                    constructions:const ExceptionConstructionFacts in E, fields:const CaughtFieldUses in E,
                                    ref var commands:NativeCommands in C, ordinary_capacity:UInt64,
                                    views:const SuppliedViews in H, cases:const ConstructorCaseFacts in H,
-                                   layouts:const AggregateFacts in H, products:const Products in H,
+                                   layouts:const AggregateFacts in H, members:const ConcreteMembers in H,
                                    local_types:const ModuleInterfaces in L, type_prefix:UInt64, target:const ABITypeLayouts in T,
                                    first_c_storage:UInt64, module:UInt64,
                                    bodies:const GenericObjectBodies in G, operations:const GenericBodyOperations in G,
@@ -54,7 +54,7 @@ export proc write_bound_commands(nodes:const ExprNodes in N, bindings:const Name
         return false
     };
     if (!lower_native_module(nodes, report.frontend.tree, bindings, work, interfaces, facts, sites, views,
-        cases, layouts, products, c_layouts, constructions, fields, interface_count, local_types, type_prefix,
+        cases, layouts, members, c_layouts, constructions, fields, interface_count, local_types, type_prefix,
         module, report.first_scoped, bodies, operations, generic_count, operation_count, units,
         commands, ordinary_capacity, plan, base, entry, startup, initializers, initializer_used,
         dbmr_schemas, dbmr_schema_used)) return false;

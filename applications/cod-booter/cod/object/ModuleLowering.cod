@@ -45,7 +45,7 @@ using "./AggregateObjectPlan.cod" {
     ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity,
     ObjectAggregateOperation {
         EraseBoundedPlace, EraseRegionalArray, RetireRegionalArray, InitializeStoredExtent, ProjectStoredExtent,
-        NoObjectAggregateOperation, ConstructNullFields, ConstructCapturedNullRecord, InitializeFittedNullFields, InitializeFittedArray, ConstructBits, ConstructRegionalScalar, AcquireRegion, WorkspaceRegionLimitValue,
+        NoObjectAggregateOperation, MemberInitializer, MemberInitializerField, ConstructMember, ConstructCapturedMember, InitializeFittedMember, InitializeFittedArray, ConstructBits, ConstructRegionalScalar, AcquireRegion, WorkspaceRegionLimitValue,
         BindRegion, TransferRegion,
         ReceiveRegionParameter, BorrowConstructingRegion, ReturnRegionHolder, ReceiveProtectedRegion, ProjectRegionRoot, InitializeRegionRoot, InitializeRegionLocal,
         SumConstructorEntry, SumConstructorField, SumConstructorArgument, CallSumConstructor,
@@ -71,7 +71,7 @@ using "./NativeCommands.cod" { NativeUnitRow, NativeUnitRows };
 using "./LexicalSpanPlan.cod" { LexicalSpanPlan, prepare_lexical_span, place_lexical_records };
 using "./../graph/ModuleExportStorage.cod" { RecipeExtentPart, RecipeExtentPart { NoExtentPart, ExtentBytes, PrefixBytes, LeftoverBytes } };
 using "./../semantics/AggregateSchemas.cod" AggregateFacts;
-using "./../semantics/GenericTypes.cod" Products;
+using "./../semantics/GenericTypes.cod" ConcreteMembers;
 using "./../semantics/GenericBodyChecking.cod" {
     GenericPlace, GenericWord, GenericIndexedPlace, GenericElementSource,
     GenericElementSource { IndexedElementSource, BorrowedElementSource },
@@ -5919,9 +5919,9 @@ func lower_fitted_initializer(nodes:const ExprNodes in N, names:const NameBindin
     val words <- 0:UInt64;
     val layout <- no_node();
     case state.aggregates[at] of {
-        InitializeFittedNullFields { val count <-, } -> {
+        InitializeFittedMember { val member <-, } -> {
             command(code, plan, region_address(), slot(at), controller, offset, bytes);
-            lower_fitted_null_fields(code, plan, state, slot(at), controller, count);
+            initialize_backed_member(code, plan, state, slot(at), controller, member);
             return
         };
         InitializeFittedArray { val element_stride <- stride, val element_words <- words, val element_layout <- layout, } -> {
@@ -7671,94 +7671,68 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
     }
 }
 
-func initialize_null_fields(code:NativeCommands in C, plan:NativePlan in P,
-    destination:UInt64, count:UInt64, narrow:bool) -> void where {owner C, owner P} {
-    val zero <- new_slot(plan);
-    val field <- new_slot(plan);
-    emit(code, plan, word_constant(), zero, 0:UInt64);
-    for (offset in 0:UInt64 .. count) {
-        if (narrow) {
-            command(code, plan, offset_address(), field, destination, offset * 4:UInt64, 1:UInt64);
-            emit(code, plan, store_u32(), field, zero)
-        } else {
-            command(code, plan, offset_address(), field, destination, offset, 0:UInt64);
-            emit(code, plan, store_target(), field, zero)
+func initialize_member_fields(code:NativeCommands in C, plan:NativePlan in P, state:const LoweringState in R,
+    destination:UInt64, member:UInt64, backed:bool, narrow:bool) -> void
+    where {owner C, owner P, const owner R} {
+    val field <- no_node();
+    val count <- 0:UInt64;
+    case state.aggregates[member] of {
+        MemberInitializer { val first <-, val fields <- count, } -> {
+            field <- first;
+            (count <- fields):void
+        };
+        _ -> { plan.diagnostic <- invalid_native_module(); return }
+    };
+    val address <- new_slot(plan);
+    val value <- new_slot(plan);
+    val offset <- 0:UInt64;
+    val bytes <- 8:UInt64;
+    for (unused in 0:UInt64 .. count) {
+        if (field == no_node()) return;
+        case state.aggregates[field] of {
+            MemberInitializerField { val next <-, val bits <- value, val word <-,
+                val offset32 <-, val bytes32 <-, val offset64 <-, val bytes64 <-, } -> {
+                offset <- if (!backed) { word } else { if (narrow) { offset32 } else { offset64 } };
+                bytes <- if (!backed) { 8:UInt64 } else { if (narrow) { bytes32 } else { bytes64 } };
+                command(code, plan, offset_address(), address, destination, offset, if (backed) { 1:UInt64 } else { 0:UInt64 });
+                emit(code, plan, word_constant(), value, bits);
+                emit(code, plan, scalar_store(bytes), address, value);
+                (field <- next):void
+            };
+            _ -> { plan.diagnostic <- invalid_native_module(); return }
         }
     };
 }
 
-func lower_captured_null_fields(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
-    destination:UInt64, words:UInt64, root:UInt64, offset:UInt64) -> void
-    where {const owner F, owner C, owner P} {
+func initialize_backed_member(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    destination:UInt64, controller:UInt64, member:UInt64) -> void where {owner C, owner P, owner R} {
+    val width <- new_slot(plan);
+    val narrow <- new_block(plan);
+    val wide <- new_block(plan);
+    val ready <- new_block(plan);
+    command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
+    command(code, plan, branch_equal(), width, 32:UInt64, narrow, wide);
+    position(code, plan, state, narrow);
+    initialize_member_fields(code, plan, state, destination, member, true, true);
+    finish_block(code, plan, state, ready);
+    position(code, plan, state, wide);
+    initialize_member_fields(code, plan, state, destination, member, true, false);
+    finish_block(code, plan, state, ready);
+    position(code, plan, state, ready)
+}
+
+func lower_captured_member(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
+    state:const LoweringState in R, destination:UInt64, member:UInt64, words:UInt64, root:UInt64, offset:UInt64) -> void
+    where {const owner F, owner C, owner P, const owner R} {
     emit(code, plan, allocate_words(), destination, words);
     val field <- new_slot(plan);
     val tag <- new_slot(plan);
-    val zero <- new_slot(plan);
     command(code, plan, offset_address(), field, destination, offset, 0:UInt64);
     emit(code, plan, store_target(), field, slot(root));
     command(code, plan, offset_address(), field, destination, offset + 1:UInt64, 0:UInt64);
     command(code, plan, concrete_type_word(), tag, facts[root].identity_module, facts[root].identity, 0:UInt64);
     emit(code, plan, store_target(), field, tag);
-    emit(code, plan, word_constant(), zero, 0:UInt64);
-    for (word in 0:UInt64 .. words) {
-        if (word != offset && word != offset + 1:UInt64) {
-            command(code, plan, offset_address(), field, destination, word, 0:UInt64);
-            emit(code, plan, store_target(), field, zero)
-        }
-    }
-}
-
-func lower_fitted_null_fields(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
-    destination:UInt64, controller:UInt64, count:UInt64) -> void where {owner C, owner P, owner R} {
-    val width <- new_slot(plan);
-    val narrow <- new_block(plan);
-    val wide <- new_block(plan);
-    val ready <- new_block(plan);
-    command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
-    command(code, plan, branch_equal(), width, 32:UInt64, narrow, wide);
-    position(code, plan, state, narrow);
-    initialize_null_fields(code, plan, destination, count, true);
-    finish_block(code, plan, state, ready);
-    position(code, plan, state, wide);
-    initialize_null_fields(code, plan, destination, count, false);
-    finish_block(code, plan, state, ready);
-    position(code, plan, state, ready)
-}
-
-func lower_null_fields(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
-    destination:UInt64, count:UInt64, owner_site:UInt64, source_offset:UInt64)
-    -> void where {owner C, owner P, owner R} {
-    if (owner_site == no_node()) {
-        emit(code, plan, allocate_words(), destination, if (count == 0:UInt64) { 1:UInt64 } else { count });
-        initialize_null_fields(code, plan, destination, count, false);
-        return
-    };
-    val controller <- region_controller(state, owner_site);
-    if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
-    if (count == 0:UInt64) {
-        val empty_extent <- new_slot(plan);
-        emit(code, plan, word_constant(), empty_extent, 1:UInt64);
-        reserve_regional_extent(code, plan, state, destination, controller, empty_extent, 1:UInt64, source_offset);
-        return
-    };
-    val width <- new_slot(plan);
-    val extent <- new_slot(plan);
-    val narrow <- new_block(plan);
-    val wide <- new_block(plan);
-    val ready <- new_block(plan);
-    command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
-    command(code, plan, branch_equal(), width, 32:UInt64, narrow, wide);
-    position(code, plan, state, narrow);
-    emit(code, plan, word_constant(), extent, count * 4:UInt64);
-    reserve_regional_extent(code, plan, state, destination, controller, extent, 4:UInt64, source_offset);
-    initialize_null_fields(code, plan, destination, count, true);
-    finish_block(code, plan, state, ready);
-    position(code, plan, state, wide);
-    emit(code, plan, word_constant(), extent, count * 8:UInt64);
-    reserve_regional_extent(code, plan, state, destination, controller, extent, 8:UInt64, source_offset);
-    initialize_null_fields(code, plan, destination, count, false);
-    finish_block(code, plan, state, ready);
-    position(code, plan, state, ready)
+    initialize_member_fields(code, plan, state, destination, member, false, false)
 }
 
 func reserve_backed_locator(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
@@ -7792,12 +7766,33 @@ func reserve_backed_record(code:NativeCommands in C, plan:NativePlan in P, state
     return bytes
 }
 
+func lower_member(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    destination:UInt64, member:UInt64, owner_site:UInt64, source_offset:UInt64) -> void
+    where {owner C, owner P, owner R} {
+    val controller <- no_node();
+    case state.aggregates[member] of {
+        MemberInitializer { val words <-, val size32 <-, val align32 <-, val size64 <-, val align64 <-, } -> {
+            if (owner_site == no_node()) {
+                emit(code, plan, allocate_words(), destination, if (words == 0:UInt64) { 1:UInt64 } else { words });
+                initialize_member_fields(code, plan, state, destination, member, false, false);
+                return
+            };
+            (controller <- region_controller(state, owner_site)):void;
+            if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+            reserve_backed_record(code, plan, state, destination, controller,
+                size32, align32, size64, align64, source_offset):void;
+            initialize_backed_member(code, plan, state, destination, controller, member)
+        };
+        _ -> { (plan.diagnostic <- invalid_native_module()):void }
+    };
+}
+
 func lower_reference_record(nodes:const ExprNodes in N, names:const NameBindings in B,
     links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F,
     sites:const CompletionSites in S, code:NativeCommands in C, plan:NativePlan in P,
     state:LoweringState in R, at:UInt64, owner_site:UInt64, words:UInt64, first:UInt64,
     root:UInt64, root_offset32:UInt64, root_offset64:UInt64, abstract_root:bool, formal_region:bool, lexical_graph:bool,
-    size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64, initialize_nulls:bool) -> void
+    size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64, constructor_member:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F,
         const owner S, owner C, owner P, owner R} {
     val direct <- if (lexical_graph) { lexical_record_controller(facts, code, plan, state, at) } else {
@@ -7860,29 +7855,15 @@ func lower_reference_record(nodes:const ExprNodes in N, names:const NameBindings
         current_initializer_target(code, plan, state, slot(at), controller, locator, extent, forwarded);
         val width <- new_slot(plan);
         command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
-        if (initialize_nulls) {
-            if (size32 % 4:UInt64 != 0:UInt64 || size64 % 8:UInt64 != 0:UInt64) {
-                plan.diagnostic <- invalid_native_module();
-                return
-            };
-            val narrow <- new_block(plan);
-            val wide <- new_block(plan);
-            val clear <- new_block(plan);
-            command(code, plan, branch_equal(), width, 32:UInt64, narrow, wide);
-            position(code, plan, state, narrow);
-            initialize_null_fields(code, plan, slot(at), size32 / 4:UInt64, true);
-            finish_block(code, plan, state, clear);
-            position(code, plan, state, wide);
-            initialize_null_fields(code, plan, slot(at), size64 / 8:UInt64, false);
-            finish_block(code, plan, state, clear);
-            position(code, plan, state, clear)
-        };
         val root_slot <- new_slot(plan);
         graph_field_address(code, plan, state, root_slot, slot(at), width, root_offset32, root_offset64);
         if (abstract_root) {
             copy_abstract_selection(code, plan, state, slot(root), root_slot, width)
         } else {
             access_graph_reference(code, plan, state, root_slot, slot(root), controller, width, 0:UInt64, 0:UInt64, false)
+        };
+        if (constructor_member != no_node()) {
+            initialize_backed_member(code, plan, state, slot(at), controller, constructor_member)
         }
     };
     initialize_aggregate_fields(nodes, names, links, interfaces, facts, sites, code, plan, state,
@@ -9142,13 +9123,13 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
     if (at < state.aggregates.size) {
         case state.aggregates[at] of {
-            ConstructNullFields { val count <-, } -> {
-                lower_null_fields(code, plan, state, slot(at), count, facts[at].allocation_owner,
+            ConstructMember { val member <-, } -> {
+                lower_member(code, plan, state, slot(at), member, facts[at].allocation_owner,
                     syntax_first(nodes, state.syntax_used, at));
                 return
             };
-            ConstructCapturedNullRecord { val words <-, val root <-, val offset <-, } -> {
-                lower_captured_null_fields(facts, code, plan, slot(at), words, root, offset);
+            ConstructCapturedMember { val member <-, val words <-, val root <-, val offset <-, } -> {
+                lower_captured_member(facts, code, plan, state, slot(at), member, words, root, offset);
                 return
             };
             ConstructRegionalScalar { val bytes <-, val initializer <-, val reuser <-, } -> {
@@ -9188,7 +9169,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
             };
             ConstructReferenceRecord { val owner_site <-, val words <-, val first <-, val root <-,
                 val root_offset32 <-, val root_offset64 <-, val abstract_root <-, val formal_region <-, val lexical_graph <-,
-                val size32 <-, val align32 <-, val size64 <-, val align64 <-, val reuser <-, val initialize_nulls <-, } -> {
+                val size32 <-, val align32 <-, val size64 <-, val align64 <-, val reuser <-, val constructor_member <-, } -> {
                 if (reuser != no_node() || facts[at].call_definition != no_node()) {
                     if (size32 == 0:UInt64 || size64 == 0:UInt64 || align32 == 0:UInt64 || align64 == 0:UInt64 ||
                         lexical_graph || root != no_node()) { plan.diagnostic <- invalid_native_module(); return };
@@ -9198,7 +9179,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 };
                 lower_reference_record(nodes, names, links, interfaces, facts, sites, code, plan, state,
                     at, owner_site, words, first, root, root_offset32, root_offset64, abstract_root, formal_region, lexical_graph,
-                    size32, align32, size64, align64, initialize_nulls);
+                    size32, align32, size64, align64, constructor_member);
                 return
             };
             ReadProductRootReceiver { val formal <-, } -> {
@@ -11720,7 +11701,7 @@ func copy_inherited_choices(operations:const GenericBodyOperations in G, first:U
 export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResult in T, names:const NameBindings in B,
                                 links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
                                 views:const SuppliedViews in V, cases:const ConstructorCaseFacts in V,
-                                layouts:const AggregateFacts in V, products:const Products in V, c_layouts:const ABIStorageRows in Q,
+                                layouts:const AggregateFacts in V, members:const ConcreteMembers in V, c_layouts:const ABIStorageRows in Q,
                                 constructions:const ExceptionConstructionFacts in E, fields:const CaughtFieldUses in E,
                                 published:UInt64, local_types:const ModuleInterfaces in K,
                                 type_prefix:UInt64, module:UInt64, first_scoped:UInt64,
@@ -11812,8 +11793,15 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         plan.diagnostic <- native_command_capacity();
         return false
     };
-    ref aggregates = make ObjectAggregateSites(generic_first + operation_count, make NoObjectAggregateOperation {});
-    val unsupported_aggregate <- prepare_object_aggregates(nodes, tree.revision, cases, links, facts, layouts, views, products,
+    val constructor_base <- generic_first + operation_count;
+    if (members.product_count > no_node() - constructor_base ||
+        members.field_count > no_node() - constructor_base - members.product_count) {
+        plan.diagnostic <- native_command_capacity();
+        return false
+    };
+    ref aggregates = make ObjectAggregateSites(constructor_base + members.product_count + members.field_count,
+        make NoObjectAggregateOperation {});
+    val unsupported_aggregate <- prepare_object_aggregates(nodes, tree.revision, cases, links, facts, layouts, views, members,
         interfaces, published, local_types, type_prefix, module, c_layouts,
         operations, operation_count, generic_first, aggregates);
     if (unsupported_aggregate != no_node()) {
