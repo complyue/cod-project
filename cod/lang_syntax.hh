@@ -468,6 +468,7 @@ struct Expression {
   std::shared_ptr<Form> definition = {};
   bool preceding_operator = false;
   bool indexed_write_syntax = false;
+  bool collection_membership_syntax = false;
   enum SelectorField : unsigned { selector_start = 1, selector_stop = 2, selector_step = 4 };
   unsigned selector_fields = 0;
   std::array<const Expression *, 3> selector_operands() const {
@@ -541,7 +542,8 @@ struct Expression {
   // Only a trailing supplied body sits outside the written argument list.
   bool has_here_body() const { return !children.empty() && children.back()->trailing_here_body; }
   bool ordinary_braced_if() const {
-    return kind == Kind::conditional && children.front()->kind != Kind::return_test && children[1]->kind == Kind::block;
+    return kind == Kind::conditional && text == "if" &&
+        children.front()->kind != Kind::return_test && children[1]->kind == Kind::block;
   }
   bool braced_if_with_empty_alternative() const {
     return ordinary_braced_if() && !children[2]->scoped && children[2]->children.empty();
@@ -3006,6 +3008,36 @@ class Parser {
     return finish(std::move(selector));
   }
 
+  Expr collection_membership(const Token &op, Expr key, Expr collection, bool negated) {
+    using K = Expression::Kind;
+    const auto first = key->span.first;
+    auto method = op;
+    method.text = "contains";
+    auto call = make(K::call, method);
+    call->collection_membership_syntax = true;
+    // The operation's formal order is collection, key. Ordinary call preparation
+    // uses the written order recorded for this syntax.
+    call->children.push_back(std::move(collection));
+    call->children.push_back(std::move(key));
+    call->span = {first, tokens_[cursor_ - 1].at.span.past};
+
+    const auto outcome = [&](bool value) {
+      auto literal = op;
+      literal.text = value ? "true" : "false";
+      auto arm = make(K::block, literal);
+      arm->children.push_back(make(K::boolean, literal));
+      return arm;
+    };
+    // Use the builtin Boolean condition, including for the negative form. No
+    // overloaded negation is involved and an abrupt call enters neither arm.
+    auto result = make(K::conditional, op);
+    result->children.push_back(std::move(call));
+    result->children.push_back(outcome(!negated));
+    result->children.push_back(outcome(negated));
+    result->span.first = first;
+    return finish(std::move(result));
+  }
+
   Expr expression_impl(int minimum, HereAttachment attachment, bool owner_projection, Expr prefix) {
     const bool attach = attachment == HereAttachment::immediate;
     const bool pipeline_operand = attachment == HereAttachment::pipeline_body;
@@ -3068,6 +3100,14 @@ class Parser {
         if (left->kind == Expression::Kind::range_value || left->kind == Expression::Kind::slice_value)
           fail(token.at, "range operators cannot be chained");
         left = selector_value(token, std::move(left), attachment, owner_projection);
+        continue;
+      }
+      const bool negative_membership = is("not") && is("in", 1);
+      if ((is("in") || negative_membership) && minimum <= binary_precedence("is")) {
+        const auto op = tokens_[cursor_++];
+        if (negative_membership) expect("in");
+        auto collection = expression(binary_precedence("is") + 1, attachment, owner_projection);
+        left = collection_membership(op, std::move(left), std::move(collection), negative_membership);
         continue;
       }
       const auto spelling = infix_spelling(peek());

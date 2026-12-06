@@ -4522,6 +4522,11 @@ class BodyExtraction {
         return call_named_procedure(expr, deferred);
       }
       CheckedOperation op;
+      if (expr.collection_membership_syntax) {
+        if (visible_local(expr.text) || names().native_operations.contains(expr.text) || find_here(expr))
+          implementation_gap(expr.at, "collection membership through an indirect or native contains");
+        op.argument_order = {1, 0};
+      }
       if (indexed_write(expr)) {
         if (!prepared_first) prepared_first = prepare_indexed_receiver(expr);
         if (!selects_free_indexed_operation(prepared_first)) {
@@ -10247,6 +10252,7 @@ class BodyExtraction {
         methods.argument_order = std::move(binding.argument_order);
         methods.argument_sources = std::move(binding.argument_sources);
       }
+      if (expr.collection_membership_syntax) methods.argument_order = {1, 0};
       const auto parameters = first->input_parameters();
       bool borrowed_input = false, dependent_scalar = false, nested_loan = false;
       bool plain_call = single_method && site != CallSite::deferred && !first->source->c_linkage;
@@ -10280,6 +10286,7 @@ class BodyExtraction {
     std::optional<OperandCall> operand_invocation(const Expression &expr, bool deferred = false) {
       if (!deferred)
         if (auto ordinary = method_operand_call(expr, CallSite::value)) return ordinary;
+      if (expr.collection_membership_syntax) return {};
       if (expr.kind != Kind::call || expr.lexical_symbol_call || expr.has_here_body() || visible_local(expr.text) ||
           std::ranges::none_of(expr.children, [&](const auto &argument) {
             return scalar_recipe_site(written_argument(*argument));
