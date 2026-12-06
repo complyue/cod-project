@@ -882,6 +882,7 @@ export data OwnerEvidence {
     call_site:UInt64,
     actual_owner:UInt64,
     uses:UInt64,
+    argument_invocation:UInt64,
 }
 export array CallOwners[UInt64]:OwnerEvidence;
 
@@ -3274,6 +3275,7 @@ func record_owner_argument(nodes:const ExprNodes in N, facts:OperandFacts in F, 
     owners[formal_owner].call_site <- invocation;
     owners[formal_owner].actual_owner <- actual_owner;
     if (facts[formal].passes_owner != 0:UInt8) {
+        owners[argument].argument_invocation <- invocation;
         facts[argument].owner_use_next <- owners[formal_owner].uses;
         (owners[formal_owner].uses <- argument):void;
     };
@@ -6103,7 +6105,6 @@ func check_shallow_spare(nodes:const ExprNodes in N, names:const NameBindings in
     ref actual = make SequenceEntry { previous <- no_node(); item <- no_node() };
     if (arguments == no_node() || inspect_sequence_entry(nodes, revision, used, arguments, actual) != ArgumentSequence ||
         actual.previous != no_node() || checked_ref_argument(nodes, arguments)) return wrong_argument_count();
-    if (is_function(nodes, enclosing_callable(nodes, names, names[at].scope))) return procedure_call_in_function();
     if (facts[receiver].kind == never_result()) {
         set_result(facts, at, never_result());
         return 0:UInt8
@@ -9301,9 +9302,9 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
                 header_index + contracts[header].entry_count, interface_count))
             return operand_problem(report, at, unsupported_imported_call())
     };
-    val needs_path_policy <- header != (no_node()):InterfaceRow && contracts[header].path_policy_module != 0:UInt64;
+    val needs_scalar_supply <- header != (no_node()):InterfaceRow && contracts[header].scalar_needs_count != 0:UInt64;
     if (source_only && !obligation && !handles && !array_read && !source_here && !bottom && !borrowed_result &&
-        !product_values && !needs_path_policy) return true;
+        !product_values && !needs_scalar_supply) return true;
     if (header == (no_node()):InterfaceRow || contracts[header].interface_kind != callable_binding()) {
         if (obligation || !source_only) return operand_problem(report, at, unsupported_imported_call());
         return true
@@ -19991,7 +19992,7 @@ func close_missing_claims(nodes:const ExprNodes in N, facts:const OperandFacts i
     }
 }
 
-func scopes_may_share_owner(nodes:const ExprNodes in N, managed:UInt64, use_owner:UInt64)
+export func scopes_may_share_owner(nodes:const ExprNodes in N, managed:UInt64, use_owner:UInt64)
     -> bool where {const owner N} {
     return managed == use_owner || (owner_parameter(nodes, managed) && owner_parameter(nodes, use_owner))
 }
@@ -20188,6 +20189,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         set_operand_text_intrinsic(facts, at, 0:UInt8);
         facts[at].text_method <- no_node();
         owners[at].call_site <- no_node();
+        owners[at].argument_invocation <- no_node();
         owners[at].actual_owner <- no_node();
         owners[at].uses <- no_node();
     };

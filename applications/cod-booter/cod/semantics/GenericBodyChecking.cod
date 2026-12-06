@@ -1927,7 +1927,7 @@ func finish_body_loan_call(interfaces:const ModuleInterfaces in I, fields:const 
     if (head == (no_node()):InterfaceRow || interfaces[head].entry_count != 2:UInt64 ||
         interfaces[head].interface_kind != callable_binding() || interfaces[head].callable_kind != CheckedProcedure ||
         interfaces[head].failure_identity != no_node() ||
-        interfaces[head].has_here != 0:UInt8 || interfaces[head].path_policy_module != 0:UInt64) return false;
+        interfaces[head].has_here != 0:UInt8 || interfaces[head].scalar_needs_count != 0:UInt64) return false;
     val receiver <- (head:UInt64 + 1:UInt64):InterfaceRow;
     val payload <- (head:UInt64 + 2:UInt64):InterfaceRow;
     if (!matches_generic_loan(interfaces[receiver], first) || !matches_generic_loan(interfaces[payload], second) ||
