@@ -9047,7 +9047,8 @@ class BodyExtraction {
       const bool sum = placement || (subject.type.kind == Type::sum && declarations().bits_payload(subject.type) &&
           (subject.view || subject.aggregate_value()));
       const bool enumeration = subject.type.kind == Type::enumeration;
-      const bool borrowed = subject.view && (placement || declarations().bits_payload(subject.type) ||
+      const bool abstract = subject.type.kind == Type::abstract_type && subject.regional_storage && !subject.nullable_view;
+      const bool borrowed = subject.view && (abstract || placement || declarations().bits_payload(subject.type) ||
           (subject.owners.size() == 1 && (subject.type.kind == Type::array || subject.type.kind == Type::raw_extent ||
             (extraction_.reference_product(subject.type) &&
              owner_placement(*subject.owners.begin()).has_value()))));
@@ -9056,7 +9057,7 @@ class BodyExtraction {
              expr.at, "seed needs a scalar, sum, selector or an admitted borrowed case subject");
       BoundCase input{&expr, {}};
       input.nullable_subject = subject.targets.contains(null_target);
-      input.regional_subject = placement == OwnerPlacement::region ||
+      input.regional_subject = abstract || placement == OwnerPlacement::region ||
           (borrowed && subject.type.kind == Type::product && subject.owners.size() == 1 &&
            owner_placement(*subject.owners.begin()) == OwnerPlacement::region);
       if (expr.case_resumes)
@@ -9262,7 +9263,7 @@ class BodyExtraction {
                arm.at, "seed needs direct terminal fallthrough in an ordinary case arm");
       }
       const bool direct_receiver = !arm.slice_case_pattern && !arm.receiving && !arm.case_bindings.empty();
-      std::optional<Type> selector_member;
+      std::optional<Type> selector_member, concrete_record;
       CasePattern pattern;
       if (direct_receiver && declarations().selector_abstraction(scan.subject_type)) {
         const auto &binding = *arm.case_bindings.front();
@@ -9274,6 +9275,14 @@ class BodyExtraction {
         expect(declarations().conforms_to(*selector_member, scan.subject_type), binding.at,
                "the concrete selector pattern cannot match this abstraction");
         pattern = {CasePattern::Kind::code, selector_member->identity};
+      } else if (direct_receiver && scan.subject_type.kind == Type::abstract_type) {
+        const auto &binding = *arm.case_bindings.front();
+        expect(scan.borrowed && scan.input.regional_subject && binding.declaration_kind == "ref" && binding.annotation,
+               binding.at, "an abstract case needs a concrete regional reference receiver");
+        concrete_record = resolve_annotation(*binding.annotation, binding.at);
+        expect(concrete_record->kind == Type::product && declarations().conforms_to(*concrete_record, scan.subject_type),
+               binding.at, "the concrete reference pattern cannot match this abstraction");
+        pattern = {CasePattern::Kind::code, declarations().schemas.at(concrete_record->identity).concrete_discriminator};
       } else if (arm.slice_case_pattern) pattern = {CasePattern::Kind::slice};
       else if (direct_receiver) pattern = {CasePattern::Kind::present};
       else if (arm.integer_case_pattern) {
@@ -9298,7 +9307,7 @@ class BodyExtraction {
         const bool raw = scan.subject_type.kind == Type::raw_extent;
         expect(raw == (binding.declaration_kind == "raw ptr"), binding.at,
                "a bounded raw extent requires a raw ptr receiver");
-        if (binding.annotation) {
+        if (binding.annotation && !concrete_record) {
           const auto annotation = resolve_annotation(*binding.annotation, binding.at);
           if (annotation != scan.subject_type && annotation.kind != Type::abstract_type &&
               scan.subject_type.kind != Type::abstract_type)
@@ -9322,9 +9331,10 @@ class BodyExtraction {
           if (scan.view->read_only && !read_only)
             fail(binding.at, "a readonly target cannot supply a writable ref pattern");
         }
-        const auto local = declare(binding.at, binding.text, scan.subject_type, snapshot, read_only,
+        const auto &type = concrete_record ? *concrete_record : scan.subject_type;
+        const auto local = declare(binding.at, binding.text, type, snapshot, read_only,
                                    binding.fixed_binding, owner);
-        if (!snapshot && scan.subject_type.kind == Type::product && scan.input.regional_subject)
+        if (!snapshot && type.kind == Type::product && scan.input.regional_subject)
           body_.instance.bindings.at(local.binding).regional_case_record = true;
         auto operation = place_operand(body_.instance, local);
         if (scan.replay) add_operation(body_.instance, binding, std::move(operation));

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Receive concrete managers in a generic handoff
+
+<a id="k-generic-manager-handoff-case-20261206"></a>
+**K-GENERIC-MANAGER-HANDOFF-CASE-20261206.** An imported generic procedure can retain a captured abstract manager and match one concrete reference arm with a final wildcard. The arm borrows the original target under its checked owner and access. It can update that concrete manager using a prepared extent without another reservation. The linked VisitSlot backing probe hands off distinct extents to two same-type managers after root rebinding. Both pointer widths pass a forced move and a refused growth. A fieldless alternative takes the wildcard, and unrelated or readonly receivers are rejected. This delivers the concrete handoff branch. The bundled vector's abstract managed acquisition and ordinary `spare` integration remain open. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#bounded-regional-array-fit)
+
 ## 2026-12-06 — Retain fixed local loans of abstract managers
 
 <a id="k-fixed-abstract-manager-loans-20261206"></a>

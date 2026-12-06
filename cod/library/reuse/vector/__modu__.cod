@@ -1,10 +1,11 @@
 using "std:exceptions" IndexOutOfBoundsError;
+using "cod/lang" Reuse;
 
 export array VectorCells[T, I = UInt32][I]:T
 
 export data SavedExtent { raw ptr span:void }
 
-export data Offers {
+export data Offers <: Reuse {
     id:UInt64,
     raw ptr donor:void,
     ptr retired:SavedExtent,

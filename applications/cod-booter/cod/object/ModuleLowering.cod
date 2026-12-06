@@ -6416,6 +6416,30 @@ func lower_generic_transfer(code:NativeCommands in C, plan:NativePlan in P, stat
     transfer_record_scalar(code, plan, state, target, value, controller, destination.scalar_bytes, true)
 }
 
+func retain_generic_abstract(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    destination:UInt64, source:UInt64, controller:UInt64) -> void where {owner C, owner P, owner R} {
+    if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+    val width <- new_slot(plan);
+    command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
+    emit(code, plan, allocate_words(), destination, 2:UInt64);
+    copy_abstract_selection(code, plan, state, source, destination, width)
+}
+
+func select_generic_concrete(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    receipt:UInt64, source:UInt64, controller:UInt64, module:UInt64, concrete:UInt64)
+    -> UInt64 where {owner C, owner P, owner R} {
+    if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return no_node() };
+    val width <- new_slot(plan);
+    command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
+    access_graph_edge(code, plan, state, width, source, receipt, false);
+    val observed <- descriptor_load(code, plan, source, 1:UInt64);
+    val required <- new_slot(plan);
+    val matches <- new_slot(plan);
+    command(code, plan, concrete_type_word(), required, module, concrete, 0:UInt64);
+    command(code, plan, compare_words(), matches, observed, required, equal_words());
+    return matches
+}
+
 func lower_generic_branches(operations:const GenericBodyOperations in O,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, frame:const GenericFrame in F,
     target:UInt64, reception:UInt64, controller:UInt64, first:UInt64, present:UInt64, past:UInt64)
@@ -6680,10 +6704,14 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
                     _ -> { plan.diagnostic <- invalid_native_module(); return }
                 }
             };
-            RetainGenericLoan { val slot <-, val input <-, } -> {
+            RetainGenericLoan { val slot <-, val input <-, val abstract <-, } -> {
                 operand <- lower_generic_place(code, plan, state, frame, input);
                 controller <- generic_controller(frame, input.owner_formal);
-                emit(code, plan, copy_word(), frame.base + slot, generic_reference(code, plan, state, operand, controller, true))
+                if (abstract) {
+                    retain_generic_abstract(code, plan, state, frame.base + slot, operand, controller)
+                } else {
+                    emit(code, plan, copy_word(), frame.base + slot, generic_reference(code, plan, state, operand, controller, true))
+                }
             };
             ConstructGenericManagedArray { val slot <-, val manager <-, val count <-, val fill <-, val raw <-, val owner_formal <-,
                 val callee <-, val source_offset <-, } -> {
@@ -6759,10 +6787,20 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
                     next, consequent, continuation);
                 (next <- continuation):void
             };
-            SelectGenericPointer { val subject <-, val reception <-, val present <-, val continuation <- past, } -> {
+            SelectGenericPointer { val subject <-, val reception <-, val present <-, val continuation <- past,
+                val concrete_module <-, val concrete_type <-, } -> {
                 target <- lower_generic_place(code, plan, state, frame, subject);
-                lower_generic_branches(operations, code, plan, state, frame, target, reception,
-                    generic_controller(frame, subject.owner_formal), next, present, continuation);
+                controller <- generic_controller(frame, subject.owner_formal);
+                if (concrete_type == no_node()) {
+                    lower_generic_branches(operations, code, plan, state, frame, target, reception, controller,
+                        next, present, continuation)
+                } else {
+                    operand <- select_generic_concrete(code, plan, state, frame.base + reception,
+                        target, controller, concrete_module, concrete_type);
+                    if (plan.diagnostic != 0:UInt8) return;
+                    lower_generic_branches(operations, code, plan, state, frame, operand, no_node(), no_node(),
+                        next, present, continuation)
+                };
                 (next <- continuation):void
             };
             AccessGenericOffer { val receiver <-, val owner_formal <-, val selection <-, val clear <-, } -> {
