@@ -18,7 +18,7 @@ using "./CompletionChecking.cod" {
 };
 
 data ScalarNeed {
-    root:UInt64, revision:UInt64, identity:UInt64, point:UInt64,
+    root:UInt64, revision:UInt64, module:UInt64, identity:UInt64, point:UInt64,
 }
 
 enum ScalarSupply:UInt8 { Unreached, Unsupplied, Supplied }
@@ -29,10 +29,10 @@ func merge_supply(left:ScalarSupply, right:ScalarSupply) -> ScalarSupply {
     return (Unsupplied:ScalarSupply)
 }
 
-func installation_of(views:const SuppliedViews in V, site:UInt64, identity:UInt64) -> bool
-    where {const owner V} {
+func installation_of(views:const SuppliedViews in V, site:UInt64, need:const ScalarNeed in N) -> bool
+    where {const owner V, const owner N} {
     return case views[site] of {
-        ScalarSymbolInstallation { val canonical <- identity, } -> canonical == identity;
+        ScalarSymbolInstallation { val contract <-, } -> contract.module == need.module && contract.identity == need.identity;
         _ -> false
     }
 }
@@ -45,7 +45,7 @@ func prefix_supplies(names:const NameBindings in B, work:const NameWork in W,
     for (step in 0:UInt64 .. need.root) {
         if (cursor >= need.root) return false;
         if (sites[cursor].event != skipped_operand() && can_continue(sites, cursor) &&
-            (scope == no_node() || names[cursor].scope == scope) && installation_of(views, cursor, need.identity))
+            (scope == no_node() || names[cursor].scope == scope) && installation_of(views, cursor, need))
             return true;
         previous <- work[cursor].effect_prefix;
         if (previous >= cursor) return false;
@@ -91,7 +91,7 @@ func sequence_supply(nodes:const ExprNodes in N, names:const NameBindings in B, 
                 (result.supply <- (Unreached:ScalarSupply)):void
             } else {
                 operation <- ungrouped(nodes, need.revision, used, entry.item);
-                if (operation < used && installation_of(views, operation, need.identity)) {
+                if (operation < used && installation_of(views, operation, need)) {
                     (result.supply <- (Supplied:ScalarSupply)):void
                 }
             }
@@ -129,7 +129,9 @@ func handler_arrival(nodes:const ExprNodes in N, names:const NameBindings in B, 
     val used <- need.root + 1:UInt64;
     val result <- (Unreached:ScalarSupply);
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
-    ref at_need = make ScalarNeed { root <- need.root; revision <- need.revision; identity <- need.identity; point <- no_node() };
+    ref at_need = make ScalarNeed {
+        root <- need.root; revision <- need.revision; module <- need.module; identity <- need.identity; point <- no_node()
+    };
     val failed <- false;
     val matched <- false;
     val invocation <- OrdinaryInvocation;
@@ -236,16 +238,17 @@ export func unproved_scalar_symbol(nodes:const ExprNodes in N, names:const NameB
     views:const SuppliedViews in V, sites:const CompletionSites in C, root:UInt64, revision:UInt64, entry:bool)
     -> UInt64 where {const owner N, const owner B, const owner W, const owner V, const owner C} {
     val used <- root + 1:UInt64;
-    ref need = make ScalarNeed { root <- root; revision <- revision; identity <- no_node(); point <- no_node() };
+    ref need = make ScalarNeed { root <- root; revision <- revision; module <- 0:UInt64; identity <- no_node(); point <- no_node() };
     ref deferred = make DeferSites { operand <- no_node(); invocation <- no_node(); clauses <- no_node() };
     val action <- no_node();
     val scope <- no_node();
     for (at in 0:UInt64 .. root) {
         case views[at] of {
-            ScalarSymbolRead { val identity <-, } -> {
+            ScalarSymbolRead { val contract <-, } -> {
                 if (sites[at].event != skipped_operand()) {
                     if (sites[at].supplied_body != no_node()) return at;
-                    need.identity <- identity;
+                    need.module <- contract.module;
+                    need.identity <- contract.identity;
                     need.point <- at;
                     action <- sites[at].delayed_action;
                     if (action != no_node()) {

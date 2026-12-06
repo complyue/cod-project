@@ -1,0 +1,80 @@
+using "./PathPrimitives.cod" {
+    HostPathLookup, PathBytes, host_path_begin, host_path_probe, host_path_parent, host_path_enter,
+    host_path_read_link, host_path_namespace_root, host_path_size, host_path_copy, host_path_finish,
+};
+
+func path_separator() -> UInt8 { return 47:UInt8 }
+func parent_character() -> UInt8 { return 46:UInt8 }
+func link_observed() -> UInt8 { return 3:UInt8 }
+func parent_crossing() -> UInt8 { return 4:UInt8 }
+
+proc walk_suffix(handle lookup:HostPathLookup in H, pending:PathBytes in S,
+    start:UInt64, used:UInt64, followed:UInt64, stay_at_root:bool) -> UInt8 where {owner H, owner S} {
+    val first <- start;
+    val status <- 0:UInt8;
+    val finished <- false;
+    for (cursor in start ..= used) {
+        status <- {{
+            if ((cursor == used || pending[cursor] == path_separator()) && first != cursor) {
+                val count <- cursor - first;
+                if (count == 2:UInt64 && pending[first] == parent_character() &&
+                    pending[first + 1:UInt64] == parent_character()) {
+                    status <- host_path_parent(lookup);
+                    if (status == parent_crossing()) {
+                        if (!stay_at_root) return 1:UInt8;
+                    } else {
+                        if (status != 0:UInt8) return status;
+                        status <- host_path_enter(lookup);
+                        if (status != 0:UInt8) return status
+                    }
+                } else {
+                    ref name = make PathBytes(count + 1:UInt64, 0:UInt8) in S;
+                    for (index in 0:UInt64 .. count) { name[index] <- pending[first + index] };
+                    status <- host_path_probe(lookup, name, count);
+                    if (status == link_observed()) {
+                        if (followed == 40:UInt64) return 1:UInt8;
+                        status <- host_path_read_link(lookup);
+                        if (status != 0:UInt8) return status;
+                        val target_size <- host_path_size(lookup);
+                        ref target = make PathBytes(target_size, 0:UInt8) in S;
+                        status <- host_path_copy(lookup, target);
+                        if (status != 0:UInt8) return status;
+                        if (target[0:UInt64] == path_separator()) {
+                            status <- host_path_namespace_root(lookup);
+                            if (status != 0:UInt8) return status
+                        };
+                        val suffix_size <- used - cursor;
+                        ref expanded = make PathBytes(target_size + suffix_size, 0:UInt8) in S;
+                        for (index in 0:UInt64 .. target_size) { expanded[index] <- target[index] };
+                        for (index in 0:UInt64 .. suffix_size) { expanded[target_size + index] <- pending[cursor + index] };
+                        finished <- true;
+                        return walk_suffix(lookup, expanded, 0:UInt64, expanded.size, followed + 1:UInt64, stay_at_root)
+                    };
+                    if (status != 0:UInt8) return status;
+                    status <- host_path_enter(lookup);
+                    if (status != 0:UInt8) return status
+                }
+            };
+            if (cursor < used && pending[cursor] == path_separator()) {
+                (first <- cursor + 1:UInt64):void
+            };
+            return 0:UInt8
+        }};
+        if (finished || status != 0:UInt8) return status;
+    };
+    return host_path_finish(lookup, if (pending[used - 1:UInt64] == path_separator()) { 1:UInt8 } else { 0:UInt8 })
+}
+
+export proc walk_rooted_path(handle lookup:HostPathLookup in H, spelling:PathBytes in S,
+    root_past:UInt64, stay_at_root:bool) -> UInt8 where {owner H, owner S} {
+    if (spelling.size < 2:UInt64 || root_past == 0:UInt64 || root_past >= spelling.size)
+        return 1:UInt8;
+    val used <- spelling.size - 1:UInt64;
+    if (root_past < used && spelling[root_past - 1:UInt64] != path_separator() &&
+        spelling[root_past] != path_separator()) return 1:UInt8;
+    ref root = make PathBytes(root_past + 1:UInt64, 0:UInt8) in S;
+    for (index in 0:UInt64 .. root_past) { root[index] <- spelling[index] };
+    val status <- host_path_begin(lookup, root);
+    if (status != 0:UInt8) return status;
+    return walk_suffix(lookup, spelling, root_past, used, 0:UInt64, stay_at_root)
+}
