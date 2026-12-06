@@ -257,6 +257,9 @@ export func word_and() -> UInt8 { return 137:UInt8 }
 
 # Publication replaces the defining module and declaration with a word constant.
 export func concrete_type_word() -> UInt8 { return 138:UInt8 }
+export func current_manager() -> UInt8 { return 139:UInt8 }
+export func push_manager() -> UInt8 { return 140:UInt8 }
+export func pop_manager() -> UInt8 { return 141:UInt8 }
 
 # Marker for a canonical builtin name in a DBMR descriptor operand.
 export func dbmr_builtin_name_base() -> UInt64 { return 9223372036854775808:UInt64 }
