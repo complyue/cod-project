@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Check the Reuse manager captured by each booter call
+
+<a id="k-booter-captured-manager-coverage-20261206"></a>
+**K-BOOTER-CAPTURED-MANAGER-COVERAGE-20261206.** Checked vector growth checks the possible manager selections from the actual root at placement against the shared body's linked claims. This includes calls from a later module to an already published specialization. The mixed-root workload keeps both original Offers instances through root rebinding and refusal at both widths. A later capture of the fixed-only manager diagnoses the missing counted claim before object publication. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#bounded-regional-array-fit)
+
 ## 2026-12-06 — Organize booter sprints around complete feature delivery
 
 <a id="h-feature-delivery-throughput-20261206"></a>

@@ -19,6 +19,8 @@ export data GenericMethodEntry {
     allocation:UInt64,
     fields_first:UInt64,
     fields_past:UInt64,
+    claims_first:UInt64,
+    claims_past:UInt64,
 }
 export array GenericMethodEntries[UInt64]:GenericMethodEntry;
 
