@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Qualify bulk initialization of same-owner vector slots
+
+<a id="k-vector-prefix-bindings-20261205"></a>
+**K-VECTOR-PREFIX-BINDINGS-20261205.** The [project user](codex://threads/01a249d2-e054-7e33-8640-61094e053797) requested a design review of vector growth for owner-relative references. D-22r99 and Reuse plan r17 apply the [existing transfer boundary](https://github.com/complyue/cod-project/blob/494f7a17bdac4deed2d30f63d4ed981125862b48/design/ConstructionAndAcquisition.md#storage-eligibility-and-payload-transfer) and [owner-base layout](design/RegionalAndLexicalStorageRefactor.md#backed-graph-pointer-layout) to the catalog’s repeated sheet references. The implementation may combine checked prefix initializations. The [workload](design/ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload) distinguishes preserved targets, links into retired storage and the point at which a manager can reuse that storage.
+
 ## 2026-12-05 — Retain bundled POSIX host path results
 
 <a id="k-bundled-posix-host-path-20261205"></a>
