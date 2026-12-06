@@ -1,8 +1,10 @@
 # Reuse implementation and practical validation plan
 
-Plan revision: 19 · Recorded: 2026-12-05 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
+Plan revision: 20 · Recorded: 2026-12-06 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
 
 ## Design authority
+
+R20 records [P-878](DesignAuthorityRegistry.md#p-878) for [collections after the vector](#collections-after-the-vector). R19 is **continued** for captured manager identity, same-owner acquisition and retirement, and preserving live targets across publication. The initial provider delivers managed storage under both retaining and `noreuse` policies. [User decision](../CHANGELOG.md#h-collection-reuse-from-first-delivery-20261206)
 
 R19 **continues** r18. The [owner allocation guarantee](ConstructionAndAcquisition.md#independent-owner-allocations) covers the replacement on a hit or a miss. The catalog checks an attempted foreign-sheet binding against the graph field’s owner. [Design clarification](../CHANGELOG.md#k-owner-allocation-geometry-20261205)
 
@@ -181,6 +183,12 @@ COD_RUNTIME_ARCHIVE="$REUSE_RUNTIME_ARCHIVE" "$REUSE_BOOTER" \
 The current booter uses `SOURCE OUTPUT`; record any actual additional link inputs with the result. Use the existing source-checking paths as well as the emitted-and-linked program. Do not report a declarations-only check as execution. No toolchain bootstrap or large LLVM rebuild is part of this recipe; follow the existing build rules if an implementation increment requires a build.
 
 **Exit evidence:** source revision, actual checker/compiler/link/run commands, expected observations, exit status, and remaining unsupported paths. Preserve the existing SourceBytePool behavior as a relevant regression baseline; replacing that exact-length pool is not a prerequisite for this vector workload.
+
+#### Collections after the vector
+
+Deliver the first growing catalog tally and checklist with manager-backed storage. The vector already supplies the linked precedent for a fresh reserve, a fitted hit and a shallow handoff through the captured manager. Apply it to the actual bucket and entry shapes used by `dict` and `hash_set`. Carry missing compiler or manager support in that feature package. Use the same rule when implementing `tree_map` and `tree_set`, and when bringing the existing [booter deque](../applications/cod-booter/cod/Deque/__modu__.cod) into the bundled collection workload. Its current push allocates a link directly in the owner. The bundled push acquires that link through the captured manager and pop preserves the detached item loan. [Collection storage contract](CollectionsAndBuiltinContainers.md#storage-for-allocating-collections)
+
+Run the same catalog operations under two placements. With `noreuse`, a rebuild reserves fresh bucket storage and retires the old buckets without a retirement allocation. With a retaining manager, observe a shallow offer and a later fitting acquisition of returned storage. The tally still counts F twice, the checklist retains first-seen order, a held value slot survives the rebuild, and a refused growth preserves earlier membership and order. This comparison exercises the collection implementation delivered to callers. A separate direct-allocation prototype would leave the managed behavior untested. [Catalog workload](CollectionsAndBuiltinContainers.md#first-interface-review-the-fulfillment-catalog)
 
 ### 4. Integrate traversal and region operations
 

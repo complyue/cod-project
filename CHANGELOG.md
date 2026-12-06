@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Use the captured Reuse manager from the first collection delivery
+
+<a id="h-collection-reuse-from-first-delivery-20261206"></a>
+**H-COLLECTION-REUSE-FROM-FIRST-DELIVERY-20261206.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) directed allocating collection providers to use Reuse from the outset and selected `noreuse` for low-memory-pressure workloads to avoid reuse bookkeeping. [P-878](design/DesignAuthorityRegistry.md#p-878) applies that order to D-30r58 and Reuse plan r20. It supersedes the [earlier suggestion to defer node reuse policy](https://github.com/complyue/cod-project/blob/a71ebdcf1db43ec475e8a8093ad510ed19c11c8a/design/CollectionsAndBuiltinContainers.md#container-pointer-results). Loans of live item slots still govern which storage can be offered. The growing catalog tally and checklist exercise both manager policies on the same provider.
+
 ## 2026-12-06 — Grow the catalog's vector of sheet references
 
 <a id="k-catalog-vector-reference-prefix-20261206"></a>
