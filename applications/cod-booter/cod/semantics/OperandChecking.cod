@@ -3009,8 +3009,6 @@ func check_fixed_acquisition(nodes:const ExprNodes in N, names:const NameBinding
         published, target, reuser, used, revision);
     if (reuser != no_node()) {
         if (claim == no_node()) return missing_scoped_claim();
-        if (!is_function(nodes, claim) && is_function(nodes, enclosing_callable(nodes, names, names[at].scope)))
-            return procedure_call_in_function();
         val formal <- fixed_claim_formal(nodes, links, facts, claim, used, revision);
         val diagnostic <- record_owner_argument(nodes, facts, owners, formal, actual, reuser, at);
         if (diagnostic != 0:UInt8) return diagnostic

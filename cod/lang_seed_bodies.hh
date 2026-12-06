@@ -3429,7 +3429,6 @@ class BodyExtraction {
     CheckedOperation call_shallow_spare(const Expression &expr, const Expression &member) {
       expect(!expr.has_here_body() && expr.children.size() == 2 && member.children.size() == 1, expr.at,
              "a shallow spare needs one whole array");
-      if (form_.kind == Form::Kind::function) fail(expr.at, "a function cannot invoke a storage handoff");
       const auto &receiver = *member.children.front();
       const auto &item = *expr.children[1];
       expect(item.kind != Kind::named_argument && !item.spread && !item.checked_ref_argument, item.at,
@@ -6658,7 +6657,6 @@ class BodyExtraction {
            (!expr.initializer_block || expr.constructor_arguments ||
             (!scalar_type(type) && type.kind != Type::product))))
         implementation_gap(manager.at, "managed acquisition for this construction shape");
-      const bool in_function = form_.kind == Form::Kind::function;
       if (!counted && type.kind == Type::product) {
         const auto &schema = declarations().schemas.at(type.identity);
         if (schema.application && declarations().product_templates.at(schema.application->identity).initializer)
@@ -6702,16 +6700,11 @@ class BodyExtraction {
       };
       std::vector<PreparedClaim> prepared;
       std::set<size_t> scope_claims;
-      bool procedure_claim = false;
       for (const auto id : claims) {
         if (!accepts_shape(id)) continue;
         const auto &definition = extraction_.method(id);
         const auto receiver = definition.parameters.front();
         if (!(abstract ? declarations().conforms_to(receiver, actual.type) : receiver == actual.type)) continue;
-        if (in_function && definition.source->kind != Form::Kind::function) {
-          procedure_claim = true;
-          continue;
-        }
         const auto method = extraction_.specialize_managed_claim(id, type, manager.at);
         const auto &claim = extraction_.method(method);
         if (*claim.result.type->target != type)
@@ -6723,10 +6716,7 @@ class BodyExtraction {
         prepared.push_back({method, declarations().schemas.at(receiver.identity).concrete_discriminator, std::move(loans)});
         scope_claims.insert(id);
       }
-      if (prepared.empty()) {
-        if (procedure_claim) fail(manager.at, "a function cannot invoke a managed acquisition procedure");
-        implementation_gap(manager.at, "no managed acquisition for the selected manager and request shape");
-      }
+      if (prepared.empty()) implementation_gap(manager.at, "no managed acquisition for the selected manager and request shape");
 
       const auto first_call = body_.calls.size();
       const auto first_allocation = body_.managed_allocations.size();
@@ -13611,9 +13601,6 @@ class BodyExtraction {
     });
     if (matching == candidates.end())
       implementation_gap(site->at, "the inherited manager has no linked claim for the requested construction shape");
-    const auto &caller = body.outline ? *body.outline->source : *method(body.instance.method).source;
-    if (caller.kind == Form::Kind::function && method(*matching).source->kind != Form::Kind::function)
-      fail(site->at, "a function cannot invoke an inherited managed acquisition procedure");
     const auto closed = specialize_managed_claim(*matching, type, site->at);
     if (*method(closed).result.type->target != type)
       implementation_gap(site->at, "the inherited manager has no linked claim for the requested type " + type_name(type));
