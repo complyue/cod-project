@@ -174,7 +174,7 @@ using "./../graph/ModuleExports.cod" {
 };
 using "./../graph/ModuleExportStorage.cod" {
     enum_type, sum_type, constructor_type, ModuleExports, ModuleInterfaceRow, ModuleInterfaces, find_interface, write_interface_header,
-    CallableUseProofs, matches_source_call, matches_object_call, checked_aggregate_storage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord, UnprovedAggregate },
+    CallableUseProofs, matches_source_call, matches_object_call, checked_aggregate_storage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate, UnprovedAggregate },
     FamilyMembership { FixedMethods }, ScopedRoutineContracts, InterfacePayload { CheckedTextReceiver, CheckedLocalTextRoutine, CheckedSourceLoanSignature, CheckedNiladicProcedureSignature, CheckedObjectCallExit, CheckedTextWriter, CheckedReadonlyProductSignature },
     InterfaceCallableKind { NoCallableKind, CheckedFunction, CheckedProcedure },
     ExceptionSchema { CheckedExceptionSchema, UncheckedExceptionSchema },
@@ -1479,7 +1479,7 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, lin
                 return 0:UInt8
             };
             CaseSumFormal { val bound <- definition, val owner_site <-, val readonly <-, val nullable <-,
-                            val type <- value_type, } -> {
+                            val type <- value_type, val bits <-, } -> {
                 if (bound != definition || form != (if (nullable) { PointerFormal } else { ReferenceFormal }) ||
                     binding.readonly != readonly ||
                     binding.owner_name >= used || names[binding.owner_name].declaration != owner_site ||
@@ -1488,6 +1488,10 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, lin
                     if (nullable) { nullable_ptr() } else { borrowed_ref() }, owner_site, type.identity, 0:UInt8);
                 facts[formal].identity_module <- type.defining_module;
                 facts[formal].target_readonly <- if (readonly) { 1:UInt8 } else { 0:UInt8 };
+                if (!bits) {
+                    mark_storage_locator_operand(facts, formal);
+                    if (!source_only) { require_owner(facts, owner_site, OwnerPlacement:OwnerRequirement) }
+                };
                 return 0:UInt8
             };
             ProductMemberFormal { val bound <- definition, val member <-, val owner_site <-, val readonly <-, val words <-, } -> {
@@ -8936,11 +8940,14 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         revision, selected[site:AstRow].selection_site, selected[site:AstRow].selection_row,
         selected[site:AstRow].dependency_module, origin_module, selected[site:AstRow].identity,
         contracts[header].native_function)) return operand_problem(report, at, unproved_call_target());
-    if (contracts[header].result_kind == sum_type() && (borrowed_result || !source_only) &&
-        ((!borrowed_result && contracts[header].owner_role != no_node()) ||
-         checked_aggregate_storage(contracts, interface_count, contracts[header].type_module,
-            contracts[header].type_identity, sum_type()) != CoDBitsAggregate))
-        return operand_problem(report, at, unsupported_imported_call());
+    if (contracts[header].result_kind == sum_type() && (borrowed_result || !source_only)) {
+        val storage <- checked_aggregate_storage(contracts, interface_count, contracts[header].type_module,
+            contracts[header].type_identity, sum_type());
+        if ((!borrowed_result && contracts[header].owner_role != no_node()) ||
+            (storage != CoDBitsAggregate &&
+             (storage != NonBitsAggregate || !borrowed_result || contracts[header].target_readonly == 0:UInt8)))
+            return operand_problem(report, at, unsupported_imported_call())
+    };
     if (source_only && contracts[header].has_here == 1:UInt8) {
         if (links[at].expects_here != 1:UInt8 || links[at].active == no_node())
             return operand_problem(report, at, unsupported_imported_call())
@@ -11371,13 +11378,17 @@ proc check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
     if ((kind == source_sum_target() && facts[subject].reception != nullable_ptr()) || kind == independent_sum_bits()) {
         if (at >= cases.size) return operand_problem(report, at, invalid_operand_tree());
         case cases[at] of {
-            ValueCaseSubject { val expression <-, val type <- value_type, val count <-, val loan <- borrowed, } -> {
+            ValueCaseSubject { val expression <-, val type <- value_type, val count <-, val loan <- borrowed,
+                               val lexical_only <-, } -> {
                 if (expression != subject || count == 0:UInt64 ||
                     (loan && (kind != source_sum_target() || facts[subject].reception != borrowed_ref() ||
                         facts[subject].target_presence != present_target())) ||
                     (!loan && (kind != independent_sum_bits() || borrowed)) ||
                     facts[subject].identity != type.identity || facts[subject].identity_module != type.defining_module)
                     return operand_problem(report, at, invalid_operand_tree());
+                if (lexical_only && (facts[subject].owner >= used || owner_parameter(nodes, facts[subject].owner) ||
+                    region_placement_access(nodes, facts[subject].owner) != NotRegionHolder))
+                    return operand_problem(report, subject, unproved_owner());
                 coverage.total <- count;
                 (coverage.remaining <- count):void
             };
@@ -14157,7 +14168,7 @@ func check_indexed_bits_transfer(names:const NameBindings in B, facts:OperandFac
         array_payload_readiness(facts, input) == (ReadyPayload:PayloadReadiness) &&
         (case cases[input] of { AssertedArrayElement -> true; _ -> false });
     val borrowed_sum_formal <- type.kind == sum_type() && names[input].kind == formal_binding() &&
-        declaration < input && (case cases[declaration] of { CaseSumFormal { val nullable <-, } -> !nullable; _ -> false }) &&
+        declaration < input && (case cases[declaration] of { CaseSumFormal { val nullable <-, val bits <-, } -> !nullable && bits; _ -> false }) &&
         facts[input].kind == source_sum_target() && facts[input].reception == borrowed_ref() &&
         facts[input].target_presence == present_target() && facts[input].owner != no_node();
     if (!copied_product && !indexed_aggregate && !asserted_aggregate && !borrowed_sum_formal && (facts[input].kind != value_kind || facts[input].reception != independent_value() ||

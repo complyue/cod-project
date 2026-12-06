@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Relay readonly lexical sums through borrowed results
+
+<a id="k-lexical-text-sum-results-20261206"></a>
+**K-LEXICAL-TEXT-SUM-RESULTS-20261206.** An ordinary readonly reference result retains the selected nominal sum under its caller-surviving owner. The component relay matches both navigation tags and the original `.cod` text, including after deferred rebinding to `.tmp`. Checked declaration, object and provider routes reject an escaping local target or an independent bits result. Imported relay compilation uses the published type and owner placement facts. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#direct-text-fields-in-lexical-sums)
+
 ## 2026-12-06 — Borrow direct text from a lexical sum case
 
 <a id="k-lexical-sum-text-reception-20261206"></a>
