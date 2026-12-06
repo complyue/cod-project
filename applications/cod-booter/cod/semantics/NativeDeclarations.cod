@@ -1511,12 +1511,17 @@ func scalar_symbol_contract(nodes:const ExprNodes in N, names:const NameBindings
             name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
             index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
         };
+        ref payload = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- 0:UInt64 };
+        if (inspect_declaration(nodes, revision, used, definition, declaration) != ValueSymbolDeclaration ||
+            !describe_scalar_symbol_type(nodes, names, selected, declaration.value_type, 0:UInt64, used, revision,
+                payload)) return false;
         contract.module <- 0:UInt64;
         contract.identity <- definition;
         contract.command_default <- false;
-        return inspect_declaration(nodes, revision, used, definition, declaration) == ValueSymbolDeclaration &&
-            describe_scalar_symbol_type(nodes, names, selected, declaration.value_type, 0:UInt64, used, revision,
-                contract.payload)
+        contract.payload.kind <- payload.kind;
+        contract.payload.defining_module <- payload.defining_module;
+        contract.payload.identity <- payload.identity;
+        return true
     };
     if (names[name].kind != symbolic_selection() || selected[definition:AstRow].kind != symbol_export()) return false;
     val shape <- selected[definition:AstRow].shape;
