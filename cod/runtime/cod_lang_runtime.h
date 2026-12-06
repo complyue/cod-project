@@ -93,6 +93,16 @@ uint64_t cod_lang_graph_region_ptr_bits(const void *owner);
 uint64_t cod_lang_graph_region_root_offset(const void *owner);
 uint64_t cod_lang_region_reserve(void *owner, uint64_t bytes, uint64_t alignment);
 void *cod_lang_region_address(void *owner, uint64_t offset, uint64_t bytes);
+/* A synchronous allocation scope belongs to its live owner control. The
+   record is supplied by the compiled activation and never enters the graph. */
+typedef struct cod_lang_manager_scope {
+    const struct cod_lang_manager_scope *previous;
+    uint64_t locator;
+    uint64_t discriminator;
+} cod_lang_manager_scope;
+const cod_lang_manager_scope *cod_lang_region_current_manager(void *owner);
+void cod_lang_region_push_manager(void *owner, cod_lang_manager_scope *scope, uint64_t locator, uint64_t discriminator);
+void cod_lang_region_pop_manager(void *owner, const cod_lang_manager_scope *scope);
 /* Available bytes in the current mapping, subject to the owner's hard budget. */
 uint64_t cod_lang_region_remaining(const void *owner);
 void cod_lang_region_release(void *owner);

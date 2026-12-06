@@ -967,25 +967,42 @@ class LLVMEmission {
     return selection;
   }
 
-  llvm::Value *emit_array_construction(const Expression &expr, bool discard, llvm::Value *regional_owner = nullptr) {
+  llvm::StructType *manager_scope_layout() {
+    return llvm::StructType::get(context_, {b_.getPtrTy(), b_.getInt64Ty(), b_.getInt64Ty()});
+  }
+
+  llvm::Value *emit_inherited_array_claim(const Expression &expr, llvm::Value *scope,
+                                         llvm::Value *owner, llvm::Value *count) {
+    auto *unmanaged = b_.GetInsertBlock();
+    auto *managed = block("management.inherited"), *ready = block("management.selection");
+    b_.CreateCondBr(b_.CreateIsNull(scope), ready, managed);
+    b_.SetInsertPoint(managed);
+    auto *layout = manager_scope_layout();
+    auto *locator = b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(layout, scope, 1));
+    auto *discriminator = b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(layout, scope, 2));
+    auto *manager = b_.CreateInsertValue(empty_scalar(), locator, 0);
+    auto *selection = emit_managed_claim_dispatch(expr, manager, owner, discriminator, count);
+    auto *selected = b_.GetInsertBlock();
+    b_.CreateBr(ready);
+    b_.SetInsertPoint(ready);
+    auto *result = b_.CreatePHI(b_.getPtrTy(), 2);
+    result->addIncoming(null_pointer(), unmanaged);
+    result->addIncoming(selection, selected);
+    return result;
+  }
+
+  llvm::Value *emit_array_storage(const Expression &expr, bool discard, llvm::Value *regional_owner,
+                                  llvm::Value *manager = nullptr, llvm::Value *manager_owner = nullptr,
+                                  llvm::Value *manager_tag = nullptr) {
     const auto &length = *expr.children.front();
     const auto &fill = *expr.children.back();
     const auto &fact = checked_.at(&expr);
-    llvm::Value *manager = nullptr;
-    llvm::Value *manager_tag = nullptr;
-    std::vector<llvm::Value *> owners;
-    if (expr.construction_reuser) {
-      if (fact.managed_claim_dispatch) {
-        const auto &receiver = *expr.construction_reuser;
-        auto *pair = emit_expression(receiver, Projection::slot);
-        if (!reachable()) return nullptr;
-        auto *owner = selected_owner(receiver);
-        owners = {owner, nullptr};
-        manager = b_.CreateInsertValue(empty_scalar(), load_graph_edge(pair, owner), 0);
-        manager_tag = b_.CreateLoad(b_.getInt64Ty(), graph_discriminator_address(pair, owner));
-      } else if (fact.callee) manager = prepare_argument(expr, 0, &owners);
-      else emit_expression(*expr.construction_reuser, Projection::target);
-      if (!reachable()) return nullptr;
+    llvm::Value *current = nullptr;
+    if (!manager && fact.managed_claim_dispatch) {
+      auto *capability = allocation_capability(fact.extent_allocator.value());
+      manager_owner = b_.CreateSelect(b_.CreateExtractValue(capability, 0),
+                                      b_.CreateExtractValue(capability, 1), null_pointer());
+      current = b_.CreateCall(runtime("cod_lang_region_current_manager", b_.getPtrTy(), {b_.getPtrTy()}), {manager_owner});
     }
     auto *count_value = emit_expression(length);
     if (!reachable()) return nullptr;
@@ -993,16 +1010,16 @@ class LLVMEmission {
     const StorageFormat length_format{checked_.at(&length).type};
     auto *count = convert(count_value, length_format.type(), Type::uint64);
     llvm::Value *selection = nullptr;
-    if (expr.construction_reuser) {
-      if (!manager || owners.empty()) throw std::logic_error("managed acquisition lacks a prepared regional manager");
-      if (manager_tag) selection = emit_managed_claim_dispatch(expr, manager, owners.front(), manager_tag, count);
+    if (manager) {
+      if (fact.managed_claim_dispatch) selection = emit_managed_claim_dispatch(expr, manager, manager_owner, manager_tag, count);
       else {
         const auto method = program_->instances.at(*fact.callee).method;
+        const std::array<llvm::Value *, 2> owners{manager_owner, nullptr};
         auto *outcome = native_call(expr, methods_.at(method), method, {manager, pack(count, Type::uint64)}, nullptr, owners);
         selection = view_address(propagate(outcome));
       }
       if (!reachable()) return nullptr;
-    }
+    } else if (current) selection = emit_inherited_array_claim(expr, current, manager_owner, count);
     llvm::Value *fill_value = nullptr;
     if (fact.readiness != PayloadReadiness::raw_elements) {
       const bool aggregate = inline_aggregate_type(element);
@@ -1035,6 +1052,51 @@ class LLVMEmission {
     } else storage = allocate_extent(capability, bytes, layout.alignment, expr.at);
     initialize_array_storage(storage, count, layout, element, fill, fill_value);
     return discard ? empty_scalar() : offset ? offset : storage;
+  }
+
+  llvm::Value *emit_array_construction(const Expression &expr, bool discard, llvm::Value *regional_owner = nullptr) {
+    if (!expr.construction_reuser) return emit_array_storage(expr, discard, regional_owner);
+    const auto &receiver = *expr.construction_reuser;
+    const auto &fact = checked_.at(&expr);
+    const auto &source = checked_.at(&receiver);
+    llvm::Value *manager = nullptr, *owner = nullptr, *discriminator = nullptr;
+    if (source.type.kind == Type::abstract_type) {
+      auto *pair = emit_expression(receiver, Projection::slot);
+      if (!reachable()) return nullptr;
+      owner = selected_owner(receiver);
+      manager = b_.CreateInsertValue(empty_scalar(), load_graph_edge(pair, owner), 0);
+      discriminator = b_.CreateLoad(b_.getInt64Ty(), graph_discriminator_address(pair, owner));
+    } else if (fact.callee) {
+      std::vector<llvm::Value *> owners;
+      manager = prepare_argument(expr, 0, &owners);
+      if (!reachable()) return nullptr;
+      owner = owners.at(0);
+      discriminator = integer(program_->schemas.at(source.type.identity).concrete_discriminator);
+    } else {
+      const auto selected = prepare_reference(receiver);
+      if (!reachable()) return nullptr;
+      owner = selected.owner;
+      manager = b_.CreateInsertValue(empty_scalar(), regional_locator(owner, selected.address), 0);
+      discriminator = integer(program_->schemas.at(source.type.identity).concrete_discriminator);
+    }
+    auto *scope = slot(manager_scope_layout(), "management.scope");
+    auto push = runtime("cod_lang_region_push_manager", b_.getVoidTy(),
+                         {b_.getPtrTy(), b_.getPtrTy(), b_.getInt64Ty(), b_.getInt64Ty()});
+    auto pop = runtime("cod_lang_region_pop_manager", b_.getVoidTy(), {b_.getPtrTy(), b_.getPtrTy()});
+    b_.CreateCall(push, {owner, scope, b_.CreateExtractValue(manager, 0), discriminator});
+    Control managing{control_, block("management.unwind")};
+    control_ = &managing;
+    auto *result = emit_array_storage(expr, discard, regional_owner, manager, owner, discriminator);
+    control_ = managing.parent;
+    auto *completed = reachable() ? block("management.completed") : nullptr;
+    if (completed) b_.CreateBr(completed);
+    b_.SetInsertPoint(managing.exit);
+    b_.CreateCall(pop, {owner, scope});
+    b_.CreateBr(control_->exit);
+    if (!completed) return nullptr;
+    b_.SetInsertPoint(completed);
+    b_.CreateCall(pop, {owner, scope});
+    return result;
   }
 
   llvm::Value *extent_word(llvm::Value *descriptor, ExtentField field) {

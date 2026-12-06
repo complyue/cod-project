@@ -3031,6 +3031,7 @@ export func complete_named_array_operands(members:const ConcreteMembers in M, ag
     where {const owner M, const owner A, const owner W, const owner C, const owner I, owner V, owner R} {
     val claim <- managed_vector_claim(views, used - 1:UInt64);
     val header <- if (claim == no_node()) { no_node() } else { (find_interface(local, prefix, visit_module, claim)):UInt64 };
+    val inherited <- false;
     for (at in 0:UInt64 .. used) {
         case views[at] of {
             CompletedArrayMember { val member <-, } -> {
@@ -3038,7 +3039,15 @@ export func complete_named_array_operands(members:const ConcreteMembers in M, ag
                     return false
             };
             PendingArrayConstruction { val inputs <-, } -> {
-                if (!prepare_completed_array_construction(views, at, inputs, no_node(), no_node(), false, report))
+                inherited <- if (header == no_node()) { false } else {
+                    case views[inputs.requested] of {
+                        CheckedArrayMember { val member <-, } ->
+                            prepare_local_managed_claims(local, prefix, visit_module, members.arrays[member], work, views, claim, used);
+                        _ -> false
+                    }
+                };
+                if (!prepare_completed_array_construction(views, at, inputs, no_node(),
+                    if (inherited) { claim } else { no_node() }, inherited, report))
                     return false
             };
             PendingManagedArrayConstruction { val inputs <-, val reuser <-, val definition <- claim, } -> {

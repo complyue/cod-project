@@ -3907,6 +3907,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             owner <- no_node(); identity <- 0:UInt64; reservation <- no_node(); product_words <- 0:UInt64; product_field <- no_node();
             word_offset <- 0:UInt64; last_initializer <- no_node(); call_definition <- no_node();
             selector_slice_callee <- no_node(); selector_dispatch_argument <- no_node(); object_callee <- no_node();
+            inherited_claims_first <- no_node(); inherited_claims_past <- no_node();
             imported_arithmetic <- (no_node()):InterfaceRow;
             arithmetic_left_kind <- 0:UInt8; arithmetic_right_kind <- 0:UInt8; arithmetic_argument_kind <- 0:UInt8;
             generic_operand <- NoGenericOperand;

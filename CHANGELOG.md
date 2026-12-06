@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Inherit the selected Reuse manager through a regional allocation
+
+<a id="k-owner-scoped-reuse-20261206"></a>
+**K-OWNER-SCOPED-REUSE-20261206.** An ordinary managed array selects its manager before evaluation of the count and keeps that owner-scoped selection through cleanup. A covered nested array allocation through a forwarded owner role can consume the donor before the outer request. The linked seed and booter witnesses exercise both pointer widths, separate roles with the same actual owner, an independent owner, nested override restoration, and capacity refusal. The checked booter diagnoses an unlinked request in a reached managed scope and preserves existing output. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#bounded-regional-array-fit)
+
 ## 2026-12-06 — Use captured Reuse policies in the bundled filled vector
 
 <a id="k-installed-vector-handoff-20261206"></a>

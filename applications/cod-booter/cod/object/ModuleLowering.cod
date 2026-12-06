@@ -74,7 +74,7 @@ using "./../semantics/GenericTypes.cod" Products;
 using "./../semantics/GenericBodyChecking.cod" {
     GenericPlace, GenericWord, GenericIndexedPlace, GenericElementSource,
     GenericElementSource { IndexedElementSource, BorrowedElementSource },
-    GenericObjectBodies, GenericBodyOperations, GenericBodyOperation {
+    GenericObjectBodies, GenericBodyOperations, GenericBodyOperation { NoGenericOperation,
         AllocateGenericProduct, AllocateGenericRecord, TransferGenericOffer, EraseGenericArray, StoreGenericRecordPointer, RetainGenericLoan, ConstructGenericManagedArray, ManagedClaimChoice, BindGenericPointer, TransferGenericValue, AccessGenericOffer, ReadGenericControlWord, SaveGenericWord, RaiseGenericBounds, RunGenericRange, TransferGenericElement, ReturnGenericElement, SelectGenericComparison, SelectGenericPointer, SelectGenericArrayFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
     },
 };
@@ -212,6 +212,7 @@ using "./NativeCommands.cod" {
     lexical_span_reserve, lexical_span_address, lexical_span_release, lexical_span_anchor_words,
     graph_acquire, graph_root, graph_width, load_u32, store_u32,
     region_reserve, region_address, region_release, region_locator, region_extent_alignment,
+    current_manager, push_manager, pop_manager,
     require_initialized_place, copy_completion, source_site, here_entry, invoke_here, pending_target, call_target,
     acquire_exception, exception_root, store_exception_field, load_exception_field, move_exception, release_exception,
     pending_exception_owner, call_exception_owner, exception_name, native_argument, native_call, invalid_native_category,
@@ -365,6 +366,8 @@ data LoweringState {
     const ref references:const ReferenceSites,
     const ref scoped:const ScopedObjectSites,
     const ref captures:const ScopedCaptures,
+    const ref inherited_claims:const GenericBodyOperations,
+    inherited_claims_base:UInt64,
     module:UInt64,
     module_entry:bool,
     return_identity:UInt64,
@@ -5037,6 +5040,25 @@ func reserve_initialized_array(code:NativeCommands in C, plan:NativePlan in P, s
         layout, packed_byte, c_layout, backed)
 }
 
+func close_manager_scope(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    owner:UInt64, scope:UInt64, abandoned:UInt64, outer_failure:UInt64, outer_actor:UInt64)
+    -> void where {owner C, owner P, owner R} {
+    val complete <- if (state.live) { new_block(plan) } else { no_node() };
+    if (state.live) { finish_block(code, plan, state, complete) };
+    position(code, plan, state, abandoned);
+    emit(code, plan, pop_manager(), owner, scope);
+    if (plan.actor_outcomes && outer_actor != no_node()) {
+        command(code, plan, branch_equal(), pending_category(), 0:UInt64, outer_actor, outer_failure);
+        (state.live <- false):void
+    } else { finish_block(code, plan, state, outer_failure) };
+    state.exception_target <- outer_failure;
+    state.actor_target <- outer_actor;
+    if (complete != no_node()) {
+        position(code, plan, state, complete);
+        emit(code, plan, pop_manager(), owner, scope)
+    }
+}
+
 func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64,
@@ -5044,21 +5066,52 @@ func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, link
     reuser:UInt64, claim:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
         owner C, owner P, owner R} {
+    if (reuser == no_node()) {
+        lower_array_storage(nodes, names, links, interfaces, facts, sites, code, plan, state, at,
+            length, fill, words, layout, packed_byte, c_layout, no_node(), no_node(), no_node(), no_node());
+        return
+    };
+    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, reuser);
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    val view <- new_slot(plan);
+    prepare_storage_owner_view(nodes, facts, code, plan, state, facts[at].allocation_owner, view);
+    if (plan.diagnostic != 0:UInt8) return;
+    val controller <- descriptor_load(code, plan, view, 0:UInt64);
+    val manager <- new_slot(plan);
+    val discriminator <- new_slot(plan);
+    val scope <- new_slot(plan);
+    command(code, plan, region_locator(), manager, controller, slot(reuser), 0:UInt64);
+    command(code, plan, concrete_type_word(), discriminator, facts[reuser].identity_module, facts[reuser].identity, 0:UInt64);
+    command(code, plan, push_manager(), scope, controller, manager, discriminator);
+    val outer_failure <- state.exception_target;
+    val outer_actor <- state.actor_target;
+    val abandoned <- new_block(plan);
+    state.exception_target <- abandoned;
+    state.actor_target <- abandoned;
+    lower_array_storage(nodes, names, links, interfaces, facts, sites, code, plan, state, at,
+        length, fill, words, layout, packed_byte, c_layout, claim, manager, controller, view);
+    close_manager_scope(code, plan, state, controller, scope, abandoned, outer_failure, outer_actor)
+}
+
+func lower_array_storage(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64,
+    length:UInt64, fill:UInt64, words:UInt64, layout:UInt64, packed_byte:bool, c_layout:UInt64,
+    claim:UInt64, manager:UInt64, manager_controller:UInt64, view:UInt64) -> void
+    where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
+        owner C, owner P, owner R} {
     val owner_site <- facts[at].allocation_owner;
-    val view <- no_node();
-    val manager <- no_node();
-    val manager_controller <- no_node();
-    if (reuser != no_node()) {
-        lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, reuser);
-        if (!state.live || plan.diagnostic != 0:UInt8) return;
-        if (claim != no_node() && (facts[at].call_definition == claim || facts[at].object_callee != no_node())) {
-            view <- new_slot(plan);
-            prepare_storage_owner_view(nodes, facts, code, plan, state, owner_site, view);
-            if (plan.diagnostic != 0:UInt8) return;
-            manager_controller <- descriptor_load(code, plan, view, 0:UInt64);
-            manager <- new_slot(plan);
-            command(code, plan, region_locator(), manager, manager_controller, slot(reuser), 0:UInt64)
-        }
+    val inherited_first <- facts[at].inherited_claims_first;
+    val inherited_past <- facts[at].inherited_claims_past;
+    val inherited_view <- no_node();
+    val inherited_scope <- no_node();
+    if (inherited_first != no_node()) {
+        inherited_view <- new_slot(plan);
+        prepare_storage_owner_view(nodes, facts, code, plan, state, owner_site, inherited_view);
+        if (plan.diagnostic != 0:UInt8) return;
+        val inherited_owner <- descriptor_load(code, plan, inherited_view, 0:UInt64);
+        inherited_scope <- new_slot(plan);
+        emit(code, plan, current_manager(), inherited_scope, inherited_owner)
     };
     lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, length);
     if (!state.live || plan.diagnostic != 0:UInt8) return;
@@ -5075,7 +5128,13 @@ func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, link
         presence <- new_slot(plan);
         val callee <- if (facts[at].object_callee == no_node()) { plan.function_base + claim } else { (facts[at].object_callee) };
         invoke_managed_claim(code, plan, state, callee, manager, view, slot(length), selection, presence)
-    };
+    } else { if (inherited_scope != no_node()) {
+        selection <- new_slot(plan);
+        presence <- new_slot(plan);
+        lower_inherited_array_claim(code, plan, state, inherited_scope,
+            inherited_first - state.inherited_claims_base, inherited_past - state.inherited_claims_base,
+            inherited_view, slot(length), selection, presence)
+    } };
     val fill_value <- no_node();
     if (fill != no_node()) {
         if (layout == no_node()) {
@@ -5137,7 +5196,7 @@ func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, link
             stride, alignment, data_offset, layout, c_layout, packed_byte, false, true);
         return
     };
-    if ((reuser != no_node() || controller != no_node() || owner_view != no_node()) && backed_stride == 0:UInt64) {
+    if ((manager != no_node() || controller != no_node() || owner_view != no_node()) && backed_stride == 0:UInt64) {
         plan.node <- at;
         plan.diagnostic <- native_unsupported();
         return
@@ -5147,6 +5206,34 @@ func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, link
             backed_stride, backed_alignment, data_offset, layout, c_layout, packed_byte, packed_bits);
         return
     };
+    val ordinary <- no_node();
+    val ready <- no_node();
+    if (inherited_scope != no_node()) {
+        ordinary <- new_block(plan);
+        val fitted <- new_block(plan);
+        ready <- new_block(plan);
+        command(code, plan, branch_equal(), presence, 0:UInt64, ordinary, fitted);
+        position(code, plan, state, fitted);
+        initialize_managed_storage(code, plan, state, target, selection, presence, inherited_view, count, fill_value, first,
+            backed_stride, backed_alignment, data_offset, layout, c_layout, packed_byte, packed_bits);
+        finish_block(code, plan, state, ready);
+        position(code, plan, state, ordinary)
+    };
+    lower_ordinary_array_storage(nodes, facts, code, plan, state, owner_site, target, count, fill_value, first,
+        stride, alignment, backed_stride, backed_alignment, data_offset, layout, c_layout, packed_byte, packed_bits);
+    if (ready != no_node()) {
+        finish_block(code, plan, state, ready);
+        position(code, plan, state, ready)
+    }
+}
+
+func lower_ordinary_array_storage(nodes:const ExprNodes in N, facts:const OperandFacts in F, code:NativeCommands in C,
+    plan:NativePlan in P, state:LoweringState in R, owner_site:UInt64, target:UInt64, count:UInt64, fill_value:UInt64,
+    first:UInt64, stride:UInt64, alignment:UInt64, backed_stride:UInt64, backed_alignment:UInt64,
+    data_offset:UInt64, layout:UInt64, c_layout:UInt64, packed_byte:bool, packed_bits:bool)
+    -> void where {const owner N, const owner F, owner C, owner P, owner R} {
+    val controller <- region_controller(state, owner_site);
+    val owner_view <- incoming_storage_view(facts, owner_site);
     if (controller != no_node()) {
         reserve_initialized_array(code, plan, state, target, count, fill_value, controller, no_node(), first,
             backed_stride, backed_alignment, data_offset, layout, c_layout, packed_byte, packed_bits, false);
@@ -5174,6 +5261,22 @@ func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, link
         stride, alignment, data_offset, layout, c_layout, packed_byte, false, false);
     finish_block(code, plan, state, ready);
     position(code, plan, state, ready)
+}
+
+func lower_inherited_array_claim(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    scope:UInt64, first:UInt64, past:UInt64, view:UInt64, count:UInt64, selection:UInt64, present:UInt64)
+    -> void where {owner C, owner P, owner R} {
+    val active <- new_block(plan);
+    val done <- new_block(plan);
+    emit(code, plan, word_constant(), present, 0:UInt64);
+    command(code, plan, branch_equal(), scope, 0:UInt64, done, active);
+    position(code, plan, state, active);
+    val locator <- descriptor_load(code, plan, scope, 1:UInt64);
+    val discriminator <- descriptor_load(code, plan, scope, 2:UInt64);
+    lower_managed_claim_choices(state.inherited_claims, code, plan, state, locator, discriminator,
+        first, past, view, count, selection, present);
+    finish_block(code, plan, state, done);
+    position(code, plan, state, done)
 }
 
 func invoke_managed_claim(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
@@ -6617,14 +6720,9 @@ func lower_generic_offer(code:NativeCommands in C, plan:NativePlan in P, state:L
 }
 
 func lower_managed_claim_choices(operations:const GenericBodyOperations in O, code:NativeCommands in C,
-    plan:NativePlan in P, state:LoweringState in R, controller:UInt64, receiver:UInt64,
+    plan:NativePlan in P, state:LoweringState in R, locator:UInt64, discriminator:UInt64,
     first:UInt64, past:UInt64, view:UInt64, count:UInt64, selection:UInt64, present:UInt64) -> void
     where {const owner O, owner C, owner P, owner R} {
-    val width <- new_slot(plan);
-    val locator <- new_slot(plan);
-    command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
-    access_graph_edge(code, plan, state, width, receiver, locator, false);
-    val discriminator <- descriptor_load(code, plan, receiver, 1:UInt64);
     val ready <- new_block(plan);
     val required <- new_slot(plan);
     val matches <- new_slot(plan);
@@ -6658,15 +6756,35 @@ func lower_managed_claim_choices(operations:const GenericBodyOperations in O, co
 func lower_generic_managed_array(operations:const GenericBodyOperations in O, code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
     frame:const GenericFrame in F, manager:const GenericPlace in A, fill:const GenericPlace in A,
     result:UInt64, count:UInt64, owner_formal:UInt64, callee:UInt64, claims_first:UInt64, claims_past:UInt64, source_offset:UInt64, raw:bool,
-    stride:UInt64, alignment:UInt64, layout:UInt64, words:UInt64)
+    manager_module:UInt64, manager_identity:UInt64, stride:UInt64, alignment:UInt64, layout:UInt64, words:UInt64)
     -> void where {const owner O, owner C, owner P, owner R, const owner F, const owner A} {
     val controller <- generic_controller(frame, owner_formal);
     if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
     val selected_manager <- lower_generic_place(code, plan, state, frame, manager);
+    val dispatch <- claims_past != no_node();
+    val locator <- no_node();
+    val discriminator <- no_node();
+    if (dispatch) {
+        val width <- new_slot(plan);
+        locator <- new_slot(plan);
+        command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
+        access_graph_edge(code, plan, state, width, selected_manager, locator, false);
+        (discriminator <- descriptor_load(code, plan, selected_manager, 1:UInt64)):void
+    } else {
+        locator <- generic_reference(code, plan, state, selected_manager, controller, true);
+        discriminator <- new_slot(plan);
+        command(code, plan, concrete_type_word(), discriminator, manager_module, manager_identity, 0:UInt64)
+    };
+    val scope <- new_slot(plan);
+    command(code, plan, push_manager(), scope, controller, locator, discriminator);
+    val outer_failure <- state.exception_target;
+    val outer_actor <- state.actor_target;
+    val abandoned <- new_block(plan);
+    state.exception_target <- abandoned;
+    state.actor_target <- abandoned;
     val view <- no_node();
     val selection <- no_node();
     val present <- no_node();
-    val dispatch <- claims_past != no_node();
     if (callee != no_node() || dispatch) {
         view <- new_slot(plan);
         val unused_chain <- new_slot(plan);
@@ -6675,10 +6793,9 @@ func lower_generic_managed_array(operations:const GenericBodyOperations in O, co
         selection <- new_slot(plan);
         present <- new_slot(plan);
         if (dispatch) {
-            lower_managed_claim_choices(operations, code, plan, state, controller, selected_manager,
+            lower_managed_claim_choices(operations, code, plan, state, locator, discriminator,
                 claims_first, claims_past, view, frame.base + count, selection, present)
         } else {
-            val locator <- generic_reference(code, plan, state, selected_manager, controller, true);
             invoke_managed_claim(code, plan, state, callee, locator, view, frame.base + count, selection, present)
         }
     };
@@ -6704,7 +6821,8 @@ func lower_generic_managed_array(operations:const GenericBodyOperations in O, co
         initialize_managed_storage(code, plan, state, storage, selection, present, view, frame.base + count, initial, source_offset,
             stride, alignment, 16:UInt64, layout, no_node(), stride == 1:UInt64, layout != no_node())
     };
-    command(code, plan, region_locator(), frame.base + result, controller, storage, 0:UInt64)
+    command(code, plan, region_locator(), frame.base + result, controller, storage, 0:UInt64);
+    close_manager_scope(code, plan, state, controller, scope, abandoned, outer_failure, outer_actor)
 }
 
 func lower_generic_operations(operations:const GenericBodyOperations in O,
@@ -6793,12 +6911,13 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
                 }
             };
             ConstructGenericManagedArray { val slot <-, val manager <-, val count <-, val fill <-, val raw <-, val owner_formal <-,
-                val callee <-, val source_offset <-, val claims_past <-, } -> {
+                val callee <-, val source_offset <-, val claims_past <-, val manager_module <-, val manager_identity <-, } -> {
                 if (claims_past != no_node()) { next <- claims_past; {} };
                 case state.aggregates[frame.copy_first + at] of {
                     GenericManagedArrayLayout { val stride <-, val alignment <-, val layout <-, val words <-, } ->
                         lower_generic_managed_array(operations, code, plan, state, frame, manager, fill, slot, count, owner_formal,
-                            callee, at + 2:UInt64, claims_past, source_offset, raw, stride, alignment, layout, words);
+                            callee, at + 2:UInt64, claims_past, source_offset, raw, manager_module, manager_identity,
+                            stride, alignment, layout, words);
                     _ -> { plan.diagnostic <- invalid_native_module(); return }
                 }
             };
@@ -10899,6 +11018,30 @@ func stage_reference_sites(names:const NameBindings in B, views:const SuppliedVi
     return no_node()
 }
 
+func inherited_claim_suffix(operations:const GenericBodyOperations in G, used:UInt64) -> UInt64
+    where {const owner G} {
+    val first <- used;
+    for (offset in 0:UInt64 .. used) {
+        case operations[used - 1:UInt64 - offset] of {
+            ManagedClaimChoice -> { (first <- first - 1:UInt64):void };
+            _ -> { return first }
+        }
+    };
+    return first
+}
+
+func copy_inherited_choices(operations:const GenericBodyOperations in G, first:UInt64, choices:GenericBodyOperations in C)
+    -> void where {const owner G, owner C} {
+    for (arm in 0:UInt64 .. choices.size) {
+        case operations[first + arm] of {
+            ManagedClaimChoice { val module <-, val identity <-, val callee <-, } -> {
+                (choices[arm] <- make ManagedClaimChoice { module <- module; identity <- identity; callee <- callee }):void
+            };
+            _ -> { return }
+        }
+    };
+}
+
 # Consume one successful checked revision. The caller may publish commands
 # to LLVM only when this operation succeeds.
 export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResult in T, names:const NameBindings in B,
@@ -11120,6 +11263,9 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
             return false
         }
     };
+    val inherited_base <- inherited_claim_suffix(operations, operation_count);
+    ref inherited_choices = make GenericBodyOperations(operation_count - inherited_base, make NoGenericOperation {});
+    copy_inherited_choices(operations, inherited_base, inherited_choices);
     const ref state = make LoweringState {
         span_owner <- span.owner;
         span_role <- span.role;
@@ -11134,6 +11280,8 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         references = references;
         scoped = scoped;
         captures = captures;
+        inherited_claims = inherited_choices;
+        inherited_claims_base <- inherited_base;
         module <- module;
         module_entry <- entry;
         return_identity <- no_node(); supplier_return <- no_node();
