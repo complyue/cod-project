@@ -573,6 +573,11 @@ func append_body_retain(source:const SourceBytes in S, nodes:const ExprNodes in 
     })
 }
 
+func append_managed_claim(interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, site:UInt64, method:UInt64)
+    -> bool where {owner I, owner W} {
+    return append_recipe(interfaces, writer, site, 0:UInt64, 0:UInt64, make RecipeManagedClaim { definition <- method })
+}
+
 func append_managed_array_recipe(source:const SourceBytes in S, nodes:const ExprNodes in N,
     names:const NameBindings in B, selected:const SelectedExports in E, work:const NameWork in L,
     interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, at:UInt64, local:const LocalBindingSites in K) -> bool
@@ -604,8 +609,7 @@ func append_managed_array_recipe(source:const SourceBytes in S, nodes:const Expr
     })) return false;
     val method <- writer.fitted_claim;
     for (candidate in 0:UInt64 .. writer.fitted_claim_count) {
-        if (!append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeManagedClaim { definition <- method }))
-            return false;
+        if (!append_managed_claim(interfaces, writer, at, method)) return false;
         (method <- work[method].next_method):void
     };
     if (!append_type_recipe(nodes, names, selected, work, interfaces, writer, construction.requested) ||
