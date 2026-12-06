@@ -1,8 +1,10 @@
 # CoD symbols, dynamic scope and callable kinds
 
-Design revision: 313 · Recorded: 2026-12-06 · Phase: language/application co-design.
+Design revision: 314 · Recorded: 2026-12-06 · Phase: language/application co-design.
 
 ## Design authority
+
+R314 records the [callable-kind ceiling of a method declaration](#callable-declarations-and-methods) under [P-880](DesignAuthorityRegistry.md#p-880). R313 is **continued** for function caller permissions and the visible family’s [incoming effect requirements](#family-wide-effect-requirements-before-20). [User decision](../CHANGELOG.md#h-mixed-method-families-20261206)
 
 R313 qualifies H-197/H-198 under [P-879](DesignAuthorityRegistry.md#p-879) for [Reuse operations in functions](#reuse-operations-in-functions). R312 is **continued** for ordinary callable kinds, lexical permissions, and family-wide incoming effects. [User decision](../CHANGELOG.md#h-reuse-procedure-in-function-20261206)
 
@@ -1330,7 +1332,9 @@ A parameter or local declaration that shadows an outer local, module callable or
 
 ### Callable declarations and methods
 
-A callable identity can exist without any executable methods. Its signature declarations and its methods are separate module-world information. Using/import, explicit exports, aliases and receiver-local merging apply to both; selecting or exporting an unimplemented declaration does not execute or fabricate a body. A demanded call requires an applicable implementation. A function declaration promises a function implementation with a compatible result for its applicable inputs; a procedure declaration supplies the corresponding procedure contract. These promises are checked on demanded calls, alongside the selected method's own signature.
+A callable identity can exist without any executable methods. Its signature declarations and its methods are separate module-world information. Using/import, explicit exports, aliases and receiver-local merging apply to both; selecting or exporting an unimplemented declaration does not execute or fabricate a body. A demanded call requires an applicable implementation. A method family may contain both function and procedure methods. A bodyless declaration sets the maximum callable kind for the inputs it covers. A `func` declaration requires a function implementation. A `proc` declaration admits either kind. Each selected implementation must satisfy every applicable declaration, including its result, access and owner requirements.
+
+Resolve overloads by the ordinary argument rules. Callable kind cannot distinguish otherwise identical signatures, break a tie or cause selection to fall back to a less specific method. In an ordinary call from a function, every possible selected target in the call’s interpretation must be a function. A procedure caller may enter either kind. For example, a bodyless `proc lookup` over `map[K,V]` can serve a function that calls the bundled dictionary method. If the actual map could also select an audited procedure, a procedure caller can perform the lookup. A function caller must have evidence that dispatch at its call can select only functions. Check the [family’s incoming effects](#family-wide-effect-requirements-before-20) in either case. [Catalog lookup](CollectionsAndBuiltinContainers.md#maps-and-dictionaries)
 
 H-258 requires parameters and an explicit return type on a bodyless declaration; an untyped identity-only `function score;` is not supported. Generic declarations and methods use compile-time type parameters, including abstract upper bounds, and a final variadic parameter:
 
@@ -2128,6 +2132,8 @@ For instance, a procedural manager invoked by a deque push can record a claim un
 ### Family-wide effect requirements before 2.0
 
 Before 2.0, the CoD booter and the production compiler in `e-wrks/cod` check one set of required dynamic symbol identities per visible method family in its selected module interpretation. Take the union of all incoming symbol requirements across that family’s methods and paths, including requirements reached through calls and explicit `touch`. At a call, every member must be supplied by the effective context. A missing member rejects the call even when its actual argument types or branch conditions would have avoided the use. Both checkers accept these conservative rejections to keep the first implementation simple. Revisit path-sensitive admission after 2.0, when a sufficiently efficient algorithm would justify its cost. The trusted C++ seed assumes valid input and drops static checks that the caller supplies every required binding. It still emits binding selection, capture and restoration.
+
+A caller of a mixed function/procedure family must supply the union of its outstanding effect requirements in the selected view. Suppose the dictionary method of `lookup` needs no incoming symbol and an imported audited-inventory method needs `@audit`. Even a function calling `lookup` on a known dictionary in that view needs `@audit` supplied in its effective context. Only the dictionary method runs. In the bundled-only view, the audit requirement does not arise. Supplying `@audit` does not grant a function permission to enter the inventory procedure.
 
 **Discharge each use on its own branch before taking the union.** For a read, touch or call, subtract the symbols supplied there by a successfully published local `effect`. Union the remaining requirements across uses, paths and methods. An installation covers uses in its dynamic extent, including transitive uses by a helper called there. At a use after a join, every reaching path needs a supplier. Installation operands see the prior bindings. Thus `effect @n <- @n + 1u64` can itself require `@n`. A failed installation supplies nothing, and leaving its scope restores the earlier binding.
 

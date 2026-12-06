@@ -1,12 +1,14 @@
 # Domain language design: discussion and decision tracker
 
-Discussion revision: 265
+Discussion revision: 266
 
 Recorded: 2026-12-06
 
 Phase: coordinated language/SNN design, implementation planning and validation.
 
 ## Design authority
+
+R266 applies [P-880](DesignAuthorityRegistry.md#p-880) to [standalone declarations](#standalone-callable-declarations). R265 is **continued** for ordinary call permissions, argument-based dispatch and checking declarations at demanded calls. [User decision](../CHANGELOG.md#h-mixed-method-families-20261206)
 
 R265 qualifies the function/procedure boundary for the [Reuse protocol](SymbolicDynamicScope.md#reuse-operations-in-functions) under [P-879](DesignAuthorityRegistry.md#p-879). R264 is **continued** for lexical function bodies and ordinary calls. [User decision](../CHANGELOG.md#h-reuse-procedure-in-function-20261206)
 
@@ -1114,7 +1116,7 @@ With a complete public signature, `;` ends a declaration, `{ … }` supplies one
 
 A declaration supplies requirements, not an executable dispatch candidate. Ordinary body-bearing methods compete under the existing applicability/specificity rules. An applicable inherited or generic body may satisfy a more-specific declaration if it meets that declaration's result, kind, access and owner obligations. A declaration does not implicitly introduce a negative or abstract override that blocks an otherwise applicable body.
 
-A demanded call requires an applicable implementation satisfying the applicable declarations in its selected module world. A result or callable-kind mismatch is an error even if a particular caller discards the result or could otherwise accept it. Multiple declarations remain compatible obligations; declaration order supplies no tie-breaker, and a local annotation cannot waive a conflicting contract. Ordinary overload selection still does not dispatch on result types.
+A demanded call requires an applicable implementation satisfying the applicable declarations in its selected module world. A bodyless `func` requires a function target. A bodyless `proc` admits a function or procedure target. A result mismatch or a target exceeding an applicable callable-kind ceiling is an error even for a caller that could invoke the body independently. Multiple applicable declarations bind together. The ordinary argument rules select the method, independently of result type and declaration order. In a mixed family, caller permission depends on the possible selected targets. The caller must supply the union of outstanding effects in the visible family. [Method families and callable kinds](SymbolicDynamicScope.md#callable-declarations-and-methods)
 
 Declaration visibility, import/extension permission, explicit nominal conformance and selected module contexts remain governed by D-10/D-15. A declaration performs no capture or execution and does not manufacture a body, publish an unselected adapter or select general result covariance/effect subtyping. Earlier compiler support is recorded in the [archived source capability reference](https://github.com/complyue/cod-project/blob/b7fd6327984f537e2256ca14383bbeedd7e833bd/tests/cod/language/README.md).
 
