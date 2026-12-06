@@ -71,7 +71,7 @@ using "./../syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, ModuleCal
 using "./../syntax/ParserStorage.cod" DeclarationSyntax {
     NominalRecord, NativeRecord, NominalSum, ArrayTypeDeclaration, EnumTypeDeclaration, TypeSynonymDeclaration,
     NumericBrandDeclaration, OpaqueBrandDeclaration,
-    AbstractTypeDeclaration, GenericProductDeclaration, GenericArrayDeclaration, LocalPublication,
+    AbstractTypeDeclaration, GenericProductDeclaration, GenericArrayDeclaration, GenericAbstractTypeDeclaration, LocalPublication,
     NativeSymbolDeclaration, ReferenceSymbolDeclaration, ProcedureSymbolDeclaration, ValueSymbolDeclaration, HandleTypeDeclaration, NamedRegion
 };
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
@@ -163,7 +163,8 @@ using "./ModuleExportStorage.cod" InterfacePayload { GenericCallable, RecordConf
 using "./ModuleExportStorage.cod" InterfacePayload { ClosedMemberTerm };
 using "./../semantics/OperandChecking.cod" GenericOperand { NoGenericOperand, PendingSourceGeneric };
 using "./../semantics/GenericTypes.cod" {
-    ConcreteMembers, Products, Product, ArrayMembers, ArrayMember, TypeKeys, TypeKey, MemberFields, MemberField,
+    ConcreteMembers, Products, Product, ArrayMembers, ArrayMember, AbstractMembers, AbstractMember,
+    TypeKeys, TypeKey, MemberFields, MemberField,
     ImportedProductFields, ImportedProductField,
     TypeCategory { UnknownType }
 };
@@ -1312,6 +1313,7 @@ func library_declaration(nodes:const ExprNodes in N, tree:const ParseResult in T
     val shape <- inspect_declaration(nodes, tree.revision, tree.used, at, declaration);
     return shape == NominalRecord || shape == NativeRecord || shape == NominalSum || shape == ArrayTypeDeclaration ||
         shape == AbstractTypeDeclaration || shape == GenericProductDeclaration || shape == GenericArrayDeclaration ||
+        shape == GenericAbstractTypeDeclaration ||
         shape == EnumTypeDeclaration ||
         shape == TypeSynonymDeclaration || shape == NumericBrandDeclaration || shape == OpaqueBrandDeclaration ||
         shape == NativeSymbolDeclaration || shape == ReferenceSymbolDeclaration ||
@@ -2824,6 +2826,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         first_field <- no_node(); field_count <- 0:UInt64;
         object_words <- 0:UInt64; root_schema_module <- 0:UInt64; root_schema <- no_node();
         root_field <- no_node(); root_member <- no_node();
+        parent <- make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
         backed <- make BackedLayout { size32 <- 0:UInt64; align32 <- 0:UInt64; offset32 <- 0:UInt64;
             size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64 }
     });
@@ -2831,6 +2834,10 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         module <- 0:UInt64; declaration <- no_node(); arguments <- no_node(); arity <- 0:UInt64; complete <- false;
         index <- make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
         element <- make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node() }
+    });
+    ref abstract_members = make AbstractMembers(member_capacity, make AbstractMember {
+        module <- 0:UInt64; declaration <- no_node(); arguments <- no_node(); arity <- 0:UInt64; complete <- false;
+        parent <- make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node() }
     });
     ref member_arguments = make TypeKeys(member_capacity, make TypeKey {
         category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
@@ -2850,7 +2857,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         request_imported_product_fields(published_interfaces, interface_count, selected, imported_fields_site, used, imported_fields)
     };
     ref members = make ConcreteMembers {
-        products = member_products; arrays = array_members; arguments = member_arguments; fields = member_fields;
+        products = member_products; arrays = array_members; abstractions = abstract_members;
+        arguments = member_arguments; fields = member_fields;
         imported_fields = imported_fields
     };
     val vector_claim <- managed_vector_claim(views, result.frontend.tree.root);

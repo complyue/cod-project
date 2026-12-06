@@ -133,7 +133,7 @@ using "./../graph/ModuleExports.cod" {
     find_selected_name, checked_lexical_selection_kind, project_checked_resource, symbol_export,
     array_export, enum_export, sum_export, abstract_type_export, nominal_exception_export,
     native_handle_export, scalar_type_export, brand_export, permits_module_family_extension,
-    generic_product_export, generic_array_export, region_schema_export, host_arguments_export,
+    generic_product_export, generic_array_export, generic_abstract_export, region_schema_export, host_arguments_export,
     host_executable_export, host_launch_dir_export, host_entry_module_path_export, host_launcher_executable_export,
     host_entry_module_dir_export, host_project_root_export,
 };
@@ -665,6 +665,8 @@ export func range_selector_type() -> UInt8 { return 76:UInt8 }
 export func slice_selector_type() -> UInt8 { return 77:UInt8 }
 export func bounded_range_member() -> UInt8 { return 78:UInt8 }
 export func bounded_slice_member() -> UInt8 { return 79:UInt8 }
+export func generic_abstract_binding() -> UInt8 { return 80:UInt8 }
+export func abstract_application_binding() -> UInt8 { return 81:UInt8 }
 export func static_text_owner() -> UInt64 { return no_node() - 1:UInt64 }
 
 # Result contract marker used by the bundled path procedure and its imports.
@@ -691,15 +693,15 @@ export func intrinsic_array_application(names:const NameBindings in B, at:UInt64
 }
 
 export func type_application_binding(kind:UInt8) -> bool {
-    return product_application_binding(kind) || array_application_binding(kind)
+    return product_application_binding(kind) || array_application_binding(kind) || kind == abstract_application_binding()
 }
 
 export func generic_type_binding(kind:UInt8) -> bool {
-    return kind == generic_product_binding() || kind == generic_array_binding()
+    return kind == generic_product_binding() || kind == generic_array_binding() || kind == generic_abstract_binding()
 }
 
 export func generic_type_export(kind:UInt8) -> bool {
-    return kind == generic_product_export() || kind == generic_array_export()
+    return kind == generic_product_export() || kind == generic_array_export() || kind == generic_abstract_export()
 }
 
 export func uninstantiated_method(kind:UInt8) -> bool {
@@ -1578,6 +1580,7 @@ func resolve_template_application(source:const SourceBytes in S, nodes:const Exp
     val declaration <- no_node();
     val count <- type_list_count(nodes, tail);
     val array_family <- false;
+    val abstract_family <- false;
     val first_byte <- spelling_start(nodes, name);
     val past_byte <- spelling_end(source, nodes, name);
     val selector <- if (found != no_node() || work[name].module_selection != no_node()) { 0:UInt8 }
@@ -1606,23 +1609,26 @@ func resolve_template_application(source:const SourceBytes in S, nodes:const Exp
             return
         };
         array_family <- work[name].module_kind == generic_array_export();
+        abstract_family <- work[name].module_kind == generic_abstract_export();
         (declaration <- name):void;
     } else {
         declaration <- bindings[found].declaration;
         val kind <- bindings[found].kind;
         if (generic_type_binding(kind)) {
             val parameters <- no_node();
-            if (kind == generic_array_binding()) {
-                ref array = make DeclarationSites {
+            if (kind == generic_array_binding() || kind == generic_abstract_binding()) {
+                ref declaration_sites = make DeclarationSites {
                     name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
                     index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
                 };
-                if (inspect_declaration(nodes, revision, used, declaration, array) == GenericArrayDeclaration) {
-                    array_family <- true;
-                    (parameters <- array.entries):void
+                val shape <- inspect_declaration(nodes, revision, used, declaration, declaration_sites);
+                if (shape == GenericArrayDeclaration || shape == GenericAbstractTypeDeclaration) {
+                    array_family <- shape == GenericArrayDeclaration;
+                    abstract_family <- shape == GenericAbstractTypeDeclaration;
+                    (parameters <- declaration_sites.entries):void
                 }
             } else {
-                ref product = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node() };
+                ref product = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node(); parent_type <- no_node() };
                 if (inspect_generic_product(nodes, revision, used, declaration, product)) {
                     (parameters <- product.parameters):void
                 }
@@ -1640,6 +1646,7 @@ func resolve_template_application(source:const SourceBytes in S, nodes:const Exp
                 return
             };
             array_family <- work[declaration].module_kind == generic_array_export();
+            abstract_family <- work[declaration].module_kind == generic_abstract_export();
             remember(bindings, name, declaration, ordinary_selection())
         }
     } } };
@@ -1683,7 +1690,9 @@ func resolve_template_application(source:const SourceBytes in S, nodes:const Exp
     val application <- if (array_family) {
         if (closed) { closed_array_binding() } else { applied_array_binding() }
     } else {
-        if (closed) { closed_product_binding() } else { applied_product_binding() }
+        if (abstract_family) { abstract_application_binding() } else {
+            if (closed) { closed_product_binding() } else { applied_product_binding() }
+        }
     };
     remember(bindings, at, declaration, application);
     if (state.generic_method != no_node()) {
@@ -4887,11 +4896,6 @@ func register_module(source:const SourceBytes in S, nodes:const ExprNodes in N, 
             reject_name(state, form, invalid_module_tree());
             return;
         };
-        if (declaration_shape == GenericAbstractTypeDeclaration ||
-            (declaration_shape == GenericProductDeclaration && declaration.parent_type != no_node())) {
-            reject_name(state, form, unsupported_generic_type());
-            return
-        };
         kind <- declaration_binding_kind(declaration_shape);
         if (kind != 0:UInt8) {
             if (kind == procedure_symbol_binding() && module_item_publication(nodes, state.syntax_used, item)) {
@@ -4922,6 +4926,7 @@ func declaration_binding_kind(shape:DeclarationSyntax) -> UInt8 {
         NamedRegion -> named_region_schema();
         GenericProductDeclaration -> generic_product_binding();
         GenericArrayDeclaration -> generic_array_binding();
+        GenericAbstractTypeDeclaration -> generic_abstract_binding();
         (NativeRecord) -> { record_type() };
         (ArrayTypeDeclaration) -> { array_type() };
         (EnumTypeDeclaration) -> { enum_type() };
@@ -6236,7 +6241,7 @@ func bind_generic_constructor(source:const SourceBytes in S, nodes:const ExprNod
     };
     check_owner_inputs(nodes, bindings, work, state, head, formals, destination);
     if (state.diagnostic == 0:UInt8) {
-        ref fields = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node() };
+        ref fields = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node(); parent_type <- no_node() };
         if (!inspect_generic_product(nodes, revision, used, product, fields)) {
             reject_name(state, product, invalid_module_tree());
             return
@@ -6737,7 +6742,7 @@ func bind_generic_parameters(source:const SourceBytes in S, nodes:const ExprNode
 func bind_generic_product_fields(source:const SourceBytes in S, nodes:const ExprNodes in N,
     bindings:NameBindings in B, work:NameWork in W, state:NameState in R, form:UInt64) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
-    ref product = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node() };
+    ref product = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node(); parent_type <- no_node() };
     if (!inspect_generic_product(nodes, state.syntax_revision, state.syntax_used, form, product)) {
         reject_name(state, form, invalid_module_tree());
         return
@@ -6755,6 +6760,10 @@ func bind_generic_product_fields(source:const SourceBytes in S, nodes:const Expr
         if (state.diagnostic != 0:UInt8) return
     };
     if (!bind_generic_parameters(source, nodes, bindings, work, state, form, product.parameters)) return;
+    if (product.parent_type != no_node()) {
+        resolve_type_name(source, nodes, bindings, work, state, product.parent_type);
+        if (state.diagnostic != 0:UInt8) return
+    };
     if (owner_requirement.name != no_node()) {
         declare_name(source, nodes, bindings, work, state, owner_requirement.name, product.owner_constraint,
             owner_binding(), duplicate_binding());
@@ -6793,6 +6802,17 @@ func resolve_module_types(source:const SourceBytes in S, nodes:const ExprNodes i
         } else {
             if (shape == GenericProductDeclaration) {
                 bind_generic_product_fields(source, nodes, bindings, work, state, entry.item);
+                state.used <- state.module_names;
+                state.first <- floor;
+                state.scope_node <- enclosing;
+                if (state.diagnostic != 0:UInt8) return
+            };
+            if (shape == GenericAbstractTypeDeclaration) {
+                if (!bind_generic_parameters(source, nodes, bindings, work, state, entry.item, declaration.entries))
+                    return;
+                if (declaration.parent_type != no_node()) {
+                    resolve_type_name(source, nodes, bindings, work, state, declaration.parent_type)
+                };
                 state.used <- state.module_names;
                 state.first <- floor;
                 state.scope_node <- enclosing;

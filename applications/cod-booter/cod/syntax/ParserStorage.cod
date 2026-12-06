@@ -1981,7 +1981,7 @@ func read_procedure_symbol_declaration(nodes:const ExprNodes in N, revision:UInt
 }
 
 export data TypeApplicationSites { name:UInt64, arguments:UInt64, }
-export data GenericProductSites { name:UInt64, parameters:UInt64, fields:UInt64, owner_constraint:UInt64, }
+export data GenericProductSites { name:UInt64, parameters:UInt64, fields:UInt64, owner_constraint:UInt64, parent_type:UInt64, }
 
 export func type_list_count(nodes:const ExprNodes in N, at:UInt64) -> UInt64 where {const owner N} {
     if (at >= nodes.size) return 0:UInt64;
@@ -2081,7 +2081,8 @@ export func inspect_generic_product(nodes:const ExprNodes in N, revision:UInt64,
     if (at >= used || at >= nodes.size) return false;
     return case nodes[at:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
-            GenericRecordDefinition { val name <-, val parameters <-, val fields <-, } ->
+            GenericRecordDefinition { val name <-, val parameters <-, val fields <-, val parent <- parent_type, } ->
+                optional_syntax_link(nodes, revision, at, parent, sites.parent_type) &&
                 read_generic_product(nodes, revision, at, name, parameters, fields, sites);
             _ -> false
         };

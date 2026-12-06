@@ -22,7 +22,7 @@ using "./../syntax/ParserStorage.cod" DeclarationSyntax {
     NominalRecord, NativeRecord, NominalSum, ArrayTypeDeclaration, LocalPublication, EnumTypeDeclaration,
     TypeSynonymDeclaration, NumericBrandDeclaration, OpaqueBrandDeclaration, AbstractTypeDeclaration,
     NativeSymbolDeclaration, ReferenceSymbolDeclaration, ProcedureSymbolDeclaration, ValueSymbolDeclaration,
-    OtherDeclaration, GenericProductDeclaration, GenericArrayDeclaration, HandleTypeDeclaration, NamedRegion
+    OtherDeclaration, GenericProductDeclaration, GenericArrayDeclaration, GenericAbstractTypeDeclaration, HandleTypeDeclaration, NamedRegion
 };
 using "./../syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable, CProvider, CEntry };
 using "./../syntax/ParserStorage.cod" SignatureSyntax {
@@ -208,7 +208,7 @@ func extended_declaration(nodes:const ExprNodes in N, revision:UInt64, used:UInt
     };
     val shape <- inspect_declaration(nodes, revision, used, form, declaration);
     if (shape == EnumTypeDeclaration || shape == TypeSynonymDeclaration || shape == GenericProductDeclaration ||
-        shape == GenericArrayDeclaration ||
+        shape == GenericArrayDeclaration || shape == GenericAbstractTypeDeclaration ||
         shape == NumericBrandDeclaration || shape == OpaqueBrandDeclaration) return false;
     val mode <- inspect_callable(nodes, revision, used, form, callable);
     val reexport <- inspect_module_selection(nodes, revision, used, form, selected) == SelectionReady &&
