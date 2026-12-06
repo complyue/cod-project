@@ -769,7 +769,8 @@ func prepare_managed_product(rows:const ModuleInterfaces in I, products:const Pr
     else { values[controller].layout_owner <- true; {} };
     if (!cursor.emit_operations) return true;
     val operation <- cursor.operations;
-    if (operation >= operations.size ||
+    val words <- products[member].object_words;
+    if (words == 0:UInt64 || words == no_node() || operation >= operations.size ||
         (!abstract && managed[dependency].request != no_node() && managed[dependency].ordinal == no_node())) return false;
     if (abstract && (operations.size - operation < 2:UInt64 || claims > operations.size - operation - 2:UInt64))
         return false;
@@ -782,7 +783,7 @@ func prepare_managed_product(rows:const ModuleInterfaces in I, products:const Pr
     product.manager <- manager;
     product.owner_formal <- controller;
     product.callee <- if (abstract) { no_node() } else { (managed[dependency].ordinal) };
-    product.words <- products[member].object_words;
+    product.words <- words;
     product.layout <- products[member].backed;
     product.source_offset <- source_offset;
     product.claims_past <- if (abstract) { operation + 2:UInt64 + claims } else { no_node() };
@@ -812,8 +813,6 @@ func finish_body_make(rows:const ModuleInterfaces in I, products:const Products 
         (claims != 0:UInt64 && managed[first].member != member)) return false;
     val allocation <- cursor.operations;
     cursor.next <- end;
-    val words <- products[member].object_words;
-    if (words == 0:UInt64 || words == no_node()) return false;
     ref product = make GenericManagedProduct {
         slot <- no_node(); owner_formal <- no_node(); callee <- no_node(); words <- 0:UInt64;
         source_offset <- source_offset; claims_past <- no_node(); initializers_past <- no_node();
@@ -829,7 +828,8 @@ func finish_body_make(rows:const ModuleInterfaces in I, products:const Products 
             product, first, claims, member, role, source_offset, line, column)) return false
     } else {
         if (cursor.emit_operations) {
-            if (allocation >= operations.size) return false;
+            val words <- products[member].object_words;
+            if (words == 0:UInt64 || words == no_node() || allocation >= operations.size) return false;
             operations[allocation] <- make AllocateGenericProduct {
                 slot <- output; words <- words; owner_role <- role; source_offset <- source_offset;
                 size32 <- products[member].backed.size32; align32 <- products[member].backed.align32;
