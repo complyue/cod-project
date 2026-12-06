@@ -11,7 +11,7 @@ using "./ParserInput.cod" {
     ParseResult, append_syntax_node, append_qualified_type, exception_binder_width,
     expected_name, expected_type, parse_binding_name,
     parse_identifier, parse_named_type, parse_module_name, parse_resource_name, punct_at, punct_pair_at,
-    parse_structural_owner_constraint,
+    parse_structural_owner_constraint, read_element_modes,
 };
 using "./ParserStorage.cod" {
     ExprNodes, Tokens, NodeId, syntax_first, syntax_past, exception_result_node, no_node, ref_result_node,
@@ -520,12 +520,17 @@ func parse_constraint(source:const SourceBytes in S, tokens:const Tokens in T,
     if (!ordinary || at >= past || owner_word(source, tokens[at]) || const_word(source, tokens[at]))
         return parse_owner_clause(source, tokens, nodes, result, past);
     val previous <- result.root;
+    val modes <- if (punct_at(source, tokens, at, past) == LEFT_PAREN) {
+        read_element_modes(source, tokens, result, past)
+    } else { 0:UInt8 };
+    if (result.diagnostic != 0:UInt8) return false;
     if (!parse_module_name(source, tokens, nodes, result, past)) return false;
     val name <- result.root;
     append_syntax_node(nodes, result, syntax_first(nodes, result.used, name), syntax_past(nodes, result.used, name),
                        make TypeConstraint {
         previous <- make NodeId { revision <- result.revision; index <- previous; };
         type_name <- make NodeId { revision <- result.revision; index <- name; };
+        modes <- modes;
     });
     return result.diagnostic == 0:UInt8;
 }

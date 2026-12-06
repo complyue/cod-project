@@ -46,7 +46,7 @@ inline bool owning_exception(const Type &type) { return type.kind == Type::excep
 inline bool bits_type(const Type &type) { return scalar_type(type) || (type.kind == Type::exception && !owning_exception(type)); }
 inline bool inline_aggregate_type(const Type &type) { return type.kind == Type::product || type.kind == Type::sum; }
 enum class BuiltinOperation {
-  none, unary, binary, identity, null_test, array_length, array_transfer, reference_swap, bits_swap, print,
+  none, unary, binary, identity, null_test, array_length, array_transfer, array_rebind, reference_swap, bits_swap, print,
   builder_append, text_size, text_byte, text_slice, raw_ref_assertion,
   erase_extent, fit_extent, init_fitted_array, init_fitted_scalar, init_fitted_product, select_raw_element,
   layout_bytes, layout_alignment, layout_array_bytes,
@@ -419,6 +419,7 @@ struct CheckedArray {
   Type index;
   Type element;
   std::optional<Type> application = {};
+  PlaceKind storage = PlaceKind::value;
 };
 
 struct ArrayTemplate {
@@ -472,7 +473,7 @@ inline const Form &intrinsic_slice_family() {
 using NominalDefaults = std::map<const Form *, std::vector<Type>>;
 
 inline Type substitute_nominal_default(Type type, std::span<const Type> arguments) {
-  if (type.kind == Type::parameter) return arguments[type.identity];
+  if (type.kind == Type::parameter) return apply_element_mode(arguments[type.identity], type.element_mode);
   for (auto &argument : type.parameters)
     argument = substitute_nominal_default(std::move(argument), arguments);
   return type;

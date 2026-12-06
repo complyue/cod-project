@@ -2777,15 +2777,15 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     });
     ref array_members = make ArrayMembers(member_capacity, make ArrayMember {
         module <- 0:UInt64; declaration <- no_node(); arguments <- no_node(); arity <- 0:UInt64; complete <- false;
-        index <- make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
-        element <- make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node() }
+        index <- make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
+        element <- make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node() }
     });
     ref member_arguments = make TypeKeys(member_capacity, make TypeKey {
-        category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
+        category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
     });
     ref member_fields = make MemberFields(member_capacity, make MemberField {
         declaration <- no_node();
-        target <- make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
+        target <- make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
         mode <- ValueFormal; readonly <- false; fixed <- false; raw_target <- false; next <- no_node(); ordinal <- no_node();
         object_offset <- no_node(); object_words <- no_node();
         backed <- make BackedLayout { size32 <- 0:UInt64; align32 <- 0:UInt64; offset32 <- 0:UInt64;
@@ -3350,7 +3350,7 @@ proc reserve_generic_method_arguments(objects:ObjectPublications in G, needed:UI
     const ref arguments = objects.method_arguments;
     if (arguments.size >= needed) return;
     ref next = make TypeKeys(growth_capacity(arguments.size, needed), make TypeKey {
-        category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
+        category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
     }) in G;
     for (at in 0:UInt64 .. objects.method_arguments_used) { (next[at] <- arguments[at]):void };
     objects.method_arguments = next
@@ -3932,9 +3932,11 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
                 identity_module <- 0:UInt64;
                 target_readonly <- 0:UInt8; needs_target <- 0:UInt8;
             array_place <- 0:UInt64; array_scalar <- 0:UInt8; array_element_module <- 0:UInt64; array_element_identity <- no_node();
+            array_element_mode <- 0:UInt8;
             array_member <- no_node(); array_intrinsic <- false; array_literal_elements <- 0:UInt8;
             array_index_module <- 0:UInt64; array_index_identity <- no_node(); array_index_backing <- 0:UInt8;
             array_slot <- no_node();
+            reference_index <- no_node();
             case_receipt <- no_node();
             target_presence <- 0:UInt8; selection <- no_node();
             case_flags <- 0:UInt64; case_selection <- no_node(); case_context <- no_node();
@@ -4033,7 +4035,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             name_first <- 0:UInt64; name_past <- 0:UInt64; source_size <- 0:UInt64; labels <- 0:UInt64; slots <- 0:UInt64
         });
         ref generic_arguments = make TypeKeys(0:UInt64, make TypeKey {
-            category <- UnknownType; type_kind <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
+            category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
         });
         const ref generic_counts = make GenericObjectCounts {
             count <- 0:UInt64; used <- 0:UInt64; field_used <- 0:UInt64; argument_used <- 0:UInt64; claim_calls <- 0:UInt64

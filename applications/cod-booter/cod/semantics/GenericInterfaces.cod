@@ -5,7 +5,7 @@ using "./../syntax/ParserStorage.cod" {
     AstRow, ExprNodes, no_node, block_tail, ungrouped, published_syntax_id, completion_operand, completion_syntax,
     CompletionSyntax { ReturnCompletion }, syntax_first, syntax_past, SequenceEntry, inspect_sequence_entry, first_sequence_entry,
     GenericProductSites, inspect_generic_product, TypeApplicationSites, inspect_type_application, type_list_count,
-    type_parameter_default, required_type_argument_count,
+    type_parameter_default, required_type_argument_count, type_item_modes,
     DeclarationSites, inspect_declaration, DeclarationSyntax { GenericArrayDeclaration, NamedRegion, NominalRecord },
     StructuralOwnerSites, inspect_structural_owner,
     BindingSites, inspect_binding, inspect_type_annotation, FormalSites, inspect_formal, formal_binding_is_fixed, formal_raw_target,
@@ -52,7 +52,7 @@ using "./../graph/ModuleExportStorage.cod" {
         RecipeRequiredRoot,
         RecipeFormal, RecipeField, RecipeResult, RecipeBuiltin, RecipeNominal, RecipeTypeParameter, RecipeApplication,
         RecipeNullInitializer, RecipeReturnNull, RecipeBodyLoanCall,
-        RecipeBodyOperand, RecipeBodyOfferField, RecipeBodyRawTarget, RecipeBodyPointerLocal, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyRetain, RecipeBodyManagedArray, RecipeManagedClaim, RecipeBodyMake, RecipeBodyMakeOffer, RecipeBodyNominalField, RecipeBodyNominalStore, RecipeBodyInitialize, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyRefArm, RecipeBodyEnd, RecipeBodyFitCase, RecipeBodyExtentReturn, RecipeBodyCompare, RecipeBodyWord, RecipeBodyU64Assertion, RecipeBodyWordProjection, RecipeBodyWordLocal, RecipeBodyBoundsRaise, RecipeBodyRange, RecipeBodyIndexedTransfer, RecipeBodyIndexedReturn, RecipeBodyIndex },
+        RecipeBodyOperand, RecipeBodyOfferField, RecipeBodyRawTarget, RecipeBodyPointerLocal, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyRetain, RecipeBodyManagedArray, RecipeManagedClaim, RecipeBodyMake, RecipeBodyMakeOffer, RecipeBodyNominalField, RecipeBodyNominalStore, RecipeBodyInitialize, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyRefArm, RecipeBodyEnd, RecipeBodyFitCase, RecipeBodyExtentReturn, RecipeBodyCompare, RecipeBodyWord, RecipeBodyU64Assertion, RecipeBodyWordProjection, RecipeBodyWordLocal, RecipeBodyBoundsRaise, RecipeBodyRange, RecipeBodyIndexedWrite, RecipeBodyIndexedReturn, RecipeBodyIndex },
 };
 
 data RecipeWriter {
@@ -77,7 +77,9 @@ func append_recipe(interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, s
 func append_parameter(nodes:const ExprNodes in N, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W,
     site:UInt64, name:UInt64) -> bool where {const owner N, owner I, owner W} {
     return append_recipe(interfaces, writer, site, syntax_first(nodes, writer.used, name),
-        syntax_past(nodes, writer.used, name), make RecipeParameter { default_terms <- 0:UInt64 })
+        syntax_past(nodes, writer.used, name), make RecipeParameter {
+            default_terms <- 0:UInt64; modes <- type_item_modes(nodes, site, false)
+        })
 }
 
 func append_owner(nodes:const ExprNodes in N, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W,
@@ -91,17 +93,24 @@ func append_owner(nodes:const ExprNodes in N, interfaces:ModuleInterfaces in I, 
 func append_type_recipe(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
     work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, marker:UInt64) -> bool
     where {const owner N, const owner B, const owner E, const owner L, owner I, owner W} {
+    return append_type_term(nodes, names, selected, work, interfaces, writer, marker, 0:UInt8)
+}
+
+func append_type_term(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
+    work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, marker:UInt64, mode:UInt8) -> bool
+    where {const owner N, const owner B, const owner E, const owner L, owner I, owner W} {
     if (marker >= writer.used) return false;
     val kind <- names[marker].kind;
     if (builtin_type_kind(kind)) return append_recipe(interfaces, writer, marker, 0:UInt64, 0:UInt64,
-        make RecipeBuiltin { kind <- kind });
+        make RecipeBuiltin { kind <- kind; mode <- mode });
     if (kind == type_parameter_binding()) return append_recipe(interfaces, writer, marker, 0:UInt64, 0:UInt64,
-        make RecipeTypeParameter { binder <- names[marker].declaration });
+        make RecipeTypeParameter { binder <- names[marker].declaration; mode <- mode });
     if (!type_application_binding(kind)) {
         if (kind == 0:UInt8 || names[marker].declaration >= writer.used) return false;
         return append_recipe(interfaces, writer, marker, 0:UInt64, 0:UInt64, make RecipeNominal {
             defining_module <- type_module(names, selected, marker, writer.module);
             declaration <- type_identity(names, selected, marker);
+            mode <- mode;
         })
     };
     ref syntax = make TypeApplicationSites { name <- no_node(); arguments <- no_node() };
@@ -114,16 +123,19 @@ func append_type_recipe(nodes:const ExprNodes in N, names:const NameBindings in 
         defining_module <- if (intrinsic) { 0:UInt64 } else { type_module(names, selected, syntax.name, writer.module) };
         declaration <- if (intrinsic) { intrinsic_array_declaration() } else { type_identity(names, selected, syntax.name) };
         arguments <- if (intrinsic) { 2:UInt64 } else { count };
+        mode <- mode;
     })) return false;
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
     for (ordinal in 0:UInt64 .. count) {
         if (inspect_sequence_entry(nodes, writer.revision, marker, argument, entry) != TypeSequence ||
-            !append_type_recipe(nodes, names, selected, work, interfaces, writer, entry.item)) return false;
+            !append_type_term(nodes, names, selected, work, interfaces, writer, entry.item,
+                type_item_modes(nodes, argument, false))) return false;
         argument <- work[argument].next
     };
     if (argument != no_node()) return false;
     if (intrinsic && count == 1:UInt64) {
-        return append_recipe(interfaces, writer, marker, 0:UInt64, 0:UInt64, make RecipeBuiltin { kind <- builtin_u32() })
+        return append_recipe(interfaces, writer, marker, 0:UInt64, 0:UInt64,
+            make RecipeBuiltin { kind <- builtin_u32(); mode <- 0:UInt8 })
     };
     return true
 }
@@ -193,9 +205,10 @@ func append_type_parameters(nodes:const ExprNodes in N, names:const NameBindings
         if (ordinal >= required) {
             fallback <- type_parameter_default(nodes, writer.revision, parameter);
             start <- writer.next;
-            if (!append_type_recipe(nodes, names, selected, work, interfaces, writer, fallback)) return false;
+            if (!append_type_term(nodes, names, selected, work, interfaces, writer, fallback,
+                type_item_modes(nodes, parameter, true))) return false;
             (interfaces[(rows + ordinal):InterfaceRow].payload <- make RecipeParameter {
-                default_terms <- writer.next - start
+                default_terms <- writer.next - start; modes <- type_item_modes(nodes, parameter, false)
             }):void
         };
         (parameter <- work[parameter].next):void
@@ -888,9 +901,10 @@ func append_body_store(source:const SourceBytes in S, nodes:const ExprNodes in N
     val rebind <- if (direct == no_node() && has_successor) { at } else { direct };
     val shape <- inspect_assignment(nodes, writer.revision, writer.used, rebind, assignment);
     ref index = make IndexSites { target <- no_node(); index <- no_node() };
-    if (shape == PlaceTransfer &&
+    if ((shape == PlaceTransfer || shape == PlaceRebind) &&
         inspect_index_selection(nodes, writer.revision, writer.used, assignment.destination, index)) {
-        if (!append_recipe(interfaces, writer, rebind, 0:UInt64, 0:UInt64, make RecipeBodyIndexedTransfer {}) ||
+        if (!append_recipe(interfaces, writer, rebind, 0:UInt64, 0:UInt64,
+                make RecipeBodyIndexedWrite { binds_target <- shape == PlaceRebind }) ||
             !append_body_index(source, nodes, names, selected, work, interfaces, writer, assignment.destination, assignment.destination))
             return false;
         val input <- ungrouped(nodes, writer.revision, writer.used, assignment.input);
@@ -1358,26 +1372,24 @@ func append_method_exit(nodes:const ExprNodes in N, names:const NameBindings in 
 
 func seal_callable_recipe(nodes:const ExprNodes in N, interfaces:ModuleInterfaces in I, writer:const RecipeWriter in W,
     start:UInt64, site:UInt64, name:UInt64, parameters:UInt64, constructor_of:UInt64, function_form:bool,
-    null_initialization:bool, method_exit:GenericMethodExit, source_bytes:UInt64) -> void
+    null_initialization:bool, method_exit:GenericMethodExit, source_bytes:UInt64, next_method:UInt64) -> void
     where {const owner N, owner I, const owner W} {
     write_payload_row(interfaces, start, writer.module, site, generic_callable_interface(), writer.next - start - 1:UInt64,
         syntax_first(nodes, writer.used, name), syntax_past(nodes, writer.used, name),
         make GenericCallable {
             parameters <- parameters; constructor_of <- constructor_of; function_form <- function_form;
             null_initialization <- null_initialization; method_exit <- method_exit; source_bytes <- source_bytes;
-            managed_sites <- writer.managed_sites
+            managed_sites <- writer.managed_sites; next_method <- next_method
         })
 }
 
 func stage_callable_recipe(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
-    work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, site:UInt64, fitted_claim:UInt64) -> bool
+    work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, site:UInt64) -> bool
     where {const owner S, const owner N, const owner B, const owner E, const owner L, owner I, owner W} {
     val constructor_of <- if (names[site].kind == generic_constructor_binding()) {
         (names[site].declaration)
     } else { no_node() };
-    val managed_claim <- fitted_claim != no_node() && names[site].declaration == fitted_claim;
-    if (constructor_of == no_node() && !managed_claim &&
-        (names[site].declaration != site || work[site].next_method != no_node())) return false;
+    val managed_claim <- writer.fitted_claim != no_node() && names[site].declaration == writer.fitted_claim;
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     val head <- no_node();
     ref syntax = make SignatureSites {
@@ -1421,7 +1433,7 @@ func stage_callable_recipe(source:const SourceBytes in S, nodes:const ExprNodes 
             };
             if (writer.exhausted) return false;
             seal_callable_recipe(nodes, interfaces, writer, start, site, name, count, constructor_of,
-                callable.function_form, null_initialization, method_exit, source.size);
+                callable.function_form, null_initialization, method_exit, source.size, work[site].next_method);
             return true
         };
         shape <- inspect_signature(nodes, writer.revision, site, clause, syntax);
@@ -1490,7 +1502,7 @@ export func stage_generic_interfaces(source:const SourceBytes in S, nodes:const 
         } else {
             if ((kind == generic_constructor_binding() || kind == generic_method_binding()) &&
                 names[site].declaration != no_node()) {
-                stage_callable_recipe(source, nodes, names, selected, work, interfaces, writer, site, fitted_claim)
+                stage_callable_recipe(source, nodes, names, selected, work, interfaces, writer, site)
             } else {
                 if (closed_applications) {
                     stage_closed_member_formal(nodes, names, selected, work, interfaces, writer, site)

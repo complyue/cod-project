@@ -209,14 +209,14 @@ class ModuleBinder {
     if (method && binder(*method, type)) return type;
     if (type.kind == Type::named && !type.target) {
       if (const auto found = module_names().types.find(type.name); found != module_names().types.end()) {
-        if (type.parameters.empty()) return found->second;
+        if (type.parameters.empty()) return apply_element_mode(found->second, type.element_mode);
         if (nominal_template(found->second)) {
           auto application = found->second;
           application.kind = application_kind(application.kind);
           for (auto &argument : type.parameters)
             application.parameters.push_back(resolve_type(std::move(argument), method));
           complete_nominal_arguments(application, program_.type_family(found->second));
-          return application;
+          return apply_element_mode(std::move(application), type.element_mode);
         }
       }
     }
@@ -353,9 +353,15 @@ class ModuleBinder {
   }
   static bool bind_type(const CheckedMethod &method, const Type &pattern, const Type &actual, Substitutions &substitutions, bool parameter = false) {
     if (const auto index = binder(method, pattern)) {
+      auto candidate = actual;
+      if (pattern.element_mode != ElementMode::unspecified) {
+        if (pattern.element_mode != concrete_element_mode(actual.element_mode)) return false;
+        candidate.element_mode = ElementMode::unspecified;
+      }
       auto &bound = substitutions[*index];
-      if (bound && *bound != actual) return false;
-      bound = actual; return true;
+      if (bound && *bound != candidate) return false;
+      bound = std::move(candidate);
+      return true;
     }
     const bool callable = pattern.kind == Type::procedure && actual.kind == Type::procedure;
     const bool application = nominal_application(pattern) && pattern.kind == actual.kind;
@@ -409,7 +415,8 @@ class ModuleBinder {
   }
 
   static Type rigid_type(const CheckedMethod &method, const Type &type) {
-    if (const auto index = binder(method, type)) return {Type::parameter, {}, *index + 1};
+    if (const auto index = binder(method, type))
+      return apply_element_mode({Type::parameter, {}, *index + 1}, type.element_mode);
     auto rigid = type;
     if (type.kind == Type::procedure || nominal_application(type)) {
       for (auto &parameter : rigid.parameters) parameter = rigid_type(method, parameter);
@@ -463,13 +470,31 @@ class ModuleBinder {
     return type;
   }
   // Signature containment includes repeated binders; layout equality is irrelevant.
+  static unsigned declared_mode_domain(const CheckedMethod &method, size_t ordinal) {
+    if (ordinal >= method.source->type_parameters.size()) return 7;
+    const auto modes = method.source->type_parameters[ordinal].element_modes;
+    return modes ? modes : 7;
+  }
+
   bool implies(const CheckedMethod &narrow, const CheckedMethod &broad, bool widening = false) const {
     if (narrow.parameters.size() != broad.parameters.size() || narrow.here.size() != broad.here.size()) return false;
     std::vector<Type> arguments;
     for (size_t i = 0; i < narrow.parameters.size(); ++i) {
       arguments.push_back(independent_input(rigid_type(narrow, narrow.parameters[i]), i, argument_mode(parameter_at(narrow, i))));
     }
-    return match(broad, arguments, widening).has_value();
+    const auto substituted = match(broad, arguments, widening);
+    if (!substituted) return false;
+    for (size_t i = 0; i < substituted->size(); ++i) {
+      const auto domain = declared_mode_domain(broad, i);
+      if (domain == 7) continue;
+      const auto &type = (*substituted)[i];
+      if (!type) return false;
+      const auto supplied = type->kind == Type::parameter && type->element_mode == ElementMode::unspecified
+          ? declared_mode_domain(narrow, type->identity - 1)
+          : element_mode_bit(concrete_element_mode(type->element_mode));
+      if (supplied & ~domain) return false;
+    }
+    return true;
   }
   static Type callable_signature(const CheckedMethod &checked, const std::vector<Type> &arguments, const ResultContract &contract) {
     const auto &method = *checked.source;
@@ -1266,14 +1291,14 @@ class ModuleBinder {
         if (!type.parameters.empty()) fail(at, "a type parameter cannot take type arguments");
         const auto ordinal = static_cast<size_t>(parameter - definition.type_parameters.begin());
         if (ordinal >= available_parameters) fail(at, "a type default can use only earlier type parameters");
-        return {Type::parameter, parameter->name, ordinal};
+        return apply_element_mode({Type::parameter, parameter->name, ordinal}, type.element_mode);
       }
     }
     const auto found = module_names().types.find(type.name);
     if (!type.target && type.parameters.empty() && found == module_names().types.end()) {
       if (const auto synonym = synonym_targets_.find(type.name); synonym != synonym_targets_.end()) {
         auto canonical = resolve_type(*synonym->second->result_type);
-        if (canonical.kind != Type::named) return canonical;
+        if (canonical.kind != Type::named) return apply_element_mode(std::move(canonical), type.element_mode);
       }
     }
     if (type.target || found == module_names().types.end())
@@ -1281,7 +1306,7 @@ class ModuleBinder {
     const auto &selected = found->second;
     if (!nominal_template(selected)) {
       if (!type.parameters.empty()) fail(at, "type '" + type.name + "' does not take type arguments");
-      return selected;
+      return apply_element_mode(selected, type.element_mode);
     }
     const auto &target = program_.type_family(selected);
     Type application{application_kind(selected.kind), selected.name, selected.identity};
@@ -1292,7 +1317,7 @@ class ModuleBinder {
       const auto canonical = target.at.filename() + "::" + target.name;
       fail(at, "wrong number of type arguments for '" + type.name + "' (canonical " + canonical + ")");
     }
-    return application;
+    return apply_element_mode(std::move(application), type.element_mode);
   }
 
   void collect_nominal_defaults(const Form &family) const {
@@ -2652,36 +2677,68 @@ public:
     const SourceProgram &source() const { return source_; }
     const CheckedMethod &method(size_t id) const { return declarations_.methods.at(id); }
 
+    struct DirectTypeMismatch {
+      enum Kind { repeated_argument, nominal_type, application } kind;
+      const Type &pattern;
+    };
+
+    std::optional<DirectTypeMismatch> bind_direct_type(const CheckedMethod &method, const Type &pattern,
+                                                      const Type &actual, Substitutions &substitutions) const {
+      if (binder(method, pattern)) {
+        if (!bind_type(method, pattern, actual, substitutions))
+          return DirectTypeMismatch{DirectTypeMismatch::repeated_argument, pattern};
+        return {};
+      }
+      if (!nominal_application(pattern)) {
+        if (pattern != actual) return DirectTypeMismatch{DirectTypeMismatch::nominal_type, pattern};
+        return {};
+      }
+      const auto *application = declarations_.member_application(actual);
+      if (!application || application->kind != pattern.kind || application->identity != pattern.identity ||
+          application->parameters.size() != pattern.parameters.size())
+        return DirectTypeMismatch{DirectTypeMismatch::application, pattern};
+      for (size_t i = 0; i < pattern.parameters.size(); ++i)
+        if (auto failure = bind_direct_type(method, pattern.parameters[i], application->parameters[i], substitutions))
+          return failure;
+      return {};
+    }
+
+    bool matches_mode_receiver(const CheckedMethod &method, const Type &actual) const {
+      Substitutions substitutions(method.type_parameters.size());
+      if (bind_direct_type(method, method.parameters.front(), actual, substitutions)) return false;
+      for (size_t i = 0; i < substitutions.size(); ++i)
+        if (!substitutions[i] || !admits_element_mode(method, i, *substitutions[i])) return false;
+      return true;
+    }
+
+    static bool admits_element_mode(const CheckedMethod &method, size_t ordinal, const Type &type) {
+      return declared_mode_domain(method, ordinal) & element_mode_bit(concrete_element_mode(type.element_mode));
+    }
+
     std::vector<Type> infer_direct_types(const CheckedMethod &method, std::span<const Type> patterns,
                                          std::span<const Type> actuals, const Location &at) const {
       Substitutions substitutions(method.type_parameters.size());
-      const auto bind = [&](auto &&self, const Type &pattern, const Type &actual) -> void {
-        if (binder(method, pattern)) {
-          if (!bind_type(method, pattern, actual, substitutions))
-            fail(at, "repeated generic type parameter '" + pattern.name + "' requires the same type");
-          return;
-        }
-        if (!nominal_application(pattern)) {
-          if (pattern != actual) fail(at, "generic data argument requires the exact nominal type");
-          return;
-        }
-        const auto *application = declarations_.member_application(actual);
-        if (!application || application->kind != pattern.kind || application->identity != pattern.identity ||
-            application->parameters.size() != pattern.parameters.size())
-          fail(at, "generic data argument does not match '" + type_name(pattern) + "'");
-        for (size_t i = 0; i < pattern.parameters.size(); ++i)
-          self(self, pattern.parameters[i], application->parameters[i]);
-      };
       for (size_t i = 0; i < actuals.size(); ++i) {
         const auto &pattern = patterns[i];
-        if (actuals[i] != Type::null_ref && (binder(method, pattern) || nominal_application(pattern)))
-          bind(bind, pattern, actuals[i]);
+        if (actuals[i] == Type::null_ref || (!binder(method, pattern) && !nominal_application(pattern))) continue;
+        if (const auto failure = bind_direct_type(method, pattern, actuals[i], substitutions)) {
+          switch (failure->kind) {
+          case DirectTypeMismatch::repeated_argument:
+            fail(at, "repeated generic type parameter '" + failure->pattern.name + "' requires the same type");
+          case DirectTypeMismatch::nominal_type:
+            fail(at, "generic data argument requires the exact nominal type");
+          case DirectTypeMismatch::application:
+            fail(at, "generic data argument does not match '" + type_name(failure->pattern) + "'");
+          }
+        }
       }
       std::vector<Type> types;
       types.reserve(substitutions.size());
       for (size_t i = 0; i < substitutions.size(); ++i) {
         if (!substitutions[i]) fail(at, "cannot infer generic type parameter '" + method.type_parameters[i] + "'");
         auto &type = *substitutions[i];
+        if (!admits_element_mode(method, i, type))
+          fail(at, "element mode is outside the selected method's domain for '" + method.type_parameters[i] + "'");
         if (!scalar_type(type) && type.kind != Type::product && type.kind != Type::sum && type.kind != Type::array)
           implementation_gap(at, "seed needs a scalar or nominal data type argument");
         types.push_back(std::move(type));
@@ -2690,7 +2747,7 @@ public:
     }
 
     static Type apply_direct_types(const CheckedMethod &method, const Type &type, std::span<const Type> arguments) {
-      if (const auto index = binder(method, type)) return arguments[*index];
+      if (const auto index = binder(method, type)) return apply_element_mode(arguments[*index], type.element_mode);
       if (!nominal_application(type)) return type;
       auto resolved = type;
       for (auto &argument : resolved.parameters) argument = apply_direct_types(method, argument, arguments);
@@ -2701,12 +2758,17 @@ public:
     static CheckedMethod complete_direct_signature(const CheckedMethod &method, std::span<const Type> arguments,
                                                     CompleteType complete) {
       auto completed = method;
-      for (auto &type : completed.parameters) type = complete(apply_direct_types(method, type, arguments));
+      const auto target_type = [&](const Type &written) {
+        auto actual = apply_direct_types(method, written, arguments);
+        actual.element_mode = ElementMode::unspecified;
+        return complete(actual);
+      };
+      for (auto &type : completed.parameters) type = target_type(type);
       const auto &result_type = *method.result.type;
       if (method.result.fitted_extent())
-        completed.result.type = raw_extent_type(complete(apply_direct_types(method, *result_type.target, arguments)));
+        completed.result.type = raw_extent_type(target_type(*result_type.target));
       else
-        completed.result.type = complete(apply_direct_types(method, result_type, arguments));
+        completed.result.type = target_type(result_type);
       completed.type_parameters.clear();
       const auto &result = *completed.result.type;
       if (!completed.result.borrowed() && inline_aggregate_type(result) && method.source->result_kind != "val")

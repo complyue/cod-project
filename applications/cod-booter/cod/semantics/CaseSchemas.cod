@@ -1721,12 +1721,11 @@ func prepare_product_indexed_call(nodes:const ExprNodes in N, names:const NameBi
     if (product) { mark_indexed_call(nodes, work, at, revision, used, call.arguments, no_node()) }
 }
 
-# Project the declared result from the same closed receiver tuple the
-# ordinary generic call will check. Case preparation needs only its sum domain.
-func prepare_generic_borrowed_sum(nodes:const ExprNodes in N, names:const NameBindings in B,
+# Project the declared result from the same closed receiver tuple the call checks.
+func prepare_generic_borrowed_result(nodes:const ExprNodes in N, names:const NameBindings in B,
     interfaces:const ModuleInterfaces in G, published:UInt64, products:const Products in M,
     arguments:const TypeKeys in M, facts:ConstructorCaseFacts in F,
-    at:UInt64, header:UInt64, tail:UInt64, used:UInt64, revision:UInt64) -> void
+    at:UInt64, header:UInt64, tail:UInt64, used:UInt64, revision:UInt64, module:UInt64) -> void
     where {const owner N, const owner B, const owner G, const owner M, owner F} {
     ref first = make UInt64 { no_node() };
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
@@ -1749,6 +1748,7 @@ func prepare_generic_borrowed_sum(nodes:const ExprNodes in N, names:const NameBi
     val past <- start + count;
     val found_formal <- false;
     val result <- no_node();
+    val readonly_result <- false;
     for (row in start .. past) {
         case interfaces[row:InterfaceRow].payload of {
             RecipeFormal -> {
@@ -1758,8 +1758,9 @@ func prepare_generic_borrowed_sum(nodes:const ExprNodes in N, names:const NameBi
                     (found_formal <- true):void
                 }
             };
-            RecipeResult { val mode <-, val owner_role <-, } -> {
+            RecipeResult { val mode <-, val owner_role <-, val readonly <-, } -> {
                 if (mode != ReferenceRecipe || owner_role == no_node() || row + 1:UInt64 >= past) return;
+                readonly_result <- readonly;
                 (result <- case interfaces[(row + 1:UInt64):InterfaceRow].payload of {
                     RecipeTypeParameter { val binder <-, } -> type_argument_ordinal(interfaces, start, past, binder);
                     _ -> no_node()
@@ -1769,12 +1770,22 @@ func prepare_generic_borrowed_sum(nodes:const ExprNodes in N, names:const NameBi
         }
     };
     if (!found_formal || result >= arity) return;
-    val sum <- argument_first + result;
-    if (arguments[sum].category != BitsNominal || arguments[sum].type_kind != sum_type()) return;
-    (facts[at] <- make BorrowedSumType {
+    val target <- argument_first + result;
+    if (arguments[target].category == BitsNominal && arguments[target].type_kind == sum_type()) {
+        (facts[at] <- make BorrowedSumType {
+            value_type <- make DeclaredType {
+                kind <- sum_type(); defining_module <- arguments[target].module; identity <- arguments[target].identity
+            }
+        }):void;
+        return
+    };
+    if (arguments[target].mode != 2:UInt8 || arguments[target].type_kind != record_type()) return;
+    (facts[at] <- make BorrowedRecordType {
         value_type <- make DeclaredType {
-            kind <- sum_type(); defining_module <- arguments[sum].module; identity <- arguments[sum].identity
-        }
+            kind <- record_type(); identity <- arguments[target].identity;
+            defining_module <- if (arguments[target].module == module) { 0:UInt64 } else { (arguments[target].module) }
+        };
+        readonly <- readonly_result
     }):void
 }
 
@@ -1783,7 +1794,7 @@ func prepare_generic_borrowed_sum(nodes:const ExprNodes in N, names:const NameBi
 func prepare_borrowed_aggregate_use(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, interfaces:const ModuleInterfaces in G, published:UInt64,
     facts:ConstructorCaseFacts in F, work:const NameWork in W, products:const Products in M,
-    arguments:const TypeKeys in M, at:UInt64, used:UInt64, revision:UInt64) -> void
+    arguments:const TypeKeys in M, at:UInt64, used:UInt64, revision:UInt64, module:UInt64) -> void
     where {const owner N, const owner B, const owner E, const owner G, owner F, const owner W, const owner M} {
     if (!(case facts[at] of { NoConstructorCase -> true; _ -> false })) return;
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
@@ -1805,8 +1816,8 @@ func prepare_borrowed_aggregate_use(nodes:const ExprNodes in N, names:const Name
     if (names[call.callee].kind != ordinary_selection()) return;
     if (selected[site:AstRow].kind == generic_callable_export()) {
         val generic_header <- find_interface(interfaces, published, selected[site:AstRow].origin_module, selected[site:AstRow].identity);
-        prepare_generic_borrowed_sum(nodes, names, interfaces, published, products, arguments, facts,
-            at, generic_header:UInt64, call.arguments, used, revision);
+        prepare_generic_borrowed_result(nodes, names, interfaces, published, products, arguments, facts,
+            at, generic_header:UInt64, call.arguments, used, revision, module);
         return
     };
     if (selected[site:AstRow].kind != callable_export() || selected[site:AstRow].shape != ordinary_callable_shape()) return;
@@ -2447,7 +2458,7 @@ func locate_local_product_member_field(source:const SourceBytes in S, nodes:cons
 }
 
 # The placed path admits scalar words, required record references, and
-# required closed byte or finite-bits sum arrays.
+# required closed arrays with a supported element representation.
 func member_field_kind(arrays:const ArrayMembers in M, member_fields:const MemberFields in M, field:UInt64)
     -> UInt8 where {const owner M} {
     val category <- member_fields[field].target.category;
@@ -2463,6 +2474,8 @@ func member_field_kind(arrays:const ArrayMembers in M, member_fields:const Membe
         (kind == record_type() || kind == abstract_type_binding())) return kind;
     val array <- member_fields[field].target.identity;
     if (category != ConcreteArrayType || array >= arrays.size || !arrays[array].complete) return 0:UInt8;
+    if (arrays[array].element.mode == 2:UInt8 && arrays[array].element.type_kind == record_type()) return array_type();
+    if (arrays[array].element.mode != 0:UInt8) return 0:UInt8;
     return if ((arrays[array].element.category == ScalarType && arrays[array].element.type_kind == builtin_u8()) ||
         (arrays[array].element.category == BitsNominal && arrays[array].element.type_kind == sum_type())) {
         array_type()
@@ -5288,7 +5301,7 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
             _ -> {}
         };
         prepare_product_indexed_call(nodes, names, selected, facts, work, at, used, revision);
-        prepare_borrowed_aggregate_use(nodes, names, selected, interfaces, published, facts, work, products, arguments, at, used, revision);
+        prepare_borrowed_aggregate_use(nodes, names, selected, interfaces, published, facts, work, products, arguments, at, used, revision, module);
         if (!prepare_sum_case(source, nodes, names, selected, work, spellings, spelling_used,
             interfaces, published, aggregate, facts, at, used, revision, report)) return false;
         if (work[at].case_schema_prepared && first == no_node()) { (first <- at):void };

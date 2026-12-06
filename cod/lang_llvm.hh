@@ -181,6 +181,7 @@ class LLVMEmission {
     llvm::Value *region = nullptr;
     std::uint64_t bytes = 0;
     bool may_be_direct = false;
+    llvm::Value *edge_bytes = nullptr;
   };
   // A checked place role and its native slots describe one lexical binding.
   // Each payload place has its own index, independently of bindings.
@@ -701,6 +702,8 @@ class LLVMEmission {
     return loan;
   }
   llvm::Value *prepare_native_array_loan(llvm::Value *array, const Type &type, const Expression &operand, bool intrinsic_handle_owner) {
+    if (program_->arrays.at(type.identity).storage != PlaceKind::value)
+      implementation_gap(operand.at, "native borrowing of an array of references");
     auto *element = inline_layout(program_->arrays.at(type.identity).element);
     auto *data = array_data(array, element);
     if (intrinsic_handle_owner)
@@ -727,6 +730,8 @@ class LLVMEmission {
     return native_array_selection(data, array_length(array), owner, offset, storage);
   }
   llvm::Value *prepare_native_span_loan(llvm::AllocaInst *header, const Type &type, const Expression &operand) {
+    if (program_->arrays.at(type.identity).storage != PlaceKind::value)
+      implementation_gap(operand.at, "native borrowing of an array of references");
     auto *span = span_for_array(operand);
     auto *position = load(header);
     auto *element = inline_layout(program_->arrays.at(type.identity).element);
@@ -845,10 +850,14 @@ class LLVMEmission {
   struct ArrayStorageLayout {
     llvm::Type *element;
     uint64_t alignment, stride, prefix, largest_count;
+    llvm::Value *reference_owner = nullptr;
+    llvm::Value *reference_stride = nullptr;
+    llvm::Value *reference_count_limit = nullptr;
   };
 
-  ArrayStorageLayout array_storage_layout(const Type &element_type, const Location &at) {
-    auto *element = inline_layout(element_type);
+  ArrayStorageLayout array_storage_layout(const CheckedArray &array, llvm::Value *owner, const Location &at) {
+    const bool references = array.storage != PlaceKind::value;
+    auto *element = references ? b_.getInt64Ty() : inline_layout(array.element);
     const auto &layout = module_.getDataLayout();
     const auto element_alignment = layout.getABITypeAlign(element);
     const auto alignment = std::max(element_alignment, layout.getABITypeAlign(array_header_)).value();
@@ -857,15 +866,24 @@ class LLVMEmission {
     constexpr auto limit = std::uint64_t{std::numeric_limits<std::ptrdiff_t>::max()};
     if (alignment > alignof(std::max_align_t) || !stride || prefix > limit)
       implementation_gap(at, "target layout for array backing");
-    return {element, alignment, stride, prefix, (limit - prefix) / stride};
+    ArrayStorageLayout storage{element, alignment, stride, prefix, (limit - prefix) / stride};
+    if (references) {
+      if (!owner) throw std::logic_error("reference array without its checked regional owner");
+      auto *narrow = graph_is_narrow(owner);
+      storage.reference_owner = owner;
+      storage.reference_stride = graph_geometry(narrow, 4, 8);
+      storage.reference_count_limit = graph_geometry(narrow, (limit - prefix) / 4, (limit - prefix) / 8);
+    }
+    return storage;
   }
 
   llvm::Value *array_storage_bytes(llvm::Value *count, const ArrayStorageLayout &layout) {
-    return b_.CreateAdd(integer(layout.prefix), b_.CreateMul(count, integer(layout.stride)));
+    auto *stride = layout.reference_stride ? layout.reference_stride : integer(layout.stride);
+    return b_.CreateAdd(integer(layout.prefix), b_.CreateMul(count, stride));
   }
 
   llvm::Value *array_count_fits(llvm::Value *count, const ArrayStorageLayout &layout) {
-    return b_.CreateICmpULE(count, integer(layout.largest_count));
+    return b_.CreateICmpULE(count, layout.reference_count_limit ? layout.reference_count_limit : integer(layout.largest_count));
   }
 
   void initialize_array_storage(llvm::Value *storage, llvm::Value *count, const ArrayStorageLayout &layout,
@@ -875,7 +893,7 @@ class LLVMEmission {
       const bool aggregate = inline_aggregate_type(element);
       auto *ready = b_.GetInsertBlock();
       auto *data = b_.CreateGEP(b_.getInt8Ty(), storage, integer(layout.prefix));
-      auto *value = aggregate ? fill_value : fill_format.kind == Type::enumeration ? unpack(fill_value, element)
+      auto *value = layout.reference_owner || aggregate ? fill_value : fill_format.kind == Type::enumeration ? unpack(fill_value, element)
           : convert(fill_value, fill_format.type(), element);
       auto *test = block("array.fill.test"), *store = block("array.fill.store"), *complete = block("array.initialized");
       b_.CreateBr(test);
@@ -884,11 +902,16 @@ class LLVMEmission {
       index->addIncoming(integer(0), ready);
       b_.CreateCondBr(b_.CreateICmpULT(index, count), store, complete);
       b_.SetInsertPoint(store);
-      auto *place = b_.CreateGEP(layout.element, data, index);
-      if (aggregate) b_.CreateCall(bits_transfer(element), {place, value});
-      else b_.CreateStore(value, place);
+      if (layout.reference_owner) {
+        auto *place = b_.CreateGEP(b_.getInt8Ty(), data, b_.CreateMul(index, layout.reference_stride));
+        store_graph_edge(place, layout.reference_owner, value);
+      } else {
+        auto *place = b_.CreateGEP(layout.element, data, index);
+        if (aggregate) b_.CreateCall(bits_transfer(element), {place, value});
+        else b_.CreateStore(value, place);
+      }
       auto *next = b_.CreateAdd(index, integer(1));
-      index->addIncoming(next, store);
+      index->addIncoming(next, b_.GetInsertBlock());
       b_.CreateBr(test);
       b_.SetInsertPoint(complete);
     }
@@ -1013,7 +1036,8 @@ class LLVMEmission {
     }
     auto *count_value = emit_expression(length);
     if (!reachable()) return nullptr;
-    const auto &element = program_->arrays.at(fact.operand_type.identity).element;
+    const auto &array = program_->arrays.at(fact.operand_type.identity);
+    const auto &element = array.element;
     const StorageFormat length_format{checked_.at(&length).type};
     auto *count = convert(count_value, length_format.type(), Type::uint64);
     llvm::Value *selection = nullptr;
@@ -1021,24 +1045,27 @@ class LLVMEmission {
       selection = emit_selected_claim(expr, manager, manager_owner, manager_tag, count);
       if (!reachable()) return nullptr;
     } else if (current) selection = emit_inherited_claim(expr, current, manager_owner, count);
+    auto *capability = static_cast<llvm::Value *>(nullptr);
+    if (regional_owner) {
+      capability = b_.CreateInsertValue(llvm::PoisonValue::get(allocation_capability_), b_.getTrue(), 0);
+      capability = b_.CreateInsertValue(capability, regional_owner, 1);
+    } else capability = allocation_capability(fact.extent_allocator.value());
+    auto *reference_owner = array.storage == PlaceKind::value ? nullptr : b_.CreateExtractValue(capability, 1);
     llvm::Value *fill_value = nullptr;
     if (fact.readiness != PayloadReadiness::raw_elements) {
       const bool aggregate = inline_aggregate_type(element);
-      fill_value = aggregate ? emit_aggregate_source(fill) : emit_expression(fill);
+      fill_value = reference_owner ? emit_expression(fill, Projection::target)
+                                   : aggregate ? emit_aggregate_source(fill) : emit_expression(fill);
       if (!reachable()) return nullptr;
-      if (aggregate && checked_.at(&fill).view) {
+      if (reference_owner) fill_value = regional_locator(reference_owner, fill_value, 0);
+      else if (aggregate && checked_.at(&fill).view) {
         // Reserving the new array can move the backing that supplied its fill.
         auto *snapshot = slot(inline_layout(element), "array.fill.snapshot");
         b_.CreateCall(bits_transfer(element), {snapshot, fill_value});
         fill_value = snapshot;
       }
     }
-    const auto layout = array_storage_layout(element, expr.at);
-    auto *capability = static_cast<llvm::Value *>(nullptr);
-    if (regional_owner) {
-      capability = b_.CreateInsertValue(llvm::PoisonValue::get(allocation_capability_), b_.getTrue(), 0);
-      capability = b_.CreateInsertValue(capability, regional_owner, 1);
-    } else capability = allocation_capability(fact.extent_allocator.value());
+    const auto layout = array_storage_layout(array, reference_owner, expr.at);
     if (selection) {
       auto *storage = initialize_managed_array(expr, layout, element, capability, selection, count, fill_value);
       return discard ? empty_scalar() : storage;
@@ -1238,8 +1265,7 @@ class LLVMEmission {
     if (exact) {
       bytes = extent_word(selection, extent_bytes);
     } else if (type.kind == Type::array) {
-      const auto &element = program_->arrays.at(type.identity).element;
-      const auto layout = array_storage_layout(element, at);
+      const auto layout = array_storage_layout(program_->arrays.at(type.identity), owner, at);
       // The checked inline construction already established the valid count and extent.
       bytes = array_storage_bytes(array_length(selection), layout);
     } else if (inline_aggregate_type(type)) {
@@ -1272,7 +1298,8 @@ class LLVMEmission {
       auto *written = emit_expression(length);
       if (!reachable()) return nullptr;
       count = convert(written, StorageFormat{checked_.at(&length).type}.type(), Type::uint64);
-      array = array_storage_layout(program_->arrays.at(fact.operand_type.identity).element, expr.at);
+      const auto &shape = program_->arrays.at(fact.operand_type.identity);
+      array = array_storage_layout(shape, shape.storage == PlaceKind::value ? nullptr : selected_owner(*expr.children.front()), expr.at);
     }
     if (discard) return empty_scalar();
     auto *start = b_.GetInsertBlock(), *present = block("extent.present");
@@ -1341,7 +1368,8 @@ class LLVMEmission {
     if (!reachable()) return nullptr;
     const auto &type = fact.operand_type;
     if (type.kind == Type::array) {
-      const auto layout = array_storage_layout(program_->arrays.at(type.identity).element, expr.at);
+      const auto &shape = program_->arrays.at(type.identity);
+      const auto layout = array_storage_layout(shape, shape.storage == PlaceKind::value ? nullptr : selected_owner(receiver), expr.at);
       if (!counted) return discard ? empty_scalar() : pack(integer(layout.alignment), Type::uint64);
       const auto &count_expression = *expr.children[1];
       auto *written = emit_expression(count_expression);
@@ -1381,14 +1409,17 @@ class LLVMEmission {
     emit_expression(*expr.children[1]);
     if (!reachable()) return nullptr;
     const auto &fill = *expr.children[2];
-    const auto &element = program_->arrays.at(fact.operand_type.identity).element;
+    const auto &array = program_->arrays.at(fact.operand_type.identity);
+    const auto &element = array.element;
     llvm::Value *fill_value = nullptr;
     if (fact.readiness != PayloadReadiness::raw_elements) {
-      fill_value = inline_aggregate_type(element) ? emit_aggregate_source(fill) : emit_expression(fill);
+      fill_value = array.storage != PlaceKind::value ? emit_expression(fill, Projection::target)
+                   : inline_aggregate_type(element) ? emit_aggregate_source(fill) : emit_expression(fill);
       if (!reachable()) return nullptr;
+      if (array.storage != PlaceKind::value) fill_value = regional_locator(owner, fill_value, 0);
     }
     auto *storage = region_address(owner, offset, bytes);
-    initialize_array_storage(storage, count, array_storage_layout(element, expr.at), element, fill, fill_value);
+    initialize_array_storage(storage, count, array_storage_layout(array, owner, expr.at), element, fill, fill_value);
     return discard ? empty_scalar() : storage;
   }
 
@@ -6150,11 +6181,12 @@ class LLVMEmission {
   }
   llvm::Value *resolve_indexed(const IndexedSelection &selection) {
     if (selection.region)
-      return resolve_selection(selection.region, selection.position, integer(selection.bytes), selection.may_be_direct);
+      return resolve_selection(selection.region, selection.position,
+          selection.edge_bytes ? selection.edge_bytes : integer(selection.bytes), selection.may_be_direct);
     return selection.span ? span_address(selection.span, selection.position, integer(selection.bytes))
                           : selection.position;
   }
-  IndexedSelection select_indexed_place(const Expression &expr) {
+  IndexedSelection select_indexed_place(const Expression &expr, llvm::Value **early_reference = nullptr) {
     const auto &array = *expr.children[0];
     auto *header = span_header(array);
     auto *span = header ? span_for_array(array) : nullptr;
@@ -6165,8 +6197,15 @@ class LLVMEmission {
     const auto &array_type = checked_.at(&array).type;
     if (array_type.kind != Type::array) throw std::logic_error("indexed place without a checked array type");
     const auto &shape = program_->arrays.at(array_type.identity);
-    auto *element = text_type(shape.element) ? b_.getPtrTy() : inline_layout(shape.element);
+    const bool references = shape.storage != PlaceKind::value;
+    auto *element = references ? b_.getInt64Ty() : text_type(shape.element) ? b_.getPtrTy() : inline_layout(shape.element);
     const auto prefix = array_prefix(element);
+    if (references && !region) throw std::logic_error("reference array index without its checked regional owner");
+    if (early_reference) {
+      auto *target = emit_expression(*expr.children[1], Projection::target);
+      if (!reachable()) return {};
+      *early_reference = regional_locator(region, target, 0);
+    }
     const auto header_address = [&]() {
       return region || span ? resolve_indexed({place.position, span, region, prefix, place.may_be_direct})
                             : b_.CreateIntToPtr(place.position, b_.getPtrTy());
@@ -6182,6 +6221,11 @@ class LLVMEmission {
     auto *address = bounds_checks_ || !backed || place.may_be_direct ? header_address() : nullptr;
     if (bounds_checks_)
       check_index_bounds(index, array_length(address), brand_backing(shape.index) == Type::integer, expr.at);
+    if (references) {
+      auto *stride = graph_geometry(graph_is_narrow(region), 4, 8);
+      auto *displacement = b_.CreateAdd(integer(prefix), b_.CreateMul(index, stride));
+      return {b_.CreateAdd(place.position, displacement), nullptr, region, 0, false, stride};
+    }
     const auto bytes = module_.getDataLayout().getTypeAllocSize(element).getFixedValue();
     if (!backed) return {b_.CreateGEP(element, array_data(address, element), index)};
     auto *displacement = b_.CreateAdd(integer(prefix), b_.CreateMul(index, integer(bytes)));
@@ -6238,6 +6282,21 @@ class LLVMEmission {
     using K = Expression::Kind;
     const auto &fact = checked_.at(&expr);
     if (fact.exception_read) return read_exception(expr, *fact.exception_read, discard);
+    if (fact.builtin == BuiltinOperation::array_rebind) {
+      llvm::Value *target = nullptr;
+      const auto selection = select_indexed_place(expr, expr.indexed_write_syntax ? nullptr : &target);
+      if (!reachable()) return nullptr;
+      if (!target) {
+        auto *address = emit_expression(*expr.children[1], Projection::target);
+        if (!reachable()) return nullptr;
+        target = regional_locator(selection.region, address, 0);
+      }
+      store_graph_edge(resolve_indexed(selection), selection.region, target);
+      if (discard) return empty_scalar();
+      auto *address = graph_target(selection.region, target, fact.type);
+      if (!read) return address;
+      return load_place(checked_address(address, fact.nullable_view, expr.at), expr);
+    }
     if (expr.kind == K::call && (checked_.at(&expr).builtin == BuiltinOperation::array_transfer)) {
       const auto &operation = checked_.at(&expr);
       const bool builtin = operation.builtin == BuiltinOperation::array_transfer;
@@ -6733,6 +6792,12 @@ class LLVMEmission {
       const auto selected = select_indexed_place(expr);
       if (!reachable()) return nullptr;
       auto *address = resolve_indexed(selected);
+      if (selected.edge_bytes) {
+        auto *offset = load_graph_edge(address, selected.region);
+        if (discard) return empty_scalar();
+        auto *target = graph_target(selected.region, offset, fact.type);
+        return read ? load_place(checked_address(target, fact.nullable_view, expr.at), expr) : target;
+      }
       if (text_type(fact.type)) return discard ? empty_scalar() : b_.CreateLoad(b_.getPtrTy(), address);
       return !read ? address : discard ? empty_scalar() : load_place(address, expr);
     }

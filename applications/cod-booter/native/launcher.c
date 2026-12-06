@@ -200,6 +200,10 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: type application nesting exceeds the parser limit\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 74)
         fputs(": error: a required type parameter cannot follow a defaulted parameter\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 75)
+        fputs(": error: expected val, ref or ptr joined by '|' in the element-mode set\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 76)
+        fputs(": error: duplicate element mode\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 254)
         fputs(": error: a type default can use only earlier type parameters\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 255)

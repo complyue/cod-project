@@ -42,7 +42,7 @@ inline void check_array_element_type(const Type &element, const Location &at) {
 }
 
 inline void check_array_element_layout(const CheckedProgram &program, const CheckedArray &array) {
-  if (array.element.kind == Type::sum && !program.bits_payload(array.element))
+  if (array.storage == PlaceKind::value && array.element.kind == Type::sum && !program.bits_payload(array.element))
     implementation_gap(array.source->at, "regional reference-bearing sum array elements");
   if (program.builder_type(array.element))
     implementation_gap(array.source->at, "storing a lexical text builder in an array");
@@ -291,7 +291,8 @@ namespace cod::language::seed {
 // A member's identity is available while its field recipe is expanding.
 class NominalLayouts {
   using Family = std::pair<Type::Kind, size_t>;
-  using Key = std::pair<Family, std::vector<std::pair<Type::Kind, size_t>>>;
+  using Argument = std::tuple<Type::Kind, size_t, ElementMode>;
+  using Key = std::pair<Family, std::vector<Argument>>;
 
 public:
   using Members = std::map<Key, size_t>;
@@ -311,7 +312,7 @@ private:
   };
 
   Type expand_type(Type type, std::span<const Type> arguments, Expansion &draft, const Location &at, size_t depth) {
-    if (type.kind == Type::parameter) return arguments[type.identity];
+    if (type.kind == Type::parameter) return apply_element_mode(arguments[type.identity], type.element_mode);
     if (!nominal_application(type)) return type;
     if (depth == expansion_limit) implementation_gap(at, "growing generic data layout");
     const auto &source = program_.type_family(type);
@@ -321,27 +322,36 @@ private:
         name += " (canonical " + source.at.filename() + "::" + source.name + ")";
       fail(at, "wrong number of type arguments for " + name);
     }
-    if (type.name != source.name) type.name = source.name;
-
     const Family family{type.kind, type.identity};
     Key key{family, {}};
     key.second.reserve(type.parameters.size());
-    for (auto &argument : type.parameters) {
+    for (size_t slot = 0; slot < type.parameters.size(); ++slot) {
+      auto &argument = type.parameters[slot];
       argument = expand_type(std::move(argument), arguments, draft, at, depth + 1);
+      const auto modes = source.type_parameters[slot].element_modes;
+      const auto mode = concrete_element_mode(argument.element_mode);
+      if (modes ? !(modes & element_mode_bit(mode)) : argument.element_mode != ElementMode::unspecified) {
+        auto family = "'" + type.name + "'";
+        if (type.name != source.name) family += " (canonical " + source.at.filename() + "::" + source.name + ")";
+        fail(at, "type parameter '" + source.type_parameters[slot].name + "' of " + family +
+                 " does not admit the '" + std::string(element_mode_name(mode)) + "' element mode");
+      }
+      if (mode == ElementMode::value) argument.element_mode = ElementMode::unspecified;
       if (!scalar_type(argument) && argument.kind != Type::product && argument.kind != Type::sum &&
           argument.kind != Type::array && !(&source == &intrinsic_array_family() && text_type(argument)))
         implementation_gap(at, "generic data needs a concrete scalar or nominal type argument");
-      key.second.emplace_back(argument.kind, argument.identity);
+      key.second.emplace_back(argument.kind, argument.identity, argument.element_mode);
     }
+    type.name = source.name;
     const auto name = type_name(type);
     const auto kind = type.kind == Type::array_application ? Type::array :
         type.kind == Type::sum_application ? Type::sum : Type::product;
     if (const auto found = completed_.find(key); found != completed_.end())
-      return {kind, name, found->second};
+      return apply_element_mode({kind, name, found->second}, type.element_mode);
     if (const auto found = draft.pending.find(key); found != draft.pending.end())
-      return {kind, name, found->second};
+      return apply_element_mode({kind, name, found->second}, type.element_mode);
     if (const auto found = draft.identities.find(key); found != draft.identities.end())
-      return {kind, name, found->second};
+      return apply_element_mode({kind, name, found->second}, type.element_mode);
 
     if (!draft.active_templates.insert(family).second)
       implementation_gap(at, "recursive generic data changes its type arguments");
@@ -352,7 +362,14 @@ private:
     else if (kind == Type::sum) expand_sum(type, draft, depth);
     else expand_product(type, draft, depth);
     draft.active_templates.erase(family);
-    return {kind, name, id};
+    return apply_element_mode({kind, name, id}, type.element_mode);
+  }
+
+  static PlaceKind consume_element_mode(Type &type) {
+    auto mode = std::exchange(type.element_mode, ElementMode::unspecified);
+    if (mode == ElementMode::reference) return PlaceKind::reference;
+    if (mode == ElementMode::pointer) return PlaceKind::pointer;
+    return PlaceKind::value;
   }
 
   void expand_array(const Type &type, Expansion &draft, size_t depth, const Location &use) {
@@ -361,8 +378,11 @@ private:
     const auto &at = intrinsic ? use : declaration.source->at;
     auto &array = draft.arrays.emplace_back(CheckedArray{declaration.source, {}, {}, type});
     array.index = expand_type(declaration.index, type.parameters, draft, at, depth + 1);
+    if (array.index.element_mode != ElementMode::unspecified)
+      fail(at, "an array index domain cannot carry an element mode");
     check_array_index(array.index, at);
     array.element = expand_type(declaration.element, type.parameters, draft, at, depth + 1);
+    array.storage = consume_element_mode(array.element);
     if (!intrinsic || !text_type(array.element)) check_array_element_type(array.element, at);
   }
 
@@ -371,7 +391,11 @@ private:
     fields.reserve(recipe.size());
     for (const auto &field : recipe) {
       auto member = expand_type(field.type, type.parameters, draft, field.source->at, depth + 1);
-      const bool value = field.storage == PlaceKind::value;
+      const auto element = consume_element_mode(member);
+      if (element != PlaceKind::value && field.storage != PlaceKind::value)
+        implementation_gap(field.source->at, "an explicit field mode on a reference element parameter");
+      const auto storage = element == PlaceKind::value ? field.storage : element;
+      const bool value = storage == PlaceKind::value;
       const bool abstract_capture = type.kind == Type::product_application &&
           member.kind == Type::abstract_type && field.storage == PlaceKind::reference && field.source->fixed_binding;
       if (!scalar_type(member) && member.kind != Type::product && member.kind != Type::sum &&
@@ -380,7 +404,7 @@ private:
             ? "generic sum payload requires a finite bits value"
             : value ? "generic inline field requires a finite bits payload"
                     : "generic reference field requires an admitted concrete target");
-      fields.push_back({field.source, std::move(member), field.storage});
+      fields.push_back({field.source, std::move(member), storage});
     }
   }
 
