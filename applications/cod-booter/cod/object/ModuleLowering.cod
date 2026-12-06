@@ -23,7 +23,8 @@ using "./../semantics/OperandChecking.cod" { arm_result_mode, case_item_status, 
 using "./NativeCommands.cod" { host_arguments, host_argument_count, host_argument_at, host_process_exit, host_path, host_working_directory, actor_completion, request_actor_completion,
     pending_actor_completion, called_actor_completion };
 using "./../syntax/ParserStorage.cod" { earlier_region_option, ExprPayload { IndexSelection } };
-using "./../semantics/NameResolution.cod" { checked_direct_invocation, selected_indexed_call, selected_indexed_transfer, next_written_argument };
+using "./../semantics/NameResolution.cod" { checked_direct_invocation, selected_indexed_call, invocation_argument_order, first_written_argument, next_written_argument,
+    ArgumentOrder, ArgumentOrder { FormalArgumentOrder } };
 using "./../semantics/OperandChecking.cod" {
     observes_host_argument_count, observes_host_argument_item, observed_host_path, unentered_host_callable,
 };
@@ -1094,9 +1095,9 @@ func write_storage_owner_view(code:NativeCommands in C, plan:NativePlan in P,
 
 func prepare_arguments(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
                        facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
-                       plan:NativePlan in P, state:LoweringState in R, first:UInt64, indexed_transfer:bool) -> void
+                       plan:NativePlan in P, state:LoweringState in R, first:UInt64, order:ArgumentOrder) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
-    val argument <- first;
+    val argument <- first_written_argument(links, first, order);
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
     val actual <- no_node();
     for (unused in 0:UInt64 .. syntax_len(nodes)) {
@@ -1107,7 +1108,7 @@ func prepare_arguments(nodes:const ExprNodes in N, names:const NameBindings in B
         };
         actual <- entry.item;
         prepare_argument(nodes, names, links, interfaces, facts, sites, code, plan, state, argument, actual);
-        argument <- next_written_argument(links, first, argument, indexed_transfer);
+        argument <- next_written_argument(links, first, argument, order);
     };
 }
 
@@ -2243,7 +2244,7 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
         return
     };
     prepare_arguments(nodes, names, links, interfaces, facts, sites, code, plan, state, first_argument,
-        selected_indexed_transfer(links, at));
+        invocation_argument_order(nodes, links, state.syntax_used, at));
     if (!state.live || plan.diagnostic != 0:UInt8) return;
     if (facts[at].selector_slice_callee != no_node()) {
         invoke_selector_dispatch(links, facts, code, plan, state, at, first_argument);
@@ -6125,7 +6126,7 @@ func lower_raise_value(nodes:const ExprNodes in N, names:const NameBindings in B
         if (!state.live || plan.diagnostic != 0:UInt8) return;
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, domain)
     } else {
-        prepare_arguments(nodes, names, links, interfaces, facts, sites, code, plan, state, first, false)
+        prepare_arguments(nodes, names, links, interfaces, facts, sites, code, plan, state, first, FormalArgumentOrder:ArgumentOrder)
     };
     if (!state.live || plan.diagnostic != 0:UInt8) return;
     val source_offset <- syntax_first(nodes, state.syntax_used, at);
@@ -8790,7 +8791,7 @@ func lower_scoped_behave(nodes:const ExprNodes in N, names:const NameBindings in
     if (symbol_site == no_node()) { plan.diagnostic <- invalid_native_module(); return };
     val pinned <- new_slot(plan);
     emit(code, plan, load_target(), pinned, procedure_cell(code, plan, state, symbol_site));
-    prepare_arguments(nodes, names, links, interfaces, facts, sites, code, plan, state, first, false);
+    prepare_arguments(nodes, names, links, interfaces, facts, sites, code, plan, state, first, FormalArgumentOrder:ArgumentOrder);
     if (!state.live || plan.diagnostic != 0:UInt8) return;
     emit(code, plan, pass_argument(), pinned, 0:UInt64);
     val argument <- first;
@@ -9521,7 +9522,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 _ -> {}
             }
         };
-        prepare_arguments(nodes, names, links, interfaces, facts, sites, code, plan, state, argument, false);
+        prepare_arguments(nodes, names, links, interfaces, facts, sites, code, plan, state, argument, FormalArgumentOrder:ArgumentOrder);
         if (state.live && plan.diagnostic == 0:UInt8) {
             if (names[at].repeated_defer) {
                 register_repeated_action(links, code, plan, state, at, argument,

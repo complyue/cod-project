@@ -5,7 +5,7 @@ using "./../syntax/ParserStorage.cod" {
 };
 using "./../SourceStorage.cod" SourceBytes;
 using "./../SourceAccess.cod" same_bytes;
-using "./../syntax/Lexer.cod" { indexed_operator, IndexedOperator, IndexedOperator { NoIndexedOperator }, same_resource_name };
+using "./../syntax/Lexer.cod" { indexed_operator, IndexedOperator, IndexedOperator { NoIndexedOperator }, same_resource_name, source_spelling_is };
 using "./../syntax/ParserStorage.cod" {
     ExprNodes, len as syntax_len, no_node, selected_resource_name,
     ModuleSelectionSites, inspect_module_selection, BulkSelectionSites, inspect_bulk_selection,
@@ -138,6 +138,30 @@ export func find_selected_name(
     for (index in 0:UInt64 .. used) {
         if (selected_name_matches(selections, used, index, revision, source,
             catalog, graph, graph_used, first, past, indexed)) return index
+    };
+    return no_node()
+}
+
+# A syntax-selected library operation has a fixed spelling and uses the
+# same local resource selection as a source-written name.
+export func find_selected_literal_name(
+    selections:const CheckedSelections in F, used:UInt64, revision:UInt64,
+    source:const SourceBytes in S, catalog:const SourceBytes in B, graph:const SourceBytes in G,
+    graph_used:UInt64, name:const String in K)
+    -> UInt64 where {const owner F, const owner S, const owner B, const owner G, const owner K} {
+    if (used > selections.size || graph_used > graph.size) return no_node();
+    for (index in 0:UInt64 .. used) {
+        if (case selections[index] of {
+            SelectedResource { val origin <- revision, val spelling <- local, val verb <- mode, } -> {
+                origin == revision && verb != ReexportResource && (case spelling of {
+                    SourceSpelling { val range <- span, } -> source_spelling_is(source, range.first, range.past, name);
+                    CatalogSpelling { val range <- span, } -> source_spelling_is(catalog, range.first, range.past, name);
+                    GraphSpelling { val range <- span, } ->
+                        range.past <= graph_used && source_spelling_is(graph, range.first, range.past, name)
+                })
+            };
+            UnpublishedSelection -> false
+        }) return index
     };
     return no_node()
 }

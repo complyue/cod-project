@@ -1,6 +1,6 @@
 using "./../syntax/ParserStorage.cod" { BinarySites, inspect_binary,
     BinarySyntax { IdentityBinary }, ComparisonRelation { Equal, Unequal } };
-using "./../syntax/ParserStorage.cod" { AstRow, integer_type_first, integer_type_past, arithmetic_operator_at };
+using "./../syntax/ParserStorage.cod" { AstRow, integer_type_first, integer_type_past, arithmetic_operator_at, contains_name_syntax, collection_membership_call };
 using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ExportRow, checked_aggregate_storage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord }, SourceWriter { AggregateWriter }, InterfacePayload { ArithmeticFamily } };
 using "./../syntax/ParserStorage.cod" ResourceNature { OrdinaryResource };
 using "./../SourceStorage.cod" SourceBytes;
@@ -16,9 +16,9 @@ using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./../syntax/ParserStorage.cod" ArithmeticOperation { Addition };
 using "./../graph/ModuleExportStorage.cod" { arithmetic_family_interface, named_value_family_interface };
 using "./../graph/ModuleExports.cod" { arithmetic_family_shape, named_value_family_shape };
-using "./../graph/ModuleExports.cod" lookup_failure_export;
+using "./../graph/ModuleExports.cod" { lookup_failure_export, find_selected_literal_name };
 using "./../syntax/ParserStorage.cod" ExprPayload {
-    IntegerLiteral, TypedIntegerLiteral, DecimalLiteral, NameReference, Call, EmptyCall, PrecedingArithmetic, PrecedingNamedMethod,
+    IntegerLiteral, TypedIntegerLiteral, DecimalLiteral, NameReference, ContainsName, Call, EmptyCall, PrecedingArithmetic, PrecedingNamedMethod,
     ReturnValue, ReturnVoid, BlockSyntax, ScopeSyntax,
     SymbolReference, SymbolicInvocation, HereInvocation, HereSupply, NamedArgument, ContinueValue, ContinueVoid, BreakValue, BreakVoid, RangeLoop, BoundedRangeExpression, SliceExpression,
     Parenthesized, Transfer, Rebind, InitializerTransfer, InitializerRebind, NamedConstruction, ManagedConstruction,
@@ -368,9 +368,25 @@ func mark_shallow_spare_selector(source:const SourceBytes in S, nodes:const Expr
     }
 }
 
-export func next_written_argument(work:const NameWork in W, first:UInt64, current:UInt64, indexed_transfer:bool)
+export enum ArgumentOrder:UInt8 { FormalArgumentOrder, IndexedTransferArgumentOrder, MembershipArgumentOrder, }
+
+export func invocation_argument_order(nodes:const ExprNodes in N, work:const NameWork in W, used:UInt64, at:UInt64)
+    -> ArgumentOrder where {const owner N, const owner W} {
+    if (collection_membership_call(nodes, used, at)) return MembershipArgumentOrder:ArgumentOrder;
+    if (selected_indexed_transfer(work, at)) return IndexedTransferArgumentOrder:ArgumentOrder;
+    return FormalArgumentOrder:ArgumentOrder
+}
+
+export func first_written_argument(work:const NameWork in W, first:UInt64, order:ArgumentOrder)
     -> UInt64 where {const owner W} {
-    if (!indexed_transfer) return work[current].next;
+    if (order == (MembershipArgumentOrder:ArgumentOrder) && first != no_node()) return work[first].next;
+    return first
+}
+
+export func next_written_argument(work:const NameWork in W, first:UInt64, current:UInt64, order:ArgumentOrder)
+    -> UInt64 where {const owner W} {
+    if (order == (FormalArgumentOrder:ArgumentOrder)) return work[current].next;
+    if (order == (MembershipArgumentOrder:ArgumentOrder)) return if (current == first) { no_node() } else { first };
     val input <- work[first].next;
     val index <- work[input].next;
     if (current == first) return index;
@@ -973,58 +989,74 @@ export func project_module_selection_candidates(
     val indexed_transfer <- no_node();
     val indexed_transfer_projected <- false;
     val indexed_name <- NoIndexedOperator:IndexedOperator;
+    val contains <- no_node();
+    val contains_projected <- false;
     for (at in 0:UInt64 .. tree.used) {
         work[at].module_selection <- no_node();
         work[at].module_kind <- 0:UInt8;
         work[at].module_scalar <- 0:UInt8;
-        indexed_name <- if (indexed_read_name_syntax(nodes, tree.used, at)) { IndexedReadOperator }
-            else { if (indexed_transfer_name_syntax(nodes, tree.used, at)) { IndexedTransferOperator } else { NoIndexedOperator } };
-        if (indexed_name != NoIndexedOperator) {
-            if (indexed_name == IndexedReadOperator) {
-                if (!indexed_projected) {
-                    indexed <- find_selected_name(selections, selected_used, tree.revision,
-                        source, catalog, graph, graph_used, 0:UInt64, 0:UInt64, indexed_name);
-                    (indexed_projected <- true):void
-                };
-                (candidate <- indexed):void
-            } else {
-                if (!indexed_transfer_projected) {
-                    indexed_transfer <- find_selected_name(selections, selected_used, tree.revision,
-                        source, catalog, graph, graph_used, 0:UInt64, 0:UInt64, indexed_name);
-                    (indexed_transfer_projected <- true):void
-                };
-                (candidate <- indexed_transfer):void
+        if (contains_name_syntax(nodes, tree.used, at)) {
+            if (!contains_projected) {
+                contains <- find_selected_literal_name(selections, selected_used, tree.revision,
+                    source, catalog, graph, graph_used, "contains");
+                (contains_projected <- true):void
             };
-            if (candidate != no_node()) {
-                kind <- checked_lexical_selection_kind(selections, selected_used, candidate, tree.revision, tree.used);
+            if (contains != no_node()) {
+                kind <- checked_lexical_selection_kind(selections, selected_used, contains, tree.revision, tree.used);
                 if (kind == 0:UInt8) return at;
-                work[at].module_selection <- candidate;
+                work[at].module_selection <- contains;
                 (work[at].module_kind <- kind):void
-            }
-        } else { if (name_syntax(nodes, tree.used, at) != NotAName || named_operator_at(nodes, at) != no_node() ||
-            integer_type_first(nodes, at) != no_node()) {
-            first <- spelling_start(nodes, at);
-            past <- spelling_end(source, nodes, at);
-            if (first >= past || past > source.size) return at;
-            candidate <- find_selected_name(selections, selected_used, tree.revision,
-                source, catalog, graph, graph_used, first, past, NoIndexedOperator);
-            if (candidate != no_node()) {
-                kind <- checked_lexical_selection_kind(selections, selected_used, candidate, tree.revision, tree.used);
-                if (kind == 0:UInt8) return at;
-                work[at].module_selection <- candidate;
-                work[at].module_kind <- kind;
-                if (kind == scalar_type_export()) {
-                    case selections[candidate] of {
-                        SelectedResource { val shape <-, val origin <- defining_module, val identity <-, } -> {
-                            scalar_identity <- shape;
-                            if (origin != 0:UInt64 || identity != scalar_identity || !builtin_type_kind(shape)) return at;
-                            (work[at].module_scalar <- shape):void
-                        };
-                        (_) -> { return at; };
+            };
+        } else {
+            indexed_name <- if (indexed_read_name_syntax(nodes, tree.used, at)) { IndexedReadOperator }
+                else { if (indexed_transfer_name_syntax(nodes, tree.used, at)) { IndexedTransferOperator } else { NoIndexedOperator } };
+            if (indexed_name != NoIndexedOperator) {
+                if (indexed_name == IndexedReadOperator) {
+                    if (!indexed_projected) {
+                        indexed <- find_selected_name(selections, selected_used, tree.revision,
+                            source, catalog, graph, graph_used, 0:UInt64, 0:UInt64, indexed_name);
+                        (indexed_projected <- true):void
+                    };
+                    (candidate <- indexed):void
+                } else {
+                    if (!indexed_transfer_projected) {
+                        indexed_transfer <- find_selected_name(selections, selected_used, tree.revision,
+                            source, catalog, graph, graph_used, 0:UInt64, 0:UInt64, indexed_name);
+                        (indexed_transfer_projected <- true):void
+                    };
+                    (candidate <- indexed_transfer):void
+                };
+                if (candidate != no_node()) {
+                    kind <- checked_lexical_selection_kind(selections, selected_used, candidate, tree.revision, tree.used);
+                    if (kind == 0:UInt8) return at;
+                    work[at].module_selection <- candidate;
+                    (work[at].module_kind <- kind):void
+                }
+            } else { if (name_syntax(nodes, tree.used, at) != NotAName || named_operator_at(nodes, at) != no_node() ||
+                integer_type_first(nodes, at) != no_node()) {
+                first <- spelling_start(nodes, at);
+                past <- spelling_end(source, nodes, at);
+                if (first >= past || past > source.size) return at;
+                candidate <- find_selected_name(selections, selected_used, tree.revision,
+                    source, catalog, graph, graph_used, first, past, NoIndexedOperator);
+                if (candidate != no_node()) {
+                    kind <- checked_lexical_selection_kind(selections, selected_used, candidate, tree.revision, tree.used);
+                    if (kind == 0:UInt8) return at;
+                    work[at].module_selection <- candidate;
+                    work[at].module_kind <- kind;
+                    if (kind == scalar_type_export()) {
+                        case selections[candidate] of {
+                            SelectedResource { val shape <-, val origin <- defining_module, val identity <-, } -> {
+                                scalar_identity <- shape;
+                                if (origin != 0:UInt64 || identity != scalar_identity || !builtin_type_kind(shape)) return at;
+                                (work[at].module_scalar <- shape):void
+                            };
+                            (_) -> { return at; };
+                        }
                     }
                 }
-            }
-        } }
+            } }
+        }
     };
     return no_node()
 }
@@ -1085,6 +1117,17 @@ func lookup(source:const SourceBytes in S, nodes:const ExprNodes in N, work:cons
         if (same_name(source, nodes, name, candidate)) return candidate;
     };
     return no_node();
+}
+
+func lookup_literal(source:const SourceBytes in S, nodes:const ExprNodes in N, work:const NameWork in W,
+    name:const String in K, past:UInt64) -> UInt64 where {const owner S, const owner N, const owner W, const owner K} {
+    val candidate <- no_node();
+    for (offset in 0:UInt64 .. past) {
+        candidate <- work[past - offset - 1:UInt64].active;
+        if (source_spelling_is(source, spelling_start(nodes, candidate), spelling_end(source, nodes, candidate), name))
+            return candidate
+    };
+    return no_node()
 }
 
 func reject_protected_name(work:NameWork in W, state:NameState in R, name:UInt64, local:UInt64)
@@ -1237,7 +1280,13 @@ func dbmr_publish_spelling(source:const SourceBytes in S, nodes:const ExprNodes 
 func resolve_value(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
                     work:const NameWork in W, state:NameState in R, name:UInt64, symbolic:bool, region_receiver:bool) -> void
     where {const owner S, const owner N, owner B, const owner W, owner R} {
-    val found <- lookup(source, nodes, work, name, 0:UInt64, state.used);
+    resolve_bound_value(source, nodes, bindings, work, state, name,
+        lookup(source, nodes, work, name, 0:UInt64, state.used), symbolic, region_receiver)
+}
+
+func resolve_bound_value(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
+    work:const NameWork in W, state:NameState in R, name:UInt64, found:UInt64, symbolic:bool, region_receiver:bool) -> void
+    where {const owner S, const owner N, owner B, const owner W, owner R} {
     if (found == no_node()) {
         if (select_on_lexical_miss(bindings, work, state, name,
             if (symbolic) { (SelectedSymbol:ModuleNameUse) } else { (SelectedValue:ModuleNameUse) }, symbolic)) {
@@ -4593,6 +4642,11 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                         return
                     };
                     resolve_preceding_method(source, nodes, bindings, work, state, at, name.index);
+                    return
+                };
+                ContainsName -> {
+                    resolve_bound_value(source, nodes, bindings, work, state, at,
+                        lookup_literal(source, nodes, work, "contains", state.used), false, false);
                     return
                 };
                 (NameReference) -> {
