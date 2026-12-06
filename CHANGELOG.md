@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Reuse validation of an assembled package suffix
+
+<a id="k-package-suffix-validation-20261206"></a>
+**K-PACKAGE-SUFFIX-VALIDATION-20261206.** The [commissioned compiler-work audit](codex://threads/01a2130d-0868-77a2-b8ab-63d5db714619) traced W20 from the [classified request](https://github.com/complyue/cod-project/blob/188e0e5fec89872ea078daa0b584490a348cedba/applications/cod-booter/cod/graph/ModuleGraph.cod#L4361) through [target construction](https://github.com/complyue/cod-project/blob/188e0e5fec89872ea078daa0b584490a348cedba/applications/cod-booter/cod/packages/PackageGraphPaths.cod#L302) to repeated validation. Module graph r114 clears reuse of that evidence for the [exact scoped suffix](applications/cod-booter/docs/ModuleGraph.md#validated-package-suffix). Root-specific geometry, filesystem observations, public join semantics and diagnostic order continue under [P-864](design/DesignAuthorityRegistry.md#p-864).
+
 ## 2026-12-06 — Fit a fixed-layout Reuse request in a generic method
 
 <a id="k-generic-fixed-reuse-fit-20261206"></a>
