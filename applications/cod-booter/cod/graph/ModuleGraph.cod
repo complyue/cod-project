@@ -1196,14 +1196,14 @@ func prepare_graph_aggregate_operands(source:const SourceBytes in S, nodes:const
     names:NameBindings in W, selected:const SelectedExports in V, work:NameWork in W,
     spellings:const SourceBytes in G, spelling_size:UInt64, interfaces:const ModuleInterfaces in G,
     interface_count:UInt64, facts:const AggregateFacts in F, cases:ConstructorCaseFacts in C, views:const SuppliedViews in H,
-    members:const ConcreteMembers in M, module:UInt64, required_site:UInt64 in R,
+    members:const ConcreteMembers in M, module:UInt64, reuse_module:UInt64, required_site:UInt64 in R,
     result:ModuleBindingResult in R, native:bool) -> bool
     where {const owner S, const owner V, owner W, const owner G, const owner F, owner C, const owner H, const owner M, owner R} {
     val used <- result.frontend.tree.used;
     ref expressions = make DeclaredExpressionResult { diagnostic <- 0:UInt8; node <- no_node(); };
     if (!prepare_constructor_cases(source, nodes, names, selected, work, spellings, spelling_size,
         interfaces, interface_count, facts, cases, views, members.products, members.arrays, members.fields, members.imported_fields,
-        members.arguments, module, used, result.frontend.tree.revision,
+        members.arguments, module, reuse_module, used, result.frontend.tree.revision,
         native, required_site, expressions)) {
         binding_diagnostic(nodes, result, module_binding_failed(), expressions.diagnostic, expressions.node);
         return false
@@ -2607,7 +2607,7 @@ func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameB
     where {const owner N, const owner B, const owner E, const owner W, const owner A, owner I, const owner G, owner M, owner V, owner R} {
     ref requests = make GenericConstructionRequests(used, make GenericConstructionRequest {
         first <- no_node(); past <- no_node(); site <- no_node(); owner_site <- no_node();
-        form <- NoConstruction; has_arguments <- false; fitted_target <- false
+        form <- NoConstruction; has_arguments <- false; fitted_target <- false; lexical <- false
     });
     ref construction = make ConstructionSites {
         requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
@@ -2649,7 +2649,8 @@ func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameB
                         (construction.placement == no_node() ||
                          (names[construction.placement].kind == lexical_owner() &&
                           names[construction.placement].declaration == owner_site))) {
-                        (requests[requested].owner_site <- owner_site):void
+                        requests[requested].owner_site <- owner_site;
+                        (requests[requested].lexical <- true):void
                     }
                 } }
             }
@@ -2895,7 +2896,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     ref required_site = make UInt64 { source_call_profile };
     if ((!native || object_cases) && !prepare_graph_aggregate_operands(source, nodes, names, selected, work,
         spellings, spelling_size, published_interfaces, interface_count, aggregate_facts, cases, views,
-        members, progress[0:UInt64].identity, required_site, result, native)) {
+        members, progress[0:UInt64].identity, workspace.reuse_module, required_site, result, native)) {
         delivered <- report_graph_rejection(source, lines, diagnostic, result.stage, result.diagnostic,
             result.frontend.diagnostic_first, result.frontend.diagnostic_past, result.related_first,
             keys, key_first, key_past, run);
@@ -3957,7 +3958,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
         });
         ref work = make NameWork(parsed_tree.used, make NameWorkSlot {
             receiver_import <- NoReceiverCallables;
-            effect_prefix <- no_node();
+            effect_prefix <- no_node(); lexical_root_link <- no_node();
             case_schema_prepared <- false; declaring_sum <- no_node();
             enclosing_case_arm <- no_node(); membership_guard <- no_node(); arm_case <- no_node();
             sum_loan_formals <- false; value_product_signature <- false; published_extent_function <- false;

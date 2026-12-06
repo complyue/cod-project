@@ -48,7 +48,7 @@ data RecipeRanges {
 export enum GenericConstructionForm:UInt8 { NoConstruction, ByInitializer, ByConstructor, ByAdaptedInitializer, ByConstructionOwner, }
 export data GenericConstructionRequest {
     first:UInt64, past:UInt64, site:UInt64, owner_site:UInt64,
-    form:GenericConstructionForm, has_arguments:bool, fitted_target:bool,
+    form:GenericConstructionForm, has_arguments:bool, fitted_target:bool, lexical:bool,
 }
 export array GenericConstructionRequests[UInt64]:GenericConstructionRequest;
 
@@ -748,6 +748,10 @@ func check_null_initializer(rows:const ModuleInterfaces in I, published:UInt64, 
             _ -> {}
         }
     };
+    if (member.root_schema != no_node()) {
+        if (member.root_member == no_node()) return 164:UInt8;
+        (writes[member.root_member] <- true):void
+    };
     field <- member.first_field;
     for (ordinal in 0:UInt64 .. member.field_count) {
         if (field == no_node() || !writes[field]) return 164:UInt8;
@@ -790,7 +794,7 @@ func apply_constructor_requests(local:const ModuleInterfaces in L, local_count:U
     for (at in 0:UInt64 .. requests.size) {
         product <- selected[at];
         if (product != no_node() && !checked[product] && members.products[product].constructor != no_node() &&
-            members.products[product].root_schema == no_node() &&
+            (members.products[product].root_schema == no_node() || requests[at].lexical) &&
             (requests[at].fitted_target || (requests[at].form == (ByConstructor:GenericConstructionForm) &&
                 construction_problem(requests[at], members.products[product].constructor) == 0:UInt8))) {
             code <- if (members.products[product].module == module) {
@@ -799,7 +803,9 @@ func apply_constructor_requests(local:const ModuleInterfaces in L, local_count:U
                 check_null_initializer(imported, imported_count, members, product, writes)
             };
             if (code == 0:UInt8 && object_layout &&
-                members.products[product].field_count != members.products[product].object_words) {
+                members.products[product].field_count +
+                    (if (members.products[product].root_schema != no_node()) { 1:UInt64 } else { 0:UInt64 }) !=
+                    members.products[product].object_words) {
                 (code <- 164:UInt8):void
             };
             members.products[product].initializer_problem <- code;
@@ -809,7 +815,8 @@ func apply_constructor_requests(local:const ModuleInterfaces in L, local_count:U
             site <- requests[at].site;
             adapted <- requests[at].form == (ByAdaptedInitializer:GenericConstructionForm);
             constructing <- requests[at].form == (ByConstructionOwner:GenericConstructionForm);
-            if (!constructing && (members.products[product].root_schema != no_node()) != adapted) {
+            if (!constructing && (members.products[product].root_schema != no_node()) != adapted &&
+                !(requests[at].lexical && requests[at].form == (ByConstructor:GenericConstructionForm))) {
                 (report.diagnostic <- 157:UInt8):void;
                 (report.node <- site):void;
                 return false
@@ -826,7 +833,8 @@ func apply_constructor_requests(local:const ModuleInterfaces in L, local_count:U
                     return false
                 };
                 (views[site] <- make PreparedGenericConstruction {
-                    owner_site <- requests[at].owner_site; member <- product; null_fields <- members.products[product].field_count
+                    owner_site <- requests[at].owner_site; member <- product; null_fields <- members.products[product].field_count;
+                    capture_root <- members.products[product].root_schema != no_node()
                 }):void
             }
         }

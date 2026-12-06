@@ -342,6 +342,8 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: no such initializer field in the selected construction\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 176)
         fputs(": error: no such root field in the selected region schema\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 236)
+        fputs(": error: placement requires an initialized matching reference root declared in the selected lexical owner\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 234)
         fputs(": error: placement already initializes this fixed field\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 235)

@@ -1,3 +1,4 @@
+using "./CaseSchemas.cod" ConstructorCaseFact { LexicalProductRoot };
 using "reuse/vector" { vector };
 using "./NameResolution.cod" { layout_nbytes_spelling, layout_alignment_spelling, shallow_spare_selector };
 using "./../NativeLLVM.cod" { llvm_decimal_bits, llvm_exact_integer_float, llvm_widen_binary32 };
@@ -3925,7 +3926,8 @@ func check_fitted_initializer(nodes:const ExprNodes in N, names:const NameBindin
         if (init.arguments != no_node()) return wrong_argument_count();
         val member <- facts[destination].identity;
         if (member >= products.size || products[member].initializer_problem != 0:UInt8 ||
-            products[member].field_count == 0:UInt64) return unsupported_product_layout();
+            products[member].root_schema != no_node() || products[member].field_count == 0:UInt64)
+            return unsupported_product_layout();
         set_fact(facts, at, generic_member_loan(), borrowed_ref(), facts[destination].owner, member, 0:UInt8);
         facts[at].selection <- at;
         return 0:UInt8
@@ -17799,8 +17801,18 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 };
                 return array_problem
             };
-            PreparedGenericConstruction { val owner_site <-, val member <-, } -> {
+            PreparedGenericConstruction { val owner_site <-, val member <-, val capture_root <-, } -> {
                 if (owner_site >= used) return unproved_owner();
+                if (capture_root) {
+                    if (at >= cases.size || !(case cases[at] of {
+                        LexicalProductRoot { val binding <-, val module <-, val identity <-, val readonly <-, } ->
+                            binding < at && facts[binding].owner == owner_site &&
+                            facts[binding].identity_module == module && facts[binding].identity == identity &&
+                            facts[binding].reception == borrowed_ref() && facts[binding].target_presence == present_target() &&
+                            facts[binding].reservation == no_node() && (readonly || facts[binding].target_readonly == 0:UInt8);
+                        _ -> false
+                    })) return unproved_owner()
+                };
                 if (owner_site != names[at].scope) {
                     if (owner_site >= at || region_placement_access(nodes, owner_site) == NotRegionHolder)
                         return unproved_owner();

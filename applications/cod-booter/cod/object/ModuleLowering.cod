@@ -45,7 +45,7 @@ using "./AggregateObjectPlan.cod" {
     ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity,
     ObjectAggregateOperation {
         EraseBoundedPlace, EraseRegionalArray, RetireRegionalArray, InitializeStoredExtent, ProjectStoredExtent,
-        NoObjectAggregateOperation, ConstructNullFields, InitializeFittedNullFields, InitializeFittedArray, ConstructBits, ConstructRegionalScalar, AcquireRegion, WorkspaceRegionLimitValue,
+        NoObjectAggregateOperation, ConstructNullFields, ConstructCapturedNullRecord, InitializeFittedNullFields, InitializeFittedArray, ConstructBits, ConstructRegionalScalar, AcquireRegion, WorkspaceRegionLimitValue,
         BindRegion, TransferRegion,
         ReceiveRegionParameter, BorrowConstructingRegion, ReturnRegionHolder, ReceiveProtectedRegion, ProjectRegionRoot, InitializeRegionRoot, InitializeRegionLocal,
         SumConstructorEntry, SumConstructorField, SumConstructorArgument, CallSumConstructor,
@@ -7588,6 +7588,27 @@ func initialize_null_fields(code:NativeCommands in C, plan:NativePlan in P,
     };
 }
 
+func lower_captured_null_fields(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
+    destination:UInt64, words:UInt64, root:UInt64, offset:UInt64) -> void
+    where {const owner F, owner C, owner P} {
+    emit(code, plan, allocate_words(), destination, words);
+    val field <- new_slot(plan);
+    val tag <- new_slot(plan);
+    val zero <- new_slot(plan);
+    command(code, plan, offset_address(), field, destination, offset, 0:UInt64);
+    emit(code, plan, store_target(), field, slot(root));
+    command(code, plan, offset_address(), field, destination, offset + 1:UInt64, 0:UInt64);
+    command(code, plan, concrete_type_word(), tag, facts[root].identity_module, facts[root].identity, 0:UInt64);
+    emit(code, plan, store_target(), field, tag);
+    emit(code, plan, word_constant(), zero, 0:UInt64);
+    for (word in 0:UInt64 .. words) {
+        if (word != offset && word != offset + 1:UInt64) {
+            command(code, plan, offset_address(), field, destination, word, 0:UInt64);
+            emit(code, plan, store_target(), field, zero)
+        }
+    }
+}
+
 func lower_fitted_null_fields(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
     destination:UInt64, controller:UInt64, count:UInt64) -> void where {owner C, owner P, owner R} {
     val width <- new_slot(plan);
@@ -9008,6 +9029,10 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
             ConstructNullFields { val count <-, } -> {
                 lower_null_fields(code, plan, state, slot(at), count, facts[at].allocation_owner,
                     syntax_first(nodes, state.syntax_used, at));
+                return
+            };
+            ConstructCapturedNullRecord { val words <-, val root <-, val offset <-, } -> {
+                lower_captured_null_fields(facts, code, plan, slot(at), words, root, offset);
                 return
             };
             ConstructRegionalScalar { val bytes <-, val initializer <-, val reuser <-, } -> {
