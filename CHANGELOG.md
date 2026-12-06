@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Retain an invalid filesystem component until path use
+
+<a id="h-invalid-path-component-20261206"></a>
+**H-INVALID-PATH-COMPONENT-20261206.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) requested an invalid alternative carrying the input and a precise explanation, with the rule “解析不抛错，尝试去用时抛错”. The user delegated field naming. D-30r57 retains the [previous valid component cases](https://github.com/complyue/cod-project/blob/a4bcf5b2aac119a41b2a454fa280c0c7fd6446a6/design/CollectionsAndBuiltinContainers.md#filesystem-paths) and adds `InvalidPathComponent { spelling, reason, byte_offset }`. The checked library exception arises when an operation needs a usable path step. [P-877](design/DesignAuthorityRegistry.md#p-877) and module graph r115 cover the parser’s caller-owned result and the diagnostic after input scratch reuse.
+
 ## 2026-12-06 — Check the Reuse manager captured by each booter call
 
 <a id="k-booter-captured-manager-coverage-20261206"></a>
