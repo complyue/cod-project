@@ -78,10 +78,10 @@ export data ConstructorCaseFact =
         array_member:UInt64, value_type:DeclaredType, count:UInt64,
     } |
     DirectCaseSubject { expression:UInt64, formal:UInt64, count:UInt64, } |
-    ValueCaseSubject { expression:UInt64, value_type:DeclaredType, count:UInt64, borrowed:bool, } |
+    ValueCaseSubject { expression:UInt64, value_type:DeclaredType, count:UInt64, borrowed:bool, lexical_only:bool, } |
     FieldLoanCaseSubject { expression:UInt64, receiver:UInt64, count:UInt64, } |
     ReceiptCaseSubject { expression:UInt64, receipt:UInt64, arm:UInt64, count:UInt64, } |
-    CaseSumFormal { definition:UInt64, owner_site:UInt64, readonly:bool, nullable:bool, value_type:DeclaredType, } |
+    CaseSumFormal { definition:UInt64, owner_site:UInt64, readonly:bool, nullable:bool, value_type:DeclaredType, bits:bool, } |
     ConstructedSumLoan { value_type:DeclaredType, } |
     GuardedSumField { receiver:UInt64, guard:UInt64, tag:UInt64, field:UInt64, module:UInt64, value_type:DeclaredType, } |
     ValueProductFormal { definition:UInt64, value_type:DeclaredType, } |
@@ -498,18 +498,22 @@ func prepare_native_here_record_index(nodes:const ExprNodes in N, names:const Na
     return true
 }
 
+func case_aggregate_storage(type:const DeclaredType in T, aggregate:const AggregateFacts in F,
+    interfaces:const ModuleInterfaces in I, published:UInt64) -> AggregateStorage
+    where {const owner T, const owner F, const owner I} {
+    val kind <- type.kind;
+    if (kind != record_type() && kind != sum_type()) return UnprovedAggregate;
+    if (type.defining_module != 0:UInt64)
+        return checked_aggregate_storage(interfaces, published, type.defining_module, type.identity, kind);
+    if (type.identity >= aggregate.size) return UnprovedAggregate;
+    return aggregate[type.identity].storage
+}
+
 func case_bits_type(type:const DeclaredType in T, aggregate:const AggregateFacts in F,
     interfaces:const ModuleInterfaces in I, published:UInt64) -> bool
     where {const owner T, const owner F, const owner I} {
-    val kind <- type.kind;
-    if (kind != record_type() && kind != sum_type()) return false;
-    val storage <- if (type.defining_module == 0:UInt64) {
-        if (type.identity >= aggregate.size) return false;
-        (aggregate[type.identity].storage)
-    } else {
-        checked_aggregate_storage(interfaces, published, type.defining_module, type.identity, kind)
-    };
-    return storage == (CoDBitsAggregate:AggregateStorage) || storage == (CLayoutBitsRecord:AggregateStorage)
+    val storage <- case_aggregate_storage(type, aggregate, interfaces, published);
+    return storage == CoDBitsAggregate || storage == CLayoutBitsRecord
 }
 
 # The caller has already selected a completed aggregate loan formal.
@@ -537,10 +541,11 @@ export func prepare_imported_indexed_loan(nodes:const ExprNodes in N, names:cons
 }
 
 func remember_sum_formal(facts:ConstructorCaseFacts in F, formal:UInt64, definition:UInt64,
-    owner_site:UInt64, readonly:bool, nullable:bool, type:const DeclaredType in T) -> void
+    owner_site:UInt64, readonly:bool, nullable:bool, type:const DeclaredType in T, bits:bool) -> void
     where {owner F, const owner T} {
     facts[formal] <- make CaseSumFormal {
-        definition <- definition; owner_site <- owner_site; readonly <- readonly; nullable <- nullable; value_type <- type
+        definition <- definition; owner_site <- owner_site; readonly <- readonly; nullable <- nullable; value_type <- type;
+        bits <- bits
     };
     return
 }
@@ -980,11 +985,15 @@ func prepare_case_loan_formals(nodes:const ExprNodes in N, names:const NameBindi
                 published, aggregate, views, work, facts, formal, definition, owner_site, binding.readonly, type, used, revision)) {
                 if (first == no_node()) { (first <- formal):void }
             } else {};
-            if (owner_site < used && case_bits_type(type, aggregate, interfaces, published)) {
-                if (type.kind == sum_type()) {
-                    remember_sum_formal(facts, formal, definition, owner_site, binding.readonly, pointer, type);
+            if (owner_site < used && type.kind == sum_type()) {
+                storage <- case_aggregate_storage(type, aggregate, interfaces, published);
+                if (storage == CoDBitsAggregate || (storage == NonBitsAggregate && binding.readonly && !pointer)) {
+                    remember_sum_formal(facts, formal, definition, owner_site, binding.readonly, pointer, type,
+                        storage == CoDBitsAggregate);
                     (work[definition].sum_loan_formals <- true):void
-                } else {
+                }
+            } else {
+                if (owner_site < used && case_bits_type(type, aggregate, interfaces, published)) {
                     required <- if (binding.readonly) { ReadonlyOwnerConstraint } else { WritableOwnerConstraint };
                     if (!pointer && type.kind == record_type() && owner_constraint_syntax(nodes, owner_site) == required) {
                         if (binding.readonly || writable_product) {
@@ -1376,7 +1385,7 @@ func prepare_direct_sum_case(source:const SourceBytes in S, nodes:const ExprNode
     if (declaration >= subject) return case_problem(report, subject, unproved_sum_subject());
     ref sum = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     val nominal <- case facts[declaration] of {
-        CaseSumFormal { val readonly <-, val nullable <-, val type <- value_type, } | readonly && !nullable -> {
+        CaseSumFormal { val readonly <-, val nullable <-, val type <- value_type, val bits <-, } | readonly && !nullable && bits -> {
             sum.kind <- type.kind;
             sum.defining_module <- type.defining_module;
             type.identity
@@ -1812,9 +1821,11 @@ func prepare_borrowed_aggregate_use(nodes:const ExprNodes in N, names:const Name
         }):void;
         return
     };
-    if (interfaces[header].result_kind != sum_type() ||
-        checked_aggregate_storage(interfaces, published, interfaces[header].type_module,
-            interfaces[header].type_identity, sum_type()) != CoDBitsAggregate) return;
+    if (interfaces[header].result_kind != sum_type()) return;
+    val storage <- checked_aggregate_storage(interfaces, published, interfaces[header].type_module,
+        interfaces[header].type_identity, sum_type());
+    if (storage != CoDBitsAggregate && (storage != NonBitsAggregate || interfaces[header].target_readonly == 0:UInt8))
+        return;
     (facts[at] <- make BorrowedSumType {
         value_type <- make DeclaredType {
             kind <- sum_type(); defining_module <- interfaces[header].type_module; identity <- interfaces[header].type_identity
@@ -1879,14 +1890,18 @@ func prepare_value_sum_case(source:const SourceBytes in S, nodes:const ExprNodes
             (type.identity <- interfaces[header:InterfaceRow].type_identity):void
         }
     };
-    if (!case_bits_type(type, aggregate, interfaces, published))
+    val storage <- case_aggregate_storage(type, aggregate, interfaces, published);
+    val lexical_only <- storage == NonBitsAggregate && loan != no_node();
+    if (storage != CoDBitsAggregate && !lexical_only)
         return case_problem(report, subject, unproved_sum_subject());
     ref count = make UInt64 { sum_case_extent(nodes, work, interfaces, published, type, used, revision) };
     if (count == 0:UInt64) return case_problem(report, subject, unproved_sum_subject());
     if (!prepare_case_arms(source, nodes, names, selected, work, spellings, spelling_used,
         interfaces, published, aggregate, facts, at, subject, choice.items, type, used, revision, count, report))
         return false;
-    facts[at] <- make ValueCaseSubject { expression <- subject; value_type <- type; count <- count; borrowed <- loan != no_node() };
+    facts[at] <- make ValueCaseSubject {
+        expression <- subject; value_type <- type; count <- count; borrowed <- loan != no_node(); lexical_only <- lexical_only
+    };
     work[at].case_schema_prepared <- true;
     return true
 }
@@ -2824,8 +2839,8 @@ func prepare_fresh_sum_argument(nodes:const ExprNodes in N, names:const NameBind
         names[input].scope != lexical_owner || checked_ref_argument(nodes, argument))
         return case_problem(report, input, unsupported_bits_construction());
     return case facts[formal] of {
-        CaseSumFormal { val owner_site <-, val readonly <-, val type <- value_type, } -> {
-            if (!readonly || owner_constraint_syntax(nodes, owner_site) != ReadonlyOwnerConstraint)
+        CaseSumFormal { val owner_site <-, val readonly <-, val type <- value_type, val bits <-, } -> {
+            if (!bits || !readonly || owner_constraint_syntax(nodes, owner_site) != ReadonlyOwnerConstraint)
                 return case_problem(report, input, unsupported_bits_construction());
             if (!prepare_bits_construction(nodes, names, selected, work, interfaces, published,
                 facts, input, argument, type, used, revision, report)) return false;
@@ -4597,7 +4612,7 @@ func prepare_indexed_sum_formal_copy(nodes:const ExprNodes in N, names:const Nam
     val source_module <- 0:UInt64;
     val source_identity <- no_node();
     case facts[formal] of {
-        CaseSumFormal { val nullable <-, val value_type <-, } | !nullable -> {
+        CaseSumFormal { val nullable <-, val value_type <-, val bits <-, } | !nullable && bits -> {
             source_module <- value_type.defining_module;
             (source_identity <- value_type.identity):void
         };
@@ -4920,15 +4935,17 @@ func prepare_bits_value_result(nodes:const ExprNodes in N, names:const NameBindi
         ref loan_type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
         if (!describe_type(nodes, names, selected, target, 0:UInt64, revision, used, loan_type))
             return case_problem(report, target, unproved_sum_subject());
+        ref signature = make SignatureSites {
+            previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
+        };
+        if (inspect_signature(nodes, revision, used, result, signature) != BorrowedResultClause)
+            return case_problem(report, result, unsupported_bits_construction());
         if (loan_type.kind == record_type()) {
-            ref signature = make SignatureSites {
-                previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
-            };
-            if (inspect_signature(nodes, revision, used, result, signature) != BorrowedResultClause)
-                return case_problem(report, result, unsupported_bits_construction());
             (facts[definition] <- make BorrowedRecordType { value_type <- loan_type; readonly <- signature.readonly }):void
         } else {
-            if (loan_type.kind != sum_type() || !case_bits_type(loan_type, aggregate, interfaces, published))
+            val storage <- case_aggregate_storage(loan_type, aggregate, interfaces, published);
+            if (loan_type.kind != sum_type() ||
+                (storage != CoDBitsAggregate && (storage != NonBitsAggregate || !signature.readonly)))
                 return case_problem(report, target, unproved_sum_subject());
             (facts[definition] <- make BorrowedSumType { value_type <- loan_type }):void
         };
