@@ -515,6 +515,7 @@ struct CheckedBinding {
   // A fixed binding retains the inline backing of a checked regional array allocation.
   bool regional_inline_array = false;
   bool retained_regional_target = false;
+  bool retained_abstract_target = false;
   bool adaptive_array_target = false;
   bool regional_case_record = false;
   // Rebinding or an exposed binding slot can still require the native slot.

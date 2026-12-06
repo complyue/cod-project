@@ -57,6 +57,7 @@ using "./AggregateObjectPlan.cod" {
 using "./../semantics/OperandChecking.cod" { unsigned_conversion_extent, scalar_representation, unresolved_integer, unresolved_decimal };
 using "./../semantics/OperandChecking.cod" { integer_conversion, enum_assertion_check, predicate_assertion_check, allocation_before_initializers, IntegerConversion { NoIntegerCheck } };
 using "./../semantics/OperandChecking.cod" { membership_plan, discarded_result_mode };
+using "./../semantics/OperandChecking.cod" abstract_root_loan;
 using "./../semantics/OperandChecking.cod" MembershipPlan { KnownNonmember, KnownMember, PresentMember, ConstructorMember, StoredConcreteMember };
 using "./../semantics/OperandChecking.cod" { generic_member_loan, source_sum_target, independent_sum_bits, source_array_loan, source_product_loan, independent_product_bits, received_product, received_sum };
 using "./../semantics/OperandChecking.cod" borrowed_member_result;
@@ -4122,6 +4123,17 @@ func lower_binding(nodes:const ExprNodes in N, names:const NameBindings in B, li
                    plan:NativePlan in P, state:LoweringState in R, at:UInt64, binding:const LocalBindingSites in I) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R, const owner I} {
     val initializer <- binding.initializer;
+    if (facts[at].kind == abstract_root_loan()) {
+        lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, initializer);
+        if (!state.live || plan.diagnostic != 0:UInt8) return;
+        val abstract_owner <- record_controller(facts, code, plan, state, facts[at].owner);
+        if (abstract_owner == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+        val abstract_width <- new_slot(plan);
+        command(code, plan, graph_width(), abstract_width, abstract_owner, 0:UInt64, 0:UInt64);
+        emit(code, plan, allocate_words(), slot(at), 2:UInt64);
+        copy_abstract_selection(code, plan, state, slot(initializer), slot(at), abstract_width);
+        return
+    };
     if (selector_value(facts[at].kind)) {
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, initializer);
         if (!state.live || plan.diagnostic != 0:UInt8) return;
@@ -6994,16 +7006,7 @@ func lower_reference_record(nodes:const ExprNodes in N, names:const NameBindings
         command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
         graph_field_address(code, plan, state, root_slot, slot(at), width, root_offset32, root_offset64);
         if (abstract_root) {
-            val locator_word <- new_slot(plan);
-            val source_tag <- new_slot(plan);
-            val captured_tag <- new_slot(plan);
-            val discriminator <- new_slot(plan);
-            access_graph_edge(code, plan, state, width, slot(root), locator_word, false);
-            command(code, plan, offset_address(), source_tag, slot(root), 1:UInt64, 0:UInt64);
-            emit(code, plan, load_target(), discriminator, source_tag);
-            access_graph_edge(code, plan, state, width, root_slot, locator_word, true);
-            command(code, plan, offset_address(), captured_tag, root_slot, 1:UInt64, 0:UInt64);
-            emit(code, plan, store_target(), captured_tag, discriminator)
+            copy_abstract_selection(code, plan, state, slot(root), root_slot, width)
         } else {
             access_graph_reference(code, plan, state, root_slot, slot(root), controller, width, 0:UInt64, 0:UInt64, false)
         }
@@ -7474,7 +7477,7 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
     val kind <- facts[at].kind;
     if (!scalar_kind(kind) && kind != product_kind() && kind != source_sum_target() &&
         kind != source_product_loan() && kind != generic_member_loan() && kind != source_array_loan() && kind != source_builder_loan() &&
-        kind != typed_raw_target() && !extent_descriptor(kind) && !immutable_text_kind(kind)) {
+        kind != abstract_root_loan() && kind != typed_raw_target() && !extent_descriptor(kind) && !immutable_text_kind(kind)) {
         plan.diagnostic <- native_unsupported();
         return
     };
@@ -7526,7 +7529,7 @@ func lower_group(nodes:const ExprNodes in N, names:const NameBindings in B, link
     if (is_raw_array_element(facts, at) ||
         facts[at].kind == null_literal() || facts[at].kind == source_sum_target() || facts[at].kind == independent_sum_bits() ||
         facts[at].kind == source_product_loan() || facts[at].kind == independent_product_bits() ||
-        facts[at].kind == generic_member_loan() || facts[at].kind == source_array_loan() || facts[at].kind == source_handle_loan() ||
+        facts[at].kind == abstract_root_loan() || facts[at].kind == generic_member_loan() || facts[at].kind == source_array_loan() || facts[at].kind == source_handle_loan() ||
         facts[at].kind == typed_raw_target() || extent_descriptor(facts[at].kind) ||
         selector_value(facts[at].kind) || selector_abstraction(facts[at].kind) || facts[at].selector_field) {
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, inside);
@@ -7594,6 +7597,33 @@ func lower_enum_membership(interfaces:const ModuleInterfaces in I, links:const N
     position(code, plan, state, ready);
 }
 
+# The first word uses the actual owner's graph width, including in a local
+# receipt. Only the second word is always a full-width discriminator.
+func copy_abstract_selection(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    source:UInt64, destination:UInt64, width:UInt64) -> void where {owner C, owner P, owner R} {
+    val locator <- new_slot(plan);
+    val tag <- descriptor_load(code, plan, source, 1:UInt64);
+    access_graph_edge(code, plan, state, width, source, locator, false);
+    access_graph_edge(code, plan, state, width, destination, locator, true);
+    emit(code, plan, store_target(), descriptor_word(code, plan, destination, 1:UInt64), tag)
+}
+
+func lower_abstract_locator(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    operand:UInt64, locator:UInt64) -> UInt64
+    where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
+        owner C, owner P, owner R} {
+    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, operand);
+    if (!state.live || plan.diagnostic != 0:UInt8) return no_node();
+    val controller <- record_controller(facts, code, plan, state, facts[operand].owner);
+    if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return no_node() };
+    val width <- new_slot(plan);
+    command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
+    access_graph_edge(code, plan, state, width, slot(operand), locator, false);
+    return controller
+}
+
 func lower_identity_locator(names:const NameBindings in B, code:NativeCommands in C, plan:NativePlan in P,
     state:const LoweringState in R, operand:UInt64) -> void where {const owner B, owner C, owner P, const owner R} {
     val captured <- captured_place(code, plan, state, operand);
@@ -7610,6 +7640,33 @@ func lower_reference_identity(nodes:const ExprNodes in N, names:const NameBindin
     at:UInt64, binary:const BinarySites in Q) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
         owner C, owner P, owner R, const owner Q} {
+    if (facts[binary.left_operand].kind == abstract_root_loan() &&
+        facts[binary.right_operand].kind == abstract_root_loan()) {
+        val left <- new_slot(plan);
+        val left_owner <- lower_abstract_locator(nodes, names, links, interfaces, facts, sites,
+            code, plan, state, binary.left_operand, left);
+        if (left_owner == no_node()) return;
+        val right <- new_slot(plan);
+        val right_owner <- lower_abstract_locator(nodes, names, links, interfaces, facts, sites,
+            code, plan, state, binary.right_operand, right);
+        if (right_owner == no_node()) return;
+        val relation <- if (binary.relation == Equal) { equal_words() } else { unequal_words() };
+        if (facts[binary.left_operand].owner == facts[binary.right_operand].owner) {
+            command(code, plan, compare_words(), slot(at), left, right, relation);
+            return
+        };
+        val same_owner <- new_slot(plan);
+        val compare <- new_block(plan);
+        val done <- new_block(plan);
+        command(code, plan, compare_words(), same_owner, left_owner, right_owner, equal_words());
+        emit(code, plan, word_constant(), slot(at), if (binary.relation == Equal) { 0:UInt64 } else { 1:UInt64 });
+        command(code, plan, branch_equal(), same_owner, 1:UInt64, compare, done);
+        position(code, plan, state, compare);
+        command(code, plan, compare_words(), slot(at), left, right, relation);
+        finish_block(code, plan, state, done);
+        position(code, plan, state, done);
+        return
+    };
     if (facts[at].selection == no_node()) {
         # The checked operands are named case receipts carrying owner offsets.
         # Read each receipt once. There is no payload address to preserve.

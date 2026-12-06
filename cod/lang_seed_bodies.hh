@@ -1101,6 +1101,7 @@ class BodyExtraction {
     op.view = true;
     op.read_only = binding.read_only;
     op.fixed_binding = binding.fixed;
+    op.regional_storage = binding.retained_abstract_target;
     op.nullable_view = binding.nullable;
     op.readiness = binding.readiness;
     if (binding.nullable) op.targets.insert(null_target);
@@ -2354,7 +2355,9 @@ class BodyExtraction {
         projected.type = source.type;
         return projected;
       }
-      return operand_result(source);
+      auto result = operand_result(source);
+      result.regional_storage = source.type.kind == Type::abstract_type && source.regional_storage;
+      return result;
     }
 
     static void takes_value(const CheckedOperation &value, const Type &to, const Location &at) {
@@ -7207,10 +7210,15 @@ class BodyExtraction {
         } else if (!expr.owner_name.empty() && owner != named_owner(expr.owner_name, expr.at, receiving))
           fail(expr.at, "reference initializer has a different owner from its declaration");
       }
+      const bool abstract_loan = !value && type.kind == Type::abstract_type;
+      if (abstract_loan && (!fixed || receiving || nullable || !initial->regional_storage ||
+                            owner_placement(owner) != OwnerPlacement::region))
+        implementation_gap(input.at, "an abstract reference outside a fixed regional loan");
       const auto local = declare(expr.at, expr.text, type, value,
                                  value ? fixed : expr.read_only || initial->read_only, fixed, owner);
       auto &binding = body_.instance.bindings.at(local.binding);
       binding.nullable = nullable;
+      binding.retained_abstract_target = abstract_loan;
       const bool inline_regional_array = !receiving && initial && type.kind == Type::array &&
           selected_regional_inline_array(input, *initial);
       binding.regional_inline_array = fixed && inline_regional_array;
@@ -8297,7 +8305,7 @@ class BodyExtraction {
       op.type = Type::boolean;
       if (source.type == Type::null_ref) return op;
       const auto &type = source.type;
-      if (type.kind == Type::abstract_type && source.regional_storage && source.product_field) {
+      if (type.kind == Type::abstract_type && source.regional_storage) {
         const auto *required = std::get_if<Type>(&target);
         expect(required && required->kind == Type::product && program.conforms_to(*required, type),
                expr.at, "the stored abstract type test needs a concrete conformer");
@@ -8346,7 +8354,7 @@ class BodyExtraction {
         }
         const auto &type = operand.type;
         expect(scalar_type(type) || inline_aggregate_type(type) || type.kind == Type::array || text_type(type) ||
-               type == Type::null_ref,
+               type == Type::null_ref || (type.kind == Type::abstract_type && operand.regional_storage),
                source.at, "seed needs concrete typed storage or qualified null for this identity comparison");
         op.arguments.push_back({ArgumentMode::borrowed_ptr, operand.type});
         return true;
@@ -8356,6 +8364,10 @@ class BodyExtraction {
         op.type = Type::never;
       } else {
         op.type = prepare(1) ? Type::boolean : Type::never;
+        if (op.type != Type::never && (op.arguments[0].type.kind == Type::abstract_type ||
+                                     op.arguments[1].type.kind == Type::abstract_type))
+          expect(op.arguments[0].type == op.arguments[1].type, expr.at,
+                 "stored abstract identity needs matching abstract types");
       }
       if (op.type == Type::never) bind_bits_result(Type::boolean, op);
       return op;

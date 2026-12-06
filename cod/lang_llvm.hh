@@ -189,6 +189,7 @@ class LLVMEmission {
     llvm::Value *reference_slot = nullptr;
     llvm::Value *direct_place = nullptr;
     std::optional<RegionalLoan> regional_loan = {};
+    llvm::Value *abstract_selection = nullptr;
   };
   std::vector<EmissionBinding> bindings_;
   std::map<size_t, llvm::Value *> owner_identities_;
@@ -4886,10 +4887,12 @@ class LLVMEmission {
     auto *target = load_graph_edge(selected, owner);
     auto *destination = instance_root_slot(schema, address, owner);
     store_graph_edge(destination, owner, target);
-    if (program_->schemas.at(root.schema).fields.at(root.field).type.kind == Type::abstract_type) {
-      auto *tag = b_.CreateLoad(b_.getInt64Ty(), graph_discriminator_address(selected, owner));
-      b_.CreateStore(tag, graph_discriminator_address(destination, owner));
-    }
+    if (program_->schemas.at(root.schema).fields.at(root.field).type.kind == Type::abstract_type)
+      copy_abstract_discriminator(selected, destination, owner);
+  }
+  void copy_abstract_discriminator(llvm::Value *source, llvm::Value *destination, llvm::Value *owner) {
+    auto *tag = b_.CreateLoad(b_.getInt64Ty(), graph_discriminator_address(source, owner));
+    b_.CreateStore(tag, graph_discriminator_address(destination, owner));
   }
   llvm::Value *load_instance_root(llvm::Value *slot, llvm::Value *owner, const Type &type) {
     return graph_target(owner, load_graph_edge(slot, owner), type);
@@ -5287,9 +5290,17 @@ class LLVMEmission {
   }
   llvm::Value *emit_reference_identity(const Expression &expr, bool discard) {
     const auto &fact = checked_.at(&expr);
-    const auto left = prepare_reference(fact.argument(expr, 0));
+    const auto prepare_identity = [&](const Expression &operand) -> SelectedPlace {
+      const auto &selection = checked_.at(&operand);
+      if (selection.type.kind != Type::abstract_type) return prepare_reference(operand);
+      auto *storage = emit_expression(operand, Projection::slot);
+      if (!reachable()) return {};
+      auto *owner = selected_owner(operand);
+      return {load_graph_edge(storage, owner), owner};
+    };
+    const auto left = prepare_identity(fact.argument(expr, 0));
     if (!reachable()) return nullptr;
-    const auto right = prepare_reference(fact.argument(expr, 1));
+    const auto right = prepare_identity(fact.argument(expr, 1));
     if (!reachable()) return nullptr;
     if (discard) return empty_scalar();
 
@@ -5462,6 +5473,15 @@ class LLVMEmission {
     }
     if (binding.type == Type::never)
       return emit_expression(*declaration.children.front(), Projection::value, true);
+    if (auto *destination = bindings_.at(*binding.binding).abstract_selection) {
+      const auto &initializer = *declaration.children.front();
+      auto *source = emit_expression(initializer, Projection::slot);
+      if (!reachable()) return nullptr;
+      auto *owner = selected_owner(initializer);
+      store_graph_edge(destination, owner, load_graph_edge(source, owner));
+      copy_abstract_discriminator(source, destination, owner);
+      return empty_scalar();
+    }
     if (const auto &loan = bindings_.at(*binding.binding).regional_loan) {
       if (loan->type.kind == Type::array && (loan->may_be_direct || loan->shared_slot)) {
         const auto selected = capture_array_place(*declaration.children.front());
@@ -6229,6 +6249,11 @@ class LLVMEmission {
         if (!discard) return pack_address(owner);
         release_result_owner(owner, true);
         return empty_scalar();
+      }
+      if (auto *selection = bindings_.at(*fact.binding).abstract_selection) {
+        if (projection == Projection::slot) return selection;
+        if (discard) return empty_scalar();
+        implementation_gap(expr.at, "reading an abstract loan needs a prepared concrete selection");
       }
       if (projection == Projection::slot) {
         const auto &loan = bindings_.at(*fact.binding).regional_loan;
@@ -7354,6 +7379,10 @@ class LLVMEmission {
       auto &binding = bindings_[i];
       const auto &declaration = bindings[i];
       if (span_headers_.contains(i) || binding.regional_loan) continue;
+      if (declaration.retained_abstract_target) {
+        binding.abstract_selection = slot(abstract_edge_layout(false), "abstract.selection");
+        continue;
+      }
       if (declaration.array_selection_slot || (declaration.adaptive_array_target && !declaration.native_reference_slot)) {
         auto loan = make_regional_loan(declaration);
         loan.may_be_direct = true;
