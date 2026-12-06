@@ -173,6 +173,7 @@ struct CheckedOperation {
   std::optional<size_t> place;
   std::optional<size_t> product_field;
   bool initialize_nested_product = false;
+  std::optional<std::uint64_t> stored_concrete_test;
   bool initialize_nested_array = false;
   std::optional<size_t> exception_owner;
   std::optional<size_t> exception_tip_context;
@@ -343,6 +344,7 @@ struct CheckedSchema {
   std::optional<size_t> native_owner = {};
   bool has_enum_storage = false;
   std::optional<size_t> abstract_parent = {};
+  std::uint64_t concrete_discriminator = 0;
   bool lexical_builder = false;
   bool has_sum_storage = false;
   // For realized generic products this records the defining template and canonical arguments.
@@ -782,6 +784,7 @@ struct CheckedProgram {
     return exception_type(category);
   }
   std::deque<CheckedSchema> schemas;
+  std::map<std::uint64_t, const Form *> concrete_definitions;
   std::vector<size_t> range_schemas;
   std::vector<size_t> slice_schemas;
   bool range_failures = false;

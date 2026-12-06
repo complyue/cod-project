@@ -491,7 +491,8 @@ class LLVMEmission {
       const auto &schema = program_->schemas.at(id);
       std::vector<llvm::Type *> fields;
       for (const auto &field : schema.fields) {
-        if (erased_raw_extent(field.type)) fields.push_back(narrow ? stored_extent32_ : stored_extent_);
+        if (field.type.kind == Type::abstract_type) fields.push_back(abstract_edge_layout(narrow));
+        else if (erased_raw_extent(field.type)) fields.push_back(narrow ? stored_extent32_ : stored_extent_);
         else fields.push_back(field.stores_target() ? graph_edge_type(narrow) : inline_layout(field.type));
       }
       if (schema.owner_root_schema && !schema.placement_root_field) fields.push_back(graph_edge_type(narrow));
@@ -505,6 +506,19 @@ class LLVMEmission {
     llvm::Type *wide;
   };
   llvm::IntegerType *graph_edge_type(bool narrow) { return narrow ? b_.getInt32Ty() : b_.getInt64Ty(); }
+  llvm::StructType *abstract_edge_layout(bool narrow) {
+    return llvm::StructType::get(context_, {graph_edge_type(narrow), b_.getInt64Ty()});
+  }
+  GraphLayout abstract_edge_layout() { return {abstract_edge_layout(true), abstract_edge_layout(false)}; }
+  llvm::Value *graph_discriminator_address(llvm::Value *field, llvm::Value *owner) {
+    return graph_field_address(abstract_edge_layout(), field, 1, owner);
+  }
+  void store_abstract_edge(llvm::Value *field, llvm::Value *owner, llvm::Value *target, const Type &concrete) {
+    const auto discriminator = program_->schemas.at(concrete.identity).concrete_discriminator;
+    if (!discriminator) throw std::logic_error("checked abstract edge has no concrete discriminator");
+    store_graph_edge(field, owner, regional_locator(owner, target, 0));
+    b_.CreateStore(integer(discriminator), graph_discriminator_address(field, owner));
+  }
   GraphLayout graph_product_layout(size_t id) {
     return {regional_product_layout(id, true), regional_product_layout(id, false)};
   }
@@ -4898,9 +4912,12 @@ class LLVMEmission {
     auto *base = graph_root_address(owner, layout);
     auto *member = graph_field_address(layout, base, *fact.product_field, owner);
     const auto &field = program_->schemas.at(schema).fields.at(*fact.product_field);
-    if (projection != Projection::slot && field.stores_target())
+    if (projection != Projection::slot && field.stores_target()) {
+      if (field.type.kind == Type::abstract_type)
+        implementation_gap(expr.at, "reading an abstract root needs a prepared concrete selection");
       member = field.type.kind == Type::raw_extent ? load_stored_extent(member, owner, field.type)
                                                   : load_regional_field(owner, member, field);
+    }
     return {member, owner};
   }
   SelectedPlace prepare_reference(const Expression &source) {
@@ -5150,6 +5167,12 @@ class LLVMEmission {
       return reachable() ? pack_address(dbmr_path_bytes(path)) : nullptr;
     }
     if (operand.type.kind == Type::abstract_type) {
+      if (operand.operand_type.kind == Type::region_schema && argument.binding_slot) {
+        const auto selected = select_region_root(child, Projection::slot);
+        return reachable() ? pack_address(selected.address) : nullptr;
+      }
+      if (!operand.symbol)
+        implementation_gap(child.at, "an abstract reference argument needs a prepared concrete selection");
       const auto *source = &child;
       while (source->kind == Expression::Kind::grouped) source = source->children.front().get();
       auto *binding = symbols_.at(*checked_.at(source).symbol);
@@ -5322,8 +5345,9 @@ class LLVMEmission {
     if (!owner) return {address, nullptr};
     if (written.kind == Expression::Kind::field && destination.product_field &&
         destination.operand_type.kind != Type::exception) {
-      auto *bytes = erased_raw_extent(checked_.at(&expr).operand_type)
-          ? graph_size({stored_extent32_, stored_extent_}, owner)
+      const auto &type = fact.operand_type;
+      auto *bytes = type.kind == Type::abstract_type ? graph_size(abstract_edge_layout(), owner)
+          : erased_raw_extent(type) ? graph_size({stored_extent32_, stored_extent_}, owner)
           : graph_geometry(graph_is_narrow(owner), 4, 8);
       return {address, owner, true, regional_locator(owner, address), bytes};
     }
@@ -5362,9 +5386,12 @@ class LLVMEmission {
       return destination;
     }
     auto *target = view_address(source);
-    if (checked_.at(&expr).operand_type.kind == Type::raw_extent)
-      return store_extent(destination, prepared.regional_owner, target, checked_.at(&expr).operand_type, prepared.graph_field);
-    if (prepared.graph_field)
+    const auto &assignment = checked_.at(&expr);
+    if (assignment.operand_type.kind == Type::raw_extent)
+      return store_extent(destination, prepared.regional_owner, target, assignment.operand_type, prepared.graph_field);
+    if (assignment.operand_type.kind == Type::abstract_type)
+      store_abstract_edge(destination, prepared.regional_owner, target, checked_.at(&assignment.argument(expr, 1)).type);
+    else if (prepared.graph_field)
       store_graph_edge(destination, prepared.regional_owner, regional_locator(prepared.regional_owner, target, 0));
     else if (prepared.regional_owner)
       b_.CreateStore(regional_locator(prepared.regional_owner, target), destination);
@@ -5650,6 +5677,13 @@ class LLVMEmission {
   llvm::Value *emit_membership(const Expression &expr, const CheckedOperation &test, bool discard) {
     const auto &operand = *expr.children.front();
     const auto &source = checked_.at(&operand);
+    if (test.stored_concrete_test) {
+      const auto selected = select_region_root(operand, Projection::slot);
+      if (!reachable()) return nullptr;
+      if (discard) return empty_scalar();
+      auto *tag = b_.CreateLoad(b_.getInt64Ty(), graph_discriminator_address(selected.address, selected.owner));
+      return pack(b_.CreateICmpEQ(tag, integer(*test.stored_concrete_test)), Type::boolean);
+    }
     auto *target = emit_expression(operand, source.view ? Projection::target : Projection::value);
     if (!reachable()) return nullptr;
     if (discard) return empty_scalar();
@@ -6993,7 +7027,7 @@ class LLVMEmission {
         }
         llvm::Value *target;
         if (write.initialize_nested_product) {
-          const auto target_graph = graph_product_layout(member.type.identity);
+          const auto target_graph = graph_product_layout(write.operand_type.identity);
           target = reserve_graph_row(regional_owner, target_graph, input.at);
           auto *target_offset = regional_locator(regional_owner, target);
           emit_product_initializers(input, target, regional_owner);
@@ -7015,7 +7049,9 @@ class LLVMEmission {
           if (!reachable()) return;
         }
         auto *slot = field_address(index);
-        if (backed) store_graph_edge(slot, regional_owner, regional_locator(regional_owner, target, 0));
+        if (member.type.kind == Type::abstract_type) {
+          store_abstract_edge(slot, regional_owner, target, checked_.at(&input).type);
+        } else if (backed) store_graph_edge(slot, regional_owner, regional_locator(regional_owner, target, 0));
         else b_.CreateStore(regional_locator(regional_owner, target), slot);
       } else if (member.direct_text_place()) {
         emit_text_transfer(*initializer, field_address(index));

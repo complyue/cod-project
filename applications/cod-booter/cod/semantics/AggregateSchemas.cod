@@ -9,10 +9,10 @@ using "./../syntax/ParserStorage.cod" {
 using "./NameResolution.cod" {
     NameBindings, NameWork, record_type, array_type, ordinary_selection, native_scalar, builtin_string,
     has_exception_parent, lexical_builder_record, builtin_bool, builtin_u8, builtin_u32, builtin_u64, builtin_void, brand_type,
-    closed_product_binding,
+    closed_product_binding, abstract_type_binding,
     builtin_i32, builtin_i64, builtin_f32, builtin_f64, fixed_raw_field_target,
 };
-using "./../graph/ModuleExports.cod" { SelectedExports, record_export, array_export, enum_export, sum_export, brand_export };
+using "./../graph/ModuleExports.cod" { SelectedExports, record_export, array_export, enum_export, sum_export, brand_export, abstract_type_export };
 using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow,
     ModuleInterfaces, find_interface, checked_aggregate_storage, enum_type, sum_type, BackedLayout,
@@ -135,6 +135,7 @@ func collect_schema_declarations(nodes:const ExprNodes in N, names:const NameBin
         index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false;
     };
     val shape <- NominalRecord;
+    val parent <- no_node();
     for (at in 0:UInt64 .. used) {
         shape <- inspect_declaration(nodes, revision, used, at, sites);
         if (shape == NominalSum || shape == NamedRegion) {
@@ -146,11 +147,16 @@ func collect_schema_declarations(nodes:const ExprNodes in N, names:const NameBin
         } else {
             if ((shape == NominalRecord || shape == NativeRecord) &&
                 !lexical_builder_record(nodes, names, at, revision, used)) {
+                parent <- sites.parent_type;
+                # A nominal abstract parent supplies conformance without fields.
                 declarations[at] <- make SchemaDeclaration {
                     kind <- if (shape == NativeRecord) { (NativeSchema:SchemaKind) } else { (ProductSchema:SchemaKind) };
                     referent <- !has_exception_parent(nodes, names, at, revision, used);
                     entries <- sites.entries;
-                    private_words <- sites.parent_type == no_node()
+                    private_words <- parent == no_node() ||
+                        (shape == NominalRecord && (names[parent].kind == abstract_type_binding() ||
+                         (names[parent].kind == ordinary_selection() &&
+                          names[names[parent].declaration].imported_kind == abstract_type_export())))
                 }
             }
         }
@@ -257,6 +263,21 @@ func collect_field_input(nodes:const ExprNodes in N, names:const NameBindings in
     val reference <- formal.mode == ReferenceFormal || formal.mode == PointerFormal;
     if ((!reference && formal.mode != ValueFormal && formal.mode != ExplicitValueFormal) || binding.owner_name != no_node())
         return;
+    if (formal.mode == ReferenceFormal && !formal_raw_target(nodes, revision, used, field) &&
+        declarations[schema].kind == (RegionSchema:SchemaKind) &&
+        (kind == abstract_type_binding() || (kind == ordinary_selection() && target < selected.size &&
+            selected[target:AstRow].kind == abstract_type_export()))) {
+        receipt.storage <- NonBitsAggregate;
+        if (object_layout) {
+            # The owner-format offset precedes one aligned discriminator word.
+            receipt.words <- 2:UInt64;
+            receipt.backed.size32 <- 16:UInt64;
+            receipt.backed.align32 <- 8:UInt64;
+            receipt.backed.size64 <- 16:UInt64;
+            (receipt.backed.align64 <- 8:UInt64):void
+        };
+        return
+    };
     # The edge layout depends only on the owner format. Generic member
     # completion separately checks the bound target term.
     if (formal.mode == ReferenceFormal && kind == closed_product_binding() &&
@@ -449,7 +470,9 @@ func begin_schema(steps:const SchemaSteps in T, cursors:SchemaCursors in C, sche
             cursors[schema] <- make SchemaCursor {
                 progress <- (Active:SchemaProgress); parent <- parent; arm <- arm; field <- field; storage <- storage; native <- native;
                 object_layout <- object_layout;
-                extent <- if (object_layout && arm != no_node()) { 1:UInt64 } else { 0:UInt64 };
+                extent <- if (object_layout && (arm != no_node() || (field == no_node() && !native))) {
+                    1:UInt64
+                } else { 0:UInt64 };
                 widest <- 0:UInt64;
                 backed <- make BackedLayout {
                     size32 <- tag; align32 <- alignment; offset32 <- 0:UInt64;

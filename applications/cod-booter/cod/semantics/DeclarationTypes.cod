@@ -68,7 +68,7 @@ using "./../graph/ModuleExportStorage.cod" {
     ModuleInterfaceRow, ModuleInterfaces, find_interface, write_interface_header, write_payload_row, enum_type, sum_type, constructor_type, checked_sum_constructor,
     ExceptionSchema { OrdinarySchema }, FamilyMembership { FixedMethods }, named_region_interface,
     InterfacePayload { SumInterface, BrandedArrayIndex, ConstructorReference, ConstructorInterface,
-        ConstructorField, CheckedExceptionFields, RebindableArrayField, RawArrayField, RawExtentField, RecordReferenceField, FixedValueField, RecipeRequiredRoot },
+        ConstructorField, CheckedExceptionFields, RebindableArrayField, RawArrayField, RawExtentField, RecordReferenceField, FixedValueField, RecipeRequiredRoot, RecordConformance },
     AggregateStorage { UnprovedAggregate, CoDBitsAggregate, NonBitsAggregate, CLayoutBitsRecord },
 };
 using "./AggregateSchemas.cod" AggregateFacts;
@@ -1050,6 +1050,12 @@ func describe_schema_field(nodes:const ExprNodes in N, names:const NameBindings 
             return true
         };
         if (raw_target && mode == PointerFormal && !fixed_raw_field_target(names, marker)) return false;
+        if (mode == ReferenceFormal && !raw_target && abstract_type_marker(names, selected, marker)) {
+            result.kind <- abstract_type_binding();
+            result.defining_module <- type_module(names, selected, marker, module);
+            result.identity <- type_identity(names, selected, marker);
+            return true
+        };
         val selection <- names[marker].declaration;
         if (kind == array_type() ||
             (kind == ordinary_selection() && selection < selected.size && selected[selection:AstRow].kind == array_export())) {
@@ -1062,9 +1068,8 @@ func describe_schema_field(nodes:const ExprNodes in N, names:const NameBindings 
     return describe_type(nodes, names, selected, binding.annotation, module, revision, used, result)
 }
 
-# An already bound builder may name a direct abstract parent. Preserve
-# this pair for consumers after the defining source and visit have closed.
-func builder_abstract_parent(names:const NameBindings in B, selected:const SelectedExports in E, marker:UInt64) -> bool
+# Read the bound identity independently of the written import or alias.
+export func abstract_type_marker(names:const NameBindings in B, selected:const SelectedExports in E, marker:UInt64) -> bool
     where {const owner B, const owner E} {
     if (marker == no_node()) return false;
     return names[marker].kind == abstract_type_binding() ||
@@ -1089,9 +1094,34 @@ export func lexical_builder_conforms(nodes:const ExprNodes in N, names:const Nam
     };
     if (inspect_declaration(nodes, revision, used, builder, definition) != NominalRecord) return false;
     val parent <- definition.parent_type;
-    return builder_abstract_parent(names, selected, parent) &&
+    return abstract_type_marker(names, selected, parent) &&
         type_module(names, selected, parent, 0:UInt64) == required_module &&
         type_identity(names, selected, parent) == required
+}
+
+export func direct_record_conformance(nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, interfaces:const ModuleInterfaces in I, published:UInt64,
+    concrete:const DeclaredType in C, required:const DeclaredType in R, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner B, const owner E, const owner I, const owner C, const owner R} {
+    if (concrete.kind != record_type() || required.kind != abstract_type_binding()) return false;
+    if (concrete.defining_module != 0:UInt64) {
+        val row <- (find_interface(interfaces, published, concrete.defining_module, concrete.identity)):UInt64;
+        if (row >= published || interfaces[row:InterfaceRow].interface_kind != record_type()) return false;
+        return case interfaces[row:InterfaceRow].payload of {
+            RecordConformance { val parent_module <-, val parent <-, } ->
+                parent_module == required.defining_module && parent == required.identity;
+            _ -> false
+        }
+    };
+    ref definition = make DeclarationSites {
+        name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
+        index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
+    };
+    if (inspect_declaration(nodes, revision, used, concrete.identity, definition) != NominalRecord) return false;
+    val parent <- definition.parent_type;
+    return parent < used && abstract_type_marker(names, selected, parent) &&
+        type_module(names, selected, parent, 0:UInt64) == required.defining_module &&
+        type_identity(names, selected, parent) == required.identity
 }
 
 func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
@@ -1103,7 +1133,7 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
     val region_schema <- shape == NamedRegion;
     if (!region_schema && lexical_builder_record(nodes, names, record, revision, used)) {
         val parent <- declaration.parent_type;
-        if (!builder_abstract_parent(names, selected, parent)) return count;
+        if (!abstract_type_marker(names, selected, parent)) return count;
         if (count >= limit) return no_node();
         write_interface_header(interfaces[count:InterfaceRow], defining_module, record, lexical_builder_type(), 0:UInt8, 0:UInt64);
         interfaces[count:InterfaceRow].type_module <- type_module(names, selected, parent, defining_module);
@@ -1129,6 +1159,7 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
     val object_exception_fields <- classification != (OrdinarySchema:ExceptionSchema) && storage == CLayoutBitsRecord;
     val raw_target <- false;
     val closed_reference <- false;
+    val abstract_parent <- declaration.parent_type;
     for (unused in 0:UInt64 .. nodes.size) {
         if (field == no_node()) {
             write_interface_header(interfaces[count:InterfaceRow], defining_module, record,
@@ -1149,6 +1180,12 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
             interfaces[count:InterfaceRow].exception_schema <- classification;
             if (object_exception_fields) {
                 (interfaces[count:InterfaceRow].payload <- make CheckedExceptionFields {}):void
+            };
+            if (shape == NominalRecord && abstract_parent < used && abstract_type_marker(names, selected, abstract_parent)) {
+                interfaces[count:InterfaceRow].payload <- make RecordConformance {
+                    parent_module <- type_module(names, selected, abstract_parent, defining_module);
+                    parent <- type_identity(names, selected, abstract_parent); discriminator <- 0:UInt64
+                }
             };
             return next;
         } else {};
@@ -1205,7 +1242,8 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
         if (region_schema) {
             interfaces[next:InterfaceRow].defining_module <- defining_module;
             interfaces[next:InterfaceRow].declaration <- field;
-            if (formal.mode == ReferenceFormal && type.kind == record_type() && binding.owner_name == no_node()) {
+            if (formal.mode == ReferenceFormal && (type.kind == record_type() || type.kind == abstract_type_binding()) &&
+                binding.owner_name == no_node()) {
                 (interfaces[next:InterfaceRow].payload <- make RecipeRequiredRoot {
                     schema_module <- defining_module; schema <- record;
                     target_module <- type.defining_module; target_declaration <- type.identity;

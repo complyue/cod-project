@@ -2484,10 +2484,16 @@ class BodyExtraction {
     }
 
     static bool admits_reference(const CheckedOperation &source, const Type &type, size_t owner,
-                                 bool nullable, bool read_only, const Location &at) {
+                                 bool nullable, bool read_only, const Location &at,
+                                 const CheckedProgram *stored_abstract = nullptr) {
       const bool null = source.type == Type::null_ref;
+      // The private abstract field accepts a concrete, registered type.
+      const bool conformer = stored_abstract && type.kind == Type::abstract_type &&
+          source.type.kind == Type::product && stored_abstract->conforms_to(source.type, type);
       // Plain binding relies on the trusted source's presence proof for a typed view.
-      return (null ? nullable : source.type == type || widens_text(source.type, type)) &&
+      const bool matching_type = stored_abstract && type.kind == Type::abstract_type
+          ? conformer : source.type == type || widens_text(source.type, type);
+      return (null ? nullable : matching_type) &&
              ((null && source.owners.empty()) || owner == single_owner(source, at)) &&
              (read_only || !source.read_only);
     }
@@ -5453,7 +5459,7 @@ class BodyExtraction {
         } else {
           expect((null && nullable && source.owners.empty()) ||
                  (placement.owner && admits_reference(source, write.operand_type, *placement.owner, nullable,
-                                                      reference->read_only, input.at)),
+                                                      reference->read_only, input.at, &program)),
                  input.at, "reference field initializer must preserve type, owner and target access");
         }
       } else if (write.product_field && !inline_aggregate_type(write.operand_type))
@@ -5560,7 +5566,13 @@ class BodyExtraction {
       if (!reference) expect(declarations().bits_payload(type), item.at,
                              "seed needs an inline bits field in a braced product initializer");
       const bool contextual_make = input.kind == Kind::make_object && input.owner_name.empty();
-      write.initialize_nested_product = (!reference || placement.regional) && type.kind == Type::product &&
+      if (type.kind == Type::abstract_type && contextual_make && input.initializer_block) {
+        const auto concrete = construction_type(input);
+        expect(concrete.kind == Type::product && declarations().conforms_to(concrete, type), input.at,
+               "the selected root initializer needs a concrete conformer");
+        write.operand_type = concrete;
+      }
+      write.initialize_nested_product = (!reference || placement.regional) && write.operand_type.kind == Type::product &&
           contextual_make && input.initializer_block;
       write.initialize_nested_array = reference && placement.regional && type.kind == Type::array &&
           contextual_make && construction_type(input) == type;
@@ -6843,12 +6855,12 @@ class BodyExtraction {
       return operation;
     }
 
-    static CheckedOperation bind_reference_source(const Expression &expr, CheckedOperation slot,
-                                                  const CheckedOperation &source) {
+    static CheckedOperation bind_reference_source(const CheckedProgram &program, const Expression &expr,
+                                                  CheckedOperation slot, const CheckedOperation &source) {
       expect(source.readiness == PayloadReadiness::ready || source.readiness == slot.readiness,
              expr.children.back()->at, "reference rebinding cannot make a raw target readable");
       expect(admits_reference(source, slot.type, single_owner(slot, expr.at), slot.nullable_view,
-                              slot.read_only, expr.at),
+                              slot.read_only, expr.at, slot.regional_storage ? &program : nullptr),
              expr.at, "reference rebinding must preserve type, owner and target access");
       slot.targets = source.targets;
       if (!slot.nullable_view) slot.targets.erase(null_target);
@@ -6866,7 +6878,7 @@ class BodyExtraction {
       }
       if (expr.kind == Kind::rebind) {
         destination.discarded_view = !scalar_type(destination.type) && destination.type != Type::exception;
-        return bind_reference_source(expr, std::move(destination), source);
+        return bind_reference_source(program, expr, std::move(destination), source);
       }
       check_transfer_source(program, destination, source, expr);
       return finish_indexed_write(std::move(destination));
@@ -8282,6 +8294,14 @@ class BodyExtraction {
       op.type = Type::boolean;
       if (source.type == Type::null_ref) return op;
       const auto &type = source.type;
+      if (type.kind == Type::abstract_type && source.regional_storage && source.product_field &&
+          source.operand_type.kind == Type::region_schema) {
+        const auto *required = std::get_if<Type>(&target);
+        expect(required && required->kind == Type::product && program.conforms_to(*required, type),
+               expr.at, "the stored abstract type test needs a concrete conformer");
+        op.stored_concrete_test = program.schemas.at(required->identity).concrete_discriminator;
+        return op;
+      }
       expect(!source.mixed_view && (scalar_type(type) || inline_aggregate_type(type) ||
              type.kind == Type::array || text_type(type)), expr.at,
              "seed needs an established operand type for this 'isa' test");

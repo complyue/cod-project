@@ -12,7 +12,7 @@ using "./../graph/ModuleExports.cod" invalid_slice_step_identity;
 using "./../semantics/OperandChecking.cod" { builtin_prefix_operation, negation_float_width };
 using "./InitializationChecking.cod" publish_initialization_commands;
 using "./DbmrObjectPlan.cod" { DbmrRecipes, DbmrOperationPlan, DbmrOperationPlans, first_dbmr_operation, prepare_dbmr_operations };
-using "./NativeCommands.cod" { NativeCommand, DbmrSchemaIds, dbmr_open, dbmr_publish };
+using "./NativeCommands.cod" { NativeCommand, DbmrSchemaIds, dbmr_open, dbmr_publish, concrete_type_word };
 using "./NativeCommands.cod" { array_literal, array_literal_element, array_literal_text };
 using "./../syntax/ParserStorage.cod" { ArrayLiteralSites, inspect_array_brackets, syntax_past };
 using "./../semantics/NameResolution.cod" { builtin_f32, builtin_f64 };
@@ -57,7 +57,7 @@ using "./AggregateObjectPlan.cod" {
 using "./../semantics/OperandChecking.cod" { unsigned_conversion_extent, scalar_representation, unresolved_integer, unresolved_decimal };
 using "./../semantics/OperandChecking.cod" { integer_conversion, enum_assertion_check, predicate_assertion_check, allocation_before_initializers, IntegerConversion { NoIntegerCheck } };
 using "./../semantics/OperandChecking.cod" { membership_plan, discarded_result_mode };
-using "./../semantics/OperandChecking.cod" MembershipPlan { KnownNonmember, KnownMember, PresentMember, ConstructorMember };
+using "./../semantics/OperandChecking.cod" MembershipPlan { KnownNonmember, KnownMember, PresentMember, ConstructorMember, StoredConcreteMember };
 using "./../semantics/OperandChecking.cod" { generic_member_loan, source_sum_target, independent_sum_bits, source_array_loan, source_product_loan, independent_product_bits, received_product, received_sum };
 using "./../semantics/OperandChecking.cod" borrowed_member_result;
 using "./../semantics/OperandChecking.cod" { storage_locator_operand, region_scalar_bytes, product_loan_result };
@@ -2442,15 +2442,20 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
     val stored_controller <- no_node();
     if (rebind && place < state.aggregates.size) {
         case state.aggregates[place] of {
-            ProjectRegionRoot { val owner_site <-, val offset32 <-, val offset64 <-, val stored_extent <-, }
-                | stored_extent != 0:UInt64 -> {
+            ProjectRegionRoot { val owner_site <-, val offset32 <-, val offset64 <-, val stored_extent <-, val polymorphic <-, }
+                | polymorphic || stored_extent != 0:UInt64 -> {
                 root_controller <- region_controller(state, owner_site);
                 if (root_controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
                 retained_root <- new_slot(plan);
                 emit(code, plan, copy_word(), retained_root, root_controller);
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
                 if (!state.live || plan.diagnostic != 0:UInt8) return;
-                store_region_root(code, plan, state, retained_root, offset32, offset64, 0:UInt64, slot(input));
+                if (polymorphic) {
+                    store_abstract_region_root(code, plan, state, retained_root, offset32, offset64, slot(input),
+                        facts[input].identity_module, facts[input].identity)
+                } else {
+                    store_region_root(code, plan, state, retained_root, offset32, offset64, 0:UInt64, slot(input))
+                };
                 emit(code, plan, copy_word(), slot(at), slot(input));
                 return
             };
@@ -4892,6 +4897,23 @@ func store_region_root(code:NativeCommands in C, plan:NativePlan in P, state:Low
     emit(code, plan, opcode, cell, value)
 }
 
+func store_abstract_region_root(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    controller:UInt64, offset32:UInt64, offset64:UInt64, value:UInt64, module:UInt64, declaration:UInt64)
+    -> void where {owner C, owner P, owner R} {
+    val width <- new_slot(plan);
+    val field <- new_slot(plan);
+    val locator <- new_slot(plan);
+    val tag <- new_slot(plan);
+    val tag_address <- new_slot(plan);
+    command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
+    prepare_region_root_cell(code, plan, state, field, controller, width, offset32, offset64, 16:UInt64);
+    command(code, plan, region_locator(), locator, controller, value, 0:UInt64);
+    access_graph_edge(code, plan, state, width, field, locator, true);
+    command(code, plan, offset_address(), tag_address, field, 1:UInt64, 0:UInt64);
+    command(code, plan, concrete_type_word(), tag, module, declaration, 0:UInt64);
+    emit(code, plan, store_target(), tag_address, tag)
+}
+
 func project_region_root(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
     at:UInt64, owner_site:UInt64, offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64,
     extent32:UInt64, extent64:UInt64) -> void
@@ -5923,14 +5945,20 @@ func initialize_aggregate_fields(nodes:const ExprNodes in N, names:const NameBin
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, declaration);
                 (item <- next):void
             };
-            InitializeRegionRoot { val operand <-, val offset32 <-, val offset64 <-, val scalar_bytes <-, val next <-, } -> {
+            InitializeRegionRoot { val operand <-, val offset32 <-, val offset64 <-, val scalar_bytes <-, val next <-,
+                                   val concrete_module <-, val concrete_type <-, } -> {
                 if (scalar_bytes == 0:UInt64) {
                     lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, operand)
                 } else {
                     lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, operand)
                 };
                 if (!state.live || plan.diagnostic != 0:UInt8) return;
-                store_region_root(code, plan, state, controller, offset32, offset64, scalar_bytes, slot(operand));
+                if (concrete_type == no_node()) {
+                    store_region_root(code, plan, state, controller, offset32, offset64, scalar_bytes, slot(operand))
+                } else {
+                    store_abstract_region_root(code, plan, state, controller, offset32, offset64, slot(operand),
+                        concrete_module, concrete_type)
+                };
                 (item <- next):void
             };
             InitializeBitsField { val operand <-, val offset <-, val layout <-, val next <-, val offset32 <-, val offset64 <-, val scalar_bytes <-, } -> {
@@ -7585,6 +7613,16 @@ func lower_membership(nodes:const ExprNodes in N, names:const NameBindings in B,
     lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, operand);
     if (!state.live || plan.diagnostic != 0:UInt8) return;
     val operation <- membership_plan(facts, at);
+    if (operation == StoredConcreteMember) {
+        val address <- new_slot(plan);
+        val observed <- new_slot(plan);
+        val required <- new_slot(plan);
+        command(code, plan, offset_address(), address, slot(operand), 1:UInt64, 0:UInt64);
+        emit(code, plan, load_target(), observed, address);
+        command(code, plan, concrete_type_word(), required, facts[at].identity_module, facts[at].identity, 0:UInt64);
+        command(code, plan, compare_words(), slot(at), observed, required, equal_words());
+        return
+    };
     if (operation == KnownNonmember || operation == KnownMember) {
         emit(code, plan, word_constant(), slot(at), if (operation == KnownMember) { 1:UInt64 } else { 0:UInt64 });
         return
@@ -8211,8 +8249,10 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                     extent, extent32, extent64, nullable);
                 return
             };
-            ProjectRegionRoot { val owner_site <-, val offset32 <-, val offset64 <-, val scalar_bytes <-, val extent32 <-, val extent64 <-, } -> {
-                project_region_root(code, plan, state, at, owner_site, offset32, offset64, scalar_bytes, extent32, extent64);
+            ProjectRegionRoot { val owner_site <-, val offset32 <-, val offset64 <-, val scalar_bytes <-, val extent32 <-, val extent64 <-,
+                                val polymorphic <-, } -> {
+                project_region_root(code, plan, state, at, owner_site, offset32, offset64,
+                    if (polymorphic) { 16:UInt64 } else { scalar_bytes }, extent32, extent64);
                 return
             };
             MeasureRawLayout { val receiver <-, val size32 <-, val size64 <-, val stride <-, } -> {

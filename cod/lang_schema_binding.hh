@@ -292,7 +292,8 @@ inline const CheckedSchema &checked_region_roots(const CheckedProgram &program, 
   for (const auto &root : roots.fields) {
     if (!root.stores_target() && program.bits_payload(root.type)) continue;
     if (root.storage == PlaceKind::reference &&
-        ((root.type.kind == Type::product && !program.builder_type(root.type)) ||
+        (root.type.kind == Type::abstract_type ||
+         (root.type.kind == Type::product && !program.builder_type(root.type)) ||
          (root.type.kind == Type::array && program.bits_payload(program.arrays.at(root.type.identity).element))))
       continue;
     implementation_gap(root.source->at, "region root outside the admitted bits and reference profile");

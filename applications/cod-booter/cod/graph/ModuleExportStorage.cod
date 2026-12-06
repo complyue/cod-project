@@ -173,6 +173,7 @@ export data InterfacePayload =
     CheckedObjectCallExit { out_of_memory:bool, invalid_slice:bool, numeric_fault:bool, bounds:bool, } |
     CheckedTextWriter { target_module:UInt64, target_identity:UInt64, out_of_memory:bool, } |
     SumInterface {} |
+    RecordConformance { parent_module:UInt64, parent:UInt64, discriminator:UInt64, } |
     ArithmeticFamily { predecessor:InterfaceRow, operation:UInt8, } |
     # A zero right kind records a single-argument method.
     ArithmeticMethod { left:OperatorOperand, right:OperatorOperand, fixed_context:bool, entry_admitted:bool, } |

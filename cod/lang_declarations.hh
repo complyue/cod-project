@@ -1220,7 +1220,10 @@ class ModuleBinder {
     const bool text_place = !schema.source->c_data && schema.source->kind == Form::Kind::data &&
         storage == PlaceKind::value && type == Type::string;
     const bool array_reference = type.kind == Type::array && storage != PlaceKind::value;
-    if (!scalar_type(type) && type.kind != Type::product && type.kind != Type::sum && !text_place && !array_reference)
+    const bool abstract_root = schema.source->kind == Form::Kind::region_definition &&
+        type.kind == Type::abstract_type && storage == PlaceKind::reference;
+    if (!scalar_type(type) && type.kind != Type::product && type.kind != Type::sum &&
+        !text_place && !array_reference && !abstract_root)
       implementation_gap(field.at, "field representation for type '" + type_name(type) + "'");
     if (type.kind == Type::sum && storage != PlaceKind::value && !program_.bits_payload(type))
       implementation_gap(field.at, "stored references to a reference-bearing sum");
@@ -1355,6 +1358,21 @@ class ModuleBinder {
     return valid;
   }
 
+  void register_concrete_discriminator(CheckedSchema &schema) {
+    const auto &definition = *schema.source;
+    std::uint64_t discriminator = 0;
+    const auto append = [&](unsigned char byte) {
+      discriminator = (discriminator * 131 + byte + 1) % (std::uint64_t{1} << 56);
+    };
+    for (const char byte : definition.at.filename()) append(static_cast<unsigned char>(byte));
+    append(0);
+    for (const char byte : definition.name) append(static_cast<unsigned char>(byte));
+    const auto [prior, inserted] = program_.concrete_definitions.emplace(discriminator, &definition);
+    if (!discriminator || (!inserted && prior->second != &definition))
+      implementation_gap(definition.at, "a colliding concrete type discriminator");
+    schema.concrete_discriminator = discriminator;
+  }
+
   bool bind_sum_template(SumTemplate &recipe, CompilationDiagnostics *diagnostics) const {
     if (!check_schema_part(diagnostics, [&] { collect_nominal_defaults(*recipe.source); })) return false;
     if (recipe.source->parent_type)
@@ -1456,6 +1474,7 @@ class ModuleBinder {
       else if (!exception) {
         program_.schemas.push_back({form.get(), {}, kind == Type::product});
         program_.schemas.back().abstract_parent = abstract_parent;
+        if (abstract_parent) register_concrete_discriminator(program_.schemas.back());
       }
     }
     // Nominal declarations and imported types supply identities to every

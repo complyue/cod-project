@@ -51,7 +51,7 @@ using "./../syntax/ParserStorage.cod" {
     DeferSyntax { NotADefer, DeferCall, DeferBody, DeferFallback }
 };
 using "./NameResolution.cod" {
-    named_region_schema, owned_region_binding, owned_region_actual_binding, region_identity, dbmr_publish_binding,
+    named_region_schema, owned_region_binding, owned_region_actual_binding, region_identity, dbmr_publish_binding, abstract_type_binding,
     NameBindings, NameWork, builtin_bool, builtin_u8, builtin_u32, builtin_u64, builtin_void, builtin_string, record_type,
     find_named_field, locate_named_field, locate_record_field, array_type, formal_binding, ordinary_selection,
     owner_binding, local_binding, callable_binding, here_receiver_binding, native_scalar, record_initializer_label, enclosing_callable,
@@ -60,7 +60,7 @@ using "./NameResolution.cod" {
 };
 using "./../graph/ModuleExports.cod" { SelectedExports, array_export, record_export, sum_export, callable_export,
     ordinary_callable_shape, generic_callable_export, workspace_limit_export };
-using "./DeclarationTypes.cod" { DeclaredType, DeclaredExpressionResult, describe_type, describe_record_member, local_sum_constructor, SumConstructorPosition, remember_type, type_module, type_identity };
+using "./DeclarationTypes.cod" { DeclaredType, DeclaredExpressionResult, describe_type, describe_record_member, local_sum_constructor, SumConstructorPosition, remember_type, type_module, type_identity, abstract_type_marker, direct_record_conformance };
 using "./AggregateSchemas.cod" { AggregateFacts, graph_scalar_size };
 using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow,
@@ -153,7 +153,7 @@ export data ConstructorCaseFact =
         readonly:bool, stored:bool, fixed:bool, scalar_bytes:UInt64,
     } |
     RegionReferenceInitializer {
-        acquisition:UInt64, field:UInt64, operand:UInt64, value_type:DeclaredType,
+        acquisition:UInt64, field:UInt64, operand:UInt64, value_type:DeclaredType, polymorphic:bool,
     } |
     RegionLocalInitializer { acquisition:UInt64, declaration:UInt64, } |
     RegionalArrayInitializer { owner_site:UInt64, } |
@@ -3516,9 +3516,16 @@ func read_region_reference_type(nodes:const ExprNodes in N, names:const NameBind
     };
     if (inspect_formal(nodes, revision, used, field, formal) != OrdinaryFormal || formal.mode != ReferenceFormal ||
         inspect_binding(nodes, revision, used, formal.binding, binding) != TypedBinding ||
-        binding.owner_name != no_node() ||
-        !describe_type(nodes, names, selected, binding.target_type, 0:UInt64, revision, used, target) ||
-        target.kind != record_type()) return false;
+        binding.owner_name != no_node()) return false;
+    val marker <- binding.target_type;
+    if (abstract_type_marker(names, selected, marker)) {
+        target.kind <- abstract_type_binding();
+        target.defining_module <- type_module(names, selected, marker, 0:UInt64);
+        (target.identity <- type_identity(names, selected, marker)):void
+    } else {
+        if (!describe_type(nodes, names, selected, marker, 0:UInt64, revision, used, target) ||
+            target.kind != record_type()) return false
+    };
     readonly <- binding.readonly;
     return true
 }
@@ -3581,7 +3588,8 @@ func prepare_region_root_field(source:const SourceBytes in S, nodes:const ExprNo
         readonly <- interfaces[field:InterfaceRow].target_readonly != 0:UInt8;
         stored <- mode == ReferenceFormal;
         if (stored) {
-            if (type.kind != record_type()) return case_problem(report, selection.field, unsupported_bits_construction());
+            if (type.kind != record_type() && type.kind != abstract_type_binding())
+                return case_problem(report, selection.field, unsupported_bits_construction());
             (fixed <- case interfaces[field:InterfaceRow].payload of {
                 RecipeRequiredRoot { val fixed <-, } -> fixed;
                 _ -> true
@@ -4727,6 +4735,8 @@ func prepare_bits_initializers(source:const SourceBytes in S, nodes:const ExprNo
     val repeated <- false;
     val mode <- FieldTransfer;
     val regional <- schema_type.kind == named_region_schema();
+    val polymorphic <- false;
+    ref concrete = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     val owner_site <- case facts[at] of {
         DirectRegionAcquisition { val owner_site <-, } -> owner_site;
         _ -> at
@@ -4759,10 +4769,10 @@ func prepare_bits_initializers(source:const SourceBytes in S, nodes:const ExprNo
             } else { if (mode == FieldRebind) {
                 field <- published_named_field(source, nodes, spellings, spelling_used, interfaces, published, fields, name, used);
                 if (field == no_node()) return case_problem(report, name, unknown_inline_field());
+                type.kind <- interfaces[field:InterfaceRow].value_kind;
                 if (interfaces[field:InterfaceRow].field_mode != ReferenceFormal ||
-                    interfaces[field:InterfaceRow].value_kind != record_type())
+                    (type.kind != record_type() && type.kind != abstract_type_binding()))
                     return case_problem(report, name, unsupported_bits_construction());
-                type.kind <- record_type();
                 type.defining_module <- interfaces[field:InterfaceRow].type_module;
                 type.identity <- interfaces[field:InterfaceRow].type_identity;
                 (readonly <- interfaces[field:InterfaceRow].target_readonly != 0:UInt8):void
@@ -4776,15 +4786,23 @@ func prepare_bits_initializers(source:const SourceBytes in S, nodes:const ExprNo
                 if (repeated_imported_field_initializer(facts, work, at, first, item, field) ||
                     inspect_construction(nodes, revision, used, assignment.input, syntax) != BracedConstruction ||
                     (syntax.placement != no_node() && (owner_site == at || names[syntax.placement].declaration != owner_site)) ||
-                    syntax.queried_operand != no_node() ||
-                    type_module(names, selected, syntax.requested, 0:UInt64) != type.defining_module ||
-                    type_identity(names, selected, syntax.requested) != type.identity)
+                    syntax.queried_operand != no_node())
+                    return case_problem(report, assignment.input, unsupported_bits_construction());
+                polymorphic <- type.kind == abstract_type_binding();
+                if (!describe_type(nodes, names, selected, syntax.requested, 0:UInt64, revision, used, concrete) ||
+                    concrete.kind != record_type() ||
+                    !(if (polymorphic) {
+                        direct_record_conformance(nodes, names, selected, interfaces, published, concrete, type, used, revision)
+                    } else {
+                        concrete.defining_module == type.defining_module && concrete.identity == type.identity
+                    }))
                     return case_problem(report, assignment.input, unsupported_bits_construction());
                 if (!prepare_reference_record(source, nodes, names, selected, work, spellings, spelling_used,
-                    interfaces, published, aggregate, views, imported_fields, facts, assignment.input, type, owner_site, true, false, syntax.contents,
+                    interfaces, published, aggregate, views, imported_fields, facts, assignment.input, concrete, owner_site, true, false, syntax.contents,
                     used, revision, report)) return false;
                 (facts[item] <- make RegionReferenceInitializer {
-                    acquisition <- at; field <- field; operand <- assignment.input; value_type <- type
+                    acquisition <- at; field <- field; operand <- assignment.input;
+                    value_type <- concrete; polymorphic <- polymorphic
                 }):void
             } else {
                 if (type.kind == record_type() || type.kind == sum_type()) {
