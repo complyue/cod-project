@@ -1427,7 +1427,7 @@ func check_scalar_symbols(nodes:const ExprNodes in N, names:const NameBindings i
         return false
     };
     val problem <- if (result.has_scalar_symbols) {
-        unproved_scalar_symbol(nodes, names, work, views, sites, root, revision, result.entry, home,
+        unproved_scalar_symbol(nodes, names, work, views, interfaces, count, facts, sites, root, revision, result.entry, home,
             policy_module, policy_symbol)
     } else { no_node() };
     if (problem == no_node()) {

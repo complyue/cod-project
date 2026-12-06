@@ -12,6 +12,7 @@ using "./../graph/ModuleExports.cod" error_root_identity;
 using "./../graph/ModuleExportStorage.cod" { InterfaceRow, ModuleInterfaces };
 using "./NameResolution.cod" { NameBindings, NameWork, enclosing_callable };
 using "./OperandChecking.cod" OperandFacts;
+using "./DeclarationDemand.cod" published_local_family;
 using "./NativeDeclarations.cod" {
     SuppliedViews, SuppliedView { ScalarSymbolRead, ScalarSymbolInstallation }, prepared_native_scalars_only,
 };
@@ -237,42 +238,6 @@ func scheduled_supply(nodes:const ExprNodes in N, names:const NameBindings in B,
     return normal.found && normal.at_point != (Unsupplied:ScalarSupply)
 }
 
-export func unproved_scalar_symbol(nodes:const ExprNodes in N, names:const NameBindings in B, work:const NameWork in W,
-    views:const SuppliedViews in V, sites:const CompletionSites in C, root:UInt64, revision:UInt64, entry:bool,
-    home:UInt64, policy_module:UInt64, policy_symbol:UInt64) -> UInt64
-    where {const owner N, const owner B, const owner W, const owner V, const owner C} {
-    val used <- root + 1:UInt64;
-    ref need = make ScalarNeed { root <- root; revision <- revision; module <- 0:UInt64; identity <- no_node(); point <- no_node() };
-    ref deferred = make DeferSites { operand <- no_node(); invocation <- no_node(); clauses <- no_node() };
-    val action <- no_node();
-    val scope <- no_node();
-    for (at in 0:UInt64 .. root) {
-        case views[at] of {
-            ScalarSymbolRead { val contract <-, } -> {
-                if (sites[at].event != skipped_operand() &&
-                    !same_path_policy(policy_module, policy_symbol, home, contract.module, contract.identity)) {
-                    if (sites[at].supplied_body != no_node()) return at;
-                    need.module <- contract.module;
-                    need.identity <- contract.identity;
-                    need.point <- at;
-                    action <- sites[at].delayed_action;
-                    if (action != no_node()) {
-                        if (action >= root || names[action].repeated_defer ||
-                            inspect_defer(nodes, revision, used, action, deferred) != DeferBody) return at;
-                        (need.point <- action):void
-                    };
-                    scope <- if (action == no_node()) { no_node() } else { names[action].scope };
-                    if (!prefix_supplies(names, work, views, sites, need, scope) &&
-                        (enclosing_callable(nodes, names, names[need.point].scope) != root ||
-                         !scheduled_supply(nodes, names, work, views, sites, need, entry))) return at
-                }
-            };
-            _ -> {}
-        }
-    };
-    return no_node()
-}
-
 export array PathPolicyFamilies[UInt64]:bool;
 
 func same_path_policy(policy_module:UInt64, policy_symbol:UInt64, home:UInt64, module:UInt64,
@@ -327,9 +292,9 @@ data PathUse {
 }
 array PathUses[UInt64]:PathUse;
 
-func scoped_path_supply(nodes:const ExprNodes in N, names:const NameBindings in B, work:const NameWork in W,
+func scoped_scalar_supply(nodes:const ExprNodes in N, names:const NameBindings in B, work:const NameWork in W,
     views:const SuppliedViews in V, sites:const CompletionSites in X, need:ScalarNeed in K, at:UInt64,
-    caller:UInt64, entry:bool) -> bool
+    caller:UInt64, entry:bool, command_default:bool) -> bool
     where {const owner N, const owner B, const owner W, const owner V, const owner X, owner K} {
     if (sites[at].supplied_body != no_node()) return false;
     need.point <- at;
@@ -346,18 +311,18 @@ func scoped_path_supply(nodes:const ExprNodes in N, names:const NameBindings in 
     if (caller != need.root) return false;
     # A published dependency prefix supplies the command and its shutdown.
     # The defining module still checks its own prefix in written order.
-    return need.module != 0:UInt64 || scheduled_supply(nodes, names, work, views, sites, need, entry)
+    return (command_default && need.module != 0:UInt64) || scheduled_supply(nodes, names, work, views, sites, need, entry)
 }
 
-func record_path_use(nodes:const ExprNodes in N, names:const NameBindings in B,
+func record_scalar_use(nodes:const ExprNodes in N, names:const NameBindings in B,
     uses:const PathUses in U, mode_families:PathPolicyFamilies in F,
     queue:UInt64Rows in Q, count:UInt64 in C, at:UInt64, root:UInt64, revision:UInt64)
     -> bool where {const owner N, const owner B, const owner U, owner F, owner Q, owner C} {
     if (uses[at].supplied) return true;
     val caller <- uses[at].caller;
     ref definition = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
-    if (caller >= root || inspect_callable(nodes, revision, root + 1:UInt64, caller, definition) != ModuleCallable ||
-        definition.function_form) return false;
+    if (caller >= root || inspect_callable(nodes, revision, root + 1:UInt64, caller, definition) != ModuleCallable)
+        return false;
     val family <- names[caller].declaration;
     if (family >= root) return false;
     if (!mode_families[family]) {
@@ -370,14 +335,14 @@ func record_path_use(nodes:const ExprNodes in N, names:const NameBindings in B,
 
 array UInt64Rows[UInt64]:UInt64;
 
-func propagate_path_family(nodes:const ExprNodes in N, names:const NameBindings in B,
+func propagate_scalar_family(nodes:const ExprNodes in N, names:const NameBindings in B,
     uses:const PathUses in U, mode_families:PathPolicyFamilies in F,
     queue:UInt64Rows in Q, count:UInt64 in C, first:UInt64, root:UInt64, revision:UInt64)
     -> UInt64 where {const owner N, const owner B, const owner U, owner F, owner Q, owner C} {
     val at <- first;
     for (step in 0:UInt64 .. root) {
         if (at == no_node()) return no_node();
-        if (!record_path_use(nodes, names, uses, mode_families, queue, count, at, root, revision)) return at;
+        if (!record_scalar_use(nodes, names, uses, mode_families, queue, count, at, root, revision)) return at;
         (at <- uses[at].next_call):void
     };
     return at
@@ -386,11 +351,11 @@ func propagate_path_family(nodes:const ExprNodes in N, names:const NameBindings 
 # Incoming path policy needs use the completed call relations and pass
 # through each selected local family once. Explicit installations satisfy
 # an edge before its caller receives any requirement.
-export func unproved_path_policy(nodes:const ExprNodes in N, names:const NameBindings in B,
+func check_scalar_family(nodes:const ExprNodes in N, names:const NameBindings in B,
     work:const NameWork in W, views:const SuppliedViews in V, interfaces:const ModuleInterfaces in I,
     count:UInt64, facts:const OperandFacts in D, sites:const CompletionSites in X,
     policy_module:UInt64, policy_symbol:UInt64, mode_families:PathPolicyFamilies in F, home:UInt64,
-    root:UInt64, revision:UInt64, entry:bool) -> UInt64
+    root:UInt64, revision:UInt64, entry:bool, command_default:bool) -> UInt64
     where {const owner N, const owner B, const owner W, const owner V, const owner I, const owner D,
         const owner X, owner F} {
     if (policy_module == 0:UInt64) return no_node();
@@ -419,7 +384,7 @@ export func unproved_path_policy(nodes:const ExprNodes in N, names:const NameBin
             definition <- facts[at].call_definition;
             family <- no_node();
             if ((definition < root || header < count) && invocation_reached(nodes, sites, at, used, revision)) {
-                if (header < count && interfaces[header:InterfaceRow].path_policy_module == policy_module &&
+                if (command_default && header < count && interfaces[header:InterfaceRow].path_policy_module == policy_module &&
                     interfaces[header:InterfaceRow].path_policy_symbol == policy_symbol) { (direct <- true):void };
                 if (definition < root) { (family <- names[definition].declaration):void }
             };
@@ -427,7 +392,7 @@ export func unproved_path_policy(nodes:const ExprNodes in N, names:const NameBin
                 caller <- enclosing_callable(nodes, names, names[at].scope);
                 uses[at].caller <- caller;
                 uses[at].direct <- direct;
-                uses[at].supplied <- scoped_path_supply(nodes, names, work, views, sites, need, at, caller, entry);
+                uses[at].supplied <- scoped_scalar_supply(nodes, names, work, views, sites, need, at, caller, entry, command_default);
                 if (family < root) {
                     uses[at].next_call <- callers[family];
                     (callers[family] <- at):void
@@ -438,15 +403,94 @@ export func unproved_path_policy(nodes:const ExprNodes in N, names:const NameBin
     ref queue = make UInt64Rows(used, no_node());
     ref pending = make UInt64 { 0:UInt64 };
     for (at in 0:UInt64 .. root) {
-        if (uses[at].direct && !record_path_use(nodes, names, uses, mode_families, queue, pending, at, root, revision))
+        if (uses[at].direct && !record_scalar_use(nodes, names, uses, mode_families, queue, pending, at, root, revision))
             return at
     };
     val problem <- no_node();
     for (index in 0:UInt64 .. root) {
         if (index == pending) return no_node();
-        problem <- propagate_path_family(nodes, names, uses, mode_families, queue, pending, callers[queue[index]],
+        problem <- propagate_scalar_family(nodes, names, uses, mode_families, queue, pending, callers[queue[index]],
             root, revision);
         if (problem != no_node()) return problem
+    };
+    return no_node()
+}
+
+export func unproved_path_policy(nodes:const ExprNodes in N, names:const NameBindings in B,
+    work:const NameWork in W, views:const SuppliedViews in V, interfaces:const ModuleInterfaces in I,
+    count:UInt64, facts:const OperandFacts in D, sites:const CompletionSites in X,
+    policy_module:UInt64, policy_symbol:UInt64, families:PathPolicyFamilies in F, home:UInt64,
+    root:UInt64, revision:UInt64, entry:bool) -> UInt64
+    where {const owner N, const owner B, const owner W, const owner V, const owner I, const owner D,
+        const owner X, owner F} {
+    return check_scalar_family(nodes, names, work, views, interfaces, count, facts, sites,
+        policy_module, policy_symbol, families, home, root, revision, entry, true)
+}
+
+data ScalarRead {
+    module:UInt64, identity:UInt64, first:UInt64,
+}
+array ScalarReads[UInt64]:ScalarRead;
+
+# Close non-default scalar effects over the same completed call graph.
+# Keep outstanding public requirements located until their interface can
+# carry them across to a caller.
+export func unproved_scalar_symbol(nodes:const ExprNodes in N, names:const NameBindings in B, work:const NameWork in W,
+    views:const SuppliedViews in V, interfaces:const ModuleInterfaces in I, count:UInt64,
+    facts:const OperandFacts in D, sites:const CompletionSites in X, root:UInt64, revision:UInt64, entry:bool,
+    home:UInt64, policy_module:UInt64, policy_symbol:UInt64) -> UInt64
+    where {const owner N, const owner B, const owner W, const owner V, const owner I, const owner D, const owner X} {
+    val read_count <- 0:UInt64;
+    for (at in 0:UInt64 .. root) {
+        if (sites[at].event != skipped_operand() && (case views[at] of {
+            ScalarSymbolRead { val contract <-, } ->
+                !same_path_policy(policy_module, policy_symbol, home, contract.module, contract.identity);
+            _ -> false
+        })) { (read_count <- read_count + 1:UInt64):void }
+    };
+    if (read_count == 0:UInt64) return no_node();
+    ref symbols = make ScalarReads(read_count, make ScalarRead {
+        module <- 0:UInt64; identity <- no_node(); first <- no_node()
+    });
+    val unique <- 0:UInt64;
+    val seen <- false;
+    for (at in 0:UInt64 .. root) {
+        if (sites[at].event != skipped_operand()) {
+            case views[at] of {
+                ScalarSymbolRead { val contract <-, } -> {
+                    if (!same_path_policy(policy_module, policy_symbol, home, contract.module, contract.identity)) {
+                        seen <- false;
+                        for (i in 0:UInt64 .. unique) {
+                            if (symbols[i].module == contract.module && symbols[i].identity == contract.identity) {
+                                (seen <- true):void
+                            }
+                        };
+                        if (!seen) {
+                            symbols[unique] <- make ScalarRead {
+                                module <- contract.module; identity <- contract.identity; first <- at
+                            };
+                            (unique <- unique + 1:UInt64):void
+                        }
+                    }
+                };
+                _ -> {}
+            }
+        }
+    };
+    val used <- root + 1:UInt64;
+    ref families = make PathPolicyFamilies(used, false);
+    val problem <- no_node();
+    val family <- no_node();
+    for (i in 0:UInt64 .. unique) {
+        for (at in 0:UInt64 .. used) { (families[at] <- false):void };
+        problem <- check_scalar_family(nodes, names, work, views, interfaces, count, facts, sites,
+            if (symbols[i].module == 0:UInt64) { home } else { (symbols[i].module) },
+            symbols[i].identity, families, home, root, revision, entry, false);
+        if (problem != no_node()) return problem;
+        for (at in 0:UInt64 .. root) {
+            family <- (published_local_family(nodes, names, at, used, revision)):UInt64;
+            if (family < root && families[family]) return symbols[i].first
+        }
     };
     return no_node()
 }
