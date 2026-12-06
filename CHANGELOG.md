@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Construct generic vector backing after a known miss
+
+<a id="k-generic-vector-known-miss-20261206"></a>
+**K-GENERIC-VECTOR-KNOWN-MISS-20261206.** The checked booter admits a concrete managed-array claim whose completed method returns `null in O` directly. Imported generic construction keeps the checked manager and actual owner, so it performs one fresh owner reservation and needs no specialized claim entry. A linked filled VisitSlot replay at both owner widths checks real relocation, a donor retained across root rebinding, and a refused payload reservation that preserves the old backing and length. The canonical bundled `Offers` method keeps its dynamic hit and miss behavior. Standard `noreuse`, abstract acquisition dispatch and shallow `spare` integration remain open. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#bounded-regional-array-fit)
+
 ## 2026-12-06 — Receive concrete managers in a generic handoff
 
 <a id="k-generic-manager-handoff-case-20261206"></a>
