@@ -2,9 +2,11 @@
 
 <a id="collections-and-builtin-containers"></a>
 
-Design revision 60 · 2026-12-06 · Source design draft
+Design revision 61 · 2026-12-06 · Source design draft
 
 ## Design authority
+
+R61 specifies the bodyless [map lookup contract](#maps-and-dictionaries) under [P-880](DesignAuthorityRegistry.md#p-880). R60 is **continued** for bundled function APIs, owner-bound value loans and provider selection. Verify the dictionary and audited inventory through the same free family. [User decision](../CHANGELOG.md#h-mixed-method-families-20261206)
 
 R60 records the preferred function APIs of [bundled allocating collections](#storage-for-allocating-collections) under [P-879](DesignAuthorityRegistry.md#p-879). R59 is **continued** for instance capture, detached loans and the existing deque workload. [User decision](../CHANGELOG.md#h-reuse-procedure-in-function-20261206)
 
@@ -163,7 +165,7 @@ For the catalog tally and checklist, `dict` and `hash_set` acquire both entries 
 
 ## Collection vocabulary
 
-A **bundled collection** is an ordinary CoD library implementation distributed with CoD. A **collection interface** describes the operations its callers can rely on. A bundled module, another library or an application can provide an implementation. For example, a linked deque can implement push and pop entirely in CoD using ordinary links, owner-scoped allocation and references. Its name and operations need no deque-specific compiler or runtime intrinsic. The booter already contains a linked deque written in CoD. [Deque source](../applications/cod-booter/cod/Deque/__modu__.cod)
+A **bundled collection** is an ordinary CoD library implementation distributed with CoD. A **collection interface** publishes a set of bodyless method declarations for the operations its callers can rely on. Each declaration specifies its inputs, result, owner and access obligations, and maximum callable kind. A bundled module, another library or an application can provide an implementation. For example, a linked deque can implement push and pop entirely in CoD using ordinary links, owner-scoped allocation and references. Its name and operations need no deque-specific compiler or runtime intrinsic. The booter already contains a linked deque written in CoD. [Deque source](../applications/cod-booter/cod/Deque/__modu__.cod)
 
 Use **builtin** for forms whose semantics CoD defines directly, such as the one-dimensional named array. A bundled collection may use that array or a general language facility such as `raw` storage. Bundling describes how the module is distributed. It implies neither pre-import into a module nor a particular implementation of the underlying storage. [Language-defined forms](#language-defined-forms-used-by-collections)
 
@@ -249,6 +251,10 @@ Preparing a new dictionary entry completes the key transfer, value initializatio
 ### Maps and dictionaries
 
 `map[K,V]` is a nominal abstract type family. The bundled data type family `dict[K,V]` explicitly conforms to it. A stock reservation can take any provider satisfying `M <: map[K,V]` and ask for a quantity by key. It uses the ordinary `lookup`, `put`, `remove`, `len` and `visit` operations under the actual owner and access permissions. A miss yields null. A hit borrows the stored value under the provider’s owner, and iteration lends a const key for each entry. The abstract contract leaves the traversal order to the provider. [Explicit nominal conformance](DomainLanguageDesign.md#type-families-and-member-types)
+
+The interface publishes the free `lookup` family with a bodyless `proc` declaration covering the map and key inputs. The bundled dictionary supplies a `func` method. An inventory provider may supply a `proc` method that records the read through `@audit`. In the catalog tally, both must return the stored count for F and null for a missing sheet, preserving the value-slot loan and receiver access. A procedure receiving either map can call the shared declaration. A function can use it when all possible selected targets at its call are functions.
+
+In a view containing the audited overload, supply `@audit` even for a call on a known dictionary. That call reads the count without recording an audit event. Selecting the inventory method records one event for that lookup. An absent binding rejects the call in the mixed view. A client of the bundled-only view can read the dictionary without that binding. [Family-wide effect requirements](SymbolicDynamicScope.md#family-wide-effect-requirements-before-20)
 
 The packing report builds its first-seen tally in a `dict`. A stock reservation taking a `map` view of that dictionary can borrow a quantity by key. Passing the provider through the abstract view preserves its actual iteration order.
 

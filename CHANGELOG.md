@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Mix function and procedure methods under one family
+
+<a id="h-mixed-method-families-20261206"></a>
+**H-MIXED-METHOD-FAMILIES-20261206.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50), the project user approved mixed method families and a callable-kind ceiling on bodyless declarations, adding “一个 method family 含 proc 时，caller也有义务提供 effects 并集。” [P-880](design/DesignAuthorityRegistry.md#p-880) refines the [prior declaration contract](https://github.com/complyue/cod-project/blob/b7a4da27b2bda0b2f0c2bbb210c3b93c8fcb76df/design/SymbolicDynamicScope.md#callable-declarations-and-methods) at D-10r314, D-07r266 and D-30r61. A bodyless `proc lookup` admits the bundled dictionary’s function and an audited inventory’s procedure. A bodyless `func` requires function targets. Callers supply the [existing visible-family union](#h-family-effect-requirements-20261125), including when a known dictionary selects only the function. Verify both providers and their callers in the catalog package.
+
 ## 2026-12-06 — Allow a function to use a procedure-backed Reuse manager
 
 <a id="h-reuse-procedure-in-function-20261206"></a>
