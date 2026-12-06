@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Join typed filesystem paths into the caller scope
+
+<a id="k-bundled-path-composition-20261205"></a>
+**K-BUNDLED-PATH-COMPOSITION-20261205.** The seed and checked booter select the bundled slash methods for rooted, full and relative left operands. Both spellings retain immutable results across input reuse through a re-export. A relative join retains `tools/../out/` and its directory requirement. A full-path join retains the selected mount boundary. The same bounded renderer supplies actual package probes, discovery and claim text while preserving ordered selection, canonical identity and previous outputs on rejection. The byte-storage alias carries the existing native view and source revision semantics. [Bootstrap profile](applications/cod-booter/docs/ModuleGraph.md#using-bundled-filesystem-paths) · [P-864](design/DesignAuthorityRegistry.md#p-864)
+
 ## 2026-12-05 — Bound vector element loans to immediate use
 
 <a id="h-vector-element-loans-20261205"></a>

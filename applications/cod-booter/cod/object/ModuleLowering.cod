@@ -2298,19 +2298,7 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
     };
     if (result_area != no_node()) { emit(code, plan, copy_word(), slot(at), result_area) };
     if (product_loan_result(facts, at) && storage_locator_operand(facts, at)) {
-        val record_owner <- facts[at].owner;
-        val controller <- direct_record_controller(facts, code, plan, state, at);
-        if (controller == no_node() && moving_array_owner(state, record_owner)) {
-            plan.node <- at;
-            plan.diagnostic <- native_unsupported();
-            return
-        };
-        case state.aggregates[at] of {
-            RetainRecordLoan { val size32 <-, val size64 <-, } -> {
-                resolve_storage_range_from(facts, code, plan, state, record_owner, controller, slot(at), size32, size64)
-            };
-            _ -> { (plan.diagnostic <- invalid_native_module()):void }
-        };
+        receive_record_call_result(facts, code, plan, state, at);
         return
     };
     if (facts[at].kind == source_array_loan() ||
@@ -2324,6 +2312,24 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
         val extent <- if (facts[at].kind == source_array_loan()) { 16:UInt64 } else { 1:UInt64 };
         resolve_storage_address(facts, code, plan, state, owner_site, slot(at), extent)
     }
+}
+
+func receive_record_call_result(facts:const OperandFacts in F, code:NativeCommands in C,
+    plan:NativePlan in P, state:LoweringState in R, at:UInt64) -> void
+    where {const owner F, owner C, owner P, owner R} {
+    val record_owner <- facts[at].owner;
+    val controller <- direct_record_controller(facts, code, plan, state, at);
+    if (controller == no_node() && moving_array_owner(state, record_owner)) {
+        plan.node <- at;
+        plan.diagnostic <- native_unsupported();
+        return
+    };
+    case state.aggregates[at] of {
+        RetainRecordLoan { val size32 <-, val size64 <-, } -> {
+            resolve_storage_range_from(facts, code, plan, state, record_owner, controller, slot(at), size32, size64)
+        };
+        _ -> { (plan.diagnostic <- invalid_native_module()):void }
+    };
 }
 
 # The private outcome still carries failures from a bottom call.
@@ -2791,16 +2797,26 @@ func lower_selected_arithmetic(nodes:const ExprNodes in N, names:const NameBindi
         destination <- new_slot(plan);
         emit(code, plan, allocate_words(), destination, take)
     };
+    val caller_owner <- no_node();
+    if (caller_owned_record_result(facts, at)) {
+        caller_owner <- new_slot(plan);
+        prepare_storage_owner_view(nodes, facts, code, plan, state, facts[at].owner, caller_owner)
+    };
+    if (plan.diagnostic != 0:UInt8) return;
     emit(code, plan, pass_argument(), first, 0:UInt64);
     if (first_view != no_node()) { emit(code, plan, pass_argument(), first_view, 0:UInt64) };
     if (second != no_node()) { emit(code, plan, pass_argument(), second, 0:UInt64) };
     if (second_view != no_node()) { emit(code, plan, pass_argument(), second_view, 0:UInt64) };
+    if (caller_owner != no_node()) { emit(code, plan, pass_argument(), caller_owner, 0:UInt64) };
     if (destination != no_node()) { emit(code, plan, pass_argument(), destination, 0:UInt64) };
     val target <- if (facts[at].object_callee != no_node()) { (facts[at].object_callee) }
         else { plan.function_base + facts[at].call_definition };
     command(code, plan, invoke_function(), target, slot(at), call_category(), call_site());
     propagate_invocation_failure(code, plan, state, slot(at), no_node());
-    if (destination != no_node()) { emit(code, plan, copy_word(), slot(at), destination) }
+    if (destination != no_node()) { emit(code, plan, copy_word(), slot(at), destination) };
+    if (product_loan_result(facts, at) && storage_locator_operand(facts, at)) {
+        receive_record_call_result(facts, code, plan, state, at)
+    }
 }
 
 func extend_arithmetic_operand(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,

@@ -2228,21 +2228,34 @@ class ModuleBinder {
              (inline_aggregate_type(input) && program_.bits_payload(input)));
         if (!aggregate_value) signature_type(prepared, input, parameter.at, false, mode != ArgumentMode::value);
       }
-      if (program.bundled_os_path == module_ && form->name == "canonicalize" &&
-          form->kind == Form::Kind::procedure && !form->c_linkage && !form->symbolic &&
-          operation.empty() && !here && !constructor && form->body && form->type_parameters.empty() &&
-          prepared.result.mode == ResultMode::borrowed_ref && prepared.result.read_only &&
-          prepared.result.type->kind == Type::product) {
-        const auto *schema = program_.schemas.at(prepared.result.type->identity).source;
+      if (program.bundled_os_path == module_ && !form->c_linkage && !form->symbolic &&
+          !here && !constructor && form->body && form->type_parameters.empty() &&
+          prepared.result.mode == ResultMode::borrowed_ref && prepared.result.read_only) {
+        const auto named_product = [&](const Type &type, std::string_view name) {
+          if (type.kind != Type::product) return false;
+          const auto *schema = program_.schemas.at(type.identity).source;
+          return schema->name == name && std::ranges::any_of(forms, [schema](const auto &declaration) {
+            return declaration.get() == schema;
+          });
+        };
         const auto inputs = prepared.input_parameters();
         const auto &roles = prepared.input_owners();
         const auto destination = std::ranges::find(roles, prepared.result.owner, &OwnerParameter::name);
-        if (schema->name == "FullPath" &&
-            std::ranges::any_of(forms, [schema](const auto &declaration) { return declaration.get() == schema; }) &&
-            inputs.size() == 1 && prepared.parameters.front() == *prepared.result.type &&
-            argument_mode(inputs.front()) == ArgumentMode::borrowed_ref && inputs.front().read_only &&
-            destination != roles.end() && !destination->read_only && !destination->root &&
-            !destination->explicit_parameter && inputs.front().owner != destination->name)
+        const auto full_result = named_product(*prepared.result.type, "FullPath");
+        const bool canonicalization = operation.empty() && form->name == "canonicalize" &&
+            form->kind == Form::Kind::procedure && inputs.size() == 1 && full_result &&
+            prepared.parameters.front() == *prepared.result.type;
+        const bool join = operation == "/" && form->kind == Form::Kind::function && inputs.size() == 2 &&
+            named_product(prepared.parameters[1], "SubPath") &&
+            ((full_result && (named_product(prepared.parameters[0], "FsRoot") ||
+                              named_product(prepared.parameters[0], "FullPath"))) ||
+             (named_product(*prepared.result.type, "SubPath") && named_product(prepared.parameters[0], "SubPath")));
+        if ((canonicalization || join) && destination != roles.end() && !destination->read_only &&
+            !destination->root && !destination->explicit_parameter &&
+            std::ranges::all_of(inputs, [&](const auto &input) {
+              return argument_mode(input) == ArgumentMode::borrowed_ref && input.read_only &&
+                  input.owner != destination->name;
+            }))
           prepared.caller_result_owner = destination - roles.begin();
       }
       if (structural_owner) {
