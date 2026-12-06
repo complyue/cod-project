@@ -2727,11 +2727,12 @@ func prepare_stored_reference_field(source:const SourceBytes in S, nodes:const E
         ConstructedProductReference { val construction <-, val origin_owner <- owner_site, val access <- readonly, }
             | origin != no_node() -> {
             case facts[construction] of {
-                ReferenceRecordConstruction { val product <- record, } -> {
+                ReferenceRecordConstruction { val product <- record, val formal_region <-, } -> {
                     record.identity <- product.identity;
                     record.defining_module <- product.defining_module;
                     owner_site <- origin_owner;
-                    (readonly <- access):void
+                    readonly <- access;
+                    (formal_owner <- formal_region):void
                 };
                 _ -> { return }
             }
@@ -2746,7 +2747,8 @@ func prepare_stored_reference_field(source:const SourceBytes in S, nodes:const E
         fixed <- false; readonly <- false; nullable <- false; raw_target <- false
     };
     ref field = make UInt64 { no_node() };
-    val regional <- owner_site < site && local_region_owner(facts, owner_site);
+    val regional <- owner_site < site && (local_region_owner(facts, owner_site) ||
+        (formal_owner && (case facts[record_origin] of { ConstructedProductReference -> true; _ -> false })));
     if (read_stored_reference_member(source, nodes, names, selected, work, spellings, spelling_used,
         interfaces, published, aggregate, views, imported_fields, record, selection.field, used, revision, regional, array, field)) {
         remember_stored_reference_field(facts, site, selection.receiver, owner_site, field, record, array, readonly, formal_owner)
@@ -3838,10 +3840,13 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
     val kind <- 0:UInt8;
     val child <- no_node();
     val inline_head <- no_node();
-    val formal_region <- false;
     val scoped_owner <- owner_site < facts.size && (case facts[owner_site] of { ConstructionRegionOwner -> true; _ -> false });
     val regional <- owner_site < at && local_region_owner(facts, owner_site);
     val owner_formal <- owner_site < at && owner_constraint_syntax(nodes, owner_site) == WritableOwnerConstraint;
+    val formal_region <- owner_formal && (case views[at] of {
+        PreparedFixedConstruction { val reuser <-, } -> reuser != no_node();
+        _ -> false
+    });
     for (unused in 0:UInt64 .. used) {
         if (item == no_node()) {
             facts[at] <- make ReferenceRecordConstruction {
@@ -5226,7 +5231,8 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
             PreparedFixedConstruction { val target <-, val requested <-, val owner_site <-, val initializer <-, }
                 | target == record_type() -> {
                 if (owner_site >= at ||
-                    (!local_region_owner(facts, owner_site) && names[owner_site].kind != owner_binding()) ||
+                    (!local_region_owner(facts, owner_site) &&
+                        owner_constraint_syntax(nodes, owner_site) != WritableOwnerConstraint) ||
                     !describe_type(nodes, names, selected, requested, 0:UInt64, revision, used, product) ||
                     product.kind != record_type()) return case_problem(report, requested, unsupported_bits_construction());
                 if (!prepare_reference_record(source, nodes, names, selected, work, spellings, spelling_used,

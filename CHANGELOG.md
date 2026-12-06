@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Construct managed records through a forwarded owner
+
+<a id="k-forwarded-fixed-managed-record-20261206"></a>
+**K-FORWARDED-FIXED-MANAGED-RECORD-20261206.** The booter checks explicit manager selection for a fixed record through an ordinary writable owner role. It uses the actual region for the fitted locator, fallback and later field access. The linked fixed cell and reference-bearing catalog cases cover both widths, nested acquisition, forced relocation and preserving refusal. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#bounded-regional-array-fit)
+
 ## 2026-12-06 — Construct reference-bearing records through a checked Reuse scope
 
 <a id="k-checked-fixed-managed-record-20261206"></a>
