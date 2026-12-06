@@ -9,6 +9,7 @@ export array PackageSourceRoots[UInt64]:PackageSourceRoot;
 export data PackageInputs {
     ref roots:PackageSourceRoots,
     ref host_module:SourceBytes,
+    ref host_path_module:SourceBytes,
     ref runtime_module:SourceBytes,
     ref managed_vector_module:SourceBytes,
     used:UInt64,

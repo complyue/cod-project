@@ -70,8 +70,9 @@ using "./../semantics/NameResolution.cod" {
     generic_method_binding, wrong_type_argument_count, invalid_module_tree, enclosing_callable, uninstantiated_method,
     host_argument_projection, bound_host_path, bounded_range_member, bounded_slice_member,
     ProductTypeRecovery, text_type, source_place_scalar, is_lexical_builder, owner_binding, static_owner_binding,
-    ordinary_selection, symbolic_selection, record_type,
+    ordinary_selection, symbolic_selection, record_type, caller_scope_result_owner,
 };
+using "./ModuleExports.cod" record_export;
 using "./../semantics/NativeDeclarations.cod" {
     NativeDeclarationResult, declared_exception_type, native_declaration_first, unsupported_owning_region_result,
     SuppliedViews, niladic_void_procedure_symbol,
@@ -631,7 +632,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
                                  selected:SelectedExports in X, bindings:NameBindings in Y,
                                  work:NameWork in W, interfaces:const ModuleInterfaces in I, interface_used:UInt64,
                                  facts:AggregateFacts in F, views:SuppliedViews in H,
-                                     emit_object:bool, allow_structural:bool, result:ModuleBindingResult in R,
+                                     emit_object:bool, allow_structural:bool, bundled_host_path:bool, result:ModuleBindingResult in R,
                                      recovery:ProductTypeRecovery in P) -> bool
     where {const owner S, const owner N, const owner C, owner X, owner Y, owner W, const owner I, owner F,
         owner H, owner R, owner P} {
@@ -640,7 +641,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
     };
     if (!resolve_module_names_recovering(source, nodes, result.frontend.tree, selected, bindings, work,
         interfaces, interface_used,
-        !emit_object, allow_structural, result.entry, selections, selected_used, names, recovery) ||
+        !emit_object, allow_structural, result.entry, bundled_host_path, selections, selected_used, names, recovery) ||
         !apply_module_name_uses(selections, selected_used, result.frontend.tree, work, bindings,
             selected, interfaces, interface_used, names)) {
         binding_diagnostic(nodes, result, module_binding_failed(), names.diagnostic, names.node);
@@ -762,8 +763,10 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
             };
             text <- text_type(bindings[marker].kind);
             array <- intrinsic_array_application(bindings, marker);
-            product <- bindings[marker].kind == record_type() || product_application_binding(bindings[marker].kind);
             selection <- bindings[marker].declaration;
+            product <- bindings[marker].kind == record_type() || product_application_binding(bindings[marker].kind) ||
+                (bindings[marker].kind == ordinary_selection() && selection < used &&
+                 selected[selection:AstRow].kind == record_export());
             sum <- bindings[marker].kind == sum_type() ||
                 (bindings[marker].kind == ordinary_selection() && selection < used &&
                  selected[selection:AstRow].kind == sum_export());
@@ -773,7 +776,8 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
                 ((!text && !product && !array && !sum && !source_place_scalar(bindings[marker].kind) &&
                   (emit_object || bindings[at].declaration == no_node() ||
                   !is_lexical_builder(nodes, bindings, marker, revision, used))) ||
-                 (emit_object && bindings[at].declaration != no_node()))) {
+                 (emit_object && bindings[at].declaration != no_node() &&
+                  bindings[at].declaration != caller_scope_result_owner()))) {
                 binding_diagnostic(nodes, result, module_binding_failed(), 35:UInt8, at);
                 return false;
             } else {};
@@ -782,7 +786,9 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
                 binding_diagnostic(nodes, result, module_binding_failed(), 101:UInt8, at);
                 return false;
             } else {};
-            if (static_result || array || sum) { (result.requires_operand_checks <- true):void };
+            if (static_result || array || sum || bindings[at].declaration == caller_scope_result_owner()) {
+                (result.requires_operand_checks <- true):void
+            };
         } else {};
         if (inspect_catch_binding(nodes, revision, used, at, caught) && caught.annotation != no_node()) {
             annotation <- caught.annotation;

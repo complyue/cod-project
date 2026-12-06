@@ -176,6 +176,7 @@ func fresh_graph(graph_budget:UInt64, string_limit:UInt64) -> own region :GraphR
                 path_first <- 0:UInt64; path_past <- 0:UInt64
             });
             host_module = make SourceBytes(0:UInt64, 0:UInt8);
+            host_path_module = make SourceBytes(0:UInt64, 0:UInt8);
             runtime_module = make SourceBytes(0:UInt64, 0:UInt8);
             managed_vector_module = make SourceBytes(0:UInt64, 0:UInt8);
             used <- 0:UInt64;
