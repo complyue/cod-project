@@ -913,14 +913,7 @@ func append_body_case(source:const SourceBytes in S, nodes:const ExprNodes in N,
         entry.previous != no_node() || !inspect_case_arm(nodes, writer.revision, writer.used, entry.item, missing) ||
         missing.guard != no_node() || present.guard != no_node()) return false;
     val concrete <- case_pattern(nodes, writer.used, present.pattern) == AnyCaseTarget;
-    if (concrete) {
-        ref written_first = make CaseArmSites { pattern <- no_node(); guard <- no_node(); body <- no_node(); arrow <- 0:UInt64 };
-        (written_first <- missing):void;
-        (missing <- present):void;
-        (present <- written_first):void
-    } else {
-        if (case_pattern(nodes, writer.used, missing.pattern) != NullCaseTarget) return false
-    };
+    if (!concrete && case_pattern(nodes, writer.used, missing.pattern) != NullCaseTarget) return false;
     if (!concrete && case_pattern(nodes, writer.used, present.pattern) == RawExtentCaseTarget) {
         return append_fit_case(source, nodes, names, selected, work, interfaces, writer,
             choice.subject, missing, present, depth)
@@ -929,17 +922,20 @@ func append_body_case(source:const SourceBytes in S, nodes:const ExprNodes in N,
     ref binding = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
     };
-    if (!inspect_reference_case(nodes, writer.revision, writer.used, present.pattern, receiver) ||
+    val reference_pattern <- if (concrete) { (missing.pattern) } else { (present.pattern) };
+    val unmatched_body <- if (concrete) { (present.body) } else { (missing.body) };
+    val matched_body <- if (concrete) { (missing.body) } else { (present.body) };
+    if (!inspect_reference_case(nodes, writer.revision, writer.used, reference_pattern, receiver) ||
         inspect_binding(nodes, writer.revision, writer.used, receiver, binding) != TypedBinding ||
         binding.owner_name >= writer.used || names[binding.owner_name].kind != owner_binding()) return false;
     return append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyCase { concrete <- concrete }) &&
         append_body_operand(source, nodes, names, work, interfaces, writer, choice.subject) &&
-        append_body_block(source, nodes, names, selected, work, interfaces, writer, missing.body, depth + 1:UInt64) &&
-        append_recipe(interfaces, writer, present.pattern, 0:UInt64, 0:UInt64, make RecipeBodyRefArm {
-            binding <- present.pattern; owner_role <- names[binding.owner_name].declaration; readonly <- binding.readonly
+        append_body_block(source, nodes, names, selected, work, interfaces, writer, unmatched_body, depth + 1:UInt64) &&
+        append_recipe(interfaces, writer, reference_pattern, 0:UInt64, 0:UInt64, make RecipeBodyRefArm {
+            binding <- reference_pattern; owner_role <- names[binding.owner_name].declaration; readonly <- binding.readonly
         }) &&
         append_type_recipe(nodes, names, selected, work, interfaces, writer, binding.target_type) &&
-        append_body_block(source, nodes, names, selected, work, interfaces, writer, present.body, depth + 1:UInt64)
+        append_body_block(source, nodes, names, selected, work, interfaces, writer, matched_body, depth + 1:UInt64)
 }
 
 func extent_nbytes_spelling(source:const SourceBytes in S, nodes:const ExprNodes in N, used:UInt64, site:UInt64)
