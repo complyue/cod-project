@@ -243,6 +243,7 @@ export data InterfacePayload =
     RecipeReturnNull { owner_role:UInt64, } |
     RecipeNullInitializer { field:UInt64, owner_role:UInt64, } |
     RecipeParameter { default_terms:UInt64, modes:UInt8, } |
+    RecipeUpperBound { terms:UInt64, } |
     RecipeOwner { readonly:bool, } |
     RecipeRequiredRoot {
         schema_module:UInt64, schema:UInt64, target_module:UInt64, target_declaration:UInt64,

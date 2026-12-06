@@ -6,7 +6,7 @@ using "./../syntax/ParserStorage.cod" {
     AstRow, ExprNodes, no_node, block_tail, ungrouped, published_syntax_id, completion_operand, completion_syntax,
     CompletionSyntax { ReturnCompletion }, syntax_first, syntax_past, SequenceEntry, inspect_sequence_entry, first_sequence_entry,
     GenericProductSites, inspect_generic_product, TypeApplicationSites, inspect_type_application, type_list_count,
-    type_parameter_default, required_type_argument_count, type_item_modes,
+    type_parameter_default, type_parameter_bound, required_type_argument_count, type_item_modes,
     DeclarationSites, inspect_declaration, DeclarationSyntax { GenericArrayDeclaration, GenericAbstractTypeDeclaration, NamedRegion, NominalRecord },
     StructuralOwnerSites, inspect_structural_owner,
     BindingSites, inspect_binding, inspect_type_annotation, FormalSites, inspect_formal, formal_binding_is_fixed, formal_raw_target,
@@ -50,7 +50,7 @@ using "./../graph/ModuleExportStorage.cod" {
     RecipeExtentPart, RecipeExtentPart { NoExtentPart, ExtentBytes, PrefixBytes, LeftoverBytes },
     RecipeResultMode { ValueRecipe, ReferenceRecipe, PointerRecipe, FittedRecipe },
     GenericMethodExit { UnprovedMethodBody, EmptyMethodBody, NullMethodResult, FieldOperationsBody },
-    InterfacePayload { NoInterfacePayload, GenericProduct, GenericArray, GenericAbstract, GenericCallable, ClosedMemberTerm, RecipeParameter, RecipeOwner,
+    InterfacePayload { NoInterfacePayload, GenericProduct, GenericArray, GenericAbstract, GenericCallable, ClosedMemberTerm, RecipeParameter, RecipeOwner, RecipeUpperBound,
         RecipeRequiredRoot,
         RecipeFormal, RecipeField, RecipeResult, RecipeBuiltin, RecipeNominal, RecipeTypeParameter, RecipeApplication, RawExtentField,
         RecipeNullInitializer, RecipeReturnNull, RecipeBodyLoanCall,
@@ -1476,6 +1476,20 @@ func seal_callable_recipe(nodes:const ExprNodes in N, interfaces:ModuleInterface
         })
 }
 
+func append_callable_parameter(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
+    work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, clause:UInt64, name:UInt64) -> bool
+    where {const owner N, const owner B, const owner E, const owner L, owner I, owner W} {
+    if (!append_parameter(nodes, interfaces, writer, clause, name)) return false;
+    val upper <- type_parameter_bound(nodes, writer.revision, clause);
+    if (upper == no_node()) return true;
+    val start <- writer.next;
+    if (!append_recipe(interfaces, writer, clause, syntax_first(nodes, writer.used, upper), syntax_past(nodes, writer.used, upper),
+            make RecipeUpperBound { terms <- 0:UInt64 }) ||
+        !append_type_recipe(nodes, names, selected, work, interfaces, writer, upper)) return false;
+    (interfaces[start:InterfaceRow].payload <- make RecipeUpperBound { terms <- writer.next - start - 1:UInt64 }):void;
+    return true
+}
+
 func stage_callable_recipe(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
     work:const NameWork in L,
     imported:const ModuleInterfaces in G, spellings:const SourceBytes in G, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, site:UInt64) -> bool
@@ -1533,7 +1547,7 @@ func stage_callable_recipe(source:const SourceBytes in S, nodes:const ExprNodes 
         };
         shape <- inspect_signature(nodes, writer.revision, site, clause, syntax);
         if (shape == TypeSignatureClause) {
-            if (!append_parameter(nodes, interfaces, writer, clause, syntax.annotation)) return false;
+            if (!append_callable_parameter(nodes, names, selected, work, interfaces, writer, clause, syntax.annotation)) return false;
             (count <- count + 1:UInt64):void
         } else {
             if (shape == OwnerSignatureClause) {

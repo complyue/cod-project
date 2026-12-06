@@ -1,7 +1,7 @@
 using "./../syntax/ParserStorage.cod" { no_node, FormalMode };
 using "./../graph/ModuleExportStorage.cod" {
     BackedLayout, InterfaceRow, ModuleInterfaces,
-    InterfacePayload { GenericArray, RecipeApplication, RecipeParameter, RecipeTypeParameter },
+    InterfacePayload { GenericArray, RecipeApplication, RecipeParameter, RecipeTypeParameter, RecipeBuiltin, RecipeNominal },
 };
 
 # Concrete product IDs index Products. Ordinary nominal IDs retain their defining declaration.
@@ -81,6 +81,7 @@ export data Product {
     root_field:UInt64,
     root_member:UInt64,
     parent:TypeKey,
+    self_argument:UInt64,
 }
 export array Products[UInt64]:Product;
 export data AbstractMember {
@@ -125,6 +126,94 @@ export data ConcreteMembers {
     const ref arguments:TypeKeys,
     const ref fields:MemberFields,
     const ref imported_fields:ImportedProductFields,
+}
+
+func type_term_end(rows:const ModuleInterfaces in I, first:UInt64, past:UInt64, term:UInt64,
+    members:const ConcreteMembers in M, actual:const TypeKey in A, arguments:UInt64, arity:UInt64, depth:UInt64) -> UInt64
+    where {const owner I, const owner M, const owner A} {
+    if (term >= past || depth >= 128:UInt64) return no_node();
+    val ordinal <- no_node();
+    val slot <- no_node();
+    val member <- actual.identity;
+    val origin <- no_node();
+    val head <- no_node();
+    val children <- no_node();
+    val count <- 0:UInt64;
+    val next <- term + 1:UInt64;
+    case rows[term:InterfaceRow].payload of {
+        RecipeBuiltin { val kind <-, val mode <-, } -> {
+            if ((actual.category == (ScalarType:TypeCategory) || actual.category == (NonBitsNominal:TypeCategory)) &&
+                actual.type_kind == kind && actual.mode == canonical_element_mode(mode) &&
+                actual.module == 0:UInt64 && actual.identity == 0:UInt64) return next;
+            return no_node()
+        };
+        RecipeNominal { val defining_module <-, val declaration <-, val mode <-, } -> {
+            if ((actual.category == (BitsNominal:TypeCategory) || actual.category == (NonBitsNominal:TypeCategory)) &&
+                actual.module == defining_module && actual.identity == declaration &&
+                actual.mode == canonical_element_mode(mode)) return next;
+            return no_node()
+        };
+        RecipeTypeParameter { val binder <-, val mode <-, } -> {
+            ordinal <- type_argument_ordinal(rows, first, past, binder);
+            if (ordinal >= arity) return no_node();
+            slot <- arguments + ordinal;
+            if (same_underlying_type(actual, members.arguments[slot]) &&
+                actual.mode == (if (mode == 0:UInt8) { members.arguments[slot].mode } else { canonical_element_mode(mode) })) return next;
+            return no_node()
+        };
+        RecipeApplication { val defining_module <-, val declaration <-, val written <- arguments, val mode <-, } -> {
+            if (actual.mode != canonical_element_mode(mode)) return no_node();
+            if (actual.category == (ConcreteAbstractType:TypeCategory) && member < members.abstractions.size &&
+                members.abstractions[member].complete) {
+                origin <- members.abstractions[member].module;
+                head <- members.abstractions[member].declaration;
+                children <- members.abstractions[member].arguments;
+                (count <- members.abstractions[member].arity):void
+            } else { if (actual.category == (ConcreteProductType:TypeCategory) && member < members.products.size &&
+                members.products[member].complete) {
+                origin <- members.products[member].module;
+                head <- members.products[member].declaration;
+                children <- members.products[member].arguments;
+                (count <- members.products[member].arity):void
+            } else { if (actual.category == (ConcreteArrayType:TypeCategory) && member < members.arrays.size &&
+                members.arrays[member].complete) {
+                origin <- members.arrays[member].module;
+                head <- members.arrays[member].declaration;
+                children <- members.arrays[member].arguments;
+                (count <- members.arrays[member].arity):void
+            } else { return no_node() } } };
+            if (children >= members.arguments.size || count > members.arguments.size - children ||
+                origin != defining_module || head != declaration || count != written) return no_node();
+            for (child in 0:UInt64 .. count) {
+                next <- type_term_end(rows, first, past, next, members, members.arguments[children + child],
+                    arguments, arity, depth + 1:UInt64);
+                if (next == no_node()) return next
+            };
+            return next
+        };
+        _ -> { return no_node() }
+    }
+}
+
+# The actual member already carries completed parent keys. Compare the
+# written bound against those keys without constructing another member.
+export func satisfies_member_bound(rows:const ModuleInterfaces in I, first:UInt64, term:UInt64, past:UInt64,
+    members:const ConcreteMembers in M, argument:UInt64) -> bool where {const owner I, const owner M} {
+    if (first > term || term >= past || past > rows.size || argument >= members.arguments.size) return false;
+    const ref actual = members.arguments[argument];
+    if (actual.category != (ConcreteProductType:TypeCategory) || actual.identity >= members.products.size ||
+        !members.products[actual.identity].complete) return false;
+    ref parent = make TypeKey {
+        category <- (UnknownType:TypeCategory); type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
+    };
+    (parent <- members.products[actual.identity].parent):void;
+    for (step in 0:UInt64 .. members.abstractions.size + 1:UInt64) {
+        if (type_term_end(rows, first, past, term, members, parent, argument, 1:UInt64, 0:UInt64) == past) return true;
+        if (parent.category != (ConcreteAbstractType:TypeCategory) || parent.identity >= members.abstractions.size ||
+            !members.abstractions[parent.identity].complete) return false;
+        (parent <- members.abstractions[parent.identity].parent):void
+    };
+    return false
 }
 
 export func find_member_field(fields:const MemberFields in M, first:UInt64, declaration:UInt64)

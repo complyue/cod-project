@@ -121,7 +121,7 @@ using "./../syntax/ParserStorage.cod" {
     ungrouped,
     local_resource_name, inspect_default_set, BulkSelectionSites, inspect_bulk_selection,
     TypeApplicationSites, GenericProductSites, inspect_type_application, inspect_generic_product, type_list_count,
-    type_parameter_default, required_type_argument_count, type_item_modes,
+    type_parameter_default, type_parameter_bound, required_type_argument_count, type_item_modes,
     numeric_default_types,
 };
 using "./../syntax/ParserInput.cod" ParseResult;
@@ -5822,9 +5822,28 @@ func resolve_header_types(source:const SourceBytes in S, nodes:const ExprNodes i
     ref output = make ProcedureTypeSites { name <- no_node(); mode <- ValueFormal; readonly <- false };
     val clause <- work[head].next;
     val shape <- InvalidSignature;
+    val upper <- no_node();
+    val upper_kind <- 0:UInt8;
     for (unused in 0:UInt64 .. state.syntax_used) {
         if (clause == no_node()) return;
         shape <- inspect_signature(nodes, state.syntax_revision, state.syntax_used, clause, signature);
+        if (shape == TypeSignatureClause) {
+            upper <- type_parameter_bound(nodes, state.syntax_revision, clause);
+            if (upper != no_node()) {
+                if (state.generic_method == no_node()) { reject_name(state, upper, unsupported_generic_type()); return };
+                resolve_type_name(source, nodes, bindings, work, state, upper);
+                if (state.diagnostic != 0:UInt8) return;
+                upper_kind <- bindings[upper].kind;
+                if (upper_kind != abstract_application_binding() && upper_kind != abstract_type_binding() &&
+                    !selector_abstraction(upper_kind) &&
+                    !(upper_kind == ordinary_selection() && work[bindings[upper].declaration].module_kind == abstract_type_export())) {
+                    reject_name(state, upper, expected_type_binding());
+                    return
+                };
+                if (bindings[state.generic_method].kind == callable_binding())
+                    { (bindings[state.generic_method].kind <- generic_method_binding()):void }
+            }
+        };
         if (!state.source_only) { (bindings[clause].scope <- state.scope_node):void };
         if ((shape == PointerResultClause || shape == BorrowedResultClause) && state.generic_method != no_node()) {
             if (bindings[state.generic_method].kind == callable_binding()) {

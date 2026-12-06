@@ -323,6 +323,13 @@ func fill_product(names:const NameBindings in B, schemas:const AggregateFacts in
         cursor.next <- field_past;
         if (!read_parent(names, schemas, rows, local, imported, ranges, members, layouts, active_defaults,
             cursor, members.products[product].parent, depth)) return false;
+        val self <- layouts.argument_count;
+        if (self >= members.arguments.size) { (layouts.exhausted <- true):void; return false };
+        members.arguments[self] <- make TypeKey {
+            category <- ConcreteProductType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- ranges.module; identity <- product
+        };
+        layouts.argument_count <- self + 1:UInt64;
+        members.products[product].self_argument <- self;
         cursor.next <- defaults_past;
         (cursor.past <- field_past):void
     };

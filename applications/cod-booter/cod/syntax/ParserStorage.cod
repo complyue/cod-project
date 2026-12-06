@@ -184,7 +184,7 @@ export data ExprPayload =
       }
     | HereFormal { previous:NodeLink, signature:NodeId, }
     | OwnerConstraint { previous:NodeLink, declared_owner:NodeId, readonly:bool, }
-    | TypeConstraint { previous:NodeId, type_name:NodeId, modes:UInt8, }
+    | TypeConstraint { previous:NodeId, type_name:NodeId, modes:UInt8, upper_bound:NodeLink, }
     | ValueResult { previous:NodeId, type_name:NodeId, readonly:bool, explicit_value:bool, }
     | BorrowedResult { previous:NodeId, owner_qualified_type:NodeId, readonly:bool, }
     | PointerResult { previous:NodeId, owner_qualified_type:NodeId, readonly:bool, }
@@ -2004,6 +2004,21 @@ export func type_item_modes(nodes:const ExprNodes in N, at:UInt64, fallback:bool
             _ -> 0:UInt8
         };
         Vacant -> 0:UInt8
+    }
+}
+
+export func type_parameter_bound(nodes:const ExprNodes in N, revision:UInt64, at:UInt64) -> UInt64
+    where {const owner N} {
+    if (at >= nodes.size) return no_node();
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            TypeConstraint { val upper <- upper_bound, } -> case upper of {
+                LinkTo { val node_id <- node, } | published_syntax_id(nodes, revision, at, node_id) -> node_id.index;
+                _ -> no_node()
+            };
+            _ -> no_node()
+        };
+        Vacant -> no_node()
     }
 }
 
