@@ -6869,7 +6869,8 @@ class LLVMEmission {
         const auto &description = program_->schemas[schema].fields[number];
         llvm::Value *field = slot;
         if (projection != Projection::slot && description.stores_target()) {
-          if (description.type.kind == Type::abstract_type)
+          if (description.type.kind == Type::abstract_type &&
+              (owner || program_->schemas[schema].placement_root_field != number))
             implementation_gap(expr.at, "reading an abstract field needs a prepared concrete selection");
           if (owner) {
             if (description.type.kind == Type::raw_extent) {
@@ -6921,6 +6922,12 @@ class LLVMEmission {
       return emit_attached_native_handle(expr);
     case K::make_object: {
       if (fact.operand_type.kind == Type::array) return emit_array_construction(expr, discard);
+      if (fact.lexical_noreuse) {
+        emit_expression(*expr.construction_reuser, Projection::target);
+        if (!reachable()) return nullptr;
+        auto *address = emit_product_construction(expr, discard);
+        return !reachable() || !read || discard ? address : load_place(address, expr);
+      }
       if (expr.construction_reuser)
         return with_managed_scope(expr, [&](auto *manager, auto *owner, auto *discriminator) -> llvm::Value * {
           auto *selection = emit_selected_claim(expr, manager, owner, discriminator, nullptr);
@@ -7271,6 +7278,12 @@ class LLVMEmission {
     auto *offset = fixed_offset ? fixed_offset : owner && !discard ? regional_locator(owner, address) : nullptr;
     if (const auto *root = std::get_if<CheckedOperation::PlacementRoot>(&fact.selected_root))
       capture_placement_root(*root, schema, address, owner);
+    if (const auto *root = std::get_if<CheckedOperation::LexicalPlacementRoot>(&fact.selected_root)) {
+      if (owner) implementation_gap(expr.at, "capturing a local root in a backed lexical product");
+      auto *manager = binding_address(root->binding, root->place);
+      auto *field = b_.CreateStructGEP(layout, address, *program_->schemas[schema].placement_root_field);
+      b_.CreateStore(manager, field);
+    }
     if (fact.callee) emit_product_initializer(expr, address, layout, owner);
     else emit_product_initializers(expr, address, owner);
     if (!reachable()) return nullptr;
