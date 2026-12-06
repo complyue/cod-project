@@ -1,0 +1,16 @@
+using "std:exceptions" Exception;
+
+export array PathBytes[UInt64]:UInt8;
+
+export handle type HostPathLookup;
+export data HostPathLookupFailure <: Exception { os_error:UInt64, }
+
+func "C" HostPathLookup() throws HostPathLookupFailure;
+
+export proc "C" host_path_realpath(handle lookup:HostPathLookup in H, path:const PathBytes in P)
+    -> UInt8 where {owner H, const owner P};
+
+export proc "C" host_path_size(handle lookup:HostPathLookup in H) -> UInt64 where {const owner H};
+
+export proc "C" host_path_copy(handle lookup:HostPathLookup in H, output:PathBytes in D)
+    -> UInt8 where {const owner H, const owner D};

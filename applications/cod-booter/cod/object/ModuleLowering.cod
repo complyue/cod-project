@@ -1693,7 +1693,7 @@ func invoke(nodes:const ExprNodes in N, links:const NameWork in L, facts:const O
     val caller_owner <- no_node();
     if (caller_owned_record_result(facts, call)) {
         caller_owner <- new_slot(plan);
-        prepare_storage_owner_view(nodes, facts, code, plan, state, facts[call].allocation_owner, caller_owner)
+        prepare_storage_owner_view(nodes, facts, code, plan, state, facts[call].owner, caller_owner)
     };
     val consumed <- region_consumption_link(facts, call);
     if (consumed != no_node()) { emit(code, plan, write_flow_flag(), slot(consumed), 0:UInt64) };
@@ -2163,6 +2163,11 @@ func lower_call(nodes:const ExprNodes in N, names:const NameBindings in B, links
                 facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                 plan:NativePlan in P, state:LoweringState in R, at:UInt64, arguments:UInt64, first:UInt64, symbolic:bool) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S, owner C, owner P, owner R} {
+    if (facts[at].raises_lookup_failure) {
+        source_failure(code, plan, facts[at].identity, first);
+        finish_block(code, plan, state, state.exception_target);
+        return
+    };
     val descriptor <- no_node();
     if (!symbolic && at < state.adapters.size) {
         case state.adapters[at] of {
@@ -10291,7 +10296,7 @@ func lower_activation(nodes:const ExprNodes in N, tree:const ParseResult in T, n
         } else {
             if (lexical) { (first_argument <- receive_lexical_handles(code, plan, state, scope)):void }
         };
-        val caller_owner <- if (caller_owned_record_result(facts, scope)) { (facts[scope].allocation_owner) } else { no_node() };
+        val caller_owner <- if (caller_owned_record_result(facts, scope)) { (facts[scope].owner) } else { no_node() };
         receive_formals(nodes, links, facts, code, plan, state, first, first_argument, caller_owner, result_destination);
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, body);
     };

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-05 — Retain bundled POSIX host path results
+
+<a id="k-bundled-posix-host-path-20261205"></a>
+**K-BUNDLED-POSIX-HOST-PATH-20261205.** The seed and checked booter run bundled `canonicalize` with default host parent traversal. CoD uses a temporary region for native lookup and copies the canonical spelling into the calling scope. The defining procedure keeps its readonly result and checked `IOException` contract through imports. Linked checks retain independent results, exercise host lookup and allocation failures, and count each native lookup handle's release. The generated C leaf receives a writable view with the scratch region's owner and byte offset. Scoped parent policies, component joins and package resolver adoption remain in the host input package. [Bootstrap profile](applications/cod-booter/docs/ModuleGraph.md#using-bundled-filesystem-paths) · [P-864](design/DesignAuthorityRegistry.md#p-864)
+
 ## 2026-12-05 — Retain ordinary borrowed record results across growth
 
 <a id="k-ordinary-record-results-20261205"></a>

@@ -93,6 +93,8 @@ Check both frontends and generators on a CoD function constructing and inspectin
 
 ### Typed C views and independent values
 
+The bundled path lookup uses a writable byte-array view for an immediate C leaf. The loan requires ready contents and a writable target, with a const owner role supplying the actual placement and extent. Its generated accessor returns writable bytes. Both the terminated lookup input and the output buffer carry their actual regional owner and byte offset. The leaf completes the copy before returning, so CoD can copy the result into the caller's lifetime before releasing the scratch region.
+
 The generated interface describes each CoD type exposed by a native signature and the operations permitted on its borrowed fields. Give C the field types, layout and access it needs for that signature. A borrowed object view pairs that description with the actual owner or lender, owner kind, addressing convention, bounds, access and duration of this loan. C can identify these through the generated type or the call’s resolution context. For a generic `in O`, use the owner selected at the call. Multiple fields can share the context. Use the owner of the selected target even when a reference binding lives elsewhere. A type or a numerical address alone cannot distinguish two live owners.
 
 | Target owner | Interpretation available to the C provider |

@@ -6224,6 +6224,10 @@ class LLVMEmission {
       [[fallthrough]];
     }
     case K::value_call: case K::call: case K::behave: case K::perform: case K::pipeline: case K::processor_composition: {
+      if (fact.builtin == BuiltinOperation::raise_lookup_failure) {
+        fail_path(static_cast<ExceptionCategory>(fact.operand_type.identity), expr.at);
+        return nullptr;
+      }
       if (fact.builtin == BuiltinOperation::dbmr_publish) return publish_dbmr_region(expr, fact);
       if (fact.owns_exception_result) return discard_exception(expr);
       if (fact.invokes_handler) return invoke_scoped_effect(expr, fact);

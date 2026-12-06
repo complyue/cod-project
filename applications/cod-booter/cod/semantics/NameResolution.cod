@@ -16,6 +16,7 @@ using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./../syntax/ParserStorage.cod" ArithmeticOperation { Addition };
 using "./../graph/ModuleExportStorage.cod" { arithmetic_family_interface, named_value_family_interface };
 using "./../graph/ModuleExports.cod" { arithmetic_family_shape, named_value_family_shape };
+using "./../graph/ModuleExports.cod" lookup_failure_export;
 using "./../syntax/ParserStorage.cod" ExprPayload {
     IntegerLiteral, TypedIntegerLiteral, DecimalLiteral, NameReference, Call, EmptyCall, PrecedingArithmetic, PrecedingNamedMethod,
     ReturnValue, ReturnVoid, BlockSyntax, ScopeSyntax,
@@ -7139,6 +7140,14 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         constructor_selection <- no_node(); constructor_row <- no_node(); constructor_ordinal <- no_node();
     };
     for (at in 0:UInt64 .. tree.used) {
+        if (lookup_failure_export(selected[at:AstRow].kind) &&
+            (!bundled_host_path ||
+             (inspect_module_selection(nodes, tree.revision, tree.used, at, selection) == SelectionReady &&
+              selection.mode == ReexportResource))) {
+            report.diagnostic <- unsupported_module_declaration();
+            report.node <- at;
+            return false
+        };
         if (selected[at:AstRow].kind == enum_member_export()) {
             remember(bindings, at, at, enum_value());
         } else { remember(bindings, at, no_node(), 0:UInt8); };

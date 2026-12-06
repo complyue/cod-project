@@ -167,7 +167,7 @@ using "./../graph/ModuleExports.cod" {
     SelectedExports, symbol_export, print_export_identity,
     exception_root_identity, exception_type_export, index_out_of_bounds_identity, text_size_export, text_byte_export,
     text_slice_export, builder_append_export, lexical_result_export,
-    workspace_limit_export,
+    workspace_limit_export, lookup_failure_export, raise_lookup_io_export, io_exception_identity, out_of_memory_identity,
         callable_export, ordinary_callable_shape, array_slot_callable_shape, enum_export, array_export,
     generic_callable_export,
 };
@@ -284,6 +284,8 @@ export data OperandFact {
     kind:UInt8,
     reception:UInt8,
     checked_exception:UInt8,
+    raises_lookup_failure:bool,
+    caller_owned_result:bool,
     array_scalar:UInt8,
     array_index_backing:UInt8,
     array_intrinsic:bool,
@@ -1792,7 +1794,7 @@ func check_borrowed_result(nodes:const ExprNodes in N, names:const NameBindings 
             facts[definition].identity_module <- record.defining_module;
             facts[definition].target_readonly <- if (signature.readonly) { 1:UInt8 } else { 0:UInt8 };
             if (caller_owned) {
-                facts[definition].allocation_owner <- owner_site;
+                facts[definition].caller_owned_result <- true;
                 facts[owner_site].passes_owner <- 1:UInt8;
                 require_owner(facts, owner_site, ManagedAllocator:OwnerRequirement)
             } else { if (!source_only) { require_owner(facts, owner_site, OwnerPlacement:OwnerRequirement) } };
@@ -4844,6 +4846,8 @@ func check_prepared_native_view(nodes:const ExprNodes in N, names:const NameBind
         facts[value].target_presence != present_target())
         return unproved_owner();
     if (!readonly && facts[value].target_readonly != 0:UInt8) return expected_writable_place();
+    if (!readonly && facts[value].array_scalar != scalar_u8()) return wrong_operand_type();
+    if (!readonly && array_payload_readiness(facts, value) != (ReadyPayload:PayloadReadiness)) return raw_place_use_required();
     if (value < cases.size) {
         case cases[value] of {
             StoredArrayField { val owner_site <-, val formal_owner <-, } -> {
@@ -4854,7 +4858,7 @@ func check_prepared_native_view(nodes:const ExprNodes in N, names:const NameBind
     };
     if (names[value].kind == formal_binding()) return 0:UInt8;
     val binding <- names[value].declaration;
-    if (names[value].kind == local_binding() && binding < value && readonly &&
+    if (names[value].kind == local_binding() && binding < value &&
         enclosing_callable(nodes, names, names[binding].scope) == enclosing_callable(nodes, names, names[call].scope)) {
         ref local = make LocalBindingSites {
             binding <- no_node(); initializer <- no_node(); mode <- ReferenceLocal; declaration_const <- false
@@ -5835,7 +5839,19 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
                 _ -> {}
             }
         };
-        return check_text_intrinsic(nodes, names, links, facts, at, arguments, selected[site:AstRow].kind, source_only, used, revision);
+        val intrinsic_kind <- selected[site:AstRow].kind;
+        if (lookup_failure_export(intrinsic_kind)) {
+            if (arguments != no_node()) return wrong_argument_count();
+            if (is_function(nodes, enclosing_callable(nodes, names, names[at].scope)))
+                return procedure_call_in_function();
+            val io <- intrinsic_kind == raise_lookup_io_export();
+            set_fact(facts, at, never_result(), 0:UInt8, no_node(),
+                if (io) { io_exception_identity() } else { out_of_memory_identity() },
+                if (io) { 1:UInt8 } else { 0:UInt8 });
+            facts[at].raises_lookup_failure <- true;
+            return 0:UInt8
+        };
+        return check_text_intrinsic(nodes, names, links, facts, at, arguments, intrinsic_kind, source_only, used, revision);
     };
     if (names[callee].kind == formal_binding()) {
         val callback <- names[callee].declaration;
@@ -6162,7 +6178,7 @@ func bind_caller_result_owner(nodes:const ExprNodes in N, names:const NameBindin
     val problem <- check_owner_access(nodes, owner_site, true);
     if (problem != 0:UInt8) return problem;
     facts[at].owner <- owner_site;
-    facts[at].allocation_owner <- owner_site;
+    facts[at].caller_owned_result <- true;
     require_owner(facts, owner_site, ManagedAllocator:OwnerRequirement);
     return 0:UInt8
 }
@@ -9035,7 +9051,7 @@ export func product_loan_result(facts:const OperandFacts in F, definition:UInt64
 }
 
 export func caller_owned_record_result(facts:const OperandFacts in F, site:UInt64) -> bool where {const owner F} {
-    return product_loan_result(facts, site) && facts[site].allocation_owner != no_node()
+    return product_loan_result(facts, site) && facts[site].caller_owned_result
 }
 
 func placed_loan_result(facts:const OperandFacts in F, definition:UInt64) -> bool where {const owner F} {

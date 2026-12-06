@@ -3617,7 +3617,9 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             value_module <- 0:UInt64; value_identity <- 0:UInt64; value_kind <- 0:UInt8; expects_here <- 0:UInt8;
         });
         ref facts = make OperandFacts(parsed_tree.used, make OperandFact {
-            kind <- 0:UInt8; reception <- 0:UInt8; checked_exception <- 0:UInt8; identity_module <- 0:UInt64;
+            kind <- 0:UInt8; reception <- 0:UInt8; checked_exception <- 0:UInt8;
+            raises_lookup_failure <- false; caller_owned_result <- false;
+                identity_module <- 0:UInt64;
                 target_readonly <- 0:UInt8; needs_target <- 0:UInt8;
             array_place <- 0:UInt64; array_scalar <- 0:UInt8; array_element_module <- 0:UInt64; array_element_identity <- no_node();
             array_member <- no_node(); array_intrinsic <- false; array_literal_elements <- 0:UInt8;

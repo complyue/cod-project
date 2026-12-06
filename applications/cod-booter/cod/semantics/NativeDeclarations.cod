@@ -495,6 +495,17 @@ func native_array_view(nodes:const ExprNodes in N, names:const NameBindings in B
     return shape == numeric_record_array() || (readonly && shape == readonly_numeric_array());
 }
 
+func native_writable_byte_array(nodes:const ExprNodes in N, names:const NameBindings in B,
+    marker:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B} {
+    if (names[marker].kind != array_type()) return false;
+    ref declaration = make DeclarationSites {
+        name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
+        index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
+    };
+    return inspect_declaration(nodes, revision, used, names[marker].declaration, declaration) == ArrayTypeDeclaration &&
+        names[declaration.value_type].kind == builtin_u8()
+}
+
 data NativeOwnerType {
     origin:UInt64,
     identity:UInt64,
@@ -535,7 +546,7 @@ func handle_owner(nodes:const ExprNodes in N, names:const NameBindings in B, sel
 
 func check_native_argument(nodes:const ExprNodes in N, names:const NameBindings in B, work:NameWork in W,
                            selected:const SelectedExports in E, parameter:UInt64, direction:UInt8,
-                           byte_loan:bool, used:UInt64, revision:UInt64, report:NativeDeclarationResult in R) -> void
+                           byte_loan:bool, here:bool, used:UInt64, revision:UInt64, report:NativeDeclarationResult in R) -> void
     where {const owner N, const owner B, owner W, const owner E, owner R} {
     ref formal = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal; };
     ref binding = make BindingSites {
@@ -582,7 +593,9 @@ func check_native_argument(nodes:const ExprNodes in N, names:const NameBindings 
             };
             return;
         } else {};
-        if (direction != c_operation() || !readonly || !const_role ||
+        val writable_bytes <- !here && !intrinsic &&
+            native_writable_byte_array(nodes, names, declared_type, used, revision);
+        if (direction != c_operation() || (!readonly && !writable_bytes) || !const_role ||
             (!byte_loan && !native_array_view(nodes, names, selected, declared_type, true, used, revision) &&
              !native_record_view(nodes, names, selected, declared_type, used, revision))) {
             reject_declaration(report, parameter, invalid_native_parameter());
@@ -725,7 +738,7 @@ func check_c_arguments(nodes:const ExprNodes in N, names:const NameBindings in B
                 return;
             };
         } else {
-            check_native_argument(nodes, names, work, selected, parameter, direction, byte_loan, used, revision, report);
+            check_native_argument(nodes, names, work, selected, parameter, direction, byte_loan, here, used, revision, report);
         };
         if (report.diagnostic != 0:UInt8) return;
         parameter <- work[parameter].next;
@@ -747,7 +760,7 @@ func check_handle_formals(nodes:const ExprNodes in N, names:const NameBindings i
         if (parameter == no_node()) return;
         if (inspect_formal(nodes, revision, used, parameter, formal) == OrdinaryFormal && formal.mode == HandleFormal) {
             check_native_argument(nodes, names, work, selected, parameter,
-                                  direction, false, used, revision, report);
+                                  direction, false, false, used, revision, report);
             if (report.diagnostic != 0:UInt8) return;
             prepare_handle_contract(nodes, names, selected, views, parameter, used, revision)
         };
@@ -6708,7 +6721,7 @@ func checked_native_loan_row(row:const ModuleInterfaceRow in R, roles:UInt64) ->
             row.type_identity != no_node();
     if (row.value_kind == array_type() || row.value_kind == record_type())
         return row.type_module != 0:UInt64 && row.type_identity != no_node() && row.field_mode == ReferenceFormal &&
-            row.target_readonly == 1:UInt8 && row.owner_readonly == 1:UInt8;
+            (row.value_kind == array_type() || row.target_readonly == 1:UInt8) && row.owner_readonly == 1:UInt8;
     return text_type(row.value_kind) && row.field_mode == ReferenceFormal &&
         row.target_readonly == 1:UInt8 && row.owner_readonly == 1:UInt8
 }
@@ -7019,7 +7032,7 @@ func prepare_local_native_loans(nodes:const ExprNodes in N, names:const NameBind
     val argument <- first_argument;
     val actual_owner <- no_node();
     val scalar_value <- false;
-    val readonly_view <- false;
+    val loan_view <- false;
     for (position in 0:UInt64 .. used) {
         if (argument == no_node() && parameter == no_node()) {
             views[at] <- make PreparedNativeLoanCall {
@@ -7049,10 +7062,10 @@ func prepare_local_native_loans(nodes:const ExprNodes in N, names:const NameBind
             scalar_value <- row.owner_role == no_node() &&
                 (row.field_mode == ValueFormal || row.field_mode == ExplicitValueFormal) &&
                 (source_call_scalar(row.value_kind) || row.value_kind == enum_type());
-            readonly_view <- (row.value_kind == array_type() || row.value_kind == record_type()) && row.field_mode == ReferenceFormal &&
+            loan_view <- (row.value_kind == array_type() || row.value_kind == record_type()) && row.field_mode == ReferenceFormal &&
                 (row.owner_role < used || intrinsic_handle_loan(row)) &&
-                row.target_readonly == 1:UInt8 && row.owner_readonly == 1:UInt8;
-            if (!scalar_value && !readonly_view) {
+                (row.value_kind == array_type() || row.target_readonly == 1:UInt8) && row.owner_readonly == 1:UInt8;
+            if (!scalar_value && !loan_view) {
                 reject_declaration(report, entry.item, invalid_native_parameter());
                 return false
             }

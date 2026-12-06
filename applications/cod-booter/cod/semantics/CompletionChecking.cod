@@ -2378,6 +2378,11 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         has_expired_region_loan(nodes, names, links, facts, call.arguments,
             sites[at].registration, used, revision)) return unproved_deferred_region_lifetime();
     if (invocation == OrdinaryInvocation) {
+        if (facts[at].raises_lookup_failure) {
+            if (delayed) return unproved_deferred_error();
+            return route_failure(nodes, names, links, facts, sites, at, used, revision, facts[at].identity,
+                facts[at].checked_exception, definite_failure())
+        };
         if (sites[at].delayed_action != no_node()) {
             val native_supplier_owner <- checked_native_supplier_owner(views, at, links[at].active);
             if (native_supplier_owner != no_node()) {

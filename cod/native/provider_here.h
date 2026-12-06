@@ -62,22 +62,29 @@ static inline void cod_provider_array_preamble(cod_provider_text *header, cod_pr
 
 static inline void cod_provider_outbound_view(cod_provider_text *header, cod_provider_text *stubs,
                                               const char *name, size_t index, cod_provider_view view) {
-    cod_provider_print(header, "typedef struct cod_native_%s_view%zu {\n    const ", name, index);
+    const char *access = view.read_only ? "const " : "";
+    cod_provider_print(header, "typedef struct cod_native_%s_view%zu {\n    %s", name, index, access);
     cod_provider_element(header, name, index, view);
     cod_provider_print(header, " *native_base;\n    uint64_t count;\n    void *owner;\n    uint64_t offset;\n"
         "    uint64_t storage;\n} cod_native_%s_view%zu;\n", name, index);
-    cod_provider_print(header, "const ");
+    cod_provider_print(header, "%s", access);
     cod_provider_element(header, name, index, view);
     cod_provider_print(header, " *cod_native_%s_view%zu_data(cod_native_%s_view%zu loan);\n", name, index, name, index);
     cod_provider_print(stubs, "_Static_assert(sizeof(cod_native_%s_view%zu) == 5 * sizeof(uint64_t)"
         " && offsetof(cod_native_%s_view%zu, count) == sizeof(uint64_t)"
         " && offsetof(cod_native_%s_view%zu, owner) == 2 * sizeof(uint64_t)"
         " && offsetof(cod_native_%s_view%zu, offset) == 3 * sizeof(uint64_t)"
-        " && offsetof(cod_native_%s_view%zu, storage) == 4 * sizeof(uint64_t), \"unexpected native loan layout\");\nconst ",
-        name, index, name, index, name, index, name, index, name, index);
+        " && offsetof(cod_native_%s_view%zu, storage) == 4 * sizeof(uint64_t), \"unexpected native loan layout\");\n%s",
+        name, index, name, index, name, index, name, index, name, index, access);
     cod_provider_element(stubs, name, index, view);
     cod_provider_print(stubs, " *cod_native_%s_view%zu_data(cod_native_%s_view%zu loan) {\n", name, index, name, index);
-    cod_provider_print(stubs, "    return cod_array_data(loan.native_base, loan.count, loan.owner, loan.offset, loan.storage,\n"
+    cod_provider_print(stubs, "    return ");
+    if (!view.read_only) {
+        cod_provider_print(stubs, "(");
+        cod_provider_element(stubs, name, index, view);
+        cod_provider_print(stubs, " *)");
+    }
+    cod_provider_print(stubs, "cod_array_data(loan.native_base, loan.count, loan.owner, loan.offset, loan.storage,\n"
         "                          sizeof(*loan.native_base), _Alignof(");
     cod_provider_element(stubs, name, index, view);
     cod_provider_print(stubs, "));\n}\n");
