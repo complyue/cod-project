@@ -5530,7 +5530,9 @@ class LLVMEmission {
         store_array_place(*loan, selected);
         return empty_scalar();
       }
-      const auto selected = prepare_reference(*declaration.children.front());
+      const auto &initializer = *declaration.children.front();
+      const auto selected = checked_.at(&initializer).type == Type::null_ref
+          ? SelectedPlace{null_pointer(), selected_owner(declaration)} : prepare_reference(initializer);
       if (!reachable()) return nullptr;
       b_.CreateStore(selected.owner, loan->controller);
       b_.CreateStore(regional_locator(selected.owner, selected.address), loan->offset);
