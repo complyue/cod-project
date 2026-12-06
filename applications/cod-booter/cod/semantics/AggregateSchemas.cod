@@ -9,10 +9,10 @@ using "./../syntax/ParserStorage.cod" {
 using "./NameResolution.cod" {
     NameBindings, NameWork, record_type, array_type, ordinary_selection, native_scalar, builtin_string,
     has_exception_parent, lexical_builder_record, builtin_bool, builtin_u8, builtin_u32, builtin_u64, builtin_void, brand_type,
-    closed_product_binding,
+    closed_product_binding, abstract_type_binding,
     builtin_i32, builtin_i64, builtin_f32, builtin_f64, fixed_raw_field_target,
 };
-using "./../graph/ModuleExports.cod" { SelectedExports, record_export, array_export, enum_export, sum_export, brand_export };
+using "./../graph/ModuleExports.cod" { SelectedExports, record_export, array_export, enum_export, sum_export, brand_export, abstract_type_export };
 using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow,
     ModuleInterfaces, find_interface, checked_aggregate_storage, enum_type, sum_type, BackedLayout,
@@ -135,6 +135,7 @@ func collect_schema_declarations(nodes:const ExprNodes in N, names:const NameBin
         index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false;
     };
     val shape <- NominalRecord;
+    val parent <- no_node();
     for (at in 0:UInt64 .. used) {
         shape <- inspect_declaration(nodes, revision, used, at, sites);
         if (shape == NominalSum || shape == NamedRegion) {
@@ -146,11 +147,16 @@ func collect_schema_declarations(nodes:const ExprNodes in N, names:const NameBin
         } else {
             if ((shape == NominalRecord || shape == NativeRecord) &&
                 !lexical_builder_record(nodes, names, at, revision, used)) {
+                parent <- sites.parent_type;
+                # A nominal abstract parent supplies conformance without fields.
                 declarations[at] <- make SchemaDeclaration {
                     kind <- if (shape == NativeRecord) { (NativeSchema:SchemaKind) } else { (ProductSchema:SchemaKind) };
                     referent <- !has_exception_parent(nodes, names, at, revision, used);
                     entries <- sites.entries;
-                    private_words <- sites.parent_type == no_node()
+                    private_words <- parent == no_node() ||
+                        (shape == NominalRecord && (names[parent].kind == abstract_type_binding() ||
+                         (names[parent].kind == ordinary_selection() &&
+                          names[names[parent].declaration].imported_kind == abstract_type_export())))
                 }
             }
         }
