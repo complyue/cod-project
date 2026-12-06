@@ -2,9 +2,11 @@
 
 <a id="collections-and-builtin-containers"></a>
 
-Design revision 57 · 2026-12-06 · Source design draft
+Design revision 58 · 2026-12-06 · Source design draft
 
 ## Design authority
+
+R58 records [P-878](DesignAuthorityRegistry.md#p-878) for [storage in the first allocating implementation](#storage-for-allocating-collections). R57 is **continued** for collection interfaces, access, loan lifetimes and publication. Low-memory-pressure callers select `noreuse` on the same provider. [User decision](../CHANGELOG.md#h-collection-reuse-from-first-delivery-20261206)
 
 R57 records [P-877](DesignAuthorityRegistry.md#p-877) for [parsing and using a path component](#parsing-and-using-a-path-component). R56 and [P-864](DesignAuthorityRegistry.md#p-864) are **continued** for the three valid alternatives, pure joins and host lookup. The closed sum gains a fourth alternative so callers can retain and report malformed input before deciding whether to use it. [User decision](../CHANGELOG.md#h-invalid-path-component-20261206)
 
@@ -141,9 +143,17 @@ The tally operations have different access requirements. In a map owned by `O`, 
 
 The `UInt32` default applies to the public axis of `array[E]` and `vector[E]`. The tally and checklist take a key of type `K`. Deque callers select the front or back by operation name. A named array declares its own index type, and `len` counts members independently of any key or position type. [Static array literals](#static-array-literals)
 
-The growable vector remains the planned bundled provider for append, logical length and indexed access under its existing element-mode and instance-bound reuser contract. Growth prepares replacement backing and publishes it on success. Neither the catalog nor the plotting API requires a specific backing strategy. A fixed column needs no reuser. [Vector workload and publication](ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload)
+The growable vector remains the planned bundled provider for append, logical length and indexed access under its existing element-mode and instance-bound reuser contract. Growth prepares replacement backing and publishes it on success. The catalog and plotting interfaces leave the backing strategy to their provider. [Vector workload and publication](ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload)
 
 Separate list, queue and stack representations would duplicate operations already served here. The editor needs an occurrence's position in a pinned revision. A stable handle across unrelated edits or constant-time splicing would need another consumer. Call-scoped variadic packs support their declared item modes and ordered forwarding, with their existing call lifetime. They acquire no independent storage or structural mutation API. Matrix shapes, slicing rules and origins belong to the defining library. The dedicated exception batch retains its owning handoff. This edition introduces no general collection of independently owned elements. The telemetry example motivates a codec-specific experiment, with no additional bundled type.
+
+### Storage for allocating collections
+
+Implement each bundled collection that acquires storage with its placement-selected Reuse manager from its first delivery. Use its fixed `reuser` reference for the initial and replacement backing, entries and nodes that the collection itself acquires. In the destination collection’s methods, use `make … by self.reuser` or the equivalent through the destination receiver. Submit storage eligible for retirement to that same manager under the collection’s loan and publication rules. A fixed-storage view over an existing plotting column has no acquisition or retirement to perform. [Managed construction](ConstructionAndAcquisition.md#managed-backing-construction)
+
+When memory pressure is low, the caller can place the collection with a registered `noreuse` manager. The same collection code then obtains fresh storage from the actual owner. The manager keeps no reusable extents and allocates no retirement records. When reclamation is valuable, the caller can select a manager that retains and supplies suitable offers. Provider work includes the manager operations its first allocation shapes need. [Reuse delivery plan](ReuseImplementationPlan.md#collections-after-the-vector)
+
+For the catalog tally and checklist, `dict` and `hash_set` acquire both entries and bucket arrays this way. Rebuilding the index prepares the replacement and any fallible handoff bookkeeping before publication, then submits the old bucket array once. This shallow offer leaves a value slot borrowed from an independently allocated entry live. Removing a member alone cannot establish that storage still serving a permitted loan is eligible for reuse. The same distinction applies to a detached deque item and to nodes in the sorted providers. [Container pointer results](#container-pointer-results)
 
 ## Collection vocabulary
 
@@ -344,7 +354,7 @@ Deque pop and map lookup return a nullable pointer to **item storage**. Empty or
 - **Map lookup.** The result borrows the stored value. Later map operations may change what the caller reads there. A caller needing the observed value later copies its payload while it is available.
 - **Deque pop.** The result borrows the detached slot. After popping 7, pushing and popping 13 leaves the first slot at 7. This guarantee covers the immediate slot value. Objects reached through a field retain their ordinary mutation semantics.
 
-If an admitted record contains a pointer field, lookup selects the record. A caller that separately binds that field while it selects A keeps A even if the field subsequently selects B. The field follows ordinary [reference binding](CallableViewsAndCaptures.md#declared-place-aliases). Every returned reference remains subject to its [actual owner’s lifetime](RegionalOwnership.md#intrinsic-region-ownership-versus-intra-region-library-policy). The first implementation can leave the removed node in its region. The later intra-region memory manager and library work will establish reuse criteria.
+If an admitted record contains a pointer field, lookup selects the record. A caller that separately binds that field while it selects A keeps A even if the field subsequently selects B. The field follows ordinary [reference binding](CallableViewsAndCaptures.md#declared-place-aliases). Every returned reference remains subject to its [actual owner’s lifetime](RegionalOwnership.md#intrinsic-region-ownership-versus-intra-region-library-policy). A provider retaining a removed node to honor such a loan can keep it in the owner until cleanup. Its independently eligible backing still follows the [collection’s Reuse policy](#storage-for-allocating-collections).
 
 The [defining type’s reuse policy](RegionalOwnership.md#intrinsic-field-selection-for-reuse) must preserve those guarantees. For a linked deque a walk from the live front can follow forward links. A popped node has already been unlinked. Its detached item slot remains available to the caller when the live deque is offered for reuse. A map lookup still supplies its documented live slot, and a caller needing a snapshot copies the value.
 
