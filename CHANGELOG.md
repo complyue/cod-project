@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Grow the module visit vector with raw spare capacity
+
+<a id="k-raw-module-visit-growth-20261206"></a>
+**K-RAW-MODULE-VISIT-GROWTH-20261206.** The booter's module index grows its captured-owner vector with a ready header and raw spare slots. Generic indexing preserves explicit element readiness, and the booter uses a bounded contiguous copy for the ready pure-bits prefix of an independent replacement. The linked VisitSlot workload checks both widths, a nested sum, forced movement, a donor hit, preserving refusal and filled growth. The actual index retains capacity after a failed association and keeps the proposed visit unpublished. [Module visit growth](applications/cod-booter/docs/ModuleGraph.md#checking-growth-of-the-module-visit-vector)
+
 ## 2026-12-06 — Inherit the selected Reuse manager through a regional allocation
 
 <a id="k-owner-scoped-reuse-20261206"></a>

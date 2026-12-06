@@ -46,7 +46,7 @@ export proc "C" observe_visit_slot_fit(width:UInt64) -> UInt64 {
             (visits.extent.span = fitted : raw ptr void in store):void;
             (visits.length <- 2:UInt64):void;
             if (visits.cells.size != 2:UInt64) return 7:UInt64;
-            case visits.cells[0:VisitId] of {
+            case (visits.cells[0:VisitId] : ref const VisitSlot in store) of {
                 Vacant -> {};
                 _ -> { return 8:UInt64 };
             };
@@ -59,7 +59,7 @@ export proc "C" observe_visit_slot_fit(width:UInt64) -> UInt64 {
                     if ((init fitted_empty(0:UInt64, raw)).size != 0:UInt64) return 10:UInt64
                 };
             };
-            return case visits.cells[1:VisitId] of {
+            return case (visits.cells[1:VisitId] : ref const VisitSlot in store) of {
                 Visiting { val revision <-, } -> { revision };
                 _ -> { 0:UInt64 };
             }

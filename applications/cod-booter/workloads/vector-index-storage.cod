@@ -22,13 +22,13 @@ export proc "C" observe_visit_vector(width:UInt64) -> UInt64 {
     (visits.cells[0:VisitId] <- 19:UInt8):void;
     const ref replacement = make VectorCells[UInt8, VisitId](65536:UInt64, 31:UInt8) in store;
     for (row in 0:UInt64 .. visits.length) {
-        (replacement[row:VisitId] <- visits.cells[row:VisitId]):void
+        (replacement[row:VisitId] <- visits.cells[row:VisitId] : ref const UInt8 in store):void
     };
     (visits.cells = replacement):void;
     (visits.extent.span = replacement : raw ptr void in store):void;
-    if (visits.length != 2:UInt64 || visits.cells[0:VisitId] != 19:UInt8 ||
-        visits.cells[2:VisitId] != 31:UInt8) return 0:UInt64;
-    return (visits.cells[1:VisitId]:UInt64) * 100:UInt64 + (ordinary.cells[1:UInt32]:UInt64)
+    if (visits.length != 2:UInt64 || (visits.cells[0:VisitId] : ref const UInt8 in store) != 19:UInt8 ||
+        (visits.cells[2:VisitId] : ref const UInt8 in store) != 31:UInt8) return 0:UInt64;
+    return ((visits.cells[1:VisitId] : ref const UInt8 in store):UInt64) * 100:UInt64 + ((ordinary.cells[1:UInt32] : ref const UInt8 in store):UInt64)
 }
 
 export proc "C" observe_visit_slots(width:UInt64) -> UInt64 {
@@ -46,10 +46,10 @@ export proc "C" observe_visit_slots(width:UInt64) -> UInt64 {
     (visits.cells[1:VisitId] <- make Visiting {
         key_first <- 2:UInt64; key_past <- 4:UInt64; revision <- 17:UInt64
     }):void;
-    const ref old_rows = visits.cells;
+    const ref old_rows = previous;
     const ref replacement = make VectorCells[VisitSlot, VisitId](1024:UInt64, make Vacant) in store;
     for (row in 0:UInt64 .. visits.length) {
-        (replacement[row:VisitId] <- visits.cells[row:VisitId]):void
+        (replacement[row:VisitId] <- visits.cells[row:VisitId] : ref const VisitSlot in store):void
     };
     (visits.cells = replacement):void;
     (visits.extent.span = replacement : raw ptr void in store):void;
@@ -57,7 +57,7 @@ export proc "C" observe_visit_slots(width:UInt64) -> UInt64 {
     (old_rows[1:VisitId] <- make Visiting {
         key_first <- 5:UInt64; key_past <- 8:UInt64; revision <- 29:UInt64
     }):void;
-    val copied <- case visits.cells[1:VisitId] of {
+    val copied <- case (visits.cells[1:VisitId] : ref const VisitSlot in store) of {
         Visiting { val first <- key_first, val past <- key_past, val revision <-, } -> {
             if (first == 2:UInt64 && past == 4:UInt64) { revision } else { 0:UInt64 }
         };

@@ -1880,6 +1880,12 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
     case COD_LLVM_LEXICAL_SPAN_ADDRESS:
     case COD_LLVM_LEXICAL_SPAN_RELEASE:
       return cod_llvm_construct_region(state, command);
+    case COD_LLVM_COPY_BYTES: {
+      if (a >= slots || b >= slots || c >= slots || d) return false;
+      LLVMBuildMemCpy(builder, cod_llvm_read_address(state, a), 1, cod_llvm_read_address(state, b), 1,
+          cod_llvm_read_word(state, c));
+      return true;
+    }
     case COD_LLVM_ADVANCE_BYTES: {
       if (a >= slots || b >= slots || c >= slots || d > PTRDIFF_MAX) return false;
       LLVMTypeRef byte = LLVMInt8TypeInContext(state->session->context);

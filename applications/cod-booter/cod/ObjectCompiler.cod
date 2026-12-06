@@ -28,7 +28,7 @@ using "cod/lang" { Reuse, noreuse };
 using "reuse/vector" { SavedExtent, VectorCells, vector };
 using "./graph/ModuleIndex.cod" { VisitId, ModuleIndex, PathVisits, no_visit, CanonicalKeyRange, checked_module_key };
 using "./StringTable.cod" { StringTable, StringEntries, StringBuckets, no_string };
-using "./graph/ModuleIndex.cod" { VisitSlot, VisitSlot { Vacant } };
+using "./graph/ModuleIndex.cod" VisitSlot;
 using "./object/NativeCommands.cod" {
     NativeCommand, NativeCommands, NativeUnitRow, NativeUnitRows, NativeLiteralRange, NativeLiteralRanges,
     NativeInitializers, NativeInitializer, DbmrSchemaIds,
@@ -162,7 +162,7 @@ func fresh_graph(graph_budget:UInt64, string_limit:UInt64) -> own region :GraphR
             buckets = make StringBuckets(0:UInt64, no_string());
             used <- 0:UInt64; count <- 0:UInt64; limit <- string_limit
         };
-        const ref empty = make VectorCells[VisitSlot, VisitId](0:UInt64, make Vacant {}) in preparing;
+        const ref empty = make VectorCells[VisitSlot, VisitId](0:UInt64, raw) in preparing;
         index = make ModuleIndex {
             by_string = make PathVisits(0:UInt64, no_visit());
             visits = make vector[VisitSlot, VisitId] in preparing {

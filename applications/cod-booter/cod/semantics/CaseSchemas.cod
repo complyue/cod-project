@@ -1841,7 +1841,11 @@ func borrowed_sum_expression(nodes:const ExprNodes in N, names:const NameBinding
     val site <- if (names[input].kind == local_binding() && names[input].declaration < input) {
         (names[input].declaration)
     } else { input };
-    return case facts[site] of { BorrowedSumType -> site; _ -> no_node() }
+    return case facts[site] of {
+        BorrowedSumType -> site;
+        AssertedArrayElement { val type <- value_type, } | type.kind == sum_type() -> site;
+        _ -> no_node()
+    }
 }
 
 func prepare_value_sum_case(source:const SourceBytes in S, nodes:const ExprNodes in N,
@@ -1857,6 +1861,10 @@ func prepare_value_sum_case(source:const SourceBytes in S, nodes:const ExprNodes
     if (loan != no_node()) {
         case facts[loan] of {
             BorrowedSumType { val result <- value_type, } -> {
+                type.defining_module <- result.defining_module;
+                (type.identity <- result.identity):void
+            };
+            AssertedArrayElement { val result <- value_type, } -> {
                 type.defining_module <- result.defining_module;
                 (type.identity <- result.identity):void
             };
@@ -5255,6 +5263,9 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
                 if (borrowed_sum != no_node()) {
                     case facts[borrowed_sum] of {
                         BorrowedSumType { val sum <- value_type, } -> {
+                            (facts[at] <- make BorrowedSumType { value_type <- sum }):void
+                        };
+                        AssertedArrayElement { val sum <- value_type, } -> {
                             (facts[at] <- make BorrowedSumType { value_type <- sum }):void
                         };
                         _ -> {}

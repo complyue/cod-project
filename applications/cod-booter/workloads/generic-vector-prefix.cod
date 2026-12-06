@@ -2,7 +2,7 @@ using "std:exceptions" { RegionCapacityExceededError, IndexOutOfBoundsError, Ine
 using "cod/lang" Reuse;
 using "reuse/vector" { Offers, PublicStore as VectorStore, SavedExtent, VectorCells, vector };
 using "./vector-prefix-transfer.cod" { copy_prefix, copy_at };
-using "./../cod/graph/ModuleIndex.cod" { VisitId, VisitSlot { Vacant, Visiting } };
+using "./../cod/graph/ModuleIndex.cod" { VisitId, VisitSlot { Vacant, Visiting }, visit_at };
 
 region VisitStore { ref manager:Reuse }
 
@@ -27,7 +27,7 @@ export proc "C" observe_visit_prefix(source_width:UInt64, destination_width:UInt
         key_first <- 3:UInt64; key_past <- 7:UInt64; revision <- 17:UInt64
     }):void;
     const ref replacement = make VectorCells[VisitSlot, VisitId](3:UInt64, make Vacant) in into;
-    copy_visit_prefix(visits.cells, replacement, 2:UInt64);
+    copy_visit_prefix(previous, replacement, 2:UInt64);
     return case replacement[1:VisitId] of {
         Visiting { val key_first <-, val key_past <-, val revision <-, } -> {
             if (key_first != 3:UInt64 || key_past != 7:UInt64) return 1:UInt64;
@@ -51,17 +51,17 @@ export proc "C" observe_visit_growth(width:UInt64, maximum:UInt64) -> UInt64 {
     }):void;
     try {
         const ref replacement = make VectorCells[VisitSlot, VisitId](1024:UInt64, make Vacant) in store;
-        copy_prefix(visits.cells, replacement, visits.length);
+        copy_prefix(previous, replacement, visits.length);
         if (visits.cells.size != 2:UInt64 || replacement.size != 1024:UInt64) return 3:UInt64;
         (visits.cells = replacement):void;
         (visits.extent.span = replacement : raw ptr void in store):void;
-        return case visits.cells[1:VisitId] of {
+        return case visit_at(visits, 1:VisitId) of {
             Visiting { val revision <-, } -> { 1700:UInt64 + revision };
             _ -> { 4:UInt64 }
         }
     } catch (failure:const RegionCapacityExceededError) {
         if (visits.cells.size != 2:UInt64 || visits.reuser is not store.manager) return 5:UInt64;
-        return case visits.cells[1:VisitId] of {
+        return case visit_at(visits, 1:VisitId) of {
             Visiting { val revision <-, } -> { 1800:UInt64 + revision };
             _ -> { 6:UInt64 }
         }
