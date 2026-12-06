@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Allow a function to use a procedure-backed Reuse manager
+
+<a id="h-reuse-procedure-in-function-20261206"></a>
+**H-REUSE-PROCEDURE-IN-FUNCTION-20261206.** In [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50), the project user confirmed that a registered manager’s procedure may act for a function and observe dynamic effects supplied at the call, including a scoped allocation trace. [P-879](design/DesignAuthorityRegistry.md#p-879) qualifies the [prior callable-kind boundary](https://github.com/complyue/cod-project/blob/70917336cdc55b666b6ba9480ab8c24dcbdabc6f/design/SymbolicDynamicScope.md#functions-and-procedures) for explicit and inherited managed acquisition and Reuse retirement. The user prefers function APIs for bundled collections. Admission of ordinary business-provider methods through a general collection interface remains a separate discussion.
+
 ## 2026-12-06 — Retrofit managed storage in the existing deque
 
 <a id="h-existing-collection-reuse-20261206"></a>
