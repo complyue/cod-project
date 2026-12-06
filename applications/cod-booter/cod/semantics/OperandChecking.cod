@@ -156,7 +156,7 @@ using "./NameResolution.cod" {
     builtin_void, builtin_bottom, builtin_bool, ordinary_selection, symbolic_selection, callable_binding, procedure_symbol_binding,
     selected_scoped_handler,
     formal_binding, local_binding, loop_index, exception_binding, find_enum_member,
-    record_type, find_record_field, locate_named_field, has_exception_parent, builtin_string, builtin_c_string, builtin_u8, owner_binding,
+    record_type, find_record_field, locate_named_field, has_exception_parent, builtin_string, builtin_c_string, builtin_u8, owner_binding, abstract_type_binding,
     native_handle_owner, static_text_owner, caller_scope_result_owner, static_array_literal_binding, intrinsic_array_application,
     definition_name, transfer_name, record_initializer_label, array_type, here_receiver_binding, enum_value, raised_call_operand,
     generic_method_binding, uninstantiated_method, unsupported_generic_type,
@@ -210,7 +210,7 @@ using "./NativeDeclarations.cod" SuppliedView { BoundHandleSymbolRead, AmbientHa
     ScalarSymbolRead, ScalarSymbolInstallation, BoundHostProcessExit, BoundHostWorkingDirectory, BoundRuntimeActorDone };
 using "./NameResolution.cod" TypeAssertionSelection { FoldedAssertionOperand, ConstantEnumAssertion, ValueEnumAssertion, ConstantNumericAssertion, UnsignedValueAssertion, FittedArrayHead, FixedAggregateFit };
 using "./AggregateSchemas.cod" { AggregateFacts, graph_scalar_size };
-using "./DeclarationTypes.cod" { type_module, type_identity, DeclaredType, describe_type, describe_record_member, lexical_builder_conforms,
+using "./DeclarationTypes.cod" { type_module, type_identity, DeclaredType, describe_type, describe_record_member, lexical_builder_conforms, direct_record_conformance,
     local_sum_constructor, SumConstructorPosition,
     selected_brand_kind, brand_backing, positive_integer_fits, numeric_literal_code, floating_literal_range,
     integer_literal_fits, integer_literal_bits };
@@ -277,7 +277,7 @@ export enum GenericOperand:UInt8 {
 }
 
 export enum IntegerConversion:UInt8 { NoIntegerCheck, CheckIntegerRange, InexactInteger }
-export enum MembershipPlan:UInt8 { KnownNonmember, KnownMember, PresentMember, ConstructorMember, }
+export enum MembershipPlan:UInt8 { KnownNonmember, KnownMember, PresentMember, ConstructorMember, StoredConcreteMember, }
 
 enum PayloadReadiness:UInt8 { ReadyPayload, RawArrayElements, RawElementPlace, }
 
@@ -459,6 +459,7 @@ export func membership_plan(facts:const OperandFacts in F, at:UInt64)
     if (code == 1:UInt64) return KnownMember:MembershipPlan;
     if (code == 2:UInt64) return PresentMember:MembershipPlan;
     if (code == 3:UInt64) return ConstructorMember:MembershipPlan;
+    if (code == 4:UInt64) return StoredConcreteMember:MembershipPlan;
     return KnownNonmember:MembershipPlan
 }
 
@@ -469,6 +470,7 @@ func set_membership_plan(facts:OperandFacts in F, at:UInt64, plan:MembershipPlan
         KnownMember -> { 1:UInt64 }
         PresentMember -> { 2:UInt64 }
         ConstructorMember -> { 3:UInt64 }
+        StoredConcreteMember -> { 4:UInt64 }
     };
     (facts[at].operation_checks <- with_operand_code(facts[at].operation_checks, 281474976710656:UInt64, code)):void
 }
@@ -946,6 +948,7 @@ export func typed_raw_target() -> UInt8 { return 39:UInt8 }
 func raw_array_layout_head() -> UInt8 { return 40:UInt8 }
 export func bounded_range_value() -> UInt8 { return 41:UInt8 }
 export func slice_value() -> UInt8 { return 42:UInt8 }
+export func abstract_root_loan() -> UInt8 { return 43:UInt8 }
 
 export func selector_value(kind:UInt8) -> bool {
     return kind == bounded_range_value() || kind == slice_value()
@@ -11815,7 +11818,7 @@ func check_group(nodes:const ExprNodes in N, facts:OperandFacts in F, at:UInt64,
         return 0:UInt8
     };
     if (kind == product_kind()) return unsupported_product_layout();
-    if (kind == source_product_loan() && facts[inner].reception == borrowed_ref() &&
+    if ((kind == source_product_loan() || kind == abstract_root_loan()) && facts[inner].reception == borrowed_ref() &&
         discarded_result_mode(facts, at) == explicit_discard()) {
         only_void(facts, at);
         return 0:UInt8
@@ -13465,7 +13468,9 @@ func check_region_root_field(nodes:const ExprNodes in N, facts:OperandFacts in F
         set_result(facts, at, never_result());
         return 0:UInt8
     };
-    val kind <- if (type.kind == record_type()) { source_product_loan() } else { declared_scalar(type.kind) };
+    val kind <- if (type.kind == record_type()) { source_product_loan() } else {
+        if (type.kind == abstract_type_binding()) { abstract_root_loan() } else { declared_scalar(type.kind) }
+    };
     if (kind == 0:UInt8) return unsupported_product_layout();
     set_fact(facts, at, kind, borrowed_ref(), owner_site, type.identity, 0:UInt8);
     facts[at].identity_module <- type.defining_module;
@@ -15626,6 +15631,7 @@ func membership_subject_type(facts:const OperandFacts in F, operand:UInt64) -> U
     if (kind == source_sum_target() || kind == independent_sum_bits() || kind == received_sum()) return sum_type();
     if (kind == product_kind() || kind == source_product_loan() ||
         kind == independent_product_bits() || kind == received_product()) return record_type();
+    if (kind == abstract_root_loan()) return abstract_type_binding();
     if (kind == string_kind()) return builtin_string();
     if (kind == c_string_kind()) return builtin_c_string();
     if (kind == scalar_enum()) return enum_type();
@@ -15772,6 +15778,18 @@ func check_type_membership(nodes:const ExprNodes in N, names:const NameBindings 
     ref required = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     if (!describe_type(nodes, names, selected, target, 0:UInt64, revision, used, required))
         return unsupported_type_membership();
+    if (actual == abstract_type_binding()) {
+        if (facts[operand].selection != operand) return unsupported_type_membership();
+        ref abstraction = make DeclaredType {
+            kind <- actual; defining_module <- facts[operand].identity_module; identity <- facts[operand].identity
+        };
+        if (!direct_record_conformance(nodes, names, selected, interfaces, published, required, abstraction, used, revision))
+            return impossible_membership_type();
+        facts[at].identity_module <- required.defining_module;
+        facts[at].identity <- required.identity;
+        set_membership_plan(facts, at, (StoredConcreteMember:MembershipPlan));
+        return 0:UInt8
+    };
     if (actual == builtin_string() && required.kind == builtin_c_string()) return unsupported_type_membership();
     if (actual != required.kind && !(actual == builtin_c_string() && required.kind == builtin_string()))
         return impossible_membership_type();
@@ -17435,17 +17453,26 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     val destination <- assignment.destination;
     if (mode == PlaceRebind) {
         val record_rebind_issue <- 0:UInt8;
+        ref concrete = make DeclaredType { kind <- record_type(); defining_module <- 0:UInt64; identity <- no_node() };
         if (destination < cases.size) {
             case cases[destination] of {
                 RegionRootField { val owner_site <-, val target <- value_type, val readonly <-, val stored <-, val fixed <-, }
-                    | stored && target.kind == record_type() -> {
+                    | stored && (target.kind == record_type() || target.kind == abstract_type_binding()) -> {
                     if (facts[destination].kind == never_result() || facts[assignment.input].kind == never_result()) {
                         set_result(facts, at, never_result());
                         return 0:UInt8
                     };
                     if (region_placement_access(nodes, owner_site) != WritableRegionHolder || fixed)
                         return expected_writable_place();
-                    record_rebind_issue <- check_required_record_target(nodes, facts, assignment.input, owner_site, target, readonly);
+                    if (target.kind == abstract_type_binding()) {
+                        concrete.defining_module <- facts[assignment.input].identity_module;
+                        concrete.identity <- facts[assignment.input].identity;
+                        if (!direct_record_conformance(nodes, names, selected, interfaces, published, concrete, target, used, revision))
+                            return wrong_operand_type();
+                        record_rebind_issue <- check_required_record_target(nodes, facts, assignment.input, owner_site, concrete, readonly)
+                    } else {
+                        record_rebind_issue <- check_required_record_target(nodes, facts, assignment.input, owner_site, target, readonly)
+                    };
                     if (record_rebind_issue != 0:UInt8) return record_rebind_issue;
                     copy_fact(facts, at, destination);
                     return 0:UInt8

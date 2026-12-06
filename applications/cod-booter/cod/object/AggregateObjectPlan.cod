@@ -21,7 +21,7 @@ using "./../graph/ModuleExportStorage.cod" {
 using "./../semantics/DeclarationTypes.cod" DeclaredType;
 using "./../semantics/GenericTypes.cod" { Products, TypeKey, TypeCategory { BitsNominal } };
 using "./../semantics/GenericBodyChecking.cod" { GenericElementSource { IndexedElementSource, BorrowedElementSource }, GenericBodyOperations, GenericBodyOperation { AccessGenericOffer, AllocateGenericRecord, TransferGenericOffer, EraseGenericArray, StoreGenericRecordPointer, ConstructGenericManagedArray, TransferGenericValue, TransferGenericElement, ReturnGenericElement, ReturnGenericLayout, ReturnGenericArrayLayout, SelectGenericArrayFit } };
-using "./../semantics/NameResolution.cod" { NameWork, record_type, named_region_schema, array_type, builtin_void, builtin_u8, builtin_u32, builtin_u64, closed_product_binding };
+using "./../semantics/NameResolution.cod" { NameWork, record_type, named_region_schema, array_type, builtin_void, builtin_u8, builtin_u32, builtin_u64, closed_product_binding, abstract_type_binding };
 using "./../semantics/NameResolution.cod" TypeAssertionSelection { FittedArrayHead };
 using "./../semantics/NativeDeclarations.cod" {
     SuppliedViews, SuppliedView { PreparedArrayConstruction, PreparedGenericConstruction, ObjectScalarIndex,
@@ -97,11 +97,14 @@ export data ObjectAggregateOperation =
         offset32:UInt64, offset64:UInt64, extent32:UInt64, extent64:UInt64,
     } |
     InitializeStoredReference { operand:UInt64, offset:UInt64, next:UInt64, nullable:bool, offset32:UInt64, offset64:UInt64, } |
-    InitializeRegionRoot { operand:UInt64, offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64, next:UInt64, } |
+    InitializeRegionRoot {
+        operand:UInt64, offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64, next:UInt64,
+        concrete_module:UInt64, concrete_type:UInt64,
+    } |
     InitializeRegionLocal { declaration:UInt64, next:UInt64, } |
     ProjectRegionRoot {
         owner_site:UInt64, offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64,
-        stored_extent:UInt64, extent32:UInt64, extent64:UInt64,
+        stored_extent:UInt64, extent32:UInt64, extent64:UInt64, polymorphic:bool,
     } |
     InitializeBitsField {
         operand:UInt64, offset:UInt64, layout:UInt64, next:UInt64, offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64,
@@ -601,7 +604,8 @@ func prepare_construction(cases:const ConstructorCaseFacts in C, links:const Nam
                     if (offset != 1:UInt64 && offset != 4:UInt64 && offset != 8:UInt64) return site;
                     plans[site] <- make InitializeRegionRoot {
                         operand <- operand; offset32 <- field_layout.offset32;
-                        offset64 <- field_layout.offset64; scalar_bytes <- offset; next <- next
+                        offset64 <- field_layout.offset64; scalar_bytes <- offset; next <- next;
+                        concrete_module <- 0:UInt64; concrete_type <- no_node()
                     };
                     (site <- next):void
                 } else {
@@ -620,15 +624,23 @@ func prepare_construction(cases:const ConstructorCaseFacts in C, links:const Nam
                     (site <- next):void
                 }
             };
-            RegionReferenceInitializer { val acquisition <-, val field <-, val operand <-, } -> {
+            RegionReferenceInitializer { val acquisition <-, val field <-, val operand <-, val concrete <- value_type,
+                                         val polymorphic <-, } -> {
                 if (!region_root || acquisition != at || operand >= site ||
-                    !read_backed_field(type.defining_module, field, layouts, interfaces, prefixes.imported, field_layout) ||
-                    field_layout.size32 != 4:UInt64 || field_layout.size64 != 8:UInt64) return site;
+                    !read_backed_field(type.defining_module, field, layouts, interfaces, prefixes.imported, field_layout))
+                    return site;
+                if (polymorphic) {
+                    if (field_layout.size32 != 16:UInt64 || field_layout.size64 != 16:UInt64) return site
+                } else {
+                    if (field_layout.size32 != 4:UInt64 || field_layout.size64 != 8:UInt64) return site
+                };
                 next <- if (site == last) { no_node() } else { (links[site].next) };
                 if (site != last && (next <= site || next > last)) return site;
                 plans[site] <- make InitializeRegionRoot {
                     operand <- operand; offset32 <- field_layout.offset32;
-                    offset64 <- field_layout.offset64; scalar_bytes <- 0:UInt64; next <- next
+                    offset64 <- field_layout.offset64; scalar_bytes <- 0:UInt64; next <- next;
+                    concrete_module <- concrete.defining_module;
+                    concrete_type <- if (polymorphic) { (concrete.identity) } else { no_node() }
                 };
                 (site <- next):void
             };
@@ -1216,6 +1228,7 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
     ref prefixes = make LayoutPrefixes { operations <- used; imported <- published; local <- local; module <- module };
     val at <- no_node();
     val offset <- no_node();
+    val polymorphic <- false;
     val extent <- 0:UInt64;
     val words <- 0:UInt64;
     val problem <- no_node();
@@ -1538,16 +1551,20 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                 if (!read_backed_field(schema_module, field, layouts, interfaces, published, root_field_layout))
                     return at;
                 if (!stored && scalar_bytes != 1:UInt64 && scalar_bytes != 4:UInt64 && scalar_bytes != 8:UInt64) return at;
-                extent <- if (stored) { object_extent(type, layouts, interfaces, published) } else { 0:UInt64 };
-                if (stored && (extent == 0:UInt64 || extent > 1152921504606846975:UInt64)) return at;
+                polymorphic <- stored && type.kind == abstract_type_binding();
+                extent <- if (stored && !polymorphic) { object_extent(type, layouts, interfaces, published) } else { 0:UInt64 };
+                if (stored && !polymorphic && (extent == 0:UInt64 || extent > 1152921504606846975:UInt64)) return at;
                 graph_target.size32 <- extent * 8:UInt64;
                 graph_target.size64 <- extent * 8:UInt64;
-                if (stored) { read_record_layout(type, layouts, interfaces, published, graph_target):void };
+                if (stored && !polymorphic) { read_record_layout(type, layouts, interfaces, published, graph_target):void };
+                if (polymorphic && (root_field_layout.size32 != 16:UInt64 || root_field_layout.size64 != 16:UInt64))
+                    return at;
                 (plans[at] <- make ProjectRegionRoot {
                     owner_site <- owner_site; offset32 <- root_field_layout.offset32;
                     offset64 <- root_field_layout.offset64;
                     scalar_bytes <- scalar_bytes;
-                    stored_extent <- extent * 8:UInt64; extent32 <- graph_target.size32; extent64 <- graph_target.size64
+                    stored_extent <- extent * 8:UInt64; extent32 <- graph_target.size32; extent64 <- graph_target.size64;
+                    polymorphic <- polymorphic
                 }):void
             };
             RegionReferenceInitializer -> {};

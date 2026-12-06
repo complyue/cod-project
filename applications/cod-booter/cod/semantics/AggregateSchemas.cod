@@ -263,6 +263,21 @@ func collect_field_input(nodes:const ExprNodes in N, names:const NameBindings in
     val reference <- formal.mode == ReferenceFormal || formal.mode == PointerFormal;
     if ((!reference && formal.mode != ValueFormal && formal.mode != ExplicitValueFormal) || binding.owner_name != no_node())
         return;
+    if (formal.mode == ReferenceFormal && !formal_raw_target(nodes, revision, used, field) &&
+        declarations[schema].kind == (RegionSchema:SchemaKind) &&
+        (kind == abstract_type_binding() || (kind == ordinary_selection() && target < selected.size &&
+            selected[target:AstRow].kind == abstract_type_export()))) {
+        receipt.storage <- NonBitsAggregate;
+        if (object_layout) {
+            # The owner-format offset precedes one aligned discriminator word.
+            receipt.words <- 2:UInt64;
+            receipt.backed.size32 <- 16:UInt64;
+            receipt.backed.align32 <- 8:UInt64;
+            receipt.backed.size64 <- 16:UInt64;
+            (receipt.backed.align64 <- 8:UInt64):void
+        };
+        return
+    };
     # The edge layout depends only on the owner format. Generic member
     # completion separately checks the bound target term.
     if (formal.mode == ReferenceFormal && kind == closed_product_binding() &&
@@ -455,7 +470,9 @@ func begin_schema(steps:const SchemaSteps in T, cursors:SchemaCursors in C, sche
             cursors[schema] <- make SchemaCursor {
                 progress <- (Active:SchemaProgress); parent <- parent; arm <- arm; field <- field; storage <- storage; native <- native;
                 object_layout <- object_layout;
-                extent <- if (object_layout && arm != no_node()) { 1:UInt64 } else { 0:UInt64 };
+                extent <- if (object_layout && (arm != no_node() || (field == no_node() && !native))) {
+                    1:UInt64
+                } else { 0:UInt64 };
                 widest <- 0:UInt64;
                 backed <- make BackedLayout {
                     size32 <- tag; align32 <- alignment; offset32 <- 0:UInt64;

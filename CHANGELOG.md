@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Register abstract manager roots in private RAM
+
+<a id="k-private-ram-abstract-roots-20261206"></a>
+**K-PRIVATE-RAM-ABSTRACT-ROOTS-20261206.** The seed and booter initialize a private RAM abstract reference root at either pointer width, with a concrete type discriminator beside its owner-relative target offset. A writable rebind preserves the actual selected instance. The linked manager witness checks a fieldless initializer, imported concrete types, different instances of the same type, relocation and refused growth. Wrong-owner and nonconforming targets receive located diagnostics. This slice covers ordinary root construction, rebinding and type tests for directly conforming records. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#bounded-regional-array-fit) · [Manager roots](design/RegionalOwnership.md#constructing-a-registered-reuse-manager)
+
 ## 2026-12-06 — Relay readonly lexical sums through borrowed results
 
 <a id="k-lexical-text-sum-results-20261206"></a>
