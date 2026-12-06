@@ -25,7 +25,7 @@ using "./GenericBodyChecking.cod" {
     GenericBodyOperations, GenericBodyOperation { NoGenericOperation, ManagedClaimRequired, ManagedClaimChoice,
         ManagedClaimCall, GenericFormalPlacement },
 };
-using "./GenericTypes.cod" { GenericMethodKey, GenericMethodEntry, GenericMethodEntries, equal_generic_methods, find_generic_method, intrinsic_array_declaration, type_argument_ordinal, same_type, same_underlying_type, canonical_element_mode };
+using "./GenericTypes.cod" { GenericMethodKey, GenericMethodEntry, GenericMethodEntries, equal_generic_methods, find_generic_method, intrinsic_array_declaration, type_argument_ordinal, same_type, same_underlying_type, canonical_element_mode, matches_builtin_term };
 using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow,
     generic_callable_interface, generic_recipe_arity, closed_member_term_interface, GenericMethodExit, GenericMethodExit { UnprovedMethodBody, EmptyMethodBody, NullMethodResult, FieldOperationsBody },
@@ -5456,7 +5456,9 @@ func declared_readonly_value_family_loan(nodes:const ExprNodes in N, names:const
     return inspect_formal(nodes, revision, used, formal, syntax) == OrdinaryFormal && syntax.mode == ReferenceFormal &&
         inspect_binding(nodes, revision, used, syntax.binding, binding) == TypedBinding && binding.readonly &&
         (intrinsic_array_application(names, binding.target_type) ||
-            (receiver && names[binding.target_type].kind == record_type())) &&
+            names[binding.target_type].kind == builtin_string() ||
+            (receiver && (names[binding.target_type].kind == record_type() ||
+                names[binding.target_type].kind == closed_product_binding()))) &&
         binding.owner_name < used &&
         owner_constraint_syntax(nodes, names[binding.owner_name].declaration) == ReadonlyOwnerConstraint
 }
@@ -5517,17 +5519,23 @@ func supported_value_method(nodes:const ExprNodes in N, links:const NameWork in 
         callable.body == no_node()) return false;
     if (!fixed_value_clauses(nodes, callable.signature, used, revision, false, no_node())) return false;
     val formal <- first;
+    val kind <- 0:UInt8;
+    val readonly_loan <- false;
+    val by_value <- false;
     ref sites = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal; };
     for (unused in 0:UInt64 .. used) {
         if (formal == no_node()) return true;
-        if (inspect_formal(nodes, revision, used, formal, sites) != OrdinaryFormal ||
-            !((sites.mode == ReferenceFormal && (readonly_intrinsic_array_formal(nodes, facts, formal) ||
-                (formal == first && record_loan_operand(facts, formal) && facts[formal].target_readonly != 0:UInt8 &&
-                 owner_constraint_syntax(nodes, facts[formal].owner) == ReadonlyOwnerConstraint))) ||
-              ((sites.mode == ValueFormal || sites.mode == ExplicitValueFormal) &&
-                (scalar_kind(facts[formal].kind) || selector_abstraction(facts[formal].kind)) &&
-                facts[formal].reception == local_place())))
-            return false;
+        if (inspect_formal(nodes, revision, used, formal, sites) != OrdinaryFormal) return false;
+        kind <- facts[formal].kind;
+        readonly_loan <- sites.mode == ReferenceFormal &&
+            (readonly_intrinsic_array_formal(nodes, facts, formal) ||
+                (facts[formal].reception == borrowed_ref() && facts[formal].target_readonly != 0:UInt8 &&
+                 owner_constraint_syntax(nodes, facts[formal].owner) == ReadonlyOwnerConstraint &&
+                 (kind == string_kind() || (formal == first &&
+                     (kind == generic_member_loan() || record_loan_operand(facts, formal))))));
+        by_value <- (sites.mode == ValueFormal || sites.mode == ExplicitValueFormal) &&
+            (scalar_kind(kind) || selector_abstraction(kind)) && facts[formal].reception == local_place();
+        if (!readonly_loan && !by_value) return false;
         (formal <- links[formal].next):void
     };
     return false
@@ -10584,9 +10592,7 @@ func compare_closed_type(rows:const ModuleInterfaces in I, past:UInt64,
     val next <- first + 1:UInt64;
     val bound <- no_node();
     return case rows[first:InterfaceRow].payload of {
-        RecipeBuiltin { val kind <-, val mode <-, } |
-            type.category == (ScalarType:TypeCategory) && type.type_kind == kind &&
-            type.mode == canonical_element_mode(mode) -> next;
+        RecipeBuiltin { val kind <-, val mode <-, } | matches_builtin_term(type, kind, mode) -> next;
         RecipeNominal { val defining_module <-, val origin <- declaration, val mode <-, } |
             (type.category == (BitsNominal:TypeCategory) || type.category == (NonBitsNominal:TypeCategory)) &&
             type.module == defining_module && type.identity == origin && type.mode == canonical_element_mode(mode) -> next;
@@ -17495,12 +17501,33 @@ func named_value_body_operation(nodes:const ExprNodes in N, names:const NameBind
 
 enum ImportedValueRank:UInt8 { InapplicableImport, ConvertedImport, ExactImport, UnrepresentedImport, }
 
+func imported_product_rank(rows:const ModuleInterfaces in I, published:UInt64, formal:InterfaceRow,
+    products:const Products in M, arrays:const ArrayMembers in M, keys:const TypeKeys in M, member:UInt64)
+    -> ImportedValueRank where {const owner I, const owner M} {
+    val header <- closed_member_formal_term(rows, published, rows[formal].type_module, rows[formal].type_identity);
+    if (header == no_node() || member >= products.size || !products[member].complete)
+        return (UnrepresentedImport:ImportedValueRank);
+    val first <- header + 1:UInt64;
+    val past <- first + rows[header:InterfaceRow].entry_count;
+    const ref type = make TypeKey {
+        category <- ConcreteProductType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- member
+    };
+    const ref scope = make ClosedTypeScope {
+        published <- published; parameters <- no_node(); arguments <- no_node(); arity <- 0:UInt64
+    };
+    return if (compare_closed_type(rows, past, products, arrays, keys, type, first, 0:UInt64, scope) == past) {
+        (ExactImport:ImportedValueRank)
+    } else { (InapplicableImport:ImportedValueRank) }
+}
+
 func imported_value_rank(nodes:const ExprNodes in N, links:const NameWork in L,
     facts:const OperandFacts in F, rows:const ModuleInterfaces in I, published:UInt64,
+    products:const Products in M, arrays:const ArrayMembers in M, keys:const TypeKeys in M,
     method:UInt64, first:UInt64, used:UInt64, revision:UInt64) -> ImportedValueRank
-    where {const owner N, const owner L, const owner F, const owner I} {
+    where {const owner N, const owner L, const owner F, const owner I, const owner M} {
     val argument <- first;
     val rank <- (ExactImport:ImportedValueRank);
+    val product <- (ExactImport:ImportedValueRank);
     val actual <- no_node();
     val kind <- 0:UInt8;
     val owner_site <- no_node();
@@ -17518,7 +17545,22 @@ func imported_value_rank(nodes:const ExprNodes in N, links:const NameWork in L,
         if (facts[actual].kind == never_result()) return (UnrepresentedImport:ImportedValueRank);
         formal <- (method + 1:UInt64 + position):InterfaceRow;
         kind <- rows[formal].value_kind;
-        if (rows[formal].closed_member_parameter) {
+        if (rows[formal].closed_member_parameter && kind == generic_member_loan()) {
+            if (facts[actual].kind != kind || facts[actual].reception != borrowed_ref())
+                return (InapplicableImport:ImportedValueRank);
+            product <- imported_product_rank(rows, published, formal, products, arrays, keys, facts[actual].identity);
+            if (product != (ExactImport:ImportedValueRank)) return product;
+            owner_site <- facts[actual].owner;
+            if ((facts[actual].target_readonly != 0:UInt8 && rows[formal].target_readonly == 0:UInt8) ||
+                check_owner_access(nodes, owner_site, rows[formal].owner_readonly == 0:UInt8) != 0:UInt8)
+                return (InapplicableImport:ImportedValueRank);
+            if (rows[formal].owner_role != position) {
+                anchor <- argument_at_position(links, first, rows[formal].owner_role);
+                if (anchor == no_node()) return (InapplicableImport:ImportedValueRank);
+                witness <- ordinary_argument_value(nodes, used, revision, anchor);
+                if (witness >= used || facts[witness].owner != owner_site) return (InapplicableImport:ImportedValueRank)
+            }
+        } else { if (rows[formal].closed_member_parameter) {
             if (!read_imported_array_formal(rows, published, formal, shape)) return (UnrepresentedImport:ImportedValueRank);
             owner_site <- facts[actual].owner;
             if (facts[actual].kind == unresolved_array_literal()) {
@@ -17548,12 +17590,13 @@ func imported_value_rank(nodes:const ExprNodes in N, links:const NameWork in L,
                     if (!compatible_operand_nominal(facts, actual, kind, rows[formal].type_identity, rows[formal].type_module))
                         return (InapplicableImport:ImportedValueRank)
                 } else {
-                    if (!supplies_enum_backing(facts, actual, kind) && !widens_unsigned(facts[actual].kind, kind))
+                    if (!supplies_enum_backing(facts, actual, kind) && !widens_unsigned(facts[actual].kind, kind) &&
+                        !(facts[actual].kind == c_string_kind() && kind == string_kind()))
                         return (InapplicableImport:ImportedValueRank);
                     (rank <- (ConvertedImport:ImportedValueRank)):void
                 }
             }
-        };
+        } };
         (argument <- links[argument].next):void
     };
     return if (argument == no_node()) { rank } else { (InapplicableImport:ImportedValueRank) }
@@ -17590,14 +17633,15 @@ func more_specific_imported_value(nodes:const ExprNodes in N, links:const NameWo
 # verifies that it outranks every other applicable method in that tier.
 func select_imported_value(nodes:const ExprNodes in N, links:const NameWork in L,
     facts:const OperandFacts in F, rows:const ModuleInterfaces in I, published:UInt64,
+    products:const Products in M, arrays:const ArrayMembers in M, keys:const TypeKeys in M,
     first:UInt64, past:UInt64, arguments:UInt64, used:UInt64, revision:UInt64, selected:UInt64 in R) -> UInt8
-    where {const owner N, const owner L, const owner F, const owner I, owner R} {
+    where {const owner N, const owner L, const owner F, const owner I, const owner M, owner R} {
     val method <- first;
     val rank <- (InapplicableImport:ImportedValueRank);
     val best <- (InapplicableImport:ImportedValueRank);
     for (row in first .. past) {
         if (row == method) {
-            rank <- imported_value_rank(nodes, links, facts, rows, published, method, arguments, used, revision);
+            rank <- imported_value_rank(nodes, links, facts, rows, published, products, arrays, keys, method, arguments, used, revision);
             if (rank == (UnrepresentedImport:ImportedValueRank)) return unsupported_value_family();
             if ((rank == (ExactImport:ImportedValueRank) && best != rank) ||
                 (rank == (ConvertedImport:ImportedValueRank) && best == (InapplicableImport:ImportedValueRank)) ||
@@ -17614,7 +17658,7 @@ func select_imported_value(nodes:const ExprNodes in N, links:const NameWork in L
     for (unused in first .. past) {
         if (method == past) return 0:UInt8;
         if (method != selected &&
-            imported_value_rank(nodes, links, facts, rows, published, method, arguments, used, revision) == best &&
+            imported_value_rank(nodes, links, facts, rows, published, products, arrays, keys, method, arguments, used, revision) == best &&
             (best == (ExactImport:ImportedValueRank) || !more_specific_imported_value(nodes, links, facts, rows, selected,
                 method, arguments, used, revision))) return ambiguous_value_call();
         (method <- method + 1:UInt64 + rows[method:InterfaceRow].entry_count):void
@@ -17633,7 +17677,7 @@ func check_imported_value_call(nodes:const ExprNodes in N, names:const NameBindi
     ref argument = make UInt64 { no_node() };
     if (!first_sequence_entry(nodes, revision, used, arguments, ArgumentSequence, argument)) return invalid_operand_tree();
     ref method = make UInt64 { no_node() };
-    val problem <- select_imported_value(nodes, links, facts, rows, published,
+    val problem <- select_imported_value(nodes, links, facts, rows, published, products, arrays, keys,
         first, past, argument, used, revision, method);
     if (problem != 0:UInt8) return problem;
     # The unique winner supplies the same final receipts as a fixed import.

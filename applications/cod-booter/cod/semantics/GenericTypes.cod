@@ -39,6 +39,13 @@ export func canonical_element_mode(mode:UInt8) -> UInt8 {
     return if (mode == 1:UInt8) { 0:UInt8 } else { mode }
 }
 
+export func matches_builtin_term(type:const TypeKey in T, kind:UInt8, mode:UInt8) -> bool
+    where {const owner T} {
+    return (type.category == (ScalarType:TypeCategory) || type.category == (NonBitsNominal:TypeCategory)) &&
+        type.type_kind == kind && type.mode == canonical_element_mode(mode) &&
+        type.module == 0:UInt64 && type.identity == 0:UInt64
+}
+
 export func equal_generic_methods(left:const GenericMethodKey in L, left_arguments:const TypeKeys in A,
     right:const GenericMethodKey in R, right_arguments:const TypeKeys in B) -> bool
     where {const owner L, const owner A, const owner R, const owner B} {
@@ -176,9 +183,7 @@ func type_term_end(rows:const ModuleInterfaces in I, first:UInt64, past:UInt64, 
     val next <- term + 1:UInt64;
     case rows[term:InterfaceRow].payload of {
         RecipeBuiltin { val kind <-, val mode <-, } -> {
-            if ((actual.category == (ScalarType:TypeCategory) || actual.category == (NonBitsNominal:TypeCategory)) &&
-                actual.type_kind == kind && actual.mode == canonical_element_mode(mode) &&
-                actual.module == 0:UInt64 && actual.identity == 0:UInt64) return next;
+            if (matches_builtin_term(actual, kind, mode)) return next;
             return no_node()
         };
         RecipeNominal { val defining_module <-, val declaration <-, val mode <-, } -> {
