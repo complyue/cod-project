@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Retrofit managed storage in the existing deque
+
+<a id="h-existing-collection-reuse-20261206"></a>
+**H-EXISTING-COLLECTION-REUSE-20261206.** The [project user](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) asked to complete Reuse in existing collections including the deque. D-30r59 applies [P-878](design/DesignAuthorityRegistry.md#p-878) to the [installed deque’s direct link allocations](https://github.com/complyue/cod-project/blob/3ab0d090a644104753f678d958cf04e8036ef274/applications/cod-booter/cod/Deque/__modu__.cod#L17) and its ordinary zero-argument construction in lexical and regional owners. The [vector prefix delivery](#k-catalog-vector-reference-prefix-20261206) is evidence for managed vector growth. The deque requires its own linked delivery.
+
 ## 2026-12-06 — Use the captured Reuse manager from the first collection delivery
 
 <a id="h-collection-reuse-from-first-delivery-20261206"></a>
