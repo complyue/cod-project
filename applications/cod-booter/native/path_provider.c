@@ -3,6 +3,8 @@
 #include "path_owner.h"
 #include "toolchain_path.h"
 
+#include "../../../cod/runtime/cod_lang_runtime.h"
+
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,10 +48,13 @@ cod_native_status cod_native_Path_construct_impl(cod_native_PathOwner_borrow loa
     return COD_NATIVE_OK;
 }
 
-static int publish_canonical(cod_booter_path_owner *destination, const char *path) {
-    char *canonical = realpath(path, NULL);
-    if (!canonical) return errno;
-    *destination = (cod_booter_path_owner){canonical, strlen(canonical), COD_BOOTER_PATH_CANONICAL};
+static int prepare_canonical(cod_booter_path_owner *destination, const char *path, size_t length) {
+    if (destination->state != COD_BOOTER_PATH_EMPTY) return EINVAL;
+    char *canonical;
+    size_t resolved_length;
+    const int error = cod_lang_host_path_resolve(path, length, &canonical, &resolved_length);
+    if (error) return error;
+    *destination = (cod_booter_path_owner){canonical, resolved_length, COD_BOOTER_PATH_CANONICAL};
     return 0;
 }
 
@@ -58,8 +63,7 @@ cod_native_status cod_native_prepare_root_impl(cod_native_PathOwner_borrow loan,
     cod_booter_path_owner *destination = path_owner(loan);
     const cod_booter_path_owner *root = cod_booter_path_selected(input);
     if (!destination || !root) return COD_NATIVE_BOUNDARY_ERROR;
-    *result = (uint64_t)(destination->state == COD_BOOTER_PATH_EMPTY
-        ? publish_canonical(destination, root->bytes) : EINVAL);
+    *result = (uint64_t)prepare_canonical(destination, root->bytes, root->length);
     return COD_NATIVE_OK;
 }
 
@@ -89,8 +93,7 @@ cod_native_status cod_native_prepare_candidate_path_impl(
     cod_booter_path_owner *destination = path_owner(loan);
     if (!destination) return COD_NATIVE_BOUNDARY_ERROR;
     const char *path = candidate_path(cod_native_prepare_candidate_path_view1_data(candidate), candidate.count, used);
-    *result = (uint64_t)(path && destination->state == COD_BOOTER_PATH_EMPTY
-        ? publish_canonical(destination, path) : EINVAL);
+    *result = (uint64_t)(path ? prepare_canonical(destination, path, used) : EINVAL);
     return COD_NATIVE_OK;
 }
 

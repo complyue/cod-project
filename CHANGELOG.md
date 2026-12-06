@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Use the bundled host lookup for module keys
+
+<a id="k-bundled-module-host-lookup-20261206"></a>
+**K-BUNDLED-MODULE-HOST-LOOKUP-20261206.** The booter resolves selected module paths with the same host operation as bundled `canonicalize` in `FollowHost` mode. The written root still opens before lookup. A relative import through a symlink followed by `..` and a second spelling select one canonical revision. Root lookup errors retain their native errno, child failures stay at their import spans, and both preserve prior artifacts. The linked compiler repeats the package and 8 MiB depth checks and the public mount-policy workload. [Module path profile](applications/cod-booter/docs/ModuleGraph.md#using-bundled-filesystem-paths) · [P-864](design/DesignAuthorityRegistry.md#p-864)
+
 ## 2026-12-05 — Share host path composition and lend sealed source bytes
 
 <a id="k-shared-host-input-20261205"></a>

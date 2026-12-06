@@ -161,6 +161,10 @@ enum cod_host_paths_status {
 int cod_lang_host_paths_prepare(unsigned requested, cod_lang_host_arguments **owner);
 const void *cod_lang_host_path(const cod_lang_host_arguments *owner, unsigned path);
 
+/* The caller supplies length bytes and a trailing NUL. On success it owns
+   the returned spelling and releases it with free. Errors leave both outputs alone. */
+int cod_lang_host_path_resolve(const char *path, size_t length, char **resolved, size_t *resolved_length);
+
 enum cod_host_launch_status {
     COD_HOST_LAUNCH_READY,
     COD_HOST_LAUNCH_INVALID,
