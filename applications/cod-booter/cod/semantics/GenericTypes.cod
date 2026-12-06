@@ -128,17 +128,48 @@ export data ConcreteMembers {
     const ref imported_fields:ImportedProductFields,
 }
 
+data MemberApplication {
+    module:UInt64,
+    declaration:UInt64,
+    arguments:UInt64,
+    arity:UInt64,
+}
+
+func read_member_application(members:const ConcreteMembers in M, actual:const TypeKey in A, application:MemberApplication in R)
+    -> bool where {const owner M, const owner A, owner R} {
+    val member <- actual.identity;
+    if (actual.category == (ConcreteAbstractType:TypeCategory) && member < members.abstractions.size &&
+        members.abstractions[member].complete) {
+        application.module <- members.abstractions[member].module;
+        application.declaration <- members.abstractions[member].declaration;
+        application.arguments <- members.abstractions[member].arguments;
+        (application.arity <- members.abstractions[member].arity):void
+    } else { if (actual.category == (ConcreteProductType:TypeCategory) && member < members.products.size &&
+        members.products[member].complete) {
+        application.module <- members.products[member].module;
+        application.declaration <- members.products[member].declaration;
+        application.arguments <- members.products[member].arguments;
+        (application.arity <- members.products[member].arity):void
+    } else { if (actual.category == (ConcreteArrayType:TypeCategory) && member < members.arrays.size &&
+        members.arrays[member].complete) {
+        application.module <- members.arrays[member].module;
+        application.declaration <- members.arrays[member].declaration;
+        application.arguments <- members.arrays[member].arguments;
+        (application.arity <- members.arrays[member].arity):void
+    } else { return false } } };
+    return application.arguments <= members.arguments.size &&
+        application.arity <= members.arguments.size - application.arguments
+}
+
 func type_term_end(rows:const ModuleInterfaces in I, first:UInt64, past:UInt64, term:UInt64,
     members:const ConcreteMembers in M, actual:const TypeKey in A, arguments:UInt64, arity:UInt64, depth:UInt64) -> UInt64
     where {const owner I, const owner M, const owner A} {
     if (term >= past || depth >= 128:UInt64) return no_node();
     val ordinal <- no_node();
     val slot <- no_node();
-    val member <- actual.identity;
-    val origin <- no_node();
-    val head <- no_node();
-    val children <- no_node();
-    val count <- 0:UInt64;
+    ref application = make MemberApplication {
+        module <- 0:UInt64; declaration <- no_node(); arguments <- 0:UInt64; arity <- 0:UInt64
+    };
     val next <- term + 1:UInt64;
     case rows[term:InterfaceRow].payload of {
         RecipeBuiltin { val kind <-, val mode <-, } -> {
@@ -162,30 +193,11 @@ func type_term_end(rows:const ModuleInterfaces in I, first:UInt64, past:UInt64, 
             return no_node()
         };
         RecipeApplication { val defining_module <-, val declaration <-, val written <- arguments, val mode <-, } -> {
-            if (actual.mode != canonical_element_mode(mode)) return no_node();
-            if (actual.category == (ConcreteAbstractType:TypeCategory) && member < members.abstractions.size &&
-                members.abstractions[member].complete) {
-                origin <- members.abstractions[member].module;
-                head <- members.abstractions[member].declaration;
-                children <- members.abstractions[member].arguments;
-                (count <- members.abstractions[member].arity):void
-            } else { if (actual.category == (ConcreteProductType:TypeCategory) && member < members.products.size &&
-                members.products[member].complete) {
-                origin <- members.products[member].module;
-                head <- members.products[member].declaration;
-                children <- members.products[member].arguments;
-                (count <- members.products[member].arity):void
-            } else { if (actual.category == (ConcreteArrayType:TypeCategory) && member < members.arrays.size &&
-                members.arrays[member].complete) {
-                origin <- members.arrays[member].module;
-                head <- members.arrays[member].declaration;
-                children <- members.arrays[member].arguments;
-                (count <- members.arrays[member].arity):void
-            } else { return no_node() } } };
-            if (children >= members.arguments.size || count > members.arguments.size - children ||
-                origin != defining_module || head != declaration || count != written) return no_node();
-            for (child in 0:UInt64 .. count) {
-                next <- type_term_end(rows, first, past, next, members, members.arguments[children + child],
+            if (actual.mode != canonical_element_mode(mode) || !read_member_application(members, actual, application) ||
+                application.module != defining_module || application.declaration != declaration ||
+                application.arity != written) return no_node();
+            for (child in 0:UInt64 .. application.arity) {
+                next <- type_term_end(rows, first, past, next, members, members.arguments[application.arguments + child],
                     arguments, arity, depth + 1:UInt64);
                 if (next == no_node()) return next
             };
@@ -214,6 +226,50 @@ export func satisfies_member_bound(rows:const ModuleInterfaces in I, first:UInt6
         (parent <- members.abstractions[parent.identity].parent):void
     };
     return false
+}
+
+func append_specialization_word(ref var keys:TypeKeys in K, next:UInt64 in N, word:const TypeKey in W) -> bool
+    where {owner K, owner N, const owner W} {
+    val at <- next;
+    if (at == no_node() || at > keys.size) return false;
+    if (at == keys.size) {
+        const ref previous = keys;
+        val capacity <- if (at == 0:UInt64) { 8:UInt64 } else {
+            if (at > no_node() / 2:UInt64) { at + 1:UInt64 } else { at * 2:UInt64 }
+        };
+        ref replacement = make TypeKeys(capacity, make TypeKey {
+            category <- (UnknownType:TypeCategory); type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
+        }) in K;
+        for (index in 0:UInt64 .. at) { (replacement[index] <- previous[index]):void };
+        (keys = replacement):void
+    };
+    (keys[at] <- word):void;
+    (next <- at + 1:UInt64):void;
+    return true
+}
+
+# Application entries name their defining family. The family's arity
+# determines its span of following argument terms, recursively.
+export func append_specialization_term(members:const ConcreteMembers in M, actual:const TypeKey in A,
+    ref var keys:TypeKeys in K, next:UInt64 in N, depth:UInt64) -> bool
+    where {const owner M, const owner A, owner K, owner N} {
+    if (depth >= 128:UInt64) return false;
+    if (actual.category == (ScalarType:TypeCategory) || actual.category == (BitsNominal:TypeCategory) ||
+        actual.category == (NonBitsNominal:TypeCategory)) return append_specialization_word(keys, next, actual);
+    ref application = make MemberApplication {
+        module <- 0:UInt64; declaration <- no_node(); arguments <- 0:UInt64; arity <- 0:UInt64
+    };
+    if (!read_member_application(members, actual, application)) return false;
+    ref head = make TypeKey {
+        category <- actual.category; type_kind <- 0:UInt8; mode <- actual.mode;
+        module <- application.module; identity <- application.declaration
+    };
+    if (!append_specialization_word(keys, next, head)) return false;
+    for (child in 0:UInt64 .. application.arity) {
+        if (!append_specialization_term(members, members.arguments[application.arguments + child], keys, next, depth + 1:UInt64))
+            return false
+    };
+    return true
 }
 
 export func find_member_field(fields:const MemberFields in M, first:UInt64, declaration:UInt64)
