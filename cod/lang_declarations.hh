@@ -98,7 +98,7 @@ class ModuleBinder {
       std::vector<Type> choices;
     };
     std::vector<NumericDefault> numeric_defaults;
-    std::optional<size_t> managed_array_claim;
+    std::vector<size_t> managed_array_claims;
     bool publication_ready = false;
   };
   std::vector<ModuleNames> modules_;
@@ -2513,22 +2513,25 @@ class ModuleBinder {
   void bind_managed_array_claim(size_t module) {
     auto &names = modules_.at(module);
     const auto family_name = names.callables.find("claim_vector_cells");
-    const auto manager = names.types.find("Offers");
-    if (family_name == names.callables.end() || manager == names.types.end()) return;
+    if (family_name == names.callables.end()) return;
     const auto &family = program_.families.at(family_name->second);
     if (family.module != module || family.imported_from || !family.union_members.empty() ||
-        !family.declarations.empty() || family.methods.size() != 1) return;
-    const auto id = family.methods.front();
-    const auto &method = program_.methods.at(id);
-    const auto roles = method.input_owners();
-    const auto formals = method.input_parameters();
-    if (method.module != module || method.interpretation || method.parameters.size() != 2 ||
-        method.parameters.front() != manager->second || method.parameters.back() != Type::uint64 ||
-        roles.size() != 1 || roles.front().read_only || formals.size() != 2 ||
-        formals.front().owner != roles.front().name || formals.front().read_only ||
-        !formals.back().owner.empty() || !method.result.fitted_extent() ||
-        method.result.owner != roles.front().name) return;
-    names.managed_array_claim = id;
+        !family.declarations.empty()) return;
+    std::set<size_t> receivers;
+    for (const auto id : family.methods) {
+      const auto &method = program_.methods.at(id);
+      const auto roles = method.input_owners();
+      const auto formals = method.input_parameters();
+      if (method.module != module || method.interpretation || method.parameters.size() != 2 ||
+          method.parameters.front().kind != Type::product || method.parameters.back() != Type::uint64 ||
+          roles.size() != 1 || roles.front().read_only || formals.size() != 2 ||
+          formals.front().owner != roles.front().name || formals.front().read_only ||
+          !formals.back().owner.empty() || !method.result.fitted_extent() ||
+          method.result.owner != roles.front().name) return;
+      const auto receiver = method.parameters.front().identity;
+      if (!program_.schemas.at(receiver).abstract_parent || !receivers.insert(receiver).second) return;
+    }
+    names.managed_array_claims = family.methods;
   }
 
   bool register_source_modules(const SourceProgram &source, CompilationDiagnostics &diagnostics) {

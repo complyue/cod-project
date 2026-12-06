@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Select a concrete vector claim from the bundled family
+
+<a id="k-concrete-vector-claim-family-20261206"></a>
+**K-CONCRETE-VECTOR-CLAIM-FAMILY-20261206.** The seed and booter select the bundled managed-array claim by the concrete manager identity. The private family contains the existing `Offers` policy and the fieldless CoD `noreuse` policy. Ordinary and imported generic constructions can use a checked concrete manager under the actual owner. At both regional pointer widths the linked VisitSlot and byte-vector controls obtain fresh backing through `noreuse` in one reservation, preserve the original vector on refusal and release the owner once. The VisitSlot control also forces movement. The checked booter rejects a conformer with no claim. The installed vector still captures `Offers`. Abstract acquisition dispatch and ordinary shallow `spare` remain open. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#bounded-regional-array-fit)
+
 ## 2026-12-06 — Construct generic vector backing after a known miss
 
 <a id="k-generic-vector-known-miss-20261206"></a>

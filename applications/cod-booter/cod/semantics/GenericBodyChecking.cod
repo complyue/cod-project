@@ -333,8 +333,7 @@ func read_body_place(products:const Products in M, fields:const MemberFields in 
     val controller <- result.owner_formal;
     val backed_reference <- result.mode == ReferenceFormal && controller != no_node() &&
         ((result.category == ConcreteArrayType && (use_backing || values[controller].layout_owner)) ||
-         (use_backing && result.category == NonBitsNominal &&
-          (result.type_kind == record_type() || result.type_kind == abstract_type_binding())));
+         (use_backing && (result.type_kind == record_type() || result.type_kind == abstract_type_binding())));
     if (!backed_reference && result.origin != no_node() && (result.mode == ReferenceFormal || result.mode == PointerFormal)) {
         (values[result.origin].lexical_fields <- true):void
     };
@@ -490,7 +489,7 @@ func writable_body_role(rows:const ModuleInterfaces in I, first:UInt64, past:UIn
 func retain_body_loan(fields:const MemberFields in F, values:BodyValues in V,
     cursor:BodyCursor in C, operations:GenericBodyOperations in P, binding:UInt64, input:const BodyValue in A) -> bool
     where {const owner F, owner V, owner C, owner P, const owner A} {
-    val record <- input.category == NonBitsNominal && input.type_kind == record_type();
+    val record <- input.type_kind == record_type();
     val abstract <- input.type_kind == abstract_type_binding();
     if ((!record && !abstract && input.category != ConcreteArrayType) || input.mode != ReferenceFormal ||
         input.owner_formal == no_node() || cursor.values >= values.size) return false;
@@ -518,23 +517,30 @@ func retain_body_loan(fields:const MemberFields in F, values:BodyValues in V,
 func finish_managed_array(rows:const ModuleInterfaces in I, products:const Products in M,
     arrays:const ArrayMembers in M, fields:const MemberFields in M, values:BodyValues in V, cursor:BodyCursor in C,
     managed:const GenericManagedSites in D, operations:GenericBodyOperations in P,
-    recipe:UInt64, binding:UInt64, role:UInt64, source_offset:UInt64, raw:bool,
+    recipe:UInt64, claims:UInt64, binding:UInt64, role:UInt64, source_offset:UInt64, raw:bool,
     input:BodyValue in B) -> bool
     where {const owner I, const owner M, owner V, owner C, const owner D, owner P, owner B} {
-    val dependency <- cursor.managed_past;
+    val first <- cursor.managed_past;
     for (site in cursor.managed_first .. cursor.managed_past) {
-        if (managed[site].recipe == recipe) { (dependency <- site):void }
+        if (first == cursor.managed_past && managed[site].recipe == recipe) { (first <- site):void }
     };
     val controller <- owner_formal(values, cursor.formals, role);
-    if (dependency == cursor.managed_past || !managed[dependency].ready || controller == no_node() ||
+    if (first == cursor.managed_past || claims == 0:UInt64 || claims > cursor.managed_past - first || controller == no_node() ||
         !writable_body_role(rows, cursor.first, cursor.past, role) ||
         (cursor.allocation != no_node() && cursor.allocation != role) || cursor.values >= values.size) return false;
-    val member <- managed[dependency].array_member;
-    cursor.next <- cursor.next + 1:UInt64 + arrays[member].arity;
+    val member <- managed[first].array_member;
+    cursor.next <- cursor.next + claims + 1:UInt64 + arrays[member].arity;
     if (!read_body_operand(rows, products, fields, values, cursor, true, input) ||
-        input.category != NonBitsNominal || input.type_kind != record_type() || input.mode != ReferenceFormal ||
-        input.identity != managed[dependency].manager_definition || input.module != managed[dependency].manager_module ||
+        input.type_kind != record_type() || input.mode != ReferenceFormal ||
         input.role != role || input.readonly) return false;
+    val dependency <- no_node();
+    for (site in first .. first + claims) {
+        if (managed[site].manager_definition == input.identity && managed[site].manager_module == input.module) {
+            if (dependency != no_node()) return false;
+            (dependency <- site):void
+        }
+    };
+    if (dependency == no_node() || !managed[dependency].ready) return false;
     ref manager = make GenericPlace { slot <- no_node(); offset <- no_node();
         offset32 <- no_node(); offset64 <- no_node(); scalar_bytes <- 0:UInt64;
         owner_formal <- no_node(); indirect <- false; address <- false;
@@ -1636,9 +1642,9 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
                 if (!read_body_place(products, fields, values, cursor.values, source, field, true, input) ||
                     !retain_body_loan(fields, values, cursor, operations, binding, input)) return false
             };
-            RecipeBodyManagedArray { val binding <-, val owner_role <-, val source_offset <-, val raw <-, } -> {
+            RecipeBodyManagedArray { val claims <-, val binding <-, val owner_role <-, val source_offset <-, val raw <-, } -> {
                 if (!finish_managed_array(rows, products, arrays, fields, values, cursor, managed, operations,
-                    row, binding, owner_role, source_offset, raw, input)) return false
+                    row, claims, binding, owner_role, source_offset, raw, input)) return false
             };
             RecipeBodyMake { val binding <-, val owner_role <-, val source_offset <-, } -> {
                 if (!finish_body_make(rows, products, arrays, arguments, fields, values, cursor, operations, binding, owner_role, source_offset))

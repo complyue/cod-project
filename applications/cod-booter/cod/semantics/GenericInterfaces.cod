@@ -52,12 +52,12 @@ using "./../graph/ModuleExportStorage.cod" {
         RecipeRequiredRoot,
         RecipeFormal, RecipeField, RecipeResult, RecipeBuiltin, RecipeNominal, RecipeTypeParameter, RecipeApplication,
         RecipeNullInitializer, RecipeReturnNull,
-        RecipeBodyOperand, RecipeBodyOfferField, RecipeBodyRawTarget, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyRetain, RecipeBodyManagedArray, RecipeBodyMake, RecipeBodyMakeOffer, RecipeBodyNominalField, RecipeBodyNominalStore, RecipeBodyInitialize, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyRefArm, RecipeBodyEnd, RecipeBodyFitCase, RecipeBodyExtentReturn, RecipeBodyCompare, RecipeBodyWord, RecipeBodyU64Assertion, RecipeBodyWordProjection, RecipeBodyWordLocal, RecipeBodyBoundsRaise, RecipeBodyRange, RecipeBodyIndexedTransfer, RecipeBodyIndexedReturn, RecipeBodyIndex },
+        RecipeBodyOperand, RecipeBodyOfferField, RecipeBodyRawTarget, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyRetain, RecipeBodyManagedArray, RecipeManagedClaim, RecipeBodyMake, RecipeBodyMakeOffer, RecipeBodyNominalField, RecipeBodyNominalStore, RecipeBodyInitialize, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyRefArm, RecipeBodyEnd, RecipeBodyFitCase, RecipeBodyExtentReturn, RecipeBodyCompare, RecipeBodyWord, RecipeBodyU64Assertion, RecipeBodyWordProjection, RecipeBodyWordLocal, RecipeBodyBoundsRaise, RecipeBodyRange, RecipeBodyIndexedTransfer, RecipeBodyIndexedReturn, RecipeBodyIndex },
 };
 
 data RecipeWriter {
     revision:UInt64, used:UInt64, module:UInt64, next:UInt64, exhausted:bool,
-    fitted_claim:UInt64, managed_sites:UInt64,
+    fitted_claim:UInt64, fitted_claim_count:UInt64, managed_sites:UInt64,
 }
 
 func append_recipe(interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, site:UInt64,
@@ -599,13 +599,21 @@ func append_managed_array_recipe(source:const SourceBytes in S, nodes:const Expr
         return false;
     val raw <- names[fill.item].kind == raw_array_fill();
     if (!append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyManagedArray {
-        binding <- at; claim <- writer.fitted_claim; owner_role <- names[construction.placement].declaration;
+        binding <- at; claims <- writer.fitted_claim_count; owner_role <- names[construction.placement].declaration;
         source_offset <- syntax_first(nodes, writer.used, site); raw <- raw
-    }) || !append_type_recipe(nodes, names, selected, work, interfaces, writer, construction.requested) ||
+    })) return false;
+    val method <- writer.fitted_claim;
+    for (candidate in 0:UInt64 .. writer.fitted_claim_count) {
+        if (!append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeManagedClaim { definition <- method }))
+            return false;
+        (method <- work[method].next_method):void
+    };
+    if (!append_type_recipe(nodes, names, selected, work, interfaces, writer, construction.requested) ||
         !append_body_operand(source, nodes, names, work, interfaces, writer, manager) ||
         !append_body_operand(source, nodes, names, work, interfaces, writer, count.item) ||
         (!raw && !append_body_operand(source, nodes, names, work, interfaces, writer, fill.item))) return false;
-    writer.managed_sites <- writer.managed_sites + 1:UInt64;
+    if (writer.fitted_claim_count >= no_node() - writer.managed_sites) return false;
+    writer.managed_sites <- writer.managed_sites + writer.fitted_claim_count;
     return true
 }
 
@@ -1266,7 +1274,9 @@ func stage_callable_recipe(source:const SourceBytes in S, nodes:const ExprNodes 
     val constructor_of <- if (names[site].kind == generic_constructor_binding()) {
         (names[site].declaration)
     } else { no_node() };
-    if (constructor_of == no_node() && (names[site].declaration != site || work[site].next_method != no_node())) return false;
+    val managed_claim <- fitted_claim != no_node() && names[site].declaration == fitted_claim;
+    if (constructor_of == no_node() && !managed_claim &&
+        (names[site].declaration != site || work[site].next_method != no_node())) return false;
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     val head <- no_node();
     ref syntax = make SignatureSites {
@@ -1327,7 +1337,7 @@ func stage_callable_recipe(source:const SourceBytes in S, nodes:const ExprNodes 
                     BorrowedResultClause -> ReferenceRecipe;
                     PointerResultClause -> PointerRecipe;
                     FittedResultClause -> {
-                        if (site != fitted_claim || callable.function_form || constructor_of != no_node()) return false;
+                        if (!managed_claim || callable.function_form || constructor_of != no_node()) return false;
                         FittedRecipe
                     };
                     _ -> { return false }
@@ -1341,6 +1351,17 @@ func stage_callable_recipe(source:const SourceBytes in S, nodes:const ExprNodes 
     return false
 }
 
+func fitted_claim_count(work:const NameWork in L, family:UInt64, used:UInt64) -> UInt64 where {const owner L} {
+    if (family == no_node()) return 0:UInt64;
+    val method <- family;
+    for (count in 0:UInt64 .. used) {
+        if (method == no_node()) return count;
+        if (method >= used) return no_node();
+        (method <- work[method].next_method):void
+    };
+    return no_node()
+}
+
 # Collect complete signature and field recipes from the already bound
 # revision. The graph publishes the staged prefix only after success.
 export func stage_generic_interfaces(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
@@ -1350,9 +1371,11 @@ export func stage_generic_interfaces(source:const SourceBytes in S, nodes:const 
     where {const owner S, const owner N, const owner B, const owner E, const owner L, owner I, const owner G, owner R} {
     ref writer = make RecipeWriter {
         revision <- revision; used <- used; module <- module; next <- start; exhausted <- false;
-        fitted_claim <- no_node(); managed_sites <- 0:UInt64
+        fitted_claim <- no_node(); fitted_claim_count <- 0:UInt64; managed_sites <- 0:UInt64
     };
     writer.fitted_claim <- fitted_claim;
+    writer.fitted_claim_count <- (fitted_claim_count(work, fitted_claim, used)):UInt64;
+    if (writer.fitted_claim_count == no_node()) return no_node();
     val kind <- 0:UInt8;
     val ready <- false;
     val first <- no_node();
@@ -1394,7 +1417,7 @@ export func stage_closed_type(nodes:const ExprNodes in N, names:const NameBindin
     start:UInt64, site:UInt64) -> UInt64 where {const owner N, const owner B, const owner E, const owner L, owner I} {
     ref writer = make RecipeWriter {
         revision <- revision; used <- used; module <- module; next <- start; exhausted <- false;
-        fitted_claim <- no_node(); managed_sites <- 0:UInt64
+        fitted_claim <- no_node(); fitted_claim_count <- 0:UInt64; managed_sites <- 0:UInt64
     };
     if (!append_type_recipe(nodes, names, selected, work, interfaces, writer, site)) return no_node();
     return writer.next

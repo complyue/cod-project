@@ -1115,7 +1115,7 @@ func bind_graph_names(source:const SourceBytes in S, nodes:const ExprNodes in V,
         return false
     };
     if (bundled_managed_vector) {
-        prepare_managed_vector_claim(source, nodes, names, work, views,
+        prepare_managed_vector_claim(source, nodes, names, views,
             result.frontend.tree.root, used, result.frontend.tree.revision)
     };
     ref checked = make NativeDeclarationResult { diagnostic <- 0:UInt8; node <- no_node(); source_interface_rows <- no_node() };

@@ -922,7 +922,7 @@ func plan_array_construction(layouts:const AggregateFacts in L, interfaces:const
 
 func prepare_allocation(views:const SuppliedViews in V, layouts:const AggregateFacts in L,
     interfaces:const ModuleInterfaces in I, local_types:const ModuleInterfaces in K, prefixes:const LayoutPrefixes in B,
-    c_layouts:const ABIStorageRows in C, plans:ObjectAggregateSites in P, at:UInt64, use_c_layout:bool) -> bool
+    c_layouts:const ABIStorageRows in C, plans:ObjectAggregateSites in P, at:UInt64, use_c_layout:bool, has_claim_entry:bool) -> bool
     where {const owner V, const owner L, const owner I, const owner K, const owner B, const owner C, owner P} {
     return case views[at] of {
         PreparedSumConstructor { val words <-, val first_field <-, val owner_role <-, } -> {
@@ -956,10 +956,10 @@ func prepare_allocation(views:const SuppliedViews in V, layouts:const AggregateF
         };
         PreparedArrayConstruction {
             val length <-, val fill <-, val element <-,
-            val module <- element_module, val identity <- element_identity, val reuser <-, val claim <-, val generic_manager <-, val claim_recipe <-,
+            val module <- element_module, val identity <- element_identity, val reuser <-, val claim <-, val generic_claim <-,
         } -> plan_array_construction(layouts, interfaces, local_types, prefixes, c_layouts, plans,
             at, length, fill, element, module, identity, use_c_layout, reuser,
-            if (generic_manager.kind == 0:UInt8 || claim_recipe.body != no_node()) { claim } else { no_node() });
+            if (!generic_claim || has_claim_entry) { claim } else { no_node() });
         _ -> true
     }
 }
@@ -1290,7 +1290,7 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
     for (back in 0:UInt64 .. used) {
         at <- used - back - 1:UInt64;
         if (!prepare_allocation(views, layouts, interfaces, local_types, prefixes, c_layouts, plans,
-            at, uses_c_record_storage(facts, at))) return at;
+            at, uses_c_record_storage(facts, at), facts[at].object_callee != no_node())) return at;
         if (facts[at].kind == generic_member_loan() &&
             inspect_reservation_initializer(nodes, revision, used, at, fitted)) {
             fitted_member <- facts[at].identity;

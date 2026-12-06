@@ -6459,17 +6459,10 @@ class BodyExtraction {
 
     CheckedOperation make_managed_array(const Expression &expr, const Type &type, const std::string &contextual_owner) {
       const auto &manager = *expr.construction_reuser;
-      const auto claim_id = names().managed_array_claim;
-      if (!claim_id || type.kind != Type::array || !expr.constructor_arguments || expr.children.size() != 2 ||
+      const auto &claims = names().managed_array_claims;
+      if (claims.empty() || type.kind != Type::array || !expr.constructor_arguments || expr.children.size() != 2 ||
           expr.initializer_block || supplied_body())
         implementation_gap(manager.at, "managed construction for this manager and array shape");
-      const auto &declaration = extraction_.method(*claim_id);
-      const auto method = declaration.type_parameters.empty() ? *claim_id :
-          extraction_.specialize(*claim_id, std::span{declaration.result.type->target.get(), 1}, std::span{&type, 1},
-                                 manager.at);
-      const auto &claim = extraction_.method(method);
-      if (*claim.result.type->target != type)
-        fail(manager.at, "the selected manager's private acquisition does not supply this array type");
       if (form_.kind == Form::Kind::function) fail(manager.at, "a function cannot invoke a managed acquisition procedure");
       CheckedOperation op;
       op.type = op.operand_type = type;
@@ -6479,6 +6472,18 @@ class BodyExtraction {
       if (raw_array_fill(fill)) op.readiness = PayloadReadiness::raw_elements;
       const auto &actual = ordinary_operand(manager, OperandUse::ordinary_argument);
       if (actual.type == Type::never) return abrupt_place(std::move(op));
+      const auto selected = std::ranges::find_if(claims, [&](size_t id) {
+        return extraction_.method(id).parameters.front() == actual.type;
+      });
+      if (selected == claims.end()) implementation_gap(manager.at, "no managed acquisition for the selected manager type");
+      const auto id = *selected;
+      const auto &declaration = extraction_.method(id);
+      const auto method = declaration.type_parameters.empty() ? id :
+          extraction_.specialize(id, std::span{declaration.result.type->target.get(), 1}, std::span{&type, 1},
+                                 manager.at);
+      const auto &claim = extraction_.method(method);
+      if (*claim.result.type->target != type)
+        fail(manager.at, "the selected manager's private acquisition does not supply this array type");
       const auto owner = single_owner(actual, manager.at);
       if ((!expr.owner_name.empty() && named_owner(expr.owner_name, expr.at) != owner) ||
           (!contextual_owner.empty() && named_owner(contextual_owner, expr.at) != owner))

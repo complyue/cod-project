@@ -1,2 +1,4 @@
 # Concrete storage managers declare ordinary nominal conformance to Reuse.
 export type Reuse;
+
+export data noreuse <: Reuse {}

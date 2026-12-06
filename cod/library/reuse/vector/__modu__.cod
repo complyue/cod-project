@@ -1,5 +1,5 @@
 using "std:exceptions" IndexOutOfBoundsError;
-using "cod/lang" Reuse;
+using "cod/lang" { Reuse, noreuse };
 
 export array VectorCells[T, I = UInt32][I]:T
 
@@ -69,6 +69,10 @@ proc claim_vector_cells(manager:Offers in O, count:UInt64) -> raw ptr VectorCell
             return fitted
         }
     }
+}
+
+proc claim_vector_cells(manager:noreuse in O, count:UInt64) -> raw ptr VectorCells[E, I] in O where {E, I, owner O} {
+    return null in O
 }
 
 # Preserve the previous backing until the replacement has been filled and copied.

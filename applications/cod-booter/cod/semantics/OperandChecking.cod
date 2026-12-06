@@ -31,7 +31,7 @@ using "./../graph/ModuleExportStorage.cod" {
     begins_generic_body,
     InterfacePayload { GenericCallable, GenericProduct, GenericArray, RecipeApplication, RecipeParameter, RecipeTypeParameter, RecipeBuiltin, RecipeNominal,
         RecipeOwner, RecipeFormal, RecipeResult, RecipeReturnNull,
-        RecipeBodyManagedArray, RecipeBodyMake, RecipeBodyOfferField, RecipeBodyRawTarget, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyCompare, RecipeBodyFitCase, RecipeBodyExtentReturn, RecipeBodyEnd },
+        RecipeBodyManagedArray, RecipeManagedClaim, RecipeBodyMake, RecipeBodyOfferField, RecipeBodyRawTarget, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyCompare, RecipeBodyFitCase, RecipeBodyExtentReturn, RecipeBodyEnd },
 };
 using "./GenericTypes.cod" { Products, ArrayMembers, TypeKeys, TypeKey, MemberFields,
     TypeCategory { UnknownType, BitsNominal, NonBitsNominal, ScalarType, ConcreteArrayType, ConcreteProductType }, matches_member_application };
@@ -251,7 +251,7 @@ using "./NativeDeclarations.cod" {
 };
 using "./NativeDeclarations.cod" { prepared_workspace_loans, workspace_sum_output, published_reference_field_record };
 using "./NativeDeclarations.cod" SuppliedView {
-    NoSuppliedView,
+    NoSuppliedView, ManagedClaimMethod,
     PreparedArrayLengthMethod, ImportedArrayLengthCall, ImportedSourceTextCall, ImportedTextWriterCall, BoundReferenceSymbol, PreparedTextInstallation,
     ObjectTextRelay, BoundTextInvocation, ObjectTextInstallation,
     SuppliedArrayView, PreparedNativeLoanCall, PreparedNativeOperand, PreparedObjectAcquisition, BoundHandleLoan, NativeHereForward,
@@ -2833,18 +2833,17 @@ func check_prepared_array_construction(nodes:const ExprNodes in N, names:const N
 
 func check_managed_reuser(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     facts:OperandFacts in F, at:UInt64, claim:UInt64, reuser:UInt64, member:UInt64,
-    generic_manager:const DeclaredType in T, used:UInt64, revision:UInt64) -> UInt8
-    where {const owner N, const owner B, const owner L, owner F, const owner T} {
+    generic_claim:bool, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner B, const owner L, owner F} {
     if (claim >= used || reuser >= at) return unproved_call_target();
     val scope <- enclosing_callable(nodes, names, names[at].scope);
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     if (inspect_callable(nodes, revision, used, scope, callable) != ModuleCallable || callable.function_form ||
         inspect_callable(nodes, revision, used, claim, callable) != ModuleCallable)
         return unproved_call_target();
-    if (generic_manager.kind != 0:UInt8) {
-        if (!private_region_callable(nodes, names, links, claim, used, revision)) return unproved_call_target();
-        if (facts[reuser].reception != borrowed_ref() || facts[reuser].identity != generic_manager.identity ||
-            facts[reuser].identity_module != generic_manager.defining_module) return wrong_operand_type();
+    if (generic_claim) {
+        if (!private_region_family(nodes, names, claim, used, revision)) return unproved_call_target();
+        if (facts[reuser].reception != borrowed_ref()) return wrong_operand_type();
         return if (facts[reuser].target_readonly != 0:UInt8) { expected_writable_place() } else { 0:UInt8 }
     };
     if (facts[claim].kind != fitted_extent() || facts[claim].reception != nullable_ptr() ||
@@ -2863,6 +2862,29 @@ func check_managed_reuser(nodes:const ExprNodes in N, names:const NameBindings i
     if (facts[reuser].target_readonly != 0:UInt8) return expected_writable_place();
     if (storage_locator_operand(facts, first)) { mark_storage_locator_operand(facts, at) };
     return 0:UInt8
+}
+
+func concrete_managed_claim(views:const SuppliedViews in V, links:const NameWork in L, facts:const OperandFacts in F,
+    family:UInt64, receiver:UInt64, used:UInt64) -> UInt64 where {const owner V, const owner L, const owner F} {
+    val module <- facts[receiver].identity_module;
+    val identity <- facts[receiver].identity;
+    val method <- family;
+    val selected <- no_node();
+    for (candidate in 0:UInt64 .. used) {
+        if (method == no_node()) return selected;
+        if (method >= used) return no_node();
+        case views[method] of {
+            ManagedClaimMethod { val manager_module <-, val manager_identity <-, } -> {
+                if (manager_module == module && manager_identity == identity) {
+                    if (selected != no_node()) return no_node();
+                    (selected <- method):void
+                }
+            };
+            _ -> { return no_node() }
+        };
+        (method <- links[method].next_method):void
+    };
+    return no_node()
 }
 
 func check_text_construction(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -3430,7 +3452,12 @@ func fixed_regional_callable(nodes:const ExprNodes in N, names:const NameBinding
 # Private entries can require a regional owner through checked local calls.
 func private_region_callable(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     definition:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B, const owner L} {
-    if (!fixed_regional_callable(nodes, names, links, definition, used, revision)) return false;
+    return fixed_regional_callable(nodes, names, links, definition, used, revision) &&
+        private_region_family(nodes, names, definition, used, revision)
+}
+
+func private_region_family(nodes:const ExprNodes in N, names:const NameBindings in B,
+    definition:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B} {
     ref item = make UInt64 { no_node() };
     if (!module_tail(nodes, revision, used, used - 1:UInt64, item)) return false;
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
@@ -14329,19 +14356,19 @@ func retain_generic_body(interfaces:const ModuleInterfaces in I, owners:const Pr
     (work.calls <- work.calls + 1:UInt64):void
 }
 
-func retain_managed_generic_body(work:GenericCallWork in W, recipe:const ManagedClaimRecipe in R,
+func retain_managed_generic_body(work:GenericCallWork in W, first:UInt64, body:UInt64, past:UInt64, owner_role:UInt64,
     site:UInt64, actual_owner:UInt64, argument_first:UInt64, arity:UInt64) -> void
-    where {owner W, const owner R} {
+    where {owner W} {
     val owner_binding <- work.bindings;
-    work.owners[owner_binding] <- make GenericOwnerMapping { role <- recipe.owner_role; actual <- actual_owner };
+    work.owners[owner_binding] <- make GenericOwnerMapping { role <- owner_role; actual <- actual_owner };
     work.bindings <- owner_binding + 1:UInt64;
     work.requests[work.calls] <- make GenericBodyRequest {
-        site <- site; first <- recipe.first; body <- recipe.body; past <- recipe.past;
+        site <- site; first <- first; body <- body; past <- past;
         argument_first <- argument_first; arity <- arity; argument <- no_node(); local <- true; fitted <- true;
         managed_first <- 0:UInt64; managed_past <- 0:UInt64;
         owners_first <- owner_binding; owners_past <- work.bindings
     };
-    val formals <- recipe.body - recipe.first;
+    val formals <- body - first;
     if (formals > no_node() - work.field_capacity) { (work.field_capacity <- no_node()):void }
     else { (work.field_capacity <- work.field_capacity + formals):void };
     (work.calls <- work.calls + 1:UInt64):void
@@ -14887,6 +14914,9 @@ func collect_managed_sites(rows:const ModuleInterfaces in I, published:UInt64, a
     val next <- 0:UInt64;
     val first <- 0:UInt64;
     val past <- 0:UInt64;
+    val claim_first <- 0:UInt64;
+    val claim_past <- 0:UInt64;
+    val claim <- no_node();
     val member <- no_node();
     val header <- no_node();
     val extra_fields <- 0:UInt64;
@@ -14905,33 +14935,43 @@ func collect_managed_sites(rows:const ModuleInterfaces in I, published:UInt64, a
             }) {
                 for (row in direct[call].body .. past) {
                     case rows[row:InterfaceRow].payload of {
-                        RecipeBodyManagedArray { val claim <-, } -> {
-                            if (next >= managed.size) return no_node();
-                            member <- (selected_generic_array(rows, first, past, row + 1:UInt64, arrays, arguments,
+                        RecipeBodyManagedArray { val claims <-, } -> {
+                            if (claims == 0:UInt64 || claims >= past - row || claims > managed.size - next) return no_node();
+                            claim_first <- row + 1:UInt64;
+                            claim_past <- claim_first + claims;
+                            member <- (selected_generic_array(rows, first, past, claim_past, arrays, arguments,
                                 direct[call].argument_first, direct[call].arity)):UInt64;
                             if (member == no_node()) return no_node();
-                            header <- (find_interface(rows, published, rows[row:InterfaceRow].defining_module, claim)):UInt64;
-                            if (!select_generic_fitted_claim(rows, published, header, arrays[member], no_node(), manager, claim_recipe)) return no_node();
-                            # A checked null result needs a construction plan but no executable method.
-                            child <- no_node();
-                            if (claim_recipe.body != no_node()) {
-                                formals <- claim_recipe.body - claim_recipe.first;
-                                if (formals >= no_node() - extra_fields) return no_node();
-                                extra_fields <- extra_fields + formals;
-                                child <- used;
-                                requests[child] <- make GenericBodyRequest {
-                                    site <- direct[call].site; first <- claim_recipe.first; body <- claim_recipe.body;
-                                    past <- claim_recipe.past; argument_first <- arrays[member].arguments; arity <- arrays[member].arity;
-                                    argument <- no_node(); local <- false; fitted <- true; managed_first <- 0:UInt64;
-                                    managed_past <- 0:UInt64; owners_first <- 0:UInt64; owners_past <- 0:UInt64
+                            for (claim_row in claim_first .. claim_past) {
+                                claim <- case rows[claim_row:InterfaceRow].payload of {
+                                    RecipeManagedClaim { val definition <-, } -> { definition };
+                                    _ -> { no_node() }
                                 };
-                                (used <- used + 1:UInt64):void
-                            };
-                            managed[next] <- make GenericManagedSite {
-                                recipe <- row; request <- child; array_member <- member; manager_module <- manager.defining_module;
-                                manager_definition <- manager.identity; ready <- child == no_node(); ordinal <- no_node()
-                            };
-                            (next <- next + 1:UInt64):void
+                                if (claim == no_node()) return no_node();
+                                header <- (find_interface(rows, published, rows[row:InterfaceRow].defining_module, claim)):UInt64;
+                                if (!select_generic_fitted_claim(rows, published, header, arrays[member], no_node(), manager, claim_recipe))
+                                    return no_node();
+                                # A checked null result needs a construction plan but no executable method.
+                                child <- no_node();
+                                if (claim_recipe.body != no_node()) {
+                                    formals <- claim_recipe.body - claim_recipe.first;
+                                    if (formals >= no_node() - extra_fields) return no_node();
+                                    extra_fields <- extra_fields + formals;
+                                    child <- used;
+                                    requests[child] <- make GenericBodyRequest {
+                                        site <- direct[call].site; first <- claim_recipe.first; body <- claim_recipe.body;
+                                        past <- claim_recipe.past; argument_first <- arrays[member].arguments; arity <- arrays[member].arity;
+                                        argument <- no_node(); local <- false; fitted <- true; managed_first <- 0:UInt64;
+                                        managed_past <- 0:UInt64; owners_first <- 0:UInt64; owners_past <- 0:UInt64
+                                    };
+                                    (used <- used + 1:UInt64):void
+                                };
+                                managed[next] <- make GenericManagedSite {
+                                    recipe <- row; request <- child; array_member <- member; manager_module <- manager.defining_module;
+                                    manager_definition <- manager.identity; ready <- child == no_node(); ordinal <- no_node()
+                                };
+                                (next <- next + 1:UInt64):void
+                            }
                         };
                         _ -> {}
                     }
@@ -16691,6 +16731,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     val array_problem <- 0:UInt8;
     val contextual <- no_node();
     val actual_owner <- no_node();
+    val selected_claim <- no_node();
     val writer_piece <- no_node();
     val symbol_payload_kind <- 0:UInt8;
     if (at < views.size) {
@@ -16788,8 +16829,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 val requested <-, val placement <-, val length <-, val fill <-, val owner_site <-,
                 val module <- type_module, val identity <- type_identity, val member <- array_member, val element <-,
                 val element_module <-, val declared_element <- element_identity, val c_record <-,
-                val index_module <-, val index_identity <-, val index_backing <-, val reuser <-, val claim <-, val generic_manager <-,
-                val claim_recipe <-,
+                val index_module <-, val index_identity <-, val index_backing <-, val reuser <-, val claim <-, val generic_claim <-,
             } -> {
                 if (element == ProductArrayElement) {
                     if (declared_element == no_node() || (element_module == 0:UInt64 && declared_element >= used))
@@ -16803,8 +16843,12 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     actual_owner <- owner_site;
                     if (facts[reuser].kind != never_result()) {
                         array_problem <- check_managed_reuser(nodes, names, links, facts, at, claim, reuser, member,
-                            generic_manager, used, revision);
+                            generic_claim, used, revision);
                         if (array_problem != 0:UInt8) return array_problem;
+                        if (generic_claim) {
+                            selected_claim <- (concrete_managed_claim(views, links, facts, claim, reuser, used)):UInt64;
+                            if (selected_claim == no_node()) return wrong_operand_type()
+                        };
                         actual_owner <- facts[reuser].owner;
                         if (placement != no_node() && actual_owner != owner_site)
                             return owner_conflict(nodes, actual_owner, owner_site);
@@ -16819,14 +16863,21 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                         element_module, declared_element, false, reuser);
                     if (array_problem != 0:UInt8 || facts[length].kind == never_result() || facts[reuser].kind == never_result())
                         return array_problem;
-                    if (generic_manager.kind == 0:UInt8) {
+                    if (!generic_claim) {
                         (facts[at].call_definition <- claim):void
-                    } else { if (claim_recipe.body != no_node()) {
-                        if (member >= arrays.size || !arrays[member].complete) return unsupported_generic_type();
-                        retain_managed_generic_body(generic, claim_recipe, at, actual_owner,
-                            arrays[member].arguments, arrays[member].arity);
-                        mark_storage_locator_operand(facts, at)
-                    } };
+                    } else {
+                        case views[selected_claim] of {
+                            ManagedClaimMethod { val first <-, val body <-, val past <-, val owner_role <-, } -> {
+                                if (body != no_node()) {
+                                    if (member >= arrays.size || !arrays[member].complete) return unsupported_generic_type();
+                                    retain_managed_generic_body(generic, first, body, past, owner_role,
+                                        at, actual_owner, arrays[member].arguments, arrays[member].arity);
+                                    mark_storage_locator_operand(facts, at)
+                                }
+                            };
+                            _ -> { return unsupported_generic_type() }
+                        }
+                    };
 
                     facts[at].allocation_owner <- actual_owner;
                     facts[at].array_index_module <- index_module;
@@ -19097,7 +19148,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         if (links[at].imported_passes_owner >= 128:UInt8) { (imported_field_requirements <- true):void };
         if (at < views.size && (case views[at] of {
             BoundGenericCall -> true;
-            PreparedArrayConstruction { val claim_recipe <-, } -> claim_recipe.body != no_node();
+            PreparedArrayConstruction { val generic_claim <-, } -> generic_claim;
             _ -> false
         })) {
             (generic_capacity <- generic_capacity + 1:UInt64):void
