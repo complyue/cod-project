@@ -2,9 +2,11 @@
 
 <a id="collections-and-builtin-containers"></a>
 
-Design revision 58 · 2026-12-06 · Source design draft
+Design revision 59 · 2026-12-06 · Source design draft
 
 ## Design authority
+
+R59 **continues** [P-878](DesignAuthorityRegistry.md#p-878) for the [existing booter deque](#bootstrap-linked-deque). Its two push methods acquire links through the instance’s captured manager. The zero-argument constructor, structural placement and detached pop loan continue. [Retrofit decision](../CHANGELOG.md#h-existing-collection-reuse-20261206)
 
 R58 records [P-878](DesignAuthorityRegistry.md#p-878) for [storage in the first allocating implementation](#storage-for-allocating-collections). R57 is **continued** for collection interfaces, access, loan lifetimes and publication. Low-memory-pressure callers select `noreuse` on the same provider. [User decision](../CHANGELOG.md#h-collection-reuse-from-first-delivery-20261206)
 
@@ -319,10 +321,17 @@ The first public generic linked collection for the booter is a deque parameteriz
 The public deque uses [make by ctor](ConstructionAndAcquisition.md#make-by-ctor-and-make-by-init) with zero arguments. It delivers a ready empty deque.
 
 ```cod
+# A declaration worklist in its full lexical scope
+ref reuser = make noreuse {}
+ref pending = make deque[UInt64]()
+
+# A packing queue in a region r with its own matching reuser root
 ref queue = make deque[UInt64]() in r
 ```
 
-Omitting `in r` selects the ordinary lexical destination. The ctor establishes the empty endpoints and bookkeeping in the supplied destination. A caller-written `make deque[UInt64] { ... }` requests make by init and is rejected by the public deque contract. The library can declare its ctor as `func deque() -> ref deque[T] in R where {T, owner R}`. The construction head determines `T` even with zero explicit arguments. The result annotation identifies the supplied destination. Popping the newly constructed deque yields null. A `deque[SheetRow]` queues row values. A caller can prepare `val row <- 7:SheetRow`, push `row` and later read the same branded value through the detached slot. The deque’s item type cannot give a bare numeral that brand.
+Both placements select an initialized, registered `reuser` root in the destination owner. Omitting `in r` selects the full lexical owner. A caller with a differently named root can supply a [structural placement view](RegionalOwnership.md#structural-roots-on-general-owners). Placement initializes the deque’s fixed manager reference and the constructor establishes empty endpoints. A caller-written `make deque[UInt64] { ... }` requests make by init and is rejected by the public deque contract. The library can declare its ctor as `func deque() -> ref deque[T] in R where {T, owner R}`. The construction head determines `T` even with zero explicit arguments. The result annotation identifies the supplied destination. Popping the newly constructed deque yields null. A `deque[SheetRow]` queues row values. A caller can prepare `val row <- 7:SheetRow`, push `row` and later read the same branded value through the detached slot. The deque’s item type cannot give a bare numeral that brand.
+
+Apply [managed storage](#storage-for-allocating-collections) to the existing booter deque and its callers. `push_front` and `push_back` construct their links in the deque’s owner with `by queue.reuser`, including after the original root has been rebound. Prepare the link before publishing the endpoint changes. Pop unlinks a node while preserving its returned item slot across subsequent operations. Exercise the ordinary declaration stack with its lexical manager and the packing queue with a retaining manager, including a fitted link and a refused push with the prior endpoints intact. The same provider serves both placements.
 
 ### Optional items and independent snapshots
 
