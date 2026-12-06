@@ -1174,6 +1174,12 @@ class BodyExtraction {
   size_t specialize(size_t base, std::span<const Type> patterns, std::span<const Type> actuals, const Location &at) {
     const auto &source = declarations_.method(base);
     auto arguments = declarations_.infer_direct_types(source, patterns, actuals, at);
+    for (const auto &[ordinal, bound] : source.type_bounds) {
+      const auto required = nominal_layouts_.resolve(Declarations::apply_direct_types(source, bound, arguments), at);
+      if (!declarations_.declarations_.conforms_to(arguments[ordinal], required))
+        fail(at, "type argument '" + type_name(arguments[ordinal]) + "' does not conform to '" +
+                 type_name(required) + "' for '" + source.type_parameters[ordinal] + "'");
+    }
     std::vector<TypeKey> keys;
     keys.reserve(arguments.size());
     for (const auto &type : arguments) keys.emplace_back(type.kind, type.identity, type.element_mode);
@@ -3725,7 +3731,7 @@ class BodyExtraction {
 
     static bool mode_receiver_overload(const CheckedMethod &method) {
       if (method.type_parameters.empty() || method.parameters.empty() || method.scope_inputs || method.interpretation ||
-          !method.here.empty() || !nominal_application(method.parameters.front()) ||
+          !method.here.empty() || !method.type_bounds.empty() || !nominal_application(method.parameters.front()) ||
           (std::ranges::none_of(method.parameters.front().parameters, [](const Type &argument) {
             return argument.element_mode != ElementMode::unspecified;
           }) && std::ranges::none_of(method.source->type_parameters, &TypeParameter::element_modes))) return false;
@@ -4676,7 +4682,7 @@ class BodyExtraction {
               prepared_numeral(*expr.children[ordinal], numeral, method.parameters[ordinal]));
       }
       expect((expr.preceding_operator || !visible_local(expr.text)) && selected && !selected->symbol &&
-             !selected->methods.empty() && selected->declarations.empty(),
+             !selected->methods.empty() && (selected->operation.empty() || selected->declarations.empty()),
              expr.at, "seed needs an unambiguous ordinary source call");
       if (selected->operation == "<-") {
         expect(!deferred && !expr.has_here_body() && expr.children.size() == 2 &&

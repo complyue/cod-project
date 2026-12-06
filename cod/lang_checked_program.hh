@@ -651,6 +651,7 @@ struct CheckedMethod {
   std::set<size_t> throws_categories;
   std::vector<Type> throws_types;
   std::vector<std::string> type_parameters;
+  std::vector<std::pair<size_t, Type>> type_bounds;
   std::vector<CheckedHereContract> here;
   struct StructuralOwner {
     size_t role, schema;

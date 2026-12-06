@@ -2073,6 +2073,15 @@ class ModuleBinder {
       prepared.module = module_;
       prepared.sum_initializer = constructor;
       for (const auto &p : form->type_parameters) prepared.type_parameters.push_back(p.name);
+      for (size_t ordinal = 0; ordinal < form->type_parameters.size(); ++ordinal) {
+        const auto &parameter = form->type_parameters[ordinal];
+        if (!parameter.bound) continue;
+        auto bound = resolve_type(*parameter.bound, &prepared);
+        if ((bound.kind != Type::abstract_type && bound.kind != Type::abstract_application) ||
+            bound.element_mode != ElementMode::unspecified)
+          fail(parameter.at, "a type parameter bound must name an abstract type");
+        prepared.type_bounds.emplace_back(ordinal, std::move(bound));
+      }
       const auto resolve_signature = [&](const Type &type, const Location &at) {
         auto resolved = resolve_type(type, &prepared);
         if (!prepared.type_parameters.empty() || !nominal_application(resolved)) return resolved;
@@ -2369,8 +2378,6 @@ class ModuleBinder {
           implementation_gap(form->at, "indexed operation outside a fixed product loan and positional operands");
       }
       check_aggregate_owner_roles(prepared, prepared.parameters);
-      for (const auto &parameter : form->type_parameters)
-        if (parameter.bound) implementation_gap(parameter.at, "bounded type parameters");
       const auto nominal = module_names().types.find(form->name);
       if (nominal != module_names().types.end() && nominal->second.kind == Type::product_template) {
         auto &product = program_.product_templates.at(nominal->second.identity);
@@ -2462,6 +2469,8 @@ class ModuleBinder {
       std::optional<size_t> replaced;
       for (const auto other : family) {
         const auto &definition = program_.methods[other];
+        if (!prepared.type_bounds.empty() || !definition.type_bounds.empty())
+          implementation_gap(form->at, "overload selection with bounded type parameters");
         if (implies(prepared, definition) && implies(definition, prepared) && same_here_signature(prepared, definition)) {
           const auto inputs = prepared.input_parameters();
           for (size_t p = 0; p < inputs.size(); ++p) {
@@ -2474,7 +2483,7 @@ class ModuleBinder {
             else fail(form->at, "duplicate method signature for '" + form->name + "'");
           }
         }
-        if (definition.source->kind != form->kind && (prepared.operation.empty() || definition.operation.empty()))
+        if (symbol && definition.source->kind != form->kind && (prepared.operation.empty() || definition.operation.empty()))
           implementation_gap(form->at, "mixed function/procedure family");
       }
       program_.methods.push_back(std::move(prepared));
