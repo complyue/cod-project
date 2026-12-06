@@ -3707,24 +3707,31 @@ export func inspect_construction(nodes:const ExprNodes in N, revision:UInt64, us
     };
 }
 
-export func inspect_managed_array_construction(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
-    sites:ConstructionSites in R) -> UInt64 where {const owner N, owner R} {
-    if (at >= used || at >= nodes.size) return no_node();
+export func inspect_managed_construction(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    sites:ConstructionSites in R, reuser_site:UInt64 in U) -> ConstructionSyntax where {const owner N, owner R, owner U} {
+    reuser_site <- no_node();
+    if (at >= used || at >= nodes.size) return (InvalidConstruction:ConstructionSyntax);
     return case nodes[at:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
-            ManagedConstruction { val requested <-, val initializer <-, val reuser <-, } -> {
+            ManagedConstruction { val requested <-, val initializer <-, val receiver <- reuser, } -> {
                 if (!read_construction_type(nodes, revision, at, requested, sites) ||
                     !published_syntax_id(nodes, revision, at, initializer) ||
-                    !published_syntax_id(nodes, revision, at, reuser)) return no_node();
+                    !published_syntax_id(nodes, revision, at, receiver)) return (InvalidConstruction:ConstructionSyntax);
                 sites.initializer <- initializer.index;
-                if (construction_initializer(nodes, revision, initializer.index, sites) != (PositionalConstruction:ConstructionSyntax))
-                    return no_node();
-                reuser.index
+                reuser_site <- receiver.index;
+                construction_initializer(nodes, revision, initializer.index, sites)
             };
-            _ -> no_node()
+            _ -> (OtherConstruction:ConstructionSyntax)
         };
-        Vacant -> no_node()
+        Vacant -> (InvalidConstruction:ConstructionSyntax)
     }
+}
+
+export func inspect_managed_array_construction(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    sites:ConstructionSites in R) -> UInt64 where {const owner N, owner R} {
+    ref receiver = make UInt64 { no_node() };
+    if (inspect_managed_construction(nodes, revision, used, at, sites, receiver) != (PositionalConstruction:ConstructionSyntax)) return no_node();
+    return receiver
 }
 
 export func reserves_storage(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64) -> bool

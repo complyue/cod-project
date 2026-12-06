@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Acquire fixed scalars through a checked Reuse scope
+
+<a id="k-checked-fixed-managed-scalar-20261206"></a>
+**K-CHECKED-FIXED-MANAGED-SCALAR-20261206.** The booter checks and emits braced managed scalar construction through a private regional claim. A writable inline scalar field supplies an offer with its actual owner and extent. At both owner widths the linked workload checks exact hit, miss and refusal boundaries, a short donor, a nested refusal and a fitted write after forced movement during initialization. An uncovered inherited request and an incompatible fitted result are diagnosed at the reached allocation. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#bounded-regional-array-fit)
+
 ## 2026-12-06 — Select fixed storage before managed initialization in the seed
 
 <a id="k-fixed-managed-construction-20261206"></a>

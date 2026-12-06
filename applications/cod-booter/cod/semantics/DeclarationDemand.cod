@@ -44,7 +44,7 @@ using "./CaseSchemas.cod" {
     }
 };
 using "./CaseSchemas.cod" ConstructorCaseFact { DirectRegionAcquisition, PublishedRegionAcquisition, RegionPublication, RegionLocalAcquisition, RegionRootField };
-using "./NativeDeclarations.cod" SuppliedView { PreparedArrayConstruction };
+using "./NativeDeclarations.cod" SuppliedView { PreparedArrayConstruction, PreparedFixedScalar, ManagedClaimFamilies };
 using "./NativeDeclarations.cod" SuppliedView { BoundNamedValueCall };
 using "./NameResolution.cod" named_value_method;
 using "./DeclarationTypes.cod" { uses_scalar_brand, selected_brand_kind, DeclaredType, describe_type };
@@ -570,6 +570,8 @@ export func discover_declaration_demand(
     val needs_receipt <- false;
     val pattern <- ReferenceCaseTarget;
     ref mixed_aggregate = make bool { false };
+    val checked_claim_family <- false;
+    val fixed_claim <- no_node();
     for (site in 0:UInt64 .. used) {
         scope <- enclosing_callable(nodes, names, names[site].scope);
         demand[site].scope <- scope;
@@ -592,6 +594,28 @@ export func discover_declaration_demand(
         if (scope >= used || (!names[scope].template_body && !uninstantiated_method(names[scope].kind))) {
             if (site < views.size) {
                 case views[site] of {
+                    PreparedFixedScalar { val reuser <-, } | reuser != no_node() -> {
+                        if (scope >= used || !require_receipt_body(demand, scope, count, receipt_count, used)) {
+                            problem <- site;
+                            return false
+                        };
+                        if (!checked_claim_family) {
+                            checked_claim_family <- true;
+                            fixed_claim <- case views[root] of {
+                                ManagedClaimFamilies { val fixed <-, } -> fixed;
+                                _ -> no_node()
+                            };
+                            for (member in 0:UInt64 .. used) {
+                                if (fixed_claim != no_node()) {
+                                    if (fixed_claim >= used || !require_receipt_body(demand, fixed_claim, count, receipt_count, used)) {
+                                        problem <- site;
+                                        return false
+                                    };
+                                    (fixed_claim <- links[fixed_claim].next_method):void
+                                }
+                            }
+                        }
+                    };
                     PreparedArrayConstruction { val claim <-, val reuser <-, val generic_claim <-, } -> {
                         if (reuser != no_node()) {
                             if (scope >= used || !require_receipt_body(demand, scope, count, receipt_count, used)) {

@@ -1,6 +1,8 @@
 using "./../graph/ModuleExportStorage.cod" ordinary_value_family_interface;
 using "./../graph/ModuleExportStorage.cod" BackedLayout;
-using "./NameResolution.cod" { is_array_construction, selector_abstraction };
+using "./NameResolution.cod" { is_array_construction, selector_abstraction, source_call_scalar };
+using "./../syntax/Lexer.cod" source_spelling_is;
+using "./../syntax/ParserStorage.cod" inspect_managed_construction;
 using "./../graph/ModuleExportStorage.cod" ExportRow;
 using "./NameResolution.cod" TypeAssertionSelection { ConstantNumericAssertion };
 using "./NameResolution.cod" { owned_region_binding, size_member_spelling, sum_constructor_binding };
@@ -1780,7 +1782,8 @@ export data SuppliedView =
     CompletedArrayMember { member:UInt64, } |
     CheckedArrayMember { member:UInt64, schema:NamedArraySchema, } |
     PendingArrayConstruction { inputs:ArrayConstructionInputs, } |
-    ManagedVectorClaim { definition:UInt64, } |
+    ManagedClaimFamilies { vector:UInt64, fixed:UInt64, reuse_module:UInt64, } |
+    PreparedFixedScalar { target:UInt8, owner_site:UInt64, initializer:UInt64, reuser:UInt64, } |
     ManagedClaimMethod {
         manager_module:UInt64, manager_identity:UInt64, first:UInt64, body:UInt64, past:UInt64, owner_role:UInt64,
     } |
@@ -2742,23 +2745,9 @@ func prepare_ordinary_array_construction(nodes:const ExprNodes in N, names:const
     return true
 }
 
-func managed_vector_claim_spelling(source:const SourceBytes in S, first:UInt64, past:UInt64) -> bool
-    where {const owner S} {
-    if (first >= past || past - first != 18:UInt64 || past > source.size) return false;
-    # claim_vector_cells, selected only inside the canonical bundled visit.
-    return source[first] == 99:UInt8 && source[first + 1:UInt64] == 108:UInt8 &&
-        source[first + 2:UInt64] == 97:UInt8 && source[first + 3:UInt64] == 105:UInt8 &&
-        source[first + 4:UInt64] == 109:UInt8 && source[first + 5:UInt64] == 95:UInt8 &&
-        source[first + 6:UInt64] == 118:UInt8 && source[first + 7:UInt64] == 101:UInt8 &&
-        source[first + 8:UInt64] == 99:UInt8 && source[first + 9:UInt64] == 116:UInt8 &&
-        source[first + 10:UInt64] == 111:UInt8 && source[first + 11:UInt64] == 114:UInt8 &&
-        source[first + 12:UInt64] == 95:UInt8 && source[first + 13:UInt64] == 99:UInt8 &&
-        source[first + 14:UInt64] == 101:UInt8 && source[first + 15:UInt64] == 108:UInt8 &&
-        source[first + 16:UInt64] == 108:UInt8 && source[first + 17:UInt64] == 115:UInt8
-}
-
-export func prepare_managed_vector_claim(source:const SourceBytes in S, nodes:const ExprNodes in N,
-    names:const NameBindings in B, views:SuppliedViews in V, root:UInt64, used:UInt64, revision:UInt64) -> void
+export func prepare_managed_claim_families(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    names:const NameBindings in B, views:SuppliedViews in V, root:UInt64, used:UInt64, revision:UInt64,
+    bundled_vector:bool, reuse_module:UInt64) -> void
     where {const owner S, const owner N, const owner B, owner V} {
     if (root != used - 1:UInt64) return;
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
@@ -2767,26 +2756,57 @@ export func prepare_managed_vector_claim(source:const SourceBytes in S, nodes:co
         parameter_tail <- no_node(); readonly <- false
     };
     ref clause = make UInt64 { no_node() };
+    val vector <- no_node();
+    val fixed <- no_node();
     for (definition in 0:UInt64 .. root) {
         if (names[definition].declaration == definition &&
             inspect_callable(nodes, revision, used, definition, callable) == ModuleCallable && !callable.function_form &&
             find_signature_clause(nodes, revision, used, callable.signature, SignatureHead, clause) &&
             inspect_signature(nodes, revision, used, clause, signature) == SignatureHead &&
-            managed_vector_claim_spelling(source, syntax_first(nodes, used, signature.name),
-                syntax_past(nodes, used, signature.name)) &&
             find_signature_clause(nodes, revision, used, callable.signature, FittedResultClause, clause)) {
-            (views[root] <- make ManagedVectorClaim { definition <- definition }):void;
-            return
+            {{
+                val first <- syntax_first(nodes, used, signature.name);
+                val past <- syntax_past(nodes, used, signature.name);
+                if (bundled_vector && vector == no_node() && source_spelling_is(source, first, past, "claim_vector_cells")) {
+                    (vector <- definition):void
+                };
+                if (fixed == no_node() && source_spelling_is(source, first, past, "claim_fixed")) {
+                    (fixed <- definition):void
+                }
+            }}
         }
+    };
+    if (vector != no_node() || fixed != no_node()) {
+        (views[root] <- make ManagedClaimFamilies { vector <- vector; fixed <- fixed; reuse_module <- reuse_module }):void
     }
 }
 
 export func managed_vector_claim(views:const SuppliedViews in V, root:UInt64) -> UInt64 where {const owner V} {
     if (root >= views.size) return no_node();
     return case views[root] of {
-        ManagedVectorClaim { val definition <-, } -> definition;
+        ManagedClaimFamilies { val vector <-, } -> vector;
         _ -> no_node()
     }
+}
+
+export func prepare_fixed_scalar_site(nodes:const ExprNodes in N, names:const NameBindings in B,
+    views:SuppliedViews in V, at:UInt64, used:UInt64, revision:UInt64, construction:ConstructionSites in S, reuser:UInt64 in R)
+    -> void where {const owner N, const owner B, owner V, owner S, owner R} {
+    val shape <- inspect_managed_construction(nodes, revision, used, at, construction, reuser);
+    if (shape != BracedConstruction) {
+        if (reuser != no_node() || inspect_construction(nodes, revision, used, at, construction) != BracedConstruction) return
+    };
+    if (construction.queried_operand != no_node() || construction.requested >= at ||
+        !source_call_scalar(names[construction.requested].kind)) return;
+    val placement <- construction.placement;
+    if (reuser == no_node() && (placement == no_node() ||
+        (names[placement].kind != owned_region_binding() && names[placement].kind != owner_binding()))) return;
+    val owner_site <- if (placement == no_node()) { no_node() } else { (names[placement].declaration) };
+    if (reuser == no_node() && owner_site == names[at].scope) return;
+    (views[at] <- make PreparedFixedScalar {
+        target <- names[construction.requested].kind; owner_site <- owner_site;
+        initializer <- construction.contents; reuser <- reuser
+    }):void
 }
 
 func prepare_source_array_construction(nodes:const ExprNodes in N, names:const NameBindings in B,

@@ -113,7 +113,7 @@ using "./../syntax/ParserStorage.cod" {
     HereSites, inspect_here_invocation, inspect_here_actual, name_syntax, completion_operand, RangeSites, RangeBounds, inspect_range_header, inspect_range_loop, no_node,
     is_function,
     BinaryOperands, named_operator_at, inspect_assignment, AssignmentSites,
-    ConstructionSites, inspect_construction, inspect_managed_array_construction, NamedThrowSites, inspect_named_throw,
+    ConstructionSites, inspect_construction, inspect_managed_construction, NamedThrowSites, inspect_named_throw,
     IndexSites, inspect_index_selection, FieldSelectionSites, inspect_field_selection,
     SumArmSites, inspect_sum_arm,
     LogicalSites, inspect_logical,
@@ -3028,10 +3028,9 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
         requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
         initializer <- no_node(); contents <- no_node();
     };
-    val reuser <- no_node();
+    ref reuser = make UInt64 { no_node() };
     val shape <- if (managed) {
-        reuser <- inspect_managed_array_construction(nodes, state.syntax_revision, state.syntax_used, at, construction);
-        if (reuser == no_node()) { InvalidConstruction } else { PositionalConstruction }
+        inspect_managed_construction(nodes, state.syntax_revision, state.syntax_used, at, construction, reuser)
     } else { inspect_construction(nodes, state.syntax_revision, state.syntax_used, at, construction) };
     val adapted <- adapted_owner_view(nodes, construction.placement);
     val repeated_array_field <- state.repeated && state.field_reference_initializer == at &&
@@ -3124,7 +3123,9 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
         } else {};
     };
     if (state.diagnostic != 0:UInt8) return;
-    if (managed && !array_initializer) {
+    val regional_scalar <- shape == BracedConstruction && construction.queried_operand == no_node() &&
+        source_call_scalar(bindings[requested].kind);
+    if (managed && !array_initializer && !regional_scalar) {
         reject_name(state, reuser, unsupported_managed_construction());
         return
     };
@@ -3146,7 +3147,7 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
             resolve_adapted_placement(source, nodes, bindings, work, state, owner_name)
         } else {
             resolve_owner(source, nodes, bindings, work, state, owner_name, state.used,
-                text_initializer || array_initializer || (record_initializer && shape == BracedConstruction))
+                text_initializer || array_initializer || regional_scalar || (record_initializer && shape == BracedConstruction))
         };
         if (state.diagnostic != 0:UInt8) return;
     } else {};
@@ -3214,6 +3215,10 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
         };
         return;
     } else {};
+    if (managed && regional_scalar) {
+        resolve_expression(source, nodes, bindings, work, state, reuser);
+        if (state.diagnostic != 0:UInt8) return
+    };
     val body <- construction.contents;
     if (record_initializer) {
         val inline_fields <- construction.queried_operand == no_node() &&
