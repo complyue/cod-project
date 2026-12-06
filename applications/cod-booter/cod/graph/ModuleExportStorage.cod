@@ -223,7 +223,7 @@ export data InterfacePayload =
     RecipeBodyWordProjection { binding:UInt64, field:UInt64, array_count:bool, } |
     RecipeBodyWordLocal { binding:UInt64, } |
     RecipeBodyBoundsRaise { source_offset:UInt64, } |
-    RecipeBodyFitCase { binding:UInt64, } |
+    RecipeBodyFitCase { binding:UInt64, counted:bool, } |
     RecipeBodyExtentReturn { binding:UInt64, } |
     RecipeBodyRefArm { binding:UInt64, owner_role:UInt64, readonly:bool, } |
     RecipeBodyEnd {} |

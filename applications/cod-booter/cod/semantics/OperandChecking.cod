@@ -14881,7 +14881,8 @@ func check_generic_field_actuals(nodes:const ExprNodes in N, links:const NameWor
         };
         if (role != no_node() && facts[request.site].generic_operand == (GenericStorageInvocation:GenericOperand)) {
             facts[actual].owner <- owner_site;
-            mark_storage_locator_operand(facts, actual);
+            # An erased offer already carries its locator and bound.
+            if (facts[actual].kind != erased_extent()) { mark_storage_locator_operand(facts, actual) };
             if (receives_view) {
                 require_owner(facts, actual, (OwnerPlacement:OwnerRequirement));
                 require_owner(facts, owner_site, (OwnerPlacement:OwnerRequirement))

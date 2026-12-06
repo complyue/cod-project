@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Fit a fixed-layout Reuse request in a generic method
+
+<a id="k-generic-fixed-reuse-fit-20261206"></a>
+**K-GENERIC-FIXED-REUSE-FIT-20261206.** The booter checks and lowers a bounded `case offer:T of` for fixed scalar and nominal aggregate targets in supported generic methods. The linked VisitSlot fit workload also exercises an imported generic fixed request. The same offer fits a 16-byte cell at 32 bits and misses a 24-byte cell at 64 bits after the selected padding. A separate generic argument uses the opposite owner width. The existing counted fit shares the same checked branch and bounded selection. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#bounded-regional-array-fit)
+
 ## 2026-12-06 — Grow the module visit vector with raw spare capacity
 
 <a id="k-raw-module-visit-growth-20261206"></a>

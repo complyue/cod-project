@@ -20,7 +20,7 @@ using "./../graph/ModuleExportStorage.cod" {
 };
 using "./../semantics/DeclarationTypes.cod" DeclaredType;
 using "./../semantics/GenericTypes.cod" { Products, TypeKey, TypeCategory { BitsNominal } };
-using "./../semantics/GenericBodyChecking.cod" { GenericElementSource { IndexedElementSource, BorrowedElementSource }, GenericBodyOperations, GenericBodyOperation { AccessGenericOffer, AllocateGenericRecord, TransferGenericOffer, EraseGenericArray, StoreGenericRecordPointer, ConstructGenericManagedArray, TransferGenericValue, TransferGenericElement, ReturnGenericElement, ReturnGenericLayout, ReturnGenericArrayLayout, SelectGenericArrayFit } };
+using "./../semantics/GenericBodyChecking.cod" { GenericElementSource { IndexedElementSource, BorrowedElementSource }, GenericBodyOperations, GenericBodyOperation { AccessGenericOffer, AllocateGenericRecord, TransferGenericOffer, EraseGenericArray, StoreGenericRecordPointer, ConstructGenericManagedArray, TransferGenericValue, TransferGenericElement, ReturnGenericElement, ReturnGenericLayout, ReturnGenericArrayLayout, SelectGenericFit } };
 using "./../semantics/NameResolution.cod" { NameWork, record_type, named_region_schema, array_type, builtin_void, builtin_u8, builtin_u32, builtin_u64, closed_product_binding, abstract_type_binding };
 using "./../semantics/NameResolution.cod" TypeAssertionSelection { FittedArrayHead };
 using "./../semantics/NativeDeclarations.cod" {
@@ -188,6 +188,18 @@ func read_record_layout(type:const DeclaredType in T, layouts:const AggregateFac
     target.align32 <- interfaces[head:InterfaceRow].backed.align32;
     target.size64 <- interfaces[head:InterfaceRow].backed.size64;
     target.align64 <- interfaces[head:InterfaceRow].backed.align64;
+    return true
+}
+
+func read_fixed_type_layout(type:const DeclaredType in T, layouts:const AggregateFacts in L,
+    interfaces:const ModuleInterfaces in I, published:UInt64, target:BackedLayout in B) -> bool
+    where {const owner T, const owner L, const owner I, owner B} {
+    val bytes <- graph_scalar_size(type.kind);
+    if (bytes == 0:UInt64) return read_record_layout(type, layouts, interfaces, published, target);
+    target.size32 <- bytes;
+    target.align32 <- bytes;
+    target.size64 <- bytes;
+    (target.align64 <- bytes):void;
     return true
 }
 
@@ -978,7 +990,6 @@ func prepare_generic_aggregates(operations:const GenericBodyOperations in O, use
         size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64
     };
     val recipe <- no_node();
-    val bytes <- 0:UInt64;
     val words <- 0:UInt64;
     val destination_max <- 0:UInt64;
     val source_max <- 0:UInt64;
@@ -1033,16 +1044,11 @@ func prepare_generic_aggregates(operations:const GenericBodyOperations in O, use
                 nominal.kind <- type.type_kind;
                 nominal.defining_module <- if (type.module == prefixes.module) { 0:UInt64 } else { (type.module) };
                 nominal.identity <- type.identity;
-                bytes <- graph_scalar_size(nominal.kind);
-                if (bytes != 0:UInt64) {
-                    (plans[first + at] <- make GenericOperationLayout { size32 <- bytes; size64 <- bytes }):void
-                } else {
-                    if (!read_record_layout(nominal, layouts, interfaces, prefixes.imported, graph)) return false;
-                    (plans[first + at] <- make GenericOperationLayout {
-                        size32 <- if (alignment) { (graph.align32) } else { (graph.size32) };
-                        size64 <- if (alignment) { (graph.align64) } else { (graph.size64) }
-                    }):void
-                }
+                if (!read_fixed_type_layout(nominal, layouts, interfaces, prefixes.imported, graph)) return false;
+                (plans[first + at] <- make GenericOperationLayout {
+                    size32 <- if (alignment) { (graph.align32) } else { (graph.size32) };
+                    size64 <- if (alignment) { (graph.align64) } else { (graph.size64) }
+                }):void
             };
             ReturnGenericArrayLayout { val element <-, } -> {
                 if (!plan_generic_array_layout(element, nominal, graph, layouts, interfaces, prefixes, plans, first + at)) return false
@@ -1087,8 +1093,18 @@ func prepare_generic_aggregates(operations:const GenericBodyOperations in O, use
                     stride <- graph.size32; alignment <- graph.align32; layout <- recipe; words <- words
                 }):void
             };
-            SelectGenericArrayFit { val element <-, } -> {
-                if (!plan_generic_array_layout(element, nominal, graph, layouts, interfaces, prefixes, plans, first + at)) return false
+            SelectGenericFit { val type <-, val count <-, } -> {
+                if (count != no_node()) {
+                    if (!plan_generic_array_layout(type, nominal, graph, layouts, interfaces, prefixes, plans, first + at)) return false
+                } else {
+                    nominal.kind <- type.type_kind;
+                    nominal.defining_module <- if (type.module == prefixes.module) { 0:UInt64 } else { (type.module) };
+                    nominal.identity <- type.identity;
+                    if (!read_fixed_type_layout(nominal, layouts, interfaces, prefixes.imported, graph)) return false;
+                    (plans[first + at] <- make GenericRecordLayout {
+                        size32 <- graph.size32; align32 <- graph.align32; size64 <- graph.size64; align64 <- graph.align64
+                    }):void
+                }
             };
             _ -> {}
         }
@@ -1189,18 +1205,10 @@ func read_fixed_extent_layout(facts:const OperandFacts in F, layouts:const Aggre
     };
     val kind <- if (source == source_product_loan()) { record_type() }
         else { if (source == source_sum_target()) { sum_type() } else { (facts[at].scalar_backing) } };
-    val scalar_bytes <- graph_scalar_size(kind);
-    if (scalar_bytes != 0:UInt64) {
-        target.size32 <- scalar_bytes;
-        target.align32 <- scalar_bytes;
-        target.size64 <- scalar_bytes;
-        target.align64 <- scalar_bytes;
-        return true
-    };
     const ref type = make DeclaredType {
         kind <- kind; defining_module <- facts[at].identity_module; identity <- facts[at].identity
     };
-    return read_record_layout(type, layouts, interfaces, published, target)
+    return read_fixed_type_layout(type, layouts, interfaces, published, target)
 }
 
 # Consume checked sites and defining geometry, with no body visitor.

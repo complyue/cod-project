@@ -75,7 +75,7 @@ using "./../semantics/GenericBodyChecking.cod" {
     GenericPlace, GenericWord, GenericIndexedPlace, GenericElementSource,
     GenericElementSource { IndexedElementSource, BorrowedElementSource },
     GenericObjectBodies, GenericBodyOperations, GenericBodyOperation { NoGenericOperation,
-        AllocateGenericProduct, AllocateGenericRecord, TransferGenericOffer, EraseGenericArray, StoreGenericRecordPointer, RetainGenericLoan, ConstructGenericManagedArray, ManagedClaimChoice, BindGenericPointer, TransferGenericValue, AccessGenericOffer, ReadGenericControlWord, SaveGenericWord, RaiseGenericBounds, RunGenericRange, TransferGenericElement, ReturnGenericElement, SelectGenericComparison, SelectGenericPointer, SelectGenericArrayFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
+        AllocateGenericProduct, AllocateGenericRecord, TransferGenericOffer, EraseGenericArray, StoreGenericRecordPointer, RetainGenericLoan, ConstructGenericManagedArray, ManagedClaimChoice, BindGenericPointer, TransferGenericValue, AccessGenericOffer, ReadGenericControlWord, SaveGenericWord, RaiseGenericBounds, RunGenericRange, TransferGenericElement, ReturnGenericElement, SelectGenericComparison, SelectGenericPointer, SelectGenericFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
     },
 };
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFacts;
@@ -5591,9 +5591,17 @@ func lower_fixed_extent_fit(nodes:const ExprNodes in N, names:const NameBindings
     where {const owner N, const owner B, const owner L, const owner I, const owner F, const owner S, owner C, owner P, owner R} {
     lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, operand);
     if (!state.live || plan.diagnostic != 0:UInt8) return;
+    val controller <- if (size32 == size64 && align32 == align64) { no_node() } else {
+        record_controller(facts, code, plan, state, facts[at].owner)
+    };
+    select_fixed_extent_fit(code, plan, state, slot(at), slot(operand), controller, size32, align32, size64, align64)
+}
+
+func select_fixed_extent_fit(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    result:UInt64, extent:UInt64, controller:UInt64, size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64) -> void
+    where {owner C, owner P, owner R} {
     val width <- no_node();
     if (size32 != size64 || align32 != align64) {
-        val controller <- record_controller(facts, code, plan, state, facts[at].owner);
         if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
         width <- new_slot(plan);
         command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64)
@@ -5602,7 +5610,7 @@ func lower_fixed_extent_fit(nodes:const ExprNodes in N, names:const NameBindings
     val alignment <- new_slot(plan);
     choose_graph_word(code, plan, state, bytes, width, size32, size64);
     choose_graph_word(code, plan, state, alignment, width, align32, align64);
-    select_extent_fit(code, plan, state, slot(at), slot(operand), no_node(), 0:UInt64, bytes, alignment)
+    select_extent_fit(code, plan, state, result, extent, no_node(), 0:UInt64, bytes, alignment)
 }
 
 func lower_fitted_initializer(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
@@ -7083,17 +7091,22 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
                     _ -> { plan.diagnostic <- invalid_native_module(); return }
                 }
             };
-            SelectGenericArrayFit { val offer <-, val count <-, val reception <-, val present <-, val continuation <- past, } -> {
+            SelectGenericFit { val offer <-, val count <-, val owner_formal <-, val reception <-, val present <-, val continuation <- past, } -> {
+                target <- frame.base + reception;
                 case state.aggregates[frame.copy_first + at] of {
                     GenericArrayLayout { val stride <-, val alignment <-, } -> {
-                        target <- frame.base + reception;
-                        select_array_extent_fit(code, plan, state, target, frame.base + offer, frame.base + count, stride, alignment);
-                        lower_generic_branches(operations, code, plan, state, frame, target, no_node(), no_node(),
-                            next, present, continuation);
-                        (next <- continuation):void
+                        select_array_extent_fit(code, plan, state, target, frame.base + offer, frame.base + count, stride, alignment)
+                    };
+                    GenericRecordLayout { val size32 <-, val align32 <-, val size64 <-, val align64 <-, } -> {
+                        controller <- generic_controller(frame, owner_formal);
+                        select_fixed_extent_fit(code, plan, state, target, frame.base + offer, controller, size32, align32, size64, align64)
                     };
                     _ -> { plan.diagnostic <- invalid_native_module(); return }
-                }
+                };
+                if (plan.diagnostic != 0:UInt8) return;
+                lower_generic_branches(operations, code, plan, state, frame, target, no_node(), no_node(),
+                    next, present, continuation);
+                (next <- continuation):void
             };
             ReturnGenericLayout { val owner_formal <-, } -> {
                 case state.aggregates[frame.copy_first + at] of {

@@ -21,7 +21,7 @@ using "./../graph/ModuleExportStorage.cod" {
         RecipeBodyCase, RecipeBodyCompare, RecipeBodyWord, RecipeBodyU64Assertion, RecipeBodyWordProjection, RecipeBodyWordLocal, RecipeBodyBoundsRaise, RecipeBodyRange, RecipeBodyIndexedTransfer, RecipeBodyIndexedReturn, RecipeBodyIndex, RecipeBodyFitCase, RecipeBodyExtentReturn, RecipeBodyReturn, RecipeBodyRefArm, RecipeBodyEnd },
 };
 
-enum RawBodyTarget:UInt8 { NotRaw, FixedLayoutRequest, ArrayLayoutRequest, ErasedOffer, FittedArray, RawArrayElements, }
+enum RawBodyTarget:UInt8 { NotRaw, FixedLayoutRequest, ArrayLayoutRequest, ErasedOffer, FittedArray, FittedFixed, RawArrayElements, }
 
 data BodyValue {
     binding:UInt64,
@@ -114,7 +114,9 @@ export data GenericBodyOperation =
         module:UInt64, record:UInt64, field:UInt64, ordinal:UInt64,
         receiver:UInt64, owner_formal:UInt64, selection:UInt64, clear:bool,
     } |
-    SelectGenericArrayFit { element:TypeKey, offer:UInt64, count:UInt64, reception:UInt64, present:UInt64, past:UInt64, } |
+    SelectGenericFit {
+        type:TypeKey, offer:UInt64, count:UInt64, owner_formal:UInt64, reception:UInt64, present:UInt64, past:UInt64,
+    } |
     ReturnGenericFit { input:UInt64, } |
     ReturnGenericPointer { input:GenericPlace, } |
     ReturnGenericScalar { input:UInt64, } |
@@ -315,6 +317,10 @@ func owner_formal(values:const BodyValues in V, count:UInt64, role:UInt64) -> UI
     return no_node()
 }
 
+func fitted_body_target(raw:RawBodyTarget) -> bool {
+    return raw == (FittedArray:RawBodyTarget) || raw == (FittedFixed:RawBodyTarget)
+}
+
 func read_body_place(products:const Products in M, fields:const MemberFields in M,
     values:BodyValues in V, count:UInt64,
     binding:UInt64, field:UInt64, use_backing:bool, allow_raw_array:bool, result:BodyValue in R) -> bool
@@ -323,7 +329,7 @@ func read_body_place(products:const Products in M, fields:const MemberFields in 
     if (slot == no_node()) return false;
     val raw <- values[slot].raw_target;
     if (raw != (NotRaw:RawBodyTarget) && (field != no_node() ||
-        (raw != (ErasedOffer:RawBodyTarget) && raw != (FittedArray:RawBodyTarget) &&
+        (raw != (ErasedOffer:RawBodyTarget) && !fitted_body_target(raw) &&
          !(allow_raw_array && raw == (RawArrayElements:RawBodyTarget))))) return false;
     copy_body_value(values[slot], result);
     result.slot <- slot;
@@ -1016,13 +1022,23 @@ func matches_fitted_result(rows:const ModuleInterfaces in I, cursor:const BodyCu
     }
 }
 
+func supports_fixed_layout(kind:UInt8, category:TypeCategory) -> bool {
+    return (category == ScalarType && (source_call_scalar(kind) || kind == builtin_f32() || kind == builtin_f64())) ||
+        ((category == BitsNominal || category == NonBitsNominal) && (kind == record_type() || kind == sum_type()))
+}
+
 func finish_body_fit_case(rows:const ModuleInterfaces in I, type_interfaces:const ModuleInterfaces in J, type_work:const NameWork in H, products:const Products in M,
     arrays:const ArrayMembers in M, arguments:const TypeKeys in M, fields:const MemberFields in M, values:BodyValues in V, cursor:BodyCursor in C,
     managed:const GenericManagedSites in D, operations:GenericBodyOperations in P, result:const BodyValue in R, offer:BodyValue in T, count:BodyValue in T,
-    binding:UInt64, depth:UInt64) -> bool where {const owner I, const owner J, const owner H, const owner M, owner V, owner C, const owner D, owner P, const owner R, owner T} {
-    if (!read_body_operand(rows, products, fields, values, cursor, false, false, offer) || offer.raw_target != (ErasedOffer:RawBodyTarget) ||
-        !read_body_operand(rows, products, fields, values, cursor, false, false, count) || !independent_u64(count) ||
-        count.field != no_node() || count.slot >= cursor.formals) return false;
+    binding:UInt64, counted:bool, depth:UInt64) -> bool
+    where {const owner I, const owner J, const owner H, const owner M, owner V, owner C, const owner D, owner P, const owner R, owner T} {
+    if (!read_body_operand(rows, products, fields, values, cursor, false, false, offer) || offer.raw_target != (ErasedOffer:RawBodyTarget)) return false;
+    val count_slot <- no_node();
+    if (counted) {
+        if (!read_body_operand(rows, products, fields, values, cursor, false, false, count) || !independent_u64(count) ||
+            count.field != no_node() || count.slot >= cursor.formals) return false;
+        (count_slot <- count.slot):void
+    };
     val incoming <- cursor.values;
     val branch <- cursor.operations;
     if (cursor.emit_operations) {
@@ -1034,17 +1050,25 @@ func finish_body_fit_case(rows:const ModuleInterfaces in I, type_interfaces:cons
     val present <- cursor.operations;
     cursor.values <- incoming;
     cursor.normal <- true;
-    if (result.raw_target == (FittedArray:RawBodyTarget) && !matches_fitted_result(rows, cursor, result.identity))
+    if (result.raw_target == (FittedArray:RawBodyTarget) && (!counted || !matches_fitted_result(rows, cursor, result.identity)))
         return false;
-    if (!register_raw_request(rows, products, arrays, arguments, values, cursor, binding, offer.role) ||
-        values[incoming].raw_target != (ArrayLayoutRequest:RawBodyTarget) || !supported_array_element(values[incoming])) return false;
-    ref element = make TypeKey {
+    if (!register_raw_request(rows, products, arrays, arguments, values, cursor, binding, offer.role)) return false;
+    val raw <- values[incoming].raw_target;
+    val formal <- values[incoming].owner_formal;
+    if (counted) {
+        if (raw != (ArrayLayoutRequest:RawBodyTarget) || !supported_array_element(values[incoming])) return false
+    } else {
+        val category <- values[incoming].category;
+        if (raw != (FixedLayoutRequest:RawBodyTarget) || !supports_fixed_layout(values[incoming].type_kind, category)) return false;
+        if (category != ScalarType) { (values[formal].layout_owner <- true):void }
+    };
+    ref target = make TypeKey {
         category <- values[incoming].category; type_kind <- values[incoming].type_kind;
         module <- values[incoming].module; identity <- values[incoming].identity
     };
     # Only the present arm can observe the fitted extent. Its shape and
     # selected extent belong to this case, independently of the donor size.
-    values[incoming].raw_target <- (FittedArray:RawBodyTarget);
+    values[incoming].raw_target <- if (counted) { (FittedArray:RawBodyTarget) } else { (FittedFixed:RawBodyTarget) };
     values[incoming].mode <- PointerFormal;
     values[incoming].role <- offer.role;
     values[incoming].readonly <- offer.readonly;
@@ -1053,13 +1077,12 @@ func finish_body_fit_case(rows:const ModuleInterfaces in I, type_interfaces:cons
     values[incoming].origin <- no_node();
     if (cursor.values > cursor.slots) { (cursor.slots <- cursor.values):void };
     val offer_slot <- offer.slot;
-    val count_slot <- count.slot;
     if (!finish_body_block(rows, type_interfaces, type_work, products, arrays, arguments, fields, values, cursor, managed, operations, result, depth + 1:UInt64)) return false;
     cursor.values <- incoming;
     (cursor.normal <- missing_continues || cursor.normal):void;
     if (cursor.emit_operations) {
-        (operations[branch] <- make SelectGenericArrayFit {
-            element <- element; offer <- offer_slot; count <- count_slot;
+        (operations[branch] <- make SelectGenericFit {
+            type <- target; offer <- offer_slot; count <- count_slot; owner_formal <- formal;
             reception <- incoming; present <- present; past <- cursor.operations
         }):void
     };
@@ -1095,10 +1118,8 @@ func finish_layout_return(values:BodyValues in V, cursor:BodyCursor in C,
         return alignment && record_array_layout_return(values[slot], cursor, operations, no_node(), 0:UInt64)
     };
     if (values[slot].raw_target != (FixedLayoutRequest:RawBodyTarget)) return false;
-    val scalar_layout <- category == ScalarType && (source_call_scalar(kind) || kind == builtin_f32() || kind == builtin_f64());
-    val aggregate <- (category == BitsNominal || category == NonBitsNominal) && (kind == record_type() || kind == sum_type());
-    if (!scalar_layout && !aggregate) return false;
-    val formal <- if (aggregate) { (values[slot].owner_formal) } else { no_node() };
+    if (!supports_fixed_layout(kind, category)) return false;
+    val formal <- if (category != ScalarType) { (values[slot].owner_formal) } else { no_node() };
     if (formal != no_node()) { (values[formal].layout_owner <- true):void };
     if (cursor.emit_operations) {
         if (cursor.operations >= operations.size) return false;
@@ -1147,7 +1168,7 @@ func read_body_word(rows:const ModuleInterfaces in I, values:const BodyValues in
                 if (extent_part == (NoExtentPart:RecipeExtentPart)) {
                     if (!typed_index && !independent_u64(values[slot])) return false
                 } else {
-                    if (values[slot].raw_target != (FittedArray:RawBodyTarget)) return false
+                    if (!fitted_body_target(values[slot].raw_target)) return false
                 }
             };
             output.input <- slot;
@@ -1852,13 +1873,13 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
                 if (!finish_body_bounds_raise(rows, type_interfaces, type_work, products, fields, values, cursor,
                     operations, input, row, source_offset)) return false
             };
-            RecipeBodyFitCase { val binding <-, } -> {
+            RecipeBodyFitCase { val binding <-, val counted <-, } -> {
                 if (!finish_body_fit_case(rows, type_interfaces, type_work, products, arrays, arguments, fields, values, cursor, managed, operations, result,
-                    destination, input, binding, depth)) return false
+                    destination, input, binding, counted, depth)) return false
             };
             RecipeBodyExtentReturn { val binding <-, } -> {
                 fitted <- body_binding(values, cursor.values, binding);
-                if (!independent_u64(result) || fitted == no_node() || values[fitted].raw_target != (FittedArray:RawBodyTarget))
+                if (!independent_u64(result) || fitted == no_node() || !fitted_body_target(values[fitted].raw_target))
                     return false;
                 if (cursor.emit_operations) {
                     if (cursor.operations >= operations.size) return false;
