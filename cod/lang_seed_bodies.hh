@@ -808,6 +808,8 @@ class BodyExtraction {
     std::set<size_t> allocations;
     std::vector<BoundCall> calls;
     std::vector<const Expression *> managed_allocations;
+    std::vector<const Expression *> abstract_acquisitions;
+    std::vector<const Expression *> direct_capture_bindings;
     // Inner scopes are completed before the enclosing scope.
     std::vector<ManagerScope> manager_scopes;
     std::set<size_t> inherited_claim_calls;
@@ -6515,18 +6517,6 @@ class BodyExtraction {
         return extraction_.method(id).parameters.size() == (counted ? 2u : 1u);
       };
       const bool abstract = actual.type.kind == Type::abstract_type;
-      if (abstract) {
-        const auto &program = declarations();
-        for (size_t identity = 0; identity < program.schemas.size(); ++identity) {
-          const auto &schema = program.schemas[identity];
-          if (!schema.abstract_parent) continue;
-          const Type concrete{Type::product, schema.source->name, identity};
-          if (program.conforms_to(concrete, actual.type) && std::ranges::none_of(claims, [&](size_t id) {
-                return accepts_shape(id) && extraction_.method(id).parameters.front() == concrete;
-              }))
-            implementation_gap(manager.at, "no managed acquisition for " + schema.source->name + " in the selected composition");
-        }
-      }
       struct PreparedClaim {
         size_t method;
         std::uint64_t discriminator;
@@ -6586,8 +6576,10 @@ class BodyExtraction {
       }
       complete_scope();
       op.managed_claim = direct;
-      if (abstract)
+      if (abstract) {
         op.managed_claim_dispatch = std::make_shared<const std::vector<CheckedOperation::ManagedClaimArm>>(std::move(dispatch));
+        body_.abstract_acquisitions.push_back(&expr);
+      }
       return op;
     }
 
@@ -10953,6 +10945,9 @@ class BodyExtraction {
       for (size_t i = first; i < expr.children.size(); ++i) {
         const auto &item = *expr.children[i];
         require_return_destination(item);
+        if (pause && method_ && &expr == form_.body.get() &&
+            (item.kind == Kind::pointer_group || item.kind == Kind::region_binding))
+          body_.direct_capture_bindings.push_back(&item);
         if (return_patterns_ && !return_patterns_->in_suffix &&
             return_patterns_->patterns[return_patterns_->next - 1].prepared_return == &item) {
           const auto &value = body_.instance.operations.at(item.children.front().get());
@@ -14495,6 +14490,200 @@ class BodyExtraction {
     return {std::move(graph), std::move(completions)};
   }
 
+  // Read completed operation facts. A captured field belongs to the original
+  // vector even when the root used to initialize it is subsequently rebound.
+  struct CaptureFacts {
+    std::map<size_t, const Expression *> local_inputs;
+    std::set<size_t> writable_slots;
+    std::map<size_t, const Expression *> fresh_regions;
+    std::set<const Expression *> direct_placements;
+    struct RootWrite {
+      const Expression *site;
+      const CheckedOperation *destination;
+      const CheckedOperation *input;
+    };
+    std::vector<RootWrite> root_writes;
+    std::vector<const Expression *> region_uses;
+    std::set<const Expression *> root_receivers;
+
+    explicit CaptureFacts(const BoundBody &body) {
+      using Kind = Expression::Kind;
+      const auto &instance = body.instance;
+      const auto &operations = instance.operations;
+      for (const auto &[site, op] : operations) {
+        if (site->kind == Kind::pointer && op.binding && site->children.size() == 1 && !site->receiving)
+          local_inputs.emplace(*op.binding, &ungrouped_expression(*site->children.front()));
+        if (op.type.kind == Type::region && site->kind != Kind::make_region) region_uses.push_back(site);
+        if (site->kind == Kind::field && op.operand_type.kind == Type::region_schema)
+          root_receivers.insert(site->children.front().get());
+        if (site->kind == Kind::rebind && op.view && site->children.size() == 2) {
+          const auto destination = operations.find(&ungrouped_expression(*site->children.front()));
+          const auto input = operations.find(&ungrouped_expression(*site->children.back()));
+          if (destination != operations.end()) {
+            const auto &place = destination->second;
+            if (place.binding) writable_slots.insert(*place.binding);
+            if (place.operand_type.kind == Type::region_schema && place.product_field)
+              root_writes.push_back({site, &place, input == operations.end() ? nullptr : &input->second});
+          }
+        }
+        for (size_t i = 0; i < op.arguments.size(); ++i) {
+          if (!op.arguments[i].binding_slot || i >= op.argument_count(*site)) continue;
+          const auto input = operations.find(&ungrouped_expression(op.argument(*site, i)));
+          if (input != operations.end() && input->second.binding) writable_slots.insert(*input->second.binding);
+        }
+      }
+      for (const auto *binding : body.direct_capture_bindings) {
+        if (binding->kind == Kind::region_binding) {
+          const auto &source = ungrouped_expression(*binding->children.front());
+          if (const auto row = operations.find(binding); row != operations.end() && row->second.region_holder &&
+              source.kind == Kind::make_region && !source.read_only)
+            fresh_regions.emplace(*row->second.region_holder, &source);
+        } else {
+          for (const auto &local : binding->children) {
+            if (local->declaration_kind != "ref" || local->children.size() != 1 || local->receiving) continue;
+            const auto &source = ungrouped_expression(*local->children.front());
+            if (source.kind == Kind::make_object) direct_placements.insert(&source);
+          }
+        }
+      }
+    }
+
+    const Expression *origin(const CheckedInstance &instance, const Expression &source, bool fixed_only) const {
+      auto *site = &ungrouped_expression(source);
+      for (size_t hops = 0; site->kind == Expression::Kind::name && hops < local_inputs.size(); ++hops) {
+        const auto row = instance.operations.find(site);
+        if (row == instance.operations.end() || !row->second.binding) return nullptr;
+        const auto binding = *row->second.binding;
+        const auto &place = instance.bindings[binding];
+        if (writable_slots.contains(binding) || place.native_reference_slot || place.array_selection_slot) return nullptr;
+        const auto input = local_inputs.find(binding);
+        if (input == local_inputs.end()) break;
+        if (fixed_only && !place.fixed) return nullptr;
+        site = input->second;
+      }
+      return site;
+    }
+
+    static bool may_precede(const Expression &site, const Expression &capture) {
+      return site.at.source != capture.at.source || site.at.span.first < capture.at.span.first;
+    }
+
+    std::optional<std::set<size_t>> managers(const CheckedInstance &instance, const Expression &argument) const {
+      const auto *capture = origin(instance, argument, false);
+      if (!capture || !direct_placements.contains(capture)) return {};
+      const auto &op = instance.operations.at(capture);
+      const auto *root = std::get_if<CheckedOperation::PlacementRoot>(&op.selected_root);
+      if (!root || op.owners.size() != 1 || op.managed_claim || op.managed_claim_dispatch) return {};
+      const auto owner = *op.owners.begin();
+      const auto controller = instance.frame.region_controllers.find(owner);
+      if (controller == instance.frame.region_controllers.end()) return {};
+      const auto fresh = fresh_regions.find(controller->second);
+      if (fresh == fresh_regions.end()) return {};
+
+      // A full structural loan can expose the root slot. Selecting the
+      // target of a root alone lends that target, independently of the slot.
+      for (const auto *site : region_uses) {
+        if (!may_precede(*site, *capture) || root_receivers.contains(site)) continue;
+        const auto &use = instance.operations.at(site);
+        if (use.owners.contains(owner) || use.region_holder == controller->second) return {};
+      }
+      std::set<size_t> concrete;
+      for (const auto &item : fresh->second->initializer_items()) {
+        const auto init = instance.operations.find(item.get());
+        if (init == instance.operations.end() || init->second.product_field != root->field) continue;
+        if (init->second.operand_type.kind == Type::product) concrete.insert(init->second.operand_type.identity);
+        else if (const auto value = instance.operations.find(&ungrouped_expression(*item->children.back()));
+                 value != instance.operations.end() && value->second.type.kind == Type::product)
+          concrete.insert(value->second.type.identity);
+        else return {};
+      }
+      if (concrete.empty()) return {};
+      for (const auto &write : root_writes) {
+        const auto &place = *write.destination;
+        if (place.operand_type.identity != root->schema || place.product_field != root->field ||
+            (!place.owners.empty() && !place.owners.contains(owner)) || !may_precede(*write.site, *capture)) continue;
+        if (!write.input || write.input->type.kind != Type::product) return {};
+        concrete.insert(write.input->type.identity);
+      }
+      return concrete;
+    }
+  };
+
+  std::optional<size_t> captured_manager_input(const BoundBody &body, const CaptureFacts &facts,
+                                               const Expression &manager) const {
+    const auto &instance = body.instance;
+    const auto *origin = facts.origin(instance, manager, true);
+    if (!origin || origin->kind != Expression::Kind::field) return {};
+    const auto &field = instance.operations.at(origin);
+    if (!field.product_field || field.operand_type.kind != Type::product ||
+        declarations_.declarations_.schemas.at(field.operand_type.identity).placement_root_field != field.product_field)
+      return {};
+    const auto *receiver = facts.origin(instance, *origin->children.front(), true);
+    if (!receiver || receiver->kind != Expression::Kind::name) return {};
+    const auto &view = instance.operations.at(receiver);
+    for (size_t i = 0; i < instance.frame.inputs.size(); ++i) {
+      const auto &input = instance.frame.inputs[i];
+      if (!input.binding_slot && view.place == input.place) return i;
+    }
+    return {};
+  }
+
+  void complete_abstract_acquisitions() const {
+    const auto &program = declarations_.declarations_;
+    std::map<size_t, CaptureFacts> facts;
+    const auto captures = [&](size_t id) -> const CaptureFacts & {
+      return facts.try_emplace(id, bodies_[id]).first->second;
+    };
+    for (size_t id = 0; id < bodies_.size(); ++id) {
+      const auto &body = bodies_[id];
+      for (const auto *site : body.abstract_acquisitions) {
+        const auto &manager = *site->construction_reuser;
+        const auto &operation = body.instance.operations.at(site);
+        const auto &type = body.instance.operations.at(&manager).type;
+        std::set<size_t> missing;
+        for (size_t identity = 0; identity < program.schemas.size(); ++identity) {
+          const auto &schema = program.schemas[identity];
+          if (!schema.abstract_parent) continue;
+          const Type concrete{Type::product, schema.source->name, identity};
+          if (program.conforms_to(concrete, type) && std::ranges::none_of(*operation.managed_claim_dispatch,
+              [&](const auto &arm) { return arm.discriminator == schema.concrete_discriminator; }))
+            missing.insert(identity);
+        }
+        if (missing.empty()) continue;
+        const auto reject = [&](size_t identity) {
+          implementation_gap(manager.at, "no managed acquisition for " +
+              program.schemas[identity].source->name + " in the selected composition");
+        };
+        const auto input = captured_manager_input(body, captures(id), manager);
+        if (!input || std::ranges::any_of(program.native_entries,
+            [&](const auto &entry) { return entry.method == body.instance.method; }))
+          reject(*missing.begin());
+        bool incoming = false;
+        for (size_t caller_id = 0; caller_id < bodies_.size(); ++caller_id) {
+          const auto &caller = bodies_[caller_id];
+          if (std::ranges::any_of(caller.instance.operations,
+              [&](const auto &row) { return row.second.function_value_entry == id; }))
+            reject(*missing.begin());
+          for (const auto &edge : caller.calls) {
+            if (edge.callee != id) continue;
+            incoming = true;
+            const auto operation = caller.instance.operations.find(edge.site);
+            if (operation == caller.instance.operations.end() || edge.installs_handler ||
+                edge.symbolic_family || operation->second.callee != id ||
+                *input >= operation->second.argument_count(*edge.site))
+              reject(*missing.begin());
+            const auto &argument = operation->second.argument(*edge.site, *input);
+            const auto possible = captures(caller_id).managers(caller.instance, argument);
+            if (!possible) reject(*missing.begin());
+            for (const auto identity : *possible)
+              if (missing.contains(identity)) reject(identity);
+          }
+        }
+        if (!incoming) reject(*missing.begin());
+      }
+    }
+  }
+
   class ExecutableBinding {
     BodyExtraction &extraction_;
     CompletedResults results_;
@@ -14616,6 +14805,7 @@ class BodyExtraction {
           for (auto &[id, pending] : patterns) collect_patterns(id, std::move(pending));
         }
       } while (extraction_.prepare_inherited_managers(manager_reach));
+      extraction_.complete_abstract_acquisitions();
       return std::move(results_);
     }
   };

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Check the Reuse managers a seed call can receive
+
+<a id="k-seed-captured-manager-coverage-20261206"></a>
+**K-SEED-CAPTURED-MANAGER-COVERAGE-20261206.** The seed checks reached managed acquisition against the fixed manager field captured by an ordinary local vector placement. Direct calls through the shared imported growth body admit the two captured Offers instances at both widths. A write after capture leaves the earlier vector usable. A later vector that captures the independent fixed-only manager receives a located diagnostic before emission. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#bounded-regional-array-fit)
+
 ## 2026-12-06 — Construct managed records through a forwarded owner
 
 <a id="k-forwarded-fixed-managed-record-20261206"></a>
