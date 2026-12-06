@@ -1,3 +1,4 @@
+using "./PathComposition.cod" { invalid_path_length, measure_path_join, write_joined_path };
 using "std:exceptions" IOException;
 using "std:os-storage" { raise_lookup_io, raise_lookup_oom };
 using "./PathPrimitives.cod" {
@@ -139,4 +140,43 @@ export proc canonicalize(full:const FullPath in I) -> ref const FullPath in D th
     } catch (failure:const HostPathLookupFailure) {
         raise_lookup_oom()
     }
+}
+
+export data FsRoot { const ref bytes:PathBytes, }
+export data SubPath { const ref bytes:PathBytes, }
+
+export func (/)(root:const FsRoot in R, suffix:const SubPath in S) -> ref const FullPath in D
+    where {const owner R, const owner S, owner D} {
+    const ref base = root.bytes;
+    const ref tail = suffix.bytes;
+    val length <- measure_path_join(base, 0:UInt64, base.size, tail, 0:UInt64, tail.size, true);
+    assert length != invalid_path_length();
+    ref bytes = make PathBytes(length, 0:UInt8) in D;
+    write_joined_path(bytes, base, 0:UInt64, base.size, tail, 0:UInt64, tail.size);
+    const ref result = make FullPath in D { bytes = bytes; root_past <- base.size };
+    return result
+}
+
+export func (/)(full:const FullPath in I, suffix:const SubPath in S) -> ref const FullPath in D
+    where {const owner I, const owner S, owner D} {
+    const ref base = full.bytes;
+    const ref tail = suffix.bytes;
+    val length <- measure_path_join(base, 0:UInt64, base.size, tail, 0:UInt64, tail.size, true);
+    assert length != invalid_path_length();
+    ref bytes = make PathBytes(length, 0:UInt8) in D;
+    write_joined_path(bytes, base, 0:UInt64, base.size, tail, 0:UInt64, tail.size);
+    const ref result = make FullPath in D { bytes = bytes; root_past <- full.root_past };
+    return result
+}
+
+export func (/)(first:const SubPath in F, suffix:const SubPath in S) -> ref const SubPath in D
+    where {const owner F, const owner S, owner D} {
+    const ref base = first.bytes;
+    const ref tail = suffix.bytes;
+    val length <- measure_path_join(base, 0:UInt64, base.size, tail, 0:UInt64, tail.size, false);
+    assert length != invalid_path_length();
+    ref bytes = make PathBytes(length, 0:UInt8) in D;
+    write_joined_path(bytes, base, 0:UInt64, base.size, tail, 0:UInt64, tail.size);
+    const ref result = make SubPath in D { bytes = bytes };
+    return result
 }

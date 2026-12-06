@@ -1273,10 +1273,13 @@ class BodyExtraction {
         return false;
       }
     }
-    return std::ranges::all_of(owners, [&](const auto &owner) {
-      return owner.read_only && !owner.root && !owner.explicit_parameter &&
-          std::ranges::find(inputs, owner.name, &Parameter::owner) != inputs.end();
-    });
+    for (size_t i = 0; i < owners.size(); ++i) {
+      if (method.caller_result_owner == i) continue;
+      const auto &owner = owners[i];
+      if (!owner.read_only || owner.root || owner.explicit_parameter ||
+          std::ranges::find(inputs, owner.name, &Parameter::owner) == inputs.end()) return false;
+    }
+    return true;
   }
 
   void require_callable_body(size_t method_id, const Location &at, bool allow_omitted_void) const {
@@ -4615,14 +4618,15 @@ class BodyExtraction {
           ordinary_reference(parameters[i], source, arg);
           op.arguments[i] = {ArgumentMode::value, arg.type};
         } else {
-          op.arguments[i] = bind_ordinary_argument(target, i, source, arg, selected->methods.size() == 1,
+          op.arguments[i] = bind_ordinary_argument(target, i, source, arg,
+                                                   operator_method.has_value() || selected->methods.size() == 1,
                                                    region_receiver, deferred, loans);
         }
       }
       if (const auto destination = target.caller_result_owner) {
         const auto actual = named_owner("", expr.at);
         expect(!deferred && owner_placement(actual) == OwnerPlacement::lexical &&
-               allocator_for(actual), expr.at, "seed needs a live caller scope for canonicalize");
+               allocator_for(actual), expr.at, "seed needs a live caller scope for the path result");
         loans.owners.emplace(*destination, actual);
         loans.placements.emplace(input_owner(*destination), OwnerPlacement::lexical);
       }

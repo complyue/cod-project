@@ -5898,18 +5898,38 @@ func has_owner_input(nodes:const ExprNodes in N, bindings:const NameBindings in 
     return false;
 }
 
+func bundled_path_type(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    bindings:const NameBindings in B, target:UInt64, expected:const String in T, revision:UInt64, used:UInt64)
+    -> bool where {const owner S, const owner N, const owner B, const owner T} {
+    val record <- bindings[target].declaration;
+    if (record >= used) return false;
+    ref schema = make DeclarationSites {
+        name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
+        index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false;
+    };
+    return inspect_declaration(nodes, revision, used, record, schema) == NominalRecord &&
+        source_spelling_is(source, syntax_first(nodes, used, schema.name),
+            syntax_past(nodes, used, schema.name), expected)
+}
+
 func bundled_path_result_owner(source:const SourceBytes in S, nodes:const ExprNodes in N,
     bindings:const NameBindings in B, work:const NameWork in W, callable:const CallableSites in C,
     definition:UInt64, formals:UInt64, revision:UInt64, used:UInt64) -> UInt64
     where {const owner S, const owner N, const owner B, const owner W, const owner C} {
     val name <- definition_name(nodes, revision, used, definition);
-    if (name == no_node() || !source_spelling_is(source, syntax_first(nodes, used, name),
-        syntax_past(nodes, used, name), "canonicalize")) return no_node();
+    if (name == no_node()) return no_node();
+    val join <- callable.function_form && arithmetic_name(source, nodes, name) == eager_arithmetic_code(47:UInt8);
+    if (!join && (callable.function_form || !source_spelling_is(source, syntax_first(nodes, used, name),
+        syntax_past(nodes, used, name), "canonicalize"))) return no_node();
     ref clause = make UInt64 { no_node() };
     ref input = make UInt64 { no_node() };
     if (!find_signature_clause(nodes, revision, used, callable.signature, BorrowedResultClause, clause) ||
         clause == no_node() || !first_sequence_entry(nodes, revision, used, formals, FormalSequence, input) ||
-        input == no_node() || work[input].next != no_node()) return no_node();
+        input >= used) return no_node();
+    val second <- work[input].next;
+    if (join) {
+        if (second >= used || work[second].next != no_node()) return no_node()
+    } else { if (second != no_node()) return no_node() };
     ref signature = make SignatureSites {
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
     };
@@ -5926,19 +5946,24 @@ func bundled_path_result_owner(source:const SourceBytes in S, nodes:const ExprNo
         inspect_formal(nodes, revision, used, input, formal) != OrdinaryFormal ||
         inspect_binding(nodes, revision, used, formal.binding, actual) != TypedBinding ||
         !actual.readonly || actual.owner_name == no_node()) return no_node();
-    val record <- bindings[result.target_type].declaration;
-    if (record == no_node() || bindings[actual.target_type].declaration != record) return no_node();
-    ref schema = make DeclarationSites {
-        name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
-        index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
-    };
-    if (inspect_declaration(nodes, revision, used, record, schema) != NominalRecord ||
-        !source_spelling_is(source, syntax_first(nodes, used, schema.name),
-            syntax_past(nodes, used, schema.name), "FullPath")) return no_node();
+    val full <- bundled_path_type(source, nodes, bindings, result.target_type, "FullPath", revision, used);
     val owner <- bindings[result.owner_name].declaration;
     if (owner == no_node() || owner == bindings[actual.owner_name].declaration ||
         inspect_signature(nodes, revision, used, owner, signature) != OwnerSignatureClause ||
         signature.readonly) return no_node();
+    val left <- actual.target_type;
+    val same_target <- bindings[left].declaration == bindings[result.target_type].declaration;
+    if (!join) return if (full && same_target) { owner } else { no_node() };
+    if (inspect_formal(nodes, revision, used, second, formal) != OrdinaryFormal ||
+        inspect_binding(nodes, revision, used, formal.binding, actual) != TypedBinding ||
+        !actual.readonly || actual.owner_name == no_node() || bindings[actual.owner_name].declaration == owner ||
+        !bundled_path_type(source, nodes, bindings, actual.target_type, "SubPath", revision, used)) return no_node();
+    if (full) {
+        if (!same_target && !bundled_path_type(source, nodes, bindings, left, "FsRoot", revision, used)) return no_node()
+    } else {
+        if (!same_target || !bundled_path_type(source, nodes, bindings, result.target_type, "SubPath", revision, used))
+            return no_node()
+    };
     return owner
 }
 
@@ -6211,7 +6236,7 @@ func resolve_callable_body(source:const SourceBytes in S, nodes:const ExprNodes 
         resolve_expression(source, nodes, bindings, work, state, callable.body);
     };
     if (state.diagnostic == 0:UInt8 && !constructor && !sum_constructor && mode != CProvider && mode != CEntry) {
-        val bundled_destination <- if (state.bundled_host_path && mode == ModuleCallable && !callable.function_form) {
+        val bundled_destination <- if (state.bundled_host_path && mode == ModuleCallable) {
             bundled_path_result_owner(source, nodes, bindings, work, callable, definition, header.parameter_tail,
                 state.syntax_revision, state.syntax_used)
         } else { no_node() };

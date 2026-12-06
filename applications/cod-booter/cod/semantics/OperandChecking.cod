@@ -214,7 +214,7 @@ using "./DeclarationTypes.cod" { type_module, type_identity, DeclaredType, descr
     selected_brand_kind, brand_backing, positive_integer_fits, numeric_literal_code, floating_literal_range,
     integer_literal_fits, integer_literal_bits };
 using "./CaseSchemas.cod" {
-    ConstructorCaseFacts, prepare_imported_indexed_loan,
+    ConstructorCaseFacts, prepare_imported_indexed_loan, StoredReferenceType, read_published_array_field,
     ConstructorCaseFact { IndexedCaseSubject, DirectCaseSubject, ValueCaseSubject, FieldLoanCaseSubject, ReceiptCaseSubject, CaseSumFormal, ConstructedSumLoan, GuardedSumField, ValueProductFormal,
         CaseConstructor, CaseFieldReceipt, CaseProductField, CaseSumReceipt, CaseSumProjection,
         InlineProductFormal, WritableLocalProductFormal, InlineProductField, ArrayFieldRecordFormal, StoredArrayField,
@@ -2396,7 +2396,8 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
     val returned_selection <- facts[initializer].selection;
     ref result_call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
     val record_result <- product_loan_result(facts, initializer) && returned_selection < used &&
-        (inspect_invocation(nodes, revision, used, returned_selection, result_call) == OrdinaryInvocation);
+        (arithmetic_call_kind(facts, returned_selection) == selected_arithmetic_call() ||
+         inspect_invocation(nodes, revision, used, returned_selection, result_call) == OrdinaryInvocation);
     if (local.mode == ReferenceLocal && (facts[initializer].kind == source_sum_target() || record_result) &&
         returned_selection < used && storage_locator_operand(facts, returned_selection)) {
         if (facts[initializer].reception != borrowed_ref() || facts[initializer].target_presence != present_target() ||
@@ -5082,7 +5083,7 @@ func check_prepared_native_loans(nodes:const ExprNodes in N, names:const NameBin
 # The family signature check uses the already completed parameter rows.
 # An unsupported method leaves the entire family outside this profile.
 func fixed_value_clauses(nodes:const ExprNodes in N, signature:UInt64, used:UInt64, revision:UInt64,
-    readonly_owners:bool) -> bool
+    record_result:bool, caller_destination:UInt64) -> bool
     where {const owner N} {
     ref clause = make SignatureSites {
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false;
@@ -5093,7 +5094,8 @@ func fixed_value_clauses(nodes:const ExprNodes in N, signature:UInt64, used:UInt
         if (item == no_node()) return true;
         form <- inspect_signature(nodes, revision, used, item, clause);
         if (form != SignatureHead && form != ValueResultClause && form != ThrowsSignatureClause &&
-            !(readonly_owners && form == OwnerSignatureClause && clause.readonly)) return false;
+            !(record_result && form == BorrowedResultClause) &&
+            !(form == OwnerSignatureClause && (clause.readonly || item == caller_destination))) return false;
         (item <- clause.previous):void
     };
     return false
@@ -5130,7 +5132,7 @@ func source_value_signature(nodes:const ExprNodes in N, names:const NameBindings
     };
     ref result = make UInt64 { no_node() };
     ref failure = make UInt64 { no_node() };
-    if (!fixed_value_clauses(nodes, callable.signature, used, revision, true) ||
+    if (!fixed_value_clauses(nodes, callable.signature, used, revision, false, no_node()) ||
         !find_signature_clause(nodes, revision, used, callable.signature, ThrowsSignatureClause, failure) || failure != no_node() ||
         !find_signature_clause(nodes, revision, used, callable.signature, ValueResultClause, result) ||
         inspect_signature(nodes, revision, used, result, clause) != ValueResultClause ||
@@ -5174,7 +5176,7 @@ func supported_value_method(nodes:const ExprNodes in N, links:const NameWork in 
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
     if (inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable ||
         callable.body == no_node()) return false;
-    if (!fixed_value_clauses(nodes, callable.signature, used, revision, true)) return false;
+    if (!fixed_value_clauses(nodes, callable.signature, used, revision, false, no_node())) return false;
     val formal <- first;
     ref sites = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal; };
     for (unused in 0:UInt64 .. used) {
@@ -9493,8 +9495,13 @@ export func append_arithmetic_interfaces(nodes:const ExprNodes in N, names:const
                     };
                     row <- next:InterfaceRow;
                     write_interface_header(interfaces[row], module, method, 0:UInt8, facts[method].kind, 0:UInt64);
-                    if (facts[method].kind == independent_product_bits()) {
+                    if (facts[method].kind == independent_product_bits() || product_loan_result(facts, method)) {
                         publish_nominal_identity(facts, method, module, interfaces[row])
+                    };
+                    if (product_loan_result(facts, method)) {
+                        interfaces[row].target_readonly <- facts[method].target_readonly;
+                        interfaces[row].native_reception <- facts[method].reception;
+                        (interfaces[row].owner_role <- arithmetic_result_owner(nodes, links, facts, method, used, revision)):void
                     };
                     interfaces[row].native_function <- if (base == no_node()) { no_node() } else { base + method };
                     interfaces[row].callable_kind <- if (parts.function_form) {
@@ -11823,15 +11830,22 @@ func arithmetic_signature(nodes:const ExprNodes in N, links:const NameWork in L,
     ref first = make UInt64 { no_node() };
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
     ref failure = make UInt64 { no_node() };
+    val loan <- product_loan_result(facts, definition) && facts[definition].target_readonly != 0:UInt8;
+    val caller_destination <- if (caller_owned_record_result(facts, definition)) { facts[definition].owner }
+        else { no_node() };
     if (inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable ||
         !find_signature_clause(nodes, revision, used, callable.signature, ThrowsSignatureClause, failure) ||
-        !fixed_value_clauses(nodes, callable.signature, used, revision, true) ||
+        !fixed_value_clauses(nodes, callable.signature, used, revision, loan, caller_destination) ||
         !callable_formals(nodes, revision, used, definition, first) || first >= used) return false;
     val second <- links[first].next;
-    if ((second != no_node() && (second >= used || links[second].next != no_node())) ||
-        facts[definition].reception != independent_value()) return false;
+    if (second != no_node() && (second >= used || links[second].next != no_node())) return false;
     val result <- facts[definition].kind;
-    if (!builtin_numeric_kind(result) && result != independent_product_bits()) return false;
+    if (loan) {
+        if (arithmetic_result_owner(nodes, links, facts, definition, used, revision) == no_node()) return false
+    } else {
+        if (facts[definition].reception != independent_value() ||
+            (!builtin_numeric_kind(result) && result != independent_product_bits())) return false
+    };
     ref left = make OperatorOperand { kind <- 0:UInt8; owner_role <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
     ref right = make OperatorOperand { kind <- 0:UInt8; owner_role <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
     if (!arithmetic_formal(facts, first, 1:UInt8, left)) return false;
@@ -11850,6 +11864,15 @@ func arithmetic_signature(nodes:const ExprNodes in N, links:const NameWork in L,
     signature.function_form <- callable.function_form;
     signature.failure <- failure;
     return true
+}
+
+func arithmetic_result_owner(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
+    definition:UInt64, used:UInt64, revision:UInt64) -> UInt64
+    where {const owner N, const owner L, const owner F} {
+    if (caller_owned_record_result(facts, definition)) return caller_scope_result_owner();
+    ref first = make UInt64 { no_node() };
+    if (!callable_formals(nodes, revision, used, definition, first) || first >= used) return no_node();
+    return first_owner_parameter(links, facts, first, facts[definition].owner, 2:UInt64)
 }
 
 func same_operator_operand(left:const OperatorOperand in L, right:const OperatorOperand in R) -> bool
@@ -12419,12 +12442,16 @@ func check_arithmetic_use(nodes:const ExprNodes in N, names:const NameBindings i
         left <- make OperatorOperand { kind <- 0:UInt8; owner_role <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
         right <- make OperatorOperand { kind <- 0:UInt8; owner_role <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
     };
+    val result_role <- no_node();
     if (choice.definition < used) {
         if (!arithmetic_signature(nodes, links, facts, choice.definition, used, revision, parts))
             return invalid_operand_tree();
         if (!parts.function_form && is_function(nodes, owner_method)) return procedure_call_in_function();
         copy_fact(facts, at, choice.definition);
-        facts[at].call_definition <- choice.definition
+        facts[at].call_definition <- choice.definition;
+        if (product_loan_result(facts, choice.definition)) {
+            (result_role <- arithmetic_result_owner(nodes, links, facts, choice.definition, used, revision)):void
+        }
     } else {
         if (interfaces[choice.interface].callable_kind == CheckedProcedure && is_function(nodes, owner_method))
             return procedure_call_in_function();
@@ -12442,17 +12469,35 @@ func check_arithmetic_use(nodes:const ExprNodes in N, names:const NameBindings i
             };
             _ -> { return invalid_operand_tree() }
         };
-        set_fact(facts, at, interfaces[choice.interface].result_kind, independent_value(),
+        val returned <- interfaces[choice.interface].result_kind;
+        set_fact(facts, at, returned, if (returned == source_product_loan()) {
+                interfaces[choice.interface].native_reception
+            } else { independent_value() },
             no_node(), interfaces[choice.interface].type_identity, 0:UInt8);
         facts[at].identity_module <- interfaces[choice.interface].type_module;
         facts[at].imported_arithmetic <- choice.interface;
-        facts[at].object_callee <- interfaces[choice.interface].native_function
+        facts[at].object_callee <- interfaces[choice.interface].native_function;
+        if (returned == source_product_loan()) {
+            facts[at].target_readonly <- interfaces[choice.interface].target_readonly;
+            (result_role <- interfaces[choice.interface].owner_role):void
+        }
     };
     diagnostic <- prepare_arithmetic_operand(nodes, facts, left, first_argument, parts.left);
     if (diagnostic != 0:UInt8) return diagnostic;
     if (!unary) {
         diagnostic <- prepare_arithmetic_operand(nodes, facts, right, second_argument, parts.right);
         if (diagnostic != 0:UInt8) return diagnostic
+    };
+    if (product_loan_result(facts, at)) {
+        if (result_role == caller_scope_result_owner()) {
+            diagnostic <- bind_caller_result_owner(nodes, names, facts, at);
+            if (diagnostic != 0:UInt8) return diagnostic
+        } else {
+            if (result_role >= 2:UInt64 || (result_role == 1:UInt64 && unary)) return unproved_owner();
+            (facts[at].owner <- if (result_role == 0:UInt64) { facts[left].owner } else { facts[right].owner }):void
+        };
+        facts[at].selection <- at;
+        mark_storage_locator_operand(facts, at)
     };
     set_arithmetic_call(facts, at, selected_arithmetic_call());
     facts[at].arithmetic_left_kind <- parts.left.kind;
@@ -13400,7 +13445,7 @@ func check_product_value_field(source:const SourceBytes in S, nodes:const ExprNo
     names:const NameBindings in B, selected:const SelectedExports in E, links:const NameWork in L,
     facts:OperandFacts in F, interfaces:const ModuleInterfaces in I, published:UInt64,
     spellings:const SourceBytes in I, spelling_used:UInt64, at:UInt64, used:UInt64, revision:UInt64,
-    guarded:bool, field:const FieldSelectionSites in X) -> UInt8
+    guarded:bool, operator_result:bool, field:const FieldSelectionSites in X) -> UInt8
     where {const owner S, const owner N, const owner B, const owner E, const owner L,
         owner F, const owner I, const owner X} {
     val receiver <- field.receiver;
@@ -13413,9 +13458,44 @@ func check_product_value_field(source:const SourceBytes in S, nodes:const ExprNo
     };
     ref ordinal = make UInt64 { no_node() };
     ref readonly = make bool { false };
+    val may_read_stored <- operator_result && record.defining_module != 0:UInt64;
     if (!describe_record_member(source, nodes, names, selected, links, spellings, spelling_used,
-        interfaces, published, field.field, used, revision, true, member, ordinal, readonly))
+        interfaces, published, field.field, used, revision, !may_read_stored, member, ordinal, readonly))
         return unknown_product_field();
+    val field_row <- no_node();
+    if (may_read_stored) {
+        val header <- (find_interface(interfaces, published, record.defining_module, record.identity)):UInt64;
+        if (header >= published || ordinal >= interfaces[header:InterfaceRow].entry_count)
+            return unsupported_product_layout();
+        (field_row <- header + 1:UInt64 + ordinal):void
+    };
+    if (field_row < published && member.kind == array_type()) {
+        if (interfaces[field_row:InterfaceRow].field_mode != ReferenceFormal ||
+            facts[receiver].reception != borrowed_ref() || facts[receiver].target_presence != present_target())
+            return unsupported_product_layout();
+        ref array = make StoredReferenceType {
+            target_kind <- 0:UInt8; target_module <- 0:UInt64; target_identity <- no_node();
+            element_kind <- 0:UInt8; element_module <- 0:UInt64; element_identity <- no_node();
+            index <- make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8 };
+            c_record <- false; fixed <- false; readonly <- false; nullable <- false; raw_target <- false
+        };
+        if (!read_published_array_field(interfaces, published, field_row, array) ||
+            array.raw_target) return unsupported_product_layout();
+        set_fact(facts, at, source_array_loan(), borrowed_ref(), facts[receiver].owner, array.target_identity, 0:UInt8);
+        facts[at].identity_module <- array.target_module;
+        facts[at].array_index_module <- array.index.defining_module;
+        facts[at].array_index_identity <- array.index.identity;
+        facts[at].array_index_backing <- array.index.backing;
+        facts[at].array_scalar <- declared_scalar(array.element_kind);
+        facts[at].array_element_module <- array.element_module;
+        facts[at].array_element_identity <- array.element_identity;
+        facts[at].target_readonly <- 1:UInt8;
+        facts[at].product_field <- ordinal;
+        set_c_record_storage(facts, at, array.c_record);
+        return 0:UInt8
+    };
+    if (field_row < published && interfaces[field_row:InterfaceRow].field_mode != ValueFormal &&
+        interfaces[field_row:InterfaceRow].field_mode != ExplicitValueFormal) return unsupported_product_layout();
     val diagnostic <- check_inline_product_field(nodes, facts, at, used, revision,
         receiver, field.field, ordinal, readonly, false, guarded, record, member);
     if (diagnostic == 0:UInt8) { (facts[at].product_field <- ordinal):void };
@@ -17512,18 +17592,21 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             return check_raw_layout_member(nodes, facts, at, receiver, names[field.field].kind);
         if (facts[receiver].kind == fitted_extent() || facts[receiver].kind == erased_extent())
             return check_extent_member(source, nodes, names, facts, at, used, field);
+        val selected_result <- facts[receiver].selection;
+        val operator_result <- selected_result < at &&
+            arithmetic_call_kind(facts, selected_result) == selected_arithmetic_call();
         if (facts[receiver].kind == source_product_loan() &&
             ((names[receiver].kind == local_binding() && binding < receiver && has_value_product(facts, binding)) ||
-             facts[receiver].product_field != no_node()))
+             facts[receiver].product_field != no_node() || operator_result))
             return check_product_value_field(source, nodes, names, selected, links, facts, interfaces, published,
-                spellings, spelling_used, at, used, revision, false, field);
+                spellings, spelling_used, at, used, revision, false, operator_result, field);
         val tested <- links[at].membership_guard;
         if (tested < field.receiver && facts[field.receiver].kind == source_product_loan() &&
             facts[field.receiver].reception == nullable_ptr() && facts[tested].constant_value == 0:UInt8 &&
             facts[tested].selection < tested &&
             names[facts[tested].selection].declaration == names[field.receiver].declaration)
             return check_product_value_field(source, nodes, names, selected, links, facts, interfaces, published,
-                spellings, spelling_used, at, used, revision, true, field);
+                spellings, spelling_used, at, used, revision, true, false, field);
         return check_field_access(source, nodes, names, links, facts, fields, at, used, revision, field, source_only)
     };
     ref binary = make BinarySites {

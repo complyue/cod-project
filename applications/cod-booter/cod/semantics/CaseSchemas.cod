@@ -553,7 +553,7 @@ func remember_inline_product_formal(facts:ConstructorCaseFacts in F, formal:UInt
     return
 }
 
-data StoredReferenceType {
+export data StoredReferenceType {
     target_kind:UInt8,
     target_module:UInt64,
     target_identity:UInt64,
@@ -588,7 +588,7 @@ func remember_published_array(interfaces:const ModuleInterfaces in I, published:
     (array.readonly <- readonly):void
 }
 
-func read_published_array_field(interfaces:const ModuleInterfaces in I, published:UInt64,
+export func read_published_array_field(interfaces:const ModuleInterfaces in I, published:UInt64,
     field:UInt64, array:StoredReferenceType in R) -> bool where {const owner I, owner R} {
     val header <- published_array_field_header(interfaces, published, field, array.index);
     if (header == no_node()) return false;

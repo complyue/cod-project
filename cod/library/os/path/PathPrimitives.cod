@@ -1,6 +1,6 @@
 using "std:exceptions" Exception;
-
-export array PathBytes[UInt64]:UInt8;
+using "./PathStorage.cod" PathBytes;
+export PathBytes;
 
 export handle type HostPathLookup;
 export data HostPathLookupFailure <: Exception { os_error:UInt64, }
