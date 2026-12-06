@@ -14334,13 +14334,42 @@ class BodyExtraction {
     }
   };
 
+  bool bundled_path_default(size_t module, const Form &form) const {
+    const auto &program = declarations_.declarations_;
+    if (declarations_.source_.bundled_os_path != module || !form.body) return false;
+    const auto &install = *form.body;
+    if (install.kind != Expression::Kind::effect || install.definition || install.text != "fs_root_parent" ||
+        install.binding != "<-" || install.children.size() != 1) return false;
+    const auto &value = ungrouped_expression(*install.children.front());
+    if (value.kind != Expression::Kind::typed_expression || !value.annotation ||
+        value.annotation->name != "RootParentMode" || value.children.size() != 1) return false;
+    const auto &member = ungrouped_expression(*value.children.front());
+    if (member.kind != Expression::Kind::name || member.text != "FollowHost") return false;
+    const auto &names = declarations_.modules_.at(module);
+    const auto symbol = names.symbols.find(install.text);
+    const auto mode = names.types.find(value.annotation->name);
+    return symbol != names.symbols.end() && mode != names.types.end() &&
+        program.symbols.at(symbol->second).type == mode->second &&
+        enum_member(program, mode->second, member.text).has_value();
+  }
+
   CompletedResults extract() {
     const auto &program = declarations_.declarations_;
     expect(!program.native_entries.empty(), {declarations_.source_.modules.front().path.string()},
            "seed translation requires a C entry");
-    for (const auto &module : declarations_.source_.modules)
-      for (const auto &form : module.forms())
-        expect(form->kind != Form::Kind::expression, form->at, "seed has no executable module initializer");
+    bool path_default_seen = false;
+    for (size_t module = 0; module < declarations_.source_.modules.size(); ++module) {
+      for (const auto &form : declarations_.source_.modules[module].forms()) {
+        if (form->kind != Form::Kind::expression) continue;
+        // This route exports C entries and has no command startup. Calls
+        // using the symbol supply it through their active entry context.
+        if (!path_default_seen && bundled_path_default(module, *form)) {
+          path_default_seen = true;
+          continue;
+        }
+        fail(form->at, "seed has no executable module initializer");
+      }
+    }
     for (const auto &entry : program.native_entries) select_body(entry.method, program.methods[entry.method].source->at);
     return ExecutableBinding(*this).run();
   }

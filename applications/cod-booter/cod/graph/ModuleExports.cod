@@ -337,6 +337,11 @@ export func aggregate_export_shape(storage:AggregateStorage, numeric:bool) -> UI
 
 export func print_export_identity() -> UInt64 { return 0:UInt64; }
 export func niladic_void_procedure_symbol_shape() -> UInt8 { return 7:UInt8 }
+export func u64_symbol_shape() -> UInt8 { return 8:UInt8 }
+export func enum_symbol_shape() -> UInt8 { return 9:UInt8 }
+export func scalar_symbol_shape(shape:UInt8) -> bool {
+    return shape == u64_symbol_shape() || shape == enum_symbol_shape()
+}
 
 func export_nature(exports:const ModuleExports in E, row:UInt64, nature:ResourceNature in R)
     -> bool where {const owner E, owner R} {
@@ -351,7 +356,7 @@ func export_nature(exports:const ModuleExports in E, row:UInt64, nature:Resource
         return true
     };
     val shape <- exports[row:ExportRow].shape;
-    if (shape != 1:UInt8 && (shape < 3:UInt8 || shape > 6:UInt8)) return false;
+    if (shape != 1:UInt8 && (shape < 3:UInt8 || shape > 6:UInt8) && !scalar_symbol_shape(shape)) return false;
     nature <- VariableResource;
     return true
 }

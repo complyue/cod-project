@@ -8856,8 +8856,9 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
                 header_index + contracts[header].entry_count, interface_count))
             return operand_problem(report, at, unsupported_imported_call())
     };
+    val needs_path_policy <- header != (no_node()):InterfaceRow && contracts[header].path_policy_module != 0:UInt64;
     if (source_only && !obligation && !handles && !array_read && !source_here && !bottom && !borrowed_result &&
-        !product_values) return true;
+        !product_values && !needs_path_policy) return true;
     if (header == (no_node()):InterfaceRow || contracts[header].interface_kind != callable_binding()) {
         if (obligation || !source_only) return operand_problem(report, at, unsupported_imported_call());
         return true
@@ -16481,6 +16482,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     val contextual <- no_node();
     val actual_owner <- no_node();
     val writer_piece <- no_node();
+    val symbol_payload_kind <- 0:UInt8;
     if (at < views.size) {
         case views[at] of {
             BoundNamedValueCall { val header <-, val family <- local_family, val preceding <-, val receiving <-, } -> {
@@ -16492,16 +16494,21 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 return check_sum_constructor_use(nodes, names, links, facts, views, at, definition, first_argument,
                     owner_site, used, revision)
             };
-            ScalarSymbolRead -> { set_result(facts, at, scalar_u64()); return 0:UInt8 };
-            ScalarSymbolInstallation { val input <-, } -> {
+            ScalarSymbolRead { val contract <-, } -> {
+                return remember_native_result(facts, at, contract.payload.kind, contract.payload.defining_module,
+                    contract.payload.identity)
+            };
+            ScalarSymbolInstallation { val contract <-, val input <-, } -> {
                 if (input >= at) return invalid_operand_tree();
                 if (facts[input].kind == never_result()) {
                     set_result(facts, at, never_result());
                     return 0:UInt8
                 };
-                if (!compatible_operand_nominal(facts, input, scalar_u64(), 0:UInt64, 0:UInt64))
+                symbol_payload_kind <- declared_scalar(contract.payload.kind);
+                if (!compatible_operand_nominal(facts, input, symbol_payload_kind, contract.payload.identity,
+                    contract.payload.defining_module))
                     return wrong_operand_type();
-                array_problem <- require_value_bits(nodes, facts, input, scalar_u64());
+                array_problem <- require_value_bits(nodes, facts, input, symbol_payload_kind);
                 if (array_problem == 0:UInt8) { only_void(facts, at) };
                 return array_problem
             };

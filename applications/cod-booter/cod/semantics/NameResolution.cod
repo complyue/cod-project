@@ -4778,10 +4778,6 @@ func register_module(source:const SourceBytes in S, nodes:const ExprNodes in N, 
         };
         kind <- declaration_binding_kind(declaration_shape);
         if (kind != 0:UInt8) {
-            if (kind == value_symbol_binding() && module_item_publication(nodes, state.syntax_used, item)) {
-                reject_name(state, form, unsupported_module_declaration());
-                return
-            };
             if (kind == procedure_symbol_binding() && module_item_publication(nodes, state.syntax_used, item)) {
                 reject_name(state, form, unsupported_procedure_symbol());
                 return
