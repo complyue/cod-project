@@ -29,8 +29,8 @@ func claim_fixed(manager:Offers in O) -> raw ptr Link[T] in O where {T, owner O}
     case offered:Link[T] of {
         null -> { return null in O };
         raw ptr fitted -> {
-            if (fitted.prefix.nbytes != 0:UInt64 || fitted.leftover.nbytes != 0:UInt64)
-                return null in O;
+            if (fitted.prefix.nbytes != 0:UInt64) return null in O;
+            if (fitted.leftover.nbytes != 0:UInt64) return null in O;
             (manager.donor = null in O):void;
             return fitted
         }

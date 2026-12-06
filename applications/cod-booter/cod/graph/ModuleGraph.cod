@@ -143,7 +143,7 @@ using "./../semantics/NativeDeclarations.cod" { forwarded_array_reader, finish_a
 using "./../semantics/SourceContracts.cod" { finish_text_predicates, finish_closed_source_functions, object_exit_exports, complete_object_scoped_exits, publish_object_call_exits, finish_text_writer_contracts, finish_niladic_procedure };
 using "./../semantics/NativeDeclarations.cod" {
     ModulePublication, NativeDeclarationResult, prepare_module_calls, prepare_object_array_operands, check_module_interfaces,
-    complete_named_array_operands, prepare_managed_claim_families, prepare_fixed_construction_site, managed_vector_claim, published_closed_product_field,
+    complete_named_array_operands, prepare_managed_claim_families, prepare_fixed_construction_site, managed_vector_claim, managed_fixed_claim, published_closed_product_field,
     publish_interfaces, first_source_handle_callable, first_byte_function, finish_byte_function, first_array_slot_work,
     finish_array_slot_body, first_source_call_profile, readonly_indexed_byte_reader, prepared_formatting_method,
     publish_module_exports, publish_namespace_bindings, has_object_native_interface, stage_object_native_interfaces, prepare_object_native_calls, SuppliedViews, SuppliedView { NoSuppliedView, CheckedReadonlyReader },
@@ -155,7 +155,7 @@ using "./../semantics/NameResolution.cod" { TypeAssertionSelection { NoTypeSelec
 using "./../semantics/GenericInterfaces.cod" { stage_generic_interfaces, stage_closed_type };
 using "./../semantics/GenericBodyChecking.cod" {
     GenericObjectCounts, GenericObjectBodies, GenericObjectBody, GenericBodyPlan,
-    GenericBodyOperations, GenericBodyOperation { NoGenericOperation, GenericFormalPlacement, ConstructGenericManagedArray,
+    GenericBodyOperations, GenericBodyOperation { NoGenericOperation, GenericFormalPlacement, ConstructGenericManagedArray, ConstructGenericManagedProduct,
         ManagedClaimRequired, ManagedClaimChoice, ManagedClaimCall },
 };
 using "./../semantics/GenericTypes.cod" { GenericMethodEntries, GenericMethodEntry, GenericMethodKey };
@@ -2854,10 +2854,11 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         products = member_products; arrays = array_members; arguments = member_arguments; fields = member_fields;
         imported_fields = imported_fields
     };
-    val fitted_claim <- managed_vector_claim(views, result.frontend.tree.root);
+    val vector_claim <- managed_vector_claim(views, result.frontend.tree.root);
+    val fixed_claim <- managed_fixed_claim(views, result.frontend.tree.root);
     val generic_prefix <- stage_generic_interfaces(source, nodes, names, selected, work, staged_interfaces,
         published_interfaces, spellings, interface_count, interface_report,
-        used, revision, progress[0:UInt64].identity, 0:UInt64, result.has_closed_application, fitted_claim);
+        used, revision, progress[0:UInt64].identity, 0:UInt64, result.has_closed_application, vector_claim, fixed_claim);
     if (generic_prefix == no_node() ||
         (has_member_requests &&
          !prepare_generic_constructions(nodes, names, selected, work, aggregate_facts, staged_interfaces,
@@ -2948,7 +2949,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     if (operands.actor_use) { (result.has_host_callables <- true):void };
     # A local fitted claim consumes the defining record fields while checking its body.
-    val early_types <- native || fitted_claim != no_node();
+    val early_types <- native || vector_claim != no_node();
     val native_prefix <- generic_prefix;
     if (early_types) {
         native_prefix <- publish_type_interfaces(nodes, names, selected, work, aggregate_facts, used,
@@ -3199,7 +3200,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     # Publish completed loan signatures before declaration-only fallbacks.
     val loan_prefix <- named_prefix;
-    val loan_recipe_past <- if (fitted_claim != no_node()) { generic_prefix } else { 0:UInt64 };
+    val loan_recipe_past <- if (vector_claim != no_node()) { generic_prefix } else { 0:UInt64 };
     if (operands.regional_roles || operands.array_placement || result.has_closed_application || source_cases || object_cases ||
         loan_recipe_past != 0:UInt64) {
         (loan_prefix <- append_callable_interfaces(nodes, names, work, facts, views, routines, staged, count, cases, used,
@@ -3459,18 +3460,19 @@ func managed_coverage_count(bodies:const GenericObjectBodies in F, operations:co
     count:UInt64) -> UInt64 where {const owner F} {
     val used <- 0:UInt64;
     val required <- 0:UInt64;
+    val claims_past <- no_node();
     for (method in 0:UInt64 .. count) {
         for (operation in bodies[method].body.first_operation .. bodies[method].body.past_operation) {
-            case operations[operation] of {
-                ConstructGenericManagedArray { val claims_past <-, } -> {
-                    if (claims_past != no_node()) {
-                        required <- operation + 1:UInt64;
-                        if (claims_past > bodies[method].body.past_operation || claims_past <= required + 1:UInt64 ||
-                            claims_past - required >= no_node() - used) return no_node();
-                        (used <- used + claims_past - required):void
-                    }
-                };
-                _ -> {}
+            claims_past <- case operations[operation] of {
+                ConstructGenericManagedArray { val claims_past <-, } -> claims_past;
+                ConstructGenericManagedProduct { val product <-, } -> (product.claims_past);
+                _ -> no_node()
+            };
+            if (claims_past != no_node()) {
+                required <- operation + 1:UInt64;
+                if (claims_past > bodies[method].body.past_operation || claims_past <= required + 1:UInt64 ||
+                    claims_past - required >= no_node() - used) return no_node();
+                (used <- used + claims_past - required):void
             }
         }
     };
@@ -3510,24 +3512,25 @@ func copy_managed_coverage(bodies:const GenericObjectBodies in F, units:const Na
     coverage:GenericBodyOperations in G, first:UInt64, past:UInt64) -> bool where {const owner F, owner G} {
     val next <- first;
     val required <- 0:UInt64;
+    val claims_past <- no_node();
     for (method in 0:UInt64 .. count) {
         methods[method_first + method].claims_first <- next;
         for (operation in bodies[method].body.first_operation .. bodies[method].body.past_operation) {
-            case operations[operation] of {
-                ConstructGenericManagedArray { val claims_past <-, } -> {
-                    if (claims_past != no_node()) {
-                        required <- operation + 1:UInt64;
-                        if (!write_managed_coverage_site(coverage, next, operations, required,
-                            bodies[method].method.ordinal,
-                            units[method].name_first, units[method].name_past, claims_past - required - 1:UInt64)) return false;
-                        next <- next + 1:UInt64;
-                        for (choice in required + 1:UInt64 .. claims_past) {
-                            if (!write_managed_coverage_choice(coverage, next, operations, choice)) return false;
-                            (next <- next + 1:UInt64):void
-                        }
-                    }
-                };
-                _ -> {}
+            claims_past <- case operations[operation] of {
+                ConstructGenericManagedArray { val claims_past <-, } -> claims_past;
+                ConstructGenericManagedProduct { val product <-, } -> (product.claims_past);
+                _ -> no_node()
+            };
+            if (claims_past != no_node()) {
+                required <- operation + 1:UInt64;
+                if (!write_managed_coverage_site(coverage, next, operations, required,
+                    bodies[method].method.ordinal,
+                    units[method].name_first, units[method].name_past, claims_past - required - 1:UInt64)) return false;
+                next <- next + 1:UInt64;
+                for (choice in required + 1:UInt64 .. claims_past) {
+                    if (!write_managed_coverage_choice(coverage, next, operations, choice)) return false;
+                    (next <- next + 1:UInt64):void
+                }
             }
         };
         (methods[method_first + method].claims_past <- next):void

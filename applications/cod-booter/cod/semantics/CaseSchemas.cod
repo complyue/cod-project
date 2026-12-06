@@ -1090,7 +1090,7 @@ func local_case_field(source:const SourceBytes in S, nodes:const ExprNodes in N,
     return field
 }
 
-func published_named_field(source:const SourceBytes in S, nodes:const ExprNodes in N,
+export func published_named_field(source:const SourceBytes in S, nodes:const ExprNodes in N,
     spellings:const SourceBytes in G, spelling_used:UInt64, interfaces:const ModuleInterfaces in G,
     published:UInt64, head:UInt64, selector:UInt64, used:UInt64)
     -> UInt64 where {const owner S, const owner N, const owner G} {

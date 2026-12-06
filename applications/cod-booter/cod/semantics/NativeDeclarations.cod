@@ -2789,6 +2789,14 @@ export func managed_vector_claim(views:const SuppliedViews in V, root:UInt64) ->
     }
 }
 
+export func managed_fixed_claim(views:const SuppliedViews in V, root:UInt64) -> UInt64 where {const owner V} {
+    if (root >= views.size) return no_node();
+    return case views[root] of {
+        ManagedClaimFamilies { val fixed <-, } -> fixed;
+        _ -> no_node()
+    }
+}
+
 export func prepare_fixed_construction_site(nodes:const ExprNodes in N, names:const NameBindings in B,
     views:SuppliedViews in V, at:UInt64, used:UInt64, revision:UInt64, construction:ConstructionSites in S, reuser:UInt64 in R)
     -> void where {const owner N, const owner B, owner V, owner S, owner R} {
@@ -2925,8 +2933,9 @@ func seal_named_array_schema(members:const ConcreteMembers in M, aggregate:const
 # The requested array supplies the ordered binders of the private recipe.
 # A body summarized as a lone null return needs no emitted claim entry.
 export func select_generic_fitted_claim(rows:const ModuleInterfaces in I, prefix:UInt64, header:UInt64,
-    member:const ArrayMember in A, module:UInt64, manager:DeclaredType in M, recipe:ManagedClaimRecipe in M) -> bool
-    where {const owner I, const owner A, owner M} {
+    target_module:UInt64, target_declaration:UInt64, target_arity:UInt64, counted:bool,
+    module:UInt64, manager:DeclaredType in M, recipe:ManagedClaimRecipe in M) -> bool
+    where {const owner I, owner M} {
     if (header >= prefix || prefix > rows.size) return false;
     val count <- rows[header:InterfaceRow].entry_count;
     if (count >= prefix - header) return false;
@@ -2934,8 +2943,8 @@ export func select_generic_fitted_claim(rows:const ModuleInterfaces in I, prefix
     val past <- first + count;
     val known_miss <- false;
     case rows[header:InterfaceRow].payload of {
-        GenericCallable { val parameters <-, val function_form <-, val method_exit <-, } -> {
-            if (function_form || parameters != member.arity ||
+        GenericCallable { val parameters <-, val method_exit <-, } -> {
+            if (parameters != target_arity ||
                 (method_exit != NullMethodResult && method_exit != FieldOperationsBody)) return false;
             (known_miss <- method_exit == NullMethodResult):void
         };
@@ -2959,7 +2968,7 @@ export func select_generic_fitted_claim(rows:const ModuleInterfaces in I, prefix
             RecipeResult { val mode <-, val owner_role <-, val readonly <-, } -> {
                 if (role != no_node() || mode != FittedRecipe || readonly || owner_role == no_node() ||
                     !matches_member_application(rows, first, past, site + 1:UInt64,
-                        member.module, member.declaration, member.arity)) return false;
+                        target_module, target_declaration, target_arity)) return false;
                 (role <- owner_role):void
             };
             RecipeOwner { val readonly <-, } -> {
@@ -2986,7 +2995,7 @@ export func select_generic_fitted_claim(rows:const ModuleInterfaces in I, prefix
                         _ -> { return false }
                     }
                 } else {
-                    if (arity != 1:UInt64 || (mode != ValueFormal && mode != ExplicitValueFormal) || owner_role != no_node() ||
+                    if (!counted || arity != 1:UInt64 || (mode != ValueFormal && mode != ExplicitValueFormal) || owner_role != no_node() ||
                         !(case rows[(site + 1:UInt64):InterfaceRow].payload of {
                             RecipeBuiltin { val kind <-, } -> kind == builtin_u64();
                             _ -> false
@@ -2998,7 +3007,7 @@ export func select_generic_fitted_claim(rows:const ModuleInterfaces in I, prefix
         }
     };
     recipe.owner_role <- role;
-    return arity == 2:UInt64 && role != no_node() && role == owner && actual_role == role &&
+    return arity == (if (counted) { 2:UInt64 } else { 1:UInt64 }) && role != no_node() && role == owner && actual_role == role &&
         (if (known_miss) { null_seen && (null_owner == no_node() || null_owner == role) }
          else { !null_seen && recipe.body != no_node() })
 }
@@ -3041,7 +3050,8 @@ func prepare_local_managed_claims(local:const ModuleInterfaces in I, prefix:UInt
         if (method == no_node()) return true;
         if (method >= used) return false;
         header <- (find_interface(local, prefix, module, method)):UInt64;
-        if (!select_generic_fitted_claim(local, prefix, header, member, module, manager, recipe)) return false;
+        if (!select_generic_fitted_claim(local, prefix, header, member.module, member.declaration, member.arity,
+            true, module, manager, recipe)) return false;
         if (!(case views[method] of { NoSuppliedView -> true; ManagedClaimMethod -> true; _ -> false })) return false;
         views[method] <- make ManagedClaimMethod {
             manager_module <- manager.defining_module; manager_identity <- manager.identity;

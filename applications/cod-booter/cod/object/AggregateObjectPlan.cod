@@ -1159,14 +1159,18 @@ func prepare_generic_aggregates(operations:const GenericBodyOperations in O, use
                     layout <- recipe; words <- words
                 }):void
             };
-            SelectGenericFit { val type <-, val count <-, } -> {
+            SelectGenericFit { val type <-, val count <-, val product_layout <-, } -> {
                 if (count != no_node()) {
                     if (!plan_generic_array_layout(type, nominal, graph, layouts, interfaces, prefixes, plans, first + at)) return false
                 } else {
                     nominal.kind <- type.type_kind;
                     nominal.defining_module <- if (type.module == prefixes.module) { 0:UInt64 } else { (type.module) };
                     nominal.identity <- type.identity;
-                    if (!read_fixed_type_layout(nominal, layouts, interfaces, prefixes.imported, graph)) return false;
+                    if (product_layout.align32 != 0:UInt64) {
+                        (graph <- product_layout):void
+                    } else {
+                        if (!read_fixed_type_layout(nominal, layouts, interfaces, prefixes.imported, graph)) return false
+                    };
                     (plans[first + at] <- make GenericRecordLayout {
                         size32 <- graph.size32; align32 <- graph.align32; size64 <- graph.size64; align64 <- graph.align64
                     }):void

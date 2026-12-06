@@ -21,7 +21,7 @@ using "./../syntax/ParserStorage.cod" { TypeApplicationSites, inspect_type_appli
 using "./../syntax/ParserStorage.cod" CaseFieldMode { CaseFieldValue };
 using "./../syntax/ParserStorage.cod" HandleBindingSyntax { OwnHandleBinding, BorrowHandleBinding };
 using "./GenericBodyChecking.cod" {
-    plan_generic_field_body, selected_generic_array, GenericManagedSite, GenericManagedSites, GenericObjectCounts, GenericObjectBodies, GenericObjectBody, GenericBodyPlan,
+    plan_generic_field_body, selected_generic_array, selected_generic_product, GenericManagedSite, GenericManagedSites, GenericObjectCounts, GenericObjectBodies, GenericObjectBody, GenericBodyPlan,
     GenericBodyOperations, GenericBodyOperation { NoGenericOperation, ManagedClaimRequired, ManagedClaimChoice,
         ManagedClaimCall, GenericFormalPlacement },
 };
@@ -33,7 +33,7 @@ using "./../graph/ModuleExportStorage.cod" {
     begins_generic_body, shallow_array_spare_interface,
     InterfacePayload { GenericCallable, GenericProduct, GenericArray, RecipeApplication, RecipeParameter, RecipeTypeParameter, RecipeBuiltin, RecipeNominal,
         RecipeOwner, RecipeFormal, RecipeResult, RecipeReturnNull, RecipeBodyLoanCall, ShallowArraySpare,
-        RecipeBodyManagedArray, RecipeManagedClaim, RecipeBodyMake, RecipeBodyOfferField, RecipeBodyRawTarget, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyCompare, RecipeBodyFitCase, RecipeBodyExtentReturn, RecipeBodyEnd },
+        RecipeBodyManagedArray, RecipeBodyManagedProduct, RecipeManagedClaim, RecipeBodyMake, RecipeBodyOfferField, RecipeBodyRawTarget, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyCompare, RecipeBodyFitCase, RecipeBodyExtentReturn, RecipeBodyEnd },
 };
 using "./GenericTypes.cod" { Products, ArrayMembers, TypeKeys, TypeKey, MemberFields,
     TypeCategory { UnknownType, BitsNominal, NonBitsNominal, ScalarType, ConcreteArrayType, ConcreteProductType }, matches_member_application };
@@ -15442,7 +15442,7 @@ func generic_contract(contracts:const GenericBodyContracts in C, count:UInt64, f
 # Complete each selected body once. Allocation is still expressed in
 # the defining formal role. This pass can neither bind source nor apply a call.
 func managed_generic_plan(plan:const GenericBodyPlan in P) -> bool where {const owner P} {
-    return plan.fitted_result && plan.formals == 2:UInt64 && plan.placements == 1:UInt64 &&
+    return plan.fitted_result && (plan.formals == 1:UInt64 || plan.formals == 2:UInt64) && plan.placements == 1:UInt64 &&
         plan.allocation == no_node() && plan.storage_role == no_node()
 }
 
@@ -15467,7 +15467,7 @@ func generic_managed_count(rows:const ModuleInterfaces in I, requests:const Gene
 
 # Resolve recipe-originated dependencies from completed member and interface
 # rows before either source or object checking completes the selected bodies.
-func collect_managed_sites(rows:const ModuleInterfaces in I, published:UInt64, arrays:const ArrayMembers in M,
+func collect_managed_sites(rows:const ModuleInterfaces in I, published:UInt64, products:const Products in M, arrays:const ArrayMembers in M,
     arguments:const TypeKeys in M, direct:const GenericBodyRequests in Q, calls:UInt64,
     requests:GenericBodyRequests in P, managed:GenericManagedSites in P, used:UInt64 in R, bad:UInt64 in R) -> UInt64
     where {const owner I, const owner M, const owner Q, owner P, owner R} {
@@ -15479,11 +15479,17 @@ func collect_managed_sites(rows:const ModuleInterfaces in I, published:UInt64, a
     val claim_first <- 0:UInt64;
     val claim_past <- 0:UInt64;
     val claim <- no_node();
-    val member <- no_node();
     val header <- no_node();
     val extra_fields <- 0:UInt64;
     val formals <- 0:UInt64;
     val child <- 0:UInt64;
+    val claims <- 0:UInt64;
+    val counted <- false;
+    val member <- no_node();
+    val target_module <- no_node();
+    val target_declaration <- no_node();
+    val target_arity <- 0:UInt64;
+    val target_arguments <- no_node();
     for (call in 0:UInt64 .. calls) {
         bad <- direct[call].site;
         requests[call] <- direct[call];
@@ -15496,46 +15502,58 @@ func collect_managed_sites(rows:const ModuleInterfaces in I, published:UInt64, a
                 _ -> false
             }) {
                 for (row in direct[call].body .. past) {
-                    case rows[row:InterfaceRow].payload of {
-                        RecipeBodyManagedArray { val claims <-, } -> {
-                            if (claims == 0:UInt64 || claims >= past - row || claims > managed.size - next) return no_node();
-                            claim_first <- row + 1:UInt64;
-                            claim_past <- claim_first + claims;
-                            member <- (selected_generic_array(rows, first, past, claim_past, arrays, arguments,
-                                direct[call].argument_first, direct[call].arity)):UInt64;
-                            if (member == no_node()) return no_node();
-                            for (claim_row in claim_first .. claim_past) {
-                                claim <- case rows[claim_row:InterfaceRow].payload of {
-                                    RecipeManagedClaim { val definition <-, } -> { definition };
-                                    _ -> { no_node() }
-                                };
-                                if (claim == no_node()) return no_node();
-                                header <- (find_interface(rows, published, rows[row:InterfaceRow].defining_module, claim)):UInt64;
-                                if (!select_generic_fitted_claim(rows, published, header, arrays[member], no_node(), manager, claim_recipe))
-                                    return no_node();
-                                # A checked null result needs a construction plan but no executable method.
-                                child <- no_node();
-                                if (claim_recipe.body != no_node()) {
-                                    formals <- claim_recipe.body - claim_recipe.first;
-                                    if (formals >= no_node() - extra_fields) return no_node();
-                                    extra_fields <- extra_fields + formals;
-                                    child <- used;
-                                    requests[child] <- make GenericBodyRequest {
-                                        site <- direct[call].site; first <- claim_recipe.first; body <- claim_recipe.body;
-                                        past <- claim_recipe.past; argument_first <- arrays[member].arguments; arity <- arrays[member].arity;
-                                        argument <- no_node(); local <- false; fitted <- true; inherited <- false; managed_first <- 0:UInt64;
-                                        managed_past <- 0:UInt64; owners_first <- 0:UInt64; owners_past <- 0:UInt64
-                                    };
-                                    (used <- used + 1:UInt64):void
-                                };
-                                managed[next] <- make GenericManagedSite {
-                                    recipe <- row; request <- child; array_member <- member; manager_module <- manager.defining_module;
-                                    manager_definition <- manager.identity; ready <- child == no_node(); ordinal <- no_node()
-                                };
-                                (next <- next + 1:UInt64):void
-                            }
+                    claims <- case rows[row:InterfaceRow].payload of {
+                        RecipeBodyManagedArray { val claims <-, } -> claims;
+                        RecipeBodyManagedProduct { val claims <-, } -> claims;
+                        _ -> 0:UInt64
+                    };
+                    if (claims != 0:UInt64) {
+                        if (claims >= past - row || claims > managed.size - next) return no_node();
+                        claim_first <- row + 1:UInt64;
+                        claim_past <- claim_first + claims;
+                        counted <- case rows[row:InterfaceRow].payload of { RecipeBodyManagedArray -> true; _ -> false };
+                        member <- if (counted) {
+                            selected_generic_array(rows, first, past, claim_past, arrays, arguments,
+                                direct[call].argument_first, direct[call].arity)
+                        } else {
+                            selected_generic_product(rows, first, past, claim_past, products, arguments,
+                                direct[call].argument_first, direct[call].arity)
                         };
-                        _ -> {}
+                        if (member == no_node()) return no_node();
+                        target_module <- if (counted) { (arrays[member].module) } else { (products[member].module) };
+                        target_declaration <- if (counted) { (arrays[member].declaration) } else { (products[member].declaration) };
+                        target_arity <- if (counted) { (arrays[member].arity) } else { (products[member].arity) };
+                        target_arguments <- if (counted) { (arrays[member].arguments) } else { (products[member].arguments) };
+                        for (claim_row in claim_first .. claim_past) {
+                            claim <- case rows[claim_row:InterfaceRow].payload of {
+                                RecipeManagedClaim { val definition <-, } -> { definition };
+                                _ -> { no_node() }
+                            };
+                            if (claim == no_node()) return no_node();
+                            header <- (find_interface(rows, published, rows[row:InterfaceRow].defining_module, claim)):UInt64;
+                            if (!select_generic_fitted_claim(rows, published, header, target_module, target_declaration,
+                                target_arity, counted, no_node(), manager, claim_recipe)) return no_node();
+                            # A checked null result needs a construction plan but no executable method.
+                            child <- no_node();
+                            if (claim_recipe.body != no_node()) {
+                                formals <- claim_recipe.body - claim_recipe.first;
+                                if (formals >= no_node() - extra_fields) return no_node();
+                                extra_fields <- extra_fields + formals;
+                                child <- used;
+                                requests[child] <- make GenericBodyRequest {
+                                    site <- direct[call].site; first <- claim_recipe.first; body <- claim_recipe.body;
+                                    past <- claim_recipe.past; argument_first <- target_arguments; arity <- target_arity;
+                                    argument <- no_node(); local <- false; fitted <- true; inherited <- false; managed_first <- 0:UInt64;
+                                    managed_past <- 0:UInt64; owners_first <- 0:UInt64; owners_past <- 0:UInt64
+                                };
+                                (used <- used + 1:UInt64):void
+                            };
+                            managed[next] <- make GenericManagedSite {
+                                recipe <- row; request <- child; member <- member; manager_module <- manager.defining_module;
+                                manager_definition <- manager.identity; ready <- child == no_node(); ordinal <- no_node()
+                            };
+                            (next <- next + 1:UInt64):void
+                        }
                     }
                 }
             }
@@ -15935,6 +15953,16 @@ func check_captured_call_claim(nodes:const ExprNodes in N, names:const NameBindi
     if (binding == no_node()) return false;
     val construction <- case cases[binding] of { ProductMemberLocal { val construction <-, } -> construction; _ -> no_node() };
     if (construction >= binding) return false;
+    case cases[construction] of {
+        LexicalProductRoot { val module <-, val identity <-, } -> {
+            if (!has_managed_call_arm(claims, first, past, module, identity)) {
+                finding.missing_module <- module;
+                (finding.missing_identity <- identity):void
+            };
+            return true
+        };
+        _ -> {}
+    };
     val owner_site <- no_node();
     val root <- case cases[construction] of {
         PlacedProductMember { val actual_owner <- owner_site, val root <-, } -> { owner_site <- actual_owner; root };
@@ -20404,7 +20432,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
     val managed_count <- generic_managed_count(interfaces, requests, generic.calls);
     if (managed_count >= no_node() - generic.calls) return false;
     ref managed = make GenericManagedSites(managed_count, make GenericManagedSite {
-        recipe <- no_node(); request <- no_node(); array_member <- no_node(); manager_module <- no_node();
+        recipe <- no_node(); request <- no_node(); member <- no_node(); manager_module <- no_node();
         manager_definition <- no_node(); ready <- false; ordinal <- no_node()
     });
     ref prepared = requests;
@@ -20418,7 +20446,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         });
         prepared = expanded;
         ref bad_generic = make UInt64 { no_node() };
-        extra_fields <- (collect_managed_sites(interfaces, published, arrays, arguments, requests, generic.calls,
+        extra_fields <- (collect_managed_sites(interfaces, published, products, arrays, arguments, requests, generic.calls,
             prepared, managed, request_count, bad_generic)):UInt64;
         if (extra_fields == no_node()) return operand_problem(report, bad_generic, unsupported_generic_type());
         if (extra_fields >= no_node() - generic.field_capacity) return false
