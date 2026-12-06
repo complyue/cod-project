@@ -6256,10 +6256,10 @@ class LLVMEmission {
     std::vector<llvm::Value *> arguments;
     for (size_t ordinal = 0; ordinal < schema.fields.size(); ++ordinal) {
       if (schema.placement_root_field == ordinal) continue;
-      auto *selection = slot(b_.getPtrTy(), "initializer.reference");
-      slots[ordinal] = selection;
-      auto *carrier = b_.CreateInsertValue(empty_scalar(), b_.CreatePtrToInt(selection, b_.getInt64Ty()), 0);
-      arguments.push_back(b_.CreateInsertValue(carrier, b_.getInt32(tag(schema.fields[ordinal].type)), 1));
+      const auto &field = schema.fields[ordinal];
+      auto *storage = slot(field.stores_target() ? b_.getPtrTy() : native_type(field.type), "initializer.field");
+      slots[ordinal] = storage;
+      arguments.push_back(pack_view(storage, field.type));
     }
     const auto method = program_->instances.at(*fact.callee).method;
     const auto graph = region ? graph_product_layout(fact.type.identity) : GraphLayout{layout, layout};
@@ -6269,13 +6269,10 @@ class LLVMEmission {
     if (region) destination = region_address(region, offset, graph_size(graph, region));
     for (size_t i = 0; i < slots.size(); ++i) {
       if (!slots[i]) continue;
-      auto *target = load(slots[i]);
-      if (region) {
-        auto *field = graph_field_address(graph, destination, i, region);
-        store_graph_edge(field, region, regional_locator(region, target, 0));
-      } else {
-        b_.CreateStore(target, b_.CreateStructGEP(layout, destination, i));
-      }
+      auto *field = region ? graph_field_address(graph, destination, i, region) : b_.CreateStructGEP(layout, destination, i);
+      auto *value = load(slots[i]);
+      if (region && schema.fields[i].stores_target()) store_graph_edge(field, region, regional_locator(region, value, 0));
+      else b_.CreateStore(value, field);
     }
   }
 

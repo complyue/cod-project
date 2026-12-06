@@ -1227,17 +1227,21 @@ class BodyExtraction {
       auto &inputs = completed.scope_inputs.emplace();
       inputs.owners = base_method.input_owners();
       const auto &schema = declarations_.declarations_.schemas.at(type.identity);
-      expect(!schema.fields.empty(), at, "seed needs explicit pointer fields for this generic product initializer");
+      expect(!schema.fields.empty(), at, "seed needs explicit fields for this generic product initializer");
       for (size_t ordinal = 0; ordinal < schema.fields.size(); ++ordinal) {
         if (schema.placement_root_field == ordinal) continue;
         const auto &field = schema.fields[ordinal];
-        expect(field.storage == PlaceKind::pointer && !field.source->fixed_binding && !field.source->read_only,
-               field.source->at, "seed needs a writable pointer field for this generic product initializer");
+        const bool scalar = field.storage == PlaceKind::value && scalar_type(field.type);
+        const bool pointer = field.storage == PlaceKind::pointer && !field.source->fixed_binding && !field.source->read_only;
+        expect(scalar || pointer, field.source->at,
+               "seed needs a scalar field or a writable pointer field for this generic product initializer");
         auto &parameter = inputs.parameters.emplace_back(*field.source);
         parameter.type = field.type;
         parameter.owner = inputs.owners.front().name;
-        parameter.declaration_kind = "ptr";
-        parameter.caller_place = Parameter::CallerPlace::reference_slot;
+        parameter.declaration_kind = scalar ? "ref" : "ptr";
+        parameter.read_only = false;
+        parameter.fixed_binding = scalar;
+        parameter.caller_place = scalar ? Parameter::CallerPlace::none : Parameter::CallerPlace::reference_slot;
         completed.parameters.push_back(field.type);
       }
       specializations_.emplace(next, Specialization{std::move(completed), std::move(arguments)});
@@ -2569,7 +2573,7 @@ class BodyExtraction {
              parameter.at, "formal type is outside the seed's supported parameter profile");
       expect(std::ranges::find(owners(), parameter.name, &OwnerParameter::name) == owners().end(),
              parameter.at, "seed has no lexical shadow of an owner name");
-      const auto local = add_input(declarations(), body_, parameter, type, mode, owner, method_ && method_->product_initializer);
+      const auto local = add_input(declarations(), body_, parameter, type, mode, owner, method_ && method_->product_initializer && slot);
       const bool ordinary_borrow = method_ && !parameter.owner.empty() &&
           (mode == ArgumentMode::borrowed_read || mode == ArgumentMode::borrowed_ref);
       const bool ordinary_loan_transport = ordinary_borrow && transports_ordinary_loan(declarations(), *method_);
@@ -13021,24 +13025,32 @@ class BodyExtraction {
           form_(method_ ? *method_->source : *body_.outline->source),
           module_(method_ ? method_->module : body_.outline->module) {}
 
-    const CheckedOperation &extract_pointer_field_initializers() {
+    const CheckedOperation &extract_product_field_initializers() {
       const auto &body = *form_.body;
-      expect(body.kind == Kind::block, body.at, "seed needs a block of pointer field initializers");
+      expect(body.kind == Kind::block, body.at, "seed needs a block of field initializers");
+      const auto parameters = method_->input_parameters();
       std::set<std::string> written;
       for (const auto &item : body.children) {
         const auto &statement = item->kind == Kind::return_tail ? *item->children.front() : *item;
         expect(statement.kind == Kind::typed_expression && statement.annotation == Type::void_type,
-               item->at, "seed needs a discarded pointer field initializer");
+               item->at, "seed needs a discarded field initializer");
         const auto &write = ungrouped_expression(*statement.children.front());
-        expect(write.kind == Kind::rebind && write.children[0]->kind == Kind::name &&
-               write.children[1]->kind == Kind::null_ref &&
-               std::ranges::find(method_->input_parameters(), write.children[0]->text, &Parameter::name) !=
-                   method_->input_parameters().end() && written.insert(write.children[0]->text).second,
-               item->at, "seed needs one null initialization per pointer field");
+        expect((write.kind == Kind::rebind || write.kind == Kind::transfer) &&
+               write.children.size() == 2 && write.children[0]->kind == Kind::name,
+               item->at, "seed needs an initialization of a named product field");
+        const auto field = std::ranges::find(parameters, write.children[0]->text, &Parameter::name);
+        expect(field != parameters.end() && written.insert(field->name).second, item->at,
+               "seed needs one initialization per product field");
+        const auto &value = *write.children[1];
+        if (field->selects_caller_ref_slot())
+          expect(write.kind == Kind::rebind && value.kind == Kind::null_ref, item->at,
+                 "seed needs null initialization for a pointer field");
+        else
+          expect(write.kind == Kind::transfer && (bare_numeral(value) || constant_array_element(value)), item->at,
+                 "seed needs literal initialization for a scalar field");
         extract(*item);
       }
-      expect(written.size() == method_->input_parameters().size(), body.at,
-             "seed needs an initializer for every pointer field");
+      expect(written.size() == parameters.size(), body.at, "seed needs an initializer for every product field");
       return remember(body, CheckedOperation{});
     }
 
@@ -13093,7 +13105,7 @@ class BodyExtraction {
         enter_block(*form_.body, discard_group_result);
         return collect_blocks();
       }
-      const auto &end = method_ && method_->product_initializer ? extract_pointer_field_initializers()
+      const auto &end = method_ && method_->product_initializer ? extract_product_field_initializers()
                                                                : extract(*form_.body, discard_group_result);
       finish_body(end);
       return take_pending_patterns();
