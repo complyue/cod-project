@@ -39,7 +39,7 @@ using "./NameResolution.cod" {
 using "./ExceptionTypes.cod" { bounds_constructor_callee, first_bounds_argument };
 using "./GenericTypes.cod" intrinsic_array_declaration;
 using "./../graph/ModuleExports.cod" { SelectedExports, record_export };
-using "./DeclarationTypes.cod" { type_module, type_identity };
+using "./DeclarationTypes.cod" { type_module, type_identity, abstract_type_marker };
 using "./NativeDeclarations.cod" NativeDeclarationResult;
 using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow,
@@ -223,7 +223,7 @@ func append_required_root(nodes:const ExprNodes in N, names:const NameBindings i
         inspect_binding(nodes, writer.revision, writer.used, formal.binding, binding) != TypedBinding ||
         binding.owner_name != no_node()) return false;
     val target <- binding.target_type;
-    if (names[target].kind != record_type() &&
+    if (names[target].kind != record_type() && !abstract_type_marker(names, selected, target) &&
         (names[target].kind != ordinary_selection() || selected[names[target].declaration:AstRow].kind != record_export()))
         return false;
     return append_recipe(interfaces, writer, field, syntax_first(nodes, writer.used, binding.name),

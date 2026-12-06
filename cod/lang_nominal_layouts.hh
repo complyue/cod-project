@@ -191,6 +191,14 @@ inline bool complete_nominal_layouts(CheckedProgram &program, size_t first_produ
                 schema.placement_root_field = static_cast<size_t>(field - schema.fields.begin());
             }
           }
+          for (size_t i = 0; member && i < schema.fields.size(); ++i) {
+            const auto &field = schema.fields[i];
+            if (field.type.kind != Type::abstract_type || schema.placement_root_field == i) continue;
+            valid &= check_schema_part(diagnostics, [&] {
+              implementation_gap(field.source->at, "an abstract field outside the captured structural owner root");
+            });
+            if (diagnostics && !diagnostics->complete()) return false;
+          }
         }
       }
     }
@@ -364,8 +372,10 @@ private:
     for (const auto &field : recipe) {
       auto member = expand_type(field.type, type.parameters, draft, field.source->at, depth + 1);
       const bool value = field.storage == PlaceKind::value;
+      const bool abstract_capture = type.kind == Type::product_application &&
+          member.kind == Type::abstract_type && field.storage == PlaceKind::reference && field.source->fixed_binding;
       if (!scalar_type(member) && member.kind != Type::product && member.kind != Type::sum &&
-          !(member.kind == Type::array && !value))
+          !(member.kind == Type::array && !value) && !abstract_capture)
         implementation_gap(field.source->at, type.kind == Type::sum_application
             ? "generic sum payload requires a finite bits value"
             : value ? "generic inline field requires a finite bits payload"

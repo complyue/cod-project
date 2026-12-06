@@ -2450,7 +2450,8 @@ func member_field_kind(arrays:const ArrayMembers in M, member_fields:const Membe
         return 0:UInt8
     };
     if (mode != ReferenceFormal) return 0:UInt8;
-    if ((category == BitsNominal || category == NonBitsNominal) && kind == record_type()) return kind;
+    if ((category == BitsNominal || category == NonBitsNominal) &&
+        (kind == record_type() || kind == abstract_type_binding())) return kind;
     val array <- member_fields[field].target.identity;
     if (category != ConcreteArrayType || array >= arrays.size || !arrays[array].complete) return 0:UInt8;
     return if ((arrays[array].element.category == ScalarType && arrays[array].element.type_kind == builtin_u8()) ||
@@ -2523,7 +2524,7 @@ func prepare_product_member_field(source:const SourceBytes in S, nodes:const Exp
     if (field == no_node()) return case_problem(report, selection.field, unknown_inline_field());
     val kind <- member_field_kind(arrays, member_fields, field);
     if (kind == 0:UInt8) return case_problem(report, selection.field, unsupported_bits_construction());
-    if (kind == record_type()) {
+    if (kind == record_type() || kind == abstract_type_binding()) {
         val origin_module <- member_fields[field].target.module;
         (facts[site] <- make ProductMemberRecordField {
             receiver <- receiver; member <- member; owner_site <- owner_site;
@@ -2598,6 +2599,8 @@ func prepare_product_root_field(source:const SourceBytes in S, nodes:const ExprN
         published, module, products[member].root_schema_module, products[member].root_schema,
         member_fields[root].declaration, selection.field, used, revision))
         return case_problem(report, selection.field, unknown_region_root());
+    if (member_fields[root].target.type_kind == abstract_type_binding())
+        return case_problem(report, selection.field, unsupported_structural_owner());
     val origin_module <- member_fields[root].target.module;
     val words <- products[member].object_words;
     val declared <- products[member].root_member;
@@ -4074,7 +4077,8 @@ func prepare_product_root(source:const SourceBytes in S, nodes:const ExprNodes i
         return case_problem(report, root_site, unsupported_bits_construction());
     val actual_module <- if (actual_type.defining_module == 0:UInt64) { module } else { (actual_type.defining_module) };
     val readonly <- member_fields[root_field].readonly;
-    if (actual_module != member_fields[root_field].target.module || actual_type.identity != member_fields[root_field].target.identity ||
+    if (actual_type.kind != member_fields[root_field].target.type_kind || actual_module != member_fields[root_field].target.module ||
+        actual_type.identity != member_fields[root_field].target.identity ||
         (!readonly && actual_readonly)) return case_problem(report, root_site, unsupported_bits_construction());
     facts[placement] <- make RegionRootField {
         owner_site <- owner_site; field <- actual; schema_module <- 0:UInt64; value_type <- actual_type;

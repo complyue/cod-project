@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Capture abstract manager instances in regional collections
+
+<a id="k-regional-abstract-manager-capture-20261206"></a>
+**K-REGIONAL-ABSTRACT-MANAGER-CAPTURE-20261206.** A fixed abstract reference in a placed generic collection captures its structural owner root's offset and concrete type discriminator. A paired capture survives a root rebind and a change in the backing base. The linked seed and booter probes construct an imported collection at both widths, capture two distinct instances of the same manager type, and verify the original offsets after relocation and refused growth. Their generated C providers agree. Readiness, owner and access checks still apply. This profile admits direct type tests of the captured field. Managed acquisition and handoff dispatch remain open. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#bounded-regional-array-fit)
+
 ## 2026-12-06 — Register abstract manager roots in private RAM
 
 <a id="k-private-ram-abstract-roots-20261206"></a>
