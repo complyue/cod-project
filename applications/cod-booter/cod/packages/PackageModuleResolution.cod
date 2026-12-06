@@ -1,9 +1,11 @@
-using "./ModulePaths.cod" { classify_module_path, ModulePathKind { PackagePath } };
+using "./ModulePaths.cod" { classify_module_path, module_target_length, write_module_target, ModulePathKind { PackagePath } };
 using "./../NativeModuleInputs.cod" { probe_candidate_path, prepare_candidate_path };
 using "./../NativeSource.cod" PathOwner;
 using "./PackageInputs.cod" PackageSourceRoots;
 using "./../SourceStorage.cod" SourceBytes;
 using "./PathComposition.cod" { joined_path_length, write_joined_path };
+using "os/path/PathComposition.cod" parent_path_past;
+using "std:exceptions" OutOfMemoryError;
 
 export data PackageResolution =
     MissingModule {} |
@@ -37,6 +39,23 @@ export func prepare_module_entry(handle destination:PathOwner in D,
     ref candidate = make SourceBytes(length + 1:UInt64, 0:UInt8);
     if (length != 0:UInt64) { write_joined_path(candidate, root, start, end, module, first, past) };
     return prepare_candidate_path(destination, candidate, length)
+}
+
+export proc prepare_relative_module(handle destination:PathOwner in D,
+    keys:const SourceBytes in G, importer_first:UInt64, importer_past:UInt64,
+    written:const SourceBytes in S, first:UInt64, past:UInt64) -> bool
+    where {owner D, const owner G, const owner S} {
+    val directory_past <- parent_path_past(keys, importer_first, importer_past);
+    if (directory_past == importer_first) return false;
+    val length <- module_target_length(written, first, past);
+    ref suffix = make SourceBytes(length, 0:UInt8);
+    write_module_target(written, first, past, suffix);
+    try {
+        return prepare_module_entry(destination, keys, importer_first, directory_past,
+            suffix, 0:UInt64, length) == 0:UInt64
+    } catch (failure:const OutOfMemoryError) {
+        return false
+    }
 }
 
 export proc probe_package_roots(

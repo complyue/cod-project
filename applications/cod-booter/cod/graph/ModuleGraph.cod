@@ -25,16 +25,17 @@ using "./ModuleExportStorage.cod" { InterfaceRow, ScopedRoutineContracts, Scoped
 using "./../syntax/ParserStorage.cod" ResourceNature { OrdinaryResource };
 using "std:exceptions" { OutOfMemoryError, RegionCapacityExceededError };
 using "./../NativeSource.cod" {
-    Path, PathOwner, PathNotReadyException, PathStorageException, SourceRevision, SourceOpenException, prepare_root, prepare_child,
+    Path, PathOwner, PathNotReadyException, PathStorageException, SourceRevision, SourceOpenException, prepare_root,
 };
 using "./../NativeSourceUse.cod" { with_source, prepare_source_revision };
 using "./../packages/ModulePaths.cod" {
-    classify_module_path, module_target_length, write_module_target, entry_target, namespace_descendant,
+    classify_module_path, entry_target, namespace_descendant,
     ModulePathKind { InvalidPath, SourceRelative },
 };
 using "./../NativeDiagnostics.cod" PackageDiagnosticKind { InvalidModulePath, PackageInputFailure };
 using "./../NativeModuleInputs.cod" DirectoryStorageException;
 using "./../packages/LoadPackageInputs.cod" load_package_inputs;
+using "./../packages/PackageModuleResolution.cod" prepare_relative_module;
 using "./../packages" {
     PackageInputs, PackageEdge, prepare_logical_dependency, report_package_issue, prepare_bundled_module_paths,
     matches_host_module, matches_host_path_module, matches_runtime_module, matches_managed_vector_module,
@@ -3897,7 +3898,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
     }
 }
 
-proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in P,
+proc visit_open_revision(handle opened:SourceRevision in S,
                          handle entry:PathOwner in A,
                          handle diagnostic:DiagnosticDestination in D, const val purpose:GraphPurpose, const val no_bounds_checks:bool,
                          builtin_spellings:const SourceBytes in B,
@@ -3907,7 +3908,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
                          revision:UInt64, id:VisitId, const val key_first:UInt64, const val key_past:UInt64,
                          depth:UInt64, failure:VisitFailure in R, target:ABITypeLayouts in G, run:DiagnosticRuns in G)
     -> CompilerStatus
-    where {const owner S, const owner P, const owner A, owner D, const owner B, owner G, owner R} {
+    where {const owner S, const owner A, owner D, const owner B, owner G, owner R} {
     failure.rejection <- 0:UInt8;
     failure.finding <- no_node();
     ref workspaces = make VisitWorkspacePlans(1:UInt64, make VisitWorkspacePlan {
@@ -3975,7 +3976,7 @@ proc visit_open_revision(handle opened:SourceRevision in S, handle path:Path in 
         const ref dependency_objects = objects;
         const ref dependency_target = target;
         effect @followDependency(edge:UInt64) -> UInt8 {
-            return visit_child(path, entry, opened, diagnostic, purpose, no_bounds_checks, builtin_spellings, builtins,
+            return visit_child(entry, opened, diagnostic, purpose, no_bounds_checks, builtin_spellings, builtins,
                 edges, decoded, selected, edge, child_depth, dependency_strings, dependency_index,
                 dependency_packages, dependency_publications, dependency_objects,
                 key_first, key_past, dependency_target, run)
@@ -4106,7 +4107,6 @@ export proc compile_graph(handle input:Path in A, handle diagnostic:DiagnosticDe
             report_source_open_error(diagnostic, prepared);
             return SourceOpenFailed;
         };
-        handle path:Path = make handle Path() in canonical;
         ref key = make KeyLookup {
             id <- no_visit(); canonical <- no_string(); first <- 0:UInt64; past <- 0:UInt64;
             miss_hash <- 0:UInt64; miss_bucket <- 0:UInt64
@@ -4122,7 +4122,7 @@ export proc compile_graph(handle input:Path in A, handle diagnostic:DiagnosticDe
         ref failure = make VisitFailure { rejection <- 0:UInt8; finding <- no_node() };
         ref target = make ABITypeLayouts(if (purpose != (Declarations:GraphPurpose)) { host_layout_entries() } else { 0:UInt64 },
             make ABITypeLayout { size <- 0:UInt64; alignment <- 0:UInt64 }) in G;
-        val checked <- visit_open_revision(opened, path, canonical, diagnostic, purpose, no_bounds_checks, builtin_spellings, builtins,
+        val checked <- visit_open_revision(opened, canonical, diagnostic, purpose, no_bounds_checks, builtin_spellings, builtins,
             strings, index, packages, published, objects,
             revision, key.id, key.first, key.past, 0:UInt64, failure, target, run);
         if (checked != Complete || purpose != (HostedRun:GraphPurpose) ||
@@ -4140,7 +4140,7 @@ export proc compile_graph(handle input:Path in A, handle diagnostic:DiagnosticDe
     }
 }
 
-proc visit_child(handle parent_path:Path in P, handle entry:PathOwner in A,
+proc visit_child(handle entry:PathOwner in A,
                  handle importing:SourceRevision in S,
                  handle diagnostic:DiagnosticDestination in D, purpose:GraphPurpose, no_bounds_checks:bool,
                  builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B,
@@ -4150,7 +4150,7 @@ proc visit_child(handle parent_path:Path in P, handle entry:PathOwner in A,
                  published:ModulePublications in G, objects:ObjectPublications in G,
                  import_first:UInt64, import_past:UInt64,
                      target:ABITypeLayouts in G, run:DiagnosticRuns in G)
-    -> UInt8 where {const owner P, const owner A, const owner S, owner D, const owner B, owner F,
+    -> UInt8 where {const owner A, const owner S, owner D, const owner B, owner F,
         owner G} {
     val first <- edges[edge].decoded_first;
     val past <- edges[edge].decoded_past;
@@ -4160,10 +4160,8 @@ proc visit_child(handle parent_path:Path in P, handle entry:PathOwner in A,
         val kind <- classify_module_path(decoded, first, past);
         if (kind != InvalidPath && entry_target(decoded, first, past)) return 22:UInt8;
         if (kind == SourceRelative) {
-            val length <- module_target_length(decoded, first, past);
-            ref spelling = make SourceBytes(length, 0:UInt8);
-            write_module_target(decoded, first, past, spelling);
-            if (prepare_child(owner_path, parent_path, spelling, length) != 0:UInt64) return 1:UInt8
+            if (!prepare_relative_module(owner_path, strings.bytes, import_first, import_past,
+                decoded, first, past)) return 1:UInt8
         } else {
             ref request = make PackageEdge {
                 first <- edges[edge].first; past <- edges[edge].past;
@@ -4217,7 +4215,7 @@ proc visit_child(handle parent_path:Path in P, handle entry:PathOwner in A,
             if (inserted == Rejected) return 22:UInt8;
             if (inserted != Complete) return 8:UInt8;
             child_id <- match_key.id;
-            val compiled <- visit_open_revision(child_source, child_path, entry, diagnostic,
+            val compiled <- visit_open_revision(child_source, entry, diagnostic,
                 purpose, no_bounds_checks, builtin_spellings, builtins, strings, index, packages, published, objects,
                 revision, child_id, match_key.first, match_key.past, depth, child_failure, target, run);
             if (compiled != Complete) {

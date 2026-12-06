@@ -20,6 +20,9 @@
 #include <windows.h>
 #else
 #include <fcntl.h>
+#if defined(__linux__)
+#include <sys/mman.h>
+#endif
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -57,14 +60,25 @@ typedef struct cod_source_error {
 
 typedef struct cod_source_revision cod_source_revision;
 
+typedef enum cod_source_backing {
+  COD_SOURCE_UNACQUIRED,
+  COD_SOURCE_OWNED,
+  COD_SOURCE_MAPPED
+} cod_source_backing;
+
 struct cod_source_revision {
   cod_source_view view;
   cod_region_storage line_storage;
+  cod_source_backing backing;
 };
 
 static inline void cod_source_release(cod_source_revision *source) {
   if (!source) return;
-  free((void *)source->view.bytes);
+  if (source->backing == COD_SOURCE_OWNED) free((void *)source->view.bytes);
+#if defined(__linux__)
+  if (source->backing == COD_SOURCE_MAPPED && source->view.size)
+    munmap((void *)source->view.bytes, source->view.size);
+#endif
   cod_region_storage_release(&source->line_storage);
   free(source);
 }
@@ -228,6 +242,7 @@ static inline cod_source_status cod_source_read_file(cod_source_revision *source
   if (result == COD_SOURCE_OK) {
     source->view.bytes = bytes;
     source->view.size = before.size;
+    source->backing = COD_SOURCE_OWNED;
   } else free(bytes);
   return result;
 }
@@ -279,6 +294,7 @@ static inline cod_source_revision *cod_source_create(void) {
     const cod_region_storage empty_storage = {NULL, 0, 0, NULL, NULL, 0};
     source->view = empty;
     source->line_storage = empty_storage;
+    source->backing = COD_SOURCE_UNACQUIRED;
   }
   return source;
 }
