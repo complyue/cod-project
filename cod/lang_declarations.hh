@@ -102,6 +102,7 @@ class ModuleBinder {
     bool publication_ready = false;
   };
   std::vector<ModuleNames> modules_;
+  std::map<size_t, size_t> shallow_array_spares_;
 
   mutable size_t module_ = 0;
   struct ModuleLookup {
@@ -2537,6 +2538,31 @@ class ModuleBinder {
     names.managed_claims.insert(names.managed_claims.end(), family.methods.begin(), family.methods.end());
   }
 
+  void bind_shallow_array_spares(size_t module, const Type &reuse) {
+    const auto &names = modules_.at(module);
+    const auto spelling = names.callables.find("spare_array");
+    if (spelling == names.callables.end()) return;
+    const auto &family = program_.families.at(spelling->second);
+    if (family.module != module || family.imported_from || !family.union_members.empty() ||
+        !family.declarations.empty()) return;
+    for (const auto id : family.methods) {
+      const auto &method = program_.methods.at(id);
+      const auto roles = method.input_owners();
+      const auto inputs = method.input_parameters();
+      if (method.module != module || method.interpretation || method.source->c_linkage ||
+          !method.type_parameters.empty() || !method.here.empty() || !method.throws_types.empty() ||
+          method.result.type != Type::void_type || method.parameters.size() != 2 || inputs.size() != 2 ||
+          method.parameters[1] != raw_extent_type() || roles.size() != 1 || roles.front().read_only ||
+          roles.front().root || roles.front().explicit_parameter ||
+          inputs[0].owner != roles.front().name || inputs[1].owner != roles.front().name ||
+          inputs[0].read_only || inputs[1].read_only || method.parameters[0].kind != Type::product ||
+          argument_mode(inputs[0]) != ArgumentMode::borrowed_ref ||
+          inputs[0].selects_caller_place() || inputs[1].selects_caller_place() ||
+          !program_.conforms_to(method.parameters[0], reuse)) continue;
+      shallow_array_spares_.emplace(method.parameters[0].identity, id);
+    }
+  }
+
   bool register_source_modules(const SourceProgram &source, CompilationDiagnostics &diagnostics) {
     modules_.resize(source.modules.size());
     const auto &array = intrinsic_array_family();
@@ -2583,8 +2609,11 @@ class ModuleBinder {
     if (source.bundled_cod_lang) {
       const auto &types = modules_.at(*source.bundled_cod_lang).types;
       if (const auto reuse = types.find("Reuse"); reuse != types.end() && reuse->second.kind == Type::abstract_type) {
-        if (source.bundled_reuse_vector)
+        bind_shallow_array_spares(*source.bundled_cod_lang, reuse->second);
+        if (source.bundled_reuse_vector) {
           bind_managed_claims(*source.bundled_reuse_vector, "claim_vector_cells", true, reuse->second);
+          bind_shallow_array_spares(*source.bundled_reuse_vector, reuse->second);
+        }
         for (const auto module : source.construction_order)
           bind_managed_claims(module, "claim_fixed", false, reuse->second);
       }
@@ -2600,6 +2629,7 @@ public:
     // Declaration and method source links point into this exact revision.
     SourceProgram source_;
     std::vector<ModuleNames> modules_;
+    std::map<size_t, size_t> shallow_array_spares_;
     CheckedProgram declarations_;
     seed::NominalLayouts::Members members_;
     std::vector<Interpretation> interpretations_;
@@ -2612,8 +2642,10 @@ public:
     }
 
     ModuleDeclarations(SourceProgram source, std::vector<ModuleNames> modules, CheckedProgram declarations,
-                       seed::NominalLayouts::Members members, std::vector<Interpretation> interpretations)
-        : source_(std::move(source)), modules_(std::move(modules)), declarations_(std::move(declarations)),
+                       seed::NominalLayouts::Members members, std::vector<Interpretation> interpretations,
+                       std::map<size_t, size_t> shallow_array_spares)
+        : source_(std::move(source)), modules_(std::move(modules)),
+          shallow_array_spares_(std::move(shallow_array_spares)), declarations_(std::move(declarations)),
           members_(std::move(members)), interpretations_(std::move(interpretations)) {}
 
   public:
@@ -2730,7 +2762,8 @@ public:
     if (!binder.register_source_modules(source, diagnostics)) return {};
     binder.program_.nominal_defaults = std::move(binder.nominal_defaults_);
     return ModuleDeclarations{std::move(source), std::move(binder.modules_), std::move(binder.program_),
-                              std::move(binder.members_), std::move(binder.interpretations_)};
+                              std::move(binder.members_), std::move(binder.interpretations_),
+                              std::move(binder.shallow_array_spares_)};
   }
 };
 

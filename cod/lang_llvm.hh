@@ -1218,9 +1218,8 @@ class LLVMEmission {
     return b_.CreateSelect(b_.CreateICmpEQ(offset, integer(0)), null_pointer(), descriptor);
   }
 
-  llvm::Value *emit_extent_erasure(const Expression &expr, const CheckedOperation &fact, bool discard) {
-    const auto &place = *expr.children.front();
-    const bool exact = fact.operand_type.kind == Type::raw_extent;
+  llvm::Value *emit_erased_place(const Expression &place, const Type &type, const Location &at, bool discard = false) {
+    const bool exact = type.kind == Type::raw_extent;
     llvm::Value *selection, *owner = nullptr;
     if (exact) {
       selection = emit_expression(place, Projection::target, discard);
@@ -1238,15 +1237,15 @@ class LLVMEmission {
     llvm::Value *bytes;
     if (exact) {
       bytes = extent_word(selection, extent_bytes);
-    } else if (fact.operand_type.kind == Type::array) {
-      const auto &element = program_->arrays.at(fact.operand_type.identity).element;
-      const auto layout = array_storage_layout(element, expr.at);
+    } else if (type.kind == Type::array) {
+      const auto &element = program_->arrays.at(type.identity).element;
+      const auto layout = array_storage_layout(element, at);
       // The checked inline construction already established the valid count and extent.
       bytes = array_storage_bytes(array_length(selection), layout);
-    } else if (inline_aggregate_type(fact.operand_type)) {
-      bytes = graph_size(graph_target_layout(fact.operand_type), owner);
+    } else if (inline_aggregate_type(type)) {
+      bytes = graph_size(graph_target_layout(type), owner);
     } else {
-      auto *layout = inline_layout(fact.operand_type);
+      auto *layout = inline_layout(type);
       bytes = integer(module_.getDataLayout().getTypeAllocSize(layout).getFixedValue());
     }
     auto *offset = exact ? extent_word(selection, extent_offset) : regional_locator(owner, selection);
@@ -1257,6 +1256,10 @@ class LLVMEmission {
     result->addIncoming(null_pointer(), start);
     result->addIncoming(descriptor, present);
     return result;
+  }
+
+  llvm::Value *emit_extent_erasure(const Expression &expr, const CheckedOperation &fact, bool discard) {
+    return emit_erased_place(*expr.children.front(), fact.operand_type, expr.at, discard);
   }
 
   llvm::Value *emit_extent_fit(const Expression &expr, const CheckedOperation &fact, bool discard) {
@@ -5203,6 +5206,10 @@ class LLVMEmission {
     const auto &argument = call.arguments.at(index);
     if (argument.literal_bits) return emit_scalar_literal(*argument.literal_bits, argument.type);
     const auto &operand = checked_.at(&child);
+    if (argument.erase_array_extent) {
+      auto *extent = emit_erased_place(child, operand.type, child.at);
+      return reachable() ? pack_view(extent, argument.type) : nullptr;
+    }
     if ((call.callee || call.native_call) && lexical_graph_record(operand))
       implementation_gap(child.at, "passing a lexical graph record to a callable");
     if (span_header(child)) return b_.CreateInsertValue(empty_scalar(), load(span_header(child)), 0);

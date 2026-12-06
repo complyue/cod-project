@@ -208,6 +208,7 @@ export data InterfacePayload =
     RecipeBodyNominalField { binding:UInt64, projection:UInt64, record:UInt64, field:UInt64, ordinal:UInt64, } |
     RecipeBodyInitialize { field:UInt64, transfer:bool, } |
     RecipeBodyStore { binding:UInt64, field:UInt64, transfer:bool, } |
+    RecipeBodyLoanCall { definition:UInt64, } |
     RecipeBodyReturn {} |
     RecipeBodyCase { concrete:bool, } |
     RecipeBodyRange { binding:UInt64, } |
@@ -334,6 +335,7 @@ export func begins_generic_body(rows:const ModuleInterfaces in I, site:UInt64) -
         RecipeBodyLayoutReturn -> true;
         RecipeBodyCountedLayoutReturn -> true;
         RecipeBodyStore -> true;
+        RecipeBodyLoanCall -> true;
         RecipeBodyReturn -> true;
         RecipeBodyCase -> true;
         RecipeBodyRange -> true;
