@@ -185,6 +185,7 @@ data BodyCursor {
     values:UInt64,
     formals:UInt64,
     allocation:UInt64,
+    may_use_incoming_policy:bool,
     normal:bool,
     emit_operations:bool,
     operations:UInt64,
@@ -1186,6 +1187,7 @@ func prepare_body_call(rows:const ModuleInterfaces in I, count:UInt64, head:Inte
     recipe:const ModuleInterfaces in J, members:const ConcreteMembers in M, values:BodyValues in V,
     cursor:BodyCursor in C, operations:GenericBodyOperations in P, actuals:const BodyValues in A, result:BodyValue in R) -> bool
     where {const owner I, const owner J, const owner M, owner V, owner C, owner P, const owner A, owner R} {
+    (cursor.may_use_incoming_policy <- true):void;
     if (head:UInt64 >= count || rows[head].entry_count >= count - head:UInt64) return false;
     val kind <- rows[head].interface_kind;
     if (kind != ordinary_value_family_interface() && kind != callable_binding()) return false;
@@ -1441,6 +1443,7 @@ func read_nested_call(rows:const ModuleInterfaces in I, imported:const ModuleInt
     members:const ConcreteMembers in M, values:BodyValues in V, cursor:BodyCursor in C, dependencies:const GenericRecipeSites in D,
     operations:GenericBodyOperations in P, expected:NestedCallResult, result:BodyValue in R) -> bool
     where {const owner I, const owner J, const owner M, owner V, owner C, const owner D, owner P, owner R} {
+    (cursor.may_use_incoming_policy <- true):void;
     val site <- cursor.next;
     val selected <- find_recipe_dependency(dependencies, cursor, site);
     if (selected == cursor.dependency_past || !dependencies[selected].ready) return false;
@@ -2999,6 +3002,7 @@ func finish_body_loan_call(interfaces:const ModuleInterfaces in I, fields:const 
     values:BodyValues in V, cursor:BodyCursor in C, operations:GenericBodyOperations in P,
     module:UInt64, definition:UInt64, first:const BodyValue in R, second:const BodyValue in S) -> bool
     where {const owner I, const owner F, owner V, owner C, owner P, const owner R, const owner S} {
+    (cursor.may_use_incoming_policy <- true):void;
     val head <- find_interface(interfaces, cursor.type_interfaces_count, module, definition);
     if (head == (no_node()):InterfaceRow || interfaces[head].entry_count != 2:UInt64 ||
         interfaces[head].interface_kind != callable_binding() || interfaces[head].callable_kind != CheckedProcedure ||
@@ -3144,6 +3148,7 @@ func finish_body_void_return(cursor:BodyCursor in C, operations:GenericBodyOpera
 func finish_body_here_call(rows:const ModuleInterfaces in I, members:const ConcreteMembers in M, values:BodyValues in V,
     cursor:BodyCursor in C, operations:GenericBodyOperations in P, formal:UInt64, count:UInt64, input:BodyValue in B) -> bool
     where {const owner I, const owner M, owner V, owner C, owner P, owner B} {
+    (cursor.may_use_incoming_policy <- true):void;
     val header <- cursor.here_formal;
     if (header == no_node() || rows[header:InterfaceRow].declaration != formal) return false;
     val end <- case rows[header:InterfaceRow].payload of {
@@ -3255,10 +3260,12 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
                 if (raw) { (preceding_array <- cursor.values - 1:UInt64):void }
             };
             RecipeBodyCopyString { val binding <-, val owner_role <-, val source_offset <-, } -> {
+                (cursor.may_use_incoming_policy <- true):void;
                 if (!finish_body_string_copy(rows, products, fields, values, cursor, operations, input,
                     binding, owner_role, source_offset)) return false
             };
             RecipeBodyMake { val binding <-, val owner_role <-, val source_offset <-, } -> {
+                (cursor.may_use_incoming_policy <- true):void;
                 if (!finish_body_make(rows, type_interfaces, products, arrays, arguments, fields, values, cursor, managed, operations,
                     row, 0:UInt64, binding, owner_role, source_offset, 0:UInt64, 0:UInt64)) return false
             };
@@ -3267,6 +3274,7 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
                     row, claims, binding, owner_role, source_offset, line, column)) return false
             };
             RecipeBodyMakeOffer { val binding <-, val owner_role <-, val source_offset <-, val erased_owner <-, } -> {
+                (cursor.may_use_incoming_policy <- true):void;
                 if (!finish_body_make_offer(rows, type_interfaces, products, arrays, fields, values, cursor, operations, input,
                     binding, owner_role, source_offset, erased_owner)) return false
             };
@@ -3427,6 +3435,7 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
 
 export data GenericBodyPlan {
     allocation:UInt64,
+    may_use_incoming_policy:bool,
     first_operation:UInt64,
     past_operation:UInt64,
     formals:UInt64,
@@ -3478,7 +3487,7 @@ export func plan_generic_field_body(rows:const ModuleInterfaces in I, published:
     });
     ref cursor = make BodyCursor {
         published <- published; type_interfaces_count <- type_count; local_module <- local_module; first <- first; next <- body; past <- past; argument_first <- argument_first; arity <- arity; local_recipe <- local_recipe; values <- 0:UInt64; formals <- 0:UInt64; allocation <- no_node();
-        normal <- true; emit_operations <- plan.emit_operations; operations <- operation_start; slots <- 0:UInt64;
+        may_use_incoming_policy <- false; normal <- true; emit_operations <- plan.emit_operations; operations <- operation_start; slots <- 0:UInt64;
         storage_role <- no_node(); here_formal <- no_node(); dependency_first <- dependency_first; dependency_past <- dependency_past;
         function_form <- first != 0:UInt64 && (case rows[(first - 1:UInt64):InterfaceRow].payload of {
             GenericCallable { val function_form <-, } -> function_form;
@@ -3603,6 +3612,7 @@ export func plan_generic_field_body(rows:const ModuleInterfaces in I, published:
     plan.fields_past <- fields_past;
     plan.storage_role <- storage_role;
     plan.allocation <- cursor.allocation;
+    plan.may_use_incoming_policy <- cursor.may_use_incoming_policy;
     plan.first_operation <- operation_start;
     plan.past_operation <- cursor.operations;
     plan.slots <- cursor.slots;

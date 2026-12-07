@@ -314,6 +314,7 @@ export data OperandFact {
     selector_field:bool,
     scalar_backing:UInt8,
     generic_operand:GenericOperand,
+    may_use_incoming_policy:bool,
     owner_requirement:OwnerRequirement,
     passes_owner:UInt8,
     arithmetic_left_kind:UInt8,
@@ -14839,6 +14840,7 @@ array GenericBodyRequests[UInt64]:GenericBodyRequest;
 data GenericBodyContract {
     valid:bool,
     allocation_role:UInt64,
+    may_use_incoming_policy:bool,
     fields_first:UInt64,
     fields_past:UInt64,
 }
@@ -15907,6 +15909,7 @@ func apply_generic_allocations(nodes:const ExprNodes in N, links:const NameWork 
                     bodies[body].fields_first, bodies[body].fields_past))
                     return operand_problem(report, site, unsupported_generic_type())
             };
+            facts[site].may_use_incoming_policy <- bodies[body].may_use_incoming_policy;
             role <- bodies[body].allocation_role;
             if (role != no_node()) {
                 actual <- prepared_generic_owner(work.owners, work.requests[call].owners_first,
@@ -16399,7 +16402,7 @@ func complete_generic_bodies(rows:const ModuleInterfaces in I, published:UInt64,
     val choice <- no_node();
     val valid <- false;
     ref plan = make GenericBodyPlan {
-        allocation <- no_node(); first_operation <- 0:UInt64; past_operation <- 0:UInt64;
+        allocation <- no_node(); may_use_incoming_policy <- true; first_operation <- 0:UInt64; past_operation <- 0:UInt64;
         formals <- 0:UInt64; slots <- 0:UInt64; placements <- 0:UInt64; fields_past <- 0:UInt64; storage_role <- no_node();
         emit_operations <- false; fitted_result <- false; has_here <- false
     };
@@ -16420,6 +16423,7 @@ func complete_generic_bodies(rows:const ModuleInterfaces in I, published:UInt64,
             requests[site], managed, operations, fields_first, plan);
         contracts[site].valid <- valid;
         contracts[site].allocation_role <- plan.allocation;
+        contracts[site].may_use_incoming_policy <- plan.may_use_incoming_policy;
         contracts[site].fields_first <- fields_first;
         contracts[site].fields_past <- plan.fields_past;
         if (valid) { (fields_first <- plan.fields_past):void }
@@ -16435,7 +16439,7 @@ func finish_generic_calls(nodes:const ExprNodes in N, links:const NameWork in L,
            const owner Q, const owner S, owner D, owner F, owner R} {
     if (work.calls == 0:UInt64 && work.inherited_used == 0:UInt64) return true;
     ref bodies = make GenericBodyContracts(used, make GenericBodyContract {
-        valid <- false; allocation_role <- no_node();
+        valid <- false; allocation_role <- no_node(); may_use_incoming_policy <- true;
         fields_first <- 0:UInt64; fields_past <- 0:UInt64
     });
     ref selected = make GenericContractSelections(used, no_node());
@@ -16540,11 +16544,11 @@ proc finish_object_generic_calls(nodes:const ExprNodes in N, names:const NameBin
             key <- make GenericMethodKey {
                 interface_row <- no_node(); argument_first <- 0:UInt64; argument_past <- 0:UInt64
             };
-            ordinal <- no_node(); allocation <- no_node(); fields_first <- 0:UInt64; fields_past <- 0:UInt64;
+            ordinal <- no_node(); allocation <- no_node(); may_use_incoming_policy <- true; fields_first <- 0:UInt64; fields_past <- 0:UInt64;
             claims_first <- 0:UInt64; claims_past <- 0:UInt64
         };
         body <- make GenericBodyPlan {
-            allocation <- no_node(); first_operation <- 0:UInt64; past_operation <- 0:UInt64;
+            allocation <- no_node(); may_use_incoming_policy <- true; first_operation <- 0:UInt64; past_operation <- 0:UInt64;
             formals <- 0:UInt64; slots <- 0:UInt64; placements <- 0:UInt64; fields_past <- 0:UInt64; storage_role <- no_node(); emit_operations <- true; fitted_result <- false; has_here <- false
         };
         valid <- false
@@ -16614,7 +16618,7 @@ func complete_object_generic_bodies(rows:const ModuleInterfaces in I, published:
     counts:GenericObjectCounts in P)
     -> void where {const owner I, const owner J, const owner L, const owner M, const owner Q, const owner S, const owner K, owner D, const owner G, owner P} {
     ref completed = make GenericBodyPlan {
-        allocation <- no_node(); first_operation <- 0:UInt64; past_operation <- 0:UInt64;
+        allocation <- no_node(); may_use_incoming_policy <- true; first_operation <- 0:UInt64; past_operation <- 0:UInt64;
         formals <- 0:UInt64; slots <- 0:UInt64; placements <- 0:UInt64; fields_past <- 0:UInt64; storage_role <- no_node(); emit_operations <- true; fitted_result <- false; has_here <- false
     };
     val request <- no_node();
@@ -16655,6 +16659,7 @@ func complete_object_generic_bodies(rows:const ModuleInterfaces in I, published:
                 if (ready) {
                     counts.used <- completed.fields_past;
                     bodies[group].method.allocation <- completed.allocation;
+                    bodies[group].method.may_use_incoming_policy <- completed.may_use_incoming_policy;
                     bodies[group].method.fields_first <- completed.past_operation;
                     bodies[group].method.fields_past <- completed.fields_past;
                     if (requests[request].dependency_first != requests[request].dependency_past) {
@@ -16663,6 +16668,7 @@ func complete_object_generic_bodies(rows:const ModuleInterfaces in I, published:
                     };
                     counts.field_used <- counts.field_used + (completed.fields_past - completed.past_operation);
                     bodies[group].body.allocation <- completed.allocation;
+                    bodies[group].body.may_use_incoming_policy <- completed.may_use_incoming_policy;
                     bodies[group].body.first_operation <- completed.first_operation;
                     bodies[group].body.past_operation <- completed.past_operation;
                     bodies[group].body.formals <- completed.formals;
@@ -16957,6 +16963,7 @@ func apply_prepared_generic_calls(nodes:const ExprNodes in N, links:const NameWo
         if (!work.requests[call].inherited) {
             if (choice < method_count) {
                 facts[site].object_callee <- entries[choice].ordinal;
+                facts[site].may_use_incoming_policy <- entries[choice].may_use_incoming_policy;
                 role <- entries[choice].allocation;
                 if ((!work.requests[call].local || !work.requests[call].fitted) && entries[choice].fields_first != entries[choice].fields_past) {
                     work.lexical_fields <- true;
@@ -16968,6 +16975,7 @@ func apply_prepared_generic_calls(nodes:const ExprNodes in N, links:const NameWo
                 choice <- choice - method_count;
                 if (!bodies[choice].valid) return operand_problem(report, site, 168:UInt8);
                 facts[site].object_callee <- bodies[choice].method.ordinal;
+                facts[site].may_use_incoming_policy <- bodies[choice].method.may_use_incoming_policy;
                 role <- bodies[choice].method.allocation;
                 if ((!work.requests[call].local || !work.requests[call].fitted) && bodies[choice].method.fields_first != bodies[choice].method.fields_past) {
                     work.lexical_fields <- true;
@@ -21148,7 +21156,7 @@ func check_managed_claim_coverage(nodes:const ExprNodes in N, links:const NameWo
             _ -> fixed_claim != no_node() && facts[at].call_definition == fixed_claim && at < cases.size &&
                 (case cases[at] of { ReferenceRecordConstruction -> true; _ -> false })
         };
-        if (actual < used && !covered &&
+        if (actual < used && !covered && facts[at].may_use_incoming_policy &&
             (owner_parameter(nodes, actual) || region_placement_access(nodes, actual) == WritableRegionHolder)) {
             missing[at].source <- at;
             missing[at].owner <- actual;
@@ -21311,6 +21319,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         facts[at].inherited_claims_past <- no_node();
         facts[at].allocation_owner <- no_node();
         facts[at].generic_operand <- (NoGenericOperand:GenericOperand);
+        facts[at].may_use_incoming_policy <- true;
         facts[at].here_owner <- no_node();
         facts[at].owner_chain <- no_node();
         facts[at].owner_requirement <- (NoOwnerRequirement:OwnerRequirement);
