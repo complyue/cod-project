@@ -3226,6 +3226,8 @@ func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, l
     val pattern <- syntax.pattern;
     val pattern_kind <- case_pattern(nodes, state.syntax_used, pattern);
     val mirrored <- pattern_kind == SliceCaseTarget;
+    val abstract <- facts[subject].kind == abstract_root_loan();
+    val concrete <- abstract && pattern_kind == ReferenceCaseTarget;
     val selector <- selector_abstraction(facts[subject].kind) && pattern < state.syntax_used && selector_value(facts[pattern].kind);
     ref slice = make SliceCaseSites {
         start <- no_node(); stop <- no_node(); step <- no_node(); supplied <- 0:UInt8; stop_inclusive <- false
@@ -3234,12 +3236,12 @@ func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, l
         (plan.diagnostic <- invalid_native_module()):void;
         return
     };
-    val loads_target <- !mirrored && !selector && case_loads_discriminator(facts, arm) &&
+    val loads_target <- !mirrored && !selector && !abstract && case_loads_discriminator(facts, arm) &&
         (facts[subject].reception != independent_value() || facts[subject].kind == independent_sum_bits());
     val test_presence <- loads_target && case_discriminator_may_be_absent(facts, arm);
     val next <- if (mode != misses_case_arm() || test_presence) { new_block(plan) } else { no_node() };
     val discriminator <- slot(subject);
-    if (selection != no_node()) {
+    if (selection != no_node() && !abstract) {
         emit(code, plan, copy_word(), slot(subject), selection);
         val controller <- direct_record_controller(facts, code, plan, state, subject);
         val extent <- if (placed_word_loan(facts, subject)) { 8:UInt64 } else { 1:UInt64 };
@@ -3275,13 +3277,19 @@ func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, l
             test_mirrored_slice(facts, code, plan, state, subject, slice, matched, next)
         } else { if (selector) {
             test_selector_member(facts, code, plan, state, slot(subject), pattern, matched, next);
+        } else { if (concrete) {
+            val expected <- new_slot(plan);
+            val same <- new_slot(plan);
+            command(code, plan, concrete_type_word(), expected, facts[pattern].identity_module, facts[pattern].identity, 0:UInt64);
+            command(code, plan, compare_words(), same, slot(subject), expected, equal_words());
+            command(code, plan, branch_equal(), same, 1:UInt64, matched, next)
         } else { if (pattern_kind == NullCaseTarget || direct_case_receiver(pattern_kind)) {
             val absent <- if (pattern_kind == NullCaseTarget) { matched } else { next };
             val present <- if (pattern_kind == NullCaseTarget) { next } else { matched };
             command(code, plan, branch_on_flow_flag(), state.case_present_flag, 0:UInt64, absent, present);
         } else {
             command(code, plan, branch_equal(), discriminator, facts[pattern].value_bits, matched, next);
-        } } };
+        } } } };
         position(code, plan, state, matched);
     } else {};
     if (mirrored) {
@@ -3292,6 +3300,8 @@ func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, l
         val kind <- facts[pattern].kind;
         emit(code, plan, allocate_words(), slot(pattern), selector_value_words(kind));
         copy_selector_words(code, plan, slot(pattern), slot(subject), kind)
+    } else { if (concrete) {
+        emit(code, plan, copy_word(), slot(pattern), selection)
     } else { if (pattern_kind == ReferenceCaseTarget || pattern_kind == RawExtentCaseTarget) {
         if (lexical_record_projection(facts, state, subject)) {
             plan.node <- pattern;
@@ -3310,7 +3320,7 @@ func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, l
                 read_case_place(facts, code, plan, state, slot(pattern), subject, pattern)
             }
         }
-    } } };
+    } } } };
     receive_case_fields(facts, state, code, plan, subject, pattern);
     val guard <- syntax.guard;
     if (guard != no_node()) {
@@ -3418,7 +3428,15 @@ func lower_case(nodes:const ExprNodes in N, names:const NameBindings in B, links
     # A declined guard can move the subject before the next arm.
     val selection <- no_node();
     val owner_site <- facts[subject].owner;
-    if (facts[subject].kind == source_sum_target() || facts[subject].kind == source_product_loan() ||
+    if (facts[subject].kind == abstract_root_loan()) {
+        val abstract_owner <- record_controller(facts, code, plan, state, owner_site);
+        if (abstract_owner == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+        val width <- new_slot(plan);
+        command(code, plan, graph_width(), width, abstract_owner, 0:UInt64, 0:UInt64);
+        selection <- new_slot(plan);
+        access_graph_edge(code, plan, state, width, slot(subject), selection, false);
+        (emit(code, plan, copy_word(), slot(subject), descriptor_load(code, plan, slot(subject), 1:UInt64))):void
+    } else { if (facts[subject].kind == source_sum_target() || facts[subject].kind == source_product_loan() ||
         placed_word_loan(facts, subject)) {
         val controller <- direct_record_controller(facts, code, plan, state, subject);
         if (controller != no_node() || incoming_storage_view(facts, owner_site) != no_node()) {
@@ -3430,7 +3448,7 @@ func lower_case(nodes:const ExprNodes in N, names:const NameBindings in B, links
                 (nullable_storage_address_from(facts, code, plan, state, owner_site, controller, selection, 1:UInt64, true)):void
             }
         }
-    };
+    } };
     val outer_index <- state.case_index;
     val outer_join <- state.case_join;
     val outer_arm <- state.case_arm;
@@ -4127,6 +4145,7 @@ func retained_region_extent(nodes:const ExprNodes in N, facts:const OperandFacts
         if (record_bytes != 0:UInt64) return record_bytes
     };
     if (region_controller(state, owner_site) == no_node() && incoming_storage_view(facts, owner_site) == no_node()) return 0:UInt64;
+    if (facts[at].kind == generic_member_loan()) return 1:UInt64;
     if (at < state.here.size && state.here[at].captured_slot) return 0:UInt64;
     if (immutable_text_kind(facts[at].kind) && region_controller(state, owner_site) != no_node()) return 8:UInt64;
     val input <- ungrouped(nodes, state.syntax_revision, state.syntax_used, binding.initializer);
@@ -4157,7 +4176,6 @@ func retained_region_extent(nodes:const ExprNodes in N, facts:const OperandFacts
         }
     };
     val kind <- facts[at].kind;
-    if (kind == generic_member_loan()) return 1:UInt64;
     if (kind != source_product_loan()) return 0:UInt64;
     return case state.aggregates[input] of {
         ConstructReferenceRecord { val owner <- owner_site, val words <-, val size32 <-, } | owner == owner_site ->
@@ -5144,8 +5162,15 @@ func install_construction_manager(facts:const OperandFacts in F,
         position(code, plan, state, ready);
         return
     };
-    command(code, plan, region_locator(), manager, controller, slot(reuser), 0:UInt64);
-    command(code, plan, concrete_type_word(), discriminator, facts[reuser].identity_module, facts[reuser].identity, 0:UInt64);
+    if (facts[reuser].kind == abstract_root_loan()) {
+        val width <- new_slot(plan);
+        command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
+        access_graph_edge(code, plan, state, width, slot(reuser), manager, false);
+        emit(code, plan, copy_word(), discriminator, descriptor_load(code, plan, slot(reuser), 1:UInt64))
+    } else {
+        command(code, plan, region_locator(), manager, controller, slot(reuser), 0:UInt64);
+        command(code, plan, concrete_type_word(), discriminator, facts[reuser].identity_module, facts[reuser].identity, 0:UInt64)
+    };
     command(code, plan, install_manager(), saved, controller, manager, discriminator)
 }
 
@@ -5178,8 +5203,9 @@ func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, link
     val abandoned <- new_block(plan);
     state.exception_target <- abandoned;
     state.actor_target <- abandoned;
+    val direct_claim <- if (facts[at].inherited_claims_first == no_node()) { claim } else { no_node() };
     lower_array_storage(nodes, names, links, interfaces, facts, sites, code, plan, state, at,
-        length, fill, words, layout, packed_byte, c_layout, claim, manager, controller, view);
+        length, fill, words, layout, packed_byte, c_layout, direct_claim, manager, controller, view);
     close_manager_scope(code, plan, state, controller, saved, abandoned, outer_failure, outer_actor, fresh)
 }
 
@@ -8518,14 +8544,20 @@ func read_record_formal(facts:const OperandFacts in F, code:NativeCommands in C,
     state:LoweringState in R, at:UInt64, formal:UInt64) -> void
     where {const owner F, owner C, owner P, owner R} {
     emit(code, plan, copy_word(), slot(at), slot(formal));
-    if (facts[formal].kind != generic_member_loan()) return;
+    if (facts[formal].kind == generic_member_loan()) {
+        resolve_received_product(facts, code, plan, state, at, formal)
+    }
+}
+
+func resolve_received_product(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
+    state:LoweringState in R, at:UInt64, formal:UInt64) -> void
+    where {const owner F, owner C, owner P, owner R} {
     case state.aggregates[formal] of {
         ReceiveBackedProduct { val size32 <-, val size64 <-, } -> {
             resolve_storage_range(facts, code, plan, state, facts[formal].owner, slot(at), size32, size64)
         };
         _ -> { (plan.diagnostic <- invalid_native_module()):void }
-    };
-    return
+    }
 }
 
 func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
@@ -8599,6 +8631,10 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (captured != no_node()) {
         val read <- if (facts[at].reception == local_place()) { copy_word() } else { load_target() };
         emit(code, plan, read, slot(at), captured);
+        if (facts[at].kind == generic_member_loan()) {
+            resolve_received_product(facts, code, plan, state, at, facts[declaration].selection);
+            return
+        };
         if (facts[at].kind == source_array_loan() &&
             (regional_here_slot(state, declaration) || names[at].kind == local_binding())) {
             resolve_storage_address(facts, code, plan, state, facts[declaration].owner, slot(at), 16:UInt64)

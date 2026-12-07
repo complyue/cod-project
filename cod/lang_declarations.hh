@@ -209,7 +209,9 @@ class ModuleBinder {
     if (method && binder(*method, type)) return type;
     if (type.kind == Type::named && !type.target) {
       if (const auto found = module_names().types.find(type.name); found != module_names().types.end()) {
-        if (type.parameters.empty()) return apply_element_mode(found->second, type.element_mode);
+        const bool placement_only = found->second.kind == Type::product_template &&
+            program_.type_family(found->second).type_parameters.empty();
+        if (type.parameters.empty() && !placement_only) return apply_element_mode(found->second, type.element_mode);
         if (nominal_template(found->second)) {
           auto application = found->second;
           application.kind = application_kind(application.kind);
@@ -1451,9 +1453,8 @@ class ModuleBinder {
     const auto first_array = program_.arrays.size();
     const auto first_sum = program_.sums.size();
     for (const auto &form : source.forms()) {
-      if (form->placement_owner && (form->kind != Form::Kind::data || form->type_parameters.empty() ||
-                                   form->c_data))
-        implementation_gap(form->placement_owner->at, "structural owner requirements outside ordinary generic products");
+      if (form->placement_owner && (form->kind != Form::Kind::data || form->c_data))
+        implementation_gap(form->placement_owner->at, "structural owner requirements outside CoD product data");
       if (form->kind == Form::Kind::sum_data) {
         register_sum_type(*form);
         continue;
@@ -1468,7 +1469,7 @@ class ModuleBinder {
       }
       const bool marker = form->kind == Form::Kind::native_handle_type;
       if (!product && !array && !marker && form->kind != Form::Kind::region_definition) continue;
-      if (product && !form->type_parameters.empty()) {
+      if (product && (!form->type_parameters.empty() || form->placement_owner)) {
         const Type type{Type::product_template, form->name, program_.product_templates.size()};
         if (!module_names().types.emplace(form->name, type).second)
           fail(form->at, "duplicate type binding '" + form->name + "'");

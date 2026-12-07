@@ -10,6 +10,7 @@ using "./GenericTypes.cod" { ConcreteMembers, ArrayMember, matches_member_applic
 using "./NameResolution.cod" { unsupported_generic_type, generic_extension };
 using "./NameResolution.cod" closed_product_binding;
 using "./../graph/ModuleExportStorage.cod" { closed_member_term_interface, InterfacePayload { ClosedMemberTerm } };
+using "./NameResolution.cod" placement_only_product;
 using "./../graph/ModuleExportStorage.cod" {
     begins_generic_body, GenericMethodExit { NullMethodResult, FieldOperationsBody }, RecipeResultMode { FittedRecipe },
     InterfacePayload { GenericCallable, RecipeResult, RecipeFormal, RecipeBuiltin, RecipeNominal, RecipeOwner, RecipeReturnNull },
@@ -120,7 +121,7 @@ using "./../graph/ModuleExports.cod" {
     niladic_void_procedure_symbol_shape, u64_symbol_shape, enum_symbol_shape, scalar_symbol_shape,
     CheckedSelections, CheckedSelection { SelectedResource }, StagedExportNames, StagedExportUses, SelectionSpelling { SourceSpelling, GraphSpelling },
     checked_selection_site, project_public_import, same_selection_spelling,
-    generic_product_export, generic_array_export, generic_abstract_export, generic_callable_export, brand_export, region_schema_export,
+    generic_product_export, placement_only_product_shape, generic_array_export, generic_abstract_export, generic_callable_export, brand_export, region_schema_export,
 };
 using "./../graph/ModuleExportStorage.cod" FamilyMembership {
     UnprovedMembership, PromiseOnly, FixedMethods, VariadicMethod
@@ -2706,7 +2707,7 @@ func prepare_ordinary_array_construction(nodes:const ExprNodes in N, names:const
     selected:const SelectedExports in E, contracts:const ModuleInterfaces in C, published:UInt64,
     aggregate:const AggregateFacts in A, work:const NameWork in W, views:SuppliedViews in V,
     at:UInt64, used:UInt64, revision:UInt64, inputs:const ArrayConstructionInputs in S, reuser:UInt64,
-    report:NativeDeclarationResult in R) -> bool
+    claim:UInt64, report:NativeDeclarationResult in R) -> bool
     where {const owner N, const owner B, const owner E, const owner C, const owner A, const owner W,
            owner V, const owner S, owner R} {
     val requested <- inputs.requested;
@@ -2757,7 +2758,7 @@ func prepare_ordinary_array_construction(nodes:const ExprNodes in N, names:const
         c_record <- kind == record_type() && declared_c_layout(aggregate, contracts, published, element_module, element_identity);
         index_module <- index.defining_module;
         index_identity <- index.identity;
-        index_backing <- index.backing; reuser <- reuser; claim <- no_node();
+        index_backing <- index.backing; reuser <- reuser; claim <- claim;
         generic_claim <- false
     };
     return true
@@ -2856,26 +2857,25 @@ func prepare_source_array_construction(nodes:const ExprNodes in N, names:const N
         return false;
     val requested <- inputs.requested;
     val fresh <- reuser != no_node() && names[reuser].kind == fresh_policy_binding();
+    val claim <- no_node();
     if (reuser != no_node() && !fresh) {
-        val claim <- managed_vector_claim(views, used - 1:UInt64);
-        if (claim == no_node() || !array_application_binding(names[requested].kind)) {
+        claim <- managed_vector_claim(views, used - 1:UInt64);
+        if (claim == no_node()) {
             reject_declaration(report, reuser, unsupported_ordinary_construction());
             return false
         };
-        # An open array application belongs to the defining generic recipe.
-        # The selected member is available only at specialization.
-        if (names[requested].kind == applied_array_binding()) return true;
-        (views[at] <- make PendingManagedArrayConstruction { inputs <- inputs; reuser <- reuser; claim <- claim }):void;
-        return true
     };
     if (array_application_binding(names[requested].kind)) {
-        if (fresh) {
-            (views[at] <- make PendingManagedArrayConstruction { inputs <- inputs; reuser <- reuser; claim <- no_node() }):void
+        # An open managed array application belongs to the defining generic recipe.
+        # The selected member is available only at specialization.
+        if (claim != no_node() && names[requested].kind == applied_array_binding()) return true;
+        if (reuser != no_node()) {
+            (views[at] <- make PendingManagedArrayConstruction { inputs <- inputs; reuser <- reuser; claim <- claim }):void
         } else { (views[at] <- make PendingArrayConstruction { inputs <- inputs }):void };
         return true
     };
     return prepare_ordinary_array_construction(nodes, names, selected, contracts, published,
-        aggregate, work, views, at, used, revision, inputs, reuser, report)
+        aggregate, work, views, at, used, revision, inputs, reuser, claim, report)
 }
 
 func inspect_array_source(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
@@ -9613,6 +9613,9 @@ func publish_declaration(nodes:const ExprNodes in N, names:const NameBindings in
         return true
     };
     if (generic_type_binding(kind)) {
+        if (placement_only_product(nodes, target, used, revision)) {
+            (exports[at:ExportRow].shape <- placement_only_product_shape()):void
+        };
         exports[at:ExportRow].kind <- if (kind == generic_array_binding()) { generic_array_export() } else {
             if (kind == generic_abstract_binding()) { generic_abstract_export() } else { generic_product_export() }
         };

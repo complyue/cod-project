@@ -133,7 +133,7 @@ using "./../graph/ModuleExports.cod" {
     find_selected_name, checked_lexical_selection_kind, project_checked_resource, symbol_export,
     array_export, enum_export, sum_export, abstract_type_export, nominal_exception_export,
     native_handle_export, scalar_type_export, brand_export, permits_module_family_extension,
-    generic_product_export, generic_array_export, generic_abstract_export, region_schema_export, host_arguments_export,
+    generic_product_export, placement_only_product_shape, generic_array_export, generic_abstract_export, region_schema_export, host_arguments_export,
     host_executable_export, host_launch_dir_export, host_entry_module_path_export, host_launcher_executable_export,
     host_entry_module_dir_export, host_project_root_export,
 };
@@ -220,6 +220,7 @@ export data NameWorkSlot {
     receiver_import:ReceiverImportCheck,
     module_kind:UInt8,
     module_scalar:UInt8,
+    module_shape:UInt8,
     case_schema_prepared:bool,
     sum_loan_formals:bool,
     value_product_signature:bool,
@@ -1013,6 +1014,7 @@ export func project_module_selection_candidates(
         work[at].module_selection <- no_node();
         work[at].module_kind <- 0:UInt8;
         work[at].module_scalar <- 0:UInt8;
+        work[at].module_shape <- 0:UInt8;
         if (contains_name_syntax(nodes, tree.used, at)) {
             if (!contains_projected) {
                 contains <- find_selected_literal_name(selections, selected_used, tree.revision,
@@ -1062,15 +1064,16 @@ export func project_module_selection_candidates(
                     if (kind == 0:UInt8) return at;
                     work[at].module_selection <- candidate;
                     work[at].module_kind <- kind;
-                    if (kind == scalar_type_export()) {
-                        case selections[candidate] of {
-                            SelectedResource { val shape <-, val origin <- defining_module, val identity <-, } -> {
+                    case selections[candidate] of {
+                        SelectedResource { val shape <-, val origin <- defining_module, val identity <-, } -> {
+                            work[at].module_shape <- shape;
+                            if (kind == scalar_type_export()) {
                                 scalar_identity <- shape;
                                 if (origin != 0:UInt64 || identity != scalar_identity || !builtin_type_kind(shape)) return at;
                                 (work[at].module_scalar <- shape):void
-                            };
-                            (_) -> { return at; };
-                        }
+                            }
+                        };
+                        _ -> { return at }
                     }
                 }
             } }
@@ -1714,6 +1717,26 @@ func resolve_template_application(source:const SourceBytes in S, nodes:const Exp
     }
 }
 
+export func placement_only_product(nodes:const ExprNodes in N, declaration:UInt64, used:UInt64, revision:UInt64)
+    -> bool where {const owner N} {
+    ref product = make GenericProductSites {
+        name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node(); parent_type <- no_node()
+    };
+    return inspect_generic_product(nodes, revision, used, declaration, product) &&
+        product.parameters == no_node() && product.owner_constraint != no_node()
+}
+
+export func bound_type_application(nodes:const ExprNodes in N, names:const NameBindings in B,
+    revision:UInt64, used:UInt64, marker:UInt64, application:TypeApplicationSites in A)
+    -> bool where {const owner N, const owner B, owner A} {
+    if (inspect_type_application(nodes, revision, used, marker, application)) return true;
+    if (marker >= used || marker >= names.size || names[marker].kind != closed_product_binding() ||
+        name_syntax(nodes, used, marker) != OrdinaryName) return false;
+    application.name <- marker;
+    application.arguments <- no_node();
+    return true
+}
+
 func resolve_type_name(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
                         work:const NameWork in W, state:NameState in R, name:UInt64) -> void
     where {const owner S, const owner N, owner B, const owner W, owner R} {
@@ -1764,7 +1787,11 @@ func resolve_type_reference(source:const SourceBytes in S, nodes:const ExprNodes
             return
         };
         if (generic_type_export(work[name].module_kind)) {
-            reject_name(state, name, missing_type_arguments());
+            if (work[name].module_kind == generic_product_export() && work[name].module_shape == placement_only_product_shape() &&
+                select_on_lexical_miss(bindings, work, state, name, SelectedGenericType:ModuleNameUse, false)) {
+                bindings[name].kind <- closed_product_binding();
+                (state.has_closed_application <- true):void
+            } else { reject_name(state, name, missing_type_arguments()) };
             return
         };
         if (select_on_lexical_miss(bindings, work, state, name, (SelectedType:ModuleNameUse), false)) {
@@ -1780,6 +1807,14 @@ func resolve_type_reference(source:const SourceBytes in S, nodes:const ExprNodes
     };
     if (kind == ordinary_selection() && work[declaration].module_scalar != 0:UInt8) {
         remember(bindings, name, declaration, work[declaration].module_scalar);
+        return
+    };
+    if ((kind == generic_product_binding() &&
+            placement_only_product(nodes, declaration, state.syntax_used, state.syntax_revision)) ||
+        (kind == ordinary_selection() && work[declaration].module_kind == generic_product_export() &&
+            work[declaration].module_shape == placement_only_product_shape())) {
+        remember(bindings, name, declaration, closed_product_binding());
+        state.has_closed_application <- true;
         return
     };
     if (generic_type_binding(kind) ||
@@ -4862,6 +4897,7 @@ func register_selection(source:const SourceBytes in S, nodes:const ExprNodes in 
     where {const owner S, const owner N, owner B, const owner E, owner W, owner R, const owner Q} {
     if (selection.mode == ReexportResource) return;
     work[form].module_kind <- selected[form:AstRow].kind;
+    work[form].module_shape <- selected[form:AstRow].shape;
     work[form].module_scalar <- if (selected[form:AstRow].kind == scalar_type_export()) {
         (selected[form:AstRow].shape)
     } else { 0:UInt8 };
@@ -4941,7 +4977,7 @@ func register_module(source:const SourceBytes in S, nodes:const ExprNodes in N, 
             };
             declare_module_name(source, nodes, bindings, work, state, declaration.name, form, kind);
             if (generic_type_binding(kind) || kind == record_type() || kind == sum_type() ||
-                kind == enum_type() || kind == numeric_brand_type()) {
+                kind == array_type() || kind == enum_type() || kind == numeric_brand_type()) {
                 remember(bindings, form, form, kind)
             }
         };
@@ -6922,8 +6958,7 @@ func bind_generic_product_fields(source:const SourceBytes in S, nodes:const Expr
         parameters <- no_node(); name <- no_node(); schema <- no_node(); readonly <- false
     };
     if (product.owner_constraint != no_node()) {
-        if (!inspect_structural_owner(nodes, state.syntax_revision, state.syntax_used, product.owner_constraint, owner_requirement) ||
-            product.parameters == no_node()) {
+        if (!inspect_structural_owner(nodes, state.syntax_revision, state.syntax_used, product.owner_constraint, owner_requirement)) {
             reject_name(state, product.owner_constraint, unsupported_structural_owner());
             return
         };

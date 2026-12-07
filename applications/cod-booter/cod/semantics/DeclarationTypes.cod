@@ -1,3 +1,4 @@
+using "./../graph/ModuleExports.cod" { generic_product_export, placement_only_product_shape };
 using "./NameResolution.cod" { type_parameter_binding, applied_product_binding };
 using "./../NativeLLVM.cod" llvm_decimal_bits;
 using "./../syntax/ParserStorage.cod" ExprPayload { DecimalLiteral };
@@ -74,16 +75,25 @@ using "./../graph/ModuleExportStorage.cod" {
 using "./AggregateSchemas.cod" AggregateFacts;
 using "./ExceptionTypes.cod" { selected_exception_parent, exception_payload_width };
 
+func selected_type_identity(names:const NameBindings in B, selected:const SelectedExports in E, marker:UInt64)
+    -> bool where {const owner B, const owner E} {
+    val declaration <- names[marker].declaration;
+    return names[marker].kind == ordinary_selection() ||
+        (names[marker].kind == closed_product_binding() && declaration < selected.size &&
+            selected[declaration:AstRow].kind == generic_product_export() &&
+            selected[declaration:AstRow].shape == placement_only_product_shape())
+}
+
 export func type_module(names:const NameBindings in B, selected:const SelectedExports in E,
                         marker:UInt64, current_module:UInt64) -> UInt64 where {const owner B, const owner E} {
-    if (names[marker].kind == ordinary_selection()) return selected[names[marker].declaration:AstRow].origin_module;
+    if (selected_type_identity(names, selected, marker)) return selected[names[marker].declaration:AstRow].origin_module;
     return current_module;
 }
 
 export func type_identity(names:const NameBindings in B, selected:const SelectedExports in E,
                           marker:UInt64) -> UInt64 where {const owner B, const owner E} {
     val declaration <- names[marker].declaration;
-    if (names[marker].kind == ordinary_selection()) return selected[declaration:AstRow].identity;
+    if (selected_type_identity(names, selected, marker)) return selected[declaration:AstRow].identity;
     return declaration;
 }
 

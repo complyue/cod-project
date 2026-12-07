@@ -335,6 +335,7 @@ export func abstract_type_export() -> UInt8 { return 136:UInt8; }
 export func lexical_builder_export() -> UInt8 { return 137:UInt8; }
 export func scalar_type_export() -> UInt8 { return 138:UInt8; }
 export func generic_product_export() -> UInt8 { return 139:UInt8; }
+export func placement_only_product_shape() -> UInt8 { return 1:UInt8 }
 export func generic_callable_export() -> UInt8 { return 140:UInt8; }
 export func brand_export() -> UInt8 { return 141:UInt8 }
 export func generic_array_export() -> UInt8 { return 142:UInt8 }

@@ -59,10 +59,12 @@ func read_nominal(names:const NameBindings in B, schemas:const AggregateFacts in
     val kind <- 0:UInt8;
     val storage <- (UnprovedAggregate:AggregateStorage);
     if (module == ranges.module) {
-        if (declaration >= schemas.size || declaration >= names.size ||
-            names[declaration].declaration != declaration) return false;
+        if (declaration >= names.size || names[declaration].declaration != declaration) return false;
         kind <- names[declaration].kind;
-        (storage <- schemas[declaration].storage):void
+        if (kind != array_type()) {
+            if (declaration >= schemas.size) return false;
+            (storage <- schemas[declaration].storage):void
+        }
     } else {
         val row <- (find_interface(imported, ranges.imported_count, module, declaration)):UInt64;
         if (row == no_node()) return false;
@@ -70,10 +72,10 @@ func read_nominal(names:const NameBindings in B, schemas:const AggregateFacts in
         (storage <- imported[row:InterfaceRow].aggregate_storage):void
     };
     if (kind != enum_type() && kind != numeric_brand_type() && kind != sum_type() && kind != record_type() &&
-        kind != abstract_type_binding()) return false;
+        kind != abstract_type_binding() && kind != array_type()) return false;
     if ((kind == sum_type() || kind == record_type()) &&
         storage != CoDBitsAggregate && storage != CLayoutBitsRecord && storage != NonBitsAggregate) return false;
-    result.category <- if (storage == NonBitsAggregate || kind == abstract_type_binding()) {
+    result.category <- if (storage == NonBitsAggregate || kind == abstract_type_binding() || kind == array_type()) {
         (NonBitsNominal:TypeCategory)
     } else { (BitsNominal:TypeCategory) };
     result.type_kind <- kind;
@@ -694,8 +696,8 @@ func read_type(names:const NameBindings in B, schemas:const AggregateFacts in A,
                 if (arity == no_node() || arguments < required || arguments > arity) return false
             };
             first <- layouts.argument_count;
-            if (arity == 0:UInt64 || arity > members.arguments.size - first) {
-                (layouts.exhausted <- arity != 0:UInt64):void;
+            if (arity > members.arguments.size - first) {
+                (layouts.exhausted <- true):void;
                 return false
             };
             layouts.argument_count <- first + arity;
