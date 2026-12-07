@@ -2526,7 +2526,6 @@ data ModuleBindingWorkspace {
     interface_allowance:UInt64,
     bundled_managed_vector:bool,
     reuse_module:UInt64,
-    bundled_path:BundledPathModule,
     const ref facts:OperandFacts,
     const ref owners:CallOwners,
     const ref sites:CompletionSites,
@@ -2675,7 +2674,7 @@ func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameB
 proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in S,
                        handle diagnostic:DiagnosticDestination in D, nodes:const ExprNodes in F,
                        selected:SelectedExports in F, progress:ModuleProgressRows in F,
-                       workspace:ModuleBindingWorkspace in W,
+                       workspace:ModuleBindingWorkspace in W, bundled_path:BundledPathModule,
                        ref var commands:NativeCommands in W, ordinary_capacity:UInt64,
                        ref var staged_interfaces:ModuleInterfaces in W,
                        ref var generic_bodies:GenericObjectBodies in W, ref var generic_operations:GenericBodyOperations in W, ref var generic_arguments:TypeKeys in W,
@@ -2773,7 +2772,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     if (!bind_graph_names(source, nodes, spellings, spelling_size, checked_selections, checked_used,
                           published_interfaces, interface_count, selected, names, work,
                           aggregate_facts, views, result, native, structural, workspace.bundled_managed_vector,
-                          workspace.reuse_module, workspace.bundled_path, recovery)) {
+                          workspace.reuse_module, bundled_path, recovery)) {
         if (recovery.count != 0:UInt64) {
             val reported <- report_product_type_failures(source, lines, diagnostic, nodes, work,
                 recovery, used, keys, key_first, key_past, run);
@@ -2797,7 +2796,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         if (native && rejected_unsupported_declaration(result)) return FormUnsupported;
         return Rejected;
     } else {};
-    if (workspace.bundled_path == (BundledPathOperations:BundledPathModule)) {
+    if (bundled_path == (BundledPathOperations:BundledPathModule)) {
         (result.path_default_site <- bundled_path_default_site(source, nodes, work, views, result.frontend.tree)):void
     };
     val interface_allowance <- workspace.interface_allowance;
@@ -4133,13 +4132,13 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             interface_allowance <- interface_allowance; facts = facts;
             bundled_managed_vector <- matches_managed_vector_module(packages, graph_bytes, key_first, key_past);
             reuse_module <- packages.reuse_module_id;
-            bundled_path <- if (matches_host_path_module(packages, graph_bytes, key_first, key_past)) {
-                BundledPathOperations:BundledPathModule
-            } else { if (matches_path_component_module(packages, graph_bytes, key_first, key_past)) {
-                BundledPathComponents:BundledPathModule
-            } else { OtherPathModule:BundledPathModule } };
             owners = owners; sites = sites;
         };
+        val bundled_path <- if (matches_host_path_module(packages, graph_bytes, key_first, key_past)) {
+            BundledPathOperations:BundledPathModule
+        } else { if (matches_path_component_module(packages, graph_bytes, key_first, key_past)) {
+            BundledPathComponents:BundledPathModule
+        } else { OtherPathModule:BundledPathModule } };
         const ref checked_methods = objects.methods;
         const val method_count <- objects.method_used;
         const ref published_fields = objects.method_fields;
@@ -4150,7 +4149,8 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
         const val dbmr_schema_used <- objects.dbmr_schema_used;
         const ref target_layouts = target;
         val bound <- with_source(opened) (source, lines) => {
-            continue bind_graph_module(source, lines, diagnostic, nodes, selected, progress, binding_workspace, staged_commands, command_allowance,
+            continue bind_graph_module(source, lines, diagnostic, nodes, selected, progress, binding_workspace, bundled_path,
+                staged_commands, command_allowance,
                 staged_interfaces, generic_bodies, generic_operations, generic_arguments, generic_counts, generic_units, checked_methods, method_count, published_arguments, published_fields,
                 builtin_spellings, builtins, graph_bytes, exports, spelling_size, export_count,
                 index.visits, visit_count, units, initializers, initializer_used, dbmr_schemas, dbmr_schema_used,
