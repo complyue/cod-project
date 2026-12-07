@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07 — Preserve row types in shared slice readers
+
+<a id="k-shared-slice-readers-20261207"></a>
+**K-SHARED-SLICE-READERS-20261207.** One shared arm receives `SheetRow` and `ArchiveRow` from builtin Slice values and calls the corresponding ordinary row methods. Linked local, imported and re-exported readers return 117229 with either bounds setting. A library-defined finite-bits selector reaches its typed arm and forwards through `AxisSelector`. It returns 17129 while another conformer with the same layout reaches fallback. A matching third row type fails at checking and preserves the preceding object. The booter builds and links its full CoD source on an 8 MiB stack. The resulting compiler repeats the selector checks and runs the hosted reader. [Checked profile](applications/cod-booter/docs/CompilerPipeline.md#shared-slice-readers) · [Matched fields](design/RangedForAndGenerators.md#matching-a-slice-in-a-case-arm)
+
 ## 2026-12-07 — Reuse storage in the compiler’s string table
 
 <a id="k-compiler-string-table-reuse-20261207"></a>
