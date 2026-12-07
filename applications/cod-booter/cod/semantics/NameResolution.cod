@@ -271,6 +271,7 @@ export data NameWorkSlot {
     next:UInt64,
     next_method:UInt64,
     first_promise:UInt64,
+    recipe_callee:bool,
     next_promise:UInt64,
     imported_interface:InterfaceRow,
     imported_type_module:UInt64,
@@ -1854,6 +1855,7 @@ func link_entries(nodes:const ExprNodes in N, work:NameWork in W, revision:UInt6
         work[at].receiver_import <- NoReceiverCallables;
         work[at].next_method <- no_node();
         work[at].first_promise <- no_node();
+        work[at].recipe_callee <- false;
         work[at].next_promise <- no_node();
         work[at].case_schema_prepared <- false;
         work[at].declaring_sum <- no_node();

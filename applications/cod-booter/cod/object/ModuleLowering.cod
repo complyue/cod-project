@@ -78,7 +78,7 @@ using "./../semantics/GenericBodyChecking.cod" {
     GenericPlace, GenericWord, GenericIndexedPlace, GenericElementSource,
     GenericElementSource { IndexedElementSource, BorrowedElementSource },
     GenericObjectBodies, GenericBodyOperations, GenericManagedProduct, GenericBodyOperation { NoGenericOperation,
-        AllocateGenericProduct, AllocateGenericRecord, TransferGenericOffer, EraseGenericArray, LoadGenericRecordPointer, StoreGenericRecordPointer, RetainGenericLoan, ConstructGenericManagedArray, ConstructGenericManagedProduct, ManagedClaimChoice, BindGenericPointer, InvokeGenericLoanCall, InvokeGenericFamily, TransferGenericValue, AccessGenericOffer, ReadGenericControlWord, SaveGenericWord, RaiseGenericBounds, RunGenericRange, WriteGenericElement, ReturnGenericElement, SelectGenericComparison, SelectGenericPointer, SelectGenericFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericWord, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
+        AllocateGenericProduct, AllocateGenericRecord, TransferGenericOffer, EraseGenericArray, LoadGenericRecordPointer, StoreGenericRecordPointer, RetainGenericLoan, ConstructGenericManagedArray, ConstructGenericManagedProduct, ManagedClaimChoice, BindGenericPointer, InvokeGenericLoanCall, InvokeGenericFamily, GenericFamilyArgument, TransferGenericValue, AccessGenericOffer, ReadGenericControlWord, SaveGenericWord, RaiseGenericBounds, RunGenericRange, WriteGenericElement, ReturnGenericElement, SelectGenericComparison, SelectGenericPointer, SelectGenericFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericWord, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
     },
 };
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFacts;
@@ -6771,7 +6771,7 @@ func lower_generic_place(code:NativeCommands in C, plan:NativePlan in P, state:L
     if (place.offset == no_node()) return base;
     val field <- new_slot(plan);
     if (place.indirect && (place.nullable || place.required_reference_extent != 0:UInt64)) {
-        val extent <- if (place.nullable) { 1:UInt64 } else { (place.required_reference_extent) };
+        val extent <- if (place.required_reference_extent == 0:UInt64) { 1:UInt64 } else { (place.required_reference_extent) };
         access_record_reference(code, plan, state, base, field, no_node(), controller,
             place.offset, place.offset32, place.offset64, extent, extent, extent, place.nullable);
         return field
@@ -7391,6 +7391,7 @@ func lower_generic_loan_call(code:NativeCommands in C, plan:NativePlan in P, sta
 }
 
 data GenericPreparedArgument { word:UInt64, view:UInt64, }
+array GenericPreparedArguments[UInt64]:GenericPreparedArgument;
 
 func prepare_generic_call_argument(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
     frame:const GenericFrame in F, argument:const GenericCallArgument in A, prepared:GenericPreparedArgument in B) -> void
@@ -7408,17 +7409,23 @@ func prepare_generic_call_argument(code:NativeCommands in C, plan:NativePlan in 
     return
 }
 
-func lower_generic_family_call(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
-    frame:const GenericFrame in F, first:const GenericCallArgument in A, second:const GenericCallArgument in A,
-    callee:UInt64, result:UInt64) -> void where {owner C, owner P, owner R, const owner F, const owner A} {
-    ref a = make GenericPreparedArgument { word <- no_node(); view <- no_node() };
-    ref b = make GenericPreparedArgument { word <- no_node(); view <- no_node() };
-    prepare_generic_call_argument(code, plan, state, frame, first, a);
-    prepare_generic_call_argument(code, plan, state, frame, second, b);
-    emit(code, plan, pass_argument(), a.word, 0:UInt64);
-    if (a.view != no_node()) { emit(code, plan, pass_argument(), a.view, 0:UInt64) };
-    emit(code, plan, pass_argument(), b.word, 0:UInt64);
-    if (b.view != no_node()) { emit(code, plan, pass_argument(), b.view, 0:UInt64) };
+func lower_generic_family_call(operations:const GenericBodyOperations in O, code:NativeCommands in C,
+    plan:NativePlan in P, state:LoweringState in R, frame:const GenericFrame in F,
+    first:UInt64, past:UInt64, callee:UInt64, result:UInt64) -> void
+    where {const owner O, owner C, owner P, owner R, const owner F} {
+    ref prepared = make GenericPreparedArguments(past - first, make GenericPreparedArgument { word <- no_node(); view <- no_node() });
+    for (at in first .. past) {
+        case operations[at] of {
+            GenericFamilyArgument { val argument <-, } ->
+                prepare_generic_call_argument(code, plan, state, frame, argument, prepared[at - first]);
+            _ -> { plan.diagnostic <- invalid_native_module(); return }
+        }
+    };
+    # The native argument commands must be contiguous with the invocation.
+    for (at in 0:UInt64 .. prepared.size) {
+        emit(code, plan, pass_argument(), prepared[at].word, 0:UInt64);
+        if (prepared[at].view != no_node()) { emit(code, plan, pass_argument(), prepared[at].view, 0:UInt64) }
+    };
     val target <- frame.base + result;
     command(code, plan, invoke_function(), callee, target, call_category(), call_site());
     propagate_invocation_failure(code, plan, state, target, no_node())
@@ -7438,8 +7445,11 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
         if (at == past || !state.live || plan.diagnostic != 0:UInt8) return;
         next <- at + 1:UInt64;
         case operations[at] of {
-            InvokeGenericFamily { val callee <-, val first <-, val second <-, val result <-, } ->
-                lower_generic_family_call(code, plan, state, frame, first, second, callee, result);
+            InvokeGenericFamily { val callee <-, val arguments <-, val result <-, } -> {
+                if (arguments > past - next) { plan.diagnostic <- invalid_native_module(); return };
+                lower_generic_family_call(operations, code, plan, state, frame, next, next + arguments, callee, result);
+                (next <- next + arguments):void
+            };
             InvokeGenericLoanCall { val callee <-, val first <-, val second <-, val owner_formal <-,
                 val first_locator <-, val second_locator <-, val pass_owner <-, } ->
                 lower_generic_loan_call(code, plan, state, frame, first, second, callee, owner_formal,

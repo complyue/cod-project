@@ -1,4 +1,4 @@
-using "./../graph/ModuleExportStorage.cod" { interface_u64_word, interface_string_loan, interface_reference_mode, interface_pointer_mode };
+using "./../graph/ModuleExportStorage.cod" { interface_u64_word, interface_string_loan, interface_independent_value, interface_reference_mode, interface_pointer_mode };
 using "./GenericTypes.cod" { ClosedTypeScope, compare_closed_type, closed_member_formal_term, closed_product_match, unrepresented_promise_term, generic_owner_row, PromiseValue, PromiseValues, check_family_promises, match_promise_term,
     PromiseCheck { PromiseSatisfied, PromiseUnrepresented, PromiseWrongKind, PromiseWrongResult, PromiseWrongOwner } };
 using "./NameResolution.cod" { unsupported_callable_promise, unprovided_callable_promise };
@@ -25,7 +25,7 @@ using "./../syntax/ParserStorage.cod" { TypeApplicationSites, inspect_type_appli
 using "./../syntax/ParserStorage.cod" CaseFieldMode { CaseFieldValue };
 using "./../syntax/ParserStorage.cod" HandleBindingSyntax { OwnHandleBinding, BorrowHandleBinding };
 using "./GenericBodyChecking.cod" {
-    plan_generic_field_body, selected_generic_array, selected_generic_product, GenericManagedSite, GenericManagedSites, GenericObjectCounts, GenericObjectBodies, GenericObjectBody, GenericBodyPlan,
+    plan_generic_field_body, selected_generic_member, GenericManagedSite, GenericManagedSites, GenericObjectCounts, GenericObjectBodies, GenericObjectBody, GenericBodyPlan,
     GenericBodyOperations, GenericBodyOperation { NoGenericOperation, ManagedClaimRequired, ManagedClaimChoice,
         ManagedClaimCall, GenericFormalPlacement },
 };
@@ -1029,7 +1029,7 @@ func widens_unsigned(actual:UInt8, expected:UInt8) -> bool {
     return rank != 0:UInt8 && rank < unsigned_rank(expected)
 }
 
-export func independent_value() -> UInt8 { return 1:UInt8; }
+export func independent_value() -> UInt8 { return interface_independent_value() }
 export func local_place() -> UInt8 { return 2:UInt8; }
 export func borrowed_ref() -> UInt8 { return interface_reference_mode(); }
 export func nullable_ptr() -> UInt8 { return interface_pointer_mode(); }
@@ -10226,9 +10226,10 @@ func publishes_ordinary_value_family(names:const NameBindings in B, links:const 
     exports:const ModuleExports in E, export_count:UInt64, module:UInt64, head:UInt64) -> bool
     where {const owner B, const owner L, const owner E} {
     return names[head].kind == callable_binding() && names[head].declaration == head &&
-        (links[head].next_method != no_node() || links[head].first_promise != no_node()) &&
-        links[head].arithmetic_method == 0:UInt8 &&
-        !named_value_method(links, head) && publishes_ordinary_call(exports, export_count, module, head, false)
+        links[head].arithmetic_method == 0:UInt8 && !named_value_method(links, head) &&
+        (links[head].recipe_callee ||
+         ((links[head].next_method != no_node() || links[head].first_promise != no_node()) &&
+          publishes_ordinary_call(exports, export_count, module, head, false)))
 }
 
 func ordinary_value_family_width(nodes:const ExprNodes in N, links:const NameWork in L,
@@ -10337,7 +10338,8 @@ export func bind_recipe_family_uses(rows:const ModuleInterfaces in J, first:UInt
                 site <- rows[row:InterfaceRow].declaration;
                 if (site < used) {
                     facts[site].scalar_recipe_call <- true;
-                    if (origin == module) {
+                    if (origin == module && family < used) {
+                        links[family].recipe_callee <- true;
                         (facts[site].scalar_family <- family):void
                     } else {
                         (links[site].imported_interface <- find_interface(imported, published, origin, family)):void
@@ -10350,8 +10352,8 @@ export func bind_recipe_family_uses(rows:const ModuleInterfaces in J, first:UInt
     return
 }
 
-# The visit's scratch tail supplies private family views while generic calls
-# are completed. Only the normal export pass can publish a family.
+# The visit's scratch tail supplies family views while generic calls are
+# completed. Publication retains the views used by a recipe in the graph.
 func prepare_recipe_families(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
     rows:ModuleInterfaces in J, first:UInt64, module:UInt64, method_base:UInt64, used:UInt64, revision:UInt64) -> UInt64
     where {const owner N, const owner L, const owner F, owner J} {
@@ -15633,13 +15635,8 @@ func collect_managed_sites(rows:const ModuleInterfaces in I, published:UInt64, p
                         claim_first <- row + 1:UInt64;
                         claim_past <- claim_first + claims;
                         counted <- case rows[row:InterfaceRow].payload of { RecipeBodyManagedArray -> true; _ -> false };
-                        member <- if (counted) {
-                            selected_generic_array(rows, first, past, claim_past, arrays, arguments,
-                                direct[call].argument_first, direct[call].arity)
-                        } else {
-                            selected_generic_product(rows, first, past, claim_past, products, arrays, arguments,
-                                direct[call].argument_first, direct[call].arity, published, matched_past)
-                        };
+                        member <- selected_generic_member(rows, first, past, claim_past, products, arrays, arguments,
+                            direct[call].argument_first, direct[call].arity, published, counted, matched_past);
                         if (member == no_node()) return no_node();
                         target_module <- if (counted) { (arrays[member].module) } else { (products[member].module) };
                         target_declaration <- if (counted) { (arrays[member].declaration) } else { (products[member].declaration) };

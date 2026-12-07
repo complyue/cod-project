@@ -1352,15 +1352,16 @@ func append_body_bounds_raise(source:const SourceBytes in S, nodes:const ExprNod
 }
 
 func append_body_word_local(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
-    work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W,
+    selected:const SelectedExports in E, work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W,
     at:UInt64, local:const LocalBindingSites in V) -> bool
-    where {const owner S, const owner N, const owner B, const owner L, owner I, owner W, const owner V} {
+    where {const owner S, const owner N, const owner B, const owner E, const owner L, owner I, owner W, const owner V} {
     ref binding = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
     };
     return inspect_binding(nodes, writer.revision, writer.used, local.binding, binding) == BareBinding &&
         append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyWordLocal { binding <- at }) &&
-        append_body_control_word(source, nodes, names, work, interfaces, writer, local.initializer)
+        (append_body_control_word(source, nodes, names, work, interfaces, writer, local.initializer) ||
+         append_body_family_call(source, nodes, names, selected, work, interfaces, writer, local.initializer))
 }
 
 func append_body_range(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -1474,7 +1475,7 @@ func append_body_block(source:const SourceBytes in S, nodes:const ExprNodes in N
                 } else { if (local.mode == PointerLocal) {
                     if (!append_body_null_local(nodes, names, selected, work, interfaces, writer, at, local)) return false
                 } else { if (local.mode == ValueLocal) {
-                    if (!append_body_word_local(source, nodes, names, work, interfaces, writer, at, local))
+                    if (!append_body_word_local(source, nodes, names, selected, work, interfaces, writer, at, local))
                         return false
                 } else {
                     if (!append_body_retain(source, nodes, names, work, interfaces, writer, at, local) &&
