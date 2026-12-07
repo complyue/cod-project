@@ -7314,12 +7314,6 @@ class LLVMEmission {
     auto *offset = fixed_offset ? fixed_offset : owner && !discard ? regional_locator(owner, address) : nullptr;
     if (const auto *root = std::get_if<CheckedOperation::PlacementRoot>(&fact.selected_root))
       capture_placement_root(*root, schema, address, owner);
-    if (const auto *root = std::get_if<CheckedOperation::LexicalPlacementRoot>(&fact.selected_root)) {
-      if (owner) implementation_gap(expr.at, "capturing a local root in a backed lexical product");
-      auto *manager = binding_address(root->binding, root->place);
-      auto *field = b_.CreateStructGEP(layout, address, *program_->schemas[schema].placement_root_field);
-      b_.CreateStore(manager, field);
-    }
     if (std::holds_alternative<CheckedOperation::FreshPlacementRoot>(fact.selected_root)) {
       if (owner) {
         auto *destination = instance_root_slot(schema, address, owner);

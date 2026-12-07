@@ -2654,7 +2654,6 @@ class ModuleBinder {
     if (source.bundled_cod_lang) {
       const auto &types = modules_.at(*source.bundled_cod_lang).types;
       if (const auto reuse = types.find("Reuse"); reuse != types.end() && reuse->second.kind == Type::abstract_type) {
-        bind_shallow_array_spares(*source.bundled_cod_lang, reuse->second);
         if (source.bundled_reuse_vector) {
           bind_managed_claims(*source.bundled_reuse_vector, "claim_vector_cells", true, reuse->second);
           bind_shallow_array_spares(*source.bundled_reuse_vector, reuse->second);

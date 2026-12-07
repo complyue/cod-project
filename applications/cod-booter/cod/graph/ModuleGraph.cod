@@ -3291,7 +3291,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         (interfaces <- publish_callable_views(staged, export_uses, callable_uses, named_count, export_count,
             publication.module_identity, revision, native, staged_interfaces, interfaces)):void
     };
-    if (interfaces != no_node() && (workspace.bundled_managed_vector || workspace.reuse_module == publication.module_identity)) {
+    if (interfaces != no_node() && workspace.bundled_managed_vector) {
         reserve_interfaces(staged_interfaces, interfaces, interfaces + 1:UInt64);
         (interfaces <- append_shallow_spare_interface(source, nodes, names, work, facts, staged_interfaces,
             interfaces, used, revision, publication.module_identity, object_base)):void
@@ -3975,7 +3975,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
         });
         ref work = make NameWork(parsed_tree.used, make NameWorkSlot {
             receiver_import <- NoReceiverCallables;
-            effect_prefix <- no_node(); lexical_root_link <- no_node();
+            effect_prefix <- no_node();
             case_schema_prepared <- false; declaring_sum <- no_node();
             enclosing_case_arm <- no_node(); membership_guard <- no_node(); arm_case <- no_node();
             sum_loan_formals <- false; value_product_signature <- false; published_extent_function <- false;

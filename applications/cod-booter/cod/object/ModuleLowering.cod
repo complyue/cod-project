@@ -49,7 +49,7 @@ using "./AggregateObjectPlan.cod" {
     ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity,
     ObjectAggregateOperation {
         EraseBoundedPlace, EraseRegionalArray, RetireRegionalArray, InitializeStoredExtent, ProjectStoredExtent,
-        NoObjectAggregateOperation, MemberInitializer, MemberInitializerField, ConstructMember, ConstructCapturedMember, CaptureFreshRegionalRoot, InitializeFittedMember, InitializeFittedArray, ConstructBits, ConstructRegionalScalar, AcquireRegion, WorkspaceRegionLimitValue,
+        NoObjectAggregateOperation, MemberInitializer, MemberInitializerField, ConstructMember, ConstructFreshLexicalMember, CaptureFreshRegionalRoot, InitializeFittedMember, InitializeFittedArray, ConstructBits, ConstructRegionalScalar, AcquireRegion, WorkspaceRegionLimitValue,
         BindRegion, TransferRegion,
         ReceiveRegionParameter, BorrowConstructingRegion, ReturnRegionHolder, ReceiveProtectedRegion, ProjectRegionRoot, InitializeRegionRoot, InitializeRegionLocal,
         SumConstructorEntry, SumConstructorField, SumConstructorArgument, CallSumConstructor,
@@ -7914,19 +7914,16 @@ func initialize_backed_member(code:NativeCommands in C, plan:NativePlan in P, st
     position(code, plan, state, ready)
 }
 
-func lower_captured_member(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
-    state:const LoweringState in R, destination:UInt64, member:UInt64, words:UInt64, root:UInt64, offset:UInt64) -> void
-    where {const owner F, owner C, owner P, const owner R} {
+func lower_fresh_lexical_member(code:NativeCommands in C, plan:NativePlan in P, state:const LoweringState in R,
+    destination:UInt64, member:UInt64, words:UInt64, offset:UInt64) -> void where {owner C, owner P, const owner R} {
     emit(code, plan, allocate_words(), destination, words);
     val field <- new_slot(plan);
-    val tag <- new_slot(plan);
-    val selected <- if (root == no_node()) { tag } else { slot(root) };
-    if (root == no_node()) { emit(code, plan, word_constant(), tag, 0:UInt64) }
-    else { command(code, plan, concrete_type_word(), tag, facts[root].identity_module, facts[root].identity, 0:UInt64) };
+    val zero <- new_slot(plan);
+    emit(code, plan, word_constant(), zero, 0:UInt64);
     command(code, plan, offset_address(), field, destination, offset, 0:UInt64);
-    emit(code, plan, store_target(), field, selected);
+    emit(code, plan, store_target(), field, zero);
     command(code, plan, offset_address(), field, destination, offset + 1:UInt64, 0:UInt64);
-    emit(code, plan, store_target(), field, tag);
+    emit(code, plan, store_target(), field, zero);
     initialize_member_fields(code, plan, state, destination, member, false, false)
 }
 
@@ -9368,8 +9365,8 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                     syntax_first(nodes, state.syntax_used, at));
                 return
             };
-            ConstructCapturedMember { val member <-, val words <-, val root <-, val offset <-, } -> {
-                lower_captured_member(facts, code, plan, state, slot(at), member, words, root, offset);
+            ConstructFreshLexicalMember { val member <-, val words <-, val offset <-, } -> {
+                lower_fresh_lexical_member(code, plan, state, slot(at), member, words, offset);
                 return
             };
             ConstructRegionalScalar { val bytes <-, val initializer <-, val reuser <-, } -> {

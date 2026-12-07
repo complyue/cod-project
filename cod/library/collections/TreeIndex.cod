@@ -1,5 +1,5 @@
 using "std:text-storage" {utf8_size, utf8_byte};
-using "cod/lang" {Reuse, noreuse};
+using "cod/lang" Reuse;
 using "reuse/vector" Offers;
 
 export data TreeNode[K,V] {
@@ -15,10 +15,6 @@ export data TreeNode[K,V] {
 export data TreeIndex[K,V] {
     ptr root:TreeNode[K,V],
     length:UInt64,
-}
-
-func claim_fixed(manager:noreuse in O) -> raw ptr TreeNode[K,V] in O where {K,V,owner O} {
-    return null in O
 }
 
 func claim_fixed(manager:Offers in O) -> raw ptr TreeNode[K,V] in O where {K,V,owner O} {

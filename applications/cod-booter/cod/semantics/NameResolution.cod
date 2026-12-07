@@ -267,7 +267,6 @@ export data NameWorkSlot {
     effect_prefix:UInt64,
     # Full scopes head the available local references. A declaration links
     # to its predecessor and a constructor retains the head at its use.
-    lexical_root_link:UInt64,
     next:UInt64,
     next_method:UInt64,
     first_promise:UInt64,
@@ -2456,10 +2455,6 @@ func resolve_local(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     state.inline_field_input <- previous_inline;
     if (state.diagnostic != 0:UInt8) return;
     declare_name(source, nodes, bindings, work, state, binder_name(nodes, state.syntax_revision, state.syntax_used, binding.index), at, local_binding(), duplicate_binding());
-    if (state.diagnostic == 0:UInt8 && mode == ReferenceLocal) {
-        work[at].lexical_root_link <- work[state.scope_node].lexical_root_link;
-        (work[state.scope_node].lexical_root_link <- at):void
-    };
     if (state.diagnostic == 0:UInt8 && state.guard != no_node()) {
         val scope <- state.scope_node;
         bindings[at].runtime_state <- GuardsInitialization:LocalRuntimeState;
@@ -3289,7 +3284,6 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
         };
         if (state.diagnostic != 0:UInt8) return;
     } else {};
-    if (generic_constructor) { (work[at].lexical_root_link <- work[state.scope_node].lexical_root_link):void };
     if (shape == PositionalConstruction || text_initializer || builder_initializer) {
         val tail <- construction.contents;
         ref first = make UInt64 { no_node() };

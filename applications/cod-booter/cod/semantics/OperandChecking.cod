@@ -16771,16 +16771,7 @@ func check_captured_call_claim(nodes:const ExprNodes in N, names:const NameBindi
     if (binding == no_node()) return false;
     val construction <- case cases[binding] of { ProductMemberLocal { val construction <-, } -> construction; _ -> no_node() };
     if (construction >= binding) return false;
-    case cases[construction] of {
-        LexicalProductRoot { val module <-, val identity <-, } -> {
-            if (identity != no_node() && !has_managed_call_arm(claims, first, past, module, identity)) {
-                finding.missing_module <- module;
-                (finding.missing_identity <- identity):void
-            };
-            return true
-        };
-        _ -> {}
-    };
+    if (case cases[construction] of { LexicalProductRoot -> true; _ -> false }) return true;
     val owner_site <- no_node();
     val root <- case cases[construction] of {
         PlacedProductMember { val actual_owner <- owner_site, val root <-, } -> { owner_site <- actual_owner; root };
@@ -18747,12 +18738,8 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     if (at >= cases.size || !(case cases[at] of {
                         PlacedProductMember { val owner <- owner_site, val by_constructor <-, }
                             -> by_constructor && owner == owner_site;
-                        LexicalProductRoot { val binding <-, val module <-, val identity <-, val readonly <-, } ->
-                            (binding == no_node() && identity == no_node() && owner_site == names[at].scope) ||
-                            (binding < at && facts[binding].owner == owner_site &&
-                             facts[binding].identity_module == module && facts[binding].identity == identity &&
-                             facts[binding].reception == borrowed_ref() && facts[binding].target_presence == present_target() &&
-                             facts[binding].reservation == no_node() && (readonly || facts[binding].target_readonly == 0:UInt8));
+                        LexicalProductRoot { val owner <- owner_site, } ->
+                            owner == owner_site && owner_site == names[at].scope;
                         _ -> false
                     })) return unproved_owner()
                 };

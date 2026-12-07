@@ -1,4 +1,4 @@
-using "cod/lang" { Reuse, noreuse };
+using "cod/lang" Reuse;
 using "reuse/vector" Offers;
 
 region DequeStore { ref reuser:Reuse }
@@ -19,10 +19,6 @@ export data deque[T, owner O:DequeStore] {
 func deque() -> ref deque[T] in R where {T, owner R} {
     (first = null in R):void;
     (last = null in R):void;
-}
-
-func claim_fixed(manager:noreuse in O) -> raw ptr Link[T] in O where {T, owner O} {
-    return null in O
 }
 
 func claim_fixed(manager:Offers in O) -> raw ptr Link[T] in O where {T, owner O} {

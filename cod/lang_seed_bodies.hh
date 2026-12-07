@@ -5873,24 +5873,6 @@ class BodyExtraction {
       return found == types.end() ? std::nullopt : std::optional{found->second};
     }
 
-    CheckedOperation::LexicalPlacementRoot bind_lexical_placement_root(const Expression &expr,
-                                                                       const std::string &name,
-                                                                       const CheckedSchema::Field &required) {
-      const auto &names = declaration_scope().names;
-      const auto entry = names.find(name);
-      const auto *local = entry == names.end() ? nullptr : std::get_if<Local>(&entry->second);
-      if (!local || local->owner || find(name) != &entry->second)
-        fail(expr.at, "missing directly declared lexical owner root '" + name + "'");
-      const auto &binding = body_.instance.bindings.at(local->binding);
-      if (binding.value_binding || binding.nullable || binding.readiness != PayloadReadiness::ready ||
-          (!required.readonly_target() && binding.read_only) ||
-          !declarations().conforms_to(binding.type, required.type))
-        fail(expr.at, "owner root '" + name + "' must supply the required type, reference mode and target access");
-      if (binding.type != bundled_lang_type("noreuse"))
-        implementation_gap(expr.at, "a lexical placement root other than the bundled noreuse manager");
-      return {local->binding, local->place};
-    }
-
     CheckedOperation::PlacementRoot bind_placement_root(const Expression &expr, size_t owner, const std::string &source_name,
                                                         const CheckedSchema::Field &required) const {
       const auto controller = region_controller(owner);
@@ -5931,9 +5913,7 @@ class BodyExtraction {
         }
         if (operation.regional_storage)
           operation.selected_root = bind_placement_root(expr, owner, name, root);
-        else if (!owner && schema.placement_root_field)
-          operation.selected_root = bind_lexical_placement_root(expr, name, root);
-        else implementation_gap(expr.at, "instance-bound construction outside the current lexical owner or a named region");
+        else implementation_gap(expr.at, "this lexical placement needs the intrinsic Reuse policy");
       } else if (expr.owner_root_view) {
         implementation_gap(expr.at, "an adapted owner view without an instance-bound product requirement");
       }
@@ -6779,12 +6759,8 @@ class BodyExtraction {
     }
 
     bool selects_intrinsic_fresh(const Expression &operand) const {
-      if (operand.kind != Kind::name || find(operand.text)) return false;
-      // During the source migration this name still comes from the bundled
-      // policy declaration. Ordinary names and other nominal types are distinct.
-      const auto selected = names().types.find(operand.text);
-      if (selected != names().types.end()) return selected->second == bundled_lang_type("noreuse");
-      return operand.text == "noreuse" && intrinsic_available(operand.text);
+      return operand.kind == Kind::name && operand.text == "noreuse" &&
+          !names().types.contains(operand.text) && intrinsic_available(operand.text);
     }
 
     CheckedOperation make_managed(const Expression &expr, const Type &type, const std::string &contextual_owner) {

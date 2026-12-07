@@ -1,5 +1,5 @@
 using "std:text-storage" { utf8_size, utf8_byte };
-using "cod/lang" { Reuse, noreuse };
+using "cod/lang" Reuse;
 using "reuse/vector" { Offers, SavedExtent, VectorCells };
 using "./TreeIndex.cod" {TreeIndex, TreeNode, lookup_tree, update_tree, remove_tree,
     tree_length, first_tree_node, next_tree_node, first_readonly_tree_node, next_readonly_tree_node};
@@ -85,10 +85,6 @@ func hash_set() -> ref hash_set[K] in O where {K,owner O} {
     (index.length <- 0:UInt64):void
 }
 
-func claim_fixed(manager:noreuse in O) -> raw ptr Entry[K,V] in O where {K,V,owner O} {
-    return null in O
-}
-
 func claim_fixed(manager:Offers in O) -> raw ptr Entry[K,V] in O where {K,V,owner O} {
     raw ptr offered = manager.donor;
     case offered:Entry[K,V] of {
@@ -99,11 +95,6 @@ func claim_fixed(manager:Offers in O) -> raw ptr Entry[K,V] in O where {K,V,owne
             return fitted
         }
     }
-}
-
-proc claim_counted(manager:noreuse in O, count:UInt64) -> raw ptr VectorCells[E,I] in O
-    where {E,I,owner O} {
-    return null in O
 }
 
 proc claim_counted(manager:Offers in O, count:UInt64) -> raw ptr VectorCells[E,I] in O
