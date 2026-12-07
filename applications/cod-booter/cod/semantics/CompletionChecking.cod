@@ -2459,13 +2459,17 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
                 return unproved_deferred_error();
             val native_supplier <- sites[at].supplied_body;
             if (native_supplier != no_node()) {
-                if (has_local_handle_loan(facts, at) || array_slot_loan(facts, at)) return unproved_deferred_error();
+                val lends_slot <- array_slot_loan(facts, at);
+                val native_slot <- lends_slot &&
+                    mixed_native_here_body(nodes, views, native_supplier, used, revision);
+                if (has_local_handle_loan(facts, at) || (lends_slot && !native_slot))
+                    return unproved_deferred_error();
                 if (has_scoped_aggregate_loan(facts, at) &&
                     !(at < views.size && native_supplier < views.size &&
                         (case views[at] of {
                             SourceLoanProcedureCall ->
                                 (case views[native_supplier] of { PreparedNativeSourceHere -> true; _ -> false });
-                            CheckedImportedArraySlotCall -> synchronous_loan_group(views, native_supplier);
+                            CheckedImportedArraySlotCall -> native_slot || synchronous_loan_group(views, native_supplier);
                             _ -> false
                         })))
                     return unproved_deferred_error()
@@ -2504,7 +2508,8 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
             val supplier <- sites[at].supplied_body;
             # A synchronous body borrows the supplying activation's live places.
             if (supplier != no_node() && (has_local_handle_loan(facts, at) ||
-                !synchronous_loan_group(views, supplier)))
+                !(synchronous_loan_group(views, supplier) ||
+                    mixed_native_here_body(nodes, views, supplier, used, revision))))
                 return unproved_deferred_error()
         };
         val declaration <- sites[facts[at].call_definition].throws_clause;

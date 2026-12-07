@@ -174,7 +174,9 @@ The seed and checked booter also link the two C calls with their callback litera
 
 For `Backing { id:UInt64 }`, C receives offsets 40 and 41 with counts two and one at both pointer widths. The provider resolves the two original selections after the innermost callback moves the backing and rebinds the original slot. A handled refusal keeps the original selection live. Success gives 11, refusal gives 17, and the inner single-brace return reaches the original supplier with 41 after both C frames finish. A nested break completes the call that received its group, so the outer callback can resume and provide its own feedback. An outer full-scope body supplies its own return destination. The inner group can return from that body while the original supplier continues. Cleanup releases the inner handle, the outer handle and the region in that order. [P-853 owner format](../../../design/RegionalAndLexicalStorageRefactor.md#backed-graph-pointer-layout)
 
-Forwarding a captured regional reference slot to a separate `ref var` formal, lexical arrays in mixed callback signatures, and callback offers of CoD-owned storage remain open.
+The inner callback can also pass the captured regional array selection to an ordinary `ref var` helper. The helper receives the original slot and the checked actual target owner. Two such formals forwarding the same slot observe one another's rebinds. The helper can reserve in that owner and update the original slot. A failure before the rebind preserves the selection, and a failure after the rebind leaves the completed update visible. An ordinary loan prepared before the update still selects its original array. The two native frames independently resolve their original byte ranges after the helper and callback return.
+
+Lexical arrays in mixed callback signatures and callback offers of CoD-owned storage remain open.
 
 The instrumented one-callback comparator supplied the owner and locator in its test provider. C resolved original offset 24 and read 17 and 31 after a callback moved the backing and rebound the source slot. After a handled growth refusal it read the same bytes at the old base.
 

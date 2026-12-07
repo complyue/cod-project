@@ -1286,11 +1286,6 @@ func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
         return
     };
     if (facts[argument].array_slot != no_node()) {
-        if (regional_here_slot(state, facts[argument].array_slot)) {
-            plan.node <- actual;
-            plan.diagnostic <- native_unsupported();
-            return
-        };
         prepare_array_slot_address(names, facts, code, plan, state,
             facts[argument].array_slot, actual, slot(argument))
     } else {
