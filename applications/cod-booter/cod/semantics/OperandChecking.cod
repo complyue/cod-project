@@ -264,7 +264,7 @@ using "./NativeDeclarations.cod" { prepared_workspace_loans, workspace_sum_outpu
 using "./NativeDeclarations.cod" SuppliedView {
     NoSuppliedView, ManagedClaimMethod, ManagedClaimFamilies, PreparedFixedConstruction,
     PreparedArrayLengthMethod, ImportedArrayLengthCall, ImportedSourceTextCall, ImportedTextWriterCall, BoundReferenceSymbol, PreparedTextInstallation,
-    ObjectTextRelay, BoundTextInvocation, ObjectTextInstallation,
+    ObjectTextRelay, CheckedObjectTextRelay, CompletedFormattingMethod, BoundTextInvocation, ObjectTextInstallation,
     SuppliedArrayView, PreparedNativeLoanCall, PreparedNativeOperand, PreparedObjectAcquisition, BoundHandleLoan, NativeHereForward,
     OrdinaryHereBody, OrdinaryHereReceiver, OrdinaryHereCall, OrdinaryHereArgument, PreparedObjectNativeHere, BoundNativeHere,
     OrdinaryHereArrayReceiver, ImportedHereCall, ImportedHereArrayReceiver,
@@ -1649,7 +1649,7 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, lin
                         if (owner != owner_site || module != facts[formal].identity_module ||
                             type != facts[formal].identity || slot != aliases_slot || array_readonly != (readonly != 0:UInt8))
                             return unproved_operand();
-                        if (c_record || (index_identity != no_node() && element == ProductArrayElement)) {
+                        if (c_record || element == ProductArrayElement) {
                             if (element != ProductArrayElement || element_identity == no_node() ||
                                 (element_module == 0:UInt64 && element_identity >= used)) return unproved_operand()
                         } else {
@@ -1662,7 +1662,7 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, lin
                         facts[formal].array_index_backing <- index_backing;
                         set_c_record_storage(facts, formal, !source_only && c_record);
                         if (element == EnumArrayElement || element == SumArrayElement ||
-                            element == BrandedWordArrayElement || uses_c_record_storage(facts, formal)) {
+                            element == BrandedWordArrayElement || element == ProductArrayElement) {
                             facts[formal].array_element_module <- element_module;
                             (facts[formal].array_element_identity <- element_identity):void
                         };
@@ -2891,7 +2891,7 @@ func check_prepared_array_construction(nodes:const ExprNodes in N, names:const N
     facts[at].array_member <- array_member;
     facts[at].array_scalar <- element_kind;
     if (reference) { (facts[at].array_element_mode <- if (nullable) { 4:UInt8 } else { 2:UInt8 }):void };
-    if (element_kind == scalar_enum() || element == BrandedWordArrayElement || sum || reference) {
+    if (element_kind == scalar_enum() || element == BrandedWordArrayElement || product || sum || reference) {
         facts[at].array_element_module <- element_module;
         (facts[at].array_element_identity <- element_identity):void
     };
@@ -10248,13 +10248,31 @@ func readonly_product_formal(nodes:const ExprNodes in N, facts:const OperandFact
 }
 
 func publishes_ordinary_value_family(names:const NameBindings in B, links:const NameWork in L,
-    exports:const ModuleExports in E, export_count:UInt64, module:UInt64, head:UInt64) -> bool
-    where {const owner B, const owner L, const owner E} {
-    return names[head].kind == callable_binding() && names[head].declaration == head &&
-        links[head].arithmetic_method == 0:UInt8 && !named_value_method(links, head) &&
-        (links[head].recipe_callee ||
-         ((links[head].next_method != no_node() || links[head].first_promise != no_node()) &&
-          publishes_ordinary_call(exports, export_count, module, head, false)))
+    views:const SuppliedViews in V, routines:const ScopedRoutineContracts in R,
+    exports:const ModuleExports in E, export_count:UInt64, module:UInt64, head:UInt64, used:UInt64) -> bool
+    where {const owner B, const owner L, const owner V, const owner R, const owner E} {
+    if (names[head].kind != callable_binding() || names[head].declaration != head ||
+        links[head].arithmetic_method != 0:UInt8 || named_value_method(links, head)) return false;
+    if (!links[head].recipe_callee &&
+        ((links[head].next_method == no_node() && links[head].first_promise == no_node()) ||
+         !publishes_ordinary_call(exports, export_count, module, head, false))) return false;
+
+    # A plain formal range cannot carry the selected writer or its
+    # incoming symbol and completion contract.
+    val method <- head;
+    for (unused in 0:UInt64 .. used) {
+        if (method == no_node()) return true;
+        if (method >= used || (case views[method] of {
+            CheckedObjectTextRelay -> true;
+            CompletedFormattingMethod -> true;
+            _ -> false
+        }) || (method < routines.size && (case routines[method] of {
+            CheckedTextReceiver -> true;
+            _ -> false
+        }))) return false;
+        (method <- links[method].next_method):void
+    };
+    return method == no_node()
 }
 
 func ordinary_value_family_width(nodes:const ExprNodes in N, links:const NameWork in L,
@@ -10276,12 +10294,13 @@ func ordinary_value_family_width(nodes:const ExprNodes in N, links:const NameWor
 }
 
 export func ordinary_value_family_rows(nodes:const ExprNodes in N, names:const NameBindings in B,
-    links:const NameWork in L, facts:const OperandFacts in F, exports:const ModuleExports in E,
+    links:const NameWork in L, facts:const OperandFacts in F, views:const SuppliedViews in V,
+    routines:const ScopedRoutineContracts in R, exports:const ModuleExports in E,
     export_count:UInt64, module:UInt64, used:UInt64, revision:UInt64) -> UInt64
-    where {const owner N, const owner B, const owner L, const owner F, const owner E} {
+    where {const owner N, const owner B, const owner L, const owner F, const owner V, const owner R, const owner E} {
     val rows <- 0:UInt64;
     for (head in 0:UInt64 .. used) {
-        if (publishes_ordinary_value_family(names, links, exports, export_count, module, head) && facts[head].kind != 0:UInt8) {
+        if (publishes_ordinary_value_family(names, links, views, routines, exports, export_count, module, head, used) && facts[head].kind != 0:UInt8) {
             (rows <- rows + ordinary_value_family_width(nodes, links, facts, head, used, revision)):void
         }
     };
@@ -10404,13 +10423,14 @@ func prepare_recipe_families(nodes:const ExprNodes in N, links:const NameWork in
 }
 
 export func append_ordinary_value_families(nodes:const ExprNodes in N, names:const NameBindings in B,
-    links:const NameWork in L, facts:const OperandFacts in F, exports:const ModuleExports in E,
+    links:const NameWork in L, facts:const OperandFacts in F, views:const SuppliedViews in V,
+    routines:const ScopedRoutineContracts in R, exports:const ModuleExports in E,
     export_count:UInt64, module:UInt64, base:UInt64, used:UInt64, revision:UInt64,
     rows:ModuleInterfaces in I, start:UInt64) -> UInt64
-    where {const owner N, const owner B, const owner L, const owner F, const owner E, owner I} {
+    where {const owner N, const owner B, const owner L, const owner F, const owner V, const owner R, const owner E, owner I} {
     val count <- start;
     for (head in 0:UInt64 .. used) {
-        if (publishes_ordinary_value_family(names, links, exports, export_count, module, head) && facts[head].kind != 0:UInt8 &&
+        if (publishes_ordinary_value_family(names, links, views, routines, exports, export_count, module, head, used) && facts[head].kind != 0:UInt8 &&
             find_interface(rows, count, module, head) == (no_node()):InterfaceRow) {
             (count <- stage_ordinary_value_family(nodes, links, facts, module, base, head, used, revision, rows, count)):void
         }
@@ -13430,7 +13450,7 @@ func check_ordinary_here_array_receiver(facts:OperandFacts in F, views:const Sup
             facts[at].array_index_backing <- index_backing;
             set_c_record_storage(facts, at, !source_only && c_record);
             if (element == EnumArrayElement || element == SumArrayElement ||
-                element == BrandedWordArrayElement || uses_c_record_storage(facts, at)) {
+                element == BrandedWordArrayElement || element == ProductArrayElement) {
                 facts[at].array_element_module <- element_module;
                 (facts[at].array_element_identity <- element_identity):void
             };
@@ -19053,7 +19073,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 facts[at].array_index_identity <- index.identity;
                 facts[at].array_index_backing <- index.backing;
                 set_c_record_storage(facts, at, !source_only && c_record);
-                if (element.kind == numeric_brand_type() || element.kind == sum_type() || uses_c_record_storage(facts, at)) {
+                if (element.kind == numeric_brand_type() || element.kind == sum_type() || element.kind == record_type()) {
                     facts[at].array_element_module <- element.defining_module;
                     (facts[at].array_element_identity <- element.identity):void
                 };

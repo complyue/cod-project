@@ -3221,7 +3221,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             revision, publication.module_identity, false, true, object_base, named_prefix, loan_recipe_past, staged_interfaces, operands)):void
     };
     if (loan_prefix != no_node()) {
-        val family_rows <- ordinary_value_family_rows(nodes, names, work, facts, staged, count,
+        val family_rows <- ordinary_value_family_rows(nodes, names, work, facts, views, routines, staged, count,
             publication.module_identity, used, revision);
         if (family_rows != 0:UInt64) {
             val base_capacity <- if (progress[0:UInt64].purpose == (Declarations:GraphPurpose) &&
@@ -3230,7 +3230,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             } else { loan_prefix };
             if (family_rows >= no_node() - base_capacity) return ScratchFailed;
             reserve_interfaces(staged_interfaces, loan_prefix, base_capacity + family_rows);
-            (loan_prefix <- append_ordinary_value_families(nodes, names, work, facts, staged, count,
+            (loan_prefix <- append_ordinary_value_families(nodes, names, work, facts, views, routines, staged, count,
                 publication.module_identity, object_base, used, revision, staged_interfaces, loan_prefix)):void
         }
     };

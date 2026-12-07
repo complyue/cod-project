@@ -2541,10 +2541,8 @@ func prepare_array_slot_formal(nodes:const ExprNodes in N, names:const NameBindi
                     proof.type_module <- type_module(names, selected, binding.target_type, 0:UInt64);
                     proof.type_identity <- type_identity(names, selected, binding.target_type);
                     c_record <- declared_c_layout(aggregate, contracts, published, element.defining_module, element.identity);
-                    if (c_record) {
-                        proof.element_module <- element.defining_module;
-                        (proof.element_identity <- element.identity):void
-                    };
+                    proof.element_module <- element.defining_module;
+                    proof.element_identity <- element.identity;
                     (kind <- record_type()):void
                 }
             };
