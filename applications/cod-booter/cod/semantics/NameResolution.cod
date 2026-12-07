@@ -265,8 +265,6 @@ export data NameWorkSlot {
     # Effect prefix at expression entry. An installation links to its
     # preceding prefix. The syntax count marks an unresolved join.
     effect_prefix:UInt64,
-    # Full scopes head the available local references. A declaration links
-    # to its predecessor and a constructor retains the head at its use.
     next:UInt64,
     next_method:UInt64,
     first_promise:UInt64,
