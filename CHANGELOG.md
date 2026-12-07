@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-07 — Link ordered catalog reports and intrinsic fresh allocation
+
+<a id="k-key-sorted-catalog-20261207"></a>
+**K-KEY-SORTED-CATALOG-20261207.** The bundled CoD `tree_map` and `tree_set` run the tally and checklist at 32 and 64 bits with intrinsic `noreuse` or a placement-captured manager. The ordered report visits A, B, F after removing and reinserting A. The spelling control distinguishes prefixes, interior NUL and non-ASCII UTF-8. The tree preserves the successor's value slot and the detached node's loan through two-child removal. A fitting returned node is used after a manager-root rebind. Capacity refusal preserves an existing slot. A visitor reads its key and updates the original value after moving the backing, then traversal resumes. The abstract report forwards the original supplier across a generic call. A break resumes at the supplying call, and a bounds failure reaches its handler there. The optimized compiler builds and links itself on an 8 MiB stack. The resulting compiler repeats the catalog, allocation-policy and moving vector controls. [Booter profiles](applications/cod-booter/docs/CompilerPipeline.md#key-sorted-catalog-collections) · [P-866](design/DesignAuthorityRegistry.md#p-866) · [P-867](design/DesignAuthorityRegistry.md#p-867).
+
+<a id="k-intrinsic-noreuse-delivery-20261207"></a>
+**K-INTRINSIC-NOREUSE-DELIVERY-20261207.** The seed, checked booter and bundled collections use the intrinsic fresh policy. Explicit `by noreuse` shadows and restores a retaining policy through construction and cleanup. A rootless placement cast captures fresh for later deque pushes. An unrelated bare allocation under the retaining policy still takes its suitable donor. [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#bounded-regional-array-fit) · [P-881](design/DesignAuthorityRegistry.md#p-881).
+
 ## 2026-12-06 — Restore the owner’s allocation policy at the make site
 
 <a id="k-reuse-policy-restore-20261206"></a>

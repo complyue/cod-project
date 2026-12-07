@@ -267,6 +267,14 @@ For the catalog, a named array stores required references to live records in its
 
 The linked packing-list workload visits A, F, B, F. It catches a failed growth, reads the original list through fresh lookups, and retries using a returned block. After a real backing move, it updates the live F sheet and checks that both occurrences read 41. The observer checks one matching reservation and the reached copy at both widths. The booter checks the record's actual owner at each binding, including when a different region uses the same width. [Catalog workload](../workloads/catalog-vector-prefix.cod) · [Bulk prefix contract](../../../design/ConstructionAndAcquisition.md#bulk-initialization-of-a-vector-prefix) · [Vector element loans](../../../design/CollectionsAndBuiltinContainers.md#vector-element-loans)
 
+### Key-sorted catalog collections
+
+The bundled `tree_map` and `tree_set` share a CoD AVL tree. The linked catalog uses `String` keys and a `UInt64` tally. Key comparison uses unsigned UTF-8 bytes over the stored lengths. A proper prefix comes first, and an interior NUL participates in the comparison. Inserting A, F, B, F gives F a count of two. Ordered visits yield A, B, F before and after deleting and reinserting A.
+
+A new node uses the Reuse policy captured when the collection was placed. The tally can use intrinsic `noreuse` or a registered manager that supplies a fitting node. Capacity refusal during preparation preserves the index and order. Removing a node with two children transplants the successor itself. A loan to the successor's value observes updates to that key, and a loan to the detached node still selects its original value.
+
+The checked compiler supports a generic ordered report that passes each offered loan in order to its incoming `here` formal. The report can be imported. The selected visit must offer the checked types, owner and access. The original supplier retains its control destinations, so a break stops the visit and resumes at the supplying call. A writable visit can update the original value slot. When a visitor grows the backing through the same live owner, it can still read the key, update the value and resume traversal. The catalog runs at both backing widths. [Sorted maps and sets](../../../design/CollectionsAndBuiltinContainers.md#key-sorted-maps) · [Synchronous here forwarding](../../../design/CallableStorageAndHereAccess.md#single-brace-bodies-for-a-here-callable)
+
 ### Entry module postpon blocks
 
 The booter checks a trailing sequence of `postpon { … }` blocks in the selected module. Its positional object route runs those blocks in written order before the ordinary command body. Static definitions are available to the blocks. A reference or owner established only by the body is unavailable during startup and receives a diagnostic at the use. Earlier completed blocks can supply bindings to later ones.
