@@ -5323,7 +5323,7 @@ class LLVMEmission {
       if (!reachable()) return nullptr;
       auto *layout = selector_snapshot_layout(operand.type);
       auto *snapshot = slot(layout, "selector.argument");
-      b_.CreateStore(b_.getInt1(program_->slice_value(operand.type)), b_.CreateStructGEP(layout, snapshot, 0));
+      b_.CreateStore(b_.getInt1(program_->slice_conformer(operand.type)), b_.CreateStructGEP(layout, snapshot, 0));
       b_.CreateCall(bits_transfer(operand.type), {b_.CreateStructGEP(layout, snapshot, 1), source});
       return pack_view(snapshot, operand.type);
     }
@@ -5495,6 +5495,32 @@ class LLVMEmission {
     }
     const auto arguments = prepare_arguments(expr, nullptr, &owners);
     if (!reachable()) return nullptr;
+    if (const auto &arms = call.selector_field_methods) {
+      const auto emit_arm = [&](const CheckedOperation::SelectorFieldMethod &arm) {
+        auto *entry = methods_.at(program_->instances.at(arm.callee).method);
+        auto *input = b_.CreateInsertValue(arguments.front(), b_.getInt32(tag(arm.argument)), 1);
+        if (arm.argument != arm.parameter) input = convert_value(input, arm.argument, arm.parameter);
+        return propagate(b_.CreateCall(entry, {input}));
+      };
+      if (arms->size() == 1) return emit_arm(arms->front());
+      auto *join = block("selector.field.result"), *absent = block("selector.field.unreachable");
+      auto *dispatch = b_.CreateSwitch(b_.CreateExtractValue(arguments.front(), 1), absent, arms->size());
+      b_.SetInsertPoint(absent);
+      b_.CreateUnreachable();
+      std::vector<std::pair<llvm::Value *, llvm::BasicBlock *>> incoming;
+      for (const auto &arm : *arms) {
+        auto *body = block("selector.field.method");
+        dispatch->addCase(b_.getInt32(tag(arm.selector)), body);
+        b_.SetInsertPoint(body);
+        auto *value = emit_arm(arm);
+        incoming.emplace_back(value, b_.GetInsertBlock());
+        b_.CreateBr(join);
+      }
+      b_.SetInsertPoint(join);
+      auto *result = b_.CreatePHI(scalar_, incoming.size());
+      for (const auto &[value, from] : incoming) result->addIncoming(value, from);
+      return result;
+    }
     if (const auto &dispatch = call.selector_dispatch) {
       auto *snapshot = view_address(arguments.at(dispatch->argument));
       auto *slice = b_.CreateLoad(b_.getInt1Ty(), snapshot, "selector.is.slice");
@@ -5963,7 +5989,7 @@ class LLVMEmission {
       const bool supplied = fields[field].type != Type::boolean;
       if (supplied != bool(pattern.supplied & (1u << field))) return false;
       const auto *binding = pattern.bindings[field];
-      if (binding && checked_.at(binding).type != fields[field].type) return false;
+      if (binding && binding->annotation && checked_.at(binding).type != fields[field].type) return false;
     }
     return true;
   }
@@ -5978,8 +6004,16 @@ class LLVMEmission {
     for (size_t field = 0; field < pattern.bindings.size(); ++field) {
       if (const auto *site = pattern.bindings[field]) {
         const auto &binding = checked_.at(site);
-        auto *bits = b_.CreateLoad(native_type(binding.type), b_.CreateStructGEP(layout, address, field));
-        store_incoming(*binding.place, pack(bits, binding.type));
+        const auto &type = program_->schemas.at(schema).fields[field].type;
+        auto *bits = b_.CreateLoad(native_type(type), b_.CreateStructGEP(layout, address, field));
+        auto *value = pack(bits, type);
+        if (binding.type.kind == Type::selector_field) {
+          // The matched schema identifies the field's nominal type even
+          // when the ordinary scalar transport shares its backing tag.
+          const Type selector{Type::product, {}, schema};
+          value = b_.CreateInsertValue(value, b_.getInt32(tag(selector)), 1);
+        }
+        store_incoming(*binding.place, value);
       }
     }
     b_.CreateBr(matched);

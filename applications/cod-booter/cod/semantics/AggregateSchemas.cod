@@ -8,7 +8,7 @@ using "./../syntax/ParserStorage.cod" {
 };
 using "./NameResolution.cod" {
     NameBindings, NameWork, record_type, array_type, ordinary_selection, native_scalar, builtin_string,
-    has_exception_parent, lexical_builder_record, builtin_bool, builtin_u8, builtin_u32, builtin_u64, builtin_void, brand_type,
+    has_exception_parent, lexical_builder_record, builtin_bool, builtin_u8, builtin_u32, builtin_u64, builtin_void, brand_type, slice_selector_type,
     closed_product_binding, abstract_type_binding,
     builtin_i32, builtin_i64, builtin_f32, builtin_f64, fixed_raw_field_target,
 };
@@ -157,7 +157,8 @@ func collect_schema_declarations(nodes:const ExprNodes in N, names:const NameBin
                     referent <- !exception_payload;
                     entries <- sites.entries;
                     private_words <- parent == no_node() ||
-                        (shape == NominalRecord && (names[parent].kind == abstract_type_binding() ||
+                        (shape == NominalRecord && (names[parent].kind == slice_selector_type() ||
+                         names[parent].kind == abstract_type_binding() ||
                          (names[parent].kind == ordinary_selection() &&
                           names[names[parent].declaration].imported_kind == abstract_type_export())));
                     exception_payload <- shape == NominalRecord && exception_payload

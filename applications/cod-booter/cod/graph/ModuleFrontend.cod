@@ -863,7 +863,8 @@ export proc analyze_bound_operands(source:const SourceBytes in S, nodes:const Ex
         return false;
     } else {};
     ref operands = make OperandCheckResult {
-        actor_use <- false; regional_roles <- false; array_placement <- false; diagnostic <- 0:UInt8; node <- no_node()
+        actor_use <- false; regional_roles <- false; array_placement <- false; diagnostic <- 0:UInt8; node <- no_node();
+        first_slice_field_call <- no_node()
     };
     ref recovery = make ReturnRecovery {
         maximum <- 0:UInt64; rejected <- 0:UInt64; operand_past <- no_node(); outstanding <- false; budget_stopped <- false
