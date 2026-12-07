@@ -5,6 +5,18 @@ using "reuse/vector" { Offers, SavedExtent, VectorCells };
 export type map[K,V];
 export type set[K];
 
+export proc lookup(table:const map[K,V] in O, key:const K in S) -> ptr const V in O
+    where {K,V,const owner O,const owner S};
+
+export proc contains(table:const map[K,V] in O, key:const K in S) -> bool
+    where {K,V,const owner O,const owner S};
+
+export proc contains(checklist:const set[K] in O, key:const K in S) -> bool
+    where {K,const owner O,const owner S};
+
+export proc len(table:const map[K,V] in O) -> UInt64 where {K,V,const owner O};
+export proc len(checklist:const set[K] in O) -> UInt64 where {K,const owner O};
+
 region TableStore { ref reuser:Reuse }
 export type KeyedStore = TableStore;
 
@@ -245,9 +257,6 @@ func insert_entry(table:HashIndex[String,V] in O, manager:Reuse in O,
         }
     }
 }
-
-export proc lookup(table:const map[K,V] in O, key:const K in S) -> ptr const V in O
-    where {K,V,const owner O,const owner S};
 
 func lookup_index(table:const HashIndex[String,V] in O, key:const String in S) -> ptr const V in O
     where {V,const owner O,const owner S} {

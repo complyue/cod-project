@@ -6365,12 +6365,6 @@ func resolve_callable_body(source:const SourceBytes in S, nodes:const ExprNodes 
         mode == ModuleCallable && !constructor && !sum_constructor);
     if (state.diagnostic != 0:UInt8) return;
     if (type_parameters) { bindings[definition].template_body <- true };
-    val family <- bindings[definition].declaration;
-    if (mode == ModuleCallable && !constructor && !sum_constructor && type_parameters &&
-        work[family].first_promise != no_node() && (family != definition || work[definition].next_method != no_node())) {
-        reject_name(state, definition, unsupported_callable_promise());
-        return
-    };
     if (type_parameters && (mode == ModuleCallable || mode == ModuleCallablePromise)) {
         state.generic_method <- definition;
         if (!state.source_only && mode == ModuleCallable) {
