@@ -1748,7 +1748,8 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         };
         if (text.size != 0:UInt64 || ambient_handles) {
             ref operands = make OperandCheckResult {
-                actor_use <- false; regional_roles <- false; array_placement <- false; diagnostic <- 0:UInt8; node <- no_node()
+                actor_use <- false; regional_roles <- false; array_placement <- false; diagnostic <- 0:UInt8; node <- no_node();
+                first_slice_field_call <- no_node()
             };
             checked <- check_scoped_effect_requirements(nodes, names, work, views, interfaces, facts, demand,
                 sites, exits, routines, progress[0:UInt64].identity, result.frontend.tree.root, used, revision,
@@ -2945,7 +2946,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     val array_slot_work <- if (native) { no_node() } else { first_array_slot_work(views, used) };
     ref required = make UInt64 { no_node() };
     ref operands = make OperandCheckResult {
-        actor_use <- false; regional_roles <- false; array_placement <- false; diagnostic <- 0:UInt8; node <- no_node()
+        actor_use <- false; regional_roles <- false; array_placement <- false; diagnostic <- 0:UInt8; node <- no_node();
+        first_slice_field_call <- no_node()
     };
     if (!prepare_imported_calls(nodes, names, selected, work, published_interfaces, interface_count,
         catalog_exports, callable_uses, views, aggregate_facts, cases, visits, visit_count,
