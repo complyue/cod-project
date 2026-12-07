@@ -20,15 +20,21 @@ using "./../syntax/ParserStorage.cod" {
 };
 using "./../syntax/ParserInput.cod" ParseResult;
 
-export data LexicalSpanPlan {
-    owner:UInt64, role:UInt64, record_type:UInt64, record_extent:UInt64, extra_commands:UInt64,
+export data LexicalSpanSite {
+    local:bool, forwarded:bool, callback:bool, callback_argument:bool, record:UInt64,
+}
+export array LexicalSpanSites[UInt64]:LexicalSpanSite;
+
+export func local_lexical_span(spans:const LexicalSpanSites in P, at:UInt64) -> bool where {const owner P} {
+    return at < spans.size && spans[at].local
 }
 
-export data CallbackSpanSite { owner:bool, argument:bool, }
-export array CallbackSpanSites[UInt64]:CallbackSpanSite;
+export func moving_lexical_owner(spans:const LexicalSpanSites in P, at:UInt64) -> bool where {const owner P} {
+    return at < spans.size && (spans[at].local || spans[at].forwarded || spans[at].callback)
+}
 
-export func callback_span_owner(spans:const CallbackSpanSites in P, at:UInt64) -> bool where {const owner P} {
-    return at < spans.size && spans[at].owner
+export func callback_span_owner(spans:const LexicalSpanSites in P, at:UInt64) -> bool where {const owner P} {
+    return at < spans.size && spans[at].callback
 }
 
 data SpanCall {
@@ -178,8 +184,8 @@ func represented_span_uses(nodes:const ExprNodes in N, tree:const ParseResult in
 
 export func prepare_lexical_span(nodes:const ExprNodes in N, tree:const ParseResult in T,
     names:const NameBindings in B, links:const NameWork in L, facts:const OperandFacts in F,
-    places:const ObjectAggregateSites in A, result:LexicalSpanPlan in D) -> void
-    where {const owner N, const owner T, const owner B, const owner L, const owner F, const owner A, owner D} {
+    places:const ObjectAggregateSites in A, spans:LexicalSpanSites in P, commands:UInt64 in D) -> void
+    where {const owner N, const owner T, const owner B, const owner L, const owner F, const owner A, owner P, owner D} {
     ref candidate = make SpanCall {
         site <- no_node(); receiver <- no_node(); actual <- no_node(); argument <- no_node();
         formal <- no_node(); role <- no_node()
@@ -189,17 +195,16 @@ export func prepare_lexical_span(nodes:const ExprNodes in N, tree:const ParseRes
     val owner <- no_node();
     for (at in 0:UInt64 .. tree.used) {
         owner <- names[at].scope;
-        if (owner < tree.used && facts[owner].owner_chain != no_node() &&
+        if (owner < spans.size && !spans[owner].local && facts[owner].owner_chain != no_node() &&
             (facts[owner].owner_requirement == (ManagedAllocator:OwnerRequirement) ||
              facts[owner].owner_requirement == (LexicalAllocator:OwnerRequirement)) &&
             fixed_span_call(nodes, tree, links, facts, at, candidate, false) &&
             inspect_callable(nodes, tree.revision, tree.used, owner, caller) == (CEntry:CallableSyntax) &&
             !caller.function_form && facts[candidate.actual].owner == owner &&
             represented_span_uses(nodes, tree, names, links, facts, places, candidate, owner, extra)) {
-            result.owner <- owner;
-            result.role <- candidate.role;
-            result.extra_commands <- extra;
-            return
+            spans[owner].local <- true;
+            spans[candidate.role].forwarded <- true;
+            (commands <- commands + extra):void
         };
     };
 }
@@ -218,7 +223,7 @@ func private_span_entry(nodes:const ExprNodes in N, names:const NameBindings in 
 # have a different lexical scope from the call written in an outlined body.
 export func prepare_callback_spans(nodes:const ExprNodes in N, tree:const ParseResult in T,
     names:const NameBindings in B, links:const NameWork in L, facts:const OperandFacts in F, views:const SuppliedViews in V,
-    places:const ObjectAggregateSites in A, spans:CallbackSpanSites in P, result:LexicalSpanPlan in D)
+    places:const ObjectAggregateSites in A, spans:LexicalSpanSites in P, commands:UInt64 in D)
     -> UInt64 where {const owner N, const owner T, const owner B, const owner L, const owner F, const owner V,
         const owner A, owner P, owner D} {
     val owner_site <- no_node();
@@ -235,8 +240,8 @@ export func prepare_callback_spans(nodes:const ExprNodes in N, tree:const ParseR
                     facts[owner_site].owner_chain != no_node() &&
                     (facts[owner_site].owner_requirement == ManagedAllocator ||
                      facts[owner_site].owner_requirement == LexicalAllocator) &&
-                    !spans[owner_site].owner) {
-                    spans[owner_site].owner <- true;
+                    !spans[owner_site].callback) {
+                    spans[owner_site].callback <- true;
                     (owners <- owners + 1:UInt64):void
                 }
             };
@@ -252,8 +257,8 @@ export func prepare_callback_spans(nodes:const ExprNodes in N, tree:const ParseR
         if (fixed_span_call(nodes, tree, links, facts, at, candidate, true) &&
             callback_span_owner(spans, facts[candidate.actual].owner) &&
             private_span_entry(nodes, names, facts, candidate, spans.size)) {
-            spans[candidate.role].owner <- true;
-            spans[candidate.argument].argument <- true;
+            spans[candidate.role].callback <- true;
+            spans[candidate.argument].callback_argument <- true;
             (owners <- owners + 1:UInt64):void
         }
     };
@@ -263,39 +268,45 @@ export func prepare_callback_spans(nodes:const ExprNodes in N, tree:const ParseR
             !ready_span_array(places, at)) return at;
         if (callback_span_owner(spans, facts[at].owner)) { (extra <- extra + 24:UInt64):void }
     };
-    result.extra_commands <- result.extra_commands + extra;
+    commands <- commands + extra;
     return no_node()
 }
 
 export func place_lexical_records(nodes:const ExprNodes in S, names:const NameBindings in N, facts:const OperandFacts in F,
-    places:const ObjectAggregateSites in A, used:UInt64, result:LexicalSpanPlan in P)
-    -> UInt64 where {const owner S, const owner N, const owner F, const owner A, owner P} {
+    places:const ObjectAggregateSites in A, used:UInt64, spans:LexicalSpanSites in P, commands:UInt64 in D)
+    -> UInt64 where {const owner S, const owner N, const owner F, const owner A, owner P, owner D} {
+    val owner_site <- no_node();
+    val previous <- no_node();
+    val has_records <- false;
     for (at in 0:UInt64 .. used) {
         case places[at] of {
-            ConstructReferenceRecord { val owner_site <-, val size32 <-, val lexical_graph <-, } | lexical_graph -> {
-                if (owner_site != result.owner || facts[at].identity_module != 0:UInt64 ||
-                    (result.record_type != no_node() && result.record_type != facts[at].identity))
-                    return at;
-                result.record_type <- facts[at].identity;
-                (result.record_extent <- size32):void
+            ConstructReferenceRecord { val owner <- owner_site, val lexical_graph <-, } | lexical_graph -> {
+                if (!local_lexical_span(spans, owner) || facts[at].identity_module != 0:UInt64) return at;
+                previous <- spans[owner].record;
+                if (previous != no_node() && facts[previous].identity != facts[at].identity) return at;
+                spans[owner].record <- at;
+                (has_records <- true):void
             };
             _ -> {}
         }
     };
-    if (result.record_type == no_node()) return no_node();
+    if (!has_records) return no_node();
     val declaration <- no_node();
     for (at in 0:UInt64 .. used) {
-        if (facts[at].owner == result.owner && facts[at].kind == source_product_loan() &&
-            facts[at].identity_module == 0:UInt64 && facts[at].identity == result.record_type) {
-            if (names[at].scope == result.owner) {
-                (result.extra_commands <- result.extra_commands + 12:UInt64):void
-            } else {
-                # The spelling row repeats the checked receiver's type but
-                # has no executable scope of its own.
-                declaration <- names[at].declaration;
-                if (names[at].scope != no_node() || declaration >= used ||
-                    names[declaration].scope != result.owner ||
-                    name_syntax(nodes, used, at) != (OrdinaryName:NameSyntax)) return at
+        owner_site <- facts[at].owner;
+        if (owner_site < spans.size && facts[at].kind == source_product_loan() && facts[at].identity_module == 0:UInt64) {
+            previous <- spans[owner_site].record;
+            if (previous != no_node() && facts[previous].identity == facts[at].identity) {
+                if (names[at].scope == owner_site) {
+                    (commands <- commands + 12:UInt64):void
+                } else {
+                    # The spelling row repeats the checked receiver's type but
+                    # has no executable scope of its own.
+                    declaration <- names[at].declaration;
+                    if (names[at].scope != no_node() || declaration >= used ||
+                        names[declaration].scope != owner_site ||
+                        name_syntax(nodes, used, at) != (OrdinaryName:NameSyntax)) return at
+                }
             }
         }
     };
