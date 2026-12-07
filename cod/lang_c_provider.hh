@@ -2,6 +2,7 @@
 #pragma once
 
 #include "lang_checked_program.hh"
+#include "lang_schema_binding.hh"
 #include "native/provider_call.h"
 #include "native/provider_enum.h"
 #include "native/provider_graph.h"
@@ -134,7 +135,7 @@ inline cod_provider_view emit_c_view(const CheckedProgram &program, const Type &
 }
 
 inline void emit_c_graph_view(const CheckedProgram &program, size_t record, const NativeGraphLayouts &layouts,
-                              const std::string &name, cod_provider_text &header, cod_provider_text &stubs) {
+                              const std::string &name, bool writable, cod_provider_text &header, cod_provider_text &stubs) {
   const auto &[narrow, wide] = layouts.at(record);
   cod_provider_graph_view(&header, &stubs, name.c_str(), narrow.size, wide.size, narrow.alignment, wide.alignment);
   const auto &fields = program.schemas.at(record).fields;
@@ -142,16 +143,18 @@ inline void emit_c_graph_view(const CheckedProgram &program, size_t record, cons
     const auto &field = fields[i];
     const auto *spelling = field.source->name.c_str();
     if (field.storage == PlaceKind::value) {
-      cod_provider_graph_word(&header, &stubs, name.c_str(), spelling, narrow.offsets[i], wide.offsets[i]);
+      cod_provider_graph_word(&header, &stubs, name.c_str(), spelling, narrow.offsets[i], wide.offsets[i],
+                              writable && !readonly_field(field));
     } else {
       const auto child = name + "_field" + std::to_string(i);
       const auto &[child_narrow, child_wide] = layouts.at(field.type.identity);
       cod_provider_graph_view(&header, &stubs, child.c_str(), child_narrow.size, child_wide.size,
                               child_narrow.alignment, child_wide.alignment);
       const auto &members = program.schemas.at(field.type.identity).fields;
+      const bool writable_child = writable && !field.readonly_target();
       for (size_t j = 0; j < members.size(); ++j)
         cod_provider_graph_word(&header, &stubs, child.c_str(), members[j].source->name.c_str(),
-                                child_narrow.offsets[j], child_wide.offsets[j]);
+                                child_narrow.offsets[j], child_wide.offsets[j], writable_child && !readonly_field(members[j]));
       cod_provider_graph_edge(&header, &stubs, name.c_str(), spelling, child.c_str(), narrow.offsets[i],
                               wide.offsets[i], field.storage == PlaceKind::pointer);
     }
@@ -173,7 +176,7 @@ inline void emit_c_here(const CheckedProgram &program, const CheckedNativeOperat
     const auto index = views.size() + i - 1;
     if (input.graph_record) {
       emit_c_graph_view(program, input.type.identity, layouts.regional,
-                        "cod_native_" + name + "_view" + std::to_string(index), header, stubs);
+                        "cod_native_" + name + "_view" + std::to_string(index), !input.read_only, header, stubs);
       outbound.push_back({nullptr, true, true, true});
     } else {
       outbound.push_back(emit_c_view(program, input.type, true, name, index, layouts.direct, header, stubs, true));

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07 — Update a catalog through writable C field loans
+
+<a id="k-writable-catalog-c-loans-20261207"></a>
+**K-WRITABLE-CATALOG-C-LOANS-20261207.** The seed and checked booter generate `UInt64` field writers for a writable regional row and its selected sheet. CoD observes C’s first write inside a callback. After a real move and link rebind, C edits the original row and its saved sheet, and CoD reads the writes through their original aliases. The replacement sheet remains separately readable. Both pointer-width orders cover movement, refused growth and abrupt cleanup, with readonly fields and targets exposing getters. Local and imported declarations give identical C. The earlier readonly provider remains byte-identical. A readonly actual, a readonly catalog image and mismatched owners are rejected with the previous object intact. The complete checked self-build passes on an 8 MiB stack and its executable repeats the linked catalog. [Generated C views](applications/cod-booter/docs/LLVMInterop.md#typed-c-views-and-independent-values)
+
 ## 2026-12-07 — Give each lexical catalog its own span
 
 <a id="k-independent-lexical-catalogs-20261207"></a>

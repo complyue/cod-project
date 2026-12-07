@@ -693,10 +693,10 @@ func check_native_argument(nodes:const ExprNodes in N, names:const NameBindings 
         } else {};
         val writable_bytes <- !readonly && !here && !intrinsic &&
             native_writable_byte_array(nodes, names, selected, declared_type, used, revision);
-        if (direction != c_operation() || (!readonly && !writable_bytes) || !const_role ||
+        val graph_record <- here && !intrinsic && native_graph_record(nodes, names, selected, declared_type, used, revision);
+        if (direction != c_operation() || (!readonly && !writable_bytes && !graph_record) || !const_role ||
             (!byte_loan && !native_array_view(nodes, names, selected, declared_type, true, used, revision) &&
-             !native_record_view(nodes, names, selected, declared_type, used, revision) &&
-             !(here && !intrinsic && native_graph_record(nodes, names, selected, declared_type, used, revision)))) {
+             !native_record_view(nodes, names, selected, declared_type, used, revision) && !graph_record)) {
             reject_declaration(report, parameter, invalid_native_parameter());
         } else {
             if (!intrinsic && work[role].active == no_node()) { (work[role].active <- role):void; } else {};
@@ -5514,14 +5514,17 @@ func prepare_imported_here_operands(nodes:const ExprNodes in N, work:const NameW
     -> bool where {const owner N, const owner W, owner V, const owner C} {
     val argument <- first;
     val row <- supplier_row;
+    val kind <- 0:UInt8;
+    val graph_record <- false;
     for (position in 0:UInt64 .. arity) {
-        if (position != 0:UInt64 &&
-            ((contracts[row:InterfaceRow].value_kind != array_type() &&
-              contracts[row:InterfaceRow].value_kind != builtin_u8() &&
-              !(contracts[row:InterfaceRow].value_kind == record_type() && contracts[row:InterfaceRow].regional_owner_required)) ||
-             contracts[row:InterfaceRow].field_mode != ReferenceFormal ||
-             contracts[row:InterfaceRow].target_readonly == 0:UInt8 ||
-             contracts[row:InterfaceRow].owner_readonly == 0:UInt8)) return false;
+        if (position != 0:UInt64) {
+            kind <- contracts[row:InterfaceRow].value_kind;
+            graph_record <- kind == record_type() && contracts[row:InterfaceRow].regional_owner_required;
+            if ((kind != array_type() && kind != builtin_u8() && !graph_record) ||
+                contracts[row:InterfaceRow].field_mode != ReferenceFormal ||
+                (!graph_record && contracts[row:InterfaceRow].target_readonly == 0:UInt8) ||
+                contracts[row:InterfaceRow].owner_readonly == 0:UInt8) return false
+        };
         if (!prepare_here_operand(nodes, views, call, argument, position,
             actual_owner, revision, contracts[row:InterfaceRow])) return false;
         argument <- work[argument].next;
