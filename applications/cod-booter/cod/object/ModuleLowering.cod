@@ -6869,7 +6869,7 @@ func lower_generic_pointer_store(code:NativeCommands in C, plan:NativePlan in P,
     frame:const GenericFrame in F, destination:const GenericPlace in A, input:const GenericPlace in A)
     -> void where {owner C, owner P, owner R, const owner F, const owner A} {
     val operand <- lower_generic_place(code, plan, state, frame, input);
-    if (destination.offset == no_node() && destination.nullable) {
+    if (destination.offset == no_node()) {
         val owner_view <- generic_controller(frame, destination.owner_formal);
         val selection <- generic_nullable_reference(code, plan, state, operand, owner_view, true);
         emit(code, plan, copy_word(), frame.base + destination.slot, selection);

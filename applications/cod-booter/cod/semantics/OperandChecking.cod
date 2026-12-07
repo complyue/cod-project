@@ -37,7 +37,7 @@ using "./../graph/ModuleExportStorage.cod" {
     RecipeResultMode { ValueRecipe, ReferenceRecipe, PointerRecipe },
     begins_generic_body, shallow_array_spare_interface,
     InterfacePayload { GenericCallable, GenericProduct, GenericArray, RecipeApplication, RecipeParameter, RecipeUpperBound, RecipeTypeParameter, RecipeBuiltin, RecipeNominal,
-        RecipeOwner, RecipeFormal, RecipeHereFormal, RecipeHereOffer, RecipeResult, RecipeReturnNull, RecipeBodyLoanCall, RecipeBodyFamilyCall, RecipeBodyNestedCall, RecipeBodyOperand, RecipeBodyRefArm, ShallowArraySpare,
+        RecipeOwner, RecipeFormal, RecipeHereFormal, RecipeHereOffer, RecipeResult, RecipeReturnNull, RecipeBodyLoanCall, RecipeBodyFamilyCall, RecipeBodyNestedCall, RecipeBodyOperand, RecipeBodyRefArm, RecipeBodyRetain, ShallowArraySpare,
         RecipeBodyManagedArray, RecipeBodyManagedProduct, RecipeManagedClaim, RecipeBodyMake, RecipeBodyOfferField, RecipeBodyRawTarget, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyCompare, RecipeBodyFitCase, RecipeBodyExtentReturn, RecipeBodyEnd },
 };
 using "./GenericTypes.cod" { ConcreteMembers, Products, ArrayMembers, TypeKeys, TypeKey, MemberFields, find_member_field, satisfies_member_bound, append_specialization_term,
@@ -15953,6 +15953,7 @@ func find_nested_receiver(rows:const ModuleInterfaces in I, first:UInt64, call:U
             case rows[site:InterfaceRow].payload of {
                 RecipeFormal -> { return site + 1:UInt64 };
                 RecipeBodyRefArm -> { return site + 1:UInt64 };
+                RecipeBodyRetain { val owner_role <-, } | owner_role != no_node() -> { return site + 1:UInt64 };
                 RecipeBodyManagedArray { val selected <- binding, val claims <-, } |
                     selected == binding && claims < call - site - 1:UInt64 -> { return site + 1:UInt64 + claims };
                 _ -> {}

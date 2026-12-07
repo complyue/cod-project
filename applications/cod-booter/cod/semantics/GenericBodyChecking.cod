@@ -574,13 +574,14 @@ func writable_body_role(rows:const ModuleInterfaces in I, first:UInt64, past:UIn
 }
 
 func retain_body_loan(products:const Products in F, fields:const MemberFields in F, values:BodyValues in V,
-    cursor:BodyCursor in C, operations:GenericBodyOperations in P, binding:UInt64, input:const BodyValue in A) -> bool
+    cursor:BodyCursor in C, operations:GenericBodyOperations in P, binding:UInt64, input:const BodyValue in A, fixed:bool) -> bool
     where {const owner F, owner V, owner C, owner P, const owner A} {
     val record <- input.type_kind == record_type();
     val abstract <- input.type_kind == abstract_type_binding();
     if ((!record && !abstract && input.category != ConcreteArrayType && input.category != ConcreteProductType) ||
         input.mode != ReferenceFormal ||
-        input.owner_formal == no_node() || cursor.values >= values.size) return false;
+        input.owner_formal == no_node() || cursor.values >= values.size ||
+        (!fixed && input.category != ConcreteProductType)) return false;
     val output <- cursor.values;
     if (cursor.emit_operations) {
         if (cursor.operations >= operations.size) return false;
@@ -588,7 +589,7 @@ func retain_body_loan(products:const Products in F, fields:const MemberFields in
             offset32 <- no_node(); offset64 <- no_node(); scalar_bytes <- 0:UInt64;
             owner_formal <- no_node(); indirect <- false; address <- false;
             nullable <- false; required_reference_extent <- 0:UInt64 };
-        if (!record_generic_place(fields, input, selected, false, record)) return false;
+        if (!record_generic_place(fields, input, selected, false, record || input.category == ConcreteProductType)) return false;
         operations[cursor.operations] <- make RetainGenericLoan { slot <- output; input <- selected; abstract <- abstract };
         (cursor.operations <- cursor.operations + 1:UInt64):void
     };
@@ -597,7 +598,7 @@ func retain_body_loan(products:const Products in F, fields:const MemberFields in
     values[output].field <- no_node();
     values[output].binding <- binding;
     values[output].managed_formal <- if (abstract) { (captured_manager_formal(products, values, input, cursor.formals)) } else { no_node() };
-    values[output].can_rebind <- false;
+    values[output].can_rebind <- !fixed;
     values[output].field_place <- false;
     cursor.values <- output + 1:UInt64;
     if (cursor.values > cursor.slots) { (cursor.slots <- cursor.values):void };
@@ -3506,16 +3507,24 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
                     if (discarded) { DiscardedCallResult:NestedCallResult } else { VoidCallResult:NestedCallResult }, input))
                     return false
             };
-            RecipeBodyRetain { val binding <-, val source <-, val field <-, val owner_role <-, val readonly <-, } -> {
-                if (!read_body_place(products, fields, values, cursor.values, source, field, true, true, input)) return false;
+            RecipeBodyRetain { val binding <-, val source <-, val field <-, val owner_role <-, val readonly <-, val fixed <-, } -> {
                 if (owner_role != no_node()) {
-                    if (owner_role != input.role || (input.readonly && !readonly)) return false;
                     retained_type_past <- read_body_type(rows, products, arrays, arguments, cursor, cursor.past, cursor.next, destination);
-                    if (retained_type_past == no_node() || !same_body_type(destination, input)) return false;
-                    cursor.next <- retained_type_past;
+                    if (retained_type_past == no_node()) return false;
+                    (cursor.next <- retained_type_past):void
+                };
+                if (source == no_node()) {
+                    if (!read_nested_call(rows, type_interfaces, type_work, members, values, cursor, managed, operations,
+                        BorrowedCallResult:NestedCallResult, input)) return false
+                } else {
+                    if (!read_body_place(products, fields, values, cursor.values, source, field, true, true, input)) return false
+                };
+                if (owner_role != no_node()) {
+                    if (owner_role != input.role || (input.readonly && !readonly) || !same_body_type(destination, input))
+                        return false;
                     (input.readonly <- readonly):void
                 };
-                if (!retain_body_loan(products, fields, values, cursor, operations, binding, input)) return false
+                if (!retain_body_loan(products, fields, values, cursor, operations, binding, input, fixed)) return false
             };
             RecipeBodyManagedArray { val claims <-, val binding <-, val owner_role <-, val source_offset <-, val line <-, val column <-, val raw <-, } -> {
                 if (!finish_managed_array(rows, type_interfaces, products, arrays, fields, values, cursor, managed, operations,

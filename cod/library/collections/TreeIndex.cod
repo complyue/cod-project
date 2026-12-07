@@ -277,7 +277,7 @@ func replace_with_child(tree:TreeIndex[K,V] in O, removed:TreeNode[K,V] in O, pt
 
 func transplant_successor(tree:TreeIndex[K,V] in O, removed:TreeNode[K,V] in O,
     left:TreeNode[K,V] in O, right:TreeNode[K,V] in O) -> void where {K,V,const owner O} {
-    const ref successor = leftmost(right, tree.length);
+    const ref successor:TreeNode[K,V] in O = leftmost(right, tree.length);
     ptr repair_from:TreeNode[K,V] in O = successor;
     if (!successor.right_child) {
         (repair_from = successor.parent):void;

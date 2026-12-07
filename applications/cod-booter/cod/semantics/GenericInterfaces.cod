@@ -621,7 +621,7 @@ func body_receiver_marker(nodes:const ExprNodes in N, writer:const RecipeWriter 
                 binding <- no_node(); initializer <- no_node(); mode <- ReferenceLocal; declaration_const <- false
             };
             if (!inspect_local_binding(nodes, writer.revision, writer.used, declaration, local) ||
-                local.mode != ReferenceLocal || !local.declaration_const) return no_node();
+                local.mode != ReferenceLocal) return no_node();
             (reception <- local.binding):void
         }
     };
@@ -749,7 +749,7 @@ func append_body_retain(source:const SourceBytes in S, nodes:const ExprNodes in 
     selected:const SelectedExports in E, work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W,
     at:UInt64, local:const LocalBindingSites in K) -> bool
     where {const owner S, const owner N, const owner B, const owner E, const owner L, owner I, owner W, const owner K} {
-    if (local.mode != ReferenceLocal || !local.declaration_const) return false;
+    if (local.mode != ReferenceLocal) return false;
     ref binding = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
     };
@@ -759,13 +759,19 @@ func append_body_retain(source:const SourceBytes in S, nodes:const ExprNodes in 
         (binding.owner_name >= writer.used || names[binding.owner_name].kind != owner_binding())) return false;
     ref place = make BodyPlaceSites { binding <- no_node(); field <- no_node() };
     val initializer <- ungrouped(nodes, writer.revision, writer.used, local.initializer);
-    if (!body_place(source, nodes, names, work, writer, initializer, place)) return false;
+    val place_input <- body_place(source, nodes, names, work, writer, initializer, place);
+    if (!place_input) {
+        ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+        if (inspect_invocation(nodes, writer.revision, writer.used, initializer, call) != OrdinaryInvocation) return false
+    };
     return append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyRetain {
-        binding <- at; source <- place.binding; field <- place.field;
+        binding <- at;
+        source <- if (place_input) { (place.binding) } else { no_node() };
+        field <- if (place_input) { (place.field) } else { no_node() };
         owner_role <- if (shape == TypedBinding) { (names[binding.owner_name].declaration) } else { no_node() };
-        readonly <- binding.readonly
-    }) && (shape == BareBinding ||
-        append_type_recipe(nodes, names, selected, work, interfaces, writer, binding.target_type))
+        readonly <- binding.readonly; fixed <- local.declaration_const
+    }) && (shape == BareBinding || append_type_recipe(nodes, names, selected, work, interfaces, writer, binding.target_type)) &&
+        (place_input || append_body_family_call(source, nodes, names, selected, work, interfaces, writer, initializer))
 }
 
 data ManagedClaimLocation { line:UInt64, column:UInt64, }
