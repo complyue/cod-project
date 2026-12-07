@@ -2601,7 +2601,10 @@ class BodyExtraction {
       const bool fitted_result_transport = ordinary_borrow && ordinary_loan_callable(*method_) &&
           method_->result.fitted_extent();
       const bool initializer_record = ordinary_borrow && method_->product_initializer && reference_product(declarations(), type);
-      if ((initializer_record || ((ordinary_loan_transport || fitted_result_transport) && type.kind == Type::product) ||
+      const bool nullable_record_loan = method_ && type.kind == Type::product && mode == ArgumentMode::borrowed_ptr &&
+          !parameter.owner.empty() && !parameter.selects_caller_place() && transports_ordinary_loan(declarations(), *method_);
+      if ((initializer_record || nullable_record_loan ||
+           ((ordinary_loan_transport || fitted_result_transport) && type.kind == Type::product) ||
            (ordinary_borrow && !slot && type.kind == Type::array && ordinary_loan_callable(*method_))) &&
           owner_placement(owner) == OwnerPlacement::region)
         body_.instance.frame.inputs.back().regional_loan_owner = owner;
