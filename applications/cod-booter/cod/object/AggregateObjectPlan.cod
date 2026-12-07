@@ -20,7 +20,7 @@ using "./../graph/ModuleExportStorage.cod" {
     InterfacePayload { ConstructorField, ShallowArraySpare }, AggregateStorage { NonBitsAggregate }
 };
 using "./../semantics/DeclarationTypes.cod" DeclaredType;
-using "./../semantics/GenericTypes.cod" { ConcreteMembers, MemberField, Products, TypeKey, TypeCategory { BitsNominal } };
+using "./../semantics/GenericTypes.cod" { ConcreteMembers, Products, TypeKey, TypeCategory { BitsNominal } };
 using "./../semantics/GenericBodyChecking.cod" { GenericIndexedPlace, GenericElementSource { IndexedElementSource, BorrowedElementSource }, GenericBodyOperations, GenericBodyOperation { AccessGenericOffer, AllocateGenericRecord, TransferGenericOffer, EraseGenericArray, LoadGenericRecordPointer, StoreGenericRecordPointer, ConstructGenericManagedArray, TransferGenericValue, WriteGenericElement, ReturnGenericElement, ReadGenericReferenceElement, ReturnGenericLayout, ReturnGenericArrayLayout, SelectGenericFit } };
 using "./../semantics/NameResolution.cod" { NameWork, record_type, builtin_string, named_region_schema, array_type, builtin_void, builtin_u8, builtin_u32, builtin_u64, closed_product_binding, abstract_type_binding };
 using "./../semantics/NameResolution.cod" TypeAssertionSelection { FittedArrayHead };
@@ -51,7 +51,8 @@ using "./../semantics/CaseSchemas.cod" {
         RegionReferenceInitializer, RegionLocalInitializer, RegionalArrayInitializer,
         ArrayFieldRecordFormal, ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer,
         StoredArrayField, StoredProductReference, StoredProductAlias, StoredRecordCaseReceiver, StoredExtentField,
-        PlacedProductMember, LexicalProductRoot, ProductMemberInitializer, ProductMemberField, ProductMemberRecordField, ProductMemberFormal, ProductMemberLocal,
+        PlacedProductMember, LexicalProductRoot, ProductMemberInitializer, ProductMemberField, ProductMemberRecordField,
+        ProductMemberInlineField, ProductMemberFormal, ProductMemberLocal,
         ProductRootInput, ProductRootReceiver
     }
 };
@@ -1342,43 +1343,46 @@ func prepare_raw_layout(facts:const OperandFacts in F, layouts:const AggregateFa
     return true
 }
 
-func prepare_member_initializer_field(plans:ObjectAggregateSites in P, row:UInt64, next:UInt64,
-    field:const MemberField in F) -> void where {owner P, const owner F} {
-    (plans[row] <- make MemberInitializerField {
-        next <- next; value <- field.constructor_word; word <- field.object_offset;
-        offset32 <- field.backed.offset32; bytes32 <- field.backed.size32;
-        offset64 <- field.backed.offset64; bytes64 <- field.backed.size64
-    }):void
-}
-
-# Prepare one initializer per concrete member used by the object. The emitter
-# needs constants and offsets, with no loan of another visit's member table.
+# A checked constructor writes its own selected places. The same embedded
+# member can have different initial values in different outer products.
 func prepare_member_initializer(members:const ConcreteMembers in M, plans:ObjectAggregateSites in P,
     member:UInt64, base:UInt64, field_base:UInt64) -> bool where {const owner M, owner P} {
     if (member >= members.product_count) return false;
     val row <- base + member;
     if (case plans[row] of { MemberInitializer -> true; _ -> false }) return true;
     const ref product = members.products[member];
-    if (product.initializer_problem != 0:UInt8 ||
-        product.field_count > 1152921504606846975:UInt64 ||
+    val first <- product.initializer_first;
+    val past <- product.initializer_past;
+    if (product.initializer_problem != 0:UInt8 || first > past || past > members.initializer_count ||
         product.backed.align32 == 0:UInt64 || product.backed.align64 == 0:UInt64) return false;
-    val field <- product.first_field;
-    val root <- product.root_member;
-    if (field != no_node() && field == root) { (field <- members.fields[field].next):void };
-    val start <- if (field == no_node()) { no_node() } else { field_base + field };
-    val count <- if (root == no_node()) { product.field_count } else { product.field_count - 1:UInt64 };
-    val next <- no_node();
-    for (unused in 0:UInt64 .. count) {
-        if (field >= members.field_count) return false;
-        next <- members.fields[field].next;
-        if (next != no_node() && next == root) { (next <- members.fields[next].next):void };
-        prepare_member_initializer_field(plans, field_base + field,
-            if (next == no_node()) { no_node() } else { field_base + next }, members.fields[field]);
-        (field <- next):void
+    val word <- 0:UInt64;
+    val offset32 <- 0:UInt64;
+    val offset64 <- 0:UInt64;
+    val leaf <- no_node();
+    val outer <- no_node();
+    for (write in first .. past) {
+        outer <- members.initializers[write].field;
+        leaf <- members.initializers[write].nested;
+        word <- members.fields[outer].object_offset;
+        offset32 <- members.fields[outer].backed.offset32;
+        offset64 <- members.fields[outer].backed.offset64;
+        if (leaf == no_node()) {
+            (leaf <- outer):void
+        } else {
+            word <- word + members.fields[leaf].object_offset;
+            offset32 <- offset32 + members.fields[leaf].backed.offset32;
+            (offset64 <- offset64 + members.fields[leaf].backed.offset64):void
+        };
+        (plans[field_base + write] <- make MemberInitializerField {
+            next <- if (write + 1:UInt64 == past) { no_node() } else { field_base + write + 1:UInt64 };
+            value <- members.initializers[write].value; word <- word;
+            offset32 <- offset32; bytes32 <- members.fields[leaf].backed.size32;
+            offset64 <- offset64; bytes64 <- members.fields[leaf].backed.size64
+        }):void
     };
-    if (field != no_node()) return false;
     (plans[row] <- make MemberInitializer {
-        first <- start; count <- count; words <- product.object_words;
+        first <- if (first == past) { no_node() } else { field_base + first };
+        count <- past - first; words <- product.object_words;
         size32 <- product.backed.size32; align32 <- product.backed.align32;
         size64 <- product.backed.size64; align64 <- product.backed.align64
     }):void;
@@ -1475,7 +1479,7 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             PreparedGenericConstruction { val member <-, } -> {
                 if (!prepare_member_initializer(members, plans, member, constructor_base, constructor_fields)) return at;
                 (plans[at] <- make ConstructMember {
-                    member <- constructor_base + member; count <- products[member].field_count
+                    member <- constructor_base + member; count <- products[member].initializer_past - products[member].initializer_first
                 }):void
             };
             PreparedFixedConstruction { val target <-, val initializer <-, val reuser <-, } |
@@ -1491,7 +1495,7 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             fitted_member <- facts[at].identity;
             if (!prepare_member_initializer(members, plans, fitted_member, constructor_base, constructor_fields)) return at;
             (plans[at] <- make InitializeFittedMember {
-                member <- constructor_base + fitted_member; count <- products[fitted_member].field_count
+                member <- constructor_base + fitted_member; count <- products[fitted_member].initializer_past - products[fitted_member].initializer_first
             }):void
         };
         layout_use <- raw_layout_use(facts, at);
@@ -1834,6 +1838,13 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                         scalar_bytes <- scalar_bytes
                     }):void
                 }
+            };
+            ProductMemberInlineField { val receiver <-, val offset <-, val offset32 <-, val offset64 <-, } -> {
+                if (offset == no_node()) return at;
+                (plans[at] <- make ProjectRecordField {
+                    receiver <- receiver; offset <- offset; offset32 <- offset32; offset64 <- offset64;
+                    scalar_bytes <- 0:UInt64
+                }):void
             };
             ProductMemberRecordField { val receiver <-, val target <-, val offset32 <-, val offset64 <-, }
                 | target.kind == abstract_type_binding() -> {

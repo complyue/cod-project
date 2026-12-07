@@ -236,7 +236,8 @@ using "./CaseSchemas.cod" {
         RegionReferenceInitializer, RegionLocalInitializer, RegionalArrayInitializer,
         ReferenceRecordConstruction, ReferenceFieldInitializer, ValueFieldInitializer,
         StoredProductReference, StoredProductAlias, StoredRecordCaseReceiver, StoredExtentField, ProductMemberFormal, ProductRootInput,
-        PlacedProductMember, ProductMemberLocal, ProductMemberInitializer, ProductMemberField, ProductMemberRecordField, ProductRootReceiver }
+        PlacedProductMember, ProductMemberLocal, ProductMemberInitializer, ProductMemberField, ProductMemberRecordField,
+        ProductMemberInlineField, ProductRootReceiver }
 }
 using "./ExceptionPayload.cod" {
     CaughtFieldUses, CaughtFieldUse { CaughtField }, unknown_exception_field
@@ -18839,6 +18840,19 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     abstract_root_loan()
                 } else { source_product_loan() }, borrowed_ref(), owner_site, target.identity, 0:UInt8);
                 facts[at].identity_module <- target.defining_module;
+                facts[at].selection <- at;
+                facts[at].target_readonly <- if (readonly) { 1:UInt8 } else { (facts[receiver].target_readonly) };
+                if (formal_owner) { require_owner(facts, owner_site, OwnerPlacement:OwnerRequirement) };
+                return 0:UInt8
+            };
+            ProductMemberInlineField { val receiver <-, val member <-, val target <-, val owner_site <-,
+                val readonly <-, val formal_owner <-, } -> {
+                if (receiver >= at) return unsupported_product_layout();
+                if (facts[receiver].kind == never_result()) { copy_fact(facts, at, receiver); return 0:UInt8 };
+                if (facts[receiver].kind != generic_member_loan() || facts[receiver].reception != borrowed_ref() ||
+                    facts[receiver].identity != member || facts[receiver].owner != owner_site ||
+                    facts[receiver].target_presence != present_target()) return unproved_owner();
+                set_fact(facts, at, generic_member_loan(), borrowed_ref(), owner_site, target, 0:UInt8);
                 facts[at].selection <- at;
                 facts[at].target_readonly <- if (readonly) { 1:UInt8 } else { (facts[receiver].target_readonly) };
                 if (formal_owner) { require_owner(facts, owner_site, OwnerPlacement:OwnerRequirement) };

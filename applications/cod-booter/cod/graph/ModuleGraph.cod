@@ -164,7 +164,7 @@ using "./ModuleExportStorage.cod" InterfacePayload { ClosedMemberTerm };
 using "./../semantics/OperandChecking.cod" GenericOperand { NoGenericOperand, PendingSourceGeneric };
 using "./../semantics/GenericTypes.cod" {
     ConcreteMembers, Products, Product, ArrayMembers, ArrayMember, AbstractMembers, AbstractMember,
-    TypeKeys, TypeKey, MemberFields, MemberField,
+    TypeKeys, TypeKey, MemberFields, MemberField, MemberInitializerWrites, MemberInitializerWrite,
     ImportedProductFields, ImportedProductField,
     TypeCategory { UnknownType }
 };
@@ -2825,6 +2825,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     ref member_products = make Products(member_capacity, make Product {
         module <- 0:UInt64; declaration <- no_node(); arguments <- no_node(); arity <- 0:UInt64;
         complete <- false; bits <- true; constructor <- no_node(); initializer_problem <- 157:UInt8;
+        initializer_first <- no_node(); initializer_past <- no_node();
         first_field <- no_node(); field_count <- 0:UInt64;
         object_words <- 0:UInt64; root_schema_module <- 0:UInt64; root_schema <- no_node();
         root_field <- no_node(); root_member <- no_node();
@@ -2849,10 +2850,12 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         declaration <- no_node();
         target <- make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
         mode <- ValueFormal; readonly <- false; fixed <- false; raw_target <- false; next <- no_node(); ordinal <- no_node();
-        object_offset <- no_node(); object_words <- no_node(); constructor_word <- 0:UInt64;
+        object_offset <- no_node(); object_words <- no_node();
         backed <- make BackedLayout { size32 <- 0:UInt64; align32 <- 0:UInt64; offset32 <- 0:UInt64;
             size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64 }
     });
+    ref initializer_writes = make MemberInitializerWrites(member_capacity,
+        make MemberInitializerWrite { field <- no_node(); nested <- no_node(); value <- 0:UInt64 });
     ref imported_fields = make ImportedProductFields(
         if (imported_fields_site == no_node()) { 0:UInt64 } else { interface_count },
         make ImportedProductField { site <- no_node(); term <- no_node(); member <- no_node() });
@@ -2860,9 +2863,9 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         request_imported_product_fields(published_interfaces, interface_count, selected, imported_fields_site, used, imported_fields)
     };
     ref members = make ConcreteMembers {
-        product_count <- 0:UInt64; field_count <- 0:UInt64;
+        product_count <- 0:UInt64; field_count <- 0:UInt64; initializer_count <- 0:UInt64;
         products = member_products; arrays = array_members; abstractions = abstract_members;
-        arguments = member_arguments; fields = member_fields;
+        arguments = member_arguments; fields = member_fields; initializers = initializer_writes;
         imported_fields = imported_fields
     };
     val vector_claim <- managed_vector_claim(views, result.frontend.tree.root);

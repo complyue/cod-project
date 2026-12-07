@@ -221,6 +221,10 @@ export data ConstructorCaseFact =
     ProductMemberRecordField {
         receiver:UInt64, member:UInt64, owner_site:UInt64, offset:UInt64, target:DeclaredType,
         offset32:UInt64, offset64:UInt64, readonly:bool, fixed:bool, formal_owner:bool,
+    } |
+    ProductMemberInlineField {
+        receiver:UInt64, member:UInt64, owner_site:UInt64, target:UInt64,
+        offset:UInt64, offset32:UInt64, offset64:UInt64, readonly:bool, formal_owner:bool,
     };
 export array ConstructorCaseFacts[UInt64]:ConstructorCaseFact;
 
@@ -2533,6 +2537,12 @@ func prepare_product_member_field(source:const SourceBytes in S, nodes:const Exp
             owner_site <- owner;
             (formal_owner <- formal):void
         };
+        ProductMemberInlineField { val target <-, val owner <- owner_site, val formal <- formal_owner, val readonly <-, } -> {
+            member <- target;
+            owner_site <- owner;
+            formal_owner <- formal;
+            (receiver_readonly <- readonly):void
+        };
         _ -> {}
     };
     if (member == no_node()) return true;
@@ -2550,6 +2560,15 @@ func prepare_product_member_field(source:const SourceBytes in S, nodes:const Exp
             selection.field, used, revision)
     };
     if (field == no_node()) return case_problem(report, selection.field, unknown_inline_field());
+    if (member_fields[field].mode == ValueFormal && member_fields[field].target.category == ConcreteProductType) {
+        (facts[site] <- make ProductMemberInlineField {
+            receiver <- receiver; member <- member; owner_site <- owner_site;
+            target <- member_fields[field].target.identity; offset <- member_fields[field].object_offset;
+            offset32 <- member_fields[field].backed.offset32; offset64 <- member_fields[field].backed.offset64;
+            readonly <- member_fields[field].readonly || receiver_readonly; formal_owner <- formal_owner
+        }):void;
+        return true
+    };
     val kind <- member_field_kind(arrays, member_fields, field);
     if (kind == 0:UInt8) return case_problem(report, selection.field, unsupported_bits_construction());
     if (kind == record_type() || kind == abstract_type_binding()) {

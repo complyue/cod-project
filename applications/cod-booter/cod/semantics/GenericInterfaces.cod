@@ -508,18 +508,11 @@ func discarded_operand(nodes:const ExprNodes in N, writer:const RecipeWriter in 
     }
 }
 
-func append_null_initializer(interfaces:ModuleInterfaces in I, writer:RecipeWriter in W,
-    site:UInt64, field:UInt64, role:UInt64) -> bool where {owner I, owner W} {
-    return append_recipe(interfaces, writer, site, 0:UInt64, 0:UInt64, make RecipeNullInitializer {
-        field <- field; owner_role <- role
-    })
-}
-
 # Record a straight-line constructor's actual bound operations. The consuming
 # phase decides field membership, readiness and the destination owner role.
-func append_field_initializers(nodes:const ExprNodes in N, names:const NameBindings in B,
+func append_field_initializers(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
     work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, body:UInt64) -> bool
-    where {const owner N, const owner B, const owner L, owner I, owner W} {
+    where {const owner S, const owner N, const owner B, const owner L, owner I, owner W} {
     ref tail = make UInt64 { no_node() };
     ref at = make UInt64 { no_node() };
     if (!block_tail(nodes, writer.revision, writer.used, body, tail) ||
@@ -528,11 +521,15 @@ func append_field_initializers(nodes:const ExprNodes in N, names:const NameBindi
     ref assignment = make AssignmentSites { destination <- no_node(); input <- no_node(); operator_at <- 0:UInt64 };
     ref owner_role = make UInt64 { no_node() };
     ref literal = make TypedIntegerSites { magnitude <- 0:UInt64; annotation <- no_node() };
+    ref selection = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
     val operation <- OtherAssignmentSyntax;
     val statement <- no_node();
     val expression <- no_node();
     val destination <- no_node();
     val input <- no_node();
+    val field <- no_node();
+    val nested <- no_node();
+    val projected <- false;
     for (remaining in 0:UInt64 .. writer.used) {
         if (at == no_node()) return true;
         if (inspect_sequence_entry(nodes, writer.revision, writer.used, at, entry) != BlockSequence) return false;
@@ -542,16 +539,27 @@ func append_field_initializers(nodes:const ExprNodes in N, names:const NameBindi
         if (operation != PlaceRebind && operation != PlaceTransfer) return false;
         destination <- ungrouped(nodes, writer.revision, writer.used, assignment.destination);
         input <- ungrouped(nodes, writer.revision, writer.used, assignment.input);
+        projected <- inspect_field_selection(nodes, writer.revision, writer.used, destination, selection);
+        if (projected) { (destination <- ungrouped(nodes, writer.revision, writer.used, selection.receiver)):void };
         if (destination >= writer.used || names[destination].kind != formal_binding()) return false;
+        field <- names[destination].declaration;
+        nested <- no_node();
+        if (projected) {
+            nested <- local_product_field(source, nodes, names, work, writer,
+                body_receiver_marker(nodes, writer, field), selection.field);
+            if (nested == no_node()) return false
+        };
         if (operation == PlaceRebind) {
             if (!written_null_owner(nodes, names, writer, input, owner_role) ||
-                !append_null_initializer(interfaces, writer, expression, names[destination].declaration, owner_role))
+                !append_recipe(interfaces, writer, expression, 0:UInt64, 0:UInt64, make RecipeNullInitializer {
+                    field <- field; nested <- nested; owner_role <- owner_role
+                }))
                 return false
         } else {
             if (!inspect_typed_integer(nodes, writer.revision, writer.used, input, literal) ||
                 names[literal.annotation].kind != builtin_u64() ||
                 !append_recipe(interfaces, writer, expression, 0:UInt64, 0:UInt64, make RecipeWordInitializer {
-                    field <- names[destination].declaration; value <- literal.magnitude
+                    field <- field; nested <- nested; value <- literal.magnitude
                 })) return false
         };
         (at <- work[at].next):void
@@ -1901,7 +1909,7 @@ func stage_callable_recipe(source:const SourceBytes in S, nodes:const ExprNodes 
             body_first <- writer.next;
             writer.dependency_sites <- 0:UInt64;
             field_initialization <- constructor_of != no_node() &&
-                append_field_initializers(nodes, names, work, interfaces, writer, callable.body);
+                append_field_initializers(source, nodes, names, work, interfaces, writer, callable.body);
             if (!field_initialization) { (writer.next <- body_first):void };
             if (constructor_of == no_node()) {
                 method_exit <- append_method_exit(nodes, names, interfaces, writer, callable.body);

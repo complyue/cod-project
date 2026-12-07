@@ -11991,11 +11991,11 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
     };
     val constructor_base <- generic_first + operation_count;
     if (members.product_count > no_node() - constructor_base ||
-        members.field_count > no_node() - constructor_base - members.product_count) {
+        members.initializer_count > no_node() - constructor_base - members.product_count) {
         plan.diagnostic <- native_command_capacity();
         return false
     };
-    ref aggregates = make ObjectAggregateSites(constructor_base + members.product_count + members.field_count,
+    ref aggregates = make ObjectAggregateSites(constructor_base + members.product_count + members.initializer_count,
         make NoObjectAggregateOperation {});
     val unsupported_aggregate <- prepare_object_aggregates(nodes, tree.revision, cases, links, facts, layouts, views, members,
         interfaces, published, local_types, type_prefix, module, c_layouts,
