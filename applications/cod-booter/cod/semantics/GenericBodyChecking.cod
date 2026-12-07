@@ -406,9 +406,9 @@ func read_body_place(products:const Products in M, fields:const MemberFields in 
         result.mode == PointerFormal && controller != no_node();
     if (optional_link) { (values[controller].placement_owner <- true):void };
     val backed_reference <- optional_link || (result.mode == ReferenceFormal && controller != no_node() &&
-        (result.type_kind == builtin_string() ||
+        (result.type_kind == builtin_string() || result.type_kind == abstract_type_binding() ||
          (result.category == ConcreteArrayType && (use_backing || values[controller].layout_owner)) ||
-         (use_backing && (result.type_kind == record_type() || result.type_kind == abstract_type_binding()))));
+         (use_backing && result.type_kind == record_type())));
     if (!embedded && !backed_reference && result.origin != no_node() && (result.mode == ReferenceFormal || result.mode == PointerFormal)) {
         (values[result.origin].lexical_fields <- true):void
     };

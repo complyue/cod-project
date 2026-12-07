@@ -6344,6 +6344,35 @@ func bind_sum_constructor(source:const SourceBytes in S, nodes:const ExprNodes i
     reject_name(state, definition, invalid_module_tree())
 }
 
+# A closed member can implement a generic declaration without introducing
+# type parameters of its own. Its checked method uses the family's recipe route.
+func complete_closed_callable_method(nodes:const ExprNodes in N, bindings:NameBindings in B,
+    work:const NameWork in W, state:NameState in R, definition:UInt64, formals:UInt64) -> void
+    where {const owner N, owner B, const owner W, owner R} {
+    val family <- bindings[definition].declaration;
+    if (family >= state.syntax_used || work[family].first_promise == no_node()) return;
+    ref first = make UInt64 { no_node() };
+    ref formal = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal };
+    ref binding = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    if (!first_sequence_entry(nodes, state.syntax_revision, state.syntax_used, formals, FormalSequence, first) ||
+        first >= state.syntax_used ||
+        inspect_formal(nodes, state.syntax_revision, state.syntax_used, first, formal) != OrdinaryFormal ||
+        inspect_binding(nodes, state.syntax_revision, state.syntax_used, formal.binding, binding) != TypedBinding ||
+        binding.owner_name == no_node() || binding.target_type >= state.syntax_used)
+        return;
+    val kind <- bindings[binding.target_type].kind;
+    if (kind != closed_product_binding() && kind != closed_array_binding()) return;
+    bindings[definition].kind <- generic_method_binding();
+    bindings[definition].template_body <- true;
+    if (!state.source_only) {
+        bindings[definition].object_body_deferred <- true;
+        (bindings[family].object_body_deferred <- true):void
+    };
+    (state.generic_method <- definition):void
+}
+
 func resolve_callable_body(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
                            work:NameWork in W, state:NameState in R, definition:UInt64) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
@@ -6382,6 +6411,9 @@ func resolve_callable_body(source:const SourceBytes in S, nodes:const ExprNodes 
     } else { OtherCallableParameters:FormalNameRole };
     resolve_formals(source, nodes, bindings, work, state, header.parameter_tail, role);
     if (state.diagnostic != 0:UInt8) return;
+    if (mode == ModuleCallable && !constructor && !sum_constructor && !type_parameters) {
+        complete_closed_callable_method(nodes, bindings, work, state, definition, header.parameter_tail)
+    };
     if (constructor) {
         bind_generic_constructor(source, nodes, bindings, work, state, definition, callable, head, header.parameter_tail);
         if (state.diagnostic != 0:UInt8) return

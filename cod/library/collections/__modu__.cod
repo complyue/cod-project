@@ -14,6 +14,18 @@ export proc contains(table:const map[K,V] in O, key:const K in S) -> bool
 export proc contains(checklist:const set[K] in O, key:const K in S) -> bool
     where {K,const owner O,const owner S};
 
+export proc put(table:map[K,V] in O, key:const K in S, value:V) -> void
+    where {K,V,owner O,const owner S};
+
+export proc add(checklist:set[K] in O, key:const K in S) -> bool
+    where {K,owner O,const owner S};
+
+export proc remove(table:map[K,V] in O, key:const K in S) -> bool
+    where {K,V,const owner O,const owner S};
+
+export proc remove(checklist:set[K] in O, key:const K in S) -> bool
+    where {K,const owner O,const owner S};
+
 export proc len(table:const map[K,V] in O) -> UInt64 where {K,V,const owner O};
 export proc len(checklist:const set[K] in O) -> UInt64 where {K,const owner O};
 
