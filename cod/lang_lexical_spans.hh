@@ -245,13 +245,18 @@ class LexicalSpanLayout {
   void prepare_callback_frames(const CheckedProgram &program, const std::set<size_t> &other_entries) {
     IncomingOwners entries;
     std::set<OwnerSite> demand;
+    std::map<OwnerSite, std::set<size_t>> record_demands;
     for (const auto &caller : program.instances) {
       for (const auto &[expression, operation] : caller.operations) {
         if (operation.native_call) {
           for (size_t i = 0; i < operation.arguments.size(); ++i) {
             if (!operation.arguments[i].native_lexical_view) continue;
             const auto &actual = caller.operations.at(&operation.argument(*expression, i));
-            if (actual.owners.size() == 1) demand.emplace(caller.method, *actual.owners.begin());
+            if (actual.owners.size() != 1) continue;
+            const OwnerSite site{caller.method, *actual.owners.begin()};
+            demand.insert(site);
+            if (actual.type.kind == Type::product)
+              record_demands[site].insert(actual.type.identity);
           }
         }
         if (operation.callee) {
@@ -280,8 +285,18 @@ class LexicalSpanLayout {
     std::set<OwnerSite> roots;
     for (const auto site : demand) {
       std::set<OwnerSite> active, selected;
-      if (find_span_roots(entries, site, active, selected))
-        roots.insert(selected.begin(), selected.end());
+      if (!find_span_roots(entries, site, active, selected)) continue;
+      roots.insert(selected.begin(), selected.end());
+      const auto records = record_demands.find(site);
+      if (records == record_demands.end()) continue;
+      for (const auto &root : selected) {
+        auto &types = frames_[root.first].record_types;
+        for (const auto record : records->second) {
+          types.insert(record);
+          for (const auto &field : program.schemas.at(record).fields)
+            if (field.stores_target()) types.insert(field.type.identity);
+        }
+      }
     }
     for (const auto &[method, owner] : roots) {
       auto &frame = frames_[method];
@@ -301,6 +316,12 @@ class LexicalSpanLayout {
         if (operation.type.kind == Type::array && operation.binding && operation.owners.size() == 1 &&
             frame->second.callback_owners.contains(*operation.owners.begin()))
           frame->second.callback_bindings.emplace(*operation.binding, *operation.owners.begin());
+      }
+      if (!frame->second.record_types.empty()) {
+        Parents parents;
+        for (const auto &[expression, operation] : body.operations)
+          for (const auto &child : expression->children) parents.emplace(child.get(), expression);
+        prepare_graph_records(program, body, parents, frame->second);
       }
     }
   }

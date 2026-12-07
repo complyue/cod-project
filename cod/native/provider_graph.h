@@ -36,7 +36,8 @@ static inline void cod_provider_graph_view(cod_provider_text *header, cod_provid
         " \"unexpected graph record loan layout\");\n"
         "extern uint64_t cod_lang_graph_region_ptr_bits(const void *owner);\n"
         "uint64_t %s_ptr_bits(%s loan) {\n"
-        "    return loan.storage == COD_NATIVE_STORAGE_REGION && loan.owner ? cod_lang_graph_region_ptr_bits(loan.owner) : 0;\n"
+        "    return loan.owner && (loan.storage == COD_NATIVE_STORAGE_REGION || loan.storage == COD_NATIVE_STORAGE_LEXICAL)\n"
+        "        ? cod_lang_graph_region_ptr_bits(loan.owner) : 0;\n"
         "}\n",
         view, view, view, view, view, view);
     cod_provider_print(stubs, "uint64_t %s_region_kind(%s loan) {\n"
@@ -102,7 +103,7 @@ static inline void cod_provider_graph_set_edge(cod_provider_text *header, cod_pr
     cod_provider_print(stubs, "int %s_set_%s(%s loan, %s target) {\n"
         "    const uint64_t width = %s_ptr_bits(loan);\n"
         "    uint8_t *payload = (uint8_t *)%s_payload(loan, width);\n"
-        "    if (!payload || target.storage != COD_NATIVE_STORAGE_REGION || target.owner != loan.owner) return 0;\n",
+        "    if (!payload || target.storage != loan.storage || target.owner != loan.owner) return 0;\n",
         view, field, view, child, view, view);
     if (nullable) {
         cod_provider_print(stubs, "    if (!target.count) {\n"

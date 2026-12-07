@@ -2508,6 +2508,14 @@ class LLVMEmission {
         return native_array_selection(null_pointer(), array_length(header), span,
                                       b_.CreateAdd(place.position, integer(prefix)), integer(2));
       }
+      if (input.graph_record) {
+        if (!lexical_graph_record(checked_.at(&selected)))
+          implementation_gap(operand.at, "C record loan without a prepared lexical graph selection");
+        auto *address = emit_expression(selected, Projection::target);
+        if (!reachable()) return nullptr;
+        address = checked_address(address, selected, operand.at);
+        return native_array_selection(null_pointer(), integer(1), span, regional_locator(span, address), integer(2));
+      }
       if (selected.kind != Expression::Kind::index)
         implementation_gap(operand.at, "C lexical byte loan without a prepared array selection");
       const auto place = select_indexed_place(selected);
