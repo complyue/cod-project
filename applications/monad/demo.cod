@@ -105,6 +105,11 @@ proc compare_filings(here file(outcome:UInt64, destination:UInt64) -> UInt64,
     return second
 }
 
+proc review_filings(here file(outcome:UInt64, destination:UInt64) -> UInt64,
+                    price:Quote, shots:UInt64) -> UInt64 {
+    return compare_filings(file, price, shots)
+}
+
 export proc quote_alternatives(width:UInt64, shots:UInt64) -> UInt64 throws QuoteUnavailable {
     own region ledger:ReportBook <- make region(width -> ptr_bits) {
         current = make ReportRequest { order_id <- 7:UInt64 }
@@ -115,7 +120,7 @@ export proc quote_alternatives(width:UInt64, shots:UInt64) -> UInt64 throws Quot
     ref replacement = make ReportRequest in ledger { order_id <- 9:UInt64 };
     (ledger.current = replacement):void;
     val selected_order <- suffix.source.order_id;
-    return compare_filings(price, shots) (outcome, destination) => {
+    return review_filings(price, shots) (outcome, destination) => {
         continue file_order(selected_order, outcome:BookingOutcome, destination):UInt64
     }
 }
