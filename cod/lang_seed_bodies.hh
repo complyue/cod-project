@@ -3583,8 +3583,9 @@ class BodyExtraction {
       const auto first_parameters = first.input_parameters();
       const auto &roles = method.input_owners();
       const auto &first_roles = first.input_owners();
-      if ((method.interpretation && !fixed_eager_method(program, method)) ||
-          (method.scope_inputs && !method.exception_initializer) ||
+      // The selected view supplies these signatures. Whether the winning
+      // method's body can use that view is checked when the body is demanded.
+      if ((method.scope_inputs && !method.exception_initializer) ||
           !method.type_parameters.empty() || !method.here.empty() || parameters.size() != method.parameters.size() ||
           roles.size() != first_roles.size()) return false;
       for (size_t i = 0; i < roles.size(); ++i)
