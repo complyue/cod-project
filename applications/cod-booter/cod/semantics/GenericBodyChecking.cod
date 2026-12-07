@@ -2662,6 +2662,11 @@ func read_body_value_word(rows:const ModuleInterfaces in I, type_interfaces:cons
     type_work:const NameWork in H, members:const ConcreteMembers in M, values:BodyValues in V, cursor:BodyCursor in C,
     managed:const GenericRecipeSites in D, operations:GenericBodyOperations in P, input:BodyValue in B, output:GenericWord in R, type:TypeKey in T)
     -> bool where {const owner I, const owner J, const owner H, const owner M, owner V, owner C, const owner D, owner P, owner B, owner R, owner T} {
+    if (word_call_recipe(rows, cursor)) {
+        if (!read_body_word_call(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input)) return false;
+        store_type_key(type, input.category, input.type_kind, 0:UInt8, input.module, input.identity);
+        return reserve_predicate_word(values, cursor, output)
+    };
     if (read_body_enum_word(rows, values, cursor, output, type)) return true;
     store_type_key(type, ScalarType, builtin_u64(), 0:UInt8, 0:UInt64, 0:UInt64);
     return read_body_control_word(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input, output)
