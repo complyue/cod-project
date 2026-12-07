@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07 — Rebind catalog links through typed C loans
+
+<a id="k-catalog-c-link-setters-20261207"></a>
+**K-CATALOG-C-LINK-SETTERS-20261207.** Generated C child views share a carrier within a provider signature by defining nominal type and effective target access. Their field-specific typedefs retain the accessor names. A writable view of a rebindable field can take a live child from the same owner, with the offset written at that owner’s pointer width. The catalog rebinding runs after real backing movement, with both pointer-width orders, refusal and abrupt completion. A foreign target at the same width and offset leaves the edge intact. A saved child still selects the original sheet. Required links reject absence. Nullable links accept a valid same-owner absence and preserve the old edge on a foreign or failed offer. Fixed required slots and readonly rows expose getters, and C rejects using a readonly child for a writable link. The seed and checked booter agree on local and imported generated providers. The full checked self-build passes on an 8 MiB stack and repeats the writable and saved catalog workloads. [Typed C views](applications/cod-booter/docs/LLVMInterop.md#typed-c-views-and-independent-values)
+
 ## 2026-12-07 — Distinguish reopened catalog loans from live RAM loans in C
 
 <a id="k-saved-catalog-c-loans-20261207"></a>
