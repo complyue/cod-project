@@ -6931,7 +6931,8 @@ func scoped_imported_product_actual(names:const NameBindings in B, facts:const O
         (case cases[value] of {
             IndexedAggregateLoan { val consumer <-, val write_access <- writable, } ->
                 consumer == argument && write_access == writable;
-            InlineProductField -> inline_output || (inline_product_loan && !writable);
+            # The checked projection carries the inline field and its base owner.
+            InlineProductField -> inline_output || !writable;
             RegionRootField { val owner_site <-, } ->
                 (checked_array_contract || (readonly_product && !writable)) && owner_site == facts[value].owner;
             CaseProductField -> case_field_loan && !writable && facts[value].target_readonly != 0:UInt8 &&
@@ -10087,7 +10088,7 @@ func interface_parameter(nodes:const ExprNodes in N, facts:const OperandFacts in
             if (kind == source_product_loan() ||
                 (kind == source_array_loan() && (!source_only || has_slot_array(facts, formal)))) return true;
             if (kind == source_sum_target()) return !source_only || allow_closed_member;
-            if (!source_only && kind == source_builder_loan()) return true;
+            if (kind == source_builder_loan()) return true;
             if (kind == product_kind()) {
                 val type <- facts[formal].identity;
                 return facts[formal].identity_module == 0:UInt64 && type < used &&
@@ -10252,7 +10253,9 @@ func stage_array_slot_parameters(nodes:const ExprNodes in N, links:const NameWor
                 }
             };
             contracts[row:InterfaceRow].value_kind <- kind;
-            if (kind == c_handle_type() || kind == array_type() || kind == record_type()) {
+            # A closed member row names the defining formal's type term.
+            if (!contracts[row:InterfaceRow].closed_member_parameter &&
+                (kind == c_handle_type() || kind == array_type() || kind == record_type())) {
                 if (facts[formal].identity == no_node()) return no_node();
                 publish_nominal_identity(facts, formal, module, contracts[row:InterfaceRow])
             };
@@ -10663,7 +10666,7 @@ func callable_has_placement_signature(nodes:const ExprNodes in N, links:const Na
                 kind == generic_member_loan() ||
                 (kind == source_array_loan() && plain_array_signature && !array_slot_alias(facts, formal)) ||
                 kind == source_sum_target() || kind == source_handle_loan() ||
-                (semantic_loan && immutable_text_kind(kind)))));
+                (semantic_loan && (native_scalar(kind) || immutable_text_kind(kind) || kind == source_builder_loan())))));
         array_signature <- array_signature && (value_input ||
             (reception == borrowed_ref() && has_slot_array(facts, formal) && !array_slot_alias(facts, formal)));
         (formal <- links[formal].next):void
