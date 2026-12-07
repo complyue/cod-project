@@ -4067,12 +4067,11 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
     return case_problem(report, at, unsupported_bits_construction())
 }
 
-func published_product_member_field(source:const SourceBytes in S, nodes:const ExprNodes in N,
+export func published_recipe_field(source:const SourceBytes in S, nodes:const ExprNodes in N,
     spellings:const SourceBytes in G, spelling_used:UInt64, interfaces:const ModuleInterfaces in G,
-    published:UInt64, header:UInt64, products:const Products in M, fields:const MemberFields in M,
-    member:UInt64, selector:UInt64, used:UInt64) -> UInt64
-    where {const owner S, const owner N, const owner G, const owner M} {
-    if (header >= published || interfaces[header:InterfaceRow].interface_kind != generic_product_interface() ||
+    published:UInt64, header:UInt64, selector:UInt64, used:UInt64) -> UInt64
+    where {const owner S, const owner N, const owner G} {
+    if (published > interfaces.size || header >= published || interfaces[header:InterfaceRow].interface_kind != generic_product_interface() ||
         interfaces[header:InterfaceRow].entry_count >= published - header || spelling_used > spellings.size)
         return no_node();
     val first <- syntax_first(nodes, used, selector);
@@ -4086,16 +4085,24 @@ func published_product_member_field(source:const SourceBytes in S, nodes:const E
                 start <- interfaces[row:InterfaceRow].name_first;
                 end <- interfaces[row:InterfaceRow].name_past;
                 if (start >= end || end > spelling_used) return no_node();
-                if (same_bytes(source, first, past, spellings, start, end)) {
-                    if (interfaces[row:InterfaceRow].defining_module != products[member].module)
-                        return no_node();
-                    return find_member_field(fields, products[member].first_field, interfaces[row:InterfaceRow].declaration)
-                }
+                if (same_bytes(source, first, past, spellings, start, end)) return row
             };
             _ -> {}
         }
     };
     return no_node()
+}
+
+func published_product_member_field(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    spellings:const SourceBytes in G, spelling_used:UInt64, interfaces:const ModuleInterfaces in G,
+    published:UInt64, header:UInt64, products:const Products in M, fields:const MemberFields in M,
+    member:UInt64, selector:UInt64, used:UInt64) -> UInt64
+    where {const owner S, const owner N, const owner G, const owner M} {
+    val row <- published_recipe_field(source, nodes, spellings, spelling_used, interfaces, published,
+        header, selector, used);
+    if (row == no_node() || interfaces[row:InterfaceRow].defining_module != products[member].module)
+        return no_node();
+    return find_member_field(fields, products[member].first_field, interfaces[row:InterfaceRow].declaration)
 }
 
 func remember_product_member_initializer(facts:ConstructorCaseFacts in F, fields:const MemberFields in M,

@@ -1,4 +1,4 @@
-using "./CaseSchemas.cod" { published_named_field, published_erased_offer_field };
+using "./CaseSchemas.cod" { published_named_field, published_recipe_field, published_erased_offer_field };
 using "./../SourceStorage.cod" SourceBytes;
 using "./../SourceAccess.cod" same_bytes;
 using "ASCII" ASCII { LOWER_B, LOWER_E, LOWER_F, LOWER_I, LOWER_L, LOWER_N, LOWER_O, LOWER_P, LOWER_R, LOWER_S, LOWER_T, LOWER_V, LOWER_X, LOWER_Y };
@@ -515,11 +515,33 @@ func discarded_operand(nodes:const ExprNodes in N, writer:const RecipeWriter in 
     }
 }
 
+func constructor_product_field(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, work:const NameWork in L, writer:const RecipeWriter in W,
+    imported:const ModuleInterfaces in G, spellings:const SourceBytes in G, marker:UInt64, label:UInt64)
+    -> UInt64 where {const owner S,const owner N,const owner B,const owner E,const owner L,const owner W,const owner G} {
+    val local <- local_product_field(source, nodes, names, work, writer, marker, label);
+    if (local != no_node()) return local;
+    if (marker >= writer.used || !product_application_binding(names[marker].kind)) return no_node();
+
+    ref application = make TypeApplicationSites { name <- no_node(); arguments <- no_node() };
+    if (!inspect_type_application(nodes, writer.revision, writer.used, marker, application) ||
+        application.name >= writer.used) return no_node();
+    val module <- type_module(names, selected, application.name, writer.module);
+    if (module == writer.module) return no_node();
+    val header <- (find_interface(imported, writer.published, module,
+        type_identity(names, selected, application.name))):UInt64;
+    val row <- published_recipe_field(source, nodes, spellings, spellings.size, imported, writer.published,
+        header, label, writer.used);
+    if (row == no_node() || imported[row:InterfaceRow].defining_module != module) return no_node();
+    return imported[row:InterfaceRow].declaration
+}
+
 # Record a straight-line constructor's actual bound operations. The consuming
 # phase decides field membership, readiness and the destination owner role.
 func append_field_initializer(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
-    work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, item:UInt64) -> bool
-    where {const owner S, const owner N, const owner B, const owner L, owner I, owner W} {
+    selected:const SelectedExports in E, work:const NameWork in L, imported:const ModuleInterfaces in G,
+    spellings:const SourceBytes in G, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, item:UInt64) -> bool
+    where {const owner S, const owner N, const owner B, const owner E, const owner L, const owner G, owner I, owner W} {
     ref assignment = make AssignmentSites { destination <- no_node(); input <- no_node(); operator_at <- 0:UInt64 };
     ref selection = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
     val statement <- ungrouped(nodes, writer.revision, writer.used, item);
@@ -535,7 +557,7 @@ func append_field_initializer(source:const SourceBytes in S, nodes:const ExprNod
     val field <- names[destination].declaration;
     val nested <- no_node();
     if (projected) {
-        nested <- local_product_field(source, nodes, names, work, writer,
+        nested <- constructor_product_field(source, nodes, names, selected, work, writer, imported, spellings,
             body_receiver_marker(nodes, writer, field), selection.field);
         if (nested == no_node()) return false
     };
@@ -555,8 +577,9 @@ func append_field_initializer(source:const SourceBytes in S, nodes:const ExprNod
 }
 
 func append_field_initializers(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
-    work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, body:UInt64) -> bool
-    where {const owner S, const owner N, const owner B, const owner L, owner I, owner W} {
+    selected:const SelectedExports in E, work:const NameWork in L, imported:const ModuleInterfaces in G,
+    spellings:const SourceBytes in G, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, body:UInt64) -> bool
+    where {const owner S, const owner N, const owner B, const owner E, const owner L, const owner G, owner I, owner W} {
     ref tail = make UInt64 { no_node() };
     ref at = make UInt64 { no_node() };
     if (!block_tail(nodes, writer.revision, writer.used, body, tail) ||
@@ -565,7 +588,7 @@ func append_field_initializers(source:const SourceBytes in S, nodes:const ExprNo
     for (remaining in 0:UInt64 .. writer.used) {
         if (at == no_node()) return true;
         if (inspect_sequence_entry(nodes, writer.revision, writer.used, at, entry) != BlockSequence ||
-            !append_field_initializer(source, nodes, names, work, interfaces, writer, entry.item)) return false;
+            !append_field_initializer(source, nodes, names, selected, work, imported, spellings, interfaces, writer, entry.item)) return false;
         (at <- work[at].next):void
     };
     return false
@@ -1973,7 +1996,7 @@ func stage_callable_recipe(source:const SourceBytes in S, nodes:const ExprNodes 
     val body_first <- writer.next;
     writer.dependency_sites <- 0:UInt64;
     val field_initialization <- constructor_of != no_node() &&
-        append_field_initializers(source, nodes, names, work, interfaces, writer, callable.body);
+        append_field_initializers(source, nodes, names, selected, work, imported, spellings, interfaces, writer, callable.body);
     if (!field_initialization) { (writer.next <- body_first):void };
     val method_exit <- UnprovedMethodBody;
     if (constructor_of == no_node()) {
