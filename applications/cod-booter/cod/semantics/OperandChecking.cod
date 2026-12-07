@@ -16035,7 +16035,8 @@ func stage_selected_nested_recipe(rows:const ModuleInterfaces in I, count:UInt64
         result <- no_node(); null_return <- no_node(); body <- no_node(); exit <- UnprovedMethodBody; function_form <- false
     };
     if (!generic_call_signature(rows, method, past, signature) || signature.here_formal != no_node() || signature.exit != FieldOperationsBody ||
-        signature.body == no_node() || !signature.function_form || signature.formal_count > 5:UInt64 ||
+        signature.body == no_node() || !signature.function_form || signature.formal_count == 0:UInt64 ||
+        recipe_argument_bit(signature.formal_count - 1:UInt64) == 0:UInt64 ||
         signature.body - first >= no_node() - capacity) return false;
     val promises <- case rows[header].payload of {
         GenericCallable { val first_promise <-, } -> first_promise;

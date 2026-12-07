@@ -1401,6 +1401,10 @@ func append_recipe_call(source:const SourceBytes in S, nodes:const ExprNodes in 
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
     ref receiver = make BodyPlaceSites { binding <- no_node(); field <- no_node() };
     val boolean <- OtherBooleanSyntax;
+    val actual <- no_node();
+    ref relation = make BinarySites {
+        left_operand <- no_node(); right_operand <- no_node(); operator_at <- 0:UInt64; arithmetic <- Addition; relation <- Equal
+    };
     if (generic && (argument == no_node() ||
         inspect_sequence_entry(nodes, writer.revision, writer.used, argument, entry) != ArgumentSequence ||
         !body_place(source, nodes, names, work, writer, entry.item, receiver)))
@@ -1427,9 +1431,17 @@ func append_recipe_call(source:const SourceBytes in S, nodes:const ExprNodes in 
         if (boolean != OtherBooleanSyntax) {
             if (!append_body_boolean(interfaces, writer, entry.item, boolean == LiteralTrue)) return false
         } else {
-            if (!append_body_operand(source, nodes, names, work, interfaces, writer, entry.item) &&
-                (!generic || !append_recipe_call(source, nodes, names, selected, work, interfaces, writer, entry.item, false)))
-                return false
+            if (!append_body_operand(source, nodes, names, work, interfaces, writer, entry.item)) {
+                if (!generic) return false;
+                (actual <- ungrouped(nodes, writer.revision, writer.used, entry.item)):void;
+                if (inspect_binary(nodes, writer.revision, writer.used, actual, relation) == ComparisonBinary) {
+                    if (!append_body_predicate(source, nodes, names, selected, work, interfaces, writer, actual, 0:UInt64))
+                        return false
+                } else {
+                    if (!append_recipe_call(source, nodes, names, selected, work, interfaces, writer, entry.item, false))
+                        return false
+                }
+            }
         };
         arity <- arity + 1:UInt64;
         (argument <- work[argument].next):void
