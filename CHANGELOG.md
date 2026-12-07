@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Supply intrinsic noreuse in a collection placement cast
+
+<a id="h-noreuse-placement-cast-20261206"></a>
+**H-NOREUSE-PLACEMENT-CAST-20261206.** The project user confirmed “仍然允许把noreuse cast成容器要求的root哈”. A structural placement such as `(r:QueueStore { noreuse as reuser })` supplies the required policy even when `r` has no manager root. The deque captures that policy for later pushes. Bare allocations still follow their own construction scope. [Design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) · [P-881](design/DesignAuthorityRegistry.md#p-881) · [Prior contract](https://github.com/complyue/cod-project/blob/23ae90aad8fdff030040f7c5a19d3a3b5de28af4/design/RegionalOwnership.md#owner-root-binding-at-placement)
+
 ## 2026-12-06 — Make noreuse an intrinsic allocation policy
 
 <a id="h-intrinsic-noreuse-20261206"></a>

@@ -2,9 +2,11 @@
 
 <a id="collections-and-builtin-containers"></a>
 
-Design revision 63 · 2026-12-06 · Source design draft
+Design revision 64 · 2026-12-06 · Source design draft
 
 ## Design authority
+
+R64 **continues** r63/[P-881](DesignAuthorityRegistry.md#p-881) with the [deque placement cast](#bootstrap-linked-deque) for a caller whose owner has no manager root. [User clarification](../CHANGELOG.md#h-noreuse-placement-cast-20261206)
 
 R63 applies [P-881](DesignAuthorityRegistry.md#p-881) to [collection storage](#storage-for-allocating-collections) and the [deque](#bootstrap-linked-deque). R62 is **continued** for the placement-bound manager and the first managed implementation. Verify the later link allocation follows the policy written in the push method. [User decision](../CHANGELOG.md#h-intrinsic-noreuse-20261206)
 
@@ -343,7 +345,17 @@ ref pending = make deque[UInt64]()
 ref queue = make deque[UInt64]() in r
 ```
 
-These placements supply the `reuser` binding declared by the deque. The lexical binding selects the intrinsic directly. A retaining manager selected by the regional binding is a registered instance. Omitting `in r` selects the full lexical owner. A caller with a differently named root can supply a [structural placement view](RegionalOwnership.md#structural-roots-on-general-owners). Placement initializes the deque’s fixed manager reference and the constructor establishes empty endpoints. A caller-written `make deque[UInt64] { ... }` requests make by init and is rejected by the public deque contract. The library can declare its ctor as `func deque() -> ref deque[T] in R where {T, owner R}`. The construction head determines `T` even with zero explicit arguments. The result annotation identifies the supplied destination. Popping the newly constructed deque yields null. A `deque[SheetRow]` queues row values. A caller can prepare `val row <- 7:SheetRow`, push `row` and later read the same branded value through the detached slot. The deque’s item type cannot give a bare numeral that brand.
+A packing run can also use an owner with no manager root. Here `QueueStore` names the structural requirement at the call site.
+
+```cod
+region QueueStore { ref reuser:Reuse, }
+# At the packing call site, r is the actual destination.
+ref fresh = make deque[UInt64]() in (r:QueueStore { noreuse as reuser })
+```
+
+In this cast the intrinsic supplies the deque’s fixed policy directly. Its later pushes reserve fresh links in `r`. A bare allocation elsewhere in `r` still follows its active policy. [Owner root binding at placement](RegionalOwnership.md#owner-root-binding-at-placement)
+
+The direct lexical binding and the explicit cast can both supply the intrinsic. A retaining manager selected by the regional binding is a registered instance. Omitting `in r` selects the full lexical owner. A caller with a differently named root can supply a [structural placement view](RegionalOwnership.md#structural-roots-on-general-owners). Placement initializes the deque’s fixed manager reference and the constructor establishes empty endpoints. A caller-written `make deque[UInt64] { ... }` requests make by init and is rejected by the public deque contract. The library can declare its ctor as `func deque() -> ref deque[T] in R where {T, owner R}`. The construction head determines `T` even with zero explicit arguments. The result annotation identifies the supplied destination. Popping the newly constructed deque yields null. A `deque[SheetRow]` queues row values. A caller can prepare `val row <- 7:SheetRow`, push `row` and later read the same branded value through the detached slot. The deque’s item type cannot give a bare numeral that brand.
 
 A later push follows its own allocation expression. A bare link allocation inherits the policy active for the link owner at the time of the push. Explicit `by noreuse` requests fresh storage. The bundled `push_front` and `push_back` write `by queue.reuser`, so they use the field selected at placement even after the original root is rebound. [Managed collection storage](#storage-for-allocating-collections)
 
