@@ -1,7 +1,7 @@
 using "./CaseSchemas.cod" published_erased_offer_field;
 using "./DeclarationTypes.cod" brand_backing;
 using "./NameResolution.cod" abstract_type_binding;
-using "./NameResolution.cod" { NameWork, builtin_u8, builtin_u32, builtin_u64, numeric_brand_type, builtin_void, builtin_f32, builtin_f64, record_type, source_call_scalar, callable_binding };
+using "./NameResolution.cod" { NameWork, builtin_u8, builtin_u32, builtin_u64, builtin_string, numeric_brand_type, builtin_void, builtin_f32, builtin_f64, record_type, source_call_scalar, callable_binding };
 using "./../syntax/ParserStorage.cod" { no_node, ComparisonRelation, FormalMode, FormalMode { ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal } };
 using "./GenericTypes.cod" {
     Products, ArrayMembers, TypeKeys, TypeKey, MemberFields, MemberField, TypeCategory,
@@ -139,7 +139,8 @@ export data GenericBodyOperation =
     } |
     ReturnGenericFit { input:UInt64, } |
     ReturnGenericPointer { input:GenericPlace, } |
-    ReturnGenericScalar { input:UInt64, } |
+    ReturnGenericScalar { input:GenericPlace, } |
+    ReturnGenericWord { input:GenericWord, } |
     ReturnGenericExtentBytes { input:UInt64, } |
     ReturnGenericLayout { type:TypeKey, owner_formal:UInt64, alignment:bool, } |
     ReturnGenericArrayLayout { element:TypeKey, owner_formal:UInt64, count:UInt64, source_offset:UInt64, } |
@@ -182,7 +183,7 @@ func read_bound_type_atom(rows:const ModuleInterfaces in I, first:UInt64, past:U
     val slot <- no_node();
     return case rows[term:InterfaceRow].payload of {
         RecipeBuiltin { val kind <-, val mode <-, } -> {
-            value.category <- ScalarType;
+            value.category <- if (kind == builtin_string()) { NonBitsNominal:TypeCategory } else { ScalarType:TypeCategory };
             value.type_kind <- kind;
             value.element_mode <- mode;
             value.module <- 0:UInt64;
@@ -2088,6 +2089,38 @@ func finish_body_loan_call(interfaces:const ModuleInterfaces in I, fields:const 
     return true
 }
 
+func finish_body_word_return(rows:const ModuleInterfaces in I, values:const BodyValues in V, cursor:BodyCursor in C,
+    operations:GenericBodyOperations in P) -> bool where {const owner I, const owner V, owner C, owner P} {
+    ref word = make GenericWord {
+        input <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- 0:UInt64
+    };
+    if (!read_body_word(rows, values, cursor, word, false)) return false;
+    if (cursor.emit_operations) {
+        if (cursor.operations >= operations.size) return false;
+        operations[cursor.operations] <- make ReturnGenericWord { input <- word };
+        (cursor.operations <- cursor.operations + 1:UInt64):void
+    };
+    return true
+}
+
+func finish_body_scalar_return(fields:const MemberFields in F, cursor:BodyCursor in C,
+    operations:GenericBodyOperations in P, input:const BodyValue in V) -> bool
+    where {const owner F, const owner V, owner C, owner P} {
+    if (!independent_u64(input) && !(input.category == ScalarType && input.type_kind == builtin_u64() &&
+        input.mode == ReferenceFormal && input.owner_formal != no_node() && input.raw_target == (NotRaw:RawBodyTarget)))
+        return false;
+    if (input.slot == no_node()) return false;
+    if (cursor.emit_operations) {
+        ref operand = make GenericPlace { slot <- no_node(); offset <- no_node();
+            offset32 <- no_node(); offset64 <- no_node(); scalar_bytes <- 0:UInt64;
+            owner_formal <- no_node(); indirect <- false; address <- false; nullable <- false; required_reference_extent <- 0:UInt64 };
+        if (cursor.operations >= operations.size || !record_generic_place(fields, input, operand, false, false)) return false;
+        operations[cursor.operations] <- make ReturnGenericScalar { input <- operand };
+        (cursor.operations <- cursor.operations + 1:UInt64):void
+    };
+    return true
+}
+
 func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const ModuleInterfaces in J, type_work:const NameWork in H, products:const Products in M,
     arrays:const ArrayMembers in M, arguments:const TypeKeys in M, fields:const MemberFields in M,
     values:BodyValues in V, cursor:BodyCursor in C,
@@ -2206,29 +2239,32 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
                 (cursor.normal <- false):void
             };
             RecipeBodyReturn -> {
-                if (!read_body_operand(rows, products, fields, values, cursor, false, false, input)) return false;
-                if (result.raw_target == (FittedArray:RawBodyTarget) || result.raw_target == (FittedFixed:RawBodyTarget)) {
-                    if (input.category == UnknownType) {
-                        if (input.role != no_node() && input.role != result.role) return false
-                    } else {
-                        if (input.raw_target != result.raw_target || input.role != result.role || input.readonly ||
-                            (result.raw_target == (FittedFixed:RawBodyTarget) && !same_body_type(result, input))) return false
-                    };
-                    if (cursor.emit_operations) {
-                        if (cursor.operations >= operations.size) return false;
-                        operations[cursor.operations] <- make ReturnGenericFit { input <- input.slot };
-                        (cursor.operations <- cursor.operations + 1:UInt64):void
-                    }
-                } else { if (independent_u64(result) && independent_u64(input) && input.field == no_node() && input.slot < cursor.formals) {
-                    if (cursor.emit_operations) {
-                        if (cursor.operations >= operations.size) return false;
-                        operations[cursor.operations] <- make ReturnGenericScalar { input <- input.slot };
-                        (cursor.operations <- cursor.operations + 1:UInt64):void
-                    }
+                if (cursor.next >= cursor.past) return false;
+                if (case rows[cursor.next:InterfaceRow].payload of { RecipeBodyWord -> true; _ -> false }) {
+                    if (!independent_u64(result) ||
+                        !finish_body_word_return(rows, values, cursor, operations)) return false;
+                    (cursor.normal <- false):void
                 } else {
-                    if (!legal_body_return(result, input) || !record_generic_return(fields, input, operations, cursor)) return false
-                } };
-                (cursor.normal <- false):void
+                    if (!read_body_operand(rows, products, fields, values, cursor, false, false, input)) return false;
+                    if (result.raw_target == (FittedArray:RawBodyTarget) || result.raw_target == (FittedFixed:RawBodyTarget)) {
+                        if (input.category == UnknownType) {
+                            if (input.role != no_node() && input.role != result.role) return false
+                        } else {
+                            if (input.raw_target != result.raw_target || input.role != result.role || input.readonly ||
+                                (result.raw_target == (FittedFixed:RawBodyTarget) && !same_body_type(result, input))) return false
+                        };
+                        if (cursor.emit_operations) {
+                            if (cursor.operations >= operations.size) return false;
+                            operations[cursor.operations] <- make ReturnGenericFit { input <- input.slot };
+                            (cursor.operations <- cursor.operations + 1:UInt64):void
+                        }
+                    } else { if (independent_u64(result)) {
+                        if (!finish_body_scalar_return(fields, cursor, operations, input)) return false
+                    } else {
+                        if (!legal_body_return(result, input) || !record_generic_return(fields, input, operations, cursor)) return false
+                    } };
+                    (cursor.normal <- false):void
+                }
             };
             RecipeBodyLoanCall { val definition <-, } -> {
                 if (!read_body_operand(rows, products, fields, values, cursor, false, false, destination) ||

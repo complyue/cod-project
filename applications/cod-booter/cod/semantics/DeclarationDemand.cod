@@ -715,7 +715,8 @@ export func discover_declaration_demand(
                 transfer <- inspect_assignment(nodes, revision, used, site, assignment);
                 if (transfer == PlaceTransfer || transfer == FieldTransfer) { (callee <- site):void; };
             };
-            if (callee < used && names[callee].kind == callable_binding()) {
+            if (callee < used && names[callee].kind == callable_binding() &&
+                !(site < views.size && (case views[site] of { BoundGenericCall -> true; _ -> false }))) {
                 definition <- names[callee].declaration;
                 if (definition >= used) {
                     problem <- site;
