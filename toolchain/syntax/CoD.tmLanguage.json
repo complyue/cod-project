@@ -16,6 +16,7 @@
         { "include": "#comments" },
         { "include": "#module-paths" },
         { "include": "#strings" },
+        { "include": "#type-level-fragment" },
         { "include": "#oo" },
         { "include": "#symbols" },
         { "include": "#numbers" },
@@ -73,6 +74,18 @@
         }
       ]
     },
+    "type-level-fragment": {
+      "name": "meta.type-level.fragment.cod",
+      "begin": "'",
+      "end": "'",
+      "beginCaptures": {"0": {"name": "punctuation.definition.string.begin.cod"}},
+      "endCaptures": {"0": {"name": "punctuation.definition.string.end.cod"}},
+      "contentName": "string.quoted.single.type-level.cod",
+      "patterns": [
+        { "include": "#strings" },
+        { "match": "\\\\[^\\r\\n]", "name": "constant.character.escape.cod" }
+      ]
+    },
     "doclets": {
       "comment": "Require an explicit module-level boundary and a visible definition on this line. A newline alone cannot distinguish an operand from a doclet.",
       "name": "comment.block.documentation.cod",
@@ -117,6 +130,7 @@
       "patterns": [
         { "include": "#primitive-types" },
         { "include": "#builtin-text-types" },
+        { "match": "\\barray\\b", "name": "support.type.builtin.cod" },
         { "match": "\\b[A-Za-z_][A-Za-z_0-9]*\\b", "name": "entity.name.type.cod" }
       ]
     },
@@ -150,8 +164,13 @@
       "match": "\\bbits\\b(?=[ \\t]+[A-Za-z_])",
       "name": "storage.modifier.cod"
     },
+    "raw-qualifier": {
+      "match": "(?<![.@])\\braw\\b(?=[ \\t]+(?:ref|ptr|val)\\b)",
+      "name": "storage.modifier.cod"
+    },
     "type-modes": {
       "patterns": [
+        { "include": "#raw-qualifier" },
         { "match": "\\bown\\b(?=[ \\t]+(?:handle|region|exception)\\b)", "name": "storage.modifier.cod" },
         {
           "name": "storage.type.declaration.cod",
@@ -180,7 +199,7 @@
     "annotation-with-type-head": {
       "comment": "After the type name, wait through whitespace and comments for at most one argument list.",
       "name": "meta.type.annotation.cod",
-      "begin": "(?<![!$%&*+\\-./:<=>|])(:)(?![!$%&*+\\-./:<=>|])[ \\t]*(?:(const)[ \\t]+)?(?!(?:const|ref|ptr|val|var|own|handle|region|exception)\\b)([A-Za-z_][A-Za-z_0-9]*)",
+      "begin": "(?<![!$%&*+\\-./:<=>|])(:)(?![!$%&*+\\-./:<=>|])[ \\t]*(?:(const)[ \\t]+)?(?!(?:const|ref|ptr|val|var|own|handle|region|exception)\\b|raw[ \\t]+(?:ref|ptr|val)\\b)([A-Za-z_][A-Za-z_0-9]*)",
       "end": "(?<=\\])|(?=[^\\s#\\[])",
       "beginCaptures": {
         "1": {"name": "punctuation.separator.colon.cod"},
@@ -396,8 +415,12 @@
       "captures": {"1": {"name": "keyword.control.flow.cod"}}
     },
     "default-head": {
-      "comment": "With no visible selection or export, require an explicit module-item boundary rather than treating every line-leading default as a keyword.",
+      "comment": "Module-level numeric defaults and export selection are separate from delegation.",
       "patterns": [
+        {
+          "match": "(?:^|(?<=[;}]))[ \\t]*(default)[ \\t]+(?=(?:Int32|Int64|UInt8|UInt32|UInt64|Float32|Float64)\\b)",
+          "captures": {"1": {"name": "storage.type.declaration.cod"}}
+        },
         {
           "match": "(?:^|(?<=[;}]))[ \\t]*(default)\\b(?=[ \\t]*(?:\\{|export\\b))",
           "captures": {"1": {"name": "keyword.control.import.cod"}}
@@ -425,16 +448,54 @@
         }
       ]
     },
+    "owner-root-cast": {
+      "begin": "(?<![.@])\\b(in)[ \\t]*(\\()(?=[ \\t]*[A-Za-z_][A-Za-z_0-9]*[ \\t]*:[ \\t]*[A-Za-z_][A-Za-z_0-9]*[ \\t]*\\{)",
+      "end": "\\)",
+      "beginCaptures": {"1": {"name": "storage.modifier.cod"}, "2": {"name": "punctuation.section.parens.begin.cod"}},
+      "endCaptures": {"0": {"name": "punctuation.section.parens.end.cod"}},
+      "patterns": [
+        {
+          "begin": "\\{",
+          "end": "\\}",
+          "beginCaptures": {"0": {"name": "punctuation.section.braces.begin.cod"}},
+          "endCaptures": {"0": {"name": "punctuation.section.braces.end.cod"}},
+          "patterns": [
+            {"match": "(?<![.@])\\bnoreuse\\b(?=[ \\t]+as\\b)", "name": "constant.language.allocation-policy.cod"},
+            {"include": "#code"}
+          ]
+        },
+        { "include": "#code" }
+      ]
+    },
     "contextual-words": {
       "patterns": [
+        { "include": "#owner-root-cast" },
+        {
+          "comment": "Recognize policy selection after a simple make head; noreuse in a range step is not the policy.",
+          "match": "((?<![.@])\\bmake[ \\t]+[A-Za-z_][A-Za-z_0-9]*(?:[ \\t]*\\[[^\\[\\]#\"'\\r\\n]*\\])?(?:[ \\t]*\\([^()#\"'\\r\\n]*\\))?(?:[ \\t]+in[ \\t]+[A-Za-z_][A-Za-z_0-9]*)?)[ \\t]+(by)[ \\t]+(?:(noreuse)\\b|(?=[A-Za-z_(]))",
+          "captures": {
+            "1": {"patterns": [{"include": "#code"}]},
+            "2": {"name": "storage.modifier.cod"},
+            "3": {"name": "constant.language.allocation-policy.cod"}
+          }
+        },
+        {
+          "match": "(?<![.@])\\b(in)[ \\t]+(static|crt|handle)\\b",
+          "captures": {"1": {"name": "storage.modifier.cod"}, "2": {"name": "constant.language.owner.cod"}}
+        },
+        {
+          "match": "(?<![.@])\\b(not)[ \\t]+(in)\\b",
+          "captures": {"1": {"name": "keyword.operator.word.cod"}, "2": {"name": "keyword.operator.word.cod"}}
+        },
+        {
+          "match": "(?<![.@])\\bdefault\\b(?=[ \\t]+[A-Za-z_][A-Za-z_0-9]*[ \\t]*\\()",
+          "name": "keyword.control.flow.cod"
+        },
         {
           "match": "(?<![.@])\\bdefault\\b(?=[ \\t]*\\([ \\t]*(?:[!$%&*+\\-./:<=>|]+|\\[\\](?:<-|=)?|(?:not|and|or)\\b)[ \\t]*\\)[ \\t]*\\()",
           "name": "keyword.control.flow.cod"
         },
-        {
-          "match": "(?<![.@])\\braw\\b(?=[ \\t]+(?:ref|ptr|val)\\b)",
-          "name": "storage.modifier.cod"
-        },
+        { "include": "#raw-qualifier" },
         {
           "match": "(?<![.@])\\b(own)[ \\t]+(handle)(?=[ \\t]+[A-Za-z_][A-Za-z_0-9]*[ \\t]*(?<![!$%&*+\\-./:<=>|])(?::)(?![!$%&*+\\-./:<=>|]))",
           "captures": {"1": {"name": "storage.modifier.cod"}, "2": {"name": "storage.type.declaration.cod"}}

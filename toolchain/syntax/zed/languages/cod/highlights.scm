@@ -1,5 +1,6 @@
 (comment) @comment
 [(string) (multiline_string)] @string
+(type_level_fragment) @string.special
 (number) @number
 ((number) @number.legacy
   (#match? @number.legacy "(u8|u32|u64|f32|f64)$"))
@@ -52,11 +53,19 @@
   . (comment)*
   . (delimiter ":"))
 
-; Module publication and predecessor delegation are separate uses of `default`.
+; Module publication, numeric defaults, and predecessor delegation have distinct heads.
 (source_file
   (identifier "default") @keyword.module.cod
   . (comment)*
   . [(block) (keyword "export")])
+
+(source_file
+  (identifier "default") @keyword.declaration.cod
+  . (comment)* . (builtin_type ["Int32" "Int64" "UInt8" "UInt32" "UInt64" "Float32" "Float64"]))
+
+((identifier "default") @keyword.control.cod
+  . (comment)* . (identifier)
+  . (comment)* . (parenthesized))
 
 ((identifier "default") @keyword.control.cod
   . (comment)* . (parenthesized
@@ -128,7 +137,7 @@
 ; `q[i]` and `(x:T)[i]` remain ordinary indexed expressions.
 ((delimiter ":")
   . (comment)*
-  . ((keyword ["const" "ref" "ptr"]) . (comment)*)*
+  . ([(keyword ["const" "ref" "ptr"]) (identifier "raw")] . (comment)*)*
   . (identifier) @type.cod
   . ((comment)* . (bracketed [(identifier) @type.cod (bracketed (identifier) @type.cod)]))?)
 
@@ -239,6 +248,30 @@
   . (keyword "units")
   . (string)
   . (block (identifier) @type.cod))
+
+; A builtin array type application is not an indexed read.
+([(delimiter ":") (operator "->")]
+  . (comment)* . ((keyword ["const" "ref" "ptr" "val"]) . (comment)*)*
+  . (keyword "array") @type.builtin
+  . (comment)* . (bracketed (identifier) @type.cod))
+
+; Special owner names and policy selections are contextual.
+((keyword "in") . (comment)* . (identifier ["static" "crt" "handle"]) @constant.builtin)
+
+((keyword "make")
+  . (comment)* . [(identifier) (keyword "array") (builtin_type)]
+  . ((comment)* . (bracketed))?
+  . ((comment)* . (parenthesized))?
+  . ((comment)* . (keyword "in") . (comment)*
+     . [(identifier) (keyword "here") (parenthesized)])?
+  . (comment)* . (identifier "by") @keyword
+  . (comment)* . [(identifier "noreuse") @constant.builtin (identifier) (keyword "self") (parenthesized)])
+
+((keyword "in") . (comment)* . (parenthesized
+  "(" . (comment)* . [(identifier) (keyword "here")]
+  . (comment)* . (delimiter ":") . (comment)* . (identifier)
+  . (comment)* . (block
+    (identifier "noreuse") @constant.builtin . (comment)* . (keyword "as"))))
 
 ; `raw` qualifies a typed place. A bare name or a call named `raw` stays ordinary.
 ((identifier "raw") @keyword.declaration.cod
@@ -356,6 +389,7 @@
 (keyword "const") @keyword.modifier.const.cod
 (keyword ["export" "import" "mixin" "using"]) @keyword.module.cod
 (keyword ["is" "isa" "not"]) @operator.cod
+((keyword "not") . (comment)* . (keyword "in") @operator.cod)
 
 [
   (operator)

@@ -9,9 +9,9 @@
 | 05–06 | Function values, inline callbacks, method patterns, symbolic storage, handlers and replay |
 | 07–08 | Range and slice patterns, generators, pipelines, and deferred catches |
 | 09–10 | Native handles, brands, postfix annotations, raw places, and storage reuse |
-| 11–12 | Collection type families, operator delegation, bottom results, and module initialization |
+| 11–12 | Collection type families, method delegation, bottom results, and module initialization |
 
-The previews follow the language design, including forms that bootstrap compilers may not accept yet. The names `fold`, `len`, `local`, and `intrinsic` are ordinary identifiers. `default (+)(a, b)` [delegates to the preceding operator family](../../design/SymbolicDynamicScope.md#delegating-to-the-preceding-operator-family); `default { … }` and `default export` still select module exports. `touch` remains special, and ordinary construction is written `make`.
+The previews follow the language design, including forms that bootstrap compilers may not accept yet. The names `fold`, `len`, `local`, and `intrinsic` are ordinary identifiers. `default (+)(a, b)` and `default postage(weight)` [delegate to the preceding family](../../design/SymbolicDynamicScope.md#delegating-to-the-preceding-method-family). Numeric defaults such as `default Int32, Int64` and module forms `default { … }` and `default export` use their own declaration scopes. `touch` remains special, and ordinary construction is written `make`.
 
 - [`CoD.tmLanguage.json`](CoD.tmLanguage.json) is a TextMate grammar with scope `source.cod`, available for future Linguist submission. It is not registered with GitHub.
 - [`zed/`](zed/) contains the Tree-sitter grammar, extension metadata, and Zed queries for `.cod`. The grammar recognizes tokens and balanced groups for highlighting and bracket matching. It does not validate declarations, infer operator roles, or establish CoD source compatibility.
@@ -26,7 +26,9 @@ The range and slice examples follow the [selector design](../../design/RangedFor
 
 Both previews recognize `=:` in `type` and `data` brand declarations and style the backing type. In the current [numeric literal design](../../design/NumericLiterals.md), write `5:UInt64` instead of `5u64`. A postfix annotation applies before infix operators: `a + b:UInt64` annotates `b`, whereas `(a + b):UInt64` applies to the sum. The previews mark the written type boundary without evaluating precedence or conversions. They mark retired suffixes for readers of historical source.
 
-Triple-quoted text keeps its string boundaries even when it contains comments or braces. Doclet styling requires a recognizable declaration boundary and head; ambiguous tokens stay text. TextMate uses region and line-local lookahead rules, so some split heads fall back to ordinary scopes. Symbolic operators use [maximal runs](../../design/SymbolicDynamicScope.md#symbolic-operator-tokens), including augmented transfers and unknown spellings.
+`noreuse` is highlighted in `make … by noreuse` and in placement mappings such as `in (arena:CollectionStore { noreuse as reuser })`. The special owners `static`, `crt`, and `handle` receive owner styling after `in`.
+
+Triple-quoted text keeps its string boundaries even when it contains comments or braces. Quoted [type-level guard fragments](../../design/TypeLevelProgramming.md#selecting-ordinary-statements-with-an-option) are styled separately; their braces do not delimit the ordinary CoD statements between them. Doclet styling requires a recognizable declaration boundary and head; ambiguous tokens stay text. TextMate uses region and line-local lookahead rules, so some split heads fall back to ordinary scopes. Symbolic operators use [maximal runs](../../design/SymbolicDynamicScope.md#symbolic-operator-tokens), including augmented transfers and unknown spellings.
 
 The previews recognize written type positions, including both bracket groups in `array VectorCells[T][UInt64]:T`, generic arguments, callable results and aliases. In `x:Table[K][i]`, `[K]` belongs to the annotation even when a line comment or newline follows `Table`; `[i]` is indexing. Zed's token queries cover a bounded nesting depth for generic arguments. Neither preview resolves names: a bare call such as `Position(...)` or an unqualified module selection keeps ordinary identifier highlighting.
 

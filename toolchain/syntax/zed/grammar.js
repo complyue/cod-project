@@ -8,7 +8,8 @@ module.exports = grammar({
     source_file: $ => repeat($._item),
     _item: $ => choice(
       $.block, $.parenthesized, $.bracketed, $.identifier, $.symbol,
-      $.string, $.multiline_string, $.number, $.boolean, $.null_literal, $.builtin_type,
+      $.string, $.multiline_string, $.type_level_fragment, $.number, $.boolean, $.null_literal,
+      $.builtin_type,
       $.keyword, $.builtin_function, $.operator, $.pipeline_operator,
       $.reserved_operator, $.operator_run, $.delimiter,
     ),
@@ -21,9 +22,9 @@ module.exports = grammar({
     // These spellings stay identifiers; exposing the exact token lets queries
     // select the context without starting a match at every ordinary name.
     identifier: $ => choice(
-      $._word, '_', 'and', 'bits', 'by', 'default', 'enum', 'exception', 'extends',
-      'fallthrough', 'from', 'handle', 'init', 'or', 'own', 'postpon', 'raw', 'rethrow',
-      'reuse', 'throws',
+      $._word, '_', 'and', 'bits', 'by', 'crt', 'default', 'enum', 'exception', 'extends',
+      'fallthrough', 'from', 'handle', 'init', 'noreuse', 'or', 'own', 'postpon', 'raw',
+      'rethrow', 'reuse', 'static', 'throws',
     ),
     symbol: _ => /@[a-zA-Z_][a-zA-Z_0-9]*/,
     comment: _ => /#[^\r\n]*/,
@@ -32,6 +33,8 @@ module.exports = grammar({
     string: _ => token(/"([^"\\\r\n]|\\[^\r\n])*"?/),
     // Neither newlines nor grouping punctuation inside this token start code.
     multiline_string: _ => token(/"""([^"\\]|\\[^\r\n]|"{1,2}([^"\\]|\\[^\r\n]))*"{0,3}/),
+    // The braces in quoted type-level fragments do not group ordinary CoD.
+    type_level_fragment: _ => token(/'([^'"\\]|\\[^\r\n]|"([^"\\\r\n]|\\[^\r\n])*")*'/),
     // Keep legacy suffixes in a single token for pre-migration bootstrap code.
     number: _ => token(choice(
       /[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?f(32|64)/,
