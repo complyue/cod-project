@@ -28,7 +28,7 @@ typedef struct cod_llvm_dbmr_member {
 /* Both compilers supply completed geometry and defining names. Array indices
    are root-local ordinals assigned by discovery in declaration field order. */
 typedef struct cod_llvm_dbmr_shape {
-  char kind;                         /* R region root, P product, E enum, S scalar. */
+  char kind; /* R root, P product, E enum, S scalar, N numeric brand, O opaque brand. */
   bool backed;
   uint64_t bytes, alignment;
   cod_llvm_dbmr_text module, name, backing;
@@ -77,6 +77,7 @@ static inline void cod_llvm_dbmr_string(cod_llvm_dbmr_encoding *out, cod_llvm_db
 }
 
 static inline bool cod_llvm_dbmr_record(char kind) { return kind == 'P' || kind == 'R'; }
+static inline bool cod_llvm_dbmr_brand(char kind) { return kind == 'N' || kind == 'O'; }
 
 static inline bool cod_llvm_dbmr_valid_shapes(const cod_llvm_dbmr_shape *shapes, size_t count, uint64_t width) {
   if (shapes[0].kind != 'R' || !shapes[0].backed) return false;
@@ -97,7 +98,8 @@ static inline bool cod_llvm_dbmr_valid_shapes(const cod_llvm_dbmr_shape *shapes,
     } else if (shape->kind == 'E') {
       if (!shape->bytes || shape->bytes > 8 || (shape->bytes & (shape->bytes - 1)) ||
           (shape->count && !shape->members)) return false;
-    } else if (shape->kind != 'S' || !shape->bytes || shape->count) {
+    } else if ((shape->kind != 'S' && !cod_llvm_dbmr_brand(shape->kind)) ||
+               !shape->bytes || shape->count || shape->backed) {
       return false;
     }
   }
@@ -144,6 +146,10 @@ static inline void cod_llvm_dbmr_encode(cod_llvm_dbmr_encoding *out, LLVMModuleR
         cod_llvm_dbmr_word(out, member->code);
         cod_llvm_dbmr_string(out, member->canonical);
       }
+    } else if (cod_llvm_dbmr_brand(shape->kind)) {
+      cod_llvm_dbmr_string(out, shape->module);
+      cod_llvm_dbmr_string(out, shape->name);
+      cod_llvm_dbmr_string(out, shape->backing);
     } else {
       cod_llvm_dbmr_string(out, shape->name);
     }

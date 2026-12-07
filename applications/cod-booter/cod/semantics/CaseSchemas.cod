@@ -834,7 +834,8 @@ func read_workspace_scalar_field(nodes:const ExprNodes in N, names:const NameBin
     type:DeclaredType in R, readonly:bool in R) -> bool
     where {const owner N, const owner B, const owner E, owner R} {
     return read_inline_field_type(nodes, names, selected, field, used, revision, type, readonly) &&
-        (type.kind == builtin_u64() || type.kind == builtin_u32() || type.kind == builtin_bool() || type.kind == builtin_u8())
+        (type.kind == builtin_u64() || type.kind == builtin_u32() || type.kind == builtin_bool() ||
+         type.kind == builtin_u8() || brand_type(type.kind))
 }
 
 enum ReferenceRecordSchema:UInt8 { UnrepresentedReferenceRecord, OrdinaryReferenceRecord, RegionalOfferRecord, LexicalSelfReferenceRecord }
@@ -4205,7 +4206,7 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
                     if (!prepare_bits_construction(nodes, names, selected, work, interfaces, published, facts,
                         assignment.input, entry.item, target, used, revision, report)) return false
                 } else {
-                    if (!native_scalar(kind) && kind != enum_type())
+                    if (!native_scalar(kind) && kind != enum_type() && !brand_type(kind))
                         return case_problem(report, assignment.destination, unsupported_bits_construction())
                 }
             } else {

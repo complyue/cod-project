@@ -1573,12 +1573,14 @@ static bool cod_llvm_dbmr_shape_records(const cod_llvm_command_unit *unit, size_
   shape->alignment = geometry.b;
   shape->count = (size_t)head.c;
   const bool record = cod_llvm_dbmr_record(shape->kind);
-  if (record || shape->kind == 'E') {
+  const bool brand = cod_llvm_dbmr_brand(shape->kind);
+  if (brand && (shape->count || shape->backed)) return false;
+  if (record || shape->kind == 'E' || brand) {
     if (*at == end) return false;
     cod_llvm_command definition = cod_llvm_word_record(unit->records, (*at)++);
     if (definition.opcode != COD_LLVM_DBMR_DEFINITION || definition.c || definition.d ||
         !cod_llvm_dbmr_literal(unit, definition.a, &shape->module)) return false;
-    if (shape->kind == 'E') {
+    if (shape->kind == 'E' || brand) {
       if (!cod_llvm_dbmr_scalar_name(unit, definition.b, &shape->backing)) return false;
       shape->members = members;
     } else {

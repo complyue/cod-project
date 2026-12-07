@@ -35,7 +35,7 @@ class DbmrSchemaEmission {
     }
   }
   size_t add(const Type &type, bool backed) {
-    if (!record(type) && !scalar(type))
+    if (!record(type) && !scalar(type) && !branded(type))
       implementation_gap(at_, "DBMR validation for " + type_name(type));
     backed = backed && record(type);
     auto [position, inserted] = indices_.try_emplace({type.kind, type.identity, backed}, shapes_.size());
@@ -87,6 +87,13 @@ class DbmrSchemaEmission {
       }
       completed.members = shape.members.data();
       completed.count = shape.members.size();
+    } else if (branded(type)) {
+      const auto &definition = *program_.brand_definitions.at(type.identity);
+      completed.kind = type.kind == Type::numeric_brand ? 'N' : 'O';
+      completed.module = text(definition.at.filename());
+      completed.name = text(definition.name);
+      shape.scalar_name = type_name(brand_backing(type));
+      completed.backing = text(shape.scalar_name);
     } else {
       completed.kind = 'S';
       shape.scalar_name = type_name(type);
