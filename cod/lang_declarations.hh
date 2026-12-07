@@ -1249,10 +1249,12 @@ class ModuleBinder {
     const bool text_place = !schema.source->c_data && schema.source->kind == Form::Kind::data &&
         storage == PlaceKind::value && type == Type::string;
     const bool array_reference = type.kind == Type::array && storage != PlaceKind::value;
+    const bool stored_string = schema.source->kind == Form::Kind::data &&
+        type == Type::string && storage == PlaceKind::reference && field.read_only;
     const bool abstract_root = schema.source->kind == Form::Kind::region_definition &&
         type.kind == Type::abstract_type && storage == PlaceKind::reference;
     if (!scalar_type(type) && type.kind != Type::product && type.kind != Type::sum &&
-        !text_place && !array_reference && !abstract_root)
+        !text_place && !array_reference && !abstract_root && !stored_string)
       implementation_gap(field.at, "field representation for type '" + type_name(type) + "'");
     if (type.kind == Type::sum && storage != PlaceKind::value && !program_.bits_payload(type))
       implementation_gap(field.at, "stored references to a reference-bearing sum");
@@ -1387,9 +1389,10 @@ class ModuleBinder {
           implementation_gap(field.at, "raw generic fields outside non-null array references");
         const bool abstract_capture = type.kind == Type::abstract_type && recipe.owner_root_schema &&
             mode == PlaceKind::reference && field.fixed_binding && !field.raw_target;
+        const bool stored_string = type == Type::string && mode == PlaceKind::reference && field.read_only;
         if (type.kind != Type::parameter && !nominal_application(type) &&
             !scalar_type(type) && type.kind != Type::product && type.kind != Type::sum &&
-            !(type.kind == Type::array && mode != PlaceKind::value) && !abstract_capture)
+            !(type.kind == Type::array && mode != PlaceKind::value) && !abstract_capture && !stored_string)
           implementation_gap(field.at, "field representation for type '" + type_name(type) + "'");
         fields.push_back({&field, std::move(type), mode});
       });
@@ -2654,8 +2657,10 @@ class ModuleBinder {
           bind_managed_claims(*source.bundled_reuse_vector, "claim_vector_cells", true, reuse->second);
           bind_shallow_array_spares(*source.bundled_reuse_vector, reuse->second);
         }
-        for (const auto module : source.construction_order)
+        for (const auto module : source.construction_order) {
           bind_managed_claims(module, "claim_fixed", false, reuse->second);
+          bind_managed_claims(module, "claim_counted", true, reuse->second);
+        }
       }
     }
     return true;

@@ -1,0 +1,305 @@
+using "std:text-storage" { utf8_size, utf8_byte };
+using "cod/lang" { Reuse, noreuse };
+using "reuse/vector" { Offers, SavedExtent, VectorCells };
+
+export type map[K,V];
+export type set[K];
+
+region TableStore { ref reuser:Reuse }
+export type KeyedStore = TableStore;
+
+data Entry[K,V] {
+    const ref key:const K,
+    value:V,
+    hash:UInt64,
+    linked:bool,
+    ptr previous:Entry[K,V],
+    ptr next:Entry[K,V],
+}
+
+export data dict[K,V,owner O:TableStore] <: map[K,V] {
+    const ref reuser:Reuse,
+    ptr buckets:VectorCells[ptr Entry[K,V], UInt64],
+    ptr first:Entry[K,V],
+    ptr last:Entry[K,V],
+    length:UInt64,
+}
+
+func dict() -> ref dict[K,V] in O where {K,V,owner O} {
+    (buckets = null in O):void;
+    (first = null in O):void;
+    (last = null in O):void;
+    (length <- 0:UInt64):void
+}
+
+func claim_fixed(manager:noreuse in O) -> raw ptr Entry[K,V] in O where {K,V,owner O} {
+    return null in O
+}
+
+func claim_fixed(manager:Offers in O) -> raw ptr Entry[K,V] in O where {K,V,owner O} {
+    raw ptr offered = manager.donor;
+    case offered:Entry[K,V] of {
+        null -> { return null in O };
+        raw ptr fitted -> {
+            if (fitted.prefix.nbytes != 0:UInt64 || fitted.leftover.nbytes != 0:UInt64) return null in O;
+            (manager.donor = null in O):void;
+            return fitted
+        }
+    }
+}
+
+proc claim_counted(manager:noreuse in O, count:UInt64) -> raw ptr VectorCells[ptr Entry[K,V], UInt64] in O
+    where {K,V,owner O} {
+    return null in O
+}
+
+proc claim_counted(manager:Offers in O, count:UInt64) -> raw ptr VectorCells[ptr Entry[K,V], UInt64] in O
+    where {K,V,owner O} {
+    raw ptr offered = manager.donor;
+    case offered:VectorCells[ptr Entry[K,V], UInt64](count) of {
+        null -> {};
+        raw ptr fitted -> {
+            if (fitted.prefix.nbytes == 0:UInt64 && fitted.leftover.nbytes == 0:UInt64) {
+                (manager.donor = null in O):void;
+                return fitted
+            }
+        }
+    };
+    case manager.retired of {
+        null -> { return null in O };
+        ref retired:SavedExtent in O -> {
+            case retired.span:VectorCells[ptr Entry[K,V], UInt64](count) of {
+                null -> { return null in O };
+                raw ptr fitted -> {
+                    if (fitted.prefix.nbytes != 0:UInt64 || fitted.leftover.nbytes != 0:UInt64) return null in O;
+                    (manager.retired = null in O):void;
+                    return fitted
+                }
+            }
+        }
+    }
+}
+
+func text_hash(key:const String in S) -> UInt64 where {const owner S} {
+    val hash <- 0:UInt64;
+    for (index in 0:UInt64 .. utf8_size(key)) {
+        (hash <- (hash * 131:UInt64 + (utf8_byte(key, index):UInt64) + 1:UInt64) % 72057594037927936:UInt64):void
+    };
+    return hash
+}
+
+func equal_text(left:const String in L, right:const String in R) -> bool where {const owner L, const owner R} {
+    val length <- utf8_size(left);
+    if (length != utf8_size(right)) return false;
+    for (index in 0:UInt64 .. length) {
+        if (utf8_byte(left, index) != utf8_byte(right, index)) return false
+    };
+    return true
+}
+
+# A deleted entry remains available to previous value-slot loans. Its bucket
+# is a tombstone until a new key uses that slot or the index is rebuilt.
+func find_slot(buckets:const VectorCells[ptr Entry[String,V], UInt64] in O, key:const String in S, hash:UInt64)
+    -> UInt64 where {V,const owner O,const owner S} {
+    val capacity <- buckets.size;
+    val slot <- hash % capacity;
+    val vacant <- capacity;
+    for (probe in 0:UInt64 .. capacity) {
+        case buckets[slot] of {
+            null -> { return if (vacant == capacity) { slot } else { vacant } };
+            ref entry:const Entry[String,V] in O -> {
+                if (entry.linked) {
+                    if (entry.hash == hash && equal_text(entry.key, key)) return slot
+                } else {
+                    if (vacant == capacity) { (vacant <- slot):void }
+                }
+            }
+        };
+        (slot <- (slot + 1:UInt64) % capacity):void
+    };
+    return vacant
+}
+
+func empty_slot(buckets:const VectorCells[ptr Entry[K,V], UInt64] in O, hash:UInt64)
+    -> UInt64 where {K,V,const owner O} {
+    val capacity <- buckets.size;
+    val slot <- hash % capacity;
+    for (probe in 0:UInt64 .. capacity) {
+        case buckets[slot] of {
+            null -> { return slot };
+            _ -> {}
+        };
+        (slot <- (slot + 1:UInt64) % capacity):void
+    };
+    return capacity
+}
+
+func index_entries(table:dict[K,V] in O, buckets:VectorCells[ptr Entry[K,V], UInt64] in O) -> void
+    where {K,V,owner O} {
+    ptr current:Entry[K,V] in O = table.first;
+    for (member in 0:UInt64 .. table.length) {
+        case current of {
+            null -> { return };
+            ref entry:Entry[K,V] in O -> {
+                # The index stores the original writable entry selection.
+                (buckets[empty_slot(buckets, entry.hash)] = entry):void;
+                (current = entry.next):void
+            }
+        }
+    }
+}
+
+func insert_entry(table:dict[String,V] in O, key:const String in S, value:V, hash:UInt64) -> void
+    where {V,owner O,const owner S} {
+    const ref stored = make String(key) in O;
+    ref added = make Entry[String,V] in O by table.reuser {
+        key = stored;
+        value <- value;
+        hash <- hash;
+        linked <- true;
+        previous = table.last;
+        next = null
+    };
+    ptr available:VectorCells[ptr Entry[String,V], UInt64] in O = table.buckets;
+    val slot <- 0:UInt64;
+    const ref manager = table.reuser;
+    ptr staged:SavedExtent in O = null in O;
+    case available of {
+        null -> {
+            (available = make VectorCells[ptr Entry[String,V], UInt64](4:UInt64, null in O) in O by table.reuser):void;
+            (slot <- hash % 4:UInt64):void
+        };
+        ref previous:VectorCells[ptr Entry[String,V], UInt64] in O -> {
+            if (table.length >= previous.size / 2:UInt64) {
+                case manager of {
+                    ref offered:Offers in O -> {
+                        (staged = make SavedExtent in O { span = previous : raw ptr void in O }):void
+                    };
+                    _ -> {}
+                };
+                (available = make VectorCells[ptr Entry[String,V], UInt64](previous.size * 2:UInt64, null in O)
+                    in O by manager):void;
+                case available of {
+                    null -> { return };
+                    ref replacement:VectorCells[ptr Entry[String,V], UInt64] in O -> {
+                        index_entries(table, replacement);
+                        (slot <- empty_slot(replacement, hash)):void
+                    }
+                }
+            } else { (slot <- find_slot(previous, key, hash)):void }
+        }
+    };
+    case available of {
+        null -> { return };
+        ref ready:VectorCells[ptr Entry[String,V], UInt64] in O -> {
+            (ready[slot] = added):void;
+            (table.buckets = ready):void
+        }
+    };
+    case table.last of {
+        null -> { (table.first = added):void };
+        ref tail:Entry[String,V] in O -> { (tail.next = added):void }
+    };
+    (table.last = added):void;
+    (table.length <- table.length + 1:UInt64):void;
+    case manager of {
+        ref offered:Offers in O -> {
+            case staged of {
+                null -> {};
+                ref prepared:SavedExtent in O -> { (offered.retired = prepared):void }
+            }
+        };
+        _ -> {}
+    }
+}
+
+export proc lookup(table:const map[K,V] in O, key:const K in S) -> ptr const V in O
+    where {K,V,const owner O,const owner S};
+
+export func lookup(table:const dict[String,V] in O, key:const String in S) -> ptr const V in O
+    where {V,const owner O,const owner S} {
+    val slot <- 0:UInt64;
+    case table.buckets of {
+        null -> { return null in O };
+        ref buckets:const VectorCells[ptr Entry[String,V], UInt64] in O -> {
+            (slot <- find_slot(buckets, key, text_hash(key))):void;
+            if (slot >= buckets.size) return null in O;
+            case buckets[slot] of {
+                null -> { return null in O };
+                ref entry:const Entry[String,V] in O -> {
+                    if (entry.linked) return entry.value;
+                    return null in O
+                }
+            }
+        }
+    }
+}
+
+export func put(table:dict[String,V] in O, key:const String in S, value:V) -> void
+    where {V,owner O,const owner S} {
+    val hash <- text_hash(key);
+    val slot <- 0:UInt64;
+    case table.buckets of {
+        null -> {};
+        ref buckets:VectorCells[ptr Entry[String,V], UInt64] in O -> {
+            (slot <- find_slot(buckets, key, hash)):void;
+            if (slot < buckets.size) {
+                case buckets[slot] of {
+                    null -> {};
+                    ref entry:Entry[String,V] in O -> {
+                        if (entry.linked) {
+                            (entry.value <- value):void;
+                            return
+                        }
+                    }
+                }
+            }
+        }
+    };
+    insert_entry(table, key, value, hash)
+}
+
+export func len(table:const dict[K,V] in O) -> UInt64 where {K,V,const owner O} {
+    return table.length
+}
+
+export func contains(table:const dict[String,V] in O, key:const String in S) -> bool
+    where {V,const owner O,const owner S} {
+    case lookup(table, key) of {
+        null -> { return false };
+        _ -> { return true }
+    }
+}
+
+func unlink(table:dict[K,V] in O, entry:Entry[K,V] in O) -> void where {K,V,owner O} {
+    case entry.previous of {
+        null -> { (table.first = entry.next):void };
+        ref previous:Entry[K,V] in O -> { (previous.next = entry.next):void }
+    };
+    case entry.next of {
+        null -> { (table.last = entry.previous):void };
+        ref next:Entry[K,V] in O -> { (next.previous = entry.previous):void }
+    };
+    (entry.linked <- false):void;
+    (table.length <- table.length - 1:UInt64):void
+}
+
+export func remove(table:dict[String,V] in O, key:const String in S) -> bool
+    where {V,owner O,const owner S} {
+    val slot <- 0:UInt64;
+    case table.buckets of {
+        null -> { return false };
+        ref buckets:VectorCells[ptr Entry[String,V], UInt64] in O -> {
+            (slot <- find_slot(buckets, key, text_hash(key))):void;
+            if (slot >= buckets.size) return false;
+            case buckets[slot] of {
+                null -> { return false };
+                ref entry:Entry[String,V] in O -> {
+                    if (!entry.linked) return false;
+                    unlink(table, entry);
+                    return true
+                }
+            }
+        }
+    }
+}

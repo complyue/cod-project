@@ -1536,6 +1536,10 @@ class BodyExtraction {
     return type.kind == Type::array && program.arrays.at(type.identity).source != &intrinsic_array_family();
   }
 
+  static bool reference_array(const CheckedProgram &program, const Type &type) {
+    return type.kind == Type::array && program.arrays.at(type.identity).storage != PlaceKind::value;
+  }
+
   static Local add_input(const CheckedProgram &program, BoundBody &body, const Parameter &parameter, const Type &type,
                          ArgumentMode mode, size_t owner, bool initializer = false) {
     const bool value = mode != ArgumentMode::borrowed_ref && mode != ArgumentMode::borrowed_ptr &&
@@ -4241,14 +4245,19 @@ class BodyExtraction {
           loans.regional_borrowed_result = true;
         }
       }
-      if (argument.type.kind == Type::array &&
-          program.arrays.at(argument.type.identity).source == &intrinsic_array_family() &&
-          !argument.binding_slot && ordinary_loan_callable(target) &&
+      if (argument.type.kind == Type::array && !argument.binding_slot && ordinary_loan_callable(target) &&
           (argument.mode == ArgumentMode::borrowed_read || argument.mode == ArgumentMode::borrowed_ref)) {
-        if (owner == static_literal_owner)
-          loans.placements.emplace(input_owner(loan.role), OwnerPlacement::lexical);
-        else if (const auto placement = facts.owner_placement(owner))
-          loans.placements.emplace(input_owner(loan.role), *placement);
+        const auto &array = program.arrays.at(argument.type.identity);
+        if (array.storage != PlaceKind::value) {
+          expect(facts.owner_placement(owner) == OwnerPlacement::region, at,
+                 "seed needs the actual regional owner of a reference array");
+          loans.placements.emplace(input_owner(loan.role), OwnerPlacement::region);
+        } else if (array.source == &intrinsic_array_family()) {
+          if (owner == static_literal_owner)
+            loans.placements.emplace(input_owner(loan.role), OwnerPlacement::lexical);
+          else if (const auto placement = facts.owner_placement(owner))
+            loans.placements.emplace(input_owner(loan.role), *placement);
+        }
       }
       if (loan.aggregate || exception_loan) {
         const auto placement = exception_loan ? std::optional{OwnerPlacement::region} : facts.owner_placement(owner);
@@ -7518,7 +7527,10 @@ class BodyExtraction {
       const bool regional_array = type.kind == Type::array && !nullable && owner_placement(owner) == OwnerPlacement::region &&
           (inline_regional_array || declarations().arrays.at(type.identity).source == &intrinsic_array_family());
       const auto placement = owner_placement(owner);
-      binding.adaptive_array_target = !receiving && !value && !nullable && named_array(declarations(), type) &&
+      const bool nullable_regional_array = nullable && placement == OwnerPlacement::region &&
+          reference_array(declarations(), type);
+      binding.adaptive_array_target = !receiving && !value && (!nullable || nullable_regional_array) &&
+          named_array(declarations(), type) &&
           (placement == OwnerPlacement::region || (!placement && body_.instance.frame.owners.contains(owner)));
       if (!receiving && !value && nullable && extraction_.reference_product(type) &&
           !initial->prepared_reference && placement == OwnerPlacement::region) {
@@ -8978,6 +8990,10 @@ class BodyExtraction {
     }
 
     bool selected_regional_inline_array(const Expression &written, const CheckedOperation &source) const {
+      // Whole reference arrays are only admitted with inline, region-owned backing.
+      if (reference_array(declarations(), source.type) && source.owners.size() == 1 &&
+          owner_placement(*source.owners.begin()) == OwnerPlacement::region)
+        return true;
       const auto &selection = ungrouped_expression(written);
       if (selection.kind == Kind::make_object) {
         const auto construction = body_.instance.operations.find(&selection);
@@ -9373,7 +9389,8 @@ class BodyExtraction {
       BoundCase input{&expr, {}};
       input.nullable_subject = subject.targets.contains(null_target);
       input.regional_subject = abstract || placement == OwnerPlacement::region ||
-          (borrowed && (subject.type.kind == Type::product || scalar_type(subject.type)) &&
+          (borrowed && (subject.type.kind == Type::product || scalar_type(subject.type) ||
+                        reference_array(declarations(), subject.type)) &&
            subject.owners.size() == 1 && owner_placement(*subject.owners.begin()) == OwnerPlacement::region);
       if (expr.case_resumes)
         expect(scalar_type(subject.type) && (!subject.view || (borrowed && !subject.nullable_view)), expr.at,
@@ -9649,7 +9666,8 @@ class BodyExtraction {
         const auto &type = concrete_record ? *concrete_record : scan.subject_type;
         const auto local = declare(binding.at, binding.text, type, snapshot, read_only,
                                    binding.fixed_binding, owner);
-        if (!snapshot && (type.kind == Type::product || scalar_type(type)) && scan.input.regional_subject)
+        if (!snapshot && scan.input.regional_subject &&
+            (type.kind == Type::product || scalar_type(type) || reference_array(declarations(), type)))
           body_.instance.bindings.at(local.binding).regional_case_target = true;
         auto operation = place_operand(body_.instance, local);
         if (scan.replay) add_operation(body_.instance, binding, std::move(operation));

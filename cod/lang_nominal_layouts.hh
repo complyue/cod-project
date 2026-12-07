@@ -414,8 +414,10 @@ private:
       const bool value = storage == PlaceKind::value;
       const bool abstract_capture = type.kind == Type::product_application &&
           member.kind == Type::abstract_type && field.storage == PlaceKind::reference && field.source->fixed_binding;
+      const bool stored_string = type.kind == Type::product_application &&
+          member == Type::string && storage == PlaceKind::reference && field.source->read_only;
       if (!scalar_type(member) && member.kind != Type::product && member.kind != Type::sum &&
-          !(member.kind == Type::array && !value) && !abstract_capture)
+          !(member.kind == Type::array && !value) && !abstract_capture && !stored_string)
         implementation_gap(field.source->at, type.kind == Type::sum_application
             ? "generic sum payload requires a finite bits value"
             : value ? "generic inline field requires a finite bits payload"
