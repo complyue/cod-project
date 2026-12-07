@@ -50,6 +50,8 @@ Ordinary owner acquisition, current Reuser behavior and construction failures re
 
 ## Functor and the mapped receiver type
 
+In the example vocabulary `g · f` is ordinary unary function composition. If `f : A → B` and `g : B → C`, then `g · f : A → C` and `(g · f)(x)` computes `g(f(x))`. The archive uses `shelf_for_batch · filing_batch` both to locate a previously issued report by number and to compute where to file a newly issued report. The reporting effect belongs to the source action in the latter use. Parentheses make the grouping with `<$>` explicit. CoD assigns U+00B7 MIDDLE DOT to the selected composition vocabulary. The booter and production compiler must generate the concrete composition type and callable implementation. The booter links generated code into the caller’s executable. The executable comparator expresses the two calls explicitly. [Symbolic operator tokens](../../design/SymbolicDynamicScope.md#symbolic-operator-tokens)
+
 In the archive, `action filed = filing_batch <$> report` asks the compiler to infer the full invocation contract and the actual owner from the selected receiver. A suggested IDE hover is:
 
 ```cod
@@ -75,7 +77,7 @@ Prepare the mapper and source once in written order and construct the product in
 
 Ordinary overloads can give other families their own maps. For example, mapping an optional report would preserve absence and transform the present report ID. Writing one helper polymorphic over *every* such family would also require a way to quantify over F and its mapping operation. The shipment needs only the action overload. The proposed Boolean `<&>` in this vocabulary keeps its existing short-circuit meaning.
 
-**Identity and composition have an observable boundary.** Compare invocations of successfully prepared receivers with the same input, live source state and dynamic bindings. An identity map should give the same result, effects and failure as the original. Mapping two pure functions in succession should agree with mapping their ordinary composition once. In the [executable](demo.cod), `shelf_for_batch <$> (filing_batch <$> report)` and `shelf_for_report <$> report` both call the reporting operation once and yield shelf 17. Their owned graphs contain different numbers of mapping nodes.
+**Identity and composition have an observable boundary.** Compare invocations of successfully prepared receivers with the same input, live source state and dynamic bindings. An identity map should give the same result, effects and failure as the original. Mapping two pure functions in succession should agree with mapping their ordinary composition once. In the [executable](demo.cod), `shelf_for_batch <$> (filing_batch <$> report)` and `(shelf_for_batch · filing_batch) <$> report` are represented explicitly. The latter uses the ordinary function `shelf_for_report`. Both call the reporting operation once and yield shelf 17. Their owned graphs contain different numbers of mapping nodes.
 
 Full CoD observations also include the preparation itself. The identity control calls the original report successfully under a 32-byte hard limit, then receives `RegionCapacityExceededError` constructing the identity-mapped receiver. With a 40-byte limit, both calls return report 171080. Thus identity at invocation does not license the compiler to delete a required acquisition. The same distinction matters for observable receiver identity and Reuser behavior. These checks give examples at the two pointer widths; the general laws still need a semantics and proof.
 

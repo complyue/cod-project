@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07 — Generate typed function composition for the middle dot
+
+<a id="h-functional-composition-20261207"></a>
+**H-FUNCTIONAL-COMPOSITION-20261207.** The [project user](codex://threads/01a250ef-6401-7ca1-bed4-7d270f8d71be) confirmed “应该正式落实现，包括编译器自动生成的类型和代码” for `·`. [P-883](design/DesignAuthorityRegistry.md#p-883) assigns the generated function composition to the archive lookup and its use as an action mapper. In the same discussion the user clarified “booter 要支持 action 语法和自动类型生成的，只是不要求 emit separate sidecar”. Roadmap r69 supersedes the conditional bootstrapping language of [r67](https://github.com/complyue/cod-project/blob/f356adc685181d0fc1b2c1862a723038080a57fc/applications/cod-booter/README.md#owner-bound-actions-and-the-production-parser). Both compilers check actions and generate the types and code. The booter links them into the executable. Separate sidecars remain required in production. D-10r316 extends the symbolic alphabet by U+00B7. P-700’s maximal-run rule, the D-18 callable kinds and P-882’s receiver and supplier lifetimes are **continued**. [Contract](design/SymbolicDynamicScope.md#function-composition) · [Roadmap](applications/cod-booter/README.md#owner-bound-actions-and-the-production-parser)
+
 ## 2026-12-07 — Reuse storage in the compiler’s path-to-visit table
 
 <a id="k-module-path-table-reuse-20261207"></a>
