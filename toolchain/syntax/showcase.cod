@@ -324,7 +324,25 @@ func postage(weight:UInt64) -> UInt64 {
 if (1:SheetRow not in seen) { record_missing_sheet() }
 
 
-# 12 — Command Exit and Module Initialization
+# 12 — Function Composition and Owner-Bound Actions
+
+## Design preview. See applications/monad/shipping.cod for the workflow.
+using "cod/lang" { (·), (>>=) }
+
+func locate_report = shelf_for_batch · filing_batch
+val shelf <- locate_report(report_id)
+
+proc shipment(request:const QuoteRequest in O, limit:const BookingLimit in O,
+              report:const ReportRequest in O)
+    -> action[-> ReportId] throwing QuoteUnavailable from (@tariff, @report_base, @print) in O
+    where {owner O} {
+    action book:[Quote -> BookingOutcome] from (@print) in O = limit
+    action workflow = request >>= book >>= report
+    return workflow
+}
+
+
+# 13 — Command Exit and Module Initialization
 
 using "os" exit
 

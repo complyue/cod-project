@@ -9,7 +9,7 @@
 | 05–06 | Function values, inline callbacks, method patterns, symbolic storage, handlers and replay |
 | 07–08 | Range and slice patterns, generators, pipelines, and deferred catches |
 | 09–10 | Native handles, brands, postfix annotations, raw places, and storage reuse |
-| 11–12 | Collection type families, method delegation, bottom results, and module initialization |
+| 11–13 | Type families, method delegation, function composition, owner-bound actions, and module initialization |
 
 The previews follow the language design, including forms that bootstrap compilers may not accept yet. The names `fold`, `len`, `local`, and `intrinsic` are ordinary identifiers. `default (+)(a, b)` and `default postage(weight)` [delegate to the preceding family](../../design/SymbolicDynamicScope.md#delegating-to-the-preceding-method-family). Numeric defaults such as `default Int32, Int64` and module forms `default { … }` and `default export` use their own declaration scopes. `touch` remains special, and ordinary construction is written `make`.
 
@@ -17,6 +17,8 @@ The previews follow the language design, including forms that bootstrap compiler
 - [`zed/`](zed/) contains the Tree-sitter grammar, extension metadata, and Zed queries for `.cod`. The grammar recognizes tokens and balanced groups for highlighting and bracket matching. It does not validate declarations, infer operator roles, or establish CoD source compatibility.
 
 `own`, `from`, `throws`, `enum`, `default`, `extends`, `by`, `reuse`, `raw`, `bits`, and `postpon` are highlighted in recognizable syntax positions, not merely by spelling. The previews still style `data`, `type`, `unit`, and `array` by spelling, including positions where the [lexical name rules](../../design/DesignAuthorityRegistry.md#d-10-contextual-names) allow them as names.
+
+The [owner-bound action preview](../../applications/monad/protocol.md#the-invocation-contract) recognizes action types (`action[Args -> Result]`), explicit and inferred bindings, and the `throwing` and `from` clauses of an invocation contract. Both previews also highlight `shelf_for_batch · filing_batch` as [function composition](../../design/SymbolicDynamicScope.md#function-composition). These examples show the design, not a claim of compiler support.
 
 Both previews distinguish the ancestor type in `super(Ancestor).method()` from the ordinary argument in `super(raw)`. They recognize explicit OO declaration heads (including indexing) and give grouped-method arrows and inline callback arrows separate scopes.
 

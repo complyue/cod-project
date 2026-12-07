@@ -371,6 +371,23 @@
   . (comment)* . (identifier "by") @keyword
   . (comment)* . [(identifier) (keyword "val")])
 
+; Action types also fit the generic type patterns above; prefer the declaration scope.
+((identifier "action") @keyword.declaration.cod
+  . (comment)* . ((identifier) . (comment)* . (delimiter ":") . (comment)*)?
+  . (bracketed
+    [(identifier) @type.cod (bracketed (identifier) @type.cod)]*
+    (operator "->")
+    [(identifier) @type.cod (bracketed (identifier) @type.cod)]*)
+  . ((comment)* . (identifier "throwing") @keyword.control.cod
+     . (comment)* . (identifier) @type.cod
+     . ((comment)* . (delimiter ",") . (comment)* . (identifier) @type.cod)*)?
+  . ((comment)* . (identifier "from") @keyword.declaration.cod
+     . (comment)* . (parenthesized))?)
+
+((identifier "action") @keyword.declaration.cod
+  . (comment)* . (identifier)
+  . (comment)* . (operator "="))
+
 ; More specific keyword patterns follow the generic fallback.
 (keyword) @keyword
 

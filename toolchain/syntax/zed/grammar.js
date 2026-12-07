@@ -22,9 +22,9 @@ module.exports = grammar({
     // These spellings stay identifiers; exposing the exact token lets queries
     // select the context without starting a match at every ordinary name.
     identifier: $ => choice(
-      $._word, '_', 'and', 'bits', 'by', 'crt', 'default', 'enum', 'exception', 'extends',
+      $._word, '_', 'action', 'and', 'bits', 'by', 'crt', 'default', 'enum', 'exception', 'extends',
       'fallthrough', 'from', 'handle', 'init', 'noreuse', 'or', 'own', 'postpon', 'raw',
-      'rethrow', 'reuse', 'static', 'throws',
+      'rethrow', 'reuse', 'static', 'throwing', 'throws',
     ),
     symbol: _ => /@[a-zA-Z_][a-zA-Z_0-9]*/,
     comment: _ => /#[^\r\n]*/,
@@ -61,12 +61,12 @@ module.exports = grammar({
     pipeline_operator: _ => choice('|>', '<|', '!>', '<!', '$>', '<$'),
     reserved_operator: _ => '//',
     operator: _ => choice(
-      '<-:+', '<-:-', '<-:*', '<-:/', '<-:%',
+      '<-:+', '<-:-', '<-:*', '<-:/', '<-:%', '>>=', '<$>', '<&>', '<|>', '·',
       '<=>', '<->', '...', '..=', '->', '<-', '<:', ':=', '=:', '=>', '..', '==', '!=', '<=',
       '>=', '&&', '||', '++', '+', '-', '*', '/', '%', '<', '>', '=', '!', '|',
     ),
     // Exact known spellings win ties; otherwise keep the whole run intact.
-    operator_run: _ => /[!$%&*+\-./:<=>|]+/,
+    operator_run: _ => /[!$%&*+\-./:<=>|·]+/,
     delimiter: _ => choice(';', ',', ':', '.'),
   },
 });
