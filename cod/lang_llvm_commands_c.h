@@ -55,7 +55,7 @@ typedef enum cod_llvm_command_kind {
   COD_LLVM_F32_ARITHMETIC, COD_LLVM_F64_ARITHMETIC, COD_LLVM_WIDEN_FLOAT, COD_LLVM_SIGN_EXTEND_I32,
   COD_LLVM_WRAP_ADD, COD_LLVM_WRAP_SUBTRACT, COD_LLVM_WORD_AND,
   /* 138 is the compiler's pre-publication concrete type command. */
-  COD_LLVM_MANAGER_CURRENT = 139, COD_LLVM_MANAGER_PUSH, COD_LLVM_MANAGER_POP, COD_LLVM_COPY_BYTES
+  COD_LLVM_MANAGER_CURRENT = 139, COD_LLVM_MANAGER_INSTALL, COD_LLVM_MANAGER_RESTORE, COD_LLVM_COPY_BYTES
 } cod_llvm_command_kind;
 
 /* DBMR_SCHEMA defines both immutable width descriptors under module-wide ID a.

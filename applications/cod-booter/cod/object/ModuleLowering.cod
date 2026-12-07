@@ -216,7 +216,7 @@ using "./NativeCommands.cod" {
     lexical_span_reserve, lexical_span_address, lexical_span_release, lexical_span_anchor_words,
     graph_acquire, graph_root, graph_width, load_u32, store_u32,
     region_reserve, region_address, region_release, region_locator, region_extent_alignment,
-    current_manager, push_manager, pop_manager,
+    current_manager, install_manager, restore_manager,
     require_initialized_place, copy_completion, source_site, here_entry, invoke_here, pending_target, call_target,
     acquire_exception, exception_root, store_exception_field, load_exception_field, move_exception, release_exception,
     pending_exception_owner, call_exception_owner, exception_name, native_argument, native_call, invalid_native_category,
@@ -5069,27 +5069,27 @@ func reserve_initialized_array(code:NativeCommands in C, plan:NativePlan in P, s
 }
 
 func restore_manager_scope(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
-    owner:UInt64, scope:UInt64, lexical:bool) -> void where {owner C, owner P, owner R} {
+    owner:UInt64, saved:UInt64, lexical:bool) -> void where {owner C, owner P, owner R} {
     if (!lexical) {
-        emit(code, plan, pop_manager(), owner, scope);
+        emit(code, plan, restore_manager(), owner, saved);
         return
     };
     val restore <- new_block(plan);
     val done <- new_block(plan);
     command(code, plan, branch_equal(), owner, 0:UInt64, done, restore);
     position(code, plan, state, restore);
-    emit(code, plan, pop_manager(), owner, scope);
+    emit(code, plan, restore_manager(), owner, saved);
     finish_block(code, plan, state, done);
     position(code, plan, state, done)
 }
 
 func close_manager_scope(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
-    owner:UInt64, scope:UInt64, abandoned:UInt64, outer_failure:UInt64, outer_actor:UInt64, lexical:bool)
+    owner:UInt64, saved:UInt64, abandoned:UInt64, outer_failure:UInt64, outer_actor:UInt64, lexical:bool)
     -> void where {owner C, owner P, owner R} {
     val complete <- if (state.live) { new_block(plan) } else { no_node() };
     if (state.live) { finish_block(code, plan, state, complete) };
     position(code, plan, state, abandoned);
-    restore_manager_scope(code, plan, state, owner, scope, lexical);
+    restore_manager_scope(code, plan, state, owner, saved, lexical);
     if (plan.actor_outcomes && outer_actor != no_node()) {
         command(code, plan, branch_equal(), pending_category(), 0:UInt64, outer_actor, outer_failure);
         (state.live <- false):void
@@ -5098,7 +5098,7 @@ func close_manager_scope(code:NativeCommands in C, plan:NativePlan in P, state:L
     state.actor_target <- outer_actor;
     if (complete != no_node()) {
         position(code, plan, state, complete);
-        restore_manager_scope(code, plan, state, owner, scope, lexical)
+        restore_manager_scope(code, plan, state, owner, saved, lexical)
     }
 }
 
@@ -5122,10 +5122,10 @@ func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, link
     val controller <- descriptor_load(code, plan, view, 0:UInt64);
     val manager <- new_slot(plan);
     val discriminator <- new_slot(plan);
-    val scope <- new_slot(plan);
+    val saved <- new_slot(plan);
     command(code, plan, region_locator(), manager, controller, slot(reuser), 0:UInt64);
     command(code, plan, concrete_type_word(), discriminator, facts[reuser].identity_module, facts[reuser].identity, 0:UInt64);
-    command(code, plan, push_manager(), scope, controller, manager, discriminator);
+    command(code, plan, install_manager(), saved, controller, manager, discriminator);
     val outer_failure <- state.exception_target;
     val outer_actor <- state.actor_target;
     val abandoned <- new_block(plan);
@@ -5133,7 +5133,7 @@ func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, link
     state.actor_target <- abandoned;
     lower_array_storage(nodes, names, links, interfaces, facts, sites, code, plan, state, at,
         length, fill, words, layout, packed_byte, c_layout, claim, manager, controller, view);
-    close_manager_scope(code, plan, state, controller, scope, abandoned, outer_failure, outer_actor, false)
+    close_manager_scope(code, plan, state, controller, saved, abandoned, outer_failure, outer_actor, false)
 }
 
 func select_fixed_storage(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
@@ -5153,7 +5153,7 @@ func select_fixed_storage(facts:const OperandFacts in F, code:NativeCommands in 
             emit(code, plan, current_manager(), scope, controller);
             command(code, plan, branch_equal(), scope, 0:UInt64, selected, active);
             position(code, plan, state, active);
-            (locator <- descriptor_load(code, plan, scope, 1:UInt64)):void
+            (locator <- descriptor_load(code, plan, scope, 0:UInt64)):void
         };
         if (!storage_locator_operand(facts, at)) {
             val address <- new_slot(plan);
@@ -5231,10 +5231,10 @@ func lower_fixed_construction(nodes:const ExprNodes in N, names:const NameBindin
     };
     val manager <- new_slot(plan);
     val discriminator <- new_slot(plan);
-    val scope <- new_slot(plan);
+    val saved <- new_slot(plan);
     command(code, plan, region_locator(), manager, controller, slot(reuser), 0:UInt64);
     command(code, plan, concrete_type_word(), discriminator, facts[reuser].identity_module, facts[reuser].identity, 0:UInt64);
-    command(code, plan, push_manager(), scope, controller, manager, discriminator);
+    command(code, plan, install_manager(), saved, controller, manager, discriminator);
     val outer_failure <- state.exception_target;
     val outer_actor <- state.actor_target;
     val abandoned <- new_block(plan);
@@ -5242,7 +5242,7 @@ func lower_fixed_construction(nodes:const ExprNodes in N, names:const NameBindin
     state.actor_target <- abandoned;
     lower_fixed_storage(nodes, names, links, interfaces, facts, sites, code, plan, state,
         at, initializer, controller, view, manager, size32, align32, size64, align64, scalar_bytes);
-    close_manager_scope(code, plan, state, controller, scope, abandoned, outer_failure, outer_actor, false)
+    close_manager_scope(code, plan, state, controller, saved, abandoned, outer_failure, outer_actor, false)
 }
 
 func lower_array_storage(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
@@ -5423,8 +5423,8 @@ func lower_inherited_array_claim(code:NativeCommands in C, plan:NativePlan in P,
     emit(code, plan, word_constant(), present, 0:UInt64);
     command(code, plan, branch_equal(), scope, 0:UInt64, done, active);
     position(code, plan, state, active);
-    val locator <- descriptor_load(code, plan, scope, 1:UInt64);
-    val discriminator <- descriptor_load(code, plan, scope, 2:UInt64);
+    val locator <- descriptor_load(code, plan, scope, 0:UInt64);
+    val discriminator <- descriptor_load(code, plan, scope, 1:UInt64);
     lower_managed_claim_choices(state.inherited_claims, code, plan, state, locator, discriminator,
         first, past, view, count, selection, present);
     finish_block(code, plan, state, done);
@@ -7220,6 +7220,10 @@ func lower_managed_claim_choices(operations:const GenericBodyOperations in O, co
     first:UInt64, past:UInt64, view:UInt64, count:UInt64, selection:UInt64, present:UInt64) -> void
     where {const owner O, owner C, owner P, owner R} {
     val ready <- new_block(plan);
+    val check_claims <- new_block(plan);
+    emit(code, plan, word_constant(), present, 0:UInt64);
+    command(code, plan, branch_equal(), discriminator, 0:UInt64, ready, check_claims);
+    position(code, plan, state, check_claims);
     val required <- new_slot(plan);
     val matches <- new_slot(plan);
     val selected <- no_node();
@@ -7271,8 +7275,8 @@ func lower_generic_managed_array(operations:const GenericBodyOperations in O, co
         discriminator <- new_slot(plan);
         command(code, plan, concrete_type_word(), discriminator, manager_module, manager_identity, 0:UInt64)
     };
-    val scope <- new_slot(plan);
-    command(code, plan, push_manager(), scope, controller, locator, discriminator);
+    val saved <- new_slot(plan);
+    command(code, plan, install_manager(), saved, controller, locator, discriminator);
     val outer_failure <- state.exception_target;
     val outer_actor <- state.actor_target;
     val abandoned <- new_block(plan);
@@ -7322,7 +7326,7 @@ func lower_generic_managed_array(operations:const GenericBodyOperations in O, co
             stride, alignment, 16:UInt64, layout, no_node(), stride == 1:UInt64, layout != no_node())
     } };
     command(code, plan, region_locator(), frame.base + result, controller, storage, 0:UInt64);
-    close_manager_scope(code, plan, state, controller, scope, abandoned, outer_failure, outer_actor, false)
+    close_manager_scope(code, plan, state, controller, saved, abandoned, outer_failure, outer_actor, false)
 }
 
 func lower_generic_managed_product(operations:const GenericBodyOperations in O,
@@ -7333,7 +7337,7 @@ func lower_generic_managed_product(operations:const GenericBodyOperations in O,
     if (controller == no_node() || frame.allocator == no_node()) { plan.diagnostic <- invalid_native_module(); return };
     val selected <- lower_generic_place(code, plan, state, frame, product.manager);
     val target <- frame.base + product.slot;
-    val scope <- new_slot(plan);
+    val saved <- new_slot(plan);
     val outer_failure <- state.exception_target;
     val outer_actor <- state.actor_target;
     val abandoned <- new_block(plan);
@@ -7368,7 +7372,7 @@ func lower_generic_managed_product(operations:const GenericBodyOperations in O,
         discriminator <- new_slot(plan);
         command(code, plan, concrete_type_word(), discriminator, product.manager_module, product.manager_identity, 0:UInt64)
     };
-    command(code, plan, push_manager(), scope, controller, locator, discriminator);
+    command(code, plan, install_manager(), saved, controller, locator, discriminator);
     val view <- new_slot(plan);
     val chain <- new_slot(plan);
     emit(code, plan, word_constant(), chain, 0:UInt64);
@@ -7398,7 +7402,7 @@ func lower_generic_managed_product(operations:const GenericBodyOperations in O,
     finish_block(code, plan, state, initialize);
     position(code, plan, state, initialize);
     lower_generic_operations(operations, code, plan, state, frame, initializer_first, product.initializers_past);
-    close_manager_scope(code, plan, state, controller, scope, abandoned, outer_failure, outer_actor, dispatch)
+    close_manager_scope(code, plan, state, controller, saved, abandoned, outer_failure, outer_actor, dispatch)
 }
 
 func lower_generic_loan_call(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,

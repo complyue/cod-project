@@ -1002,8 +1002,8 @@ class LLVMEmission {
     return selection;
   }
 
-  llvm::StructType *manager_scope_layout() {
-    return llvm::StructType::get(context_, {b_.getPtrTy(), b_.getInt64Ty(), b_.getInt64Ty()});
+  llvm::StructType *manager_selection_layout() {
+    return llvm::StructType::get(context_, {b_.getInt64Ty(), b_.getInt64Ty()});
   }
 
   llvm::Value *emit_inherited_claim(const Expression &expr, llvm::Value *scope,
@@ -1012,9 +1012,9 @@ class LLVMEmission {
     auto *managed = block("management.inherited"), *ready = block("management.selection");
     b_.CreateCondBr(b_.CreateIsNull(scope), ready, managed);
     b_.SetInsertPoint(managed);
-    auto *layout = manager_scope_layout();
-    auto *locator = b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(layout, scope, 1));
-    auto *discriminator = b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(layout, scope, 2));
+    auto *layout = manager_selection_layout();
+    auto *locator = b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(layout, scope, 0));
+    auto *discriminator = b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(layout, scope, 1));
     auto *manager = b_.CreateInsertValue(empty_scalar(), locator, 0);
     auto *selection = emit_managed_claim_dispatch(expr, manager, owner, discriminator, count);
     auto *selected = b_.GetInsertBlock();
@@ -1118,11 +1118,11 @@ class LLVMEmission {
       const auto &type = checked_.at(&receiver).type;
       discriminator = integer(program_->schemas.at(type.identity).concrete_discriminator);
     }
-    auto *scope = slot(manager_scope_layout(), "management.scope");
-    auto push = runtime("cod_lang_region_push_manager", b_.getVoidTy(),
+    auto *saved = slot(manager_selection_layout(), "management.saved");
+    auto install = runtime("cod_lang_region_install_manager", b_.getVoidTy(),
                          {b_.getPtrTy(), b_.getPtrTy(), b_.getInt64Ty(), b_.getInt64Ty()});
-    auto pop = runtime("cod_lang_region_pop_manager", b_.getVoidTy(), {b_.getPtrTy(), b_.getPtrTy()});
-    b_.CreateCall(push, {owner, scope, b_.CreateExtractValue(manager, 0), discriminator});
+    auto restore = runtime("cod_lang_region_restore_manager", b_.getVoidTy(), {b_.getPtrTy(), b_.getPtrTy()});
+    b_.CreateCall(install, {owner, saved, b_.CreateExtractValue(manager, 0), discriminator});
     Control managing{control_, block("management.unwind")};
     control_ = &managing;
     auto *result = emit(manager, owner, discriminator);
@@ -1130,11 +1130,11 @@ class LLVMEmission {
     auto *completed = reachable() ? block("management.completed") : nullptr;
     if (completed) b_.CreateBr(completed);
     b_.SetInsertPoint(managing.exit);
-    b_.CreateCall(pop, {owner, scope});
+    b_.CreateCall(restore, {owner, saved});
     b_.CreateBr(control_->exit);
     if (!completed) return nullptr;
     b_.SetInsertPoint(completed);
-    b_.CreateCall(pop, {owner, scope});
+    b_.CreateCall(restore, {owner, saved});
     return result;
   }
 
