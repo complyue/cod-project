@@ -7,6 +7,9 @@
 #include <stdio.h>
 #include <sys/mman.h>
 
+static const uint64_t sequence_before_resume = UINT64_C(4294967337);
+static const uint64_t sequence_after_resume = UINT64_C(8589934633);
+static const uint64_t edited_units = UINT64_C(4294967313);
 static uint8_t session_token = 7;
 static void *first_owner, *second_owner;
 static uintptr_t old_address;
@@ -53,10 +56,10 @@ int cod_native_inspect_validate_impl(cod_native_Session_borrow handle, const cod
            views->array0.base == &session_token && views->array0.count == 1;
 }
 
-static void check_rows(cod_native_inspect_view1 first, cod_native_inspect_view2 second) {
+static void check_rows(cod_native_inspect_view1 first, cod_native_inspect_view2 second, uint64_t sequence) {
     uint64_t value;
     assert(cod_native_inspect_view1_read_edition(first, &value) && value == 11);
-    assert(cod_native_inspect_view1_read_sequence(first, &value) && value == 41);
+    assert(cod_native_inspect_view1_read_sequence(first, &value) && value == sequence);
     assert(cod_native_inspect_view2_read_edition(second, &value) && value == 29);
     assert(cod_native_inspect_view2_read_sequence(second, &value) && value == 47);
     const cod_native_inspect_view1_field2 related = cod_native_inspect_view1_select_related(first);
@@ -92,10 +95,11 @@ cod_native_status cod_native_inspect_impl(cod_native_Session_borrow handle, cod_
     second_owner = second.owner;
     old_address = (uintptr_t)cod_lang_region_address(first_owner, 0, 0);
 
-    check_rows(first, second);
+    check_rows(first, second, 41);
     const cod_native_inspect_view1_field1 saved = cod_native_inspect_view1_select_sheet(first);
     uint64_t value;
     assert(saved.owner == first_owner && cod_native_inspect_view1_field1_read_units(saved, &value) && value == 17);
+    assert(cod_native_inspect_view1_write_sequence(first, sequence_before_resume));
     const cod_native_inspect_arrays offer = {{&session_token, 1}};
     active = 1;
     const cod_native_here_step step = resume(context, &offer, feedback);
@@ -103,11 +107,14 @@ cod_native_status cod_native_inspect_impl(cod_native_Session_borrow handle, cod_
     if (!abrupt) assert(*feedback == (refusal ? 91 : 71));
     assert(moves == 1 && ((uintptr_t)cod_lang_region_address(first_owner, 0, 0) == old_address) == refusal);
 
-    check_rows(first, second);
-    assert(cod_native_inspect_view1_field1_read_units(saved, &value) && value == 17);
+    check_rows(first, second, sequence_before_resume);
+    assert(cod_native_inspect_view1_write_sequence(first, sequence_after_resume));
+    assert(cod_native_inspect_view1_field1_write_units(saved, edited_units));
+    check_rows(first, second, sequence_after_resume);
+    assert(cod_native_inspect_view1_field1_read_units(saved, &value) && value == edited_units);
     const cod_native_inspect_view1_field1 current = cod_native_inspect_view1_select_sheet(first);
     assert(current.owner == saved.owner && (current.offset == saved.offset) == refusal);
-    assert(cod_native_inspect_view1_field1_read_units(current, &value) && value == (refusal ? 17 : 1));
+    assert(cod_native_inspect_view1_field1_read_units(current, &value) && value == (refusal ? edited_units : 1));
     active = 0;
     return COD_NATIVE_OK;
 }
@@ -132,5 +139,5 @@ int main(void) {
         check(5000, 41);
         abrupt = 0;
     }
-    puts("catalog record and saved child loans survive movement and preserve their respective owners");
+    puts("C edits remain on the original row and sheet through catalog movement or refusal");
 }

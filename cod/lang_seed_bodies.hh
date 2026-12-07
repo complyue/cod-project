@@ -3270,7 +3270,7 @@ class BodyExtraction {
         const bool byte = input.type == Type::uint8 && actual.type == input.type && actual.view && !actual.mixed_view;
         expect(text || byte || ((input.type.kind == Type::array || input.type.kind == Type::product) && actual.type == input.type),
                at, "C provider needs a loan of the declared type and access");
-        if (!input.read_only && actual.read_only) fail(at, "C provider needs a writable byte-array target");
+        if (!input.read_only && actual.read_only) fail(at, "C provider needs a writable target");
       }
       const auto owner = handle ? native_loan(actual, input.type, at) : single_owner(actual, at);
       CheckedArgument argument{handle ? ArgumentMode::borrowed_handle : ArgumentMode::borrowed_ref, actual.type};

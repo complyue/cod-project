@@ -1651,7 +1651,7 @@ class ModuleBinder {
       const bool handle = parameter.declaration_kind == "handle";
       const bool view = readonly_views && parameter.declaration_kind == "ref" &&
           (type.kind == Type::array || type.kind == Type::product || (first_operand && type == Type::uint8));
-      const bool graph_record = view && first_operand && parameter.read_only &&
+      const bool graph_record = view && first_operand &&
           type.kind == Type::product && native_graph_record(type, parameter.at);
       const bool text = text_type(type) && (form.body || readonly_views);
       if (retained_parent == inputs.size()) {
@@ -1681,8 +1681,8 @@ class ModuleBinder {
         if (view) {
           const bool writable_bytes = !first_operand && type.kind == Type::array &&
               program_.arrays.at(type.identity).element == Type::uint8;
-          if (!owner->read_only || (!parameter.read_only && !writable_bytes))
-            implementation_gap(parameter.at, "C operation loans outside the readonly view or writable byte-array profile");
+          if (!owner->read_only || (!parameter.read_only && !writable_bytes && !graph_record))
+            implementation_gap(parameter.at, "this target access for a C operation loan");
           if (type.kind == Type::array) check_native_array(type, true, parameter.at);
           else if (type.kind == Type::product && !graph_record && !native_record_layout(type, parameter.at))
             implementation_gap(parameter.at, "C record loans outside the numeric record profile");

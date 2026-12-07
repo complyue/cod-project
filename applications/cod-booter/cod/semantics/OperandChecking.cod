@@ -5618,8 +5618,9 @@ func check_prepared_native_operand(nodes:const ExprNodes in N, names:const NameB
                     if (facts[view].kind != source_product_loan() || facts[view].identity_module != module ||
                         facts[view].identity != identity) return wrong_operand_type();
                     owner_site <- facts[view].owner;
-                    if (!readonly || facts[view].reception != borrowed_ref() || facts[view].target_presence != present_target() ||
+                    if (facts[view].reception != borrowed_ref() || facts[view].target_presence != present_target() ||
                         owner_site >= used) return unproved_owner();
+                    if (!readonly && facts[view].target_readonly != 0:UInt8) return expected_writable_place();
                     if (regional_record) {
                         if (!(case cases[owner_site] of {
                             RegionLocalAcquisition -> true;
@@ -5627,7 +5628,7 @@ func check_prepared_native_operand(nodes:const ExprNodes in N, names:const NameB
                             RegionParameter -> true;
                             _ -> false
                         })) return unproved_owner()
-                    } else { if (!(case views[owner_site] of { BoundHandleLoan -> true; _ -> false })) {
+                    } else { if (!readonly || !(case views[owner_site] of { BoundHandleLoan -> true; _ -> false })) {
                         return unsupported_product_layout()
                     } };
                     copy_fact(facts, argument, view)

@@ -26,13 +26,22 @@ static inline void cod_provider_graph_view(cod_provider_text *header, cod_provid
 }
 
 static inline void cod_provider_graph_word(cod_provider_text *header, cod_provider_text *stubs, const char *view,
-                                           const char *field, uint64_t offset32, uint64_t offset64) {
+                                           const char *field, uint64_t offset32, uint64_t offset64, bool writable) {
     cod_provider_print(header, "int %s_read_%s(%s loan, uint64_t *value);\n", view, field, view);
     cod_provider_print(stubs, "int %s_read_%s(%s loan, uint64_t *value) {\n"
         "    const uint64_t width = %s_ptr_bits(loan);\n"
         "    const uint8_t *payload = %s_payload(loan, width);\n"
         "    if (!payload) return 0;\n"
         "    memcpy(value, payload + (width == 32 ? %" PRIu64 " : %" PRIu64 "), sizeof(*value));\n"
+        "    return 1;\n}\n",
+        view, field, view, view, view, offset32, offset64);
+    if (!writable) return;
+    cod_provider_print(header, "int %s_write_%s(%s loan, uint64_t value);\n", view, field, view);
+    cod_provider_print(stubs, "int %s_write_%s(%s loan, uint64_t value) {\n"
+        "    const uint64_t width = %s_ptr_bits(loan);\n"
+        "    uint8_t *payload = (uint8_t *)%s_payload(loan, width);\n"
+        "    if (!payload) return 0;\n"
+        "    memcpy(payload + (width == 32 ? %" PRIu64 " : %" PRIu64 "), &value, sizeof(value));\n"
         "    return 1;\n}\n",
         view, field, view, view, view, offset32, offset64);
 }
