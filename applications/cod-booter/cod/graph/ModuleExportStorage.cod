@@ -235,7 +235,7 @@ export data InterfacePayload =
         manager_module:UInt64, manager_identity:UInt64,
         locator:bool, pass_owner:bool, reserves_storage:bool,
     } |
-    RecipeBodyReturn {} |
+    RecipeBodyReturn { has_value:bool, } |
     RecipeBodyCase { concrete:bool, } |
     RecipeBodyRange { binding:UInt64, } |
     RecipeBodyIndexedWrite { binds_target:bool, } |

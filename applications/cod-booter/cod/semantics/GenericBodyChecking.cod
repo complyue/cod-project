@@ -2848,6 +2848,20 @@ func finish_body_scalar_return(fields:const MemberFields in F, values:BodyValues
     return true
 }
 
+func finish_body_void_return(cursor:BodyCursor in C, operations:GenericBodyOperations in P, result:const BodyValue in R)
+    -> bool where {owner C, owner P, const owner R} {
+    if (result.mode != ValueFormal || result.type_kind != builtin_void()) return false;
+    if (cursor.emit_operations) {
+        if (cursor.operations >= operations.size) return false;
+        operations[cursor.operations] <- make ReturnGenericWord {
+            input <- make GenericWord { input <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- 0:UInt64 }
+        };
+        (cursor.operations <- cursor.operations + 1:UInt64):void
+    };
+    cursor.normal <- false;
+    return true
+}
+
 func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const ModuleInterfaces in J, type_work:const NameWork in H, members:const ConcreteMembers in M,
     values:BodyValues in V, cursor:BodyCursor in C,
     managed:const GenericRecipeSites in D, operations:GenericBodyOperations in P, result:const BodyValue in R, depth:UInt64) -> bool
@@ -2986,9 +3000,12 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
                 };
                 (cursor.normal <- false):void
             };
-            RecipeBodyReturn -> {
-                if (cursor.next >= cursor.past) return false;
-                if (case rows[cursor.next:InterfaceRow].payload of {
+            RecipeBodyReturn { val has_value <-, } -> {
+                if (!has_value) {
+                    if (!finish_body_void_return(cursor, operations, result)) return false
+                } else { if (cursor.next >= cursor.past) {
+                    return false
+                } else { if (case rows[cursor.next:InterfaceRow].payload of {
                     RecipeBodyWord -> true;
                     RecipeBodyArithmetic -> true;
                     RecipeBodyWordProjection -> true;
@@ -3023,7 +3040,7 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
                         if (!record_generic_return(fields, input, operations, cursor, word_loan)) return false
                     } };
                     (cursor.normal <- false):void
-                }
+                } } }
             };
             RecipeBodyLoanCall { val definition <-, } -> {
                 if (!read_body_operand(rows, products, fields, values, cursor, false, false, destination) ||
@@ -3186,7 +3203,7 @@ export func plan_generic_field_body(rows:const ModuleInterfaces in I, published:
     val returns_value <- result.mode != ValueFormal || result.type_kind != builtin_void();
     if (result.category == UnknownType ||
         !finish_body_block(rows, type_interfaces, type_work, members, values, cursor, managed, operations, result, 0:UInt64) ||
-        cursor.next != past || cursor.normal == returns_value) return false;
+        cursor.next != past || (cursor.normal && returns_value)) return false;
     val storage_role <- if (slot != 0:UInt64 && values[0:UInt64].lexical_fields &&
         (cursor.allocation == no_node() || cursor.allocation == cursor.storage_role)) {
         (cursor.storage_role)

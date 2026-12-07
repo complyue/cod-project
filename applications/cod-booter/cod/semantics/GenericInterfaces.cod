@@ -1507,6 +1507,8 @@ func append_body_return(source:const SourceBytes in S, nodes:const ExprNodes in 
     where {const owner S, const owner N, const owner B, const owner E, const owner L, owner I, owner W} {
     ref returned = make UInt64 { no_node() };
     if (!completion_operand(nodes, writer.revision, writer.used, at, returned)) return false;
+    if (returned == no_node())
+        return append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyReturn { has_value <- false });
     return append_body_return_value(source, nodes, names, selected, work, interfaces, writer, at, returned, 0:UInt64)
 }
 
@@ -1581,7 +1583,7 @@ func append_body_return_value(source:const SourceBytes in S, nodes:const ExprNod
             }
         }
     };
-    return append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyReturn {}) &&
+    return append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyReturn { has_value <- true }) &&
         (append_body_operand(source, nodes, names, work, interfaces, writer, returned) ||
          append_body_control_word(source, nodes, names, work, interfaces, writer, returned, 0:UInt64))
 }
