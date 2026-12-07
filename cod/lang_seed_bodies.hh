@@ -9189,6 +9189,12 @@ class BodyExtraction {
         return allocation.extent_allocator && allocation.owners.size() == 1 &&
             owner_placement(*allocation.owners.begin()) == OwnerPlacement::region;
       }
+      if (selection.kind == Kind::field && source.regional_storage && source.product_field &&
+          source.operand_type.kind == Type::product && source.owners.size() == 1 &&
+          owner_placement(*source.owners.begin()) == OwnerPlacement::region) {
+        const auto &field = declarations().schemas.at(source.operand_type.identity).fields.at(*source.product_field);
+        return field.storage == PlaceKind::reference;
+      }
       // A formal or a mutable binding has no established inline backing here.
       return selection.kind == Kind::name && source.binding &&
           body_.instance.bindings.at(*source.binding).regional_inline_array;

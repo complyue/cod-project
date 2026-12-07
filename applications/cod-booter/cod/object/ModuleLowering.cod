@@ -2542,7 +2542,8 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
         retained_sum <- inspect_local_binding(nodes, state.syntax_revision, state.syntax_used, declaration, sum_binding) &&
             retained_region_extent(nodes, facts, state, declaration, sum_binding) != 0:UInt64
     };
-    if (rebind && (retained_record_loan(state, declaration) || regional_text || retained_sum ||
+    val regional_pointer <- declaration < place && retained_regional_record_pointer(facts, declaration);
+    if (rebind && (regional_pointer || retained_record_loan(state, declaration) || regional_text || retained_sum ||
         (declaration < place && placed_word_loan(facts, declaration)))) {
         val captured_record <- captured_place(code, plan, state, place);
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
@@ -2550,8 +2551,8 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
         val retained <- new_slot(plan);
         emit(code, plan, copy_word(), retained, slot(input));
         val binding_controller <- direct_record_controller(facts, code, plan, state, declaration);
-        if (placed_word_loan(facts, declaration) && facts[declaration].reception == nullable_ptr()) {
-            nullable_storage_address_from(facts, code, plan, state, facts[declaration].owner, binding_controller, retained, 8:UInt64, true)
+        if (regional_pointer || (placed_word_loan(facts, declaration) && facts[declaration].reception == nullable_ptr())) {
+            nullable_storage_address_from(facts, code, plan, state, facts[declaration].owner, binding_controller, retained, 1:UInt64, true)
         } else {
             retain_storage_address_from(facts, code, plan, state, facts[declaration].owner, binding_controller, retained)
         };
@@ -4125,11 +4126,17 @@ func returned_generic_pointer(nodes:const ExprNodes in N, facts:const OperandFac
         (origin < facts.size && facts[origin].generic_operand == GenericStorageInvocation)
 }
 
+func retained_regional_record_pointer(facts:const OperandFacts in F, at:UInt64) -> bool where {const owner F} {
+    return facts[at].kind == source_product_loan() && facts[at].reception == nullable_ptr() &&
+        storage_locator_operand(facts, at)
+}
+
 func retained_region_extent(nodes:const ExprNodes in N, facts:const OperandFacts in F, state:const LoweringState in R,
     at:UInt64, binding:const LocalBindingSites in I) -> UInt64
     where {const owner N, const owner F, const owner R, const owner I} {
     val owner_site <- facts[at].owner;
     if (placed_word_loan(facts, at)) return 8:UInt64;
+    if (binding.mode == PointerLocal && retained_regional_record_pointer(facts, at)) return 1:UInt64;
     if (returned_generic_pointer(nodes, facts, state, binding) &&
         (at >= state.here.size || !state.here[at].captured_slot)) return 1:UInt64;
     if (binding.mode != ReferenceLocal || facts[at].reception != borrowed_ref() ||
