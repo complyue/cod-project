@@ -1072,6 +1072,20 @@ uint64_t cod_lang_graph_region_ptr_bits(const void *owner) {
     return storage->graph_ptr_bits;
 }
 
+uint64_t cod_lang_graph_region_kind(const void *owner) {
+    const cod_region_storage *storage = owner;
+    if (!storage || !storage->graph_ptr_bits) return COD_RUNTIME_REGION_UNKNOWN;
+#if defined(__linux__) && defined(MAP_ANONYMOUS)
+    if (storage->close == close_dbmr_reader) return COD_RUNTIME_REGION_DBMR_READER;
+    if (storage->close == close_file_region) return COD_RUNTIME_REGION_DBMR_BUILDER;
+    if (storage->activate == grow_lexical_pages) return COD_RUNTIME_REGION_UNKNOWN;
+#endif
+#if defined(MAP_ANONYMOUS)
+    if (storage->close == close_host_region) return COD_RUNTIME_REGION_RAM;
+#endif
+    return COD_RUNTIME_REGION_UNKNOWN;
+}
+
 uint64_t cod_lang_graph_region_root_offset(const void *owner) {
     const cod_region_storage *storage = owner;
     uint64_t offset;

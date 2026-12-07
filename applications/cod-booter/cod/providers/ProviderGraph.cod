@@ -12,7 +12,8 @@ proc emit_graph_view(view:const String in V, layout:const BackedLayout in L, dec
     if (declaration) {
         emit("typedef struct "); emit(view);
         emit(" {\n    const void *native_base;\n    uint64_t count;\n    void *owner;\n    uint64_t offset;\n    uint64_t storage;\n} ");
-        emit(view); emit(";\nuint64_t "); emit(view); emit("_ptr_bits("); emit(view); emit(" loan);\nint ");
+        emit(view); emit(";\nuint64_t "); emit(view); emit("_ptr_bits("); emit(view); emit(" loan);\nuint64_t ");
+        emit(view); emit("_region_kind("); emit(view); emit(" loan);\nint ");
         emit(view); emit("_valid("); emit(view); emit(" loan);\n");
         return
     };
@@ -23,6 +24,8 @@ proc emit_graph_view(view:const String in V, layout:const BackedLayout in L, dec
     emit("extern uint64_t cod_lang_graph_region_ptr_bits(const void *owner);\nuint64_t ");
     emit(view); emit("_ptr_bits("); emit(view); emit(" loan) {\n");
     emit("    return loan.storage == COD_NATIVE_STORAGE_REGION && loan.owner ? cod_lang_graph_region_ptr_bits(loan.owner) : 0;\n}\n");
+    emit("uint64_t "); emit(view); emit("_region_kind("); emit(view); emit(" loan) {\n");
+    emit("    return loan.storage == COD_NATIVE_STORAGE_REGION ? cod_lang_graph_region_kind(loan.owner) : COD_NATIVE_REGION_UNKNOWN;\n}\n");
     emit("static const uint8_t *"); emit(view); emit("_payload("); emit(view); emit(" loan, uint64_t width) {\n");
     emit("    if (loan.count != 1 || (width != 32 && width != 64)) return NULL;\n");
     emit("    return cod_array_data(NULL, 1, loan.owner, loan.offset, loan.storage,\n                          width == 32 ? ");
