@@ -15276,10 +15276,8 @@ class BodyExtraction {
     auto &body = bodies_.at(id);
     auto &outline = *body.outline;
     auto &supplier = bodies_.at(outline.supplier);
-    if (body.instance.method != program.methods.size())
-      throw std::logic_error("outlined method order changed before emission");
-
-    auto &method = program.methods.emplace_back();
+    auto &method = program.methods.at(body.instance.method);
+    if (method.source) throw std::logic_error("outlined method already completed before emission");
     method.source = outline.source;
     method.module = outline.module;
     method.definition = body.instance.method;
@@ -15483,6 +15481,19 @@ class BodyExtraction {
     for (const auto &entry : program.native_entries)
       expect(completed[selected_.at(entry.method)].allocations.empty(), program.methods[entry.method].source->at,
              "a C entry cannot import an allocator capability");
+    // A managed claim can receive its signature index before its count
+    // prepares and demands other bodies. Keep signature and body order separate.
+    auto method_count = program.methods.size();
+    for (size_t i = 0; i < executable; ++i)
+      method_count = std::max(method_count, bodies_[i].instance.method + 1);
+    program.methods.resize(method_count);
+    for (auto &[id, specialization] : specializations_) {
+      if (id >= method_count) break;
+      auto &method = program.methods[id];
+      method = std::move(specialization.method);
+      if (!method.result.type)
+        if (const auto result = results.find(id); result != results.end()) method.result = result->second.contract;
+    }
     for (size_t i = 0; i < executable; ++i) {
       const auto &body = bodies_[i];
       if (const auto &outline = body.outline) {
@@ -15490,12 +15501,6 @@ class BodyExtraction {
                completed[i].allocations.empty(), outline->source->at,
                "seed needs an ordinary outlined body without imported allocators");
         seal_outline(program, i, results, completed[i].allocations);
-      } else if (const auto found = specializations_.find(body.instance.method); found != specializations_.end()) {
-        if (found->first != program.methods.size())
-          throw std::logic_error("generated method order changed before emission");
-        program.methods.push_back(std::move(found->second.method));
-        if (!program.methods.back().result.type)
-          program.methods.back().result = results.at(found->first).contract;
       }
     }
     for (size_t i = 0; i < executable; ++i) {
