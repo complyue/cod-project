@@ -642,7 +642,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
                                  selected:SelectedExports in X, bindings:NameBindings in Y,
                                  work:NameWork in W, interfaces:const ModuleInterfaces in I, interface_used:UInt64,
                                  facts:AggregateFacts in F, views:SuppliedViews in H,
-                                     emit_object:bool, allow_structural:bool, bundled_path:BundledPathModule, result:ModuleBindingResult in R,
+                                     emit_object:bool, provider_layout:bool, allow_structural:bool, bundled_path:BundledPathModule, result:ModuleBindingResult in R,
                                      recovery:ProductTypeRecovery in P) -> bool
     where {const owner S, const owner N, const owner C, owner X, owner Y, owner W, const owner I, owner F,
         owner H, owner R, owner P} {
@@ -829,7 +829,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
         ref declarations = make NativeDeclarationResult { diagnostic <- 0:UInt8; node <- no_node(); source_interface_rows <- no_node() };
         if (!check_native_declarations(source, nodes, bindings, work, selected, interfaces, interface_used,
             facts, views,
-                                        used, revision, emit_object, declarations)) {
+                                        used, revision, emit_object, provider_layout, declarations)) {
             binding_diagnostic(nodes, result, module_binding_failed(), declarations.diagnostic, declarations.node);
             result.frontend.diagnostic_first <- native_declaration_first(nodes, result.frontend.tree.used, declarations);
             return false;

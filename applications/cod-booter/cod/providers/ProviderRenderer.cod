@@ -280,7 +280,7 @@ export proc render_provider_pair(header:StringBuilder in H, stubs:StringBuilder 
         prefix.spellings > spellings.size) return false;
     ref features = make ProviderPreamble {
         boolean_results <- false;
-        here_steps <- false; incoming_loans <- false; outgoing_array_loans <- false; incoming_text <- false;
+        here_steps <- false; incoming_loans <- false; outgoing_array_loans <- false; outgoing_graph_loans <- false; incoming_text <- false;
         bounded_text_output <- false; c_string_output <- false;
     };
     if (!prepare_provider_preamble(rows, prefix.interfaces, features)) return false;

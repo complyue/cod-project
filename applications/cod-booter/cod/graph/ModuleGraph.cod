@@ -229,7 +229,11 @@ using "./../CompilerStatus.cod" CompilerStatus {
     Complete, Rejected, FormUnsupported, LoweringFailed, ScratchFailed, SourceOpenFailed, DiagnosticsIncomplete
 };
 
-export enum GraphPurpose:UInt8 { Declarations, NativeObject, HostedRun, }
+export enum GraphPurpose:UInt8 { Declarations, NativeObject, HostedRun, ProviderDeclarations, }
+
+func builds_object(purpose:GraphPurpose) -> bool {
+    return purpose == (NativeObject:GraphPurpose) || purpose == (HostedRun:GraphPurpose)
+}
 
 export data ModulePublications {
     ref exports:ModuleExports,
@@ -1139,7 +1143,7 @@ func bind_graph_names(source:const SourceBytes in S, nodes:const ExprNodes in V,
                       interfaces:const ModuleInterfaces in G, interface_count:UInt64, selected:SelectedExports in V,
                       names:NameBindings in W, work:NameWork in W, facts:AggregateFacts in F,
                       views:SuppliedViews in H,
-                      result:ModuleBindingResult in R, native:bool, allow_structural:bool,
+                      result:ModuleBindingResult in R, native:bool, provider_layout:bool, allow_structural:bool,
                       bundled_managed_vector:bool, reuse_module:UInt64, bundled_path:BundledPathModule, recovery:ProductTypeRecovery in P) -> bool
     where {const owner S, owner V, owner W, const owner G, const owner C, owner F, owner H, owner R, owner P} {
     ref members = make ExportResolutionResult { diagnostic <- 0:UInt8; node <- no_node(); };
@@ -1160,7 +1164,7 @@ func bind_graph_names(source:const SourceBytes in S, nodes:const ExprNodes in V,
     };
     val used <- result.frontend.tree.used;
     if (!bind_selected_module_recovering(source, nodes, checked_selections, checked_used, selected, names,
-        work, interfaces, interface_count, facts, views, native, allow_structural, bundled_path, result, recovery))
+        work, interfaces, interface_count, facts, views, native, provider_layout, allow_structural, bundled_path, result, recovery))
         return false;
     ref expressions = make DeclaredExpressionResult { diagnostic <- 0:UInt8; node <- no_node(); };
     if (!prepare_type_uses(source, nodes, names, selected, work, spellings, interfaces, interface_count,
@@ -2724,7 +2728,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     val revision <- result.frontend.tree.revision;
     val formal <- first_module_variadic_formal(nodes, revision, used);
     val structural <- formal != no_node() || progress[0:UInt64].structural_dependency;
-    val native <- !structural && progress[0:UInt64].purpose != (Declarations:GraphPurpose);
+    val native <- !structural && builds_object(progress[0:UInt64].purpose);
     if (!check_parsed_module_profile(nodes, native, result)) {
         delivered <- report_graph_rejection(source, lines, diagnostic, result.stage, result.diagnostic,
             result.frontend.diagnostic_first, result.frontend.diagnostic_past, result.related_first, keys, key_first, key_past, run);
@@ -2772,7 +2776,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     if (!bind_graph_names(source, nodes, spellings, spelling_size, checked_selections, checked_used,
                           published_interfaces, interface_count, selected, names, work,
-                          aggregate_facts, views, result, native, structural, workspace.bundled_managed_vector,
+                          aggregate_facts, views, result, native, progress[0:UInt64].purpose == (ProviderDeclarations:GraphPurpose),
+                          structural, workspace.bundled_managed_vector,
                           workspace.reuse_module, bundled_path, recovery)) {
         if (recovery.count != 0:UInt64) {
             val reported <- report_product_type_failures(source, lines, diagnostic, nodes, work,
@@ -2801,7 +2806,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         (result.path_default_site <- bundled_path_default_site(source, nodes, work, views, result.frontend.tree)):void
     };
     val interface_allowance <- workspace.interface_allowance;
-    if (progress[0:UInt64].purpose == (Declarations:GraphPurpose)) {
+    if (!builds_object(progress[0:UInt64].purpose)) {
         val staged_capacity <- if (result.source_interface_rows == no_node() || result.has_closed_application) {
             interface_allowance
         } else { result.source_interface_rows };
@@ -3224,7 +3229,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         val family_rows <- ordinary_value_family_rows(nodes, names, work, facts, views, routines, staged, count,
             publication.module_identity, used, revision);
         if (family_rows != 0:UInt64) {
-            val base_capacity <- if (progress[0:UInt64].purpose == (Declarations:GraphPurpose) &&
+            val base_capacity <- if (!builds_object(progress[0:UInt64].purpose) &&
                 result.source_interface_rows != no_node() && !result.has_closed_application) {
                 staged_interfaces.size
             } else { loan_prefix };
@@ -3777,7 +3782,7 @@ proc plan_opened_workspace(source:const SourceBytes in S,
                            handle diagnostic:DiagnosticDestination in D, workspaces:VisitWorkspacePlans in F, purpose:GraphPurpose)
     -> CompilerStatus where {const owner S, owner D, owner F} {
     workspaces[0:UInt64].source_size <- source.size;
-    val result <- if (purpose != (Declarations:GraphPurpose)) { (plan_module_workspace(source, workspaces[0:UInt64].plan)) }
+    val result <- if (builds_object(purpose)) { (plan_module_workspace(source, workspaces[0:UInt64].plan)) }
         else { if (plan_module_source(source, workspaces[0:UInt64].plan.source)) { Complete } else { ScratchFailed } };
     if (result == ScratchFailed) { report_scratch_error(diagnostic, 2:UInt32); };
     return result;
@@ -3918,7 +3923,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
     val allocating <- false;
     try {
         const val purpose <- progress[0:UInt64].purpose;
-        if (purpose != (Declarations:GraphPurpose) &&
+        if (builds_object(purpose) &&
             (progress[0:UInt64].used == 0:UInt64 || progress[0:UInt64].used >= no_node() - objects.function_used))
             return ScratchFailed;
         progress[0:UInt64].function_base <- objects.function_used;
@@ -3972,10 +3977,10 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
         val extra_defaults <- measure_default_members(nodes, parsed_tree.used, parsed_tree.revision);
         val default_capacity <- add_span(publication_capacity, 0:UInt64, extra_defaults, no_node());
         if (default_capacity == no_node()) return ScratchFailed;
-        val interface_extra <- if (purpose != (Declarations:GraphPurpose) && private_capacity != 0:UInt64) {
+        val interface_extra <- if (builds_object(purpose) && private_capacity != 0:UInt64) {
             add_span(publication_capacity, 0:UInt64, selection_capacity, no_node())
         } else {
-            if (purpose != (Declarations:GraphPurpose)) { publication_capacity } else { 0:UInt64 }
+            if (builds_object(purpose)) { publication_capacity } else { 0:UInt64 }
         };
         val interface_allowance <- add_span(capacity, 0:UInt64, interface_extra, no_node());
         if (interface_allowance == no_node()) return ScratchFailed;
@@ -4073,7 +4078,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
         ref callable_uses = make CallableUseProofs(selection_capacity, make UnselectedCallable {});
         ref export_uses = make StagedExportUses(named_capacity, no_node());
         ref checked_selections = make CheckedSelections(selection_capacity, make UnpublishedSelection {});
-        const val initial_interface_capacity <- if (purpose != (Declarations:GraphPurpose)) {
+        const val initial_interface_capacity <- if (builds_object(purpose)) {
             interface_allowance
         } else { 0:UInt64 };
         ref staged_interfaces = make ModuleInterfaces(initial_interface_capacity, make ModuleInterfaceRow {
@@ -4509,7 +4514,7 @@ export proc compile_graph(handle input:Path in A, handle diagnostic:DiagnosticDe
         if (key.id != no_visit() || insert_visit(canonical, true, strings, index, key) != Complete)
             return ScratchFailed;
         ref failure = make VisitFailure { rejection <- 0:UInt8; finding <- no_node() };
-        ref target = make ABITypeLayouts(if (purpose != (Declarations:GraphPurpose)) { host_layout_entries() } else { 0:UInt64 },
+        ref target = make ABITypeLayouts(if (builds_object(purpose)) { host_layout_entries() } else { 0:UInt64 },
             make ABITypeLayout { size <- 0:UInt64; alignment <- 0:UInt64 }) in G;
         val checked <- visit_open_revision(opened, canonical, diagnostic, purpose, no_bounds_checks, builtin_spellings, builtins,
             strings, index, packages, published, objects,

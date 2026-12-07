@@ -9,7 +9,7 @@ using "./../syntax/ParserStorage.cod" { inspect_index_call, indexed_receiver };
 using "./NativeDeclarations.cod" {
     SuppliedViews, prepared_writable_product_formal, describe_byte_array,
     ArraySlotType, branded_aggregate_array_formal,
-    published_array_field_header, published_reference_field_record, published_workspace_array, declared_c_layout,
+    published_array_field_header, published_reference_field_record, published_workspace_array, declared_c_layout, native_graph_record,
     ArrayIndexDomain, read_published_array_index, completed_array_index,
     SuppliedView { BrandedArraySchema, PreparedArrayConstruction, ArraySlotFormal, IndexedArrayDestination, IndexedArraySource, ObjectScalarIndex,
         ImportedWorkspaceSumWriterCandidate, PreparedSumConstructor, PreparedSumConstruction,
@@ -656,7 +656,7 @@ export func published_erased_offer_field(interfaces:const ModuleInterfaces in I,
 }
 
 func read_published_initializer_field(interfaces:const ModuleInterfaces in I, published:UInt64,
-    imported_fields:const ImportedProductFields in M, field:UInt64, target:StoredReferenceType in R)
+    imported_fields:const ImportedProductFields in M, field:UInt64, regional:bool, target:StoredReferenceType in R)
     -> bool where {const owner I, const owner M, owner R} {
     if (read_published_array_field(interfaces, published, field, target)) return true;
     if (field >= published) return false;
@@ -680,8 +680,10 @@ func read_published_initializer_field(interfaces:const ModuleInterfaces in I, pu
     val erased <- published_erased_offer_field(interfaces, field);
     val raw <- case interfaces[field:InterfaceRow].payload of { RawExtentField -> true; _ -> false };
     val exact_scalar <- raw && graph_scalar_size(kind) != 0:UInt64 && module == 0:UInt64 && identity == 0:UInt64;
+    val mode <- interfaces[field:InterfaceRow].field_mode;
+    val required_record <- regional && kind == record_type() && mode == ReferenceFormal;
     if (!erased) {
-        if (interfaces[field:InterfaceRow].field_mode != PointerFormal ||
+        if ((mode != PointerFormal && !required_record) ||
             interfaces[field:InterfaceRow].target_readonly > 1:UInt8)
             return false;
         if (!exact_scalar) {
@@ -696,7 +698,7 @@ func read_published_initializer_field(interfaces:const ModuleInterfaces in I, pu
     target.target_module <- module;
     target.target_identity <- identity;
     target.readonly <- interfaces[field:InterfaceRow].target_readonly != 0:UInt8;
-    target.nullable <- true;
+    target.nullable <- !required_record;
     target.raw_target <- erased || raw;
     target.fixed <- case interfaces[field:InterfaceRow].payload of {
         RecordReferenceField { val fixed <-, } -> fixed;
@@ -2438,7 +2440,7 @@ func read_stored_reference_member(source:const SourceBytes in S, nodes:const Exp
     field <- published_named_field(source, nodes, spellings, spelling_used,
         interfaces, published, head, name, used);
     if (field == no_node()) return false;
-    return read_published_initializer_field(interfaces, published, imported_fields, field, array)
+    return read_published_initializer_field(interfaces, published, imported_fields, field, regional, array)
 }
 
 func remember_stored_reference_field(facts:ConstructorCaseFacts in F, site:UInt64, receiver:UInt64,
@@ -4181,7 +4183,7 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
             return case_problem(report, assignment.destination, unsupported_bits_construction());
         if (transfer == FieldRebind) {
             if (imported) {
-                if (!read_published_initializer_field(interfaces, published, imported_fields, field, array))
+                if (!read_published_initializer_field(interfaces, published, imported_fields, field, regional || owner_formal, array))
                     return case_problem(report, assignment.destination, unsupported_bits_construction())
             } else {
                 if (!read_local_reference_field(nodes, names, selected, views, interfaces, published, aggregate,
@@ -4688,8 +4690,8 @@ func prepare_product_reference(source:const SourceBytes in S, nodes:const ExprNo
             (!owner_formal && !local_region_owner(facts, owner_site)))
             return case_problem(report, syntax.placement, unsupported_bits_construction())
     } };
-    val placed_bits <- regional && type.defining_module == 0:UInt64 && type.identity < aggregate.size &&
-        !aggregate[type.identity].declared_c && case_bits_type(type, aggregate, interfaces, published);
+    val placed_bits <- regional && !declared_c_layout(aggregate, interfaces, published, type.defining_module, type.identity) &&
+        case_bits_type(type, aggregate, interfaces, published);
     val reference_record <- false;
     val lexical_graph <- false;
     if (type.defining_module == 0:UInt64) {
@@ -4709,7 +4711,8 @@ func prepare_product_reference(source:const SourceBytes in S, nodes:const ExprNo
         val storage <- checked_aggregate_storage(interfaces, published, type.defining_module, type.identity, record_type());
         if (storage == NonBitsAggregate) {
             reference_record <- published_reference_field_record(interfaces, published, type.defining_module, type.identity) ||
-                (regional && published_regional_offer_record(interfaces, published, type.defining_module, type.identity));
+                (regional && (published_regional_offer_record(interfaces, published, type.defining_module, type.identity) ||
+                    native_graph_record(nodes, names, selected, syntax.requested, used, revision)));
             if (!reference_record) return true
         } else { if (storage != CLayoutBitsRecord && storage != CoDBitsAggregate) return true }
     };

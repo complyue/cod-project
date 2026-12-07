@@ -33,7 +33,7 @@ using "./object/NativeCommands.cod" {
     NativeInitializers, NativeInitializer, DbmrSchemaIds,
 };
 using "./graph" {
-    compile_graph, complete_graph_profile, ModulePublications, ObjectPublications, GraphPurpose { Declarations, NativeObject, HostedRun }
+    compile_graph, complete_graph_profile, ModulePublications, ObjectPublications, GraphPurpose { Declarations, NativeObject, HostedRun, ProviderDeclarations }
 };
 using symbol "./NativeLLVM.cod" @llvmSession;
 using "./NativeLLVM.cod" {
@@ -344,7 +344,7 @@ export proc compile_providers(handle input:Path in A, handle directory:Path in P
     -> CompilerStatus where {const owner A, const owner P, const owner B, owner D} {
     try {
         own region graph:GraphRoot <- fresh_graph(graph_capacity, string_limit);
-        val status <- traverse_graph(input, diagnostic, Declarations, no_bounds_checks, builtin_spellings, builtins,
+        val status <- traverse_graph(input, diagnostic, ProviderDeclarations, no_bounds_checks, builtin_spellings, builtins,
             graph.strings, graph.index, graph.packages, graph.published, graph.objects);
         if (status != Complete) return status;
         const ref keys = graph.strings.bytes;

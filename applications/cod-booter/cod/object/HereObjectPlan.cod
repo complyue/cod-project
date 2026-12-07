@@ -30,7 +30,7 @@ using "./../semantics/OperandChecking.cod" {
 using "./../semantics/CompletionChecking.cod" CompletionSites;
 using "./../semantics/CaseSchemas.cod" {
     ConstructorCaseFacts, ConstructorCaseFact {
-        StoredArrayField, StoredProductReference, ProductMemberFormal, RegionRootField,
+        StoredArrayField, StoredProductReference, ProductMemberFormal, RegionRootField, ConstructedProductReference,
         RegionLocalAcquisition, RegionLocalTransfer, RegionParameter
     },
 };
@@ -66,6 +66,7 @@ export data HereObjectSite {
     captured_slot:bool,
     # The reference slot stores its array header's offset in the actual region.
     regional_array_slot:bool,
+    regional_record_slot:bool,
 }
 export array HereObjectSites[UInt64]:HereObjectSite;
 
@@ -487,6 +488,7 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
     val imported <- false;
     val mixed_native <- false;
     val regional_array <- false;
+    val regional_record <- false;
     val span_array <- false;
     val requires_binding <- false;
     val actual_owner <- no_node();
@@ -701,17 +703,33 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
                         regional_array <- mixed_native && binding == local_binding() &&
                             facts[place].kind == source_array_loan() && facts[place].reception == borrowed_ref() &&
                             regional_here_owner(cases, facts[place].owner);
+                        regional_record <- mixed_native && binding == local_binding() &&
+                            facts[place].kind == source_product_loan() && facts[place].reception == borrowed_ref() &&
+                            facts[place].target_presence == present_target() && regional_here_owner(cases, facts[place].owner) &&
+                            (case cases[place] of { ConstructedProductReference -> true; _ -> false });
+                        if (regional_record) {{
+                            ref local = make LocalBindingSites {
+                                binding <- no_node(); initializer <- no_node(); mode <- ReferenceLocal; declaration_const <- false
+                            };
+                            (regional_record <- inspect_local_binding(nodes, revision, used, place, local) &&
+                                local.mode == ReferenceLocal && local.declaration_const):void;
+                        }};
                         span_array <- facts[place].kind == source_array_loan() &&
                             facts[place].reception == borrowed_ref() && callback_span_owner(spans, facts[place].owner);
                         if (facts[place].reservation != no_node() ||
-                            (!regional_array && !span_array && !capturable_place(nodes, facts, cases, used, revision, place, binding,
+                            (!regional_array && !regional_record && !span_array && !capturable_place(nodes, facts, cases, used, revision, place, binding,
                                 imported, mixed_native || generic_supply)))
                             return at;
                         if (regional_array) {
                             (here[place].regional_array_slot <- true):void
                         };
+                        if (regional_record) {
+                            if (!capture_here_owner(cases, facts, completes, here, owners, owner_count,
+                                outline, facts[place].owner, used, true)) return at;
+                            (here[place].regional_record_slot <- true):void
+                        };
                         requires_binding <- names[place].runtime_state == GuardsInitialization;
-                        if (requires_binding && !imported && !regional_array && !span_array) return at;
+                        if (requires_binding && !imported && !regional_array && !regional_record && !span_array) return at;
                         if (here[outline].first_capture == no_node()) {
                             here[outline].next <- first_capture_outline;
                             (first_capture_outline <- outline):void

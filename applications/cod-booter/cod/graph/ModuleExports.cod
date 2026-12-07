@@ -354,6 +354,8 @@ export func arithmetic_family_shape() -> UInt8 { return 3:UInt8; }
 export func named_value_family_shape() -> UInt8 { return 4:UInt8; }
 export func source_text_family_shape() -> UInt8 { return 5:UInt8; }
 export func numeric_record_shape() -> UInt8 { return 2:UInt8; }
+export func graph_record_shape() -> UInt8 { return 5:UInt8; }
+export func graph_word_record_shape() -> UInt8 { return 6:UInt8; }
 
 export func aggregate_export_shape(storage:AggregateStorage, numeric:bool) -> UInt8 {
     if (storage == CLayoutBitsRecord) return if (numeric) { numeric_record_shape() } else { 1:UInt8 };
@@ -1556,6 +1558,11 @@ export func verify_aggregate_selections(nodes:const ExprNodes in N, used:UInt64,
                                                   selected[site:AstRow].identity, expected);
             shape <- selected[site:AstRow].shape;
             derived <- aggregate_export_shape(storage, shape == numeric_record_shape());
+            if (kind == record_export() &&
+                ((shape == graph_record_shape() && storage == NonBitsAggregate) ||
+                 (shape == graph_word_record_shape() && storage == CoDBitsAggregate))) {
+                (derived <- shape):void
+            };
             if (derived == 0:UInt8 || shape != derived) {
                 report.node <- selected_resource_name(nodes, revision, used, site);
                 report.diagnostic <- unproved_module_exports();

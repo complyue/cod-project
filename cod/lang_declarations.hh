@@ -1608,6 +1608,18 @@ class ModuleBinder {
       return cod_provider_member_name(field.source->name.c_str());
     });
   }
+  bool native_graph_record(const Type &type, const Location &at) const {
+    const auto &schema = product_schema(type, at);
+    return !schema.owner_root_schema &&
+        std::ranges::any_of(schema.fields, &CheckedSchema::Field::stores_target) &&
+        std::ranges::all_of(schema.fields, [&](const auto &field) {
+          if (!cod_provider_member_name(field.source->name.c_str())) return false;
+          if (field.storage == PlaceKind::value) return field.type == Type::uint64;
+          if (!native_record_layout(field.type, at)) return false;
+          return std::ranges::all_of(program_.schemas.at(field.type.identity).fields,
+              [](const auto &child) { return child.type == Type::uint64; });
+        });
+  }
   void check_native_array(const Type &type, bool read_only, const Location &at) const {
     const auto &array = program_.arrays.at(type.identity);
     const bool readonly_bits = read_only && numeric(array.element) && !branded(array.element);
@@ -1639,6 +1651,8 @@ class ModuleBinder {
       const bool handle = parameter.declaration_kind == "handle";
       const bool view = readonly_views && parameter.declaration_kind == "ref" &&
           (type.kind == Type::array || type.kind == Type::product || (first_operand && type == Type::uint8));
+      const bool graph_record = view && first_operand && parameter.read_only &&
+          type.kind == Type::product && native_graph_record(type, parameter.at);
       const bool text = text_type(type) && (form.body || readonly_views);
       if (retained_parent == inputs.size()) {
         if (type.kind != Type::c_type_marker) fail(parameter.at, "C constructor parent requires a 'handle type' name");
@@ -1670,7 +1684,7 @@ class ModuleBinder {
           if (!owner->read_only || (!parameter.read_only && !writable_bytes))
             implementation_gap(parameter.at, "C operation loans outside the readonly view or writable byte-array profile");
           if (type.kind == Type::array) check_native_array(type, true, parameter.at);
-          else if (type.kind == Type::product && !native_record_layout(type, parameter.at))
+          else if (type.kind == Type::product && !graph_record && !native_record_layout(type, parameter.at))
             implementation_gap(parameter.at, "C record loans outside the numeric record profile");
         }
         if (readonly_views && handle && parameter.read_only && !owner->read_only)
@@ -1685,7 +1699,7 @@ class ModuleBinder {
         if (!scalar_type(type) || branded(type))
           implementation_gap(parameter.at, boundary + " bits arguments outside the generated scalar profile");
       }
-      inputs.push_back({type, role, false, !view || parameter.read_only});
+      inputs.push_back({type, role, false, !view || parameter.read_only, graph_record});
     }
     for (size_t i = 0; i < form.owner_parameters.size(); ++i)
       if (std::ranges::none_of(inputs, [&](const auto &input) { return input.owner == i; }))
@@ -1762,6 +1776,7 @@ class ModuleBinder {
       implementation_gap(form.parameters[1].at, "native here operations supplied by an attached child handle");
     for (size_t i = 1; i < native.inputs.size(); ++i)
       if (native.inputs[i].type.kind != Type::array &&
+          !native.inputs[i].graph_record &&
           !(native.inputs[i].type == Type::uint8 && native.inputs[i].borrows()))
         implementation_gap(form.parameters[i + 1].at,
                            "C here operation operands outside the supplier handle and readonly array or byte loans");

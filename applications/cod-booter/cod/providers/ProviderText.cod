@@ -23,6 +23,7 @@ export data ProviderPreamble {
     here_steps:bool,
     incoming_loans:bool,
     outgoing_array_loans:bool,
+    outgoing_graph_loans:bool,
     incoming_text:bool,
     bounded_text_output:bool,
     c_string_output:bool,
@@ -34,6 +35,7 @@ export func prepare_provider_preamble(interfaces:const ModuleInterfaces in G, us
     features.here_steps <- false;
     features.incoming_loans <- false;
     features.outgoing_array_loans <- false;
+    features.outgoing_graph_loans <- false;
     features.incoming_text <- false;
     features.bounded_text_output <- false;
     features.c_string_output <- false;
@@ -63,6 +65,10 @@ export func prepare_provider_preamble(interfaces:const ModuleInterfaces in G, us
         };
         for (row in head + 1:UInt64 .. head + 1:UInt64 + count) {
             value_kind <- interfaces[row:InterfaceRow].value_kind;
+            if (kind == c_operation() && interfaces[head:InterfaceRow].has_here != 0:UInt8 &&
+                value_kind == record_type() && interfaces[row:InterfaceRow].regional_owner_required) {
+                (features.outgoing_graph_loans <- true):void
+            };
             if (kind == c_operation() && interfaces[head:InterfaceRow].has_here == 0:UInt8 &&
                 (value_kind == array_type() || value_kind == record_type())) {
                 (features.outgoing_array_loans <- true):void
@@ -80,6 +86,7 @@ export proc write_provider_preamble(header:StringBuilder in H, stubs:StringBuild
                                     features:const ProviderPreamble in F) -> void
     where {owner H, owner S, const owner F} {
     begin_provider_pair(header, stubs);
+    if (features.outgoing_graph_loans) { append(stubs, "#include <string.h>\n\n") };
     if (features.boolean_results) {
         append(header, "typedef uint8_t COD_BOOL;\n\n")
     };

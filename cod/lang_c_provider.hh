@@ -4,7 +4,9 @@
 #include "lang_checked_program.hh"
 #include "native/provider_call.h"
 #include "native/provider_enum.h"
+#include "native/provider_graph.h"
 
+#include <array>
 #include <sstream>
 #include <string>
 
@@ -22,6 +24,12 @@ struct NativeRowLayout {
   std::vector<uint64_t> offsets;
 };
 using NativeRowLayouts = std::map<size_t, NativeRowLayout>;
+using NativeGraphLayouts = std::map<size_t, std::array<NativeRowLayout, 2>>;
+
+struct NativeProviderLayouts {
+  NativeRowLayouts direct;
+  NativeGraphLayouts regional;
+};
 
 inline const char *provider_scalar(const Type &type) {
   switch (type.kind) {
@@ -125,19 +133,52 @@ inline cod_provider_view emit_c_view(const CheckedProgram &program, const Type &
   return view;
 }
 
-inline void emit_c_here(const CheckedProgram &program, const CheckedNativeOperation &operation, const NativeRowLayouts &layouts,
+inline void emit_c_graph_view(const CheckedProgram &program, size_t record, const NativeGraphLayouts &layouts,
+                              const std::string &name, cod_provider_text &header, cod_provider_text &stubs) {
+  const auto &[narrow, wide] = layouts.at(record);
+  cod_provider_graph_view(&header, &stubs, name.c_str(), narrow.size, wide.size, narrow.alignment, wide.alignment);
+  const auto &fields = program.schemas.at(record).fields;
+  for (size_t i = 0; i < fields.size(); ++i) {
+    const auto &field = fields[i];
+    const auto *spelling = field.source->name.c_str();
+    if (field.storage == PlaceKind::value) {
+      cod_provider_graph_word(&header, &stubs, name.c_str(), spelling, narrow.offsets[i], wide.offsets[i]);
+    } else {
+      const auto child = name + "_field" + std::to_string(i);
+      const auto &[child_narrow, child_wide] = layouts.at(field.type.identity);
+      cod_provider_graph_view(&header, &stubs, child.c_str(), child_narrow.size, child_wide.size,
+                              child_narrow.alignment, child_wide.alignment);
+      const auto &members = program.schemas.at(field.type.identity).fields;
+      for (size_t j = 0; j < members.size(); ++j)
+        cod_provider_graph_word(&header, &stubs, child.c_str(), members[j].source->name.c_str(),
+                                child_narrow.offsets[j], child_wide.offsets[j]);
+      cod_provider_graph_edge(&header, &stubs, name.c_str(), spelling, child.c_str(), narrow.offsets[i],
+                              wide.offsets[i], field.storage == PlaceKind::pointer);
+    }
+  }
+}
+
+inline void emit_c_here(const CheckedProgram &program, const CheckedNativeOperation &operation, const NativeProviderLayouts &layouts,
                         const NativeEnumNames &enums, cod_provider_text &header, cod_provider_text &stubs) {
   const auto &name = operation.contract.source->name;
   std::vector<cod_provider_view> views;
   for (size_t i = 0; i < operation.arrays().size(); ++i) {
     const auto &input = operation.arrays()[i];
     if (operation.returns_managed_array) views.push_back({});
-    else views.push_back(emit_c_view(program, input.type, input.read_only, name, i, layouts, header, stubs, false));
+    else views.push_back(emit_c_view(program, input.type, input.read_only, name, i, layouts.direct, header, stubs, false));
   }
   std::vector<cod_provider_view> outbound;
-  for (size_t i = 1; i < operation.inputs.size(); ++i)
-    outbound.push_back(emit_c_view(program, operation.inputs[i].type, true, name, views.size() + i - 1,
-                                   layouts, header, stubs, true));
+  for (size_t i = 1; i < operation.inputs.size(); ++i) {
+    const auto &input = operation.inputs[i];
+    const auto index = views.size() + i - 1;
+    if (input.graph_record) {
+      emit_c_graph_view(program, input.type.identity, layouts.regional,
+                        "cod_native_" + name + "_view" + std::to_string(index), header, stubs);
+      outbound.push_back({nullptr, true, true, true});
+    } else {
+      outbound.push_back(emit_c_view(program, input.type, true, name, index, layouts.direct, header, stubs, true));
+    }
+  }
   const auto &handle = operation.here_handle();
   const auto &result = *operation.contract.result.type;
   cod_provider_write_here(&header, &stubs, name.c_str(), handle.name.c_str(), views.data(), views.size(),
@@ -183,11 +224,12 @@ inline void emit_c_entry(const CheckedNativeEntry &entry, const Form &form, cons
   cod_provider_write_entry(&header, &stubs, &shape);
 }
 
-inline NativeProviderFiles emit_native_providers(const CheckedProgram &program, const NativeRowLayouts &layouts,
+inline NativeProviderFiles emit_native_providers(const CheckedProgram &program, const NativeProviderLayouts &layouts,
                                                 const std::string &entry_path) {
   std::ostringstream header, stubs;
   cod_provider_text header_text{provider_stream_write, &header, false}, stubs_text{provider_stream_write, &stubs, false};
   cod_provider_begin(&header_text, &stubs_text);
+  if (!layouts.regional.empty()) cod_provider_print(&stubs_text, "#include <string.h>\n\n");
   if (std::ranges::any_of(program.native_entries, [](const auto &entry) { return entry.result == Type::boolean; }) ||
       std::ranges::any_of(program.native_operations, [](const auto &operation) {
         return *operation.contract.result.type == Type::boolean;
@@ -251,7 +293,7 @@ inline NativeProviderFiles emit_native_providers(const CheckedProgram &program, 
     emit_c_entry(entry, *program.methods.at(entry.method).source, enums, header_text, stubs_text);
   for (const auto &native : program.native_operations) {
     if (native.has_here()) emit_c_here(program, native, layouts, enums, header_text, stubs_text);
-    else emit_c_call(program, native, layouts, enums, header_text, stubs_text);
+    else emit_c_call(program, native, layouts.direct, enums, header_text, stubs_text);
   }
   cod_provider_end(&header_text);
   if (header_text.failed || stubs_text.failed || !header || !stubs)

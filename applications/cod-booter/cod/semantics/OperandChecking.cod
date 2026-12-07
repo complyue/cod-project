@@ -5549,6 +5549,7 @@ func check_prepared_native_operand(nodes:const ExprNodes in N, names:const NameB
             val expected_input <- input, val kind <- kind, val role <- owner_role,
             val owner <- owner_site, val module <- type_module, val identity <- type_identity,
             val readonly <- target_readonly, val const_owner <- owner_readonly, val intrinsic <- intrinsic_handle,
+            val regional_record <-,
         } -> {
             if (expected_call != at || origin != revision || ordinal != position ||
                 expected_input != input) return unproved_call_target();
@@ -5619,8 +5620,16 @@ func check_prepared_native_operand(nodes:const ExprNodes in N, names:const NameB
                     owner_site <- facts[view].owner;
                     if (!readonly || facts[view].reception != borrowed_ref() || facts[view].target_presence != present_target() ||
                         owner_site >= used) return unproved_owner();
-                    if (!(case views[owner_site] of { BoundHandleLoan -> true; _ -> false }))
-                        return unsupported_product_layout();
+                    if (regional_record) {
+                        if (!(case cases[owner_site] of {
+                            RegionLocalAcquisition -> true;
+                            RegionLocalTransfer -> true;
+                            RegionParameter -> true;
+                            _ -> false
+                        })) return unproved_owner()
+                    } else { if (!(case views[owner_site] of { BoundHandleLoan -> true; _ -> false })) {
+                        return unsupported_product_layout()
+                    } };
                     copy_fact(facts, argument, view)
                 } else {
                     diagnostic <- check_prepared_native_text(nodes, facts, input, kind, used, revision);
@@ -20266,7 +20275,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     return check_extent_binding(nodes, facts, at, assignment.input, owner_site, readonly, target)
                 };
                 StoredProductReference { val receiver <-, val target <-, val nullable <-, val fixed <-,
-                    val readonly <-, val owner_site <-, } | nullable || target.kind == closed_product_binding() -> {
+                    val readonly <-, val owner_site <-, } -> {
                     if (facts[destination].kind == never_result()) {
                         copy_fact(facts, at, destination);
                         return 0:UInt8

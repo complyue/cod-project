@@ -1699,15 +1699,19 @@ class BodyExtraction {
     const bool direct = outlined.direct_scope();
     const bool supplying = outlined.here || outlined.delayed_defer;
     const bool direct_bits = direct && declarations_.declarations_.bits_payload(source.type);
+    const bool retained_regional_record = body.native_here_body() && source.fixed &&
+        source.type.kind == Type::product && !source.nullable &&
+        supplier.frame.region_controllers.contains(original.owner);
     const bool live_view = source.type.kind == Type::array || feedback_loan || receiving_loan || direct_bits ||
-        ((supplying || outlined.source->implicit_scope) && source.type.kind == Type::product &&
+        (!retained_regional_record && (supplying || outlined.source->implicit_scope) && source.type.kind == Type::product &&
          declarations_.declarations_.bits_payload(source.type));
     const bool saved_reference = supplier.frame.saved_reference_owners.contains(original.owner);
     const bool local_region = (direct || outlined.delayed_defer || feedback_loan || receiving_loan ||
-        (outlined.here && source.type.kind == Type::array)) &&
+        retained_regional_record || (outlined.here && source.type.kind == Type::array)) &&
         supplier.frame.region_controllers.contains(original.owner);
     std::optional<OwnerPlacement> captured_aggregate;
-    if ((source.fixed || direct) && reference_aggregate(source.type)) {
+    if (retained_regional_record) captured_aggregate = OwnerPlacement::region;
+    else if ((source.fixed || direct) && reference_aggregate(source.type)) {
       const auto placement = supplier_body.input_placements.find(original.owner);
       if (local_region) captured_aggregate = OwnerPlacement::region;
       else if ((supplying || direct) && !original.owner) captured_aggregate = OwnerPlacement::lexical;
@@ -1769,6 +1773,8 @@ class BodyExtraction {
     expect(handle || captured_aggregate || ordinary_loan(declarations_.declarations_, parameter, mode, parameter.type),
            expr.at, "seed needs an admitted lexical capture input");
     auto received = add_input(declarations_.declarations_, body, parameter, parameter.type, mode, input_owner(role));
+    if (retained_regional_record)
+      body.instance.frame.inputs.back().regional_loan_owner = input_owner(role);
     received.native_attachment_owner = native_attachment_owner;
     outlined.captures.push_back({&expr, original, std::move(parameter), received});
     return received;
@@ -3275,6 +3281,8 @@ class BodyExtraction {
       }
       if (input.type.kind == Type::product) {
         argument.native_regional_view = facts.owner_placement(owner) == OwnerPlacement::region;
+        if (input.graph_record && !argument.native_regional_view)
+          implementation_gap(at, "C graph record loan outside an ordinary region");
         if (!argument.native_regional_view && !facts.native_owner(owner))
           implementation_gap(at, "C record loan without a native or regional target");
       }
