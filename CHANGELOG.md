@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07 — Reuse storage in the compiler’s path-to-visit table
+
+<a id="k-module-path-table-reuse-20261207"></a>
+**K-MODULE-PATH-TABLE-REUSE-20261207.** `ModuleIndex` acquires replacement path mappings through the manager captured at placement. A retaining manager can supply a fitted named array and receive the old extent after the new mapping is published. The visit vector keeps its own selection. The seed and checked object routes exercise path association at both owner widths. A root rebind leaves the original manager active for the table, and a second table can reuse the block returned by the first. A refused replacement preserves the published mapping and visit prefix. The hosted compiler retains exact collision and symlink lookup and preserves the previous object on a graph-storage refusal. The checker rejects a same-layout claim for the wrong named array and a selected manager with no linked claim. [Module index policy](applications/cod-booter/docs/ModuleGraph.md#module-index-and-visit-policy)
+
 ## 2026-12-07 — Compile the production grammar with the frontend
 
 <a id="h-compiled-parser-grammar-20261207"></a>
