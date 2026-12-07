@@ -7493,8 +7493,9 @@ func prepare_generic_call_argument(code:NativeCommands in C, plan:NativePlan in 
 
 func lower_generic_family_call(operations:const GenericBodyOperations in O, code:NativeCommands in C,
     plan:NativePlan in P, state:LoweringState in R, frame:const GenericFrame in F,
-    first:UInt64, past:UInt64, callee:UInt64, target:UInt64, supplied:bool) -> void
+    first:UInt64, past:UInt64, callee:UInt64, target:UInt64, supplied:bool, forward_supplier:bool) -> void
     where {const owner O, owner C, owner P, owner R, const owner F} {
+    if (forward_supplier && frame.supplier == no_node()) { plan.diagnostic <- invalid_native_module(); return };
     ref prepared = make GenericPreparedArguments(past - first, make GenericPreparedArgument { word <- no_node(); view <- no_node() });
     for (at in first .. past) {
         case operations[at] of {
@@ -7504,6 +7505,7 @@ func lower_generic_family_call(operations:const GenericBodyOperations in O, code
         }
     };
     # The native argument commands must be contiguous with the invocation.
+    if (forward_supplier) { emit(code, plan, pass_argument(), frame.supplier, 0:UInt64) };
     for (at in 0:UInt64 .. prepared.size) {
         emit(code, plan, pass_argument(), prepared[at].word, 0:UInt64);
         if (prepared[at].view != no_node()) { emit(code, plan, pass_argument(), prepared[at].view, 0:UInt64) }
@@ -7526,16 +7528,16 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
         if (at == past || !state.live || plan.diagnostic != 0:UInt8) return;
         next <- at + 1:UInt64;
         case operations[at] of {
-            InvokeGenericFamily { val callee <-, val arguments <-, val result <-, } -> {
+            InvokeGenericFamily { val callee <-, val arguments <-, val result <-, val forward_supplier <-, } -> {
                 if (arguments > past - next) { plan.diagnostic <- invalid_native_module(); return };
                 lower_generic_family_call(operations, code, plan, state, frame, next, next + arguments,
-                    callee, frame.base + result, false);
+                    callee, frame.base + result, false, forward_supplier);
                 (next <- next + arguments):void
             };
             InvokeGenericHere { val arguments <-, } -> {
                 if (arguments > past - next || frame.supplier == no_node()) { plan.diagnostic <- invalid_native_module(); return };
                 lower_generic_family_call(operations, code, plan, state, frame, next, next + arguments,
-                    frame.supplier, new_slot(plan), true);
+                    frame.supplier, new_slot(plan), true, false);
                 (next <- next + arguments):void
             };
             InvokeGenericLoanCall { val callee <-, val first <-, val second <-, val owner_formal <-,
@@ -11057,7 +11059,8 @@ func lower_generic_method(operations:const GenericBodyOperations in O,
     lower_generic_operations(operations, code, plan, state, frame, bodies[selected].body.first_operation, bodies[selected].body.past_operation);
     if (state.live) { finish_block(code, plan, state, exited) };
     position(code, plan, state, exited);
-    command(code, plan, return_outcome(), returned_word(), pending_category(), pending_site(), 0:UInt64)
+    command(code, plan, return_outcome(), returned_word(), pending_category(), pending_site(),
+        if (plan.here_outcomes) { pending_target() } else { 0:UInt64 })
 }
 
 func receive_scoped_frame(code:NativeCommands in C, plan:NativePlan in P,

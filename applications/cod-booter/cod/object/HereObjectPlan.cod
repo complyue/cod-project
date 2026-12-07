@@ -350,28 +350,34 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
 
     for (at in 0:UInt64 .. used) {
         case views[at] of {
-            OrdinaryHereWrapper -> {
+            OrdinaryHereWrapper | !names[at].object_body_deferred -> {
                 if (inspect_here_invocation(nodes, revision, used, at, here_syntax) != HereReady) return at;
-                trailing_sites[here_syntax.call] <- at;
-                here[at].next <- here_syntax.supplied;
-                (here[at].operation <- make HereWrappedLaunch { call <- here_syntax.call }):void;
+                if (!names[here_syntax.call].object_body_deferred) {
+                    trailing_sites[here_syntax.call] <- at;
+                    here[at].next <- here_syntax.supplied;
+                    (here[at].operation <- make HereWrappedLaunch { call <- here_syntax.call }):void
+                }
             };
-            OrdinaryHereBody { val result <- result_kind, val call <-, } -> {
+            OrdinaryHereBody { val result <- result_kind, val call <-, } | !names[at].object_body_deferred -> {
                 ordinary <- case views[call] of {
                     OrdinaryHereCall -> true;
                     BoundGenericCall { val supplier <-, } -> supplier == at;
                     _ -> false
                 };
-                if (completes[at].supplied_body != no_node() ||
-                    !inspect_here_actual(nodes, revision, used, at, here_syntax) ||
-                    (!here_syntax.full_scope && !ordinary && !deferred_native_group(views, completes, at, call) &&
-                        (completes[at].delayed_action != no_node() || completes[at].replacing_try != no_node())) ||
-                    !first_sequence_entry(nodes, revision, used, here_syntax.receivers, HereReceiverSequence, first))
-                    return at;
-                (here[at].operation <- make HereOutline {
-                    body <- here_syntax.body; first_offer <- first; offers <- chain_length(links, first, used);
-                    full_scope <- here_syntax.full_scope; result <- result
-                }):void
+                if (!inspect_here_actual(nodes, revision, used, at, here_syntax)) return at;
+                # The recipe owns a template's supplied body. A supplier syntax
+                # node need not have the same scope marker as its body.
+                if (!names[call].object_body_deferred && !names[here_syntax.body].object_body_deferred) {
+                    if (completes[at].supplied_body != no_node() ||
+                        (!here_syntax.full_scope && !ordinary && !deferred_native_group(views, completes, at, call) &&
+                            (completes[at].delayed_action != no_node() || completes[at].replacing_try != no_node())) ||
+                        !first_sequence_entry(nodes, revision, used, here_syntax.receivers, HereReceiverSequence, first))
+                        return at;
+                    (here[at].operation <- make HereOutline {
+                        body <- here_syntax.body; first_offer <- first; offers <- chain_length(links, first, used);
+                        full_scope <- here_syntax.full_scope; result <- result
+                    }):void
+                }
             };
             _ -> {}
         };
@@ -381,7 +387,8 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
     ref parameters = make UInt64 { no_node() };
     for (at in 0:UInt64 .. used) {
         case views[at] of {
-            BoundGenericCall { val arguments <-, val supplier <-, } | supplier != no_node() -> {
+            BoundGenericCall { val arguments <-, val supplier <-, } |
+                supplier != no_node() && !names[at].object_body_deferred -> {
                 wrapper <- trailing_sites[at];
                 if (wrapper == no_node() || here[wrapper].next != supplier ||
                     completes[at].registration != no_node() || completes[wrapper].registration != no_node() ||
@@ -401,7 +408,7 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
                     target <- facts[at].object_callee; written <- first; formal_order <- first; trailing <- supplier
                 }):void
             };
-            OrdinaryHereCall { val definition <- definition, } -> {
+            OrdinaryHereCall { val definition <- definition, } | !names[at].object_body_deferred -> {
                 if (direct_invocation(nodes, revision, used, at, direct) != DirectInvocationReady ||
                     inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable ||
                     !signature_formals(nodes, revision, used, callable.signature, parameters) ||
@@ -422,7 +429,7 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
                     target <- base + definition; written <- first; formal_order <- order; trailing <- trailing
                 }):void
             };
-            ImportedHereCall { val supplier <-, } -> {
+            ImportedHereCall { val supplier <-, } | !names[at].object_body_deferred -> {
                 wrapper <- trailing_sites[at];
                 if (wrapper == no_node() || here[wrapper].next == no_node() ||
                     completes[wrapper].registration != no_node() || facts[at].object_callee == no_node() ||
@@ -435,7 +442,7 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
                     written <- first; formal_order <- first; trailing <- here[wrapper].next
                 }):void
             };
-            OrdinaryHereInvocation { val parameter <- formal, } -> {
+            OrdinaryHereInvocation { val parameter <- formal, } | !names[at].object_body_deferred -> {
                 if (direct_invocation(nodes, revision, used, at, direct) != DirectInvocationReady ||
                     !first_sequence_entry(nodes, revision, used, direct.arguments, ArgumentSequence, first))
                     return at;
@@ -443,12 +450,12 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
             };
             _ -> {}
         };
-        outline <- completes[at].supplied_body;
+        outline <- if (names[at].object_body_deferred) { no_node() } else { (completes[at].supplied_body) };
         delayed <- completes[at].delayed_action;
         # A supplier-delayed entry is emitted in the owning frame. It
         # uses the bound places there after the group has returned.
-        if (outline != no_node() && (delayed >= used ||
-            completes[delayed].supplied_body != outline || !group_literal(here, outline))) {
+        if (outline != no_node() && (case here[outline].operation of { HereOutline -> true; _ -> false }) &&
+            (delayed >= used || completes[delayed].supplied_body != outline || !group_literal(here, outline))) {
             if (names[at].repeated_defer) {
                 if (!group_literal(here, outline)) return at;
                 (here[outline].supplier_drain <- true):void

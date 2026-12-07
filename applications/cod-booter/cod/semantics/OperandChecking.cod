@@ -16008,7 +16008,8 @@ func nested_receiver_type(rows:const ModuleInterfaces in I, count:UInt64, member
 func stage_selected_nested_recipe(rows:const ModuleInterfaces in I, count:UInt64, header:InterfaceRow,
     members:const ConcreteMembers in M, actual:const TypeKey in A,
     parent:const GenericBodyRequest in Q, requests:GenericBodyRequests in P, dependencies:GenericRecipeSites in P,
-    next:UInt64 in R, used:UInt64 in R, capacity:UInt64 in R, site:UInt64, imported:bool) -> bool
+    next:UInt64 in R, used:UInt64 in R, capacity:UInt64 in R, site:UInt64, imported:bool,
+    supplier_offers:UInt64, receiver_readonly:bool) -> bool
     where {const owner I, const owner M, const owner A, const owner Q, owner P, owner R} {
     val product <- actual.identity;
     val array <- if (actual.category == ConcreteArrayType) { actual.identity } else { no_node() };
@@ -16027,7 +16028,8 @@ func stage_selected_nested_recipe(rows:const ModuleInterfaces in I, count:UInt64
         (anchor.arity <- members.arrays[array].arity):void
     };
     ref argument_first = make UInt64 { no_node() };
-    val method <- select_generic_mode_method(rows, count, header:UInt64, members, anchor, actual, no_node(), false, argument_first);
+    val method <- select_generic_mode_method(rows, count, header:UInt64, members, anchor, actual,
+        supplier_offers, receiver_readonly, argument_first);
     if (method >= unrepresented_promise_term()) return false;
     val first <- method + 1:UInt64;
     val past <- first + rows[method:InterfaceRow].entry_count;
@@ -16035,8 +16037,9 @@ func stage_selected_nested_recipe(rows:const ModuleInterfaces in I, count:UInt64
         count <- 0:UInt64; formal_count <- 0:UInt64; first_formal <- no_node(); second_formal <- no_node(); third_formal <- no_node(); here_formal <- no_node();
         result <- no_node(); null_return <- no_node(); body <- no_node(); exit <- UnprovedMethodBody; function_form <- false
     };
-    if (!generic_call_signature(rows, method, past, signature) || signature.here_formal != no_node() || signature.exit != FieldOperationsBody ||
-        signature.body == no_node() || !signature.function_form || signature.formal_count == 0:UInt64 ||
+    if (!generic_call_signature(rows, method, past, signature) ||
+        ((signature.here_formal == no_node()) != (supplier_offers == no_node())) ||
+        signature.exit != FieldOperationsBody || signature.body == no_node() || !signature.function_form || signature.formal_count == 0:UInt64 ||
         recipe_argument_bit(signature.formal_count - 1:UInt64) == 0:UInt64 ||
         signature.body - first >= no_node() - capacity) return false;
     val promises <- case rows[header].payload of {
@@ -16070,10 +16073,12 @@ func stage_nested_recipe(rows:const ModuleInterfaces in I, count:UInt64, importe
     val module <- no_node();
     val family <- no_node();
     val receiver <- no_node();
+    val offers <- no_node();
     case rows[site:InterfaceRow].payload of {
-        RecipeBodyNestedCall { val origin <- module, val name <- family, val binding <- receiver, } -> {
+        RecipeBodyNestedCall { val origin <- module, val name <- family, val binding <- receiver, val supplier_offers <-, } -> {
             module <- origin;
             family <- name;
+            offers <- supplier_offers;
             (receiver <- find_nested_receiver(rows, parent.first, site, binding)):void
         };
         _ -> { return false }
@@ -16087,14 +16092,22 @@ func stage_nested_recipe(rows:const ModuleInterfaces in I, count:UInt64, importe
         category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
     };
     if (!nested_receiver_type(rows, count, members, parent, receiver, field, actual)) return false;
+    val readonly <- false;
+    if (offers != no_node()) {
+        if (field != no_node()) return false;
+        case rows[(receiver - 1:UInt64):InterfaceRow].payload of {
+            RecipeFormal { val const_target <- readonly, } -> { (readonly <- const_target):void };
+            _ -> { return false }
+        }
+    };
     val header <- find_interface(rows, count, module, family);
     if (header != (no_node()):InterfaceRow)
         return stage_selected_nested_recipe(rows, count, header, members, actual, parent, requests, dependencies,
-            next, used, capacity, site, false);
+            next, used, capacity, site, false, offers, readonly);
     val external <- find_interface(imported, imported_count, module, family);
     return external != (no_node()):InterfaceRow &&
         stage_selected_nested_recipe(imported, imported_count, external, members, actual, parent, requests, dependencies,
-            next, used, capacity, site, true)
+            next, used, capacity, site, true, offers, readonly)
 }
 
 func collect_body_dependencies(rows:const ModuleInterfaces in I, published:UInt64, imported:const ModuleInterfaces in J,
