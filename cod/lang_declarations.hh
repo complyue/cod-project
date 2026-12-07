@@ -2727,12 +2727,24 @@ public:
       return {};
     }
 
-    bool matches_mode_receiver(const CheckedMethod &method, const Type &actual) const {
+    static bool method_type_parameter(const CheckedMethod &method, const Type &type) {
+      return binder(method, type).has_value();
+    }
+
+    std::optional<std::vector<Type>> mode_receiver_arguments(const CheckedMethod &method, const Type &actual) const {
       Substitutions substitutions(method.type_parameters.size());
-      if (bind_direct_type(method, method.parameters.front(), actual, substitutions)) return false;
-      for (size_t i = 0; i < substitutions.size(); ++i)
-        if (!substitutions[i] || !admits_element_mode(method, i, *substitutions[i])) return false;
-      return true;
+      if (bind_direct_type(method, method.parameters.front(), actual, substitutions)) return {};
+      std::vector<Type> arguments;
+      arguments.reserve(substitutions.size());
+      for (size_t i = 0; i < substitutions.size(); ++i) {
+        if (!substitutions[i] || !admits_element_mode(method, i, *substitutions[i])) return {};
+        arguments.push_back(std::move(*substitutions[i]));
+      }
+      return arguments;
+    }
+
+    bool matches_mode_receiver(const CheckedMethod &method, const Type &actual) const {
+      return mode_receiver_arguments(method, actual).has_value();
     }
 
     static bool admits_element_mode(const CheckedMethod &method, size_t ordinal, const Type &type) {

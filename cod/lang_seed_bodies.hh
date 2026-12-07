@@ -1179,7 +1179,11 @@ class BodyExtraction {
 
   size_t specialize(size_t base, std::span<const Type> patterns, std::span<const Type> actuals, const Location &at) {
     const auto &source = declarations_.method(base);
-    auto arguments = declarations_.infer_direct_types(source, patterns, actuals, at);
+    return specialize_arguments(base, declarations_.infer_direct_types(source, patterns, actuals, at), at);
+  }
+
+  size_t specialize_arguments(size_t base, std::vector<Type> arguments, const Location &at) {
+    const auto &source = declarations_.method(base);
     for (const auto &[ordinal, bound] : source.type_bounds) {
       const auto required = nominal_layouts_.resolve(Declarations::apply_direct_types(source, bound, arguments), at);
       if (!declarations_.declarations_.conforms_to(arguments[ordinal], required))
@@ -3765,10 +3769,21 @@ class BodyExtraction {
           })) return false;
       for (size_t i = 1; i < formals.size(); ++i) {
         const auto mode = argument_mode(formals[i]);
-        if ((mode != ArgumentMode::value || !scalar_type(method.parameters[i])) &&
-            (mode != ArgumentMode::borrowed_ref || !formals[i].read_only || !text_type(method.parameters[i]))) return false;
+        const auto &type = method.parameters[i];
+        if ((mode != ArgumentMode::value || (!scalar_type(type) && !Declarations::method_type_parameter(method, type))) &&
+            (mode != ArgumentMode::borrowed_ref || !formals[i].read_only || !text_type(type))) return false;
       }
       return true;
+    }
+
+    static bool uses_mode_receiver_matching(const Declarations &declarations, std::span<const size_t> candidates) {
+      const auto &program = declarations.declarations_;
+      return std::ranges::any_of(candidates, [&](size_t id) {
+        const auto &method = declarations.method(id);
+        return !fixed_overload_inputs(program, method, method);
+      }) && std::ranges::all_of(candidates, [&](size_t id) {
+        return nominal_receiver_overload(program, declarations.method(id));
+      });
     }
 
     static std::vector<size_t> overload_candidates(const Declarations &declarations, const Expression &expr,
@@ -3791,16 +3806,12 @@ class BodyExtraction {
       }
       if (candidates.empty())
         fail(expr.at, "no method with the written arity for " + overload_name(expr, definition(family.methods.front())));
-      const bool generic_receiver = admits_mode_patterns && std::ranges::any_of(candidates, [&](size_t id) {
-        const auto &method = definition(id);
-        return !method.type_parameters.empty() && nominal_receiver_overload(declarations.declarations_, method);
-      });
-      for (const auto id : candidates) {
-        const auto &method = definition(id);
-        expect(fixed_overload_inputs(declarations.declarations_, method, method) ||
-               (generic_receiver && nominal_receiver_overload(declarations.declarations_, method)), expr.at,
-               "seed needs fixed ordinary overload inputs");
-      }
+      if (!(admits_mode_patterns && uses_mode_receiver_matching(declarations, candidates)))
+        for (const auto id : candidates) {
+          const auto &method = definition(id);
+          expect(fixed_overload_inputs(declarations.declarations_, method, method), expr.at,
+                 "seed needs fixed ordinary overload inputs");
+        }
       return candidates;
     }
 
@@ -3831,22 +3842,67 @@ class BodyExtraction {
     };
 
     size_t select_mode_receiver(const Expression &expr, std::span<const size_t> candidates,
-                                const std::vector<Type> &actuals, const CallNumerals &numerals) {
-      auto &declarations = extraction_.declarations_;
-      std::optional<size_t> selected;
+                                std::vector<const CheckedOperation *> &operands,
+                                const CheckedOperation *prepared_first) {
+      const auto &declarations = extraction_.declarations_;
+      const auto &actual = prepared_first ? *prepared_first
+          : ordinary_operand(*expr.children.front(), OperandUse::ordinary_argument);
+      operands.resize(expr.children.size());
+      operands.front() = &actual;
+      struct ReceiverCandidate {
+        size_t id;
+        CheckedMethod signature;
+        std::vector<Type> arguments;
+      };
+      std::vector<ReceiverCandidate> applicable;
       for (const auto id : candidates) {
         const auto &method = declarations.method(id);
-        if (!nominal_receiver_overload(declarations.declarations_, method))
-          implementation_gap(expr.at, "mixed nominal receiver overload signatures");
-        if (!declarations.matches_mode_receiver(method, actuals.front())) continue;
-        auto closed = actuals;
-        closed.front() = method.parameters.front();
-        if (!matches_fixed_inputs(declarations.declarations_, method, closed, true, &expr, &numerals)) continue;
-        if (selected) implementation_gap(expr.at, "overlapping nominal receiver overloads");
-        selected = id;
+        if (!actual.view || (actual.read_only && !method.input_parameters().front().read_only)) continue;
+        auto arguments = declarations.mode_receiver_arguments(method, actual.type);
+        if (!arguments) continue;
+        auto signature = method;
+        signature.parameters.front() = actual.type;
+        for (size_t i = 1; i < signature.parameters.size(); ++i) {
+          auto &formal = signature.parameters[i];
+          formal = Declarations::apply_direct_types(method, formal, *arguments);
+          formal.element_mode = ElementMode::unspecified;
+          if (argument_mode(signature.input_parameters()[i]) == ArgumentMode::value && !scalar_type(formal))
+            implementation_gap(expr.at, "a nonscalar value in a nominal receiver overload");
+        }
+        applicable.push_back({id, std::move(signature), std::move(*arguments)});
       }
-      if (!selected) fail(expr.at, "no applicable method for " + overload_name(expr, declarations.method(candidates.front())));
-      return *selected;
+      const auto no_match = [&] {
+        fail(expr.at, "no applicable method for " + overload_name(expr, declarations.method(candidates.front())));
+      };
+      if (applicable.empty()) no_match();
+      std::vector<Type> types(expr.children.size());
+      types.front() = actual.type;
+      CallNumerals numerals;
+      for (size_t i = 1; i < expr.children.size(); ++i) {
+        const auto &source = *expr.children[i];
+        if (std::ranges::any_of(applicable, [&](const ReceiverCandidate &candidate) {
+              return numeric_literal_type(candidate.signature.parameters[i]) &&
+                  argument_mode(candidate.signature.input_parameters()[i]) == ArgumentMode::value;
+            })) {
+          if (const auto numeral = bare_numeral(source)) {
+            numerals.emplace(i, *numeral);
+            continue;
+          }
+        }
+        const auto &operand = ordinary_operand(source, OperandUse::ordinary_argument);
+        operands[i] = &operand;
+        types[i] = operand.type;
+      }
+      std::erase_if(applicable, [&](const ReceiverCandidate &candidate) {
+        return !matches_fixed_inputs(declarations.declarations_, candidate.signature, types, true, &expr, &numerals);
+      });
+      if (applicable.empty()) no_match();
+      if (applicable.size() != 1) implementation_gap(expr.at, "overlapping nominal receiver overloads");
+      auto &selected = applicable.front();
+      for (const auto &[i, numeral] : numerals)
+        operands[i] = &remember(*expr.children[i], prepared_numeral(*expr.children[i], numeral, selected.signature.parameters[i]));
+      return selected.arguments.empty() ? selected.id
+          : extraction_.specialize_arguments(selected.id, std::move(selected.arguments), expr.at);
     }
 
     size_t select_supplied_overload(const Expression &expr, const CheckedFamily &family,
@@ -3928,6 +3984,8 @@ class BodyExtraction {
                            const CheckedOperation *prepared_first, const CheckedOperation &binding,
                            std::optional<SelectorOverload> &dispatch) {
       auto candidates = overload_candidates(extraction_.declarations_, expr, family, true);
+      if (uses_mode_receiver_matching(extraction_.declarations_, candidates))
+        return select_mode_receiver(expr, candidates, operands, prepared_first);
       // Common preparation makes the same view/access checks apply to every
       // candidate. Select from the types of the ordered, already extracted operands.
       std::vector<Type> types;
@@ -3962,17 +4020,6 @@ class BodyExtraction {
         const auto &arg = ordinary_operand(source, OperandUse::ordinary_argument);
         operands[i] = &arg;
         types[i] = arg.type;
-      }
-      if (std::ranges::any_of(candidates, [&](size_t id) {
-        const auto &method = extraction_.method(id);
-        return !method.type_parameters.empty() && nominal_receiver_overload(declarations(), method);
-      })) {
-        if (!literal_arrays.empty()) implementation_gap(expr.at, "static array literal in a mode receiver overload");
-        const auto selected = select_mode_receiver(expr, candidates, types, numerals);
-        const auto &method = extraction_.method(selected);
-        for (const auto &[i, numeral] : numerals)
-          operands[i] = &remember(*expr.children[i], prepared_numeral(*expr.children[i], numeral, method.parameters[i]));
-        return selected;
       }
       const auto &selectors = declarations().selector_abstractions;
       std::optional<size_t> axis;
@@ -4814,7 +4861,7 @@ class BodyExtraction {
           select_overload(expr, *selected, operands, prepared_first, op, selector_overload);
       if (selector_overload && (deferred || region_receiver || expr.has_here_body()))
         implementation_gap(expr.at, "a non-immediate selector dispatch");
-      const auto &definition = extraction_.declarations_.method(method_id);
+      const auto &definition = extraction_.method(method_id);
       expect(deferred || definition.result.owns_region() == region_receiver, expr.at,
              "an owning region result requires a direct owning declaration");
       if (definition.result.owns_exception()) {
