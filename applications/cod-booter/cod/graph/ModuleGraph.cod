@@ -3601,7 +3601,7 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
                    staged_commands:const NativeCommands in F, generic_bodies:const GenericObjectBodies in F,
                    generic_units:const NativeUnitRows in F, generic_operations:const GenericBodyOperations in F,
                    generic_arguments:const TypeKeys in F, generic:const GenericObjectCounts in F,
-                   strings:StringTable in G, const index:ModuleIndex in G,
+                   strings:StringTable in G, index:ModuleIndex in G,
                    published:ModulePublications in G, objects:ObjectPublications in G,
                    id:VisitId, const val key_first:UInt64, const val key_past:UInt64)
     -> CompilerStatus where {const owner S, const owner R, const owner F, owner G} {
@@ -3620,6 +3620,7 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     const val graph_used <- strings.used;
     const ref graph_bytes = strings.bytes;
     const ref table = strings;
+    const ref mapping = index;
     ref exception_plans = make ExceptionNamePlans(progress[0:UInt64].exception_names, make ExceptionNamePlan {
         key_first <- 0:UInt64; key_past <- 0:UInt64; name_first <- 0:UInt64; name_past <- 0:UInt64; imported <- false; bytes <- 0:UInt64
     });
@@ -3629,7 +3630,7 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
     val measured <- with_source(opened) (source, lines) => {
         if (!check_publication(source, staged, staged_names, graph_used, staged_interfaces,
                                  module, named_count, interface_count, sizes[0:UInt64]) ||
-            !measure_unit_material(staged_commands, command_count, staged_count, graph_bytes, index.visits, visit_count, graph_used,
+            !measure_unit_material(staged_commands, command_count, staged_count, graph_bytes, mapping.visits, visit_count, graph_used,
                 previous_interfaces, interface_first, graph_used, staged_interfaces, interface_count,
                 key_first, key_past, exception_plans, sizes[0:UInt64]))
             { continue ScratchFailed; };
@@ -3707,7 +3708,7 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
         if (!publish_names(table, source, staged, staged_names, staged_interfaces, exports, interfaces,
             named_count, interface_count, export_first, interface_first, key_first, key_past)) { continue ScratchFailed };
         if (!publish_unit_material(table, source, staged_commands, exception_plans, commands, literals,
-            interfaces, interface_past, index.visits, visit_count, graph_used, module, key_first, key_past,
+            interfaces, interface_past, mapping.visits, visit_count, graph_used, module, key_first, key_past,
             command_count, staged_count, command_first, literal_first)) { continue ScratchFailed };
         continue Complete
     };
@@ -3906,7 +3907,7 @@ proc stage_runtime_exports(strings:StringTable in G, progress:ModuleProgressRows
 proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:DiagnosticDestination in D,
     nodes:const ExprNodes in F, selected:SelectedExports in F, progress:ModuleProgressRows in F,
     builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B,
-    strings:StringTable in G, const index:ModuleIndex in G, packages:PackageInputs in G,
+    strings:StringTable in G, index:ModuleIndex in G, packages:PackageInputs in G,
     published:ModulePublications in G, objects:ObjectPublications in G,
     id:VisitId, const val key_first:UInt64, const val key_past:UInt64, capacity:UInt64, command_allowance:UInt64,
     failure:VisitFailure in R, target:ABITypeLayouts in G, run:DiagnosticRuns in G) -> CompilerStatus
@@ -4159,12 +4160,13 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
         const ref dbmr_schemas = objects.dbmr_schemas;
         const val dbmr_schema_used <- objects.dbmr_schema_used;
         const ref target_layouts = target;
+        const ref mapping = index;
         val bound <- with_source(opened) (source, lines) => {
             continue bind_graph_module(source, lines, diagnostic, nodes, selected, progress, binding_workspace, bundled_path,
                 staged_commands, command_allowance,
                 staged_interfaces, generic_bodies, generic_operations, generic_arguments, generic_counts, generic_units, checked_methods, method_count, published_arguments, published_fields,
                 builtin_spellings, builtins, graph_bytes, exports, spelling_size, export_count,
-                index.visits, visit_count, units, initializers, initializer_used, dbmr_schemas, dbmr_schema_used,
+                mapping.visits, visit_count, units, initializers, initializer_used, dbmr_schemas, dbmr_schema_used,
                 defaults, default_count, interfaces, interface_count,
                 graph_bytes, key_first, key_past, spelling_size, target_layouts, run)
         };

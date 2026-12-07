@@ -15,7 +15,8 @@ using "./../semantics/NameResolution.cod" {
 };
 using "./../semantics/OperandChecking.cod" {
     OperandFacts, scalar_kind, void_result, never_result, independent_value, local_place, borrowed_ref,
-    source_array_loan, source_handle_loan, source_product_loan, product_kind,
+    source_array_loan, source_handle_loan, source_product_loan, generic_member_loan, product_kind,
+    present_target, storage_locator_operand,
 };
 using "./../semantics/CompletionChecking.cod" { CompletionSites, skipped_operand };
 using "./NativeCommands.cod" slot;
@@ -57,6 +58,12 @@ func scalar_formal_count(links:const NameWork in L, facts:const OperandFacts in 
     return no_node()
 }
 
+func placed_product_capture(facts:const OperandFacts in F, place:UInt64) -> bool where {const owner F} {
+    val origin <- facts[place].selection;
+    return facts[place].kind == generic_member_loan() && facts[place].reception == borrowed_ref() &&
+        facts[place].target_presence == present_target() && origin <= place && storage_locator_operand(facts, origin)
+}
+
 func capturable_word(facts:const OperandFacts in F, place:UInt64) -> bool where {const owner F} {
     val kind <- facts[place].kind;
     if (facts[place].reservation != no_node()) return false;
@@ -66,7 +73,7 @@ func capturable_word(facts:const OperandFacts in F, place:UInt64) -> bool where 
     };
     return facts[place].reception == borrowed_ref() &&
         (kind == source_array_loan() || kind == source_handle_loan() ||
-         kind == source_product_loan() || kind == product_kind())
+         kind == source_product_loan() || kind == product_kind() || placed_product_capture(facts, place))
 }
 
 func add_capture(rows:ScopedObjectSites in R, captures:ScopedCaptures in R,
@@ -224,7 +231,9 @@ export func prepare_scoped_objects(nodes:const ExprNodes in N, tree:const ParseR
                 if (enclosing_callable(nodes, names, names[place].scope) != scope &&
                     !capture_source_word(names, facts, rows, captures, count, scope, place, site)) return site
             };
-            actual_owner <- if (facts[site].owner_chain != no_node()) { (facts[site].owner) } else { no_node() };
+            actual_owner <- if (facts[site].owner_chain != no_node() || placed_product_capture(facts, site)) {
+                (facts[site].owner)
+            } else { no_node() };
             if (!capture_owner_word(nodes, names, facts, rows, captures, count, scope, actual_owner, used) ||
                 !capture_owner_word(nodes, names, facts, rows, captures, count, scope, facts[site].allocation_owner, used)) return site
         }

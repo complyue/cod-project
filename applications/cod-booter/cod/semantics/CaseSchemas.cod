@@ -2568,6 +2568,12 @@ func prepare_product_member_field(source:const SourceBytes in S, nodes:const Exp
         };
         ProductMemberLocal { val construction <-, val owner <- owner_site, } -> {
             case facts[construction] of {
+                ProductMemberFormal { val product <- member, val readonly <-, } -> {
+                    member <- product;
+                    owner_site <- owner;
+                    receiver_readonly <- readonly;
+                    (formal_owner <- true):void
+                };
                 PlacedProductMember { val product <- member, } -> {
                     member <- product;
                     (owner_site <- owner):void
@@ -4541,6 +4547,15 @@ func prepare_product_reference(source:const SourceBytes in S, nodes:const ExprNo
     };
     if (input < at && local.declaration_const && shape == BareBinding) {
         val origin <- names[input].declaration;
+        if (origin < input && names[input].kind == formal_binding()) {
+            case facts[origin] of {
+                ProductMemberFormal { val owner_site <-, } -> {
+                    facts[at] <- make ProductMemberLocal { construction <- origin; owner_site <- owner_site };
+                    return true
+                };
+                _ -> {}
+            }
+        };
         val formal <- if (origin < input &&
             (names[input].kind == formal_binding() || names[input].kind == local_binding())) {
             case facts[origin] of {
