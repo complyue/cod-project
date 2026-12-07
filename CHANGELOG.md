@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07 — Distinguish the lifetimes of actions and supplied bodies
+
+<a id="h-action-invocation-lifetimes-20261207"></a>
+**H-ACTION-INVOCATION-LIFETIMES-20261207.** The [project user](codex://threads/01a24fa6-f4ed-7a32-a075-b164993b2762) endorsed the distinction between an activation-bound `here` body and a receiver-bound `action … in O`. [P-882](design/DesignAuthorityRegistry.md#p-882) and [D-18-HERE-PARAM](design/DesignAuthorityRegistry.md#d-18-here-param) are **continued**. Both forms support repeated invocation. Roadmap r68 exercises the returned shipment, a synchronously forwarded filing body invoked twice, and rejection when the workflow attempts to retain that body past its supplying call. [Shipment protocol](applications/monad/protocol.md#what-keeps-a-callable-usable-for-its-next-invocation) · [Delivery acceptance](applications/cod-booter/README.md#owner-bound-actions-and-the-production-parser)
+
 ## 2026-12-07 — Compile the production grammar with the frontend
 
 <a id="h-compiled-parser-grammar-20261207"></a>
