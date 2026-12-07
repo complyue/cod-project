@@ -910,6 +910,14 @@ struct CheckedProgram {
     return false;
   }
 
+  bool slice_conformer(const Type &actual) const {
+    return conforms_to(actual, {Type::abstract_type, "Slice", selector_abstractions.slice});
+  }
+
+  bool can_snapshot_slice(const Type &actual) const {
+    return actual.kind == Type::product && bits_payload(actual) && slice_conformer(actual);
+  }
+
 };
 
 // Primitive bits and enum bits are stored without the transport envelope.

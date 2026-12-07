@@ -4460,7 +4460,14 @@ class BodyExtraction {
                !parameter.selects_caller_place() && (mode == ArgumentMode::borrowed_read || mode == ArgumentMode::borrowed_ref ||
                (mode == ArgumentMode::borrowed_ptr && arg.prepared_reference)),
                source.at, "seed needs a direct ordinary borrow of the prepared reference");
-      if (mode == ArgumentMode::value) takes_complete_value(source, arg, formal);
+      if (mode == ArgumentMode::value) {
+        if (!target.source->c_linkage && declarations().selector_abstraction(formal) &&
+            !declarations().slice_value(arg.type) && declarations().can_snapshot_slice(arg.type)) {
+          if (!declarations().conforms_to(arg.type, formal))
+            fail(source.at, "selector value does not conform to '" + type_name(formal) + "'");
+          takes_payload(arg, arg.type, source.at);
+        } else takes_complete_value(source, arg, formal);
+      }
       else if (mode == ArgumentMode::owning_exception) {
         expect(ungrouped_expression(source).kind == Kind::name && arg.exception_owner, source.at,
                "seed needs a named exception holder for a consuming argument");
@@ -9795,8 +9802,8 @@ class BodyExtraction {
         expect(binding.declaration_kind == "val" && binding.annotation && binding.owner_name.empty(),
                binding.at, "seed needs an explicitly typed value receiver for a selector match");
         selector_member = selector_pattern_type(*binding.annotation, binding.at);
-        expect(declarations().bounded_range(*selector_member) || declarations().slice_value(*selector_member),
-               binding.at, "seed selector match needs a builtin concrete selector type");
+        expect(declarations().bounded_range(*selector_member) || declarations().can_snapshot_slice(*selector_member),
+               binding.at, "seed selector match needs a concrete selector with a copyable payload");
         expect(declarations().conforms_to(*selector_member, scan.subject_type), binding.at,
                "the concrete selector pattern cannot match this abstraction");
         pattern = {CasePattern::Kind::code, selector_member->identity};

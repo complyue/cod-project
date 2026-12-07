@@ -5323,7 +5323,7 @@ class LLVMEmission {
       if (!reachable()) return nullptr;
       auto *layout = selector_snapshot_layout(operand.type);
       auto *snapshot = slot(layout, "selector.argument");
-      b_.CreateStore(b_.getInt1(program_->slice_value(operand.type)), b_.CreateStructGEP(layout, snapshot, 0));
+      b_.CreateStore(b_.getInt1(program_->slice_conformer(operand.type)), b_.CreateStructGEP(layout, snapshot, 0));
       b_.CreateCall(bits_transfer(operand.type), {b_.CreateStructGEP(layout, snapshot, 1), source});
       return pack_view(snapshot, operand.type);
     }
