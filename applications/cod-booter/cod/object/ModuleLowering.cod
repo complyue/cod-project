@@ -5606,8 +5606,28 @@ func lower_reference_array(nodes:const ExprNodes in N, names:const NameBindings 
     where {const owner N, const owner B, const owner L, const owner I, const owner F, const owner S, owner C, owner P, owner R} {
     val controller <- region_controller(state, facts[at].allocation_owner);
     if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+    val inherited_first <- facts[at].inherited_claims_first;
+    val inherited_past <- facts[at].inherited_claims_past;
+    val scope <- no_node();
+    val view <- no_node();
+    if (inherited_first != no_node()) {
+        view <- new_slot(plan);
+        prepare_storage_owner_view(nodes, facts, code, plan, state, facts[at].allocation_owner, view);
+        if (plan.diagnostic != 0:UInt8) return;
+        scope <- new_slot(plan);
+        (emit(code, plan, current_manager(), scope, controller)):void
+    };
     lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, length);
     if (!state.live || plan.diagnostic != 0:UInt8) return;
+    val selection <- no_node();
+    val presence <- no_node();
+    if (scope != no_node()) {
+        selection <- new_slot(plan);
+        presence <- new_slot(plan);
+        lower_inherited_array_claim(code, plan, state, scope,
+            inherited_first - state.inherited_claims_base, inherited_past - state.inherited_claims_base,
+            view, slot(length), selection, presence)
+    };
     val target <- no_node();
     if (fill != no_node()) {
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, fill);
@@ -5618,7 +5638,7 @@ func lower_reference_array(nodes:const ExprNodes in N, names:const NameBindings 
             nullable_storage_address_from(facts, code, plan, state, facts[at].allocation_owner, controller, target, 1:UInt64, true)
         } else { command(code, plan, region_locator(), target, controller, slot(fill), 0:UInt64) }
     };
-    acquire_reference_array(code, plan, state, slot(at), controller, slot(length), target, no_node(), no_node(),
+    acquire_reference_array(code, plan, state, slot(at), controller, slot(length), target, selection, presence,
         syntax_first(nodes, state.syntax_used, at))
 }
 

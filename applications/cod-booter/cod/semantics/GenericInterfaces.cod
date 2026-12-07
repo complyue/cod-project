@@ -1579,6 +1579,11 @@ func append_body_return_value(source:const SourceBytes in S, nodes:const ExprNod
     where {const owner S, const owner N, const owner B, const owner E, const owner L, owner I, owner W} {
     if (depth >= 128:UInt64) return false;
     val result <- ungrouped(nodes, writer.revision, writer.used, returned);
+    val boolean <- boolean_literal(nodes, writer.used, result);
+    if (boolean != OtherBooleanSyntax) {
+        return append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyReturn { has_value <- true }) &&
+            append_recipe(interfaces, writer, result, 0:UInt64, 0:UInt64, make RecipeBodyBoolean { value <- boolean == LiteralTrue })
+    };
     ref branch = make ConditionalSites { test <- no_node(); consequent <- no_node(); alternative <- no_node() };
     if (inspect_conditional(nodes, writer.revision, writer.used, result, branch)) {
         return append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyPredicate {}) &&

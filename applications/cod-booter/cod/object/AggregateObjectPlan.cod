@@ -1036,7 +1036,7 @@ func prepare_allocation(views:const SuppliedViews in V, layouts:const AggregateF
             val length <-, val fill <-, val element <-,
             val module <- element_module, val identity <- element_identity, val reuser <-, val claim <-, val generic_claim <-,
         } | element == RequiredReferenceArrayElement || element == NullableReferenceArrayElement -> {
-            if (reuser != no_node() || claim != no_node()) return false;
+            if (reuser != no_node() || (!generic_claim && claim != no_node())) return false;
             (plans[at] <- make ConstructReferenceArray { length <- length; fill <- fill; nullable <- element == NullableReferenceArrayElement }):void;
             true
         };
