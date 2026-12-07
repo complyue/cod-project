@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Deliver the catalog tally and first-seen checklist
+
+<a id="k-catalog-tally-and-checklist-20261206"></a>
+**K-CATALOG-TALLY-AND-CHECKLIST-20261206.** The bundled CoD `dict` and `hash_set` share a growing hash index and acquire storage through the Reuse manager captured at placement. The catalog tally holds a borrowed count across rebuilding, observes a preserving backing refusal, and uses the original slot for an equal-key update. The checklist retains the first-seen order A, F, B and visits F, B, A after deleting and reinserting A. Both checks run at 32 and 64 bits with `noreuse` and a manager that supplies returned storage. The checked `map` and `set` declarations are usable across modules. A read-only visit lends a readonly count and a writable visit updates the original slot. Visitation retains the key, value and continuation across a move. The dictionary call in the extended lookup view needs the audit binding and records no audit event. The inventory method records exactly one. The bundled-only alias retains its own effect requirements. The optimized producer rebuilds and links the compiler on an 8 MiB stack. Its successor repeats the catalog controls and accepts module depth 127 while preserving the previous object on depth 128. [Catalog interfaces](design/CollectionsAndBuiltinContainers.md#first-interface-review-the-fulfillment-catalog) · [P-880](design/DesignAuthorityRegistry.md#p-880)
+
 ## 2026-12-06 — Reuse returned nodes in the installed deque
 
 <a id="k-installed-deque-managed-links-20261206"></a>

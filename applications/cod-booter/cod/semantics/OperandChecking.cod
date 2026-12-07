@@ -15968,6 +15968,15 @@ func find_nested_receiver(rows:const ModuleInterfaces in I, first:UInt64, call:U
     return no_node()
 }
 
+func store_type_key(target:TypeKey in T, category:TypeCategory, kind:UInt8, mode:UInt8,
+    module:UInt64, identity:UInt64) -> void where {owner T} {
+    target.category <- category;
+    target.type_kind <- kind;
+    target.mode <- mode;
+    target.module <- module;
+    (target.identity <- identity):void
+}
+
 # The callee's signature may be imported. The receiver is always read
 # from the caller's bound operand and completed type arguments.
 func nested_receiver_type(rows:const ModuleInterfaces in I, count:UInt64, members:const ConcreteMembers in M,
@@ -15984,7 +15993,7 @@ func nested_receiver_type(rows:const ModuleInterfaces in I, count:UInt64, member
         const ref argument = members.arguments[parent.argument_first + parameter];
         if (argument.mode != 0:UInt8 ||
             (argument.category != ConcreteProductType && argument.category != ConcreteArrayType)) return false;
-        (actual <- argument):void
+        store_type_key(actual, argument.category, argument.type_kind, argument.mode, argument.module, argument.identity)
     } else {
         ref type_end = make UInt64 { no_node() };
         val array <- selected_generic_member(rows, parent.first, parent.past, receiver, members.products, members.arrays,
@@ -16005,7 +16014,8 @@ func nested_receiver_type(rows:const ModuleInterfaces in I, count:UInt64, member
     val selected <- find_member_field(members.fields, members.products[actual.identity].first_field, field);
     if (selected == no_node() || members.fields[selected].mode != ValueFormal ||
         members.fields[selected].target.category != ConcreteProductType) return false;
-    actual <- members.fields[selected].target;
+    store_type_key(actual, members.fields[selected].target.category, members.fields[selected].target.type_kind,
+        members.fields[selected].target.mode, members.fields[selected].target.module, members.fields[selected].target.identity);
     return true
 }
 
@@ -20154,7 +20164,15 @@ func read_promise_actual(facts:const OperandFacts in F, site:UInt64, module:UInt
 
 func read_promise_value(nodes:const ExprNodes in N, facts:const OperandFacts in F, site:UInt64, module:UInt64,
     value:PromiseValue in V) -> bool where {const owner N, const owner F, owner V} {
-    if (!read_promise_actual(facts, site, module, value.target)) return false;
+    ref target = make TypeKey {
+        category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64
+    };
+    if (!read_promise_actual(facts, site, module, target)) return false;
+    value.target.category <- target.category;
+    value.target.type_kind <- target.type_kind;
+    value.target.mode <- target.mode;
+    value.target.module <- target.module;
+    value.target.identity <- target.identity;
     val reception <- facts[site].reception;
     value.mode <- if (reception == borrowed_ref()) { ReferenceFormal } else {
         if (reception == nullable_ptr()) { PointerFormal } else {
