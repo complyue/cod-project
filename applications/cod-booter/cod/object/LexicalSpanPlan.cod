@@ -1,13 +1,15 @@
 using "./AggregateObjectPlan.cod" { ObjectAggregateSites, ObjectAggregateOperation { ConstructArray, IndexArray, ConstructReferenceRecord } };
-using "./../semantics/NameResolution.cod" { NameBindings, NameWork, array_receiver_use };
+using "./../semantics/NameResolution.cod" { NameBindings, NameWork, array_receiver_use, function_value_reference };
+using "./../semantics/NativeDeclarations.cod" { SuppliedViews, SuppliedView { PreparedNativeOperand, PreparedObjectNativeHere } };
 using "./../semantics/OperandChecking.cod" {
     discarded_result_mode,
     OperandFacts, is_statement_operand, scalar_kind, source_array_loan, source_product_loan, borrowed_ref, independent_value,
-    present_target, local_place, array_slot_alias, array_slot_loan, outbound_array_loan,
-    OwnerRequirement { ManagedAllocator, LexicalAllocator },
+    present_target, local_place, scalar_u8, array_slot_alias, array_slot_loan, outbound_array_loan,
+    OwnerRequirement { ManagedAllocator, LexicalAllocator }, requires_regional_owner, owner_parameter,
 };
 using "./../syntax/ParserStorage.cod" {
-    ExprNodes, AstRow, no_node, name_syntax, NameSyntax { OrdinaryName },
+    ExprNodes, AstRow, no_node, name_syntax, NameSyntax { OrdinaryName }, region_holder_access,
+    RegionHolderAccess { NotRegionHolder },
     AstSlot { Occupied },
     ExprPayload { ModuleItem, Publication, DefaultPublicSet },
     inspect_callable, CallableSites, CallableSyntax { CEntry, ModuleCallable },
@@ -22,12 +24,19 @@ export data LexicalSpanPlan {
     owner:UInt64, role:UInt64, record_type:UInt64, record_extent:UInt64, extra_commands:UInt64,
 }
 
+export data CallbackSpanSite { owner:bool, argument:bool, }
+export array CallbackSpanSites[UInt64]:CallbackSpanSite;
+
+export func callback_span_owner(spans:const CallbackSpanSites in P, at:UInt64) -> bool where {const owner P} {
+    return at < spans.size && spans[at].owner
+}
+
 data SpanCall {
     site:UInt64, receiver:UInt64, actual:UInt64, argument:UInt64, formal:UInt64, role:UInt64,
 }
 
 func fixed_span_call(nodes:const ExprNodes in N, tree:const ParseResult in T,
-    links:const NameWork in L, facts:const OperandFacts in F, at:UInt64, candidate:SpanCall in D)
+    links:const NameWork in L, facts:const OperandFacts in F, at:UInt64, candidate:SpanCall in D, slots:bool)
     -> bool where {const owner N, const owner T, const owner L, const owner F, owner D} {
     val definition <- facts[at].call_definition;
     if (definition >= tree.used || !scalar_kind(facts[at].kind) ||
@@ -54,7 +63,9 @@ func fixed_span_call(nodes:const ExprNodes in N, tree:const ParseResult in T,
                 facts[formal].passes_owner == 0:UInt8 || facts[role].owner_chain == no_node() ||
                 facts[role].owner_requirement != (ManagedAllocator:OwnerRequirement) ||
                 facts[argument].owner_requirement != (ManagedAllocator:OwnerRequirement) ||
-                array_slot_alias(facts, formal) || array_slot_loan(facts, argument) ||
+                (slots && array_slot_alias(facts, formal) != (facts[argument].array_slot != no_node())) ||
+                (!slots && array_slot_loan(facts, argument)) ||
+                (!slots && array_slot_alias(facts, formal)) ||
                 facts[actual.item].kind != source_array_loan() ||
                 name_syntax(nodes, tree.used, actual.item) != (OrdinaryName:NameSyntax)) return false;
             candidate.site <- at;
@@ -181,7 +192,7 @@ export func prepare_lexical_span(nodes:const ExprNodes in N, tree:const ParseRes
         if (owner < tree.used && facts[owner].owner_chain != no_node() &&
             (facts[owner].owner_requirement == (ManagedAllocator:OwnerRequirement) ||
              facts[owner].owner_requirement == (LexicalAllocator:OwnerRequirement)) &&
-            fixed_span_call(nodes, tree, links, facts, at, candidate) &&
+            fixed_span_call(nodes, tree, links, facts, at, candidate, false) &&
             inspect_callable(nodes, tree.revision, tree.used, owner, caller) == (CEntry:CallableSyntax) &&
             !caller.function_form && facts[candidate.actual].owner == owner &&
             represented_span_uses(nodes, tree, names, links, facts, places, candidate, owner, extra)) {
@@ -191,6 +202,69 @@ export func prepare_lexical_span(nodes:const ExprNodes in N, tree:const ParseRes
             return
         };
     };
+}
+
+func private_span_entry(nodes:const ExprNodes in N, names:const NameBindings in B, facts:const OperandFacts in F,
+    call:const SpanCall in D, used:UInt64) -> bool where {const owner N, const owner B, const owner F, const owner D} {
+    for (at in 0:UInt64 .. used) {
+        if (exposed_span_definition(nodes, at, call.receiver) ||
+            (names[at].kind == function_value_reference() && names[at].declaration == call.receiver) ||
+            (at != call.site && facts[at].call_definition == call.receiver)) return false
+    };
+    return true
+}
+
+# A mixed native loan demands a span in the actual lexical owner. It can
+# have a different lexical scope from the call written in an outlined body.
+export func prepare_callback_spans(nodes:const ExprNodes in N, tree:const ParseResult in T,
+    names:const NameBindings in B, links:const NameWork in L, facts:const OperandFacts in F, views:const SuppliedViews in V,
+    places:const ObjectAggregateSites in A, spans:CallbackSpanSites in P, result:LexicalSpanPlan in D)
+    -> UInt64 where {const owner N, const owner T, const owner B, const owner L, const owner F, const owner V,
+        const owner A, owner P, owner D} {
+    val owner_site <- no_node();
+    val owners <- 0:UInt64;
+    for (at in 0:UInt64 .. spans.size) {
+        case views[at] of {
+            PreparedNativeOperand { val call <- call_site, val intrinsic <- intrinsic_handle, } |
+                !intrinsic && call < spans.size && (case views[call] of { PreparedObjectNativeHere -> true; _ -> false }) -> {
+                owner_site <- facts[at].owner;
+                if (owner_site < spans.size && !owner_parameter(nodes, owner_site) &&
+                    region_holder_access(nodes, owner_site) == NotRegionHolder &&
+                    !requires_regional_owner(facts, owner_site) &&
+                    (facts[at].kind == source_array_loan() || facts[at].kind == scalar_u8()) &&
+                    facts[owner_site].owner_chain != no_node() &&
+                    (facts[owner_site].owner_requirement == ManagedAllocator ||
+                     facts[owner_site].owner_requirement == LexicalAllocator) &&
+                    !spans[owner_site].owner) {
+                    spans[owner_site].owner <- true;
+                    (owners <- owners + 1:UInt64):void
+                }
+            };
+            _ -> {}
+        }
+    };
+    if (owners == 0:UInt64) return no_node();
+    ref candidate = make SpanCall {
+        site <- no_node(); receiver <- no_node(); actual <- no_node(); argument <- no_node();
+        formal <- no_node(); role <- no_node()
+    };
+    for (at in 0:UInt64 .. spans.size) {
+        if (fixed_span_call(nodes, tree, links, facts, at, candidate, true) &&
+            callback_span_owner(spans, facts[candidate.actual].owner) &&
+            private_span_entry(nodes, names, facts, candidate, spans.size)) {
+            spans[candidate.role].owner <- true;
+            spans[candidate.argument].argument <- true;
+            (owners <- owners + 1:UInt64):void
+        }
+    };
+    val extra <- owners * 24:UInt64;
+    for (at in 0:UInt64 .. spans.size) {
+        if (callback_span_owner(spans, facts[at].allocation_owner) && facts[at].kind == source_array_loan() &&
+            !ready_span_array(places, at)) return at;
+        if (callback_span_owner(spans, facts[at].owner)) { (extra <- extra + 24:UInt64):void }
+    };
+    result.extra_commands <- result.extra_commands + extra;
+    return no_node()
 }
 
 export func place_lexical_records(nodes:const ExprNodes in S, names:const NameBindings in N, facts:const OperandFacts in F,

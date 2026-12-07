@@ -14,6 +14,8 @@ struct LexicalSpanFrame {
   std::map<const Expression *, size_t> allocations;
   std::set<size_t> record_types;
   std::set<size_t> record_bindings;
+  std::set<size_t> callback_owners;
+  std::map<size_t, size_t> callback_bindings;
   const Expression *unrepresented_record_use = nullptr;
 };
 
@@ -202,6 +204,107 @@ class LexicalSpanLayout {
     }
   }
 
+  using OwnerSite = std::pair<size_t, size_t>;
+  using IncomingOwners = std::map<OwnerSite, std::vector<OwnerSite>>;
+
+  static size_t written_owner(const CheckedInstance &caller, const Expression &call,
+                              const CheckedOperation &operation, size_t role, std::optional<size_t> input) {
+    if (role < operation.owner_arguments.size()) return operation.owner_arguments[role];
+    if (!input || *input >= operation.arguments.size()) return null_target;
+    const auto &actual = caller.operations.at(&operation.argument(call, *input));
+    return actual.owners.size() == 1 ? *actual.owners.begin() : null_target;
+  }
+
+  static bool find_span_roots(const IncomingOwners &entries, OwnerSite site, std::set<OwnerSite> &active,
+                             std::set<OwnerSite> &roots) {
+    if (!site.second) {
+      roots.insert(site);
+      return true;
+    }
+    const auto found = entries.find(site);
+    if (found == entries.end() || !active.insert(site).second) return false;
+    const bool covered = std::ranges::all_of(found->second, [&](auto actual) {
+      return find_span_roots(entries, actual, active, roots);
+    });
+    active.erase(site);
+    return covered;
+  }
+
+  static bool receives_span(const IncomingOwners &entries, const std::set<OwnerSite> &roots,
+                            OwnerSite site, std::map<OwnerSite, bool> &completed) {
+    if (!site.second) return roots.contains(site);
+    const auto [answer, fresh] = completed.try_emplace(site, false);
+    if (!fresh) return answer->second;
+    const auto found = entries.find(site);
+    answer->second = found != entries.end() && std::ranges::all_of(found->second, [&](auto actual) {
+      return receives_span(entries, roots, actual, completed);
+    });
+    return answer->second;
+  }
+
+  void prepare_callback_frames(const CheckedProgram &program, const std::set<size_t> &other_entries) {
+    IncomingOwners entries;
+    std::set<OwnerSite> demand;
+    for (const auto &caller : program.instances) {
+      for (const auto &[expression, operation] : caller.operations) {
+        if (operation.native_call) {
+          for (size_t i = 0; i < operation.arguments.size(); ++i) {
+            if (!operation.arguments[i].native_lexical_view) continue;
+            const auto &actual = caller.operations.at(&operation.argument(*expression, i));
+            if (actual.owners.size() == 1) demand.emplace(caller.method, *actual.owners.begin());
+          }
+        }
+        if (operation.callee) {
+          const auto &target = program.instances.at(*operation.callee);
+          const auto &definition = program.methods.at(target.method);
+          if (other_entries.contains(*operation.callee) || !ordinary_scalar_procedure(program, target) ||
+              definition.source->exporting || definition.source->c_linkage) continue;
+          for (const auto &[owner, input] : target.frame.owners) {
+            const auto role = null_target - 1 - owner;
+            entries[{target.method, owner}].emplace_back(caller.method,
+                written_owner(caller, *expression, operation, role, input));
+          }
+        }
+        for (const auto &argument : operation.here_arguments) {
+          const auto *body = std::get_if<CheckedOperation::SuppliedHere>(&argument);
+          if (!body) continue;
+          const auto &target = program.instances.at(body->instance);
+          const auto &reception = *program.methods.at(target.method).scope_inputs->here_reception;
+          for (size_t i = 0; i < body->owners.size(); ++i)
+            entries[{target.method, null_target - 1 - (reception.owner_sources.size() + i)}].emplace_back(
+                caller.method, body->owners[i]);
+        }
+      }
+    }
+    if (demand.empty()) return;
+    std::set<OwnerSite> roots;
+    for (const auto site : demand) {
+      std::set<OwnerSite> active, selected;
+      if (find_span_roots(entries, site, active, selected))
+        roots.insert(selected.begin(), selected.end());
+    }
+    for (const auto &[method, owner] : roots) {
+      auto &frame = frames_[method];
+      frame.owns_span = true;
+      frame.callback_owners.insert(owner);
+    }
+    // An ordinary helper can use this convention when all its admitted
+    // callers supply a span. Here activations forward their lexical origin.
+    std::map<OwnerSite, bool> completed;
+    for (const auto &[site, _] : entries)
+      if (receives_span(entries, roots, site, completed))
+        frames_[site.first].callback_owners.insert(site.second);
+    for (const auto &body : program.instances) {
+      const auto frame = frames_.find(body.method);
+      if (frame == frames_.end()) continue;
+      for (const auto &[expression, operation] : body.operations) {
+        if (operation.type.kind == Type::array && operation.binding && operation.owners.size() == 1 &&
+            frame->second.callback_owners.contains(*operation.owners.begin()))
+          frame->second.callback_bindings.emplace(*operation.binding, *operation.owners.begin());
+      }
+    }
+  }
+
 public:
   void prepare(const CheckedProgram &program) {
     std::map<size_t, size_t> callers;
@@ -214,6 +317,7 @@ public:
           for (const auto &arm : operation.invokes_handler->arms) other_entries.insert(arm.callee);
       }
     }
+    prepare_callback_frames(program, other_entries);
     for (const auto &entry : program.native_entries) {
       const auto caller = *program.methods.at(entry.method).instance;
       const auto &body = program.instances.at(caller);

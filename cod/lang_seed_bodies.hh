@@ -3335,11 +3335,13 @@ class BodyExtraction {
         if (actual.type == Type::never) return abrupt_provider_call(std::move(op));
         const auto facts = extraction_.owner_facts(body_);
         auto argument = bind_provider_argument(facts, input, actual, form, source, owners);
-        if (native.has_here() && (input.type.kind == Type::array || input.type == Type::uint8)) {
+        if (native.has_here() && input.borrows() && (input.type.kind == Type::array || input.type == Type::uint8)) {
           const auto owner = single_owner(actual, source.at);
-          argument.native_regional_view = facts.owner_placement(owner) == OwnerPlacement::region;
-          if (!argument.native_regional_view && !facts.native_owner(owner))
-            implementation_gap(source.at, "C here operation loan without a native or regional target");
+          const auto placement = facts.owner_placement(owner);
+          argument.native_regional_view = placement == OwnerPlacement::region;
+          argument.native_lexical_view = placement == OwnerPlacement::lexical;
+          if (!argument.native_regional_view && !argument.native_lexical_view && !facts.native_owner(owner))
+            implementation_gap(source.at, "C here operation loan without a represented target owner");
         }
         op.arguments[i] = std::move(argument);
       }
