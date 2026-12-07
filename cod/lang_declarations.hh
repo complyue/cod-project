@@ -306,10 +306,12 @@ class ModuleBinder {
             (field.read_only || indexed_product(program_.arrays.at(type.identity).element, field.at));
         const bool bits_view = program_.bits_payload(type) &&
             (mode == ArgumentMode::borrowed_ref || mode == ArgumentMode::borrowed_ptr);
+        const bool text_view = text_type(type) && field.read_only && mode == ArgumentMode::borrowed_ref;
         const bool lexical_product = field.owner == "here" && type.kind == Type::product &&
             (mode == ArgumentMode::borrowed_ref || mode == ArgumentMode::borrowed_ptr);
         const bool bits_value = mode == ArgumentMode::value && inline_aggregate_type(type) && program_.bits_payload(type);
-        if (!bits_value) signature_type(receiver, type, field.at, false, array_ref || bits_view || lexical_product);
+        if (!bits_value)
+          signature_type(receiver, type, field.at, false, array_ref || bits_view || text_view || lexical_product);
         result.push_back({labelled ? field.name : std::string{}, type, mode,
                           owner_role(field.owner, field.at), field.read_only});
       }
@@ -2785,6 +2787,14 @@ public:
         return complete(actual);
       };
       for (auto &type : completed.parameters) type = target_type(type);
+      const auto complete_here = [&](const auto &self, CheckedHereContract &contract) -> void {
+        for (auto &formal : contract.here) self(self, formal);
+        for (auto &input : contract.inputs) input.type = target_type(input.type);
+        if (contract.feedback)
+          for (auto &field : *contract.feedback) field.type = target_type(field.type);
+        else contract.result.type = target_type(contract.result.type);
+      };
+      for (auto &formal : completed.here) complete_here(complete_here, formal);
       const auto &result_type = *method.result.type;
       if (method.result.fitted_extent())
         completed.result.type = raw_extent_type(target_type(*result_type.target));

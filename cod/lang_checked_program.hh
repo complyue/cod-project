@@ -562,8 +562,8 @@ struct CheckedInput {
   bool binding_slot = false;
   // An ordinary regional loan carries an offset paired with this owner input.
   std::optional<size_t> regional_loan_owner = {};
-  // A bits view may be direct or may carry a locator for this owner role.
-  std::optional<size_t> adaptive_bits_owner = {};
+  // This view may be direct or may carry a locator for its owner role.
+  std::optional<size_t> adaptive_address_owner = {};
   // Named array loans use one body across stable and regional backing.
   std::optional<size_t> adaptive_array_owner = {};
   bool operator==(const CheckedInput &) const = default;
@@ -623,6 +623,9 @@ struct CheckedHereContract {
   bool throws_root = false;
   bool operator==(const CheckedHereContract &) const = default;
 };
+inline bool adaptive_here_loan(const Type &type, ArgumentMode mode) {
+  return mode == ArgumentMode::borrowed_ref && (scalar_type(type) || text_type(type));
+}
 struct CheckedHereTarget {
   std::optional<size_t> body, source;
   std::optional<size_t> pipeline = {};

@@ -1076,9 +1076,10 @@ class BodyExtraction {
       const bool borrowed_target = (program.bits_payload(offer.type) ||
           (offer.owner == 0 && reference_product(program, offer.type))) &&
           (offer.mode == ArgumentMode::borrowed_ref || offer.mode == ArgumentMode::borrowed_ptr);
+      const bool borrowed_text = text_type(offer.type) && offer.read_only && offer.mode == ArgumentMode::borrowed_ref;
       const bool borrowed_array = offer.type.kind == Type::array && offer.mode == ArgumentMode::borrowed_ref &&
           (offer.read_only || native);
-      expect((borrowed_target || borrowed_array) && offer.owner,
+      expect((borrowed_target || borrowed_text || borrowed_array) && offer.owner,
              at, "seed needs an admitted value or borrowed offer with its declared owner role");
       here_owner_ordinal(owners, offer.owner);
     }
@@ -2589,8 +2590,11 @@ class BodyExtraction {
           owner_placement(owner) == OwnerPlacement::region)
         body_.instance.frame.inputs.back().regional_loan_owner = owner;
       const bool ordinary_bits_sum = type.kind == Type::sum && declarations().bits_payload(type) && !slot;
-      if (ordinary_loan_transport && (ordinary_bits_sum || (scalar_type(type) && !body_.input_placements.empty())))
-        body_.instance.frame.inputs.back().adaptive_bits_owner = owner;
+      const bool here_loan = body_.outline && body_.outline->here && !body_.native_here_body() &&
+          body_.instance.frame.inputs.size() <= body_.outline->here->reception.selected.size() &&
+          adaptive_here_loan(type, mode);
+      if (here_loan || (ordinary_loan_transport && (ordinary_bits_sum || (scalar_type(type) && !body_.input_placements.empty()))))
+        body_.instance.frame.inputs.back().adaptive_address_owner = owner;
       if (ordinary_borrow && !slot && ordinary_loan_callable(*method_) && named_array(declarations(), type) &&
           !body_.instance.frame.inputs.back().regional_loan_owner) {
         body_.instance.frame.inputs.back().adaptive_array_owner = owner;
@@ -4724,11 +4728,11 @@ class BodyExtraction {
         fail(expr.at, "a function cannot invoke a procedure");
       const bool allow_omitted_void = (deferred || (intermediate_statement && result_contract().type)) &&
           !region_receiver && !expr.has_here_body();
+      const auto here_actuals = bind_ordinary_actuals(expr, definition, op);
       if (!definition.type_parameters.empty() || std::ranges::any_of(definition.parameters, nominal_application) ||
           (definition.result.type && nominal_application(*definition.result.type))) {
         const auto parameters = definition.input_parameters();
-        expect(definition.result.type && !definition.source->c_linkage && !expr.has_here_body() &&
-               definition.here.empty() && expr.children.size() == parameters.size() &&
+        expect(definition.result.type && !definition.source->c_linkage &&
                std::ranges::none_of(parameters, [](const auto &parameter) {
                  return parameter.variadic || parameter.automatic_conversion || parameter.selects_caller_place();
                }), expr.at, "seed needs a fixed direct generic call with a declared result");
@@ -4737,9 +4741,9 @@ class BodyExtraction {
         if (operands.empty()) {
           operands.resize(parameters.size());
           if (prepared_first) operands[0] = prepared_first;
-          for (size_t written = prepared_first ? 1 : 0; written < expr.children.size(); ++written) {
+          for (size_t written = prepared_first ? 1 : 0; written < parameters.size(); ++written) {
             const auto i = written_formal(&op, written);
-            operands[i] = &ordinary_operand(*expr.children[i], OperandUse::ordinary_argument);
+            operands[i] = &ordinary_operand(op.argument(expr, i), OperandUse::ordinary_argument);
           }
         }
         for (const auto *operand : operands) actuals.push_back(operand->type);
@@ -4748,7 +4752,6 @@ class BodyExtraction {
       extraction_.require_callable_body(method_id, expr.at, allow_omitted_void);
       const auto &target = extraction_.method(method_id);
       const auto parameters = target.input_parameters();
-      const auto here_actuals = bind_ordinary_actuals(expr, target, op);
       OrdinaryLoans loans;
       op.arguments.resize(parameters.size());
       for (size_t written = 0; written < parameters.size(); ++written) {
@@ -15416,7 +15419,7 @@ class BodyExtraction {
         const auto &binding = body.instance.bindings.at(body.instance.storage.at(input.place).binding);
         if (!binding.native_reference_slot || binding.array_selection_slot) continue;
         input.regional_loan_owner.reset();
-        input.adaptive_bits_owner.reset();
+        input.adaptive_address_owner.reset();
         input.adaptive_array_owner.reset();
       }
       body.instance.complete = true;
