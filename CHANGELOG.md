@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-07 — Compile the production grammar with the frontend
+
+<a id="h-compiled-parser-grammar-20261207"></a>
+**H-COMPILED-PARSER-GRAMMAR-20261207.** The project user withdrew separate distribution of the production grammar, directing “从计划里完全取消，清理痕迹”. This supersedes the distribution part of the [November plan](https://github.com/complyue/cod-project/blob/60219e481e77476b09bc78eb04a2775977dd6d5e/design/ParserCombinatorLibSupport.md#packaged-production-parser) and the optional route in [the preceding decision](#h-action-sidecar-parser-owners-20261207). The frontend’s compiled CoD rules use the bundled `pcl.cod`. Owner choice, parser recovery and production action sidecars are **continued**. [User decision](codex://threads/01a24fa6-f4ed-7a32-a075-b164993b2762) · [P-748/P-749](design/DesignAuthorityRegistry.md#d-20-parser-bundle) · [P-882](design/DesignAuthorityRegistry.md#p-882)
+
+## 2026-12-07 — Separate production action sidecars from parser storage
+
+<a id="h-action-sidecar-parser-owners-20261207"></a>
+**H-ACTION-SIDECAR-PARSER-OWNERS-20261207.** In the [action design discussion](codex://threads/01a24fa6-f4ed-7a32-a075-b164993b2762), the project user confirmed “包括sidecar机器码输出和动态加载” for `e-wrks/cod`. Booter-generated types and code can link into its consumer’s final binary. For the production parser the user permits composition and execution in lexical scope and clarified “不是说禁止多 owner，怎么方便高效怎么来”. This qualifies the [previous staging decision](#h-action-parser-staging-20261207) and the [earlier parser delivery plan](#h-production-parser-bundle-20261126). The parsing library, lifetime checks and whole-file recovery are **continued**. The HLVM paper uses business-authored programs as its primary examples. [P-882](design/DesignAuthorityRegistry.md#p-882) · [Roadmap r66](applications/cod-booter/README.md#owner-bound-actions-and-the-production-parser) · [Parser WIP r7](design/ParserCombinatorLibSupport.md#packaged-production-parser)
+
+## 2026-12-07 — Stage owner-bound actions with the production parser
+
+<a id="h-action-parser-staging-20261207"></a>
+**H-ACTION-PARSER-STAGING-20261207.** In the [action design discussion](codex://threads/01a24fa6-f4ed-7a32-a075-b164993b2762), the project user directed “把 `action` 语法和编译器类型代码生成能力，规划给 e-wrks/cod 正式编译器” and identified `pcl.cod` as a prerequisite. They proposed a lexical-owner library first and possible lexical booter code generation in compile-on-demand mode without independent sidecar output. [P-882](design/DesignAuthorityRegistry.md#p-882), [roadmap r65](applications/cod-booter/README.md#owner-bound-actions-and-the-production-parser) and [parser WIP r6](design/ParserCombinatorLibSupport.md#packaged-production-parser) record the confirmed production assignment and conditional choices. The [prior installed parser plan](https://github.com/complyue/cod-project/blob/60219e481e77476b09bc78eb04a2775977dd6d5e/design/ParserCombinatorLibSupport.md#packaged-production-parser) is **continued** for the library, parser role, ownership and parsing observations. The [subsequent parser decision](#h-compiled-parser-grammar-20261207) settles distribution. Booter parser migration remained open.
+
 ## 2026-12-07 — Deliver retained filesystem path components and diagnostics
 
 <a id="k-path-component-diagnostic-20261207"></a>
@@ -3303,7 +3318,7 @@ The [formatter object implementation](https://github.com/complyue/cod-project/co
 ## 2026-11-26 — Identify the CoD parser as an application of the pcl.cod HLVM
 
 <a id="h-pcl-hlvm-parser-application-20261126"></a>
-**H-PCL-HLVM-PARSER-APPLICATION-20261126.** The project user clarified “pcl.cod是HLVM，**CoD parser是这个hlvm的一个app**”. This corrects the [earlier paper heading](https://github.com/complyue/cod-project/blob/2b2dc9d5d5c9ee61cbb398d3dbe562d978ea44c4/papers/AlgebraicEffectsIsAllYouNeed.md#the-production-cod-parser-as-an-hlvm) and its attribution in P-748. The [production bundle](design/DesignAuthorityRegistry.md#d-20-parser-bundle) supplies the parsing HLVM as `pcl.cod` and the CoD parser application’s DBMR grammar program as `cod.grammar`. The [revised paper example](papers/AlgebraicEffectsIsAllYouNeed.md#the-cod-parser-as-an-application-of-the-parsing-hlvm), WIP r3 and roadmap r48 carry that distinction through to the installed-toolchain workload.
+**H-PCL-HLVM-PARSER-APPLICATION-20261126.** The project user clarified “pcl.cod是HLVM，**CoD parser是这个hlvm的一个app**”. This corrects the [earlier paper heading](https://github.com/complyue/cod-project/blob/2b2dc9d5d5c9ee61cbb398d3dbe562d978ea44c4/papers/AlgebraicEffectsIsAllYouNeed.md#the-production-cod-parser-as-an-hlvm) and its attribution in P-748. The bundled `pcl.cod` supplies the parsing HLVM used by the production frontend. The [revised paper example](https://github.com/complyue/cod-project/blob/60219e481e77476b09bc78eb04a2775977dd6d5e/papers/AlgebraicEffectsIsAllYouNeed.md#the-cod-parser-as-an-application-of-the-parsing-hlvm), WIP r3 and roadmap r48 carry that distinction through to the installed-toolchain workload.
 
 ## 2026-11-26 — Name the optimizing compiler CLI and its output directory
 
@@ -3315,10 +3330,10 @@ The [formatter object implementation](https://github.com/complyue/cod-project/co
 <a id="k-seed-pipeline-ordered-catalog-loans-20261126"></a>
 **K-SEED-PIPELINE-ORDERED-CATALOG-LOANS-20261126.** [D-ARCH-REVIEW r215→216](design/ImplementationArchitecture.md#ordered-array-loans-from-one-native-owner) continues P-682/P-683 and the [r214 synchronous callback review](#k-seed-pipeline-path-key-callback-20261125). At `33362b65` the [catalog declaration](https://github.com/complyue/cod-project/blob/33362b65/applications/cod-booter/src/NativeCatalog.cod#L7) offers two nominal arrays under one owner. The [existing LLVM bridge](https://github.com/complyue/cod-project/blob/33362b65/cod/lang_llvm.hh#L1272) already passes each typed array view and their common owner. The replacement producer may use that ordered interface for direct and forwarded synchronous calls. Execution coverage is reported separately.
 
-## 2026-11-26 — Ship the production parser library and its DBMR grammar
+## 2026-11-26 — Bundle the production parser library
 
 <a id="h-production-parser-bundle-20261126"></a>
-**H-PRODUCTION-PARSER-BUNDLE-20261126.** In the CoD project design conversation the user specified that `e-wrks/cod` will ship bundled `pcl.cod`, that its parser uses DBMR `cod.grammar` shipped with the toolchain, and that the paper should present it as a typical HLVM use case. The [production parser delivery contract](design/DesignAuthorityRegistry.md#d-20-parser-bundle) extends the [r1 research baseline](https://github.com/complyue/cod-project/blob/b18bbc063d5a4bf36ab6012e3e64e4aac693a438/design/ParserCombinatorLibSupport.md) at r2 and the production roadmap at r46. The [paper case](papers/AlgebraicEffectsIsAllYouNeed.md#the-production-cod-parser-as-an-hlvm) gives the planned workload. Parser interface research and the [later booter backport decision](#h-production-parser-direction-20261124) retain their prior scope.
+**H-PRODUCTION-PARSER-BUNDLE-20261126.** In the CoD project design conversation the user specified that `e-wrks/cod` will ship bundled `pcl.cod` for its parser and proposed that application for the HLVM paper. The [original distribution plan](https://github.com/complyue/cod-project/blob/60219e481e77476b09bc78eb04a2775977dd6d5e/design/ParserCombinatorLibSupport.md#packaged-production-parser) was superseded by the [December decision](#h-compiled-parser-grammar-20261207). The [production parser delivery contract](design/DesignAuthorityRegistry.md#d-20-parser-bundle) extends the [r1 research baseline](https://github.com/complyue/cod-project/blob/b18bbc063d5a4bf36ab6012e3e64e4aac693a438/design/ParserCombinatorLibSupport.md) at r2 and the production roadmap at r46. The [paper case](https://github.com/complyue/cod-project/blob/60219e481e77476b09bc78eb04a2775977dd6d5e/papers/AlgebraicEffectsIsAllYouNeed.md#the-production-cod-parser-as-an-hlvm) gives the planned workload. Parser interface research and the [later booter backport decision](#h-production-parser-direction-20261124) retain their prior scope.
 
 ## 2026-11-26 — Reuse lexical native cleanup in the replacement seed
 
