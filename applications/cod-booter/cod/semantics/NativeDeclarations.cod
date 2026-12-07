@@ -7659,7 +7659,7 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
         ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
         for (position in 0:UInt64 .. used) {
             if (argument == no_node() || parameter == no_node()) {
-                if (checked_local && argument != parameter) {
+                if ((checked_local && argument != parameter) || (requires_body && !ordered)) {
                     reject_declaration(report, at, invalid_native_parameter());
                     return false
                 };
@@ -7694,12 +7694,10 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
                     return false
                 };
                 check_body <- scalar_procedure || checked_c_string;
-                if (scalars_only && callable.function_form && names[at].scope == used - 1:UInt64) {
+                if (ordered && !check_body && checked_native_value_row(row)) {
                     value <- ungrouped(nodes, revision, used, entry.item);
-                    if (value < used && scalar_operand_kind(nodes, names, work, value, used, revision) == 0:UInt8 &&
-                        (names[value].kind == local_binding() || host_argument_projection(work, value) ||
-                         (case views[value] of { BoundNamedValueCall -> true; _ -> false }))) {
-                        # Check this expression after the ordinary operand facts are ready.
+                    if (value < used && scalar_operand_kind(nodes, names, work, value, used, revision) == 0:UInt8) {
+                        # Check a computed scalar after ordinary operand completion.
                         check_body <- true;
                         (requires_body <- true):void
                     }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07 — Check parser and diagnostic arguments for C providers
+
+<a id="k-booter-provider-parser-arguments-20261207"></a>
+**K-BOOTER-PROVIDER-PARSER-ARGUMENTS-20261207.** The declaration and C-provider routes check the parser's writable inline state, the name resolver's readonly case loan and the diagnostic writer's computed scalar against their selected signatures. The linked C entry importing those modules prints 29 with the matching generated header and stubs. A readonly state passed to a writable formal preserves both previous provider files. Passing a computed Boolean to the native diagnostic's UInt64 parameter is rejected. [Provider checking](applications/cod-booter/docs/ModuleGraph.md#checking-declarations-and-publishing-generated-providers)
+
 ## 2026-12-07 — Check ordinary aggregate loans when generating C providers
 
 <a id="k-booter-provider-loans-20261207"></a>

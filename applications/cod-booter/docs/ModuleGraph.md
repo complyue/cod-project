@@ -1041,6 +1041,8 @@ The launcher routes `--check-declarations SOURCE` and `--emit-c-provider SOURCE 
 
 An ordinary fixed call with a completed aggregate-loan signature can use the same argument preparation in either route. A source-only interface records the defining method, the checked formal's type and access, and its relation to the actual owner. The indexed Token passed to the lexer keeps the original array, index and bounds check at that argument. An ordinary formal forwarded inside the module path callback keeps the originally selected record and its permission. The source-only route can finish those checks before object preparation assigns a callable ordinal or chooses how to represent the loan's location.
 
+The parser can pass a writable inline state field to an imported method and name resolution can forward a readonly case binding. Both calls check the selected place against the defining formal. A local native call with an ordered checked signature can also defer a computed scalar to ordinary operand checking. The diagnostic writer uses this for column arithmetic. The staged native call supplies the expected scalar type and retains checks on the other arguments.
+
 ### Checking a constructing throw in the path wrapper
 
 The production provider input imports `NativeSource.cod`. Its ordinary `path_key` procedure declares `throws PathNotReadyException`. An unready path executes `throw PathNotReadyException { status <- 1u64; };` before the native loan or its callback. Check this ordinary body even when the command only requests provider declarations. [Constructing throw](../../../design/ExceptionControl.md#exception-construction-throw-and-rethrow) · [Owning catch bindings](../../../design/ExceptionControl.md#exception-declarations-and-catch-bindings)
