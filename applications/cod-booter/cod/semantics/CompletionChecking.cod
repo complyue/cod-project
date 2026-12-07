@@ -2367,6 +2367,9 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     };
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node(); };
     val invocation <- inspect_checked_invocation(nodes, links, revision, used, at, call);
+    if (operands_complete && invocation == OrdinaryInvocation && facts[at].generic_array_read == ArrayReadMayFailBounds)
+        return route_failure(nodes, names, links, facts, sites, at, used, revision,
+            index_out_of_bounds_identity(), 0:UInt8, possible_failure());
     if ((invocation == OrdinaryInvocation || invocation == EffectfulInvocation) &&
         sites[at].registration == no_node() && facts[at].kind == never_result()) {
         (sites[at].can_continue <- 0:UInt8):void

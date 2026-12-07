@@ -1983,7 +1983,7 @@ export data SuppliedView =
     ArraySlotFormal { owner_site:UInt64, type_module:UInt64, type_identity:UInt64, slot:bool, readonly:bool,
         element:ArraySlotElement, element_module:UInt64, element_identity:UInt64, c_record:bool,
         index_module:UInt64, index_identity:UInt64, index_backing:UInt8, } |
-    CheckedArraySlotBody { failures:ByteArrayFailures, } |
+    CheckedArraySlotBody { failures:ByteArrayFailures, numeric_fault:bool, } |
     CheckedImportedArraySlotCall { failures:ByteArrayFailures, } |
     IndexedArrayDestination { assignment:UInt64, target:UInt64, index:UInt64, } |
     IndexedArraySource { assignment:UInt64, target:UInt64, index:UInt64, } |
@@ -3341,12 +3341,15 @@ func has_array_slot_body(views:const SuppliedViews in V, at:UInt64) -> bool wher
 export func finish_array_slot_body(views:SuppliedViews in V, at:UInt64,
     failures:const ByteArrayFailures in F) -> bool where {owner V, const owner F} {
     if (at >= views.size) return false;
-    val empty <- case views[at] of {
-        NoSuppliedView -> true;
-        _ -> false
+    # The array-holder summary can represent capacity failures in a borrowed
+    # owner's backing. Preserve the workspace proof of the separate numeric exit.
+    val numeric <- false;
+    case views[at] of {
+        NoSuppliedView -> {};
+        CheckedWorkspaceWriter { val fault <- numeric_fault, } -> { (numeric <- fault):void };
+        _ -> { return false }
     };
-    if (!empty) return false;
-    views[at] <- make CheckedArraySlotBody { failures <- failures };
+    views[at] <- make CheckedArraySlotBody { failures <- failures; numeric_fault <- numeric };
     return true
 }
 
@@ -3579,19 +3582,18 @@ func prepare_scalar_function(nodes:const ExprNodes in N, names:const NameBinding
     val formal <- no_node();
     val type <- no_node();
     val kind <- 0:UInt8;
-    if (!first_sequence_entry(nodes, revision, used, signature.parameter_tail, FormalSequence, formal) ||
-        formal == no_node()) return;
+    if (!first_sequence_entry(nodes, revision, used, signature.parameter_tail, FormalSequence, formal)) return;
     for (unused in 0:UInt64 .. used) {
+        if (formal == no_node()) {
+            (views[definition] <- make PreparedScalarFunction {}):void;
+            return
+        };
         type <- independent_formal_type(nodes, formal, used, revision);
         if (type >= used) return;
         kind <- native_value_kind(names, selected, type);
         if (!source_call_scalar(kind) && kind != enum_type() &&
             selected_brand_kind(names, selected, type) != numeric_brand_type()) return;
         formal <- work[formal].next;
-        if (formal == no_node()) {
-            (views[definition] <- make PreparedScalarFunction {}):void;
-            return
-        };
     };
 }
 
@@ -9655,6 +9657,7 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
                     loan_header <- find_interface(contracts, start, defining_module, at);
                     if (loan_header != (no_node()):InterfaceRow &&
                         (contracts[loan_header].interface_kind == ordinary_value_family_interface() ||
+                            (contracts[loan_header].result_kind == sum_type() && contracts[loan_header].native_reception == 0:UInt8) ||
                             contracts[loan_header].placement_signature || (case contracts[loan_header].payload of {
                                 CheckedReadonlyProductSignature -> true; _ -> false
                             }) || ((loan_header:UInt64) + 1:UInt64 < start &&
