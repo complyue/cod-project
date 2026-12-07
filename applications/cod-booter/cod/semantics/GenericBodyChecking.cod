@@ -1315,15 +1315,12 @@ enum NestedCallResult:UInt8 {
     VoidCallResult, WordCallResult, BooleanCallResult, BorrowedCallResult, DiscardedCallResult,
 }
 
-func read_closed_product_term(rows:const ModuleInterfaces in I, members:const ConcreteMembers in M,
-    past:UInt64, term:UInt64, scope:const ClosedTypeScope in S, target:TypeKey in T) -> bool
-    where {const owner I, const owner M, const owner S, owner T} {
+func closed_product_member(rows:const ModuleInterfaces in I, members:const ConcreteMembers in M,
+    past:UInt64, term:UInt64, scope:const ClosedTypeScope in S) -> UInt64
+    where {const owner I, const owner M, const owner S} {
     ref matched_past = make UInt64 { no_node() };
-    val member <- selected_generic_member(rows, scope.parameters, past, term, members.products, members.arrays,
-        members.arguments, scope.arguments, scope.arity, scope.published, false, matched_past);
-    if (member == no_node()) return false;
-    store_type_key(target, ConcreteProductType, 0:UInt8, 0:UInt8, 0:UInt64, member);
-    return true
+    return selected_generic_member(rows, scope.parameters, past, term, members.products, members.arrays,
+        members.arguments, scope.arguments, scope.arity, scope.published, false, matched_past)
 }
 
 func read_nested_result(rows:const ModuleInterfaces in I, members:const ConcreteMembers in M,
@@ -1332,6 +1329,7 @@ func read_nested_result(rows:const ModuleInterfaces in I, members:const Concrete
     if (scope.parameters >= body) return false;
     val borrowed <- expected == (BorrowedCallResult:NestedCallResult);
     val kind <- builtin_void();
+    val member <- no_node();
     for (row in scope.parameters .. body - 1:UInt64) {
         case rows[row:InterfaceRow].payload of {
             RecipeResult { val mode <-, val owner_role <-, val readonly <-, } -> {
@@ -1340,9 +1338,21 @@ func read_nested_result(rows:const ModuleInterfaces in I, members:const Concrete
                     result.mode <- if (mode == ReferenceRecipe) { ReferenceFormal } else { PointerFormal };
                     result.readonly <- readonly;
                     promised_owner <- owner_role;
-                    if (mode == ReferenceRecipe)
-                        return read_closed_product_term(rows, members, body, row + 1:UInt64, scope, result.target)
-                } else { if (mode != ValueRecipe || owner_role != no_node()) { return false } };
+                    if (mode == PointerRecipe) {
+                        if (compare_closed_type(rows, body, members.products, members.arrays, members.arguments,
+                            result.target, row + 1:UInt64, 0:UInt64, scope) != no_node()) return true;
+                        result.target.type_kind <- builtin_bool();
+                        if (compare_closed_type(rows, body, members.products, members.arrays, members.arguments,
+                            result.target, row + 1:UInt64, 0:UInt64, scope) != no_node()) return true
+                    };
+                    member <- closed_product_member(rows, members, body, row + 1:UInt64, scope);
+                    if (member == no_node()) return false;
+                    result.target.category <- ConcreteProductType;
+                    result.target.type_kind <- 0:UInt8;
+                    result.target.identity <- member;
+                    return true
+                };
+                if (mode != ValueRecipe || owner_role != no_node()) return false;
                 if (expected == (DiscardedCallResult:NestedCallResult)) {
                     kind <- case rows[(row + 1:UInt64):InterfaceRow].payload of {
                         RecipeBuiltin { val kind <-, } -> kind;
@@ -1351,13 +1361,8 @@ func read_nested_result(rows:const ModuleInterfaces in I, members:const Concrete
                     if (kind != builtin_void() && kind != builtin_bool() && kind != builtin_u64()) return false;
                     (result.target.type_kind <- kind):void
                 };
-                if (compare_closed_type(rows, body, members.products, members.arrays, members.arguments,
-                    result.target, row + 1:UInt64, 0:UInt64, scope) != no_node()) return true;
-                if (!borrowed) return false;
-                result.target.type_kind <- builtin_bool();
                 return compare_closed_type(rows, body, members.products, members.arrays, members.arguments,
-                    result.target, row + 1:UInt64, 0:UInt64, scope) != no_node() ||
-                    read_closed_product_term(rows, members, body, row + 1:UInt64, scope, result.target)
+                    result.target, row + 1:UInt64, 0:UInt64, scope) != no_node()
             };
             _ -> {}
         }
@@ -1456,6 +1461,7 @@ func record_nested_arguments(rows:const ModuleInterfaces in I, signature:const M
         string_literal <- false; unsigned_rank <- 0:UInt8
     };
     ref promised_owner = make UInt64 { no_node() };
+    val nullable_member <- no_node();
     if (!read_nested_result(signature, members, site.nested_body, scope, expected, result, promised_owner)) return false;
     val result_owner <- no_node();
     ref place = make GenericPlace { slot <- no_node(); offset <- no_node();
@@ -1480,9 +1486,14 @@ func record_nested_arguments(rows:const ModuleInterfaces in I, signature:const M
                     operands[formal].mode == PointerFormal && actuals[formal].role != no_node();
                 actual_owner <- actuals[formal].owner_formal;
                 if (explicit_null) {
-                    if (mode != PointerFormal || owner_role == no_node() ||
-                        !read_closed_product_term(signature, members, site.nested_body, row + 1:UInt64,
-                            scope, operands[formal].target)) return false;
+                    if (mode != PointerFormal || owner_role == no_node()) return false;
+                    nullable_member <- closed_product_member(signature, members, site.nested_body, row + 1:UInt64, scope);
+                    if (nullable_member == no_node()) return false;
+                    operands[formal].target.category <- ConcreteProductType;
+                    operands[formal].target.type_kind <- 0:UInt8;
+                    operands[formal].target.mode <- 0:UInt8;
+                    operands[formal].target.module <- 0:UInt64;
+                    operands[formal].target.identity <- nullable_member;
                     (actual_owner <- owner_formal(values, cursor.formals, actuals[formal].role)):void
                 } else {
                     if (compare_closed_type(signature, site.nested_body, members.products, members.arrays, members.arguments,

@@ -1506,6 +1506,7 @@ func append_recipe_call(source:const SourceBytes in S, nodes:const ExprNodes in 
     val arity <- 0:UInt64;
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
     ref receiver = make BodyPlaceSites { binding <- no_node(); field <- no_node() };
+    const ref negation = make RecipeBodyNot {};
     val boolean <- OtherBooleanSyntax;
     val actual <- no_node();
     ref logical = make LogicalSites { left_operand <- no_node(); right_operand <- no_node(); right_evaluation <- ConditionalRhs };
@@ -1545,7 +1546,7 @@ func append_recipe_call(source:const SourceBytes in S, nodes:const ExprNodes in 
                     if (!append_body_predicate(source, nodes, names, selected, work, interfaces, writer, actual, 0:UInt64, false))
                         return false
                 } else { if (inspect_logical(nodes, writer.revision, writer.used, actual, logical) == LogicalNot) {
-                    if (!append_recipe(interfaces, writer, actual, 0:UInt64, 0:UInt64, make RecipeBodyNot {}) ||
+                    if (!append_recipe(interfaces, writer, actual, 0:UInt64, 0:UInt64, negation) ||
                         !append_body_control_word(source, nodes, names, selected, work, interfaces, writer, logical.left_operand, 0:UInt64))
                         return false
                 } else {
