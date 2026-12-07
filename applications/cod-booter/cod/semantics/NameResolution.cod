@@ -3246,7 +3246,8 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
             return
         };
         if (adapted) {
-            if (shape != BracedConstruction || requested >= at || bindings[requested].kind != closed_product_binding()) {
+            if ((shape != BracedConstruction && (!generic_constructor || construction.contents != no_node())) ||
+                requested >= at || bindings[requested].kind != closed_product_binding()) {
                 reject_name(state, owner_name, unsupported_structural_owner());
                 return
             };
@@ -3601,7 +3602,7 @@ func resolve_case_arm_body(source:const SourceBytes in S, nodes:const ExprNodes 
         };
         if (receiver_form == TypedBinding) {
             resolve_type_annotation(source, nodes, bindings, work, state, receiver.annotation, state.used,
-                if (mode == ReferenceCaseTarget) { ReferenceLocal:LocalMode } else { ValueLocal:LocalMode }, false);
+                if (mode == ReferenceCaseTarget) { ReferenceLocal:LocalMode } else { ValueLocal:LocalMode }, mode == ReferenceCaseTarget);
             if (state.diagnostic != 0:UInt8) return
         };
         declare_name(source, nodes, bindings, work, state, receiver.name, arm.pattern, local_binding(), duplicate_binding());
@@ -6362,8 +6363,9 @@ func resolve_callable_body(source:const SourceBytes in S, nodes:const ExprNodes 
         mode == ModuleCallable && !constructor && !sum_constructor);
     if (state.diagnostic != 0:UInt8) return;
     if (type_parameters) { bindings[definition].template_body <- true };
+    val family <- bindings[definition].declaration;
     if (mode == ModuleCallable && !constructor && !sum_constructor && type_parameters &&
-        work[bindings[definition].declaration].first_promise != no_node()) {
+        work[family].first_promise != no_node() && (family != definition || work[definition].next_method != no_node())) {
         reject_name(state, definition, unsupported_callable_promise());
         return
     };

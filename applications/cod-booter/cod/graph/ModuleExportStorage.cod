@@ -199,7 +199,7 @@ export data InterfacePayload =
     OrdinaryValueFamily { first_promise:UInt64, } |
     GenericCallable {
         parameters:UInt64, constructor_of:UInt64, function_form:bool, field_initialization:bool,
-        method_exit:GenericMethodExit, source_bytes:UInt64, managed_sites:UInt64, next_method:UInt64,
+        method_exit:GenericMethodExit, source_bytes:UInt64, managed_sites:UInt64, next_method:UInt64, first_promise:UInt64,
     } |
     RecipeBodyOperand { binding:UInt64, field:UInt64, owner_role:UInt64, } |
     RecipeBodyOfferField {

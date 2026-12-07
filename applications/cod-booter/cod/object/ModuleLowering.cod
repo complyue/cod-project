@@ -7722,8 +7722,11 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
                     descriptor_word(code, plan, frame.base + input, extent_bytes_word()));
                 finish_block(code, plan, state, state.return_target)
             };
-            ReturnGenericPointer { val input <-, } -> {
+            ReturnGenericPointer { val input <-, val word_loan <-, } -> {
                 operand <- lower_generic_place(code, plan, state, frame, input);
+                if (word_loan) {
+                    operand <- generic_nullable_reference(code, plan, state, operand, generic_controller(frame, input.owner_formal), true)
+                };
                 emit(code, plan, copy_word(), returned_word(), operand);
                 finish_block(code, plan, state, state.return_target)
             };

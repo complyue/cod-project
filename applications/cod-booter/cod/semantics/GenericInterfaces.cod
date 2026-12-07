@@ -1525,14 +1525,14 @@ func append_method_exit(nodes:const ExprNodes in N, names:const NameBindings in 
 
 func seal_callable_recipe(nodes:const ExprNodes in N, interfaces:ModuleInterfaces in I, writer:const RecipeWriter in W,
     start:UInt64, site:UInt64, name:UInt64, parameters:UInt64, constructor_of:UInt64, function_form:bool,
-    field_initialization:bool, method_exit:GenericMethodExit, source_bytes:UInt64, next_method:UInt64) -> void
+    field_initialization:bool, method_exit:GenericMethodExit, source_bytes:UInt64, next_method:UInt64, first_promise:UInt64) -> void
     where {const owner N, owner I, const owner W} {
     write_payload_row(interfaces, start, writer.module, site, generic_callable_interface(), writer.next - start - 1:UInt64,
         syntax_first(nodes, writer.used, name), syntax_past(nodes, writer.used, name),
         make GenericCallable {
             parameters <- parameters; constructor_of <- constructor_of; function_form <- function_form;
             field_initialization <- field_initialization; method_exit <- method_exit; source_bytes <- source_bytes;
-            managed_sites <- writer.managed_sites; next_method <- next_method
+            managed_sites <- writer.managed_sites; next_method <- next_method; first_promise <- first_promise
         })
 }
 
@@ -1614,7 +1614,7 @@ func stage_callable_recipe(source:const SourceBytes in S, nodes:const ExprNodes 
             };
             if (writer.exhausted) return false;
             seal_callable_recipe(nodes, interfaces, writer, start, site, name, count, constructor_of,
-                callable.function_form, field_initialization, method_exit, source.size, work[site].next_method);
+                callable.function_form, field_initialization, method_exit, source.size, work[site].next_method, work[family].first_promise);
             return true
         };
         shape <- inspect_signature(nodes, writer.revision, site, clause, syntax);

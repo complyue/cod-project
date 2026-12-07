@@ -288,8 +288,9 @@ export func compare_closed_type(rows:const ModuleInterfaces in I, past:UInt64,
             type.module == defining_module && type.identity == origin && type.mode == canonical_element_mode(mode) -> next;
         RecipeTypeParameter { val binder <-, val mode <-, } -> {
             if (scope.arity == 0:UInt64) return no_node();
-            bound <- type_argument_ordinal(rows, scope.parameters, scope.parameters + scope.arity, binder);
-            if (bound == no_node()) return no_node();
+            bound <- type_argument_ordinal(rows, scope.parameters, past, binder);
+            if (bound >= scope.arity || scope.arguments >= type_keys.size ||
+                bound >= type_keys.size - scope.arguments) return no_node();
             bound <- scope.arguments + bound;
             if (!same_underlying_type(type, type_keys[bound]) ||
                 type.mode != (if (mode == 0:UInt8) { (type_keys[bound].mode) } else { canonical_element_mode(mode) }))
