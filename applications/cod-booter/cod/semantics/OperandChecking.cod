@@ -16788,6 +16788,22 @@ func check_captured_call_claim(nodes:const ExprNodes in N, names:const NameBindi
     };
     if (owner_site >= construction || root >= construction) return false;
     if (case cases[root] of { FreshRegionalRoot -> true; _ -> false }) return true;
+    val origin <- no_node();
+    val concrete <- case cases[root] of {
+        RegionRootField { val owner <- owner_site, val stored <-, val value_type <-, }
+            | owner == owner_site && stored && value_type.kind == record_type() -> {
+                origin <- if (value_type.defining_module == 0:UInt64) { module } else { (value_type.defining_module) };
+                (value_type.identity)
+            };
+        _ -> no_node()
+    };
+    if (concrete != no_node()) {
+        if (!has_managed_call_arm(claims, first, past, origin, concrete)) {
+            finding.missing_module <- origin;
+            (finding.missing_identity <- concrete):void
+        };
+        return true
+    };
     if (!fixed_generic_region(cases, owner_site) ||
         !direct_capture_locals(nodes, names, binding, owner_site, used, revision)) return false;
     val field <- case cases[root] of {

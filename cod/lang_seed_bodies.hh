@@ -5904,7 +5904,9 @@ class BodyExtraction {
         return field.source->name == source_name;
       });
       if (selected == fields.end()) fail(expr.at, "unknown selected owner root '" + source_name + "'");
-      if (selected->storage != PlaceKind::reference || selected->type != required.type ||
+      const bool adapts_manager = expr.owner_root_view && required.type == bundled_lang_type("Reuse") &&
+          selected->type.kind == Type::product && declarations().conforms_to(selected->type, required.type);
+      if (selected->storage != PlaceKind::reference || (selected->type != required.type && !adapts_manager) ||
           selected->source->raw_target || (!required.readonly_target() && selected->readonly_target()))
         fail(expr.at, "owner root '" + source_name + "' must supply the required type, reference mode and target access");
       const auto ordinal = static_cast<size_t>(selected - fields.begin());

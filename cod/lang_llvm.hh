@@ -5074,8 +5074,16 @@ class LLVMEmission {
     auto *target = load_graph_edge(selected, owner);
     auto *destination = instance_root_slot(schema, address, owner);
     store_graph_edge(destination, owner, target);
-    if (program_->schemas.at(root.schema).fields.at(root.field).type.kind == Type::abstract_type)
+    const auto &type = program_->schemas.at(root.schema).fields.at(root.field).type;
+    const auto &product = program_->schemas.at(schema);
+    if (type.kind == Type::abstract_type) {
       copy_abstract_discriminator(selected, destination, owner);
+    } else if (product.placement_root_field &&
+               product.fields.at(*product.placement_root_field).type.kind == Type::abstract_type) {
+      const auto discriminator = program_->schemas.at(type.identity).concrete_discriminator;
+      if (!discriminator) throw std::logic_error("checked abstract root has no concrete discriminator");
+      b_.CreateStore(integer(discriminator), graph_discriminator_address(destination, owner));
+    }
   }
   void copy_abstract_discriminator(llvm::Value *source, llvm::Value *destination, llvm::Value *owner) {
     auto *tag = b_.CreateLoad(b_.getInt64Ty(), graph_discriminator_address(source, owner));

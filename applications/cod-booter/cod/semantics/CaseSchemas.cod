@@ -205,7 +205,7 @@ export data ConstructorCaseFact =
     } |
     PlacedProductMember {
         member:UInt64, owner_site:UInt64, words:UInt64, fields:UInt64,
-        first_initializer:UInt64, last_initializer:UInt64, root:UInt64, by_constructor:bool,
+        first_initializer:UInt64, last_initializer:UInt64, root:UInt64, by_constructor:bool, abstract_root:bool,
         root_ordinal:UInt64, root_offset32:UInt64, root_offset64:UInt64,
         size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64,
     } |
@@ -4269,9 +4269,20 @@ func prepare_product_root(source:const SourceBytes in S, nodes:const ExprNodes i
         return case_problem(report, root_site, unsupported_bits_construction());
     val actual_module <- if (actual_type.defining_module == 0:UInt64) { module } else { (actual_type.defining_module) };
     val readonly <- member_fields[root_field].readonly;
-    if (actual_type.kind != member_fields[root_field].target.type_kind || actual_module != member_fields[root_field].target.module ||
-        actual_type.identity != member_fields[root_field].target.identity ||
-        (!readonly && actual_readonly)) return case_problem(report, root_site, unsupported_bits_construction());
+    val same_type <- actual_type.kind == member_fields[root_field].target.type_kind &&
+        actual_module == member_fields[root_field].target.module && actual_type.identity == member_fields[root_field].target.identity;
+    if (!same_type) {
+        const ref required = make DeclaredType {
+            kind <- member_fields[root_field].target.type_kind;
+            defining_module <- member_fields[root_field].target.module;
+            identity <- member_fields[root_field].target.identity
+        };
+        if (!adapted || required.defining_module != reuse_module ||
+            required.identity != bundled_reuse_type(interfaces, published, reuse_module) ||
+            !direct_record_conformance(nodes, names, selected, interfaces, published, actual_type, required, used, revision))
+            return case_problem(report, root_site, unsupported_structural_owner())
+    };
+    if (!readonly && actual_readonly) return case_problem(report, root_site, unsupported_structural_owner());
     facts[placement] <- make RegionRootField {
         owner_site <- owner_site; field <- actual; schema_module <- 0:UInt64; value_type <- actual_type;
         readonly <- readonly; stored <- true; fixed <- formal_binding_is_fixed(nodes, revision, used, actual); scalar_bytes <- 0:UInt64
@@ -4316,6 +4327,7 @@ func prepare_placed_product_member(source:const SourceBytes in S, nodes:const Ex
     val root_ordinal <- no_node();
     val root_offset32 <- no_node();
     val root_offset64 <- no_node();
+    val abstract_root <- false;
     val words <- products[member].object_words;
     if (products[member].root_schema != no_node()) {
         (root <- syntax.placement):void;
@@ -4327,7 +4339,8 @@ func prepare_placed_product_member(source:const SourceBytes in S, nodes:const Ex
         };
         val layout_field <- if (root_member == no_node()) { (products[member].root_field) } else { root_member };
         root_offset32 <- member_fields[layout_field].backed.offset32;
-        (root_offset64 <- member_fields[layout_field].backed.offset64):void
+        (root_offset64 <- member_fields[layout_field].backed.offset64):void;
+        (abstract_root <- member_fields[products[member].root_field].target.type_kind == abstract_type_binding()):void
     };
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
     ref assignment = make AssignmentSites { destination <- no_node(); input <- no_node(); operator_at <- 0:UInt64 };
@@ -4346,7 +4359,7 @@ func prepare_placed_product_member(source:const SourceBytes in S, nodes:const Ex
             facts[at] <- make PlacedProductMember {
                 member <- member; owner_site <- owner_site; words <- words;
                 fields <- products[member].field_count; first_initializer <- first; last_initializer <- last;
-                root <- root; root_ordinal <- root_ordinal; by_constructor <- niladic;
+                root <- root; root_ordinal <- root_ordinal; by_constructor <- niladic; abstract_root <- abstract_root;
                 root_offset32 <- root_offset32; root_offset64 <- root_offset64;
                 size32 <- products[member].backed.size32; align32 <- products[member].backed.align32;
                 size64 <- products[member].backed.size64; align64 <- products[member].backed.align64

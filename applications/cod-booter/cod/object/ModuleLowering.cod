@@ -4951,21 +4951,23 @@ func store_region_root(code:NativeCommands in C, plan:NativePlan in P, state:Low
     emit(code, plan, opcode, cell, value)
 }
 
+func store_concrete_root_selection(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    controller:UInt64, width:UInt64, field:UInt64, value:UInt64, module:UInt64, declaration:UInt64)
+    -> void where {owner C, owner P, owner R} {
+    access_graph_reference(code, plan, state, field, value, controller, width, 0:UInt64, 0:UInt64, false);
+    val tag <- new_slot(plan);
+    command(code, plan, concrete_type_word(), tag, module, declaration, 0:UInt64);
+    emit(code, plan, store_target(), descriptor_word(code, plan, field, 1:UInt64), tag)
+}
+
 func store_abstract_region_root(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
     controller:UInt64, offset32:UInt64, offset64:UInt64, value:UInt64, module:UInt64, declaration:UInt64)
     -> void where {owner C, owner P, owner R} {
     val width <- new_slot(plan);
     val field <- new_slot(plan);
-    val locator <- new_slot(plan);
-    val tag <- new_slot(plan);
-    val tag_address <- new_slot(plan);
     command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
     prepare_region_root_cell(code, plan, state, field, controller, width, offset32, offset64, 16:UInt64);
-    command(code, plan, region_locator(), locator, controller, value, 0:UInt64);
-    access_graph_edge(code, plan, state, width, field, locator, true);
-    command(code, plan, offset_address(), tag_address, field, 1:UInt64, 0:UInt64);
-    command(code, plan, concrete_type_word(), tag, module, declaration, 0:UInt64);
-    emit(code, plan, store_target(), tag_address, tag)
+    store_concrete_root_selection(code, plan, state, controller, width, field, value, module, declaration)
 }
 
 func project_region_root(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
@@ -8059,7 +8061,12 @@ func lower_reference_record(nodes:const ExprNodes in N, names:const NameBindings
             access_graph_edge(code, plan, state, width, root_slot, zero, true);
             emit(code, plan, store_target(), descriptor_word(code, plan, root_slot, 1:UInt64), zero)
         } else { if (abstract_root) {
-            copy_abstract_selection(code, plan, state, slot(root), root_slot, width)
+            if (facts[root].kind == abstract_root_loan()) {
+                copy_abstract_selection(code, plan, state, slot(root), root_slot, width)
+            } else {
+                store_concrete_root_selection(code, plan, state, controller, width, root_slot, slot(root),
+                    facts[root].identity_module, facts[root].identity)
+            }
         } else {
             access_graph_reference(code, plan, state, root_slot, slot(root), controller, width, 0:UInt64, 0:UInt64, false)
         } };
