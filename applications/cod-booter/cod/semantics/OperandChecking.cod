@@ -36,10 +36,10 @@ using "./../graph/ModuleExportStorage.cod" {
     RecipeResultMode { ValueRecipe, ReferenceRecipe, PointerRecipe },
     begins_generic_body, shallow_array_spare_interface,
     InterfacePayload { GenericCallable, GenericProduct, GenericArray, RecipeApplication, RecipeParameter, RecipeUpperBound, RecipeTypeParameter, RecipeBuiltin, RecipeNominal,
-        RecipeOwner, RecipeFormal, RecipeHereFormal, RecipeHereOffer, RecipeResult, RecipeReturnNull, RecipeBodyLoanCall, RecipeBodyFamilyCall, RecipeBodyNestedCall, RecipeBodyRefArm, ShallowArraySpare,
+        RecipeOwner, RecipeFormal, RecipeHereFormal, RecipeHereOffer, RecipeResult, RecipeReturnNull, RecipeBodyLoanCall, RecipeBodyFamilyCall, RecipeBodyNestedCall, RecipeBodyOperand, RecipeBodyRefArm, ShallowArraySpare,
         RecipeBodyManagedArray, RecipeBodyManagedProduct, RecipeManagedClaim, RecipeBodyMake, RecipeBodyOfferField, RecipeBodyRawTarget, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyCompare, RecipeBodyFitCase, RecipeBodyExtentReturn, RecipeBodyEnd },
 };
-using "./GenericTypes.cod" { ConcreteMembers, Products, ArrayMembers, TypeKeys, TypeKey, MemberFields, satisfies_member_bound, append_specialization_term,
+using "./GenericTypes.cod" { ConcreteMembers, Products, ArrayMembers, TypeKeys, TypeKey, MemberFields, find_member_field, satisfies_member_bound, append_specialization_term,
     TypeCategory { UnknownType, BitsNominal, NonBitsNominal, ScalarType, ConcreteArrayType, ConcreteProductType }, matches_member_application };
 using "./NameResolution.cod" { source_aggregate_formal, source_call_scalar, source_place_scalar, declares_fixed_loan, named_override,
     checked_direct_invocation, selected_indexed_call, selected_indexed_transfer, selected_index_destination,
@@ -15911,7 +15911,11 @@ func stage_nested_recipe(rows:const ModuleInterfaces in I, count:UInt64, members
         };
         _ -> { return false }
     };
-    if (header == (no_node()):InterfaceRow || receiver >= site) return false;
+    if (header == (no_node()):InterfaceRow || receiver >= site || site + 1:UInt64 >= parent.past) return false;
+    val field <- case rows[(site + 1:UInt64):InterfaceRow].payload of {
+        RecipeBodyOperand { val field <-, } -> field;
+        _ -> no_node()
+    };
     ref type_end = make UInt64 { no_node() };
     val array <- selected_generic_member(rows, parent.first, parent.past, receiver, members.products, members.arrays,
         members.arguments, parent.argument_first, parent.arity, count, true, type_end);
@@ -15919,7 +15923,15 @@ func stage_nested_recipe(rows:const ModuleInterfaces in I, count:UInt64, members
     if (array == no_node()) {
         product <- selected_generic_member(rows, parent.first, parent.past, receiver, members.products, members.arrays,
             members.arguments, parent.argument_first, parent.arity, count, false, type_end);
-        if (product == no_node()) return false
+        if (product == no_node()) return false;
+        if (field != no_node()) {
+            val selected <- find_member_field(members.fields, members.products[product].first_field, field);
+            if (selected == no_node() || members.fields[selected].mode != ValueFormal ||
+                members.fields[selected].target.category != ConcreteProductType) return false;
+            (product <- members.fields[selected].target.identity):void
+        }
+    } else {
+        if (field != no_node()) return false
     };
     ref actual = make TypeKey {
         category <- if (array == no_node()) { ConcreteProductType } else { ConcreteArrayType };
@@ -15950,7 +15962,7 @@ func stage_nested_recipe(rows:const ModuleInterfaces in I, count:UInt64, members
         result <- no_node(); null_return <- no_node(); body <- no_node(); exit <- UnprovedMethodBody; function_form <- false
     };
     if (!generic_call_signature(rows, method, past, signature) || signature.here_formal != no_node() || signature.exit != FieldOperationsBody ||
-        signature.body == no_node() || !signature.function_form || signature.formal_count > 4:UInt64 ||
+        signature.body == no_node() || !signature.function_form || signature.formal_count > 5:UInt64 ||
         signature.body - first >= no_node() - capacity) return false;
     val promises <- case rows[header].payload of {
         GenericCallable { val first_promise <-, } -> first_promise;
@@ -16011,7 +16023,6 @@ func collect_body_dependencies(rows:const ModuleInterfaces in I, published:UInt6
             _ -> 0:UInt64
         };
         if (claims != 0:UInt64) {
-            if (parent.local) return false;
             if (claims >= past - row || claims > managed.size - next) return false;
             claim_first <- row + 1:UInt64;
             claim_past <- claim_first + claims;
@@ -16042,7 +16053,7 @@ func collect_body_dependencies(rows:const ModuleInterfaces in I, published:UInt6
                     requests[child] <- make GenericBodyRequest {
                         site <- parent.site; first <- claim_recipe.first; body <- claim_recipe.body;
                         past <- claim_recipe.past; argument_first <- target_arguments; arity <- target_arity;
-                        argument <- no_node(); local <- false; fitted <- true; inherited <- false; dependency_first <- 0:UInt64;
+                        argument <- no_node(); local <- parent.local; fitted <- true; inherited <- false; dependency_first <- 0:UInt64;
                         dependency_past <- 0:UInt64; representative <- no_node();
                         owners_first <- 0:UInt64; owners_past <- 0:UInt64
                     };

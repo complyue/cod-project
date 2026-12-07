@@ -7434,7 +7434,19 @@ func prepare_generic_call_argument(code:NativeCommands in C, plan:NativePlan in 
     where {owner C, owner P, owner R, const owner F, const owner A, owner B} {
     val target <- lower_generic_place(code, plan, state, frame, argument.place);
     val controller <- generic_controller(frame, argument.place.owner_formal);
-    prepared.word <- if (argument.locator) { generic_reference(code, plan, state, target, controller, true) } else { target };
+    if (argument.abstract_selection) {
+        if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+        val width <- new_slot(plan);
+        command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
+        val selection <- new_slot(plan);
+        emit(code, plan, allocate_words(), selection, 2:UInt64);
+        copy_abstract_selection(code, plan, state, target, selection, width);
+        (prepared.word <- selection):void
+    } else {
+        (prepared.word <- if (argument.locator) {
+            generic_reference(code, plan, state, target, controller, true)
+        } else { target }):void
+    };
     prepared.view <- no_node();
     if (argument.pass_owner) {
         prepared.view <- new_slot(plan);

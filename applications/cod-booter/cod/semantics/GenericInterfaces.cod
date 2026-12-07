@@ -1326,7 +1326,9 @@ func append_recipe_call(source:const SourceBytes in S, nodes:const ExprNodes in 
     selected:const SelectedExports in E, work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W,
     expression:UInt64, allow_nested:bool) -> bool
     where {const owner S, const owner N, const owner B, const owner E, const owner L, owner I, owner W} {
-    val at <- ungrouped(nodes, writer.revision, writer.used, expression);
+    val written <- ungrouped(nodes, writer.revision, writer.used, expression);
+    val discarded <- discarded_operand(nodes, writer, written);
+    val at <- if (discarded == no_node()) { written } else { discarded };
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
     if (inspect_invocation(nodes, writer.revision, writer.used, at, call) != OrdinaryInvocation ||
         call.callee >= writer.used) return false;
@@ -1354,16 +1356,18 @@ func append_recipe_call(source:const SourceBytes in S, nodes:const ExprNodes in 
     val arity <- 0:UInt64;
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
     ref receiver = make BodyPlaceSites { binding <- no_node(); field <- no_node() };
+    val boolean <- OtherBooleanSyntax;
     if (generic && (argument == no_node() ||
         inspect_sequence_entry(nodes, writer.revision, writer.used, argument, entry) != ArgumentSequence ||
-        !body_place(source, nodes, names, work, writer, entry.item, receiver) || receiver.field != no_node()))
+        !body_place(source, nodes, names, work, writer, entry.item, receiver)))
         return false;
     for (unused in 0:UInt64 .. writer.used) {
         if (argument == no_node()) {
             if (generic) {
                 if (writer.dependency_sites == no_node() - 1:UInt64) return false;
                 interfaces[header:InterfaceRow].payload <- make RecipeBodyNestedCall {
-                    module <- module; family <- identity; arity <- arity; receiver <- receiver.binding
+                    module <- module; family <- identity; arity <- arity; receiver <- receiver.binding;
+                    discarded <- discarded != no_node()
                 };
                 (writer.dependency_sites <- writer.dependency_sites + 1:UInt64):void
             } else {
@@ -1374,10 +1378,16 @@ func append_recipe_call(source:const SourceBytes in S, nodes:const ExprNodes in 
             return true
         };
         if (checked_ref_argument(nodes, argument) ||
-            inspect_sequence_entry(nodes, writer.revision, writer.used, argument, entry) != ArgumentSequence ||
-            (!append_body_operand(source, nodes, names, work, interfaces, writer, entry.item) &&
-                (!generic || !append_recipe_call(source, nodes, names, selected, work, interfaces, writer, entry.item, false))))
-            return false;
+            inspect_sequence_entry(nodes, writer.revision, writer.used, argument, entry) != ArgumentSequence) return false;
+        boolean <- if (generic) { boolean_literal(nodes, writer.used, entry.item) } else { OtherBooleanSyntax };
+        if (boolean != OtherBooleanSyntax) {
+            if (!append_recipe(interfaces, writer, entry.item, 0:UInt64, 0:UInt64,
+                make RecipeBodyBoolean { value <- boolean == LiteralTrue })) return false
+        } else {
+            if (!append_body_operand(source, nodes, names, work, interfaces, writer, entry.item) &&
+                (!generic || !append_recipe_call(source, nodes, names, selected, work, interfaces, writer, entry.item, false)))
+                return false
+        };
         arity <- arity + 1:UInt64;
         (argument <- work[argument].next):void
     };
