@@ -2,9 +2,11 @@
 
 <a id="collections-and-builtin-containers"></a>
 
-Design revision 64 · 2026-12-06 · Source design draft
+Design revision 65 · 2026-12-07 · Source design draft
 
 ## Design authority
+
+R65 **continues** r64 and [P-877](DesignAuthorityRegistry.md#p-877). The bundled [`subpath(component)`](#parsing-and-using-a-path-component) function forms a single usable step under the existing path result and exception ownership rules. [Interface review](../CHANGELOG.md#k-single-component-subpath-20261207)
 
 R64 **continues** r63/[P-881](DesignAuthorityRegistry.md#p-881) with the [deque placement cast](#bootstrap-linked-deque) for a caller whose owner has no manager root. [User clarification](../CHANGELOG.md#h-noreuse-placement-cast-20261206)
 
@@ -205,7 +207,9 @@ The bundled free function `os/path.parse_component(text)` takes a readonly `Stri
 
 `InvalidPathComponent { spelling, reason, byte_offset }` exposes three readonly fields. `spelling` is the complete original `String`. `reason` identifies the violated component rule. `byte_offset` is a zero-based `UInt64` position in the original UTF-8 encoding. On POSIX the reasons are `EmptyComponent`, `ContainsSeparator` for `/`, and `ContainsNul` for U+0000. Empty input reports position zero, where a component was expected. For nonempty input the first offending byte in written order determines the reason and position.
 
-The first operation that requires a usable path step, such as forming a `SubPath` from the component, raises the library’s checked `InvalidPathComponentException` for the invalid alternative. It does so before producing the path or submitting it to the OS. The exception retains the spelling, reason and position under ordinary exception ownership. Its diagnostic identifies the attempted operation, describes the violated rule, gives the byte offset and quotes the spelling with control characters escaped. For example, `parse_component("图/out")` returns `InvalidPathComponent` with reason `ContainsSeparator` and offset 3. Attempting to use `parse_component("a\0b")` as a step reports the NUL at byte 1 and displays the trailing `b`. A caller can inspect either result without triggering the exception. Once a valid `SubPath` is formed, the existing join and lookup contracts apply. [Exception object owners](ExceptionControl.md#exception-object-owners-and-release)
+The bundled free function `subpath(component)` takes a readonly `PathComponent` and forms a single relative step. It returns an immutable `SubPath` in the caller’s full lexical scope. The result remains usable after the input owner ends. `CurrentDir` contributes `.`, `ParentDir` contributes `..`, and `PathName` contributes its spelling unchanged. For example, the package probe can form `project / subpath(parse_component(".cod"))`. Both forming the step and joining it are I/O-free.
+
+The first operation that requires a usable path step raises the library’s checked `InvalidPathComponentException` for the invalid alternative. Thus `subpath(component)` declares `throws InvalidPathComponentException` and raises it before publishing a result or looking up a path. The exception retains the spelling, reason and position under ordinary exception ownership. Its diagnostic identifies the attempted operation, describes the violated rule, gives the byte offset and quotes the spelling with control characters escaped. For example, `parse_component("图/out")` returns `InvalidPathComponent` with reason `ContainsSeparator` and offset 3. Attempting to use `parse_component("a\0b")` as a step reports the NUL at byte 1 and displays the trailing `b`. A caller can inspect either result without triggering the exception. Once a valid `SubPath` is formed, the existing join and lookup contracts apply. [Exception object owners](ExceptionControl.md#exception-object-owners-and-release)
 
 ## Workloads for the collection design
 

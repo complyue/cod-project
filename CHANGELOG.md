@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07 — Form a one-step SubPath from a parsed component
+
+<a id="k-single-component-subpath-20261207"></a>
+**K-SINGLE-COMPONENT-SUBPATH-20261207.** Design selected the bundled free function `subpath(component)` for the first path use in [P-877](design/DesignAuthorityRegistry.md#p-877). This implements the [user’s parsing and use distinction](#h-invalid-path-component-20261206). A valid step is an immutable caller-owned result usable with the [existing slash methods](https://github.com/complyue/cod-project/blob/7b1a6ae679d36d450cb7c8a254b68061f4a7046e/cod/library/os/path/__modu__.cod#L145-L182). The invalid alternative raises the checked path-component exception before lookup. [Path contract](design/CollectionsAndBuiltinContainers.md#parsing-and-using-a-path-component)
+
 ## 2026-12-07 — Reuse the validated spelling across package probes
 
 <a id="k-package-suffix-consumers-20261207"></a>
