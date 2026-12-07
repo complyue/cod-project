@@ -53,8 +53,8 @@ inline const CheckedSchema &exception_payload_schema(const CheckedProgram &progr
     const bool direct = field.storage == PlaceKind::value;
     const bool regional_edge = !direct && (scalar_type(field.type) ||
         (field.type.kind == Type::product && !program.builder_type(field.type)));
-    if (!regional_edge && !(direct && program.bits_payload(field.type)))
-      implementation_gap(field.source->at, "exception payload field outside the inline bits or same-owner reference profile");
+    if (!regional_edge && !field.direct_text_place() && !(direct && program.bits_payload(field.type)))
+      implementation_gap(field.source->at, "exception payload field outside the inline bits, String or same-owner reference profile");
   }
   return schema;
 }

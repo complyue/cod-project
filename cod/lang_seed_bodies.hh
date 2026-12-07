@@ -527,7 +527,7 @@ class BodyExtraction {
 
     std::optional<OwnerPlacement> owner_placement(size_t owner) const {
       if (!owner) return OwnerPlacement::lexical;
-      if (region_controller(owner) || frame.exception_backings.contains(owner))
+      if (owner == exception_construction_owner || region_controller(owner) || frame.exception_backings.contains(owner))
         return OwnerPlacement::region;
       if (const auto found = placements.find(owner); found != placements.end()) return found->second;
       // An outlined input may retain its supplier's full lexical owner.
@@ -554,6 +554,7 @@ class BodyExtraction {
 
     std::optional<Allocator> allocator_for(size_t owner) const {
       if (!owner) return Allocator{Allocator::lexical};
+      if (owner == exception_construction_owner) return Allocator{Allocator::exception_construction};
       if (const auto place = region_controller(owner)) {
         if (!storage[*place].read_only) return Allocator{Allocator::region, *place};
         return {};
@@ -4526,6 +4527,8 @@ class BodyExtraction {
       const auto &[type, destination_owner, field] = target;
       const auto preparation = CheckedArgument::ReferencePreparation::direct;
       CheckedOperation op;
+      if (expr.kind == Kind::field && !expr.binding.empty())
+        op.argument_sources.emplace(std::initializer_list<const Expression *>{&expr, expr.children.back().get()});
       op.arguments = {{field ? ArgumentMode::borrowed_ptr : ArgumentMode::borrowed_ref, type, field, {}, preparation},
                       {ArgumentMode::borrowed_ref, source.type, false, {}, preparation}};
       if (source.type == Type::never) {
@@ -8558,12 +8561,18 @@ class BodyExtraction {
 
       if (!schema || initializer) return finish(true);
       const auto fields = product_initializers(*schema, expr);
+      std::set<size_t> supplied;
       for (size_t i = 0; i < fields.size(); ++i) {
         const auto ordinal = fields[i];
-        if (!bind_product_field(*expr.initializer_items()[i], schema->fields[ordinal], ordinal, placement, binding))
-          return finish(false);
+        const auto &item = *expr.initializer_items()[i];
+        const auto &field = schema->fields[ordinal];
+        const bool first = supplied.insert(ordinal).second;
+        if (field.direct_text_place()) {
+          expect(first || !readonly_field(field), item.at, "a readonly exception field is initialized twice");
+          if (!bind_text_field(item, exception_construction_owner, first, binding, ordinal)) return finish(false);
+        } else if (!bind_product_field(item, field, ordinal, placement, binding)) return finish(false);
       }
-      require_field_coverage(expr, std::set(fields.begin(), fields.end()).size() == schema->fields.size(),
+      require_field_coverage(expr, supplied.size() == schema->fields.size(),
                              "seed needs a complete exception payload", binding);
       return finish(true);
     }
@@ -8915,6 +8924,7 @@ class BodyExtraction {
       op.operand_type = base.type;
       op.product_field = index;
       op.exception_owner = base.exception_owner;
+      op.regional_storage = member.direct_text_place();
       op.read_only = base.read_only || (member.stores_target() ? member.readonly_target() : readonly_field(member));
       op.view = op.indexed_target = true;
       op.fixed_binding = base.read_only || member.source->fixed_binding;
