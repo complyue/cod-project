@@ -3605,6 +3605,16 @@ func check_product_construction(source:const SourceBytes in S, nodes:const ExprN
     return invalid_operand_tree();
 }
 
+export func check_exception_scalar_initializer(facts:const OperandFacts in F, input:UInt64,
+    type:const DeclaredType in T) -> UInt8 where {const owner F, const owner T} {
+    if (type.kind == enum_type()) {
+        if (facts[input].kind != scalar_enum() || facts[input].identity_module != type.defining_module ||
+            facts[input].identity != type.identity) return incompatible_enum_type();
+        return 0:UInt8
+    };
+    return bits_operand_diagnostic(facts[input].kind, declared_scalar(type.kind))
+}
+
 func check_caught_field(nodes:const ExprNodes in N, names:const NameBindings in B,
     facts:OperandFacts in F,
                          fields:const CaughtFieldUses in X, at:UInt64, receiver:UInt64, used:UInt64,
@@ -3615,13 +3625,17 @@ func check_caught_field(nodes:const ExprNodes in N, names:const NameBindings in 
     if (name_syntax(nodes, used, name) != OrdinaryName || names[name].kind != exception_binding())
         return unknown_exception_field();
     return case fields[at] of {
-        (CaughtField { val binding <- binding, val nominal <- nominal, val kind <- kind, val
+        (CaughtField { val binding <- binding, val nominal <- nominal, val value_type <-, val
             readonly <- readonly, }) -> {
             if (names[name].declaration != binding ||
                 facts[receiver].identity_module != nominal.defining_module ||
                 facts[receiver].identity != nominal.declaration) return unknown_exception_field();
-            if (kind == builtin_u32() && !source_only) return unsupported_narrow_execution();
-            set_result(facts, at, declared_scalar(kind));
+            if (value_type.kind == builtin_string()) return unknown_exception_field();
+            if (value_type.kind == builtin_u32() && !source_only) return unsupported_narrow_execution();
+            if (value_type.kind == enum_type()) {
+                set_fact(facts, at, scalar_enum(), independent_value(), no_node(), value_type.identity, 0:UInt8);
+                (facts[at].identity_module <- value_type.defining_module):void
+            } else { set_result(facts, at, declared_scalar(value_type.kind)) };
             facts[at].target_readonly <- if (readonly) { 1:UInt8 } else { 0:UInt8 };
             return 0:UInt8
         };

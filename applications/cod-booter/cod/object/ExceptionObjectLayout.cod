@@ -1,8 +1,8 @@
-using "./../semantics/NameResolution.cod" record_type;
+using "./../semantics/NameResolution.cod" { record_type, builtin_string };
 using "./../syntax/ParserStorage.cod" { no_node, ExprNodes, CatchSites, inspect_catch_binding };
 using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow,
-    ModuleInterfaces, find_interface, AggregateStorage { CLayoutBitsRecord },
+    ModuleInterfaces, find_interface,
     ExceptionSchema { OrdinarySchema }, InterfacePayload { CheckedExceptionFields },
 };
 using "./../semantics/ExceptionTypes.cod" exception_payload_width;
@@ -42,7 +42,6 @@ func exception_category(rows:const ModuleInterfaces in I, header:UInt64, graph_h
     # High categories encode fatal arithmetic and boundary failures.
     if (graph_header >= no_node() - (256:UInt64 + 4:UInt64) ||
         rows[header:InterfaceRow].interface_kind != record_type() ||
-        rows[header:InterfaceRow].aggregate_storage != CLayoutBitsRecord ||
         rows[header:InterfaceRow].exception_schema == (OrdinarySchema:ExceptionSchema)) return no_node();
     return case rows[header:InterfaceRow].payload of {
         CheckedExceptionFields -> graph_header + 256:UInt64;
@@ -202,11 +201,11 @@ export func prepare_object_exceptions(nodes:const ExprNodes in N, facts:const Op
         };
         if (at < fields.size) {
             case fields[at] of {
-                CaughtField { val binding <-, val receiver <-, val nominal <-, val ordinal <-, val kind <-, } -> {
+                CaughtField { val binding <-, val receiver <-, val nominal <-, val ordinal <-, val value_type <-, } -> {
                     if (receiver >= at || binding >= at || completion[binding].supplied_body != completion[at].supplied_body ||
                         !describe_exception_object(published, prefix, staged, staged_count, module,
                         nominal.defining_module, nominal.declaration, ordinal, unretained, layout) ||
-                        layout.width != exception_payload_width(kind)) return at;
+                        value_type.kind == builtin_string() || layout.width != exception_payload_width(value_type.kind)) return at;
                     operations[receiver] <- make ObjectExceptionReceiver {};
                     if (facts[at].reception == borrowed_ref()) {
                         (operations[at] <- make ObjectExceptionPlace {

@@ -1157,7 +1157,7 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
         names[name].kind == record_type() && names[name].declaration == record) {
         selected_exception_parent(names, selected, declaration.parent_type)
     } else { OrdinarySchema };
-    val object_exception_fields <- classification != (OrdinarySchema:ExceptionSchema) && storage == CLayoutBitsRecord;
+    val object_exception_fields <- classification != (OrdinarySchema:ExceptionSchema) && storage != UnprovedAggregate;
     val raw_target <- false;
     val closed_reference <- false;
     val abstract_parent <- declaration.parent_type;
