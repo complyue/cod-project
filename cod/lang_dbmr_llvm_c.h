@@ -28,13 +28,14 @@ typedef struct cod_llvm_dbmr_member {
 /* Both compilers supply completed geometry and defining names. Array indices
    are root-local ordinals assigned by discovery in declaration field order. */
 typedef struct cod_llvm_dbmr_shape {
-  char kind; /* R root, P product, E enum, S scalar, N numeric brand, O opaque brand. */
+  char kind; /* R root, P product, E enum, S scalar, N numeric brand, O opaque brand, A array. */
   bool backed;
   uint64_t bytes, alignment;
   cod_llvm_dbmr_text module, name, backing;
   const cod_llvm_dbmr_field *fields;
   const cod_llvm_dbmr_member *members; /* Ordered by spelling. */
   size_t count;
+  size_t axis, element; /* A: ordinals of the index and inline element types. */
 } cod_llvm_dbmr_shape;
 
 typedef struct cod_llvm_dbmr_encoding {
@@ -92,9 +93,15 @@ static inline bool cod_llvm_dbmr_valid_shapes(const cod_llvm_dbmr_shape *shapes,
         if (field->target >= count || field->offset > shape->bytes) return false;
         if (field->storage != 'V' && field->storage != 'R' && field->storage != 'P') return false;
         if (field->storage != 'V' && !shape->backed) return false;
+        if (field->storage == 'V' && shapes[field->target].kind == 'A') return false;
         const uint64_t bytes = field->storage == 'V' ? shapes[field->target].bytes : width / 8;
         if (bytes > shape->bytes - field->offset) return false;
       }
+    } else if (shape->kind == 'A') {
+      if (!shape->backed || shape->count || shape->axis >= count || shape->element >= count ||
+          shape->bytes < 2 * sizeof(uint64_t) || shape->alignment < sizeof(uint64_t)) return false;
+      const cod_llvm_dbmr_shape *element = &shapes[shape->element];
+      if (element->kind != 'S' || !element->bytes || element->alignment > shape->alignment) return false;
     } else if (shape->kind == 'E') {
       if (!shape->bytes || shape->bytes > 8 || (shape->bytes & (shape->bytes - 1)) ||
           (shape->count && !shape->members)) return false;
@@ -135,6 +142,11 @@ static inline void cod_llvm_dbmr_encode(cod_llvm_dbmr_encoding *out, LLVMModuleR
         cod_llvm_dbmr_word(out, field->offset);
         cod_llvm_dbmr_word(out, field->target);
       }
+    } else if (shape->kind == 'A') {
+      cod_llvm_dbmr_string(out, shape->module);
+      cod_llvm_dbmr_string(out, shape->name);
+      cod_llvm_dbmr_word(out, shape->axis);
+      cod_llvm_dbmr_word(out, shape->element);
     } else if (shape->kind == 'E') {
       cod_llvm_dbmr_string(out, shape->module);
       cod_llvm_dbmr_string(out, shape->name);
@@ -180,6 +192,33 @@ static inline void cod_llvm_dbmr_visit_enum(LLVMBuilderRef b, LLVMContextRef con
   }
   LLVMBuildRet(b, LLVMBuildSelect(b, valid, LLVMConstNull(word),
       LLVMConstInt(word, COD_RUNTIME_REGION_INVALID, false), ""));
+}
+
+static inline void cod_llvm_dbmr_visit_array(LLVMBuilderRef b, LLVMContextRef context, LLVMValueRef visit,
+    const cod_llvm_dbmr_shape *shape, const cod_llvm_dbmr_shape *element, size_t ordinal, LLVMValueRef check) {
+  LLVMTypeRef word = LLVMInt64TypeInContext(context);
+  LLVMTypeRef ptr = LLVMPointerTypeInContext(context, 0);
+  LLVMValueRef walk = LLVMGetParam(visit, 0), object = LLVMGetParam(visit, 1), base = LLVMGetParam(visit, 2);
+  LLVMValueRef inline_slot = LLVMConstInt(word, 1, false);
+  LLVMValueRef inline_address = LLVMBuildGEP2(b, word, object, &inline_slot, 1, "");
+  LLVMValueRef displacement = cod_llvm_dbmr_read(b, word, inline_address);
+  LLVMValueRef count = cod_llvm_dbmr_read(b, word, object);
+  LLVMValueRef prefix = LLVMConstInt(word, shape->bytes, false);
+  LLVMValueRef limit = LLVMConstInt(word, (PTRDIFF_MAX - shape->bytes) / element->bytes, false);
+  LLVMValueRef inline_payload = LLVMBuildICmp(b, LLVMIntEQ, displacement, prefix, "");
+  LLVMValueRef count_fits = LLVMBuildICmp(b, LLVMIntULE, count, limit, "");
+  LLVMBasicBlockRef measure = LLVMAppendBasicBlockInContext(context, visit, "extent");
+  LLVMBasicBlockRef invalid = LLVMAppendBasicBlockInContext(context, visit, "invalid");
+  LLVMBuildCondBr(b, LLVMBuildAnd(b, inline_payload, count_fits, ""), measure, invalid);
+  LLVMPositionBuilderAtEnd(b, invalid);
+  LLVMBuildRet(b, LLVMConstInt(word, COD_RUNTIME_REGION_INVALID, false));
+  LLVMPositionBuilderAtEnd(b, measure);
+  LLVMValueRef stride = LLVMConstInt(word, element->bytes, false);
+  LLVMValueRef bytes = LLVMBuildAdd(b, prefix, LLVMBuildMul(b, count, stride, ""), "");
+  // The count-derived span has no further obligations for scalar elements.
+  LLVMValueRef args[] = {walk, base, bytes, LLVMConstInt(word, shape->alignment, false),
+                          LLVMConstInt(word, ordinal, false), LLVMConstNull(ptr)};
+  LLVMBuildRet(b, LLVMBuildCall2(b, LLVMGlobalGetValueType(check), check, args, 6, ""));
 }
 
 static inline void cod_llvm_dbmr_visit_record(LLVMBuilderRef b, LLVMContextRef context, LLVMValueRef visit,
@@ -242,7 +281,7 @@ static inline LLVMValueRef cod_llvm_emit_dbmr_schema(LLVMModuleRef module, uint6
   LLVMTypeRef visitor_inputs[] = {ptr, ptr, word};
   LLVMTypeRef visitor_type = LLVMFunctionType(word, visitor_inputs, 3, false);
   for (size_t i = 0; i < count; ++i) {
-    if (!cod_llvm_dbmr_record(shapes[i].kind) && shapes[i].kind != 'E') continue;
+    if (!cod_llvm_dbmr_record(shapes[i].kind) && shapes[i].kind != 'E' && shapes[i].kind != 'A') continue;
     visits[i] = LLVMAddFunction(module, "cod.dbmr.visit", visitor_type);
     LLVMSetLinkage(visits[i], LLVMInternalLinkage);
   }
@@ -253,6 +292,8 @@ static inline LLVMValueRef cod_llvm_emit_dbmr_schema(LLVMModuleRef module, uint6
     if (!visits[i]) continue;
     LLVMPositionBuilderAtEnd(b, LLVMAppendBasicBlockInContext(context, visits[i], "entry"));
     if (shapes[i].kind == 'E') cod_llvm_dbmr_visit_enum(b, context, visits[i], &shapes[i]);
+    else if (shapes[i].kind == 'A')
+      cod_llvm_dbmr_visit_array(b, context, visits[i], &shapes[i], &shapes[shapes[i].element], i, check);
     else cod_llvm_dbmr_visit_record(b, context, visits[i], &shapes[i], shapes, visits, check, width);
   }
   LLVMTypeRef validator_inputs[] = {ptr, word, word, word};

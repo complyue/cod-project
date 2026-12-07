@@ -1909,9 +1909,19 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                     extent32 <- graph_target.size32; extent64 <- graph_target.size64
                 }):void
             };
-            StoredArrayField { val receiver <-, val record <-, val field <-, } -> {
-                if (!prepare_stored_array_projection(layouts, interfaces, published, record.defining_module,
-                    field, receiver, facts[at].owner, plans, at)) return at
+            StoredArrayField { val receiver <-, val owner_site <-, val record <-, val field <-, } -> {
+                if (record.kind == named_region_schema()) {
+                    if (!read_backed_field(record.defining_module, field, layouts, interfaces, published, root_field_layout) ||
+                        root_field_layout.size32 != 4:UInt64 || root_field_layout.size64 != 8:UInt64) return at;
+                    (plans[at] <- make ProjectRegionRoot {
+                        owner_site <- owner_site; offset32 <- root_field_layout.offset32;
+                        offset64 <- root_field_layout.offset64; scalar_bytes <- 0:UInt64;
+                        stored_extent <- 16:UInt64; extent32 <- 16:UInt64; extent64 <- 16:UInt64; polymorphic <- false
+                    }):void
+                } else {
+                    if (!prepare_stored_array_projection(layouts, interfaces, published, record.defining_module,
+                        field, receiver, facts[at].owner, plans, at)) return at
+                }
             };
             StoredExtentField { val receiver <-, val owner_site <-, val record <-, val field <-, val target <-, } -> {
                 offset <- stored_extent_offset(layouts, interfaces, published, field, record.defining_module, target.kind == builtin_void());

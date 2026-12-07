@@ -1574,13 +1574,20 @@ static bool cod_llvm_dbmr_shape_records(const cod_llvm_command_unit *unit, size_
   shape->count = (size_t)head.c;
   const bool record = cod_llvm_dbmr_record(shape->kind);
   const bool brand = cod_llvm_dbmr_brand(shape->kind);
+  const bool array = shape->kind == 'A';
   if (brand && (shape->count || shape->backed)) return false;
-  if (record || shape->kind == 'E' || brand) {
+  if (array && (shape->count || !shape->backed)) return false;
+  if (record || shape->kind == 'E' || brand || array) {
     if (*at == end) return false;
     cod_llvm_command definition = cod_llvm_word_record(unit->records, (*at)++);
-    if (definition.opcode != COD_LLVM_DBMR_DEFINITION || definition.c || definition.d ||
+    if (definition.opcode != COD_LLVM_DBMR_DEFINITION || definition.d ||
         !cod_llvm_dbmr_literal(unit, definition.a, &shape->module)) return false;
-    if (shape->kind == 'E' || brand) {
+    if (array) {
+      if (definition.b >= count || definition.c >= count) return false;
+      shape->axis = (size_t)definition.b;
+      shape->element = (size_t)definition.c;
+    } else if (definition.c) return false;
+    else if (shape->kind == 'E' || brand) {
       if (!cod_llvm_dbmr_scalar_name(unit, definition.b, &shape->backing)) return false;
       shape->members = members;
     } else {
