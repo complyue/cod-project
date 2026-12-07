@@ -40,6 +40,7 @@ using "./../graph/ModuleExportStorage.cod" {
         RecipeOwner, RecipeFormal, RecipeHereFormal, RecipeHereOffer, RecipeResult, RecipeReturnNull, RecipeBodyLoanCall, RecipeBodyFamilyCall, RecipeBodyNestedCall, RecipeBodyOperand, RecipeBodyRefArm, RecipeBodyRetain, ShallowArraySpare,
         RecipeBodyManagedArray, RecipeBodyManagedProduct, RecipeManagedClaim, RecipeBodyMake, RecipeBodyOfferField, RecipeBodyRawTarget, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyCompare, RecipeBodyFitCase, RecipeBodyExtentReturn, RecipeBodyEnd },
 };
+using "./../graph/ModuleExportStorage.cod" ReceiverImportCheck { TextPredecessorReady };
 using "./GenericTypes.cod" { ConcreteMembers, Products, ArrayMembers, TypeKeys, TypeKey, MemberFields, find_member_field, satisfies_member_bound, append_specialization_term,
     TypeCategory { UnknownType, BitsNominal, NonBitsNominal, ScalarType, ConcreteArrayType, ConcreteProductType }, matches_member_application };
 using "./NameResolution.cod" { source_aggregate_formal, source_call_scalar, source_place_scalar, declares_fixed_loan, named_override, generic_extension,
@@ -178,7 +179,8 @@ using "./../graph/ModuleExports.cod" {
     exception_root_identity, exception_type_export, index_out_of_bounds_identity, text_size_export, text_byte_export,
     text_slice_export, builder_append_export, lexical_result_export,
     workspace_limit_export, lookup_failure_export, raise_lookup_io_export, io_exception_identity, out_of_memory_identity,
-        callable_export, ordinary_callable_shape, array_slot_callable_shape, enum_export, array_export, nominal_exception_export,
+        callable_export, ordinary_callable_shape, array_slot_callable_shape, source_text_family_shape,
+        enum_export, array_export, nominal_exception_export,
     generic_callable_export,
 };
 using "./../graph/ModuleExportStorage.cod" {
@@ -8766,6 +8768,9 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         if (source_only && required == no_node()) { (required <- at):void };
         return true
     };
+    if (names[callee].kind == callable_binding() && names[callee].declaration < used &&
+        links[names[callee].declaration].receiver_import == TextPredecessorReady)
+        return operand_problem(report, at, unsupported_imported_call());
     if (names[callee].kind != ordinary_selection()) return true;
     val site <- names[callee].declaration;
     if (selected[site:AstRow].kind != callable_export()) return true;
@@ -8778,7 +8783,8 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         return prepare_named_value_use(nodes, names, selected, links, contracts, supplied, visits,
             visit_count, interface_count, used, revision, source_only, at, site, callee, required, report);
     val slot_call <- selected[site:AstRow].shape == array_slot_callable_shape();
-    if (!slot_call && selected[site:AstRow].shape != ordinary_callable_shape()) return true;
+    if (!slot_call && selected[site:AstRow].shape != ordinary_callable_shape() &&
+        selected[site:AstRow].shape != source_text_family_shape()) return true;
     val obligation <- selected[site:AstRow].checked != 0:UInt8;
     val origin_module <- selected[site:AstRow].origin_module;
     val header <- find_interface(contracts, interface_count, origin_module, selected[site:AstRow].identity);
@@ -9083,19 +9089,13 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         return true
     };
     if (header != (no_node()):InterfaceRow && contracts[header].interface_kind == source_text_family_interface()) {
-        if (obligation || !direct_source_using(nodes, selection, used, revision))
+        if (obligation || !direct_source_using(nodes, selection, used, revision) ||
+            !matches_source_call(views, selected[site:AstRow].checked_resource, revision, selection,
+                selected[site:AstRow].selection_row, publisher, origin_module, selected[site:AstRow].identity))
             return source_only || operand_problem(report, at, unproved_call_target());
         val text_family_past <- source_text_family_past(contracts, interface_count, visits, visit_count, header_index, origin_module);
         if (text_family_past == no_node()) return source_only || operand_problem(report, at, unproved_call_target());
-        val text_context <- if (source_only) {
-            matches_source_call(views, selected[site:AstRow].checked_resource, revision, selection,
-                selected[site:AstRow].selection_row, publisher, origin_module, selected[site:AstRow].identity)
-        } else {
-            matches_object_call(views, selected[site:AstRow].checked_resource, revision, selection,
-                selected[site:AstRow].selection_row, publisher, origin_module, selected[site:AstRow].identity,
-                contracts[header + 1:UInt64].native_function)
-        };
-        if (!text_context)
+        if (!source_only && contracts[header + 1:UInt64].native_function == no_node())
             return operand_problem(report, at, unproved_call_target());
         supplied[at] <- make ImportedSourceTextCall { family <- header_index; first <- header_index + 1:UInt64; past <- text_family_past };
         if (required == no_node()) { (required <- at):void };
@@ -17192,13 +17192,12 @@ func check_imported_source_text(nodes:const ExprNodes in N, names:const NameBind
         return 0:UInt8
     };
     val method <- no_node();
-    val module <- interfaces[family:InterfaceRow].defining_module;
     val kind <- 0:UInt8;
     val matches <- false;
     val row_ok <- false;
     for (row in family + 1:UInt64 .. past) {
         kind <- interfaces[row:InterfaceRow].value_kind;
-        if (interfaces[row:InterfaceRow].defining_module != module || interfaces[row:InterfaceRow].declaration == no_node() ||
+        if (interfaces[row:InterfaceRow].defining_module == 0:UInt64 || interfaces[row:InterfaceRow].declaration == no_node() ||
             interfaces[row:InterfaceRow].entry_count != 0:UInt64 || interfaces[row:InterfaceRow].result_kind != builtin_void() ||
             (kind != builtin_string() && kind != lexical_builder_type() && kind != builtin_u64() && kind != nominal_exception_export()))
             return unsupported_imported_call();

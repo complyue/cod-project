@@ -117,7 +117,10 @@ export data CallableUseProof =
         ordinal:UInt64,
     };
 export array CallableUseProofs[UInt64]:CallableUseProof;
-export enum ReceiverImportCheck:UInt8 { NoReceiverCallables, ReceiverCallablesReady, OtherReceiverResource, NamedPredecessorReady, GenericPredecessorReady, }
+export enum ReceiverImportCheck:UInt8 {
+    NoReceiverCallables, ReceiverCallablesReady, OtherReceiverResource,
+    NamedPredecessorReady, GenericPredecessorReady, TextPredecessorReady,
+}
 
 export func checked_callable_context(proof:const CallableUseProofs in F, row:UInt64, revision:UInt64)
     -> UInt64 where {const owner F} {
@@ -173,6 +176,7 @@ export data OperatorOperand {
 
 export data InterfacePayload =
     NoInterfacePayload {} |
+    ExtensibleTextFamily {} |
     ScalarIncomingNeed { module:UInt64, identity:UInt64, command_default:bool, } |
     CheckedTextReceiver {
         symbol_module:UInt64, symbol_identity:UInt64, receiver_module:UInt64, receiver_identity:UInt64,

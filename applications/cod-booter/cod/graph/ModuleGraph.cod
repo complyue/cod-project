@@ -223,7 +223,7 @@ using "./../semantics" { check_module_operands, check_module_completion };
 using "./../object" { first_c_storage_operation, native_unsupported, command_workspace_unavailable };
 using "./ScalarObjectProof.cod" {
     primitive_definition_namespace, primitive_receiver_namespace, mark_scalar_bodies,
-    ObjectPrefixes, prepare_callable_uses, publish_callable_views, mark_receiver_independent_bodies
+    ObjectPrefixes, prepare_callable_uses, publish_callable_views, publish_source_text_views, mark_receiver_independent_bodies
 }
 using "./../CompilerStatus.cod" CompilerStatus {
     Complete, Rejected, FormUnsupported, LoweringFailed, ScratchFailed, SourceOpenFailed, DiagnosticsIncomplete
@@ -3233,7 +3233,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         }
     };
     val interfaces <- if (loan_prefix == no_node()) { no_node() } else {
-        publish_interfaces(nodes, names, selected, work, views, routines, used, revision, publication.module_identity,
+        publish_interfaces(nodes, names, selected, work, views, routines, published_interfaces, interface_count,
+            used, revision, publication.module_identity,
             loan_prefix, loan_prefix != named_prefix, object_base, staged_interfaces, interface_report)
     };
     if (interface_report.diagnostic != 0:UInt8) {
@@ -3280,6 +3281,10 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     if (!native && interfaces != no_node() && !mark_literal_source_bodies(views, staged, named_count,
         staged_interfaces, interfaces, publication.module_identity, used)) return ScratchFailed;
+    if (interfaces != no_node()) {
+        publish_source_text_views(nodes, names, selected, facts, staged, named_count,
+            publication.module_identity, staged_interfaces, loan_prefix, interfaces, used, revision)
+    };
     if (interfaces != no_node() && checked_used != 0:UInt64) {
         if (!native) {
             # One selected spelling can supply a public row and an own-binding row.

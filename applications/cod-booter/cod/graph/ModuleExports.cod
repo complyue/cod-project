@@ -351,6 +351,7 @@ export func ordinary_callable_shape() -> UInt8 { return 1:UInt8; }
 export func array_slot_callable_shape() -> UInt8 { return 2:UInt8; }
 export func arithmetic_family_shape() -> UInt8 { return 3:UInt8; }
 export func named_value_family_shape() -> UInt8 { return 4:UInt8; }
+export func source_text_family_shape() -> UInt8 { return 5:UInt8; }
 export func numeric_record_shape() -> UInt8 { return 2:UInt8; }
 
 export func aggregate_export_shape(storage:AggregateStorage, numeric:bool) -> UInt8 {
@@ -431,6 +432,7 @@ func selection_profile(mode:ModuleSelectionMode, kind:UInt8, shape:UInt8, member
         kind != nominal_exception_export() && kind != generic_callable_export() &&
         !(named_procedure && kind == symbol_export() && shape == niladic_void_procedure_symbol_shape()) &&
         !(kind == callable_export() && (shape == arithmetic_family_shape() || shape == named_value_family_shape() ||
+            shape == source_text_family_shape() ||
             (declarations_only && shape == ordinary_callable_shape()))))
         return unproved_import_interpretation();
     if (members != no_node() && kind != enum_export() && kind != sum_export())
@@ -975,7 +977,7 @@ export func permits_module_family_extension(selections:const CheckedSelections i
             val shape <- shape, val nature <- nature,
         } -> origin == revision && verb == ImportResource && nature == OrdinaryResource &&
             kind == callable_export() && (shape == ordinary_callable_shape() ||
-                shape == arithmetic_family_shape() || shape == named_value_family_shape());
+                shape == arithmetic_family_shape() || shape == named_value_family_shape() || shape == source_text_family_shape());
         UnpublishedSelection -> false
     }
 }

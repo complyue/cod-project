@@ -1330,13 +1330,19 @@ class BodyExtraction {
     return true;
   }
 
+  static bool inherited_void_procedure(const CheckedMethod &method) {
+    return method.interpretation && method.operation.empty() && method.source->kind == Form::Kind::procedure &&
+        !method.source->c_linkage && method.result.type == Type::void_type && method.here.empty() &&
+        method.type_parameters.empty() && !method.scope_inputs;
+  }
+
   void require_callable_body(size_t method_id, const Location &at, bool allow_omitted_void) const {
     const auto &method = this->method(method_id);
     const auto &source = *method.source;
     const bool eager = fixed_eager_method(declarations_.declarations_, method);
     expect(source.body && !source.implicit_scope && !source.supplied_scope && !source.supplied_group &&
            !source.case_scan_scope && !source.symbolic &&
-           (!method.interpretation || eager || method.string_place_transfer()) &&
+           (!method.interpretation || eager || method.string_place_transfer() || inherited_void_procedure(method)) &&
            !method.sum_initializer && !method.exception_initializer &&
            (method.operation.empty() || method.operation == "<-" || method.operation == "[]" ||
             method.operation == "[]<-" || eager) &&
@@ -15323,7 +15329,47 @@ class BodyExtraction {
       }
     }
     for (const auto &entry : program.native_entries) select_body(entry.method, program.methods[entry.method].source->at);
-    return ExecutableBinding(*this).run();
+    auto results = ExecutableBinding(*this).run();
+    check_inherited_void_procedures();
+    return results;
+  }
+
+  // A shared source body keeps its bound callees. Verify each reached edge in
+  // the receiving view before using that body, including through private helpers.
+  void check_inherited_void_procedures() const {
+    std::set<std::pair<size_t, size_t>> visited;
+    std::vector<size_t> pending;
+    const auto &families = declarations_.declarations_.families;
+    for (size_t root = 0; root < bodies_.size(); ++root) {
+      if (bodies_[root].outline) continue;
+      const auto &entry = method(bodies_[root].instance.method);
+      if (!inherited_void_procedure(entry)) continue;
+      const auto enqueue = [&](size_t plan) {
+        if (visited.emplace(entry.interpretation, plan).second) pending.push_back(plan);
+      };
+      enqueue(root);
+      while (!pending.empty()) {
+        const auto plan = pending.back();
+        pending.pop_back();
+        const auto &body = bodies_.at(plan);
+        if (body.outline || !body.foreign_calls.empty() || !body.here_invocations.empty() ||
+            !body.replay_families.empty() || !body.ambient_calls.empty() ||
+            std::ranges::any_of(body.instance.operations, [](const auto &operation) {
+              return operation.second.function_value_operand || operation.second.invokes_handler;
+            }))
+          implementation_gap(entry.source->at, "seed cannot prove the receiving view of an indirect procedure call");
+        for (const auto &edge : body.calls) {
+          const auto &target = bodies_.at(edge.callee);
+          if (target.outline || edge.symbolic_family)
+            implementation_gap(edge.site->at, "seed cannot prove the receiving view of a supplied procedure call");
+          const auto &callee = method(target.instance.method);
+          const auto *family = edge.family ? edge.family : callee.family ? &families.at(*callee.family) : nullptr;
+          if (family && declarations_.receiving_view_affects(entry.interpretation, *family))
+            implementation_gap(edge.site->at, "a reached callable changes in the receiving procedure view");
+          enqueue(edge.callee);
+        }
+      }
+    }
   }
 
   static const ResultContract &completed_result(const BoundBody &body, const CompletedResults &results) {

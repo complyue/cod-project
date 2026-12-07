@@ -125,13 +125,14 @@ using "./../graph/ModuleExports.cod" {
 using "./../graph/ModuleExportStorage.cod" FamilyMembership {
     UnprovedMembership, PromiseOnly, FixedMethods, VariadicMethod
 };
+using "./../graph/ModuleExportStorage.cod" ReceiverImportCheck { TextPredecessorReady };
 using "./../graph/ModuleExportStorage.cod" ExceptionSchema { OrdinarySchema };
 using "./../graph/ModuleExportStorage.cod" {
     CallableObjectView { NoCallableObjectView },
     CallableUseProofs, checked_callable_context,
     ModuleInterfaceRow, ModuleInterfaces, find_interface, write_interface_header, enum_type, sum_type, checked_aggregate_storage,
     array_length_family_interface, source_text_family_interface, text_writer_family_interface, ScopedRoutineContracts, native_here_offer_count,
-    InterfacePayload { NoInterfacePayload, CheckedTextReceiver, CheckedLocalTextRoutine, CheckedSourceLoanSignature, CheckedNiladicProcedureSignature, CheckedTextWriter, CheckedReadonlyProductSignature, NativeHereOffers }, constructor_type,
+    InterfacePayload { NoInterfacePayload, ExtensibleTextFamily, CheckedTextReceiver, CheckedLocalTextRoutine, CheckedSourceLoanSignature, CheckedNiladicProcedureSignature, CheckedTextWriter, CheckedReadonlyProductSignature, NativeHereOffers }, constructor_type,
     AggregateStorage { UnprovedAggregate, CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate },
 };
 using "./DeclarationTypes.cod" { DeclaredType, describe_type, type_module, type_identity, interior_nul_in_c_string,
@@ -8899,8 +8900,9 @@ export func prepared_formatting_method(views:const SuppliedViews in V, method:UI
 # Publish a range only after the defining visit completes each member.
 func stage_source_text_family(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, work:const NameWork in W, views:const SuppliedViews in V, routines:const ScopedRoutineContracts in T, head:UInt64, used:UInt64,
+    predecessors:const ModuleInterfaces in I, published:UInt64,
     defining_module:UInt64, revision:UInt64, object_base:UInt64, contracts:ModuleInterfaces in C, first:UInt64) -> UInt64
-    where {const owner N, const owner B, const owner E, const owner W, const owner V, const owner T, owner C} {
+    where {const owner N, const owner B, const owner E, const owner W, const owner V, const owner T, const owner I, owner C} {
     if (first >= contracts.size) return no_node();
     val next <- first + 1:UInt64;
     val method <- head;
@@ -8908,9 +8910,15 @@ func stage_source_text_family(nodes:const ExprNodes in N, names:const NameBindin
     val builder <- false;
     val numeric <- false;
     val exception_formal <- false;
+    val extends_text <- work[head].receiver_import == TextPredecessorReady;
     ref sites = make SourceTextMethodSites { formal <- no_node(); body <- no_node(); signature <- no_node() };
     for (unused in 0:UInt64 .. used) {
         if (method == no_node()) {
+            if (extends_text) {
+                next <- inherit_text_methods(predecessors, published, work[head].imported_interface,
+                    contracts, first + 1:UInt64, next);
+                if (next == no_node() || next == first + 1:UInt64) return first
+            };
             write_interface_header(contracts[first:InterfaceRow], defining_module, head,
                 source_text_family_interface(), 0:UInt8, next - first - 1:UInt64);
             contracts[first:InterfaceRow].membership <- FixedMethods;
@@ -8920,6 +8928,7 @@ func stage_source_text_family(nodes:const ExprNodes in N, names:const NameBindin
         if (method >= used || names[method].declaration != head) return first;
         marker <- checked_exception_formatter(nodes, names, selected, work, routines, method, used, revision, sites);
         exception_formal <- marker < used;
+        if (extends_text && !exception_formal) return first;
         if (!exception_formal) { (marker <- if (object_base == no_node()) {
             unary_text_method(nodes, names, work, method, used, revision, sites)
         } else {
@@ -8984,6 +8993,33 @@ func stage_source_text_family(nodes:const ExprNodes in N, names:const NameBindin
         (next <- next + 1:UInt64):void
     };
     return first
+}
+
+func same_text_formal(left:const ModuleInterfaceRow in A, right:const ModuleInterfaceRow in B) -> bool
+    where {const owner A, const owner B} {
+    return left.value_kind == right.value_kind && left.type_module == right.type_module &&
+        left.type_identity == right.type_identity
+}
+
+func inherit_text_methods(predecessors:const ModuleInterfaces in I, published:UInt64, head:InterfaceRow,
+    contracts:ModuleInterfaces in C, first:UInt64, after_local:UInt64) -> UInt64
+    where {const owner I, owner C} {
+    if (head:UInt64 >= published || published > predecessors.size ||
+        predecessors[head].interface_kind != source_text_family_interface() ||
+        !(case predecessors[head].payload of { ExtensibleTextFamily -> true; _ -> false }))
+        return no_node();
+    val count <- predecessors[head].entry_count;
+    if (count == 0:UInt64 || count >= published - head:UInt64 || count > contracts.size - after_local)
+        return no_node();
+    val next <- after_local;
+    for (row in head:UInt64 + 1:UInt64 .. head:UInt64 + 1:UInt64 + count) {
+        for (local in first .. after_local) {
+            if (same_text_formal(contracts[local:InterfaceRow], predecessors[row:InterfaceRow])) return no_node()
+        };
+        contracts[next:InterfaceRow] <- predecessors[row:InterfaceRow];
+        (next <- next + 1:UInt64):void
+    };
+    return next
 }
 
 # Every visible member competes using its exact prepared signature.
@@ -9319,14 +9355,16 @@ func stage_object_here_contract(nodes:const ExprNodes in N, names:const NameBind
 export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindings in B,
                                selected:const SelectedExports in E, work:const NameWork in W,
                                views:const SuppliedViews in V, routines:const ScopedRoutineContracts in H,
+                               predecessors:const ModuleInterfaces in I, published:UInt64,
                                used:UInt64, revision:UInt64, defining_module:UInt64, start:UInt64,
                                has_checked_loan_signatures:bool, object_base:UInt64, contracts:ModuleInterfaces in C,
                                report:NativeDeclarationResult in R) -> UInt64
-    where {const owner N, const owner B, const owner E, const owner W, const owner V, const owner H, owner C,
+    where {const owner N, const owner B, const owner E, const owner W, const owner V, const owner H, const owner I, owner C,
         owner R} {
     val count <- start;
     if (object_base != no_node()) {
         ref text_sites = make SourceTextMethodSites { formal <- no_node(); body <- no_node(); signature <- no_node() };
+        val site_start <- no_node();
         for (site in 0:UInt64 .. used) {
             if (names[site].declaration == site && prepared_text_writer(views, site)) {
                 count <- stage_text_writer_family(names, work, views, site, used, defining_module,
@@ -9337,10 +9375,16 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
                 CheckedObjectTextRelay -> true;
                 CompletedFormattingMethod { val formal_type <-, } -> formal_type < used;
                 _ -> false
-            } || checked_exception_formatter(nodes, names, selected, work, routines, site,
+            } || work[site].receiver_import == TextPredecessorReady ||
+                checked_exception_formatter(nodes, names, selected, work, routines, site,
                 used, revision, text_sites) < used)) {
+                site_start <- count;
                 count <- stage_source_text_family(nodes, names, selected, work, views, routines, site, used,
-                    defining_module, revision, object_base, contracts, count);
+                    predecessors, published, defining_module, revision, object_base, contracts, count);
+                if (count == site_start && work[site].receiver_import == TextPredecessorReady) {
+                    reject_declaration(report, site, invalid_native_parameter());
+                    return no_node()
+                };
                 if (count == no_node()) return no_node()
             };
             (count <- stage_object_here_contract(nodes, names, selected, work, views, site,
@@ -9410,7 +9454,11 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
                     };
                     if (count == first && ordinary && failure == no_node()) {
                         (count <- stage_source_text_family(nodes, names, selected, work, views, routines, at, used,
-                            defining_module, revision, no_node(), contracts, count)):void
+                            predecessors, published, defining_module, revision, no_node(), contracts, count)):void;
+                        if (count == first && work[at].receiver_import == TextPredecessorReady) {
+                            reject_declaration(report, at, invalid_native_parameter());
+                            return no_node()
+                        }
                     };
                     if (count == first && ordinary && failure == no_node()) {
                         (count <- stage_text_writer_family(names, work, views, at, used, defining_module,

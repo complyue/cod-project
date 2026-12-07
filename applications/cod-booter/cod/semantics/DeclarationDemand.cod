@@ -9,6 +9,8 @@ using "./../syntax/ParserStorage.cod" {
     module_tail, module_postpon_tail, module_startup_catches, AssignmentSites, inspect_assignment, predicate_operand, formal_binding_is_fixed,
     FormalSites, inspect_formal, FormalSyntax { OrdinaryFormal }, FormalMode { ExplicitValueFormal, ReferenceFormal },
     LocalBindingSites, inspect_local_binding, LocalMode { ValueLocal, ReferenceLocal },
+    ModuleSelectionSites, inspect_module_selection, SelectionSyntax { SelectionReady },
+    ModuleSelectionMode { ImportResource }, ResourceNature { OrdinaryResource },
     AssignmentSyntax { PlaceTransfer, FieldTransfer, InvalidAssignment },
 };
 using "./../syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable, CEntry };
@@ -356,6 +358,12 @@ export func published_local_family(nodes:const ExprNodes in N, names:const NameB
     if (inspect_sequence_entry(nodes, revision, used, at, item) != ModuleSequence) return no_node();
     val member <- item.item;
     if (names[member].kind == callable_binding()) return names[member].declaration;
+    ref resource = make ModuleSelectionSites {
+        path <- no_node(); resource <- no_node(); local <- no_node(); members <- no_node();
+        symbolic <- false; mode <- ImportResource; nature <- OrdinaryResource
+    };
+    if (inspect_module_selection(nodes, revision, used, member, resource) == SelectionReady && resource.mode == ImportResource &&
+        resource.local < used && names[resource.local].kind == callable_binding()) return names[resource.local].declaration;
     ref declared = make DeclarationSites {
         name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
         index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false

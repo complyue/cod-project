@@ -79,8 +79,8 @@ using "./../semantics/NativeDeclarations.cod" {
 };
 using "./../semantics/AggregateSchemas.cod" AggregateFacts;
 using "./ModuleExportStorage.cod" {
-    ReceiverImportCheck { ReceiverCallablesReady, NamedPredecessorReady, GenericPredecessorReady },
-    ModuleInterfaces, find_interface, generic_recipe_arity, sum_type,
+    ReceiverImportCheck { ReceiverCallablesReady, NamedPredecessorReady, GenericPredecessorReady, TextPredecessorReady },
+    InterfaceRow, ModuleInterfaces, find_interface, generic_recipe_arity, sum_type,
 };
 using "./../semantics/ExceptionPayload.cod" { CaughtFieldUses, CaughtFieldUse { NoCaughtField } };
 using "./../semantics/ExceptionConstructionFacts.cod" ExceptionConstructionFacts;
@@ -188,7 +188,9 @@ func first_extended_declaration(nodes:const ExprNodes in N, work:const NameWork 
         if (inspect_sequence_entry(nodes, tree.revision, tree.used, item, entry) != ModuleSequence) return item;
         if (!(emit_object && (work[entry.item].receiver_import == ReceiverCallablesReady ||
               work[entry.item].receiver_import == NamedPredecessorReady ||
-              work[entry.item].receiver_import == GenericPredecessorReady)) &&
+              work[entry.item].receiver_import == GenericPredecessorReady ||
+              (work[entry.item].receiver_import == TextPredecessorReady &&
+                  work[entry.item].imported_interface == (no_node()):InterfaceRow))) &&
             extended_declaration(nodes, tree.revision, tree.used, item, entry.item, emit_object)) return entry.item;
         item <- work[item].next;
     };
