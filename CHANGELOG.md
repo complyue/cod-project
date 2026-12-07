@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07 — Deliver retained filesystem path components and diagnostics
+
+<a id="k-path-component-diagnostic-20261207"></a>
+**K-PATH-COMPONENT-DIAGNOSTIC-20261207.** The seed and the checked booter link the bundled `parse_component` and `subpath` workload. Parsed results outlive their input, and the checked failure owns the complete spelling, rule and UTF-8 byte offset. The linked `os/path/diagnostics.emitRepr` preserves the escaped NUL and trailing text, reports the other malformed spellings, and retains the inherited String and UInt64 overloads through a re-export. The original formatter view and the checked writer requirement remain effective. The object-built booter at an 8 MiB stack repeats these controls, the single-release and budget refusal cases, and both namespace and explicit-file package regressions. [Component contract](design/CollectionsAndBuiltinContainers.md#parsing-and-using-a-path-component) · [Compiler profile](applications/cod-booter/docs/ModuleGraph.md#formatting-a-caught-path-error)
+
 ## 2026-12-07 — Form a one-step SubPath from a parsed component
 
 <a id="k-single-component-subpath-20261207"></a>
