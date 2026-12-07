@@ -471,7 +471,7 @@ func record_generic_place(fields:const MemberFields in F, value:const BodyValue 
     prepared.scalar_bytes <- 8:UInt64;
     prepared.indirect <- false;
     prepared.address <- false;
-    prepared.nullable <- value.mode == PointerFormal && (field != no_node() || value.can_rebind);
+    prepared.nullable <- value.mode == PointerFormal;
     prepared.required_reference_extent <- if (field == no_node()) { 0:UInt64 } else {
         if (value.category == ConcreteArrayType && (value.mode == ReferenceFormal || value.mode == PointerFormal)) { 16:UInt64 } else {
             if (value.mode == ReferenceFormal && (backed_record || value.type_kind == builtin_string())) {
@@ -1387,6 +1387,10 @@ func record_nested_arguments(rows:const ModuleInterfaces in I, signature:const M
         owner_formal <- no_node(); indirect <- false; address <- false; nullable <- false; required_reference_extent <- 0:UInt64 };
     val formal <- 0:UInt64;
     val owner <- no_node();
+    val actual_owner <- no_node();
+    val explicit_null <- false;
+    val null_member <- no_node();
+    ref matched_past = make UInt64 { no_node() };
     val bit <- 0:UInt64;
     val locator <- false;
     val receives_view <- false;
@@ -1397,8 +1401,21 @@ func record_nested_arguments(rows:const ModuleInterfaces in I, signature:const M
             RecipeFormal { val mode <-, val owner_role <-, val readonly <-, val raw_target <-, } -> {
                 if (raw_target || formal >= actuals.size || row + 1:UInt64 >= site.nested_body) return false;
                 body_promise_value(rows, cursor, actuals[formal], operands[formal]);
-                if (compare_closed_type(signature, site.nested_body, members.products, members.arrays, members.arguments,
-                    operands[formal].target, row + 1:UInt64, 0:UInt64, scope) == no_node()) return false;
+                explicit_null <- actuals[formal].category == UnknownType &&
+                    operands[formal].mode == PointerFormal && actuals[formal].role != no_node();
+                actual_owner <- actuals[formal].owner_formal;
+                if (explicit_null) {
+                    if (mode != PointerFormal || owner_role == no_node()) return false;
+                    null_member <- selected_generic_member(signature, scope.parameters, site.nested_body, row + 1:UInt64,
+                        members.products, members.arrays, members.arguments, scope.arguments, scope.arity,
+                        scope.published, false, matched_past);
+                    if (null_member == no_node()) return false;
+                    store_type_key(operands[formal].target, ConcreteProductType, 0:UInt8, 0:UInt8, 0:UInt64, null_member);
+                    (actual_owner <- owner_formal(values, cursor.formals, actuals[formal].role)):void
+                } else {
+                    if (compare_closed_type(signature, site.nested_body, members.products, members.arrays, members.arguments,
+                        operands[formal].target, row + 1:UInt64, 0:UInt64, scope) == no_node()) return false
+                };
                 bit <- recipe_argument_bit(formal);
                 if (bit == 0:UInt64) return false;
                 abstract <- actuals[formal].type_kind == abstract_type_binding();
@@ -1408,8 +1425,13 @@ func record_nested_arguments(rows:const ModuleInterfaces in I, signature:const M
                 if (owner_role == no_node()) {
                     if ((mode != ValueFormal && mode != ExplicitValueFormal) || !independent_nested_scalar(actuals[formal])) return false
                 } else {
-                    if ((mode != ValueFormal && mode != ReferenceFormal) || operands[formal].mode != ReferenceFormal ||
-                        actuals[formal].raw_target != (NotRaw:RawBodyTarget) || actuals[formal].owner_formal == no_node() ||
+                    if (mode == PointerFormal) {
+                        if (operands[formal].target.category != ConcreteProductType ||
+                            (operands[formal].mode != PointerFormal && operands[formal].mode != ReferenceFormal)) return false
+                    } else {
+                        if ((mode != ValueFormal && mode != ReferenceFormal) || operands[formal].mode != ReferenceFormal) return false
+                    };
+                    if (actuals[formal].raw_target != (NotRaw:RawBodyTarget) || actual_owner == no_node() ||
                         (operands[formal].readonly && !readonly)) return false;
                     owner <- generic_owner_row(signature, site.nested_first, site.nested_body, owner_role);
                     if (owner == no_node() ||
@@ -1420,7 +1442,7 @@ func record_nested_arguments(rows:const ModuleInterfaces in I, signature:const M
                     if (owner_role == promised_owner) {
                         result.owner <- operands[formal].owner;
                         result.const_owner <- operands[formal].const_owner;
-                        result_owner <- actuals[formal].owner_formal;
+                        result_owner <- actual_owner;
                         (values[result_owner].placement_owner <- true):void
                     };
                     if (pass_allocator) {
@@ -1429,14 +1451,15 @@ func record_nested_arguments(rows:const ModuleInterfaces in I, signature:const M
                         (cursor.allocation <- operands[formal].owner):void
                     };
                     if (locator || actuals[formal].field != no_node()) {
-                        (values[actuals[formal].owner_formal].placement_owner <- true):void
+                        (values[actual_owner].placement_owner <- true):void
                     };
                     if (abstract || site.layouts / bit % 2:UInt64 != 0:UInt64) {
-                        (values[actuals[formal].owner_formal].layout_owner <- true):void
+                        (values[actual_owner].layout_owner <- true):void
                     }
                 };
                 if (cursor.emit_operations) {
                     if (!record_generic_place(members.fields, actuals[formal], place, false, false)) return false;
+                    if (explicit_null) { (place.owner_formal <- actual_owner):void };
                     write_generic_family_argument(operations, start + formal, place, locator,
                         receives_view, pass_allocator, abstract)
                 };

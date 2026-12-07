@@ -7471,7 +7471,9 @@ func prepare_generic_call_argument(code:NativeCommands in C, plan:NativePlan in 
         (prepared.word <- selection):void
     } else {
         (prepared.word <- if (argument.locator) {
-            generic_reference(code, plan, state, target, controller, true)
+            if (argument.place.nullable) {
+                generic_nullable_reference(code, plan, state, target, controller, true)
+            } else { generic_reference(code, plan, state, target, controller, true) }
         } else { target }):void
     };
     prepared.view <- no_node();
