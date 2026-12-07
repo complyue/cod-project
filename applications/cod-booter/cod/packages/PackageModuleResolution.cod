@@ -1,9 +1,9 @@
-using "./ModulePaths.cod" { classify_module_path, module_target_length, write_module_target, ModulePathKind { PackagePath } };
+using "./ModulePaths.cod" { module_target_length, write_module_target };
 using "./../NativeModuleInputs.cod" { probe_candidate_path, prepare_candidate_path };
 using "./../NativeSource.cod" PathOwner;
 using "./PackageInputs.cod" PackageSourceRoots;
 using "./../SourceStorage.cod" SourceBytes;
-using "./PathComposition.cod" { joined_path_length, write_joined_path };
+using "./PathComposition.cod" { joined_path_length, package_entry_length, write_joined_path };
 using "os/path/PathComposition.cod" parent_path_past;
 using "std:exceptions" OutOfMemoryError;
 
@@ -23,13 +23,21 @@ proc ambiguous_module(first:UInt64, second:UInt64) -> val PackageResolution {
     return make AmbiguousModule { first_root <- first; second_root <- second }
 }
 
-export func probe_module_entry(root:const SourceBytes in R, start:UInt64, end:UInt64,
-    module:const SourceBytes in M, first:UInt64, past:UInt64)
-    -> UInt64 where {const owner R, const owner M} {
-    val length <- joined_path_length(root, start, end, module, first, past);
+export func probe_package_entry(root:const SourceBytes in R, start:UInt64, end:UInt64,
+    target:const SourceBytes in M) -> UInt64 where {const owner R, const owner M} {
+    val length <- package_entry_length(root, start, end, target);
     ref candidate = make SourceBytes(length + 1:UInt64, 0:UInt8);
-    if (length != 0:UInt64) { write_joined_path(candidate, root, start, end, module, first, past) };
+    if (length != 0:UInt64) { write_joined_path(candidate, root, start, end, target, 0:UInt64, target.size) };
     return probe_candidate_path(candidate, length)
+}
+
+export func prepare_package_entry(handle destination:PathOwner in D,
+    root:const SourceBytes in R, start:UInt64, end:UInt64, target:const SourceBytes in M)
+    -> UInt64 where {owner D, const owner R, const owner M} {
+    val length <- package_entry_length(root, start, end, target);
+    ref candidate = make SourceBytes(length + 1:UInt64, 0:UInt8);
+    if (length != 0:UInt64) { write_joined_path(candidate, root, start, end, target, 0:UInt64, target.size) };
+    return prepare_candidate_path(destination, candidate, length)
 }
 
 export func prepare_module_entry(handle destination:PathOwner in D,
@@ -60,10 +68,8 @@ export proc prepare_relative_module(handle destination:PathOwner in D,
 
 export proc probe_package_roots(
     rows:const PackageSourceRoots in G, paths:const SourceBytes in G, row_count:UInt64, path_used:UInt64,
-    module:const SourceBytes in M, first:UInt64, past:UInt64)
-    -> val PackageResolution where {const owner G, const owner M} {
-    if (row_count > rows.size || path_used > paths.size ||
-        classify_module_path(module, first, past) != PackagePath) {
+    target:const SourceBytes in M) -> val PackageResolution where {const owner G, const owner M} {
+    if (row_count > rows.size || path_used > paths.size || target.size == 0:UInt64) {
         return search_failed(0:UInt64)
     };
     val selected <- row_count;
@@ -76,7 +82,7 @@ export proc probe_package_roots(
         if (start >= end || end > path_used) {
             return search_failed(0:UInt64)
         };
-        status <- probe_module_entry(paths, start, end, module, first, past);
+        status <- probe_package_entry(paths, start, end, target);
         if (status != absent_module()) {
             if (status != 0:UInt64) {
                 return search_failed(status)

@@ -19,13 +19,13 @@ using "./PackageDiagnostics.cod" {
 using "./../SourceStorage.cod" SourceBytes;
 using "std:text-storage" { utf8_size, utf8_byte };
 using "./ModulePaths.cod" { module_target_length, write_module_target };
-using "./PathComposition.cod" { joined_path_length, write_joined_path };
+using "./PathComposition.cod" { package_entry_length, write_joined_path };
 using "./../syntax/ParserStorage.cod" no_node;
 using "./PackageInputs.cod" { PackageInputs, PackageSourceRoots };
 using "./../StringTable.cod" StringTable;
 using "./LoadPackageInputs.cod" load_package_inputs;
 using "./PackageModuleResolution.cod" {
-    probe_package_roots, probe_module_entry, prepare_module_entry, absent_module,
+    probe_package_roots, probe_package_entry, prepare_package_entry, prepare_module_entry, absent_module,
     PackageResolution { MissingModule, SearchFailed, AmbiguousModule, PackageModule },
 };
 
@@ -102,18 +102,17 @@ proc report_claims(
     right:const SourceBytes in R, right_first:UInt64, right_past:UInt64, run:DiagnosticRuns in G)
     -> CompilerStatus where {const owner S, owner D, owner G, const owner F,
                               const owner E, const owner L, const owner R} {
-    val start <- edge.spelling_first;
     val end <- spelling.size;
-    val left_length <- joined_path_length(left, left_first, left_past, spelling, start, end);
-    val right_length <- joined_path_length(right, right_first, right_past, spelling, start, end);
+    val left_length <- package_entry_length(left, left_first, left_past, spelling);
+    val right_length <- package_entry_length(right, right_first, right_past, spelling);
     if (left_length == 0:UInt64 || right_length == 0:UInt64) return ScratchFailed;
     try {
         ref candidate = make SourceBytes(left_length, 0:UInt8);
         ref other = make SourceBytes(right_length, 0:UInt8);
-        write_joined_path(candidate, left, left_first, left_past, spelling, start, end);
-        write_joined_path(other, right, right_first, right_past, spelling, start, end);
+        write_joined_path(candidate, left, left_first, left_past, spelling, 0:UInt64, end);
+        write_joined_path(other, right, right_first, right_past, spelling, 0:UInt64, end);
         return report_package_path(opened, diagnostic, kind, 0:UInt64, edge.first, edge.past,
-            keys, edge.importer_first, edge.importer_past, spelling, start, edge.spelling_past, candidate, other, run)
+            keys, edge.importer_first, edge.importer_past, spelling, 0:UInt64, edge.spelling_past, candidate, other, run)
     } catch (error:const OutOfMemoryError) {
         return ScratchFailed
     }
@@ -133,10 +132,8 @@ proc finish_package_lookup(
     bundle:const SourceBytes in B, run:DiagnosticRuns in G)
     -> CompilerStatus where {const owner S, owner D, owner P, owner G, const owner F,
                               const owner E, const owner B} {
-    val start <- edge.spelling_first;
-    val end <- spelling.size;
     val length <- bundle.size;
-    val probe <- probe_module_entry(bundle, 0:UInt64, length, spelling, start, end);
+    val probe <- probe_package_entry(bundle, 0:UInt64, length, spelling);
     if (probe != 0:UInt64 && probe != absent_module())
         return lookup_failure(report_package_issue(
             opened, diagnostic, PackageLookupFailure, probe, keys, spelling, edge, run));
@@ -150,12 +147,12 @@ proc finish_package_lookup(
             if (shadow != Complete) return shadow;
             if (diagnostic_budget_full(run)) return DiagnosticsIncomplete
         };
-        error <- prepare_module_entry(destination, paths, first, past, spelling, start, end)
+        error <- prepare_package_entry(destination, paths, first, past, spelling)
     } else {
         if (probe == absent_module())
             return lookup_failure(report_package_issue(
                 opened, diagnostic, PackageMissing, 0:UInt64, keys, spelling, edge, run));
-        error <- prepare_module_entry(destination, bundle, 0:UInt64, length, spelling, start, end)
+        error <- prepare_package_entry(destination, bundle, 0:UInt64, length, spelling)
     };
     if (error != 0:UInt64) return lookup_failure(report_package_issue(
         opened, diagnostic, PackageLookupFailure, error, keys, spelling, edge, run));
@@ -169,8 +166,7 @@ proc prepare_resolved_module(
     spelling:const SourceBytes in F, edge:const PackageEdge in E, val row_count:UInt64, path_used:UInt64,
     run:DiagnosticRuns in G) -> UInt8 where {const owner S, owner D, owner P, owner G, const owner F, const owner E} {
     val selected <- row_count;
-    case probe_package_roots(rows, paths, row_count, path_used, spelling,
-        edge.spelling_first, spelling.size) of {
+    case probe_package_roots(rows, paths, row_count, path_used, spelling) of {
         (MissingModule) -> {};
         (SearchFailed { val os_error <-, }) -> {
             return report_package_issue(
