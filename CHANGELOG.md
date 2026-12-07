@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Make noreuse an intrinsic allocation policy
+
+<a id="h-intrinsic-noreuse-20261206"></a>
+**H-INTRINSIC-NOREUSE-20261206.** In the [design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50), the project user chose intrinsic `noreuse` without root registration and clarified “看deque自己如何写make。外层只在分配期间对没有写by的make起作用”. [P-881](design/DesignAuthorityRegistry.md#p-881) qualifies the [earlier manager-registration rule](https://github.com/complyue/cod-project/blob/a83192d4e0d74c17b37d454198bb1ef34fb3f78b/design/RegionalOwnership.md#constructing-a-registered-reuse-manager). A bare allocation inherits the current policy for its actual owner. Explicit `by noreuse` selects fresh storage during that construction. A subsequent deque push follows the allocation written in the push. The [placement-bound manager](design/RegionalOwnership.md#owner-root-binding-at-placement) remains the source for `by queue.reuser`. Migrate the [constructed placeholder](https://github.com/complyue/cod-project/blob/a83192d4e0d74c17b37d454198bb1ef34fb3f78b/cod/library/cod/lang/__modu__.cod) with the catalog, vector and booter deque callers.
+
 ## 2026-12-06 — Deliver the catalog tally and first-seen checklist
 
 <a id="k-catalog-tally-and-checklist-20261206"></a>

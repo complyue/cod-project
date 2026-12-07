@@ -1,8 +1,10 @@
 # Reuse implementation and practical validation plan
 
-Plan revision: 20 · Recorded: 2026-12-06 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
+Plan revision: 21 · Recorded: 2026-12-06 · Status: commissioned execution plan; confirmed constraints, candidate implementation, execution evidence pending.
 
 ## Design authority
+
+R21 applies [P-881](DesignAuthorityRegistry.md#p-881) to [collection delivery](#collections-after-the-vector). R20 is **continued** for one implementation serving fresh and retaining policies. Test explicit `by noreuse` inside a retaining scope and the restoration of that scope. [User decision](../CHANGELOG.md#h-intrinsic-noreuse-20261206)
 
 R20 records [P-878](DesignAuthorityRegistry.md#p-878) for [collections after the vector](#collections-after-the-vector). R19 is **continued** for captured manager identity, same-owner acquisition and retirement, and preserving live targets across publication. The initial provider delivers managed storage under both retaining and `noreuse` policies. [User decision](../CHANGELOG.md#h-collection-reuse-from-first-delivery-20261206)
 
@@ -186,7 +188,9 @@ The current booter uses `SOURCE OUTPUT`; record any actual additional link input
 
 #### Collections after the vector
 
-Deliver the first growing catalog tally and checklist with manager-backed storage. The vector already supplies the linked precedent for a fresh reserve, a fitted hit and a shallow handoff through the captured manager. Apply it to the actual bucket and entry shapes used by `dict` and `hash_set`. Carry missing compiler or manager support in that feature package. Use the same rule when implementing `tree_map` and `tree_set`, and when bringing the existing [booter deque](../applications/cod-booter/cod/Deque/__modu__.cod) into the bundled collection workload. Its current push allocates a link directly in the owner. The bundled push acquires that link through the captured manager and pop preserves the detached item loan. [Collection storage contract](CollectionsAndBuiltinContainers.md#storage-for-allocating-collections)
+Deliver the first growing catalog tally and checklist with manager-backed storage. The vector already supplies the linked precedent for a fresh reserve, a fitted hit and a shallow handoff through the captured manager. Apply it to the actual bucket and entry shapes used by `dict` and `hash_set`. Carry missing compiler or manager support in that feature package. Use the same rule when implementing `tree_map` and `tree_set`, and retain the existing [booter deque](../applications/cod-booter/cod/Deque/__modu__.cod) as a control. Its pushes acquire links through the captured manager and pop preserves the detached item loan. [Collection storage contract](CollectionsAndBuiltinContainers.md#storage-for-allocating-collections)
+
+Migrate the seed, booter, bundled providers and their existing callers from the constructed `noreuse` placeholder to the intrinsic. In the catalog workload, keep a fitting donor in the outer manager. A same-owner allocation explicitly using `by noreuse` and a bare allocation in its synchronous helper both reserve fresh storage. After normal completion or a handled failure, an outer bare request can consume the original donor. Include a fresh allocation in an owner without any registered manager. Keep the fitted-allocation control on the same provider.
 
 Run the same catalog operations under two placements. With `noreuse`, a rebuild reserves fresh bucket storage and retires the old buckets without a retirement allocation. With a retaining manager, observe a shallow offer and a later fitting acquisition of returned storage. The tally still counts F twice, the checklist retains first-seen order, a held value slot survives the rebuild, and a refused growth preserves earlier membership and order. This comparison exercises the collection implementation delivered to callers. A separate direct-allocation prototype would leave the managed behavior untested. [Catalog workload](CollectionsAndBuiltinContainers.md#first-interface-review-the-fulfillment-catalog)
 

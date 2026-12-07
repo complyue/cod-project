@@ -2,9 +2,11 @@
 
 <a id="collections-and-builtin-containers"></a>
 
-Design revision 62 · 2026-12-06 · Source design draft
+Design revision 63 · 2026-12-06 · Source design draft
 
 ## Design authority
+
+R63 applies [P-881](DesignAuthorityRegistry.md#p-881) to [collection storage](#storage-for-allocating-collections) and the [deque](#bootstrap-linked-deque). R62 is **continued** for the placement-bound manager and the first managed implementation. Verify the later link allocation follows the policy written in the push method. [User decision](../CHANGELOG.md#h-intrinsic-noreuse-20261206)
 
 R62 **continues** r61/[P-880](DesignAuthorityRegistry.md#p-880). The [catalog lookup](#maps-and-dictionaries) traces a requirement through the report to the entry that supplies it. Provider dispatch and value-slot access retain their r61 contracts. [Clarification](../CHANGELOG.md#k-effect-propagation-at-entry-20261206)
 
@@ -161,7 +163,7 @@ Prefer `func` for the ordinary operations of bundled in-memory collections, incl
 
 Implement each bundled collection that acquires storage with its placement-selected Reuse manager from its first delivery. Use its fixed `reuser` reference for the initial and replacement backing, entries and nodes that the collection itself acquires. In the destination collection’s methods, use `make … by self.reuser` or the equivalent through the destination receiver. Submit storage eligible for retirement to that same manager under the collection’s loan and publication rules. A fixed-storage view over an existing plotting column has no acquisition or retirement to perform. [Managed construction](ConstructionAndAcquisition.md#managed-backing-construction)
 
-When memory pressure is low, the caller can place the collection with a registered `noreuse` manager. The same collection code then obtains fresh storage from the actual owner. The manager keeps no reusable extents and allocates no retirement records. When reclamation is valuable, the caller can select a manager that retains and supplies suitable offers. Provider work includes the manager operations its first allocation shapes need. [Reuse delivery plan](ReuseImplementationPlan.md#collections-after-the-vector)
+When memory pressure is low, the caller may supply intrinsic `noreuse` as the collection’s placement-selected policy. Supplying that value requires no manager construction or registration. The same collection code then obtains fresh storage from the actual owner. A shallow handoff to this policy retains no extent and allocates no retirement record. When reclamation is valuable, the caller can select a manager that retains and supplies suitable offers. Provider work includes the manager operations its first allocation shapes need. [Reuse delivery plan](ReuseImplementationPlan.md#collections-after-the-vector)
 
 For the catalog tally and checklist, `dict` and `hash_set` acquire both entries and bucket arrays this way. Rebuilding the index prepares the replacement and any fallible handoff bookkeeping before publication, then submits the old bucket array once. This shallow offer leaves a value slot borrowed from an independently allocated entry live. Removing a member alone cannot establish that storage still serving a permitted loan is eligible for reuse. The same distinction applies to a detached deque item and to nodes in the sorted providers. [Container pointer results](#container-pointer-results)
 
@@ -333,17 +335,19 @@ The first public generic linked collection for the booter is a deque parameteriz
 The public deque uses [make by ctor](ConstructionAndAcquisition.md#make-by-ctor-and-make-by-init) with zero arguments. It delivers a ready empty deque.
 
 ```cod
-# A declaration worklist in its full lexical scope
-ref reuser = make noreuse {}
+# Satisfy this deque’s declared placement field in the lexical scope
+ref reuser = noreuse
 ref pending = make deque[UInt64]()
 
 # A packing queue in a region r with its own matching reuser root
 ref queue = make deque[UInt64]() in r
 ```
 
-Both placements select an initialized, registered `reuser` root in the destination owner. Omitting `in r` selects the full lexical owner. A caller with a differently named root can supply a [structural placement view](RegionalOwnership.md#structural-roots-on-general-owners). Placement initializes the deque’s fixed manager reference and the constructor establishes empty endpoints. A caller-written `make deque[UInt64] { ... }` requests make by init and is rejected by the public deque contract. The library can declare its ctor as `func deque() -> ref deque[T] in R where {T, owner R}`. The construction head determines `T` even with zero explicit arguments. The result annotation identifies the supplied destination. Popping the newly constructed deque yields null. A `deque[SheetRow]` queues row values. A caller can prepare `val row <- 7:SheetRow`, push `row` and later read the same branded value through the detached slot. The deque’s item type cannot give a bare numeral that brand.
+These placements supply the `reuser` binding declared by the deque. The lexical binding selects the intrinsic directly. A retaining manager selected by the regional binding is a registered instance. Omitting `in r` selects the full lexical owner. A caller with a differently named root can supply a [structural placement view](RegionalOwnership.md#structural-roots-on-general-owners). Placement initializes the deque’s fixed manager reference and the constructor establishes empty endpoints. A caller-written `make deque[UInt64] { ... }` requests make by init and is rejected by the public deque contract. The library can declare its ctor as `func deque() -> ref deque[T] in R where {T, owner R}`. The construction head determines `T` even with zero explicit arguments. The result annotation identifies the supplied destination. Popping the newly constructed deque yields null. A `deque[SheetRow]` queues row values. A caller can prepare `val row <- 7:SheetRow`, push `row` and later read the same branded value through the detached slot. The deque’s item type cannot give a bare numeral that brand.
 
-Apply [managed storage](#storage-for-allocating-collections) to the existing booter deque and its callers. `push_front` and `push_back` construct their links in the deque’s owner with `by queue.reuser`, including after the original root has been rebound. Prepare the link before publishing the endpoint changes. Pop unlinks a node while preserving its returned item slot across subsequent operations. Exercise the ordinary declaration stack with its lexical manager and the packing queue with a retaining manager, including a fitted link and a refused push with the prior endpoints intact. The same provider serves both placements.
+A later push follows its own allocation expression. A bare link allocation inherits the policy active for the link owner at the time of the push. Explicit `by noreuse` requests fresh storage. The bundled `push_front` and `push_back` write `by queue.reuser`, so they use the field selected at placement even after the original root is rebound. [Managed collection storage](#storage-for-allocating-collections)
+
+Prepare the link before publishing the endpoint changes. Pop unlinks a node while preserving its returned item slot across subsequent operations. Exercise the ordinary declaration stack with its lexical manager and the packing queue with a retaining manager, including a fitted link and a refused push with the prior endpoints intact. The same provider serves both placements.
 
 ### Optional items and independent snapshots
 
