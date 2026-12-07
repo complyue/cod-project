@@ -3528,7 +3528,8 @@ func write_managed_coverage_choice(coverage:GenericBodyOperations in G, next:UIn
 func copy_managed_coverage(bodies:const GenericObjectBodies in F, units:const NativeUnitRows in F,
     operations:const GenericBodyOperations in F, count:UInt64,
     methods:GenericMethodEntries in G, method_first:UInt64, calls_first:UInt64, calls_count:UInt64,
-    coverage:GenericBodyOperations in G, first:UInt64, past:UInt64) -> bool where {const owner F, owner G} {
+    coverage:GenericBodyOperations in G, first:UInt64, past:UInt64, path_first:UInt64, path_past:UInt64)
+    -> bool where {const owner F, owner G} {
     val next <- first;
     val required <- 0:UInt64;
     val claims_past <- no_node();
@@ -3555,7 +3556,17 @@ func copy_managed_coverage(bodies:const GenericObjectBodies in F, units:const Na
         (methods[method_first + method].claims_past <- next):void
     };
     for (at in calls_first .. calls_first + calls_count) {
+        if (next >= past) return false;
         case operations[at] of {
+            ManagedClaimRequired { val method <-, val choices <-, } | method == no_node() -> {
+                if (!write_managed_coverage_site(coverage, next, operations, at, no_node(), path_first, path_past, choices))
+                    return false;
+                (next <- next + 1:UInt64):void
+            };
+            ManagedClaimChoice -> {
+                if (!write_managed_coverage_choice(coverage, next, operations, at)) return false;
+                (next <- next + 1:UInt64):void
+            };
             ManagedClaimCall { val method <-, val full_composition <-, val missing_module <-, val missing_identity <-,
                 val line <-, val column <-, } -> {
                 coverage[next] <- make ManagedClaimCall {
@@ -3711,7 +3722,7 @@ proc publish_visit(handle opened:SourceRevision in S, progress:const ModuleProgr
         return ScratchFailed;
     if (!copy_managed_coverage(generic_bodies, generic_units, generic_operations, generic.count,
         objects.methods, objects.method_used, generic.used, generic.claim_calls,
-        objects.method_fields, coverage_first, next_fields)) return ScratchFailed;
+        objects.method_fields, coverage_first, next_fields, key_first, key_past)) return ScratchFailed;
     ref selections = make ModuleSelectionRanges {
         exports_first <- export_first; exports_past <- export_past; private_past <- named_past;
         defaults_first <- default_first; defaults_past <- default_past
@@ -4445,7 +4456,8 @@ proc complete_managed_coverage(handle diagnostic:DiagnosticDestination in D, cov
                 val path_first <-, val path_past <-, val choices <-, } -> {
                 if (choices == 0:UInt64 || choices >= used - group) return ScratchFailed;
                 (missing <- no_node()):void;
-                if (!check_bounded_managed_calls(interfaces, published.interface_used, coverage, used, method, line, column, missing)) {
+                if (method == no_node() ||
+                    !check_bounded_managed_calls(interfaces, published.interface_used, coverage, used, method, line, column, missing)) {
                     (missing <- first_uncovered_manager(interfaces, published.interface_used, coverage,
                         group + 1:UInt64, group + 1:UInt64 + choices, module, identity)):void
                 };

@@ -5144,8 +5144,15 @@ func install_construction_manager(facts:const OperandFacts in F,
         position(code, plan, state, ready);
         return
     };
-    command(code, plan, region_locator(), manager, controller, slot(reuser), 0:UInt64);
-    command(code, plan, concrete_type_word(), discriminator, facts[reuser].identity_module, facts[reuser].identity, 0:UInt64);
+    if (facts[reuser].kind == abstract_root_loan()) {
+        val width <- new_slot(plan);
+        command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
+        access_graph_edge(code, plan, state, width, slot(reuser), manager, false);
+        emit(code, plan, copy_word(), discriminator, descriptor_load(code, plan, slot(reuser), 1:UInt64))
+    } else {
+        command(code, plan, region_locator(), manager, controller, slot(reuser), 0:UInt64);
+        command(code, plan, concrete_type_word(), discriminator, facts[reuser].identity_module, facts[reuser].identity, 0:UInt64)
+    };
     command(code, plan, install_manager(), saved, controller, manager, discriminator)
 }
 
@@ -5178,8 +5185,9 @@ func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, link
     val abandoned <- new_block(plan);
     state.exception_target <- abandoned;
     state.actor_target <- abandoned;
+    val direct_claim <- if (facts[at].inherited_claims_first == no_node()) { claim } else { no_node() };
     lower_array_storage(nodes, names, links, interfaces, facts, sites, code, plan, state, at,
-        length, fill, words, layout, packed_byte, c_layout, claim, manager, controller, view);
+        length, fill, words, layout, packed_byte, c_layout, direct_claim, manager, controller, view);
     close_manager_scope(code, plan, state, controller, saved, abandoned, outer_failure, outer_actor, fresh)
 }
 

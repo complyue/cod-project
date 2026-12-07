@@ -1,3 +1,4 @@
+using "./GenericInterfaces.cod" { ManagedClaimLocation, find_managed_claim_location };
 using "./NameResolution.cod" fresh_policy_binding;
 using "./../graph/ModuleExportStorage.cod" { interface_u64_word, interface_bool_word, interface_enum_word, interface_string_loan, interface_independent_value, interface_reference_mode, interface_pointer_mode };
 using "./GenericTypes.cod" { ClosedTypeScope, compare_closed_type, closed_member_formal_term, closed_product_match, unrepresented_promise_term, generic_owner_row, PromiseValue, PromiseValues, check_family_promise_call, match_promise_term,
@@ -2970,11 +2971,12 @@ func check_prepared_array_construction(nodes:const ExprNodes in N, names:const N
     return 0:UInt8
 }
 
-func check_managed_reuser(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
-    facts:OperandFacts in F, views:const SuppliedViews in V, selected:const SelectedExports in E,
-    interfaces:const ModuleInterfaces in I, published:UInt64, at:UInt64, claim:UInt64, reuser:UInt64, member:UInt64,
+func check_managed_reuser(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, facts:OperandFacts in F, views:const SuppliedViews in V, selected:const SelectedExports in E,
+    interfaces:const ModuleInterfaces in I, published:UInt64, work:GenericCallWork in W,
+    at:UInt64, claim:UInt64, reuser:UInt64, member:UInt64,
     module:UInt64, identity:UInt64, generic_claim:bool, used:UInt64, revision:UInt64) -> UInt8
-    where {const owner N, const owner B, const owner L, owner F, const owner V, const owner E, const owner I} {
+    where {const owner S, const owner N, const owner B, const owner L, owner F, const owner V, const owner E, const owner I, owner W} {
     if (claim >= used || reuser >= at) return unproved_call_target();
     val scope <- enclosing_callable(nodes, names, names[at].scope);
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
@@ -2998,8 +3000,7 @@ func check_managed_reuser(nodes:const ExprNodes in N, names:const NameBindings i
         facts[count].reception != local_place() || facts[first].owner != facts[claim].owner ||
         facts[first].reception != borrowed_ref() || facts[first].target_readonly != 0:UInt8)
         return unproved_call_target();
-    if (facts[reuser].reception != borrowed_ref() || facts[reuser].identity == no_node() ||
-        facts[reuser].identity != facts[first].identity || facts[reuser].identity_module != facts[first].identity_module)
+    if (facts[reuser].reception != borrowed_ref() || facts[reuser].identity == no_node())
         return wrong_operand_type();
     if (facts[reuser].target_readonly != 0:UInt8) return expected_writable_place();
     val reuse_module <- case views[used - 1:UInt64] of {
@@ -3016,6 +3017,26 @@ func check_managed_reuser(nodes:const ExprNodes in N, names:const NameBindings i
     };
     if (!direct_record_conformance(nodes, names, selected, interfaces, published, concrete, required, used, revision))
         return wrong_operand_type();
+    if (facts[reuser].kind == abstract_root_loan()) {
+        if (facts[reuser].identity != reuse_identity || facts[reuser].identity_module != reuse_module)
+            return wrong_operand_type();
+        if (!storage_locator_operand(facts, first) || work.inherited_used >= work.inherited.size)
+            return unproved_call_target();
+        ref location = make ManagedClaimLocation { line <- 0:UInt64; column <- 0:UInt64 };
+        find_managed_claim_location(source, syntax_first(nodes, used, reuser), location);
+        val arm <- work.inherited_used;
+        work.inherited[arm] <- make InheritedClaimChoice {
+            site <- at; module <- concrete.defining_module; identity <- concrete.identity; request <- no_node();
+            definition <- claim; policy_module <- reuse_module; policy_identity <- reuse_identity;
+            line <- location.line; column <- location.column
+        };
+        work.inherited_used <- arm + 1:UInt64;
+        facts[at].inherited_claims_first <- arm;
+        (facts[at].inherited_claims_past <- arm + 1:UInt64):void
+    } else {
+        if (facts[reuser].identity != concrete.identity || facts[reuser].identity_module != concrete.defining_module)
+            return wrong_operand_type()
+    };
     if (storage_locator_operand(facts, first)) { mark_storage_locator_operand(facts, at) };
     return 0:UInt8
 }
@@ -15041,6 +15062,11 @@ data InheritedClaimChoice {
     module:UInt64,
     identity:UInt64,
     request:UInt64,
+    definition:UInt64,
+    policy_module:UInt64,
+    policy_identity:UInt64,
+    line:UInt64,
+    column:UInt64,
 }
 array InheritedClaimChoices[UInt64]:InheritedClaimChoice;
 
@@ -15135,7 +15161,9 @@ func retain_inherited_array_claims(views:const SuppliedViews in V, links:const N
                         site, owner_site, arrays[member].arguments, arrays[member].arity, true)
                 };
                 (work.inherited[work.inherited_used] <- make InheritedClaimChoice {
-                    site <- site; module <- manager_module; identity <- manager_identity; request <- request
+                    site <- site; module <- manager_module; identity <- manager_identity; request <- request;
+                    definition <- no_node(); policy_module <- no_node(); policy_identity <- no_node();
+                    line <- 0:UInt64; column <- 0:UInt64
                 }):void;
                 (work.inherited_used <- work.inherited_used + 1:UInt64):void
             };
@@ -16749,23 +16777,25 @@ proc finish_object_generic_calls(nodes:const ExprNodes in N, names:const NameBin
     ref bad = make UInt64 { no_node() };
     val capacity <- prepare_object_generic_keys(published, members, requests, used, facts, entries, method_count, published_arguments,
         base, selected, bodies, staged_arguments, counts, bad);
-    if (capacity == no_node() || work.inherited_used >= no_node() - capacity ||
-        used >= no_node() - capacity - work.inherited_used)
+    if (capacity == no_node() || used >= no_node() - capacity ||
+        work.inherited_used > (no_node() - capacity - used - 1:UInt64) / 3:UInt64)
         return operand_problem(report, bad, unsupported_generic_type());
-    operations = make GenericBodyOperations(capacity + work.inherited_used + used, make NoGenericOperation {}) in P;
+    operations = make GenericBodyOperations(capacity + work.inherited_used * 3:UInt64 + used, make NoGenericOperation {}) in P;
     complete_object_generic_bodies(rows, published, local, local_count, links, work.module,
         members, requests, order, ordered, selected, managed, entries, method_count, published_fields, bodies, operations, counts);
 
     if (!apply_prepared_generic_calls(nodes, links, work, cases, entries, method_count, published_fields, bodies, operations, selected, facts, report))
         return false;
-    if (!finish_inherited_claims(work, entries, method_count, bodies, selected, operations, counts, facts, report)) return false;
+    if (base < node_count ||
+        !finish_inherited_claims(work, entries, method_count, bodies, selected, operations, counts, facts,
+            base - node_count, report)) return false;
     return record_managed_call_coverage(nodes, names, links, cases, facts, revision, node_count, work, requests, used,
         entries, method_count, published_fields, bodies, operations, selected, counts)
 }
 
 func finish_inherited_claims(work:const GenericCallWork in W, entries:const GenericMethodEntries in G, method_count:UInt64,
     bodies:const GenericObjectBodies in P, selected:const GenericContractSelections in K, operations:GenericBodyOperations in P,
-    counts:GenericObjectCounts in P, facts:OperandFacts in F, report:OperandCheckResult in R)
+    counts:GenericObjectCounts in P, facts:OperandFacts in F, function_base:UInt64, report:OperandCheckResult in R)
     -> bool where {const owner W, const owner G, owner P, const owner K, owner F, owner R} {
     val base <- counts.used;
     val request <- no_node();
@@ -16776,7 +16806,9 @@ func finish_inherited_claims(work:const GenericCallWork in W, entries:const Gene
     for (arm in 0:UInt64 .. work.inherited_used) {
         request <- work.inherited[arm].request;
         site <- work.inherited[arm].site;
-        callee <- no_node();
+        callee <- if (work.inherited[arm].definition == no_node()) { no_node() } else {
+            function_base + work.inherited[arm].definition
+        };
         if (request != no_node()) {
             choice <- selected[request];
             if (choice < method_count) {
@@ -17141,6 +17173,21 @@ func record_managed_call_coverage(nodes:const ExprNodes in N, names:const NameBi
                 line <- finding.line; column <- finding.column
             };
             (at <- at + 1:UInt64):void
+        }
+    };
+    val first_choice <- no_node();
+    for (arm in 0:UInt64 .. work.inherited_used) {
+        if (work.inherited[arm].definition != no_node()) {
+            first_choice <- facts[work.inherited[arm].site].inherited_claims_first;
+            if (at >= operations.size || operations.size - at < 2:UInt64 || first_choice >= counts.used) return false;
+            operations[at] <- make ManagedClaimRequired {
+                method <- no_node(); formal <- no_node();
+                module <- work.inherited[arm].policy_module; identity <- work.inherited[arm].policy_identity;
+                line <- work.inherited[arm].line; column <- work.inherited[arm].column;
+                path_first <- 0:UInt64; path_past <- 0:UInt64; choices <- 1:UInt64
+            };
+            operations[at + 1:UInt64] <- operations[first_choice];
+            (at <- at + 2:UInt64):void
         }
     };
     (counts.claim_calls <- at - counts.used):void;
@@ -18848,8 +18895,8 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     if (!fitted_array_element(element)) return unsupported_product_layout();
                     actual_owner <- owner_site;
                     if (facts[reuser].kind != never_result()) {
-                        array_problem <- check_managed_reuser(nodes, names, links, facts, views, selected, interfaces,
-                            published, at, claim, reuser, member, module, identity, generic_claim, used, revision);
+                        array_problem <- check_managed_reuser(source, nodes, names, links, facts, views, selected, interfaces,
+                            published, generic, at, claim, reuser, member, module, identity, generic_claim, used, revision);
                         if (array_problem != 0:UInt8) return array_problem;
                         if (generic_claim) {
                             selected_claim <- (concrete_managed_claim(views, links, facts, claim, reuser, used)):UInt64;
@@ -21598,6 +21645,14 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
                 _ -> no_node()
             }
         } else { no_node() };
+        if (at < views.size && (case views[at] of {
+            PreparedArrayConstruction { val generic_claim <-, val reuser <-, val claim <-, } ->
+                !generic_claim && reuser != no_node() && claim != no_node();
+            _ -> false
+        })) {
+            if (inherited_capacity >= no_node() - 1:UInt64) return false;
+            (inherited_capacity <- inherited_capacity + 1:UInt64):void
+        };
         if (inherited_family != no_node()) {
             inherited_count <- count_inherited_claims(links, inherited_family, tree.used);
             if (inherited_count >= no_node() - inherited_capacity) return false;
@@ -21704,7 +21759,9 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
     };
     if (inherited_capacity >= no_node() - generic_capacity || inherited_capacity >= no_node() - tree.used) return false;
     const ref inherited = make InheritedClaimChoices(inherited_capacity, make InheritedClaimChoice {
-        site <- no_node(); module <- no_node(); identity <- no_node(); request <- no_node()
+        site <- no_node(); module <- no_node(); identity <- no_node(); request <- no_node();
+        definition <- no_node(); policy_module <- no_node(); policy_identity <- no_node();
+        line <- 0:UInt64; column <- 0:UInt64
     });
     ref requests = make GenericBodyRequests(generic_capacity + inherited_capacity, make GenericBodyRequest {
         site <- no_node(); first <- no_node(); body <- no_node(); past <- no_node(); argument_first <- no_node(); arity <- 0:UInt64; argument <- no_node(); local <- false; fitted <- false; inherited <- false;

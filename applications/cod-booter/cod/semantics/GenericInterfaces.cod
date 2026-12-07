@@ -777,9 +777,9 @@ func append_body_retain(source:const SourceBytes in S, nodes:const ExprNodes in 
         (place_input || append_body_family_call(source, nodes, names, selected, work, interfaces, writer, initializer))
 }
 
-data ManagedClaimLocation { line:UInt64, column:UInt64, }
+export data ManagedClaimLocation { line:UInt64, column:UInt64, }
 
-func find_managed_claim_location(source:const SourceBytes in S, offset:UInt64, location:ManagedClaimLocation in L)
+export func find_managed_claim_location(source:const SourceBytes in S, offset:UInt64, location:ManagedClaimLocation in L)
     -> void where {const owner S, owner L} {
     val line <- 1:UInt64;
     val line_first <- 0:UInt64;
