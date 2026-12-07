@@ -5622,12 +5622,18 @@ func check_prepared_native_operand(nodes:const ExprNodes in N, names:const NameB
                         owner_site >= used) return unproved_owner();
                     if (!readonly && facts[view].target_readonly != 0:UInt8) return expected_writable_place();
                     if (regional_record) {
-                        if (!(case cases[owner_site] of {
-                            RegionLocalAcquisition -> true;
-                            RegionLocalTransfer -> true;
-                            RegionParameter -> true;
-                            _ -> false
-                        })) return unproved_owner()
+                        case cases[owner_site] of {
+                            RegionLocalAcquisition -> {};
+                            RegionLocalTransfer -> {};
+                            RegionParameter -> {};
+                            _ -> {
+                                if (owner_parameter(nodes, owner_site) ||
+                                    region_placement_access(nodes, owner_site) != NotRegionHolder ||
+                                    (case views[owner_site] of { BoundHandleLoan -> true; _ -> false }))
+                                    return unproved_owner();
+                                require_owner(facts, owner_site, (LexicalAllocator:OwnerRequirement))
+                            }
+                        }
                     } else { if (!readonly || !(case views[owner_site] of { BoundHandleLoan -> true; _ -> false })) {
                         return unsupported_product_layout()
                     } };
