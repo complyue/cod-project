@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07 — Save and reopen catalog row arrays
+
+<a id="k-dbmr-catalog-row-arrays-20261207"></a>
+**K-DBMR-CATALOG-ROW-ARRAYS-20261207.** A catalog initializes a named `UInt64` row array in its region, writes 29 at index 1 and publishes the image. The seed and checked booter read each other’s images at both pointer widths and recover 17 and 29. Readers preserve a branded index and can hold both widths live together. Empty arrays reopen with count zero. A different array or axis identity fails at open, and an occupied name leaves the earlier image intact. A write through the reopened readonly holder is rejected with the previous object intact. Prior record-only catalogs still cross the compiler revision. The updated seed’s static array relay and native source-line loan still run. The booter builds and links its complete source on an 8 MiB stack and the resulting compiler repeats the catalog checks. [Saved catalog profile](applications/cod-booter/docs/ModuleGraph.md#reopening-a-catalogs-row-array)
+
 ## 2026-12-07 — Preserve branded row types in saved catalogs
 
 <a id="k-dbmr-catalog-row-types-20261207"></a>
