@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07 — Forward a captured array slot from a native callback
+
+<a id="k-captured-regional-array-slot-20261207"></a>
+**K-CAPTURED-REGIONAL-ARRAY-SLOT-20261207.** The inner catalog callback passes the original regional array slot to an ordinary helper by `ref var`. The helper can move the backing and rebind the slot while both C frames retain their original loans. A refused acquisition preserves the selection. A throw after the rebind leaves the new array selected. Two aliased formals see the same update, and a previously prepared ordinary loan still selects the old array. The seed and checked booter run local and imported helpers at both pointer widths, including a checked throw from the helper. The checked booter rejects a readonly slot and preserves the previous object. The booter builds and links its whole source on an 8 MiB stack, and the resulting compiler repeats the callback controls. [Regional loans across callbacks](applications/cod-booter/docs/LLVMInterop.md#regional-loans-across-callbacks)
+
 ## 2026-12-07 — Resume two C loans through directly nested callbacks
 
 <a id="k-direct-native-callbacks-20261207"></a>
