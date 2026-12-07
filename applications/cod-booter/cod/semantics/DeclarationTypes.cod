@@ -1521,6 +1521,8 @@ export func publish_type_interfaces(nodes:const ExprNodes in N, names:const Name
             if (count >= interfaces.size) return no_node();
             stage_array_interface(names, selected, interfaces, count, defining_module, at,
                 declaration.index_type, declaration.value_type, work[declaration.index_type].scalar_backing);
+            interfaces[count:InterfaceRow].name_first <- syntax_first(nodes, used, declaration.name);
+            interfaces[count:InterfaceRow].name_past <- syntax_past(nodes, used, declaration.name);
             (count <- count + 1:UInt64):void
         };
     };

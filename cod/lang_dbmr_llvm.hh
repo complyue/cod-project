@@ -18,6 +18,7 @@ class DbmrSchemaEmission {
     std::vector<cod_llvm_dbmr_field> fields = {};
     std::vector<cod_llvm_dbmr_member> members = {};
     std::string scalar_name = {};
+    size_t axis = 0, element = 0;
   };
   const CheckedProgram &program_;
   llvm::Module &module_;
@@ -35,9 +36,9 @@ class DbmrSchemaEmission {
     }
   }
   size_t add(const Type &type, bool backed) {
-    if (!record(type) && !scalar(type) && !branded(type))
+    if (!record(type) && !scalar(type) && !branded(type) && !(type.kind == Type::array && backed))
       implementation_gap(at_, "DBMR validation for " + type_name(type));
-    backed = backed && record(type);
+    backed = backed && (record(type) || type.kind == Type::array);
     auto [position, inserted] = indices_.try_emplace({type.kind, type.identity, backed}, shapes_.size());
     if (inserted) shapes_.push_back({type, backed});
     return position->second;
@@ -71,6 +72,13 @@ class DbmrSchemaEmission {
       completed.name = text(definition.name);
       completed.fields = shape.fields.data();
       completed.count = shape.fields.size();
+    } else if (type.kind == Type::array) {
+      const auto &definition = *program_.arrays.at(type.identity).source;
+      completed.kind = 'A';
+      completed.module = text(definition.at.filename());
+      completed.name = text(definition.name);
+      completed.axis = shape.axis;
+      completed.element = shape.element;
     } else if (type.kind == Type::enumeration) {
       const auto &enumeration = program_.enums.at(type.identity);
       completed.kind = 'E';
@@ -119,6 +127,16 @@ public:
         for (const auto &field : schema.fields)
           if (field.type.kind == Type::raw_extent || (!shape.backed && field.stores_target()))
             implementation_gap(field.source->at, "DBMR validation for " + type_name(field.type));
+      }
+      if (shape.type.kind == Type::array) {
+        const auto &array = program_.arrays.at(shape.type.identity);
+        const auto axis = brand_backing(array.index);
+        if (array.application || array.storage != PlaceKind::value || array.element.kind != Type::uint64 ||
+            (array.index.kind != Type::uint64 && (array.index.kind != Type::numeric_brand ||
+                (axis != Type::uint8 && axis != Type::uint32 && axis != Type::uint64))))
+          implementation_gap(at_, "DBMR validation for " + type_name(shape.type));
+        shape.axis = add(array.index, false);
+        shape.element = add(array.element, false);
       }
       shape.layout = layout(shape.type, shape.backed);
       if (record(shape.type)) describe_record(shape);

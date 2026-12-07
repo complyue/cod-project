@@ -787,7 +787,7 @@ func read_local_reference_field(nodes:const ExprNodes in N, names:const NameBind
         _ -> false
     };
     if (!branded && !describe_byte_array(nodes, names, selected, interfaces, published, marker, used, revision, bytes)) {
-        if (!fixed) return false;
+        if (!fixed && !regional) return false;
         val checked <- if (names[marker].kind == array_type()) {
             describe_case_array_element(nodes, names, selected, names[marker].declaration, used, revision,
                 0:UInt8, element)
@@ -3782,7 +3782,18 @@ func read_region_field_reference(nodes:const ExprNodes in N, names:const NameBin
     if (inspect_formal(nodes, revision, used, field, formal) != OrdinaryFormal || formal.mode != ReferenceFormal ||
         inspect_binding(nodes, revision, used, formal.binding, binding) != TypedBinding ||
         binding.owner_name != no_node() || binding.target_type >= views.size) return false;
-    return case views[binding.target_type] of {
+    val marker <- binding.target_type;
+    val selection <- names[marker].declaration;
+    val imported_array <- names[marker].kind == ordinary_selection() && selection < selected.size &&
+        selected[selection:AstRow].kind == array_export();
+    if (!formal_raw_target(nodes, revision, used, field) && (names[marker].kind == array_type() || imported_array)) {
+        target.kind <- array_type();
+        target.defining_module <- type_module(names, selected, marker, 0:UInt64);
+        target.identity <- type_identity(names, selected, marker);
+        readonly <- binding.readonly;
+        return true
+    };
+    return case views[marker] of {
         CompletedProductMember { val member <-, } -> {
             target.kind <- closed_product_binding();
             target.defining_module <- 0:UInt64;
@@ -3827,12 +3838,22 @@ func prepare_region_root_field(source:const SourceBytes in S, nodes:const ExprNo
     val stored <- false;
     val fixed <- false;
     val scalar_bytes <- 0:UInt64;
+    ref array = make StoredReferenceType {
+        target_kind <- 0:UInt8; target_module <- 0:UInt64; target_identity <- no_node();
+        element_kind <- 0:UInt8; element_module <- 0:UInt64; element_identity <- no_node();
+        index <- make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8 };
+        c_record <- false; fixed <- true; readonly <- false; nullable <- false; raw_target <- false;
+    };
     if (schema_module == 0:UInt64) {
         if (inspect_declaration(nodes, revision, used, schema, declaration) != NamedRegion)
             return case_problem(report, selection.receiver, unsupported_bits_construction());
         field <- find_named_field(source, nodes, work, declaration.entries, selection.field, revision, used);
         if (field == no_node()) return case_problem(report, selection.field, unknown_region_root());
         stored <- read_region_field_reference(nodes, names, selected, views, field, used, revision, type, readonly);
+        if (stored && type.kind == array_type() &&
+            (!read_local_reference_field(nodes, names, selected, views, interfaces, published, aggregate,
+                field, true, array, used, revision) || array.target_kind != array_type()))
+            return case_problem(report, selection.field, unsupported_bits_construction());
         if (!stored && !read_inline_field_type(nodes, names, selected, field, used, revision, type, readonly))
             return case_problem(report, selection.field, unsupported_bits_construction());
         fixed <- formal_binding_is_fixed(nodes, revision, used, field);
@@ -3852,8 +3873,13 @@ func prepare_region_root_field(source:const SourceBytes in S, nodes:const ExprNo
         readonly <- interfaces[field:InterfaceRow].target_readonly != 0:UInt8;
         stored <- mode == ReferenceFormal;
         if (stored) {
-            if (type.kind != record_type() && type.kind != abstract_type_binding())
-                return case_problem(report, selection.field, unsupported_bits_construction());
+            if (type.kind == array_type()) {
+                if (!read_published_array_field(interfaces, published, field, array) || array.raw_target)
+                    return case_problem(report, selection.field, unsupported_bits_construction())
+            } else {
+                if (type.kind != record_type() && type.kind != abstract_type_binding())
+                    return case_problem(report, selection.field, unsupported_bits_construction())
+            };
             (fixed <- case interfaces[field:InterfaceRow].payload of {
                 RecipeRequiredRoot { val fixed <-, } -> fixed;
                 _ -> true
@@ -3865,6 +3891,12 @@ func prepare_region_root_field(source:const SourceBytes in S, nodes:const ExprNo
     if (!stored && !(native_scalar(type.kind) || type.kind == enum_type() ||
         (type.kind == record_type() && case_bits_type(type, aggregate, interfaces, published))))
         return case_problem(report, selection.field, unsupported_bits_construction());
+    if (stored && type.kind == array_type()) {
+        ref root = make DeclaredType { kind <- named_region_schema(); defining_module <- schema_module; identity <- schema };
+        remember_stored_reference_field(facts, at, selection.receiver, holder, field, root, array,
+            region_placement_access(nodes, holder) != WritableRegionHolder, false);
+        return true
+    };
     facts[at] <- make RegionRootField {
         owner_site <- holder; field <- field; schema_module <- schema_module; value_type <- type;
         readonly <- readonly; stored <- stored; fixed <- fixed; scalar_bytes <- scalar_bytes
@@ -5178,7 +5210,7 @@ func prepare_bits_initializers(source:const SourceBytes in S, nodes:const ExprNo
                 if (field == no_node()) return case_problem(report, name, unknown_inline_field());
                 type.kind <- interfaces[field:InterfaceRow].value_kind;
                 if (interfaces[field:InterfaceRow].field_mode != ReferenceFormal ||
-                    (type.kind != record_type() && type.kind != abstract_type_binding()))
+                    (type.kind != record_type() && type.kind != abstract_type_binding() && type.kind != array_type()))
                     return case_problem(report, name, unsupported_bits_construction());
                 type.defining_module <- interfaces[field:InterfaceRow].type_module;
                 type.identity <- interfaces[field:InterfaceRow].type_identity;
@@ -5189,7 +5221,19 @@ func prepare_bits_initializers(source:const SourceBytes in S, nodes:const ExprNo
                 if (ordinal == no_node()) return case_problem(report, name, unknown_inline_field());
                 (field <- fields + 1:UInt64 + ordinal):void
             } };
-            if (mode == FieldRebind) {
+            if (mode == FieldRebind && type.kind == array_type()) {
+                if (repeated_imported_field_initializer(facts, work, at, first, item, field) ||
+                    assignment.input >= views.size || !(case views[assignment.input] of {
+                        PreparedArrayConstruction { val placement <-, val reuser <-, } ->
+                            placement == no_node() && reuser == no_node();
+                        _ -> false
+                    })) return case_problem(report, assignment.input, unsupported_bits_construction());
+                facts[assignment.input] <- make RegionalArrayInitializer { owner_site <- owner_site };
+                (facts[item] <- make RegionReferenceInitializer {
+                    acquisition <- at; field <- field; operand <- assignment.input;
+                    value_type <- type; polymorphic <- false
+                }):void
+            } else { if (mode == FieldRebind) {
                 if (repeated_imported_field_initializer(facts, work, at, first, item, field) ||
                     inspect_construction(nodes, revision, used, assignment.input, syntax) != BracedConstruction ||
                     (syntax.placement != no_node() && (owner_site == at || names[syntax.placement].declaration != owner_site)) ||
@@ -5232,7 +5276,7 @@ func prepare_bits_initializers(source:const SourceBytes in S, nodes:const ExprNo
                     construction <- at; ordinal <- ordinal; field <- field; operand <- assignment.input; value_type <- type; readonly <- readonly;
                     repeated <- repeated; binds_storage <- binds_local_storage(nodes, assignment.input);
                 }):void
-            };
+            } };
         };
         if (item == last) return true;
         if (work[item].next <= item || work[item].next > last) return case_problem(report, item, unsupported_bits_construction());

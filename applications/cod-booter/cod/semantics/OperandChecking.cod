@@ -15259,9 +15259,13 @@ func check_bits_construction(facts:OperandFacts in F, links:const NameWork in L,
                     set_result(facts, at, never_result());
                     return 0:UInt8
                 };
-                if (facts[operand].kind != (if (target.kind == closed_product_binding()) {
-                    generic_member_loan()
-                } else { source_product_loan() }) || facts[operand].reception != borrowed_ref() ||
+                kind <- if (target.kind == array_type()) { source_array_loan() } else {
+                    if (target.kind == closed_product_binding()) { generic_member_loan() } else { source_product_loan() }
+                };
+                if (target.kind == array_type() &&
+                    array_payload_readiness(facts, operand) == (RawArrayElements:PayloadReadiness))
+                    return raw_place_use_required();
+                if (facts[operand].kind != kind || facts[operand].reception != borrowed_ref() ||
                     facts[operand].target_presence != present_target() || facts[operand].owner != region_owner ||
                     facts[operand].identity_module != target.defining_module || facts[operand].identity != target.identity)
                     return wrong_operand_type();
@@ -19828,13 +19832,32 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 return 0:UInt8
             };
             StoredArrayField {
-                val receiver <-, val owner_site <-, val record <-, val array_module <-, val array_identity <-,
+                val receiver <-, val owner_site <-, val record <-, val field <-, val array_module <-, val array_identity <-,
                 val element <-, val index <-, val c_record <-, val target_readonly <-, val formal_owner <-, val receiver_flags <-,
             } -> {
                 if (receiver >= at) return unsupported_product_layout();
                 if (facts[receiver].kind == never_result()) { copy_fact(facts, at, receiver); return 0:UInt8 };
-                if (!checked_stored_reference(facts, receiver, owner_site, record)) return unproved_owner();
-                set_fact(facts, at, source_array_loan(), borrowed_ref(), facts[receiver].owner, array_identity, 0:UInt8);
+                if (record.kind == named_region_schema()) {
+                    if (owner_site >= receiver || region_placement_access(nodes, owner_site) == NotRegionHolder)
+                        return unproved_owner();
+                    if (case cases[owner_site] of {
+                        ConstructionRegionOwner { val acquisition <-, } ->
+                            !preceding_region_root(links, cases, acquisition, field, at);
+                        _ -> false
+                    }) return region_root_read_before_initialization();
+                    if (facts[owner_site].kind == never_result()) {
+                        copy_fact(facts, at, owner_site);
+                        return 0:UInt8
+                    }
+                    set_fact(facts, at, source_array_loan(), borrowed_ref(), owner_site, array_identity, 0:UInt8);
+                    (facts[at].target_readonly <- if (region_placement_access(nodes, owner_site) == ReadonlyRegionHolder) {
+                        1:UInt8
+                    } else { 0:UInt8 }):void
+                } else {
+                    if (!checked_stored_reference(facts, receiver, owner_site, record)) return unproved_owner();
+                    set_fact(facts, at, source_array_loan(), borrowed_ref(), facts[receiver].owner, array_identity, 0:UInt8);
+                    (facts[at].target_readonly <- facts[receiver].target_readonly):void
+                };
                 if (stored_array_raw_target(receiver_flags)) {
                     (facts[at].array_place <- with_array_payload_readiness(facts[at].array_place, (RawArrayElements:PayloadReadiness))):void
                 };
@@ -19851,7 +19874,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     element.kind == numeric_brand_type()) {
                     (facts[at].array_scalar <- declared_scalar(element.kind)):void
                 };
-                facts[at].target_readonly <- if (target_readonly) { 1:UInt8 } else { (facts[receiver].target_readonly) };
+                if (target_readonly) { (facts[at].target_readonly <- 1:UInt8):void };
                 if (!source_only && formal_owner) { require_owner(facts, owner_site, (OwnerPlacement:OwnerRequirement)) };
                 return 0:UInt8
             };
@@ -20208,12 +20231,14 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     return check_aggregate_pointer(nodes, facts, at, assignment.input, owner_site,
                         if (readonly) { 1:UInt8 } else { 0:UInt8 }, target)
                 };
-                StoredArrayField { val receiver <-, val fixed <-, val target_readonly <-, } -> {
+                StoredArrayField { val receiver <-, val owner_site <-, val record <-, val fixed <-, val target_readonly <-, } -> {
                     if (facts[destination].kind == never_result()) {
                         copy_fact(facts, at, destination);
                         return 0:UInt8
                     };
-                    if (fixed || facts[receiver].target_readonly != 0:UInt8) return expected_writable_place();
+                    if (fixed || (if (record.kind == named_region_schema()) {
+                        region_placement_access(nodes, owner_site) != WritableRegionHolder
+                    } else { facts[receiver].target_readonly != 0:UInt8 })) return expected_writable_place();
                     return check_array_rebind(nodes, facts, at, destination, assignment.input, target_readonly)
                 };
                 _ -> {}

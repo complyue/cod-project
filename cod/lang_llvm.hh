@@ -63,9 +63,8 @@ class LLVMEmission {
   llvm::StructType *exception_location_ = llvm::StructType::get(context_, {b_.getPtrTy(), b_.getInt64Ty()});
   llvm::StructType *exception_header_ = llvm::StructType::get(context_, std::vector<llvm::Type *>(3, b_.getInt64Ty()));
   llvm::StructType *scalar_ = llvm::StructType::create(context_, {b_.getInt64Ty(), b_.getInt32Ty()}, "cod.scalar");
-  enum class ArrayBacking { inline_elements, foreign_loan };
   llvm::StructType *array_header_ =
-      llvm::StructType::create(context_, {b_.getInt64Ty(), b_.getInt8Ty()}, "cod.array.header");
+      llvm::StructType::create(context_, {b_.getInt64Ty(), b_.getInt64Ty()}, "cod.array.header");
   enum ArraySelectionField { array_selection_owner, array_selection_position };
   llvm::StructType *array_selection_ =
       llvm::StructType::create(context_, {b_.getPtrTy(), b_.getInt64Ty()}, "cod.array.selection");
@@ -665,12 +664,12 @@ class LLVMEmission {
   llvm::Value *array_length(llvm::Value *array) {
     return b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(array_header_, array, 0), "array.length");
   }
-  llvm::Value *array_data(llvm::Value *array, llvm::Type *element) {
-    auto *kind = b_.CreateLoad(b_.getInt8Ty(), b_.CreateStructGEP(array_header_, array, 1), "array.backing");
+  llvm::Value *array_data(llvm::Value *array) {
+    auto *offset = b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(array_header_, array, 1), "array.inline_offset");
     auto *direct = block("array.inline"), *loan = block("array.external"), *join = block("array.data");
-    b_.CreateCondBr(b_.CreateICmpEQ(kind, b_.getInt8(static_cast<unsigned>(ArrayBacking::inline_elements))), direct, loan);
+    b_.CreateCondBr(b_.CreateIsNull(offset), loan, direct);
     b_.SetInsertPoint(direct);
-    auto *inline_data = b_.CreateGEP(b_.getInt8Ty(), array, integer(array_prefix(element)));
+    auto *inline_data = b_.CreateGEP(b_.getInt8Ty(), array, offset);
     b_.CreateBr(join);
     b_.SetInsertPoint(loan);
     auto *external = b_.CreateLoad(b_.getPtrTy(), b_.CreateStructGEP(borrowed_array_, array, 1));
@@ -707,8 +706,7 @@ class LLVMEmission {
   llvm::Value *prepare_native_array_loan(llvm::Value *array, const Type &type, const Expression &operand, bool intrinsic_handle_owner) {
     if (program_->arrays.at(type.identity).storage != PlaceKind::value)
       implementation_gap(operand.at, "native borrowing of an array of references");
-    auto *element = inline_layout(program_->arrays.at(type.identity).element);
-    auto *data = array_data(array, element);
+    auto *data = array_data(array);
     if (intrinsic_handle_owner)
       return native_array_selection(data, array_length(array), selected_owner(operand), integer(0), integer(0));
     auto *owner = native_region_owner(operand);
@@ -919,8 +917,7 @@ class LLVMEmission {
       b_.SetInsertPoint(complete);
     }
     b_.CreateStore(count, b_.CreateStructGEP(array_header_, storage, 0));
-    b_.CreateStore(b_.getInt8(static_cast<unsigned>(ArrayBacking::inline_elements)),
-                   b_.CreateStructGEP(array_header_, storage, 1));
+    b_.CreateStore(integer(layout.prefix), b_.CreateStructGEP(array_header_, storage, 1));
   }
 
   void check_array_size(llvm::Value *count, llvm::Value *capability, const ArrayStorageLayout &layout,
@@ -1598,7 +1595,7 @@ class LLVMEmission {
     auto *element_layout = text_type(element) ? b_.getPtrTy() : native_type(element);
     auto *payload = llvm::ConstantArray::get(llvm::ArrayType::get(element_layout, contents.size()), contents);
     auto *header = llvm::ConstantStruct::get(array_header_,
-        {integer(contents.size()), b_.getInt8(static_cast<unsigned>(ArrayBacking::inline_elements))});
+        {integer(contents.size()), integer(array_prefix(element_layout))});
     auto *value = llvm::ConstantStruct::getAnon({header, payload});
     literal->second = new llvm::GlobalVariable(module_, value->getType(), true, llvm::GlobalValue::PrivateLinkage,
                                                value, "array.literal");
@@ -2486,8 +2483,7 @@ class LLVMEmission {
     if (input.type.kind == Type::array) {
       auto *array = checked_address(argument, operand, operand.at);
       if (native.has_here() && call.arguments.at(i).native_regional_view) {
-        auto *element = inline_layout(program_->arrays.at(input.type.identity).element);
-        auto *data = array_data(array, element);
+        auto *data = array_data(array);
         auto *owner = selected_owner(operand);
         return native_array_selection(null_pointer(), array_length(array), owner, regional_locator(owner, data), integer(1));
       }
@@ -2600,7 +2596,7 @@ class LLVMEmission {
       auto *data = body.CreateLoad(pointer, body.CreateStructGEP(native_array_view_, native_view, 0));
       auto *count = body.CreateLoad(body.getInt64Ty(), body.CreateStructGEP(native_array_view_, native_view, 1));
       body.CreateStore(count, body.CreateStructGEP(array_header_, header, 0));
-      body.CreateStore(body.getInt8(static_cast<unsigned>(ArrayBacking::foreign_loan)), body.CreateStructGEP(array_header_, header, 1));
+      body.CreateStore(body.getInt64(0), body.CreateStructGEP(array_header_, header, 1));
       body.CreateStore(data, body.CreateStructGEP(borrowed_array_, external, 1));
       auto *view = body.CreateInsertValue(empty_scalar(), body.CreatePtrToInt(external, body.getInt64Ty()), 0);
       arguments.push_back(body.CreateInsertValue(view, body.getInt32(tag(native.arrays()[i].type)), 1));
@@ -4546,6 +4542,7 @@ class LLVMEmission {
     if (const auto found = dbmr_schemas_.find(key); found != dbmr_schemas_.end()) return found->second;
     auto *schema = DbmrSchemaEmission(*program_, module_, narrow, at).emit(root,
         [&](const Type &type, bool backed) -> llvm::Type * {
+          if (type.kind == Type::array) return array_header_;
           if (backed) return regional_product_layout(type.identity, narrow);
           return inline_layout(type);
         });
@@ -6307,11 +6304,11 @@ class LLVMEmission {
       return {b_.CreateAdd(place.position, displacement), nullptr, region, 0, false, stride};
     }
     const auto bytes = module_.getDataLayout().getTypeAllocSize(element).getFixedValue();
-    if (!backed) return {b_.CreateGEP(element, array_data(address, element), index)};
+    if (!backed) return {b_.CreateGEP(element, array_data(address), index)};
     auto *displacement = b_.CreateAdd(integer(prefix), b_.CreateMul(index, integer(bytes)));
     auto *position = b_.CreateAdd(place.position, displacement);
     if (place.may_be_direct) {
-      auto *direct = b_.CreateGEP(element, array_data(address, element), index);
+      auto *direct = b_.CreateGEP(element, array_data(address), index);
       position = b_.CreateSelect(b_.CreateIsNull(region), b_.CreatePtrToInt(direct, b_.getInt64Ty()), position);
     }
     return {position, span, region, bytes, place.may_be_direct};

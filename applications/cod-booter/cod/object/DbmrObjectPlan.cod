@@ -1,14 +1,15 @@
 using "./../syntax/ParserStorage.cod" { no_node, FormalMode { ReferenceFormal, PointerFormal, ValueFormal, ExplicitValueFormal } };
 using "./../semantics/NameResolution.cod" {
-    record_type, named_region_schema, brand_type, numeric_brand_type, builtin_bool, builtin_u8, builtin_u32, builtin_u64,
+    record_type, array_type, named_region_schema, brand_type, numeric_brand_type, builtin_bool, builtin_u8, builtin_u32, builtin_u64,
     builtin_i32, builtin_i64, builtin_f32, builtin_f64
 };
 using "./../semantics/AggregateSchemas.cod" graph_scalar_size;
+using "./../semantics/NativeDeclarations.cod" { read_published_array_index, ArrayIndexDomain };
 using "./../semantics/CaseSchemas.cod" { ConstructorCaseFacts, ConstructorCaseFact { PublishedRegionAcquisition, RegionPublication } };
 using "./../graph/ModuleExportStorage.cod" {
     ModuleInterfaces, InterfaceRow, find_interface, named_region_interface, enum_type,
     AggregateStorage { CoDBitsAggregate, UnprovedAggregate }, ExceptionSchema { OrdinarySchema },
-    InterfacePayload { RecipeRequiredRoot, RecordReferenceField, FixedValueField, RawExtentField }
+    InterfacePayload { RecipeRequiredRoot, RecordReferenceField, FixedValueField, RawExtentField, RawArrayField, RebindableArrayField }
 };
 using "./NativeCommands.cod" {
     NativeCommands, NativeCommand, DbmrSchemaIds, dbmr_builtin_name_base,
@@ -98,9 +99,10 @@ func add_dbmr_shape(interfaces:const ModuleInterfaces in I, local_types:const Mo
     kind:UInt8, module:UInt64, declaration:UInt64, backed:bool) -> UInt64
     where {const owner I, const owner L, const owner V, owner S} {
     val row <- no_node();
-    val storage <- backed && (kind == record_type() || kind == named_region_schema());
+    val storage <- backed && (kind == record_type() || kind == named_region_schema() || kind == array_type());
     val key <- no_node();
-    if (kind == record_type() || kind == named_region_schema() || kind == enum_type() || brand_type(kind)) {
+    if (kind == record_type() || kind == named_region_schema() || kind == array_type() ||
+        kind == enum_type() || brand_type(kind)) {
         row <- find_dbmr_row(interfaces, local_types, view, module, declaration);
         if (row == no_node()) return no_node();
         (key <- row * 2:UInt64 + (if (storage) { 1:UInt64 } else { 0:UInt64 })):void
@@ -127,6 +129,24 @@ func enum_canonical_row(table:const ModuleInterfaces in I, first:UInt64, member:
     return no_node()
 }
 
+proc add_array_recipe(ref var rows:NativeCommands in C, recipes:DbmrRecipes in R, reachable:ReachableDbmrShapes in S,
+    interfaces:const ModuleInterfaces in I, local_types:const ModuleInterfaces in L,
+    view:const DbmrInterfaces in V, table:const ModuleInterfaces in T, row:UInt64, base:UInt64, backed:bool)
+    -> bool where {owner C, owner R, owner S, const owner I, const owner L, const owner V, const owner T} {
+    val header <- row:InterfaceRow;
+    if (!backed || table[header].element_kind != builtin_u64()) return false;
+    ref index = make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8 };
+    if (!read_published_array_index(table, table.size, row, index))
+        return false;
+    val axis <- add_dbmr_shape(interfaces, local_types, view, reachable,
+        table[header].array_index_kind, index.defining_module, index.identity, false);
+    val element <- add_dbmr_shape(interfaces, local_types, view, reachable, builtin_u64(), 0:UInt64, 0:UInt64, false);
+    if (axis == no_node() || element == no_node()) return false;
+    return add_recipe_command(rows, recipes, dbmr_shape(), 65:UInt64, base + row, 0:UInt64, 1:UInt64) &&
+        add_recipe_command(rows, recipes, dbmr_geometry(), 16:UInt64, 8:UInt64, 16:UInt64, 8:UInt64) &&
+        add_recipe_command(rows, recipes, dbmr_definition(), table[header].defining_module, axis, element, 0:UInt64)
+}
+
 proc add_nominal_recipe(ref var rows:NativeCommands in C, recipes:DbmrRecipes in R, reachable:ReachableDbmrShapes in S,
     interfaces:const ModuleInterfaces in I, local_types:const ModuleInterfaces in L,
     view:const DbmrInterfaces in V, table:const ModuleInterfaces in T, row:UInt64, base:UInt64, kind:UInt8, backed:bool)
@@ -136,6 +156,9 @@ proc add_nominal_recipe(ref var rows:NativeCommands in C, recipes:DbmrRecipes in
     val first <- row + 1:UInt64;
     val past <- first + count;
     val defining_module <- table[header].defining_module;
+    if (kind == array_type()) {
+        return add_array_recipe(rows, recipes, reachable, interfaces, local_types, view, table, row, base, backed)
+    };
     val enumeration <- kind == enum_type();
     if (enumeration || brand_type(kind)) {
         if (table[header].interface_kind != kind || (!enumeration && count != 0:UInt64)) return false;
@@ -176,13 +199,15 @@ proc add_nominal_recipe(ref var rows:NativeCommands in C, recipes:DbmrRecipes in
     val fixed <- false;
     val flags <- 0:UInt64;
     for (member in first .. past) {
-        if (case table[member:InterfaceRow].payload of { RawExtentField -> true; _ -> false }) return false;
+        if (case table[member:InterfaceRow].payload of { RawExtentField -> true; RawArrayField -> true; _ -> false })
+            return false;
         mode <- table[member:InterfaceRow].field_mode;
         storage <- if (mode == ValueFormal || mode == ExplicitValueFormal) { 0:UInt64 }
             else { if (mode == ReferenceFormal) { 1:UInt64 }
             else { if (mode == PointerFormal) { 2:UInt64 } else { no_node() } } };
         target_kind <- table[member:InterfaceRow].value_kind;
-        if (storage == no_node() || (storage != 0:UInt64 && (!backed || target_kind != record_type()))) return false;
+        if (storage == no_node() || (storage != 0:UInt64 && (!backed ||
+            (target_kind != record_type() && !(target_kind == array_type() && storage == 1:UInt64))))) return false;
         target <- add_dbmr_shape(interfaces, local_types, view, reachable, target_kind,
             table[member:InterfaceRow].type_module, table[member:InterfaceRow].type_identity, storage != 0:UInt64);
         if (target == no_node()) return false;
@@ -190,7 +215,8 @@ proc add_nominal_recipe(ref var rows:NativeCommands in C, recipes:DbmrRecipes in
             RecipeRequiredRoot { val fixed <-, } -> fixed;
             RecordReferenceField { val fixed <-, } -> fixed;
             FixedValueField -> true;
-            _ -> false
+            RebindableArrayField -> false;
+            _ -> target_kind == array_type()
         };
         flags <- storage + (if (table[member:InterfaceRow].target_readonly != 0:UInt8) { 4:UInt64 } else { 0:UInt64 }) +
             (if (fixed) { 8:UInt64 } else { 0:UInt64 });
