@@ -27,6 +27,15 @@ export data GenericMethodEntry {
 }
 export array GenericMethodEntries[UInt64]:GenericMethodEntry;
 
+export func store_type_key(target:TypeKey in T, category:TypeCategory, kind:UInt8, mode:UInt8,
+    module:UInt64, identity:UInt64) -> void where {owner T} {
+    target.category <- category;
+    target.type_kind <- kind;
+    target.mode <- mode;
+    target.module <- module;
+    (target.identity <- identity):void
+}
+
 export func same_type(left:const TypeKey in L, right:const TypeKey in R) -> bool
     where {const owner L, const owner R} {
     return left.mode == right.mode && same_underlying_type(left, right)

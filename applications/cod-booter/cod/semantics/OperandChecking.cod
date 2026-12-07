@@ -1,5 +1,5 @@
 using "./NameResolution.cod" fresh_policy_binding;
-using "./../graph/ModuleExportStorage.cod" { interface_u64_word, interface_bool_word, interface_string_loan, interface_independent_value, interface_reference_mode, interface_pointer_mode };
+using "./../graph/ModuleExportStorage.cod" { interface_u64_word, interface_bool_word, interface_enum_word, interface_string_loan, interface_independent_value, interface_reference_mode, interface_pointer_mode };
 using "./GenericTypes.cod" { ClosedTypeScope, compare_closed_type, closed_member_formal_term, closed_product_match, unrepresented_promise_term, generic_owner_row, PromiseValue, PromiseValues, check_family_promise_call, match_promise_term,
     PromiseCheck { PromiseSatisfied, PromiseUnrepresented, PromiseWrongKind, PromiseWrongResult, PromiseWrongOwner, PromiseWrongHere } };
 using "./NameResolution.cod" { unsupported_callable_promise, unprovided_callable_promise };
@@ -30,7 +30,7 @@ using "./GenericBodyChecking.cod" {
     GenericBodyOperations, GenericBodyOperation { NoGenericOperation, ManagedClaimRequired, ManagedClaimChoice,
         ManagedClaimCall, GenericFormalPlacement },
 };
-using "./GenericTypes.cod" { GenericMethodKey, GenericMethodEntry, GenericMethodEntries, equal_generic_methods, find_generic_method, intrinsic_array_declaration, type_argument_ordinal, same_type, same_underlying_type, canonical_element_mode, matches_builtin_term };
+using "./GenericTypes.cod" { GenericMethodKey, GenericMethodEntry, GenericMethodEntries, equal_generic_methods, find_generic_method, intrinsic_array_declaration, type_argument_ordinal, same_type, same_underlying_type, canonical_element_mode, matches_builtin_term, store_type_key };
 using "./../graph/ModuleExportStorage.cod" {
     InterfaceRow, CallableObjectView { ReceiverIndependentBody },
     generic_callable_interface, generic_recipe_arity, closed_member_term_interface, GenericMethodExit, GenericMethodExit { UnprovedMethodBody, EmptyMethodBody, NullMethodResult, FieldOperationsBody },
@@ -932,7 +932,7 @@ export func exception_type() -> UInt8 { return 3:UInt8; }
 export func null_literal() -> UInt8 { return 4:UInt8; }
 export func never_result() -> UInt8 { return 5:UInt8; }
 export func scalar_bool() -> UInt8 { return interface_bool_word(); }
-func scalar_enum() -> UInt8 { return 7:UInt8; }
+func scalar_enum() -> UInt8 { return interface_enum_word(); }
 export func product_kind() -> UInt8 { return 8:UInt8; }
 export func string_kind() -> UInt8 { return interface_string_loan(); }
 func c_string_kind() -> UInt8 { return 10:UInt8; }
@@ -15960,15 +15960,6 @@ func find_nested_receiver(rows:const ModuleInterfaces in I, first:UInt64, call:U
         }
     };
     return no_node()
-}
-
-func store_type_key(target:TypeKey in T, category:TypeCategory, kind:UInt8, mode:UInt8,
-    module:UInt64, identity:UInt64) -> void where {owner T} {
-    target.category <- category;
-    target.type_kind <- kind;
-    target.mode <- mode;
-    target.module <- module;
-    (target.identity <- identity):void
 }
 
 # The callee's signature may be imported. The receiver is always read
