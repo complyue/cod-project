@@ -527,7 +527,7 @@ class BodyExtraction {
 
     std::optional<OwnerPlacement> owner_placement(size_t owner) const {
       if (!owner) return OwnerPlacement::lexical;
-      if (region_controller(owner) || frame.exception_backings.contains(owner))
+      if (owner == exception_construction_owner || region_controller(owner) || frame.exception_backings.contains(owner))
         return OwnerPlacement::region;
       if (const auto found = placements.find(owner); found != placements.end()) return found->second;
       // An outlined input may retain its supplier's full lexical owner.
@@ -554,6 +554,7 @@ class BodyExtraction {
 
     std::optional<Allocator> allocator_for(size_t owner) const {
       if (!owner) return Allocator{Allocator::lexical};
+      if (owner == exception_construction_owner) return Allocator{Allocator::exception_construction};
       if (const auto place = region_controller(owner)) {
         if (!storage[*place].read_only) return Allocator{Allocator::region, *place};
         return {};
@@ -593,6 +594,7 @@ class BodyExtraction {
     std::vector<size_t> argument_order = {};
     bool complete_loans = false;
     CallNumerals numeric_actuals = {};
+    std::optional<size_t> caller_result_scope = {};
     size_t formal(size_t written) const { return argument_order.empty() ? written : argument_order[written]; }
     const Expression &argument(const Expression &call, size_t i) const {
       return argument_sources ? *argument_sources->at(i) : *call.children.at(i);
@@ -1328,13 +1330,19 @@ class BodyExtraction {
     return true;
   }
 
+  static bool inherited_void_procedure(const CheckedMethod &method) {
+    return method.interpretation && method.operation.empty() && method.source->kind == Form::Kind::procedure &&
+        !method.source->c_linkage && method.result.type == Type::void_type && method.here.empty() &&
+        method.type_parameters.empty() && !method.scope_inputs;
+  }
+
   void require_callable_body(size_t method_id, const Location &at, bool allow_omitted_void) const {
     const auto &method = this->method(method_id);
     const auto &source = *method.source;
     const bool eager = fixed_eager_method(declarations_.declarations_, method);
     expect(source.body && !source.implicit_scope && !source.supplied_scope && !source.supplied_group &&
            !source.case_scan_scope && !source.symbolic &&
-           (!method.interpretation || eager || method.string_place_transfer()) &&
+           (!method.interpretation || eager || method.string_place_transfer() || inherited_void_procedure(method)) &&
            !method.sum_initializer && !method.exception_initializer &&
            (method.operation.empty() || method.operation == "<-" || method.operation == "[]" ||
             method.operation == "[]<-" || eager) &&
@@ -3581,8 +3589,9 @@ class BodyExtraction {
       const auto first_parameters = first.input_parameters();
       const auto &roles = method.input_owners();
       const auto &first_roles = first.input_owners();
-      if ((method.interpretation && !fixed_eager_method(program, method)) ||
-          (method.scope_inputs && !method.exception_initializer) ||
+      // The selected view supplies these signatures. Whether the winning
+      // method's body can use that view is checked when the body is demanded.
+      if ((method.scope_inputs && !method.exception_initializer) ||
           !method.type_parameters.empty() || !method.here.empty() || parameters.size() != method.parameters.size() ||
           roles.size() != first_roles.size()) return false;
       for (size_t i = 0; i < roles.size(); ++i)
@@ -4526,6 +4535,8 @@ class BodyExtraction {
       const auto &[type, destination_owner, field] = target;
       const auto preparation = CheckedArgument::ReferencePreparation::direct;
       CheckedOperation op;
+      if (expr.kind == Kind::field && !expr.binding.empty())
+        op.argument_sources.emplace(std::initializer_list<const Expression *>{&expr, expr.children.back().get()});
       op.arguments = {{field ? ArgumentMode::borrowed_ptr : ArgumentMode::borrowed_ref, type, field, {}, preparation},
                       {ArgumentMode::borrowed_ref, source.type, false, {}, preparation}};
       if (source.type == Type::never) {
@@ -4652,6 +4663,15 @@ class BodyExtraction {
 
     static void bind_bits_result(const ResultContract &result, CheckedOperation &operation) {
       if (result.mode == ResultMode::value && result.type) bind_bits_result(*result.type, operation);
+    }
+
+    static void bind_caller_result_scope(const CheckedMethod &target, const OwnerFacts &facts,
+                                         size_t scope, bool deferred, const Location &at, OrdinaryLoans &loans) {
+      expect(!deferred && facts.owner_placement(scope) == OwnerPlacement::lexical && facts.allocator_for(scope),
+             at, "seed needs a live caller scope for the path result");
+      const auto destination = target.caller_result_owner.value();
+      loans.owners.emplace(destination, scope);
+      loans.placements.emplace(input_owner(destination), OwnerPlacement::lexical);
     }
 
     static void bind_ordinary_result(const CheckedProgram &program, const CheckedMethod &target,
@@ -4942,13 +4962,8 @@ class BodyExtraction {
                                                    region_receiver, deferred, loans);
         }
       }
-      if (const auto destination = target.caller_result_owner) {
-        const auto actual = named_owner("", expr.at);
-        expect(!deferred && owner_placement(actual) == OwnerPlacement::lexical &&
-               allocator_for(actual), expr.at, "seed needs a live caller scope for the path result");
-        loans.owners.emplace(*destination, actual);
-        loans.placements.emplace(input_owner(*destination), OwnerPlacement::lexical);
-      }
+      if (target.caller_result_owner)
+        bind_caller_result_scope(target, extraction_.owner_facts(body_), named_owner("", expr.at), deferred, expr.at, loans);
       const auto callee = extraction_.demand_direct_body(method_id, expr.at, std::move(loans.placements));
       BoundCall edge{&expr, callee, {}};
       edge.deferred_to_supplier = deferred && supplied_group();
@@ -8558,12 +8573,18 @@ class BodyExtraction {
 
       if (!schema || initializer) return finish(true);
       const auto fields = product_initializers(*schema, expr);
+      std::set<size_t> supplied;
       for (size_t i = 0; i < fields.size(); ++i) {
         const auto ordinal = fields[i];
-        if (!bind_product_field(*expr.initializer_items()[i], schema->fields[ordinal], ordinal, placement, binding))
-          return finish(false);
+        const auto &item = *expr.initializer_items()[i];
+        const auto &field = schema->fields[ordinal];
+        const bool first = supplied.insert(ordinal).second;
+        if (field.direct_text_place()) {
+          expect(first || !readonly_field(field), item.at, "a readonly exception field is initialized twice");
+          if (!bind_text_field(item, exception_construction_owner, first, binding, ordinal)) return finish(false);
+        } else if (!bind_product_field(item, field, ordinal, placement, binding)) return finish(false);
       }
-      require_field_coverage(expr, std::set(fields.begin(), fields.end()).size() == schema->fields.size(),
+      require_field_coverage(expr, supplied.size() == schema->fields.size(),
                              "seed needs a complete exception payload", binding);
       return finish(true);
     }
@@ -8915,6 +8936,7 @@ class BodyExtraction {
       op.operand_type = base.type;
       op.product_field = index;
       op.exception_owner = base.exception_owner;
+      op.regional_storage = member.direct_text_place();
       op.read_only = base.read_only || (member.stores_target() ? member.readonly_target() : readonly_field(member));
       op.view = op.indexed_target = true;
       op.fixed_binding = base.read_only || member.source->fixed_binding;
@@ -10717,6 +10739,11 @@ class BodyExtraction {
         argument = {ArgumentMode::value, formal};
       }
       if (abrupt) return {std::move(operation)};
+      if (selected.caller_result_owner) {
+        if (!completed_loans) completed_loans = prepared ? prepared->loans : OrdinaryLoans{};
+        bind_caller_result_scope(selected, facts, methods.caller_result_scope.value(), call.deferred, expr.at,
+                                 *completed_loans);
+      }
       const OrdinaryLoans no_loans;
       const auto &loans = completed_loans ? *completed_loans : prepared ? prepared->loans : no_loans;
       bind_ordinary_result(extraction.declarations_.declarations_, selected, loans, expr.at, operation);
@@ -10765,6 +10792,10 @@ class BodyExtraction {
           ? &declarations().native_operations.at(*operation->native_call) : nullptr;
       const auto here = fixed && fixed->here ? std::optional{invocation_type(*fixed->here)} : std::nullopt;
       auto *methods = std::get_if<OperandMethodFamily>(&call.target);
+      if (methods && std::ranges::any_of(methods->candidates, [&](size_t method) {
+            return extraction_.method(method).caller_result_owner.has_value();
+          }))
+        methods->caller_result_scope = named_owner("", expr.at);
       auto *prepared = methods && methods->prepared_loans ? &*methods->prepared_loans : nullptr;
       const auto *exemplar = methods && (prepared || methods->complete_loans)
           ? &extraction_.declarations_.method(methods->candidates.front()) : nullptr;
@@ -15298,7 +15329,47 @@ class BodyExtraction {
       }
     }
     for (const auto &entry : program.native_entries) select_body(entry.method, program.methods[entry.method].source->at);
-    return ExecutableBinding(*this).run();
+    auto results = ExecutableBinding(*this).run();
+    check_inherited_void_procedures();
+    return results;
+  }
+
+  // A shared source body keeps its bound callees. Verify each reached edge in
+  // the receiving view before using that body, including through private helpers.
+  void check_inherited_void_procedures() const {
+    std::set<std::pair<size_t, size_t>> visited;
+    std::vector<size_t> pending;
+    const auto &families = declarations_.declarations_.families;
+    for (size_t root = 0; root < bodies_.size(); ++root) {
+      if (bodies_[root].outline) continue;
+      const auto &entry = method(bodies_[root].instance.method);
+      if (!inherited_void_procedure(entry)) continue;
+      const auto enqueue = [&](size_t plan) {
+        if (visited.emplace(entry.interpretation, plan).second) pending.push_back(plan);
+      };
+      enqueue(root);
+      while (!pending.empty()) {
+        const auto plan = pending.back();
+        pending.pop_back();
+        const auto &body = bodies_.at(plan);
+        if (body.outline || !body.foreign_calls.empty() || !body.here_invocations.empty() ||
+            !body.replay_families.empty() || !body.ambient_calls.empty() ||
+            std::ranges::any_of(body.instance.operations, [](const auto &operation) {
+              return operation.second.function_value_operand || operation.second.invokes_handler;
+            }))
+          implementation_gap(entry.source->at, "seed cannot prove the receiving view of an indirect procedure call");
+        for (const auto &edge : body.calls) {
+          const auto &target = bodies_.at(edge.callee);
+          if (target.outline || edge.symbolic_family)
+            implementation_gap(edge.site->at, "seed cannot prove the receiving view of a supplied procedure call");
+          const auto &callee = method(target.instance.method);
+          const auto *family = edge.family ? edge.family : callee.family ? &families.at(*callee.family) : nullptr;
+          if (family && declarations_.receiving_view_affects(entry.interpretation, *family))
+            implementation_gap(edge.site->at, "a reached callable changes in the receiving procedure view");
+          enqueue(edge.callee);
+        }
+      }
+    }
   }
 
   static const ResultContract &completed_result(const BoundBody &body, const CompletedResults &results) {

@@ -123,7 +123,9 @@ export data ConstructorCaseFact =
         array_member:UInt64, element:DeclaredType, index_binds_storage:bool,
     } |
     LexicalSumReference { construction:UInt64, owner_site:UInt64, readonly:bool, } |
-    LexicalTextSumConstruction { value_type:DeclaredType, fields:UInt64, field_count:UInt64, words:UInt64, tag:UInt64, } |
+    LexicalTextSumConstruction {
+        value_type:DeclaredType, owner_site:UInt64, fields:UInt64, field_count:UInt64, words:UInt64, tag:UInt64,
+    } |
     ConstructedProductReference { construction:UInt64, owner_site:UInt64, readonly:bool, } |
     StoredArrayElementReference { input:UInt64, value_type:DeclaredType, readonly:bool, } |
     AssertedArrayElement { value_type:DeclaredType, } |
@@ -282,6 +284,21 @@ func value_product_initializer(nodes:const ExprNodes in N, names:const NameBindi
     return construction.requested
 }
 
+func imported_borrowed_aggregate_header(names:const NameBindings in B, selected:const SelectedExports in E,
+    interfaces:const ModuleInterfaces in I, published:UInt64, callee:UInt64) -> InterfaceRow
+    where {const owner B, const owner E, const owner I} {
+    val absent <- (no_node()):InterfaceRow;
+    if (names[callee].kind != ordinary_selection()) return absent;
+    val site <- names[callee].declaration;
+    if (site >= selected.size || selected[site:AstRow].kind != callable_export() ||
+        selected[site:AstRow].shape != ordinary_callable_shape()) return absent;
+    val header <- find_interface(interfaces, published, selected[site:AstRow].origin_module, selected[site:AstRow].identity);
+    if (header == absent || (interfaces[header].owner_role >= interfaces[header].entry_count &&
+        interfaces[header].owner_role != caller_scope_result_owner())) return absent;
+    val kind <- interfaces[header].result_kind;
+    return if (kind == record_type() || kind == sum_type()) { header } else { absent }
+}
+
 export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, work:const NameWork in W, aggregate:const AggregateFacts in A,
     interfaces:const ModuleInterfaces in I, published:UInt64, used:UInt64, revision:UInt64)
@@ -298,6 +315,7 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const 
         requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
         initializer <- no_node(); contents <- no_node()
     };
+    ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
     val requested <- no_node();
     for (at in 0:UInt64 .. used) {
         if (inspect_local_binding(nodes, revision, used, at, local) &&
@@ -314,6 +332,9 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const 
                 if (requested < aggregate.size && aggregate[requested].storage == NonBitsAggregate) return true
             }
         };
+        if (checked_direct_invocation(nodes, work, revision, used, at, call) &&
+            imported_borrowed_aggregate_header(names, selected, interfaces, published, call.callee) != (no_node()):InterfaceRow)
+            return true;
         if (names[at].kind == sum_constructor_binding() ||
             work[at].inline_sum_initializer || is_array_construction(work, at) ||
             indexed_receiver(nodes, revision, used, at) != no_node() ||
@@ -1398,7 +1419,7 @@ func prepare_direct_sum_case(source:const SourceBytes in S, nodes:const ExprNode
     if (declaration >= subject) return case_problem(report, subject, unproved_sum_subject());
     ref sum = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     val nominal <- case facts[declaration] of {
-        CaseSumFormal { val readonly <-, val nullable <-, val type <- value_type, val bits <-, } | readonly && !nullable && bits -> {
+        CaseSumFormal { val readonly <-, val nullable <-, val type <- value_type, } | readonly && !nullable -> {
             sum.kind <- type.kind;
             sum.defining_module <- type.defining_module;
             type.identity
@@ -1832,10 +1853,8 @@ func prepare_borrowed_aggregate_use(nodes:const ExprNodes in N, names:const Name
             at, generic_header:UInt64, call.arguments, used, revision, module);
         return
     };
-    if (selected[site:AstRow].kind != callable_export() || selected[site:AstRow].shape != ordinary_callable_shape()) return;
-    val header <- find_interface(interfaces, published, selected[site:AstRow].origin_module, selected[site:AstRow].identity);
-    if (header:UInt64 >= published || (interfaces[header].owner_role >= interfaces[header].entry_count &&
-        interfaces[header].owner_role != caller_scope_result_owner())) return;
+    val header <- imported_borrowed_aggregate_header(names, selected, interfaces, published, call.callee);
+    if (header == (no_node()):InterfaceRow) return;
     if (interfaces[header].result_kind == record_type()) {
         (facts[at] <- make BorrowedRecordType {
             value_type <- make DeclaredType {
@@ -3810,6 +3829,30 @@ func prepare_bits_construction(nodes:const ExprNodes in N, names:const NameBindi
     return true
 }
 
+# The bundled result role denotes the caller's lexical scope even when
+# the constructor is in a nested branch of the defining body.
+func caller_lexical_sum_owner(nodes:const ExprNodes in N, names:const NameBindings in B,
+    lexical:UInt64, owner_site:UInt64, used:UInt64, revision:UInt64)
+    -> bool where {const owner N, const owner B} {
+    if (owner_constraint_syntax(nodes, owner_site) != WritableOwnerConstraint) return false;
+    val definition <- enclosing_callable(nodes, names, lexical);
+    if (definition >= used) return false;
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    val clause <- no_node();
+    if (inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable ||
+        !find_signature_clause(nodes, revision, used, callable.signature, BorrowedResultClause, clause) ||
+        clause == no_node() || names[clause].declaration != caller_scope_result_owner()) return false;
+    ref signature = make SignatureSites {
+        previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
+    };
+    ref result = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    return inspect_signature(nodes, revision, used, clause, signature) == BorrowedResultClause &&
+        inspect_type_annotation(nodes, revision, used, signature.annotation, result) &&
+        result.owner_name < used && names[result.owner_name].declaration == owner_site
+}
+
 func prepare_lexical_sum_reference(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, work:const NameWork in W, interfaces:const ModuleInterfaces in G,
     published:UInt64, aggregate:const AggregateFacts in A, facts:ConstructorCaseFacts in F,
@@ -3822,8 +3865,12 @@ func prepare_lexical_sum_reference(nodes:const ExprNodes in N, names:const NameB
         requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
         initializer <- no_node(); contents <- no_node()
     };
+    val construction <- inspect_construction(nodes, revision, at, input, syntax);
     if (input >= at || lexical_owner >= used || names[input].scope != lexical_owner ||
-        !aggregate_initializer_syntax(nodes, names, input, at, revision, syntax))
+        (construction != BracedConstruction && construction != StorageReservation) || syntax.queried_operand != no_node())
+        return case_problem(report, input, unsupported_bits_construction());
+    val owner_site <- if (syntax.placement == no_node()) { lexical_owner } else { (names[syntax.placement].declaration) };
+    if (owner_site != lexical_owner && !caller_lexical_sum_owner(nodes, names, lexical_owner, owner_site, used, revision))
         return case_problem(report, input, unsupported_bits_construction());
     ref type = make DeclaredType {
         kind <- sum_type(); defining_module <- 0:UInt64; identity <- no_node();
@@ -3857,11 +3904,11 @@ func prepare_lexical_sum_reference(nodes:const ExprNodes in N, names:const NameB
         val count <- local_bits_field_count(nodes, work, fields, used, revision);
         if (count == no_node()) return case_problem(report, input, unsupported_bits_construction());
         (facts[input] <- make LexicalTextSumConstruction {
-            value_type <- type; fields <- fields; field_count <- count;
+            value_type <- type; owner_site <- owner_site; fields <- fields; field_count <- count;
             words <- aggregate[type.identity].words; tag <- tag
         }):void
     };
-    facts[at] <- make LexicalSumReference { construction <- input; owner_site <- lexical_owner; readonly <- binding.readonly; };
+    facts[at] <- make LexicalSumReference { construction <- input; owner_site <- owner_site; readonly <- binding.readonly; };
     return true
 }
 

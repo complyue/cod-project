@@ -2,7 +2,7 @@ using "reuse/vector" vector;
 using "./../object/NativeCommands.cod" { dbmr_shape, dbmr_definition, dbmr_field, dbmr_member, concrete_type_word, word_constant };
 using "./ModuleExportStorage.cod" { BackedLayout, enum_type, generic_callable_interface, scalar_need_interface, shallow_array_spare_interface, ordinary_value_family_interface, InterfacePayload { ScalarIncomingNeed } };
 using "./ModuleExports.cod" index_out_of_bounds_identity;
-using "./../semantics/NameResolution.cod" named_value_export;
+using "./../semantics/NameResolution.cod" { named_value_export, BundledPathModule { OtherPathModule, BundledPathOperations, BundledPathComponents } };
 using "./../semantics/OperandChecking.cod" { ordinary_value_family_rows, append_ordinary_value_families, bind_recipe_family_uses };
 using "./../semantics/OperandChecking.cod" { operand_has_omitted_result };
 using "./ModuleExportStorage.cod" ExportRow;
@@ -38,7 +38,8 @@ using "./../packages/LoadPackageInputs.cod" load_package_inputs;
 using "./../packages/PackageModuleResolution.cod" prepare_relative_module;
 using "./../packages" {
     PackageInputs, PackageEdge, prepare_logical_dependency, report_package_issue, prepare_bundled_module_paths,
-    matches_host_module, matches_host_path_module, matches_runtime_module, matches_managed_vector_module, matches_reuse_module,
+    matches_host_module, matches_host_path_module, matches_path_component_module, matches_runtime_module,
+    matches_managed_vector_module, matches_reuse_module,
     package_issue, package_delivery_failure, dependency_diagnostics_incomplete,
 }
 using "./../NativeDiagnostics.cod" {
@@ -222,7 +223,7 @@ using "./../semantics" { check_module_operands, check_module_completion };
 using "./../object" { first_c_storage_operation, native_unsupported, command_workspace_unavailable };
 using "./ScalarObjectProof.cod" {
     primitive_definition_namespace, primitive_receiver_namespace, mark_scalar_bodies,
-    ObjectPrefixes, prepare_callable_uses, publish_callable_views, mark_receiver_independent_bodies
+    ObjectPrefixes, prepare_callable_uses, publish_callable_views, publish_source_text_views, mark_receiver_independent_bodies
 }
 using "./../CompilerStatus.cod" CompilerStatus {
     Complete, Rejected, FormUnsupported, LoweringFailed, ScratchFailed, SourceOpenFailed, DiagnosticsIncomplete
@@ -1139,7 +1140,7 @@ func bind_graph_names(source:const SourceBytes in S, nodes:const ExprNodes in V,
                       names:NameBindings in W, work:NameWork in W, facts:AggregateFacts in F,
                       views:SuppliedViews in H,
                       result:ModuleBindingResult in R, native:bool, allow_structural:bool,
-                      bundled_managed_vector:bool, reuse_module:UInt64, bundled_host_path:bool, recovery:ProductTypeRecovery in P) -> bool
+                      bundled_managed_vector:bool, reuse_module:UInt64, bundled_path:BundledPathModule, recovery:ProductTypeRecovery in P) -> bool
     where {const owner S, owner V, owner W, const owner G, const owner C, owner F, owner H, owner R, owner P} {
     ref members = make ExportResolutionResult { diagnostic <- 0:UInt8; node <- no_node(); };
     if (!resolve_enum_selections(source, nodes, result.frontend.tree.used, result.frontend.tree.revision,
@@ -1159,7 +1160,7 @@ func bind_graph_names(source:const SourceBytes in S, nodes:const ExprNodes in V,
     };
     val used <- result.frontend.tree.used;
     if (!bind_selected_module_recovering(source, nodes, checked_selections, checked_used, selected, names,
-        work, interfaces, interface_count, facts, views, native, allow_structural, bundled_host_path, result, recovery))
+        work, interfaces, interface_count, facts, views, native, allow_structural, bundled_path, result, recovery))
         return false;
     ref expressions = make DeclaredExpressionResult { diagnostic <- 0:UInt8; node <- no_node(); };
     if (!prepare_type_uses(source, nodes, names, selected, work, spellings, interfaces, interface_count,
@@ -2525,7 +2526,6 @@ data ModuleBindingWorkspace {
     interface_allowance:UInt64,
     bundled_managed_vector:bool,
     reuse_module:UInt64,
-    bundled_host_path:bool,
     const ref facts:OperandFacts,
     const ref owners:CallOwners,
     const ref sites:CompletionSites,
@@ -2674,7 +2674,7 @@ func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameB
 proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in S,
                        handle diagnostic:DiagnosticDestination in D, nodes:const ExprNodes in F,
                        selected:SelectedExports in F, progress:ModuleProgressRows in F,
-                       workspace:ModuleBindingWorkspace in W,
+                       workspace:ModuleBindingWorkspace in W, bundled_path:BundledPathModule,
                        ref var commands:NativeCommands in W, ordinary_capacity:UInt64,
                        ref var staged_interfaces:ModuleInterfaces in W,
                        ref var generic_bodies:GenericObjectBodies in W, ref var generic_operations:GenericBodyOperations in W, ref var generic_arguments:TypeKeys in W,
@@ -2772,7 +2772,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     if (!bind_graph_names(source, nodes, spellings, spelling_size, checked_selections, checked_used,
                           published_interfaces, interface_count, selected, names, work,
                           aggregate_facts, views, result, native, structural, workspace.bundled_managed_vector,
-                          workspace.reuse_module, workspace.bundled_host_path, recovery)) {
+                          workspace.reuse_module, bundled_path, recovery)) {
         if (recovery.count != 0:UInt64) {
             val reported <- report_product_type_failures(source, lines, diagnostic, nodes, work,
                 recovery, used, keys, key_first, key_past, run);
@@ -2796,7 +2796,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         if (native && rejected_unsupported_declaration(result)) return FormUnsupported;
         return Rejected;
     } else {};
-    if (workspace.bundled_host_path) {
+    if (bundled_path == (BundledPathOperations:BundledPathModule)) {
         (result.path_default_site <- bundled_path_default_site(source, nodes, work, views, result.frontend.tree)):void
     };
     val interface_allowance <- workspace.interface_allowance;
@@ -2932,7 +2932,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     progress[0:UInt64].primitive_namespace <- primitive;
     val constructed <- first_named_throw(nodes, revision, used);
-    val caught_field <- first_caught_field(nodes, names, used, revision);
+    val caught_field <- first_caught_field(nodes, names, selected, progress[0:UInt64].identity, used, revision);
     ref constructions = make ExceptionConstructionFacts(
         if (constructed == no_node()) { 0:UInt64 } else { used }, make NoExceptionConstruction {});
     ref fields = make CaughtFieldUses(if (caught_field == no_node()) { 0:UInt64 } else { used }, make NoCaughtField {});
@@ -3232,7 +3232,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         }
     };
     val interfaces <- if (loan_prefix == no_node()) { no_node() } else {
-        publish_interfaces(nodes, names, selected, work, views, routines, used, revision, publication.module_identity,
+        publish_interfaces(nodes, names, selected, work, views, routines, published_interfaces, interface_count,
+            used, revision, publication.module_identity,
             loan_prefix, loan_prefix != named_prefix, object_base, staged_interfaces, interface_report)
     };
     if (interface_report.diagnostic != 0:UInt8) {
@@ -3279,6 +3280,10 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     if (!native && interfaces != no_node() && !mark_literal_source_bodies(views, staged, named_count,
         staged_interfaces, interfaces, publication.module_identity, used)) return ScratchFailed;
+    if (interfaces != no_node()) {
+        publish_source_text_views(nodes, names, selected, facts, staged, named_count,
+            publication.module_identity, staged_interfaces, loan_prefix, interfaces, used, revision)
+    };
     if (interfaces != no_node() && checked_used != 0:UInt64) {
         if (!native) {
             # One selected spelling can supply a public row and an own-binding row.
@@ -4127,9 +4132,13 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             interface_allowance <- interface_allowance; facts = facts;
             bundled_managed_vector <- matches_managed_vector_module(packages, graph_bytes, key_first, key_past);
             reuse_module <- packages.reuse_module_id;
-            bundled_host_path <- matches_host_path_module(packages, graph_bytes, key_first, key_past);
             owners = owners; sites = sites;
         };
+        val bundled_path <- if (matches_host_path_module(packages, graph_bytes, key_first, key_past)) {
+            BundledPathOperations:BundledPathModule
+        } else { if (matches_path_component_module(packages, graph_bytes, key_first, key_past)) {
+            BundledPathComponents:BundledPathModule
+        } else { OtherPathModule:BundledPathModule } };
         const ref checked_methods = objects.methods;
         const val method_count <- objects.method_used;
         const ref published_fields = objects.method_fields;
@@ -4140,7 +4149,8 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
         const val dbmr_schema_used <- objects.dbmr_schema_used;
         const ref target_layouts = target;
         val bound <- with_source(opened) (source, lines) => {
-            continue bind_graph_module(source, lines, diagnostic, nodes, selected, progress, binding_workspace, staged_commands, command_allowance,
+            continue bind_graph_module(source, lines, diagnostic, nodes, selected, progress, binding_workspace, bundled_path,
+                staged_commands, command_allowance,
                 staged_interfaces, generic_bodies, generic_operations, generic_arguments, generic_counts, generic_units, checked_methods, method_count, published_arguments, published_fields,
                 builtin_spellings, builtins, graph_bytes, exports, spelling_size, export_count,
                 index.visits, visit_count, units, initializers, initializer_used, dbmr_schemas, dbmr_schema_used,

@@ -31,6 +31,7 @@ struct SourceProgram {
   std::optional<size_t> bundled_cod_lang;
   std::optional<size_t> bundled_reuse_vector;
   std::optional<size_t> bundled_os_path;
+  std::optional<size_t> bundled_path_components;
 
   bool ready_for_checking() const {
     return !modules.empty() && construction_order.size() == modules.size() &&
@@ -271,6 +272,7 @@ public:
       program_.bundled_cod_lang = bundled_module("cod/lang/__modu__.cod");
       program_.bundled_reuse_vector = bundled_module("reuse/vector/__modu__.cod");
       program_.bundled_os_path = bundled_module("os/path/__modu__.cod");
+      program_.bundled_path_components = bundled_module("os/path/PathComponents.cod");
     }
     return std::move(program_);
   }

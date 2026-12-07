@@ -15,7 +15,7 @@ using "ASCII" ASCII {
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./../syntax/ParserStorage.cod" ArithmeticOperation { Addition };
 using "./../graph/ModuleExportStorage.cod" { arithmetic_family_interface, named_value_family_interface };
-using "./../graph/ModuleExports.cod" { arithmetic_family_shape, named_value_family_shape };
+using "./../graph/ModuleExports.cod" { arithmetic_family_shape, named_value_family_shape, source_text_family_shape };
 using "./../graph/ModuleExports.cod" { lookup_failure_export, find_selected_literal_name };
 using "./../syntax/ParserStorage.cod" ExprPayload {
     IntegerLiteral, TypedIntegerLiteral, DecimalLiteral, NameReference, ContainsName, Call, EmptyCall, PrecedingArithmetic, PrecedingNamedMethod,
@@ -140,12 +140,16 @@ using "./../graph/ModuleExports.cod" {
 using "./../object/NativeCommands.cod" { host_entry_module_path_selector, host_launcher_executable_selector,
     host_entry_module_dir_selector, host_project_root_selector };
 using "./../graph/ModuleExportStorage.cod" {
-    enum_type, sum_type, constructor_type, ModuleInterfaces, find_interface, array_length_family_interface, generic_callable_interface, published_region_schema,
+    enum_type, sum_type, constructor_type, ModuleInterfaces, find_interface, array_length_family_interface,
+    generic_callable_interface, source_text_family_interface, published_region_schema,
+    InterfacePayload { ExtensibleTextFamily },
     FamilyMembership { UnprovedMembership, PromiseOnly, FixedMethods, VariadicMethod },
 };
 using "./../graph/ModuleExportStorage.cod" InterfaceCallableKind { NoCallableKind, CheckedFunction };
 using "./../graph/ModuleExportStorage.cod" ArrayReadCompletion { NoArrayRead };
-using "./../graph/ModuleExportStorage.cod" ReceiverImportCheck { NoReceiverCallables, NamedPredecessorReady, GenericPredecessorReady };
+using "./../graph/ModuleExportStorage.cod" ReceiverImportCheck {
+    NoReceiverCallables, NamedPredecessorReady, GenericPredecessorReady, TextPredecessorReady,
+};
 
 export enum ModuleNameUse:UInt8 {
     LexicalName,
@@ -289,6 +293,7 @@ export array NameWork[UInt64]:NameWorkSlot;
 # A local definition may retain the explicit selection of its preceding view.
 export func named_override(work:const NameWork in W, definition:UInt64) -> bool where {const owner W} {
     return work[definition].module_kind == callable_export() &&
+        work[definition].receiver_import != TextPredecessorReady &&
         work[definition].module_selection != no_node() &&
         work[definition].imported_interface != (no_node():InterfaceRow)
 }
@@ -552,7 +557,7 @@ data NameState {
     module_names:UInt64,
     module_candidates:bool,
     source_only:bool,
-    bundled_host_path:bool,
+    bundled_path:BundledPathModule,
     local_sum_input:UInt64,
     inline_field_input:UInt64,
     region_actual:UInt64,
@@ -3175,19 +3180,24 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
     };
     if (!managed && resolve_sum_construction(source, nodes, bindings, work, state, at, construction, shape)) return;
     val requested <- construction.requested;
-    val inline_sum <- state.inline_field_input == at && state.local_sum_input != at;
-    if ((state.local_sum_input == at || inline_sum) &&
-        (shape == BracedConstruction || shape == StorageReservation) && construction.placement == no_node() &&
-        construction.queried_operand == no_node()) {
+    val placed_sum <- state.bundled_path == (BundledPathComponents:BundledPathModule) && state.lexical_reference_initializer == at &&
+        construction.placement != no_node();
+    val inline_sum <- placed_sum || (state.inline_field_input == at && state.local_sum_input != at);
+    if ((state.local_sum_input == at || placed_sum || (inline_sum && construction.placement == no_node())) &&
+        (shape == BracedConstruction || shape == StorageReservation) && construction.queried_operand == no_node()) {
         val found <- lookup(source, nodes, work, requested, 0:UInt64, state.used);
         if (found != no_node() && bindings[found].kind == constructor_type()) {
             remember(bindings, requested, bindings[found].declaration, constructor_type());
             work[at].inline_sum_initializer <- inline_sum;
             work[at].array_use <- with_repeated_indexed_initializer(work[at].array_use, state.repeated);
+            if (construction.placement != no_node()) {
+                resolve_owner(source, nodes, bindings, work, state, construction.placement, state.used, true);
+                if (state.diagnostic != 0:UInt8) return
+            };
             resolve_record_initializer(source, nodes, bindings, work, state, construction.contents, inline_sum, false);
             return
         }
-        if (found == no_node() && work[requested].selected_constructor) {
+        if (found == no_node() && construction.placement == no_node() && work[requested].selected_constructor) {
             remember(bindings, requested, no_node(), constructor_type());
             work[at].inline_sum_initializer <- true;
             work[at].array_use <- with_repeated_indexed_initializer(work[at].array_use, state.repeated);
@@ -5389,12 +5399,20 @@ func named_predecessor_selection(nodes:const ExprNodes in N, selections:const Ch
             generic <- kind == generic_callable_export();
             if (origin != revision || mode != ImportResource ||
                 (!generic && (kind != callable_export() ||
-                    (shape != ordinary_callable_shape() && shape != named_value_family_shape()))) ||
+                    (shape != ordinary_callable_shape() && shape != named_value_family_shape() &&
+                        shape != source_text_family_shape()))) ||
                 ((generic || shape == ordinary_callable_shape()) && module != publisher)) return (no_node()):InterfaceRow;
             if (inspect_module_selection(nodes, revision, syntax_count, selection_site:UInt64, written) != SelectionReady ||
                 written.mode != ImportResource || written.symbolic || written.members != no_node())
                 return (no_node()):InterfaceRow;
             header <- find_interface(interfaces, published, module, declaration);
+            if (shape == source_text_family_shape()) {
+                if (header == (no_node()):InterfaceRow || interfaces[header].interface_kind != source_text_family_interface() ||
+                    !(case interfaces[header].payload of { ExtensibleTextFamily -> true; _ -> false }))
+                    return (no_node()):InterfaceRow;
+                site <- selection_site:UInt64;
+                return header
+            };
             if (generic) {
                 if (header == (no_node()):InterfaceRow ||
                     interfaces[header].interface_kind != generic_callable_interface()) return (no_node()):InterfaceRow;
@@ -5463,17 +5481,25 @@ func register_arithmetic_method(source:const SourceBytes in S, nodes:const ExprN
     remember(bindings, form, family, callable_binding())
 }
 
+func extends_named_view(work:const NameWork in W, definition:UInt64, predecessor:InterfaceRow,
+    receiving:ReceiverImportCheck) -> bool where {const owner W} {
+    if (work[definition].imported_interface != predecessor) return false;
+    if (receiving == GenericPredecessorReady) return generic_extension(work, definition);
+    if (receiving == TextPredecessorReady) return work[definition].receiver_import == TextPredecessorReady;
+    return named_override(work, definition)
+}
+
 func register_named_override(source:const SourceBytes in S, nodes:const ExprNodes in N,
     bindings:NameBindings in B, work:NameWork in W, state:NameState in R,
-    name:UInt64, form:UInt64, found:UInt64, selection:UInt64, predecessor:InterfaceRow, site:UInt64, multiple:bool, generic:bool) -> void
+    name:UInt64, form:UInt64, found:UInt64, selection:UInt64, predecessor:InterfaceRow, site:UInt64,
+    multiple:bool, receiving:ReceiverImportCheck) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
     val family <- no_node();
     val extends_selection <- found != no_node() && bindings[found].kind == ordinary_selection();
     if (found != no_node() && !extends_selection) {
         family <- bindings[found].declaration;
         if (!multiple || bindings[found].kind != callable_binding() || family >= state.syntax_used ||
-            (if (generic) { !generic_extension(work, family) } else { !named_override(work, family) }) ||
-            work[family].imported_interface != predecessor) {
+            !extends_named_view(work, family, predecessor, receiving)) {
             reject_name(state, name, unproved_module_binding());
             return
         }
@@ -5485,8 +5511,7 @@ func register_named_override(source:const SourceBytes in S, nodes:const ExprNode
                 active <- work[at].active;
                 definition <- bindings[active].declaration;
                 if (bindings[active].kind == callable_binding() && definition < state.syntax_used &&
-                    (if (generic) { generic_extension(work, definition) } else { named_override(work, definition) }) &&
-                    work[definition].imported_interface == predecessor) {
+                    extends_named_view(work, definition, predecessor, receiving)) {
                     (family <- definition):void
                 }
             }
@@ -5502,11 +5527,23 @@ func register_named_override(source:const SourceBytes in S, nodes:const ExprNode
     # Keep the checked selection of the preceding view on the receiving
     # definition. Ordinary calls still bind to this local definition.
     work[form].module_selection <- selection;
-    work[form].module_kind <- if (generic) { generic_callable_export() } else { callable_export() };
+    work[form].module_kind <- if (receiving == GenericPredecessorReady) { generic_callable_export() } else { callable_export() };
     work[form].imported_interface <- predecessor;
-    set_named_value_method(work, form, multiple && !generic);
-    work[site].receiver_import <- if (generic) { GenericPredecessorReady } else { NamedPredecessorReady };
+    set_named_value_method(work, form, multiple && receiving == NamedPredecessorReady);
+    work[site].receiver_import <- receiving;
     work[site].module_selection <- selection;
+    if (receiving == TextPredecessorReady) {
+        work[form].receiver_import <- receiving;
+        ref imported = make ModuleSelectionSites {
+            path <- no_node(); resource <- no_node(); local <- no_node(); members <- no_node();
+            symbolic <- false; mode <- ImportResource; nature <- OrdinaryResource;
+        };
+        if (inspect_module_selection(nodes, state.syntax_revision, state.syntax_used, site, imported) != SelectionReady) {
+            reject_name(state, site, invalid_module_tree());
+            return
+        };
+        (remember(bindings, imported.local, family, callable_binding())):void
+    };
     if (family != form) {
         work[form].next_method <- work[family].next_method;
         (work[family].next_method <- form):void
@@ -5538,6 +5575,7 @@ func register_callables(source:const SourceBytes in S, nodes:const ExprNodes in 
     val named_predecessor <- (no_node()):InterfaceRow;
     val operation <- 0:UInt8;
     val generic_predecessor <- false;
+    val text_predecessor <- false;
     val inherited_operation <- 0:UInt8;
     ref named_site = make UInt64 { no_node() };
     for (unused in 0:UInt64 .. syntax_len(nodes)) {
@@ -5582,14 +5620,19 @@ func register_callables(source:const SourceBytes in S, nodes:const ExprNodes in 
                 register_arithmetic_method(source, nodes, bindings, work, state, name, form, found, predecessor, operation)
             } else { if (named_predecessor != (no_node():InterfaceRow)) {
                 generic_predecessor <- interfaces[named_predecessor].interface_kind == generic_callable_interface();
-                if ((!generic_predecessor && !sites.function_form) || module_item_publication(nodes, state.syntax_used, item)) {
+                text_predecessor <- interfaces[named_predecessor].interface_kind == source_text_family_interface();
+                if (if (text_predecessor) { (sites.function_form) } else {
+                    (!generic_predecessor && !sites.function_form) || module_item_publication(nodes, state.syntax_used, item)
+                }) {
                     reject_name(state, name, unproved_module_binding());
                     return
                 };
                 register_named_override(source, nodes, bindings, work, state,
                     name, form, found, candidate, named_predecessor, named_site,
-                    generic_predecessor || interfaces[named_predecessor].interface_kind == named_value_family_interface(),
-                    generic_predecessor)
+                    generic_predecessor || text_predecessor || interfaces[named_predecessor].interface_kind == named_value_family_interface(),
+                    if (generic_predecessor) { GenericPredecessorReady } else {
+                        if (text_predecessor) { TextPredecessorReady } else { NamedPredecessorReady }
+                    })
             } else { if (found != no_node() && bindings[found].kind == generic_product_binding()) {
                 product <- bindings[found].declaration;
                 if (work[product].next_method != no_node()) {
@@ -6092,7 +6135,8 @@ func has_owner_input(nodes:const ExprNodes in N, bindings:const NameBindings in 
 }
 
 func bundled_path_type(source:const SourceBytes in S, nodes:const ExprNodes in N,
-    bindings:const NameBindings in B, target:UInt64, expected:const String in T, revision:UInt64, used:UInt64)
+    bindings:const NameBindings in B, target:UInt64, expected:const String in T, shape:DeclarationSyntax,
+    revision:UInt64, used:UInt64)
     -> bool where {const owner S, const owner N, const owner B, const owner T} {
     val record <- bindings[target].declaration;
     if (record >= used) return false;
@@ -6100,20 +6144,27 @@ func bundled_path_type(source:const SourceBytes in S, nodes:const ExprNodes in N
         name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
         index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false;
     };
-    return inspect_declaration(nodes, revision, used, record, schema) == NominalRecord &&
+    return inspect_declaration(nodes, revision, used, record, schema) == shape &&
         source_spelling_is(source, syntax_first(nodes, used, schema.name),
             syntax_past(nodes, used, schema.name), expected)
 }
 
+export enum BundledPathModule:UInt8 { OtherPathModule, BundledPathOperations, BundledPathComponents, }
+
 func bundled_path_result_owner(source:const SourceBytes in S, nodes:const ExprNodes in N,
     bindings:const NameBindings in B, work:const NameWork in W, callable:const CallableSites in C,
-    definition:UInt64, formals:UInt64, revision:UInt64, used:UInt64) -> UInt64
+    definition:UInt64, formals:UInt64, bundled_path:BundledPathModule, revision:UInt64, used:UInt64) -> UInt64
     where {const owner S, const owner N, const owner B, const owner W, const owner C} {
     val name <- definition_name(nodes, revision, used, definition);
     if (name == no_node()) return no_node();
     val join <- callable.function_form && arithmetic_name(source, nodes, name) == eager_arithmetic_code(47:UInt8);
-    if (!join && (callable.function_form || !source_spelling_is(source, syntax_first(nodes, used, name),
-        syntax_past(nodes, used, name), "canonicalize"))) return no_node();
+    val parse <- bundled_path == (BundledPathComponents:BundledPathModule) && callable.function_form && source_spelling_is(source, syntax_first(nodes, used, name),
+        syntax_past(nodes, used, name), "parse_component");
+    val step <- bundled_path == (BundledPathOperations:BundledPathModule) && callable.function_form &&
+        source_spelling_is(source, syntax_first(nodes, used, name), syntax_past(nodes, used, name), "subpath");
+    if (!parse && !step && (bundled_path != (BundledPathOperations:BundledPathModule) ||
+        (!join && (callable.function_form || !source_spelling_is(source, syntax_first(nodes, used, name),
+            syntax_past(nodes, used, name), "canonicalize"))))) return no_node();
     ref clause = make UInt64 { no_node() };
     ref input = make UInt64 { no_node() };
     if (!find_signature_clause(nodes, revision, used, callable.signature, BorrowedResultClause, clause) ||
@@ -6139,22 +6190,37 @@ func bundled_path_result_owner(source:const SourceBytes in S, nodes:const ExprNo
         inspect_formal(nodes, revision, used, input, formal) != OrdinaryFormal ||
         inspect_binding(nodes, revision, used, formal.binding, actual) != TypedBinding ||
         !actual.readonly || actual.owner_name == no_node()) return no_node();
-    val full <- bundled_path_type(source, nodes, bindings, result.target_type, "FullPath", revision, used);
+    val full <- bundled_path_type(source, nodes, bindings, result.target_type, "FullPath", NominalRecord, revision, used);
     val owner <- bindings[result.owner_name].declaration;
     if (owner == no_node() || owner == bindings[actual.owner_name].declaration ||
         inspect_signature(nodes, revision, used, owner, signature) != OwnerSignatureClause ||
         signature.readonly) return no_node();
     val left <- actual.target_type;
+    if (parse) {
+        return if (bindings[left].kind == builtin_string() &&
+            bundled_path_type(source, nodes, bindings, result.target_type, "PathComponent", NominalSum, revision, used)) {
+            owner
+        } else { no_node() }
+    };
+    if (step) {
+        val selected <- bindings[left].declaration;
+        return if (formal.mode == ReferenceFormal && bindings[left].kind == ordinary_selection() &&
+            selected < used && bindings[selected].imported_kind == sum_export() &&
+            source_spelling_is(source, syntax_first(nodes, used, left), syntax_past(nodes, used, left), "PathComponent") &&
+            bundled_path_type(source, nodes, bindings, result.target_type, "SubPath", NominalRecord, revision, used)) {
+            owner
+        } else { no_node() }
+    };
     val same_target <- bindings[left].declaration == bindings[result.target_type].declaration;
     if (!join) return if (full && same_target) { owner } else { no_node() };
     if (inspect_formal(nodes, revision, used, second, formal) != OrdinaryFormal ||
         inspect_binding(nodes, revision, used, formal.binding, actual) != TypedBinding ||
         !actual.readonly || actual.owner_name == no_node() || bindings[actual.owner_name].declaration == owner ||
-        !bundled_path_type(source, nodes, bindings, actual.target_type, "SubPath", revision, used)) return no_node();
+        !bundled_path_type(source, nodes, bindings, actual.target_type, "SubPath", NominalRecord, revision, used)) return no_node();
     if (full) {
-        if (!same_target && !bundled_path_type(source, nodes, bindings, left, "FsRoot", revision, used)) return no_node()
+        if (!same_target && !bundled_path_type(source, nodes, bindings, left, "FsRoot", NominalRecord, revision, used)) return no_node()
     } else {
-        if (!same_target || !bundled_path_type(source, nodes, bindings, result.target_type, "SubPath", revision, used))
+        if (!same_target || !bundled_path_type(source, nodes, bindings, result.target_type, "SubPath", NominalRecord, revision, used))
             return no_node()
     };
     return owner
@@ -6461,9 +6527,9 @@ func resolve_callable_body(source:const SourceBytes in S, nodes:const ExprNodes 
         resolve_expression(source, nodes, bindings, work, state, callable.body);
     };
     if (state.diagnostic == 0:UInt8 && !constructor && !sum_constructor && mode != CProvider && mode != CEntry) {
-        val bundled_destination <- if (state.bundled_host_path && mode == ModuleCallable) {
+        val bundled_destination <- if (state.bundled_path != (OtherPathModule:BundledPathModule) && mode == ModuleCallable) {
             bundled_path_result_owner(source, nodes, bindings, work, callable, definition, header.parameter_tail,
-                state.syntax_revision, state.syntax_used)
+                state.bundled_path, state.syntax_revision, state.syntax_used)
         } else { no_node() };
         val result_owner <- if (bundled_destination != no_node()) { bundled_destination } else {
             lexical_result_owner(nodes, bindings, work, callable, header.parameter_tail, state.syntax_revision, state.syntax_used)
@@ -6538,7 +6604,7 @@ func resolve_nested_callable(source:const SourceBytes in S, nodes:const ExprNode
         used <- state.used; first <- state.used; module_names <- state.module_names; scope_node <- definition;
         generic_method <- no_node(); type_default_before <- no_node(); inside_type_argument <- false; has_closed_application <- false;
         module_candidates <- state.module_candidates;
-        bundled_host_path <- false;
+        bundled_path <- OtherPathModule:BundledPathModule;
         source_only <- state.source_only; local_sum_input <- no_node(); inline_field_input <- no_node(); region_actual <- no_node();
         lexical_reference_initializer <- no_node(); field_reference_initializer <- no_node();
         runtime_floor <- if (is_function(nodes, definition)) { mark } else { (state.runtime_floor) };
@@ -7367,7 +7433,7 @@ func complete_object_body_scope(nodes:const ExprNodes in N, bindings:NameBinding
 export func resolve_module_names_recovering(source:const SourceBytes in S, nodes:const ExprNodes in N,
     tree:const ParseResult in T, selected:const SelectedExports in E, bindings:NameBindings in B, work:NameWork in W,
     interfaces:const ModuleInterfaces in I, published:UInt64, declarations_only:bool, allow_structural:bool, entry:bool,
-    bundled_host_path:bool,
+    bundled_path:BundledPathModule,
     selections:const CheckedSelections in C, selected_used:UInt64, report:NameResolutionResult in R,
     recovery:ProductTypeRecovery in P) -> bool
     where {const owner S, const owner N, const owner T, const owner E, const owner C, owner B, owner W,
@@ -7403,7 +7469,7 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
     };
     for (at in 0:UInt64 .. tree.used) {
         if (lookup_failure_export(selected[at:AstRow].kind) &&
-            (!bundled_host_path ||
+            (bundled_path != (BundledPathOperations:BundledPathModule) ||
              (inspect_module_selection(nodes, tree.revision, tree.used, at, selection) == SelectionReady &&
               selection.mode == ReexportResource))) {
             report.diagnostic <- unsupported_module_declaration();
@@ -7463,7 +7529,7 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         postpon_start <- no_node(); numeric_defaults <- no_node();
         generic_method <- no_node(); type_default_before <- no_node(); inside_type_argument <- false; has_closed_application <- false;
         module_candidates <- selected_used != 0:UInt64;
-        bundled_host_path <- bundled_host_path;
+        bundled_path <- bundled_path;
         source_only <- declarations_only; local_sum_input <- no_node(); inline_field_input <- no_node(); region_actual <- no_node();
         lexical_reference_initializer <- no_node(); field_reference_initializer <- no_node();
         transfer_binding <- no_node(); transfer_resolved <- false;

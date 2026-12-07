@@ -2689,8 +2689,11 @@ class LLVMEmission {
                              std::span<llvm::Value *const> current_owners, llvm::Value *exception_region = nullptr,
                              llvm::Value *constructor_region = nullptr) {
     const auto &layout = call_layouts_.at(instance.method);
-    if (prepared.size() != layout.operands) throw std::logic_error("unchecked native call arity");
     const auto &definition = program_->methods[instance.method];
+    if (prepared.size() != layout.operands)
+      throw std::logic_error(location_text(expr.at) + ": unchecked call arity for " + definition.source->name +
+                             " (prepared " + std::to_string(prepared.size()) +
+                             ", expected " + std::to_string(layout.operands) + ")");
     for (const auto &[owner, input] : instance.frame.owners) {
       const auto role = null_target - 1 - owner;
       const auto &inputs = instance.frame.inputs;
@@ -2703,11 +2706,14 @@ class LLVMEmission {
         prepared.push_back(current_owners[operand]);
       } else if (array != inputs.end() && !current_owners.empty() && current_owners[array - inputs.begin()]) {
         prepared.push_back(current_owners[array - inputs.begin()]);
-      } else if (constructor_region && role == 0) {
+      } else if (constructor_region && definition.product_initializer && role == 0) {
         prepared.push_back(constructor_region);
       } else if (definition.exception_initializer && role == definition.source->owner_parameters.size()) {
         if (!exception_region) throw std::logic_error("initializer lacks its prepared exception owner");
         prepared.push_back(exception_region);
+      } else if (constructor_region && role < invocation.owner_arguments.size() &&
+                 invocation.owner_arguments[role] == exception_construction_owner) {
+        prepared.push_back(constructor_region);
       } else if (definition.caller_result_owner == role) {
         prepared.push_back(owner_identity(*invocation.owners.begin(), expr.at));
       } else if ((definition.scope_inputs && !definition.exception_initializer) || !invocation.owner_arguments.empty()) {
@@ -2722,8 +2728,12 @@ class LLVMEmission {
       const auto &arguments = invocation.allocator_arguments;
       if (arguments) {
         if (const auto selected = arguments->find(role); selected != arguments->end()) {
-          prepared.push_back(constructor_region && role == 0 ? pack_allocation_capability(true, constructor_region)
-                                                            : allocation_capability(selected->second));
+          const bool exception_destination =
+              selected->second.kind == CheckedOperation::OwnerAllocator::exception_construction;
+          if (exception_destination && !constructor_region)
+            throw std::logic_error("String initialization lacks its exception backing");
+          prepared.push_back(exception_destination || (constructor_region && definition.product_initializer && role == 0)
+              ? pack_allocation_capability(true, constructor_region) : allocation_capability(selected->second));
           continue;
         }
       }
@@ -5524,9 +5534,14 @@ class LLVMEmission {
     if (expr.text == "is not") equal = b_.CreateNot(equal);
     return pack(equal, Type::boolean);
   }
-  llvm::Value *emit_text_transfer(const Expression &expr, llvm::Value *destination = nullptr) {
+  llvm::Value *emit_text_transfer(const Expression &expr, llvm::Value *destination = nullptr,
+                                  llvm::Value *exception_region = nullptr) {
     const auto arguments = prepare_arguments(expr, destination);
-    return reachable() ? propagate(invoke(expr, arguments)) : nullptr;
+    if (!reachable()) return nullptr;
+    if (!exception_region) return propagate(invoke(expr, arguments));
+    const auto &instance = program_->instances.at(checked_.at(&expr).callee.value());
+    return propagate(native_call(expr, methods_.at(instance.method), instance.method, arguments,
+                                 nullptr, {}, nullptr, exception_region));
   }
   struct AssignmentDestination {
     llvm::Value *slot = nullptr;
@@ -6871,9 +6886,14 @@ class LLVMEmission {
                                           payload, *fact.product_field);
         const auto &fields = program_->schemas.at(*program_->exception_types.at(category).schema).fields;
         const auto &field = fields[*fact.product_field];
-        if (projection != Projection::slot && field.stores_target())
-          member = regional_target(object.storage, b_.CreateLoad(b_.getInt64Ty(), member),
-                                   regional_field_target_layout(field.type));
+        if (projection != Projection::slot && field.stores_target()) {
+          auto *offset = b_.CreateLoad(b_.getInt64Ty(), member);
+          if (field.direct_text_place()) {
+            member = region_address(object.storage, offset, integer(sizeof(std::uint64_t)));
+            return read ? pack_view(member, fact.type) : member;
+          }
+          member = regional_target(object.storage, offset, regional_field_target_layout(field.type));
+        }
         if (!read) return member;
         return discard ? empty_scalar() : load_place(checked_address(member, expr, expr.at), expr);
       }
@@ -7391,7 +7411,7 @@ class LLVMEmission {
         } else if (backed) store_graph_edge(slot, regional_owner, regional_locator(regional_owner, target, 0));
         else b_.CreateStore(regional_locator(regional_owner, target), slot);
       } else if (member.direct_text_place()) {
-        emit_text_transfer(*initializer, field_address(index));
+        emit_text_transfer(*initializer, field_address(index), graph_storage ? nullptr : regional_owner);
       } else if (write.initialize_nested_product) {
         auto *nested_layout = regional_owner ? regional_product_layout(member.type.identity)
                                               : product_layout(member.type.identity);

@@ -257,7 +257,7 @@ struct CheckedOperation {
   };
   std::optional<TextAllocation> text_allocation;
   struct OwnerAllocator {
-    enum Kind { lexical, region, input } kind;
+    enum Kind { lexical, region, input, exception_construction } kind;
     size_t place = 0;
     auto operator<=>(const OwnerAllocator &) const = default;
   };
@@ -737,6 +737,7 @@ struct CheckedSymbol {
 // Borrowed symbol inputs occupy a separate range from scope and formal owner roles.
 inline constexpr size_t first_symbol_owner = null_target / 2;
 inline constexpr size_t static_literal_owner = first_symbol_owner - 1;
+inline constexpr size_t exception_construction_owner = static_literal_owner - 1;
 inline size_t symbol_owner_key(size_t symbol) { return first_symbol_owner + symbol; }
 inline bool is_symbol_owner(size_t owner, size_t symbols) {
   return owner >= first_symbol_owner && owner - first_symbol_owner < symbols;
