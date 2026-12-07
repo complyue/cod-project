@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07 — Preserve branded row types in saved catalogs
+
+<a id="k-dbmr-catalog-row-types-20261207"></a>
+**K-DBMR-CATALOG-ROW-TYPES-20261207.** The seed and checked booter publish and reopen linked catalog records with unsigned numeric and opaque brands. Independent readers follow the saved links and use the original row type at both pointer widths. A reader holds a 32-bit image and a 64-bit image together and reports 117129. A changed brand, backing type or brand kind is rejected at open. Unrelated declarations preserve compatibility, and an occupied publication name leaves both saved versions intact. The earlier enum-and-record catalog still opens in both directions across the compiler update. The booter builds its complete source on an 8 MiB stack and repeats these checks. [Branded catalog profile](applications/cod-booter/docs/ModuleGraph.md#saving-catalog-rows-with-branded-fields)
+
 ## 2026-12-07 — Preserve row types in shared slice readers
 
 <a id="k-shared-slice-readers-20261207"></a>

@@ -1,6 +1,6 @@
 using "./../syntax/ParserStorage.cod" { no_node, FormalMode { ReferenceFormal, PointerFormal, ValueFormal, ExplicitValueFormal } };
 using "./../semantics/NameResolution.cod" {
-    record_type, named_region_schema, builtin_bool, builtin_u8, builtin_u32, builtin_u64,
+    record_type, named_region_schema, brand_type, numeric_brand_type, builtin_bool, builtin_u8, builtin_u32, builtin_u64,
     builtin_i32, builtin_i64, builtin_f32, builtin_f64
 };
 using "./../semantics/AggregateSchemas.cod" graph_scalar_size;
@@ -100,7 +100,7 @@ func add_dbmr_shape(interfaces:const ModuleInterfaces in I, local_types:const Mo
     val row <- no_node();
     val storage <- backed && (kind == record_type() || kind == named_region_schema());
     val key <- no_node();
-    if (kind == record_type() || kind == named_region_schema() || kind == enum_type()) {
+    if (kind == record_type() || kind == named_region_schema() || kind == enum_type() || brand_type(kind)) {
         row <- find_dbmr_row(interfaces, local_types, view, module, declaration);
         if (row == no_node()) return no_node();
         (key <- row * 2:UInt64 + (if (storage) { 1:UInt64 } else { 0:UInt64 })):void
@@ -136,12 +136,16 @@ proc add_nominal_recipe(ref var rows:NativeCommands in C, recipes:DbmrRecipes in
     val first <- row + 1:UInt64;
     val past <- first + count;
     val defining_module <- table[header].defining_module;
-    if (kind == enum_type()) {
-        if (table[header].interface_kind != enum_type()) return false;
+    val enumeration <- kind == enum_type();
+    if (enumeration || brand_type(kind)) {
+        if (table[header].interface_kind != kind || (!enumeration && count != 0:UInt64)) return false;
         val representation <- table[header].element_kind;
         val bytes <- graph_scalar_size(representation);
-        if (bytes == 0:UInt64 ||
-            !add_recipe_command(rows, recipes, dbmr_shape(), 69:UInt64, base + row, count, 0:UInt64) ||
+        val tag <- if (enumeration) { 69:UInt64 } else {
+            if (kind == numeric_brand_type()) { 78:UInt64 } else { 79:UInt64 }
+        };
+        if (bytes == 0:UInt64 || builtin_ordinal(representation) == 0:UInt64 ||
+            !add_recipe_command(rows, recipes, dbmr_shape(), tag, base + row, count, 0:UInt64) ||
             !add_recipe_command(rows, recipes, dbmr_geometry(), bytes, bytes, bytes, bytes) ||
             !add_recipe_command(rows, recipes, dbmr_definition(), defining_module, builtin_name(representation), 0:UInt64, 0:UInt64))
             return false;
