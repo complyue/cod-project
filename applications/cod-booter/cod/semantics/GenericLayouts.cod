@@ -372,9 +372,12 @@ func fill_product(names:const NameBindings in B, schemas:const AggregateFacts in
                     same_type(field_type, members.fields[root].target) && (readonly || !members.fields[root].readonly);
                 if (field_type.type_kind == abstract_type_binding() && !captures_root) return false;
                 if (mode == ValueFormal || mode == ExplicitValueFormal) {
-                    if (field_type.category == NonBitsNominal ||
-                        (field_type.category == ConcreteProductType &&
-                         (!members.products[field_type.identity].complete || !members.products[field_type.identity].bits))) return false
+                    if (field_type.category == NonBitsNominal) return false;
+                    if (field_type.category == ConcreteProductType) {
+                        if (!members.products[field_type.identity].complete ||
+                            members.products[field_type.identity].root_schema != no_node()) return false;
+                        if (!members.products[field_type.identity].bits) { (members.products[product].bits <- false):void }
+                    }
                 } else {
                     if (mode != ReferenceFormal && mode != PointerFormal) return false;
                     (members.products[product].bits <- false):void

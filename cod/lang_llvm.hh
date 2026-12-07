@@ -495,7 +495,10 @@ class LLVMEmission {
       for (const auto &field : schema.fields) {
         if (field.type.kind == Type::abstract_type) fields.push_back(abstract_edge_layout(narrow));
         else if (erased_raw_extent(field.type)) fields.push_back(narrow ? stored_extent32_ : stored_extent_);
-        else fields.push_back(field.stores_target() ? graph_edge_type(narrow) : inline_layout(field.type));
+        else if (field.stores_target()) fields.push_back(graph_edge_type(narrow));
+        else if (field.type.kind == Type::product && !program_->bits_payload(field.type))
+          fields.push_back(regional_product_layout(field.type.identity, narrow));
+        else fields.push_back(inline_layout(field.type));
       }
       if (schema.owner_root_schema && !schema.placement_root_field) fields.push_back(graph_edge_type(narrow));
       if (fields.empty()) fields.push_back(b_.getInt8Ty());
@@ -6254,19 +6257,27 @@ class LLVMEmission {
                                 llvm::StructType *layout, llvm::Value *region) {
     const auto &fact = checked_.at(&expr);
     const auto &schema = program_->schemas.at(fact.type.identity);
+    const auto &instance = program_->instances.at(*fact.callee);
+    const auto graph = region ? graph_product_layout(fact.type.identity) : GraphLayout{layout, layout};
+    auto *offset = region ? regional_locator(region, destination) : nullptr;
     std::vector<llvm::AllocaInst *> slots(schema.fields.size(), nullptr);
     std::vector<llvm::Value *> arguments;
+    std::vector<llvm::Value *> loan_owners;
     for (size_t ordinal = 0; ordinal < schema.fields.size(); ++ordinal) {
       if (schema.placement_root_field == ordinal) continue;
       const auto &field = schema.fields[ordinal];
+      if (instance.frame.inputs.at(arguments.size()).regional_loan_owner) {
+        auto *embedded = graph_field_address(graph, destination, ordinal, region);
+        arguments.push_back(b_.CreateInsertValue(empty_scalar(), regional_locator(region, embedded), 0));
+        loan_owners.push_back(region);
+        continue;
+      }
       auto *storage = slot(field.stores_target() ? b_.getPtrTy() : native_type(field.type), "initializer.field");
       slots[ordinal] = storage;
       arguments.push_back(pack_view(storage, field.type));
+      loan_owners.push_back(nullptr);
     }
-    const auto method = program_->instances.at(*fact.callee).method;
-    const auto graph = region ? graph_product_layout(fact.type.identity) : GraphLayout{layout, layout};
-    auto *offset = region ? regional_locator(region, destination) : nullptr;
-    propagate(native_call(expr, methods_.at(method), method, std::move(arguments)));
+    propagate(native_call(expr, methods_.at(instance.method), instance.method, std::move(arguments), nullptr, loan_owners));
     if (!reachable()) return;
     if (region) destination = region_address(region, offset, graph_size(graph, region));
     for (size_t i = 0; i < slots.size(); ++i) {

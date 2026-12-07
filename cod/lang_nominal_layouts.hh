@@ -126,6 +126,9 @@ inline bool complete_nominal_layouts(CheckedProgram &program, size_t first_produ
       if (type.kind != Type::product && type.kind != Type::sum) return;
       valid &= check_schema_part(diagnostics, [&] {
         if (program.bits_payload(type)) return;
+        if (layout.type.kind == Type::product && member && type.kind == Type::product &&
+            !layout.source->c_data && !program.builder_type(type) &&
+            !program.schemas.at(type.identity).owner_root_schema) return;
         if (member)
           implementation_gap(field.source->at, layout.type.kind == Type::sum
               ? "generic sum payload requires a finite bits value"
@@ -166,6 +169,7 @@ inline bool complete_nominal_layouts(CheckedProgram &program, size_t first_produ
             const auto &nested = program.schemas.at(field.type.identity);
             has_sum |= nested.has_sum_storage;
             has_enum |= nested.has_enum_storage;
+            schema.bits &= nested.bits;
           }
         });
         if (schema.source->c_data && (has_sum || has_enum)) {

@@ -1232,17 +1232,18 @@ class BodyExtraction {
       for (size_t ordinal = 0; ordinal < schema.fields.size(); ++ordinal) {
         if (schema.placement_root_field == ordinal) continue;
         const auto &field = schema.fields[ordinal];
-        const bool scalar = field.storage == PlaceKind::value && scalar_type(field.type);
+        const bool direct = field.storage == PlaceKind::value;
+        const bool inline_record = direct && reference_product(field.type) && placement == OwnerPlacement::region;
         const bool pointer = field.storage == PlaceKind::pointer && !field.source->fixed_binding && !field.source->read_only;
-        expect(scalar || pointer, field.source->at,
-               "seed needs a scalar field or a writable pointer field for this generic product initializer");
+        expect((direct && scalar_type(field.type)) || pointer || inline_record, field.source->at,
+               "field is outside the seed's supported generic initializer destinations");
         auto &parameter = inputs.parameters.emplace_back(*field.source);
         parameter.type = field.type;
         parameter.owner = inputs.owners.front().name;
-        parameter.declaration_kind = scalar ? "ref" : "ptr";
+        parameter.declaration_kind = direct ? "ref" : "ptr";
         parameter.read_only = false;
-        parameter.fixed_binding = scalar;
-        parameter.caller_place = scalar ? Parameter::CallerPlace::none : Parameter::CallerPlace::reference_slot;
+        parameter.fixed_binding = direct;
+        parameter.caller_place = direct ? Parameter::CallerPlace::none : Parameter::CallerPlace::reference_slot;
         completed.parameters.push_back(field.type);
       }
       specializations_.emplace(next, Specialization{std::move(completed), std::move(arguments)});
@@ -2585,7 +2586,8 @@ class BodyExtraction {
       const bool ordinary_loan_transport = ordinary_borrow && transports_ordinary_loan(declarations(), *method_);
       const bool fitted_result_transport = ordinary_borrow && ordinary_loan_callable(*method_) &&
           method_->result.fitted_extent();
-      if ((((ordinary_loan_transport || fitted_result_transport) && type.kind == Type::product) ||
+      const bool initializer_record = ordinary_borrow && method_->product_initializer && reference_product(declarations(), type);
+      if ((initializer_record || ((ordinary_loan_transport || fitted_result_transport) && type.kind == Type::product) ||
            (ordinary_borrow && !slot && type.kind == Type::array && ordinary_loan_callable(*method_))) &&
           owner_placement(owner) == OwnerPlacement::region)
         body_.instance.frame.inputs.back().regional_loan_owner = owner;
@@ -13126,20 +13128,41 @@ class BodyExtraction {
       const auto &body = *form_.body;
       expect(body.kind == Kind::block, body.at, "seed needs a block of field initializers");
       const auto parameters = method_->input_parameters();
-      std::set<std::string> written;
+      size_t required = 0;
+      for (const auto &field : parameters)
+        required += reference_product(declarations(), field.type) && !field.selects_caller_ref_slot()
+            ? declarations().schemas.at(field.type.identity).fields.size() : 1;
+      std::set<std::pair<std::string, std::string>> written;
       for (const auto &item : body.children) {
         const auto &statement = item->kind == Kind::return_tail ? *item->children.front() : *item;
         expect(statement.kind == Kind::typed_expression && statement.annotation == Type::void_type,
                item->at, "seed needs a discarded field initializer");
         const auto &write = ungrouped_expression(*statement.children.front());
         expect((write.kind == Kind::rebind || write.kind == Kind::transfer) &&
-               write.children.size() == 2 && write.children[0]->kind == Kind::name,
+               write.children.size() == 2,
                item->at, "seed needs an initialization of a named product field");
-        const auto field = std::ranges::find(parameters, write.children[0]->text, &Parameter::name);
-        expect(field != parameters.end() && written.insert(field->name).second, item->at,
+        const auto &destination = *write.children.front();
+        const auto &base = destination.kind == Kind::field ? *destination.children.front() : destination;
+        const auto field = std::ranges::find(parameters, base.text, &Parameter::name);
+        expect(base.kind == Kind::name && field != parameters.end(), item->at,
+               "seed needs an initialization of a named product field");
+        const bool embedded = reference_product(declarations(), field->type) && !field->selects_caller_ref_slot();
+        expect(embedded ? destination.kind == Kind::field : destination.kind == Kind::name, item->at,
+               "seed needs an initialization of a scalar or pointer field");
+        std::string embedded_name;
+        bool pointer = field->selects_caller_ref_slot();
+        if (embedded) {
+          const auto &schema = declarations().schemas.at(field->type.identity);
+          const auto &member = schema.fields[product_field(schema, destination)];
+          embedded_name = member.source->name;
+          pointer = member.storage == PlaceKind::pointer;
+          expect(pointer || (member.storage == PlaceKind::value && scalar_type(member.type)), item->at,
+                 "seed needs an initialization of a scalar or pointer field");
+        }
+        expect(written.emplace(field->name, embedded_name).second, item->at,
                "seed needs one initialization per product field");
         const auto &value = *write.children[1];
-        if (field->selects_caller_ref_slot())
+        if (pointer)
           expect(write.kind == Kind::rebind && value.kind == Kind::null_ref, item->at,
                  "seed needs null initialization for a pointer field");
         else
@@ -13147,7 +13170,7 @@ class BodyExtraction {
                  "seed needs literal initialization for a scalar field");
         extract(*item);
       }
-      expect(written.size() == parameters.size(), body.at, "seed needs an initializer for every product field");
+      expect(written.size() == required, body.at, "seed needs an initializer for every product field");
       return remember(body, CheckedOperation{});
     }
 
