@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07 — Give each lexical catalog its own span
+
+<a id="k-independent-lexical-catalogs-20261207"></a>
+**K-INDEPENDENT-LEXICAL-CATALOGS-20261207.** The checked booter places two independent self-linked catalogs in one module. Each scope keeps its own controller and forwards only its own span to the allocating helper. The seed and both booter generations return 1717 and 2929 with stationary or moved backing, and 17 and 29 on growth refusal. Each activation releases its span once. The full checked self-build passes on an 8 MiB stack. The resulting compiler repeats the lexical C leaf, the two suspended lexical callback frames and the regional record-loan controls. [Lexical record profile](applications/cod-booter/docs/CompilerPipeline.md#self-linked-records-in-a-lexical-span)
+
 ## 2026-12-07 — Borrow catalog records across C callbacks
 
 <a id="k-catalog-record-c-loans-20261207"></a>
