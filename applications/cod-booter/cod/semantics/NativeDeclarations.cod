@@ -6,7 +6,7 @@ using "./../syntax/ParserStorage.cod" inspect_managed_construction;
 using "./../graph/ModuleExportStorage.cod" ExportRow;
 using "./NameResolution.cod" TypeAssertionSelection { ConstantNumericAssertion };
 using "./NameResolution.cod" { owned_region_binding, size_member_spelling, sum_constructor_binding };
-using "./GenericTypes.cod" { ConcreteMembers, ArrayMember, matches_member_application, TypeKey, TypeCategory { ScalarType, BitsNominal, NonBitsNominal } };
+using "./GenericTypes.cod" { ConcreteMembers, ArrayMember, matches_member_application, TypeKey, TypeCategory { ScalarType, BitsNominal, NonBitsNominal, ConcreteProductType } };
 using "./NameResolution.cod" unsupported_generic_type;
 using "./NameResolution.cod" closed_product_binding;
 using "./../graph/ModuleExportStorage.cod" { closed_member_term_interface, InterfacePayload { ClosedMemberTerm } };
@@ -1769,7 +1769,7 @@ export data ArrayIndexDomain {
 export enum ArraySlotElement:UInt8 {
     ByteArrayElement, SumArrayElement, UInt64ArrayElement, ProductArrayElement, BoolArrayElement, EnumArrayElement,
     BrandedWordArrayElement, UInt32ArrayElement, Int32ArrayElement, Int64ArrayElement, StringArrayElement,
-    Float32ArrayElement, Float64ArrayElement, RequiredReferenceArrayElement,
+    Float32ArrayElement, Float64ArrayElement, RequiredReferenceArrayElement, NullableReferenceArrayElement,
 }
 
 export data ArrayConstructionInputs {
@@ -2930,7 +2930,9 @@ func seal_named_array_schema(members:const ConcreteMembers in M, aggregate:const
     ref index = make ArrayIndexDomain {
         defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8
     };
-    val reference <- mode == 2:UInt8 && kind == record_type();
+    val required <- mode == 2:UInt8 && kind == record_type();
+    val nullable <- mode == 4:UInt8 && (kind == record_type() || category == ConcreteProductType);
+    val reference <- required || nullable;
     if ((!reference && (mode != 0:UInt8 || (!scalars && !nominal && !static_strings))) ||
         !completed_array_index(members.arrays[member].index, work, contracts, published, visit_module, index)) {
         reject_declaration(report, at, unsupported_ordinary_construction());
@@ -2939,7 +2941,9 @@ func seal_named_array_schema(members:const ConcreteMembers in M, aggregate:const
     (views[at] <- make CheckedArrayMember {
         member <- member;
         schema <- make NamedArraySchema {
-            element <- if (reference) { RequiredReferenceArrayElement:ArraySlotElement } else { slot_element(kind) };
+            element <- if (nullable) { NullableReferenceArrayElement:ArraySlotElement } else {
+                if (required) { RequiredReferenceArrayElement:ArraySlotElement } else { slot_element(kind) }
+            };
             element_module <- if ((reference && module != visit_module) ||
                 (!reference && nominal && (kind != sum_type() || module != visit_module))) { module } else { 0:UInt64 };
             element_identity <- if (reference || nominal) { identity } else { no_node() };

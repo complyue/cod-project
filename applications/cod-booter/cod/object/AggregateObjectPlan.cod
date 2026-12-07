@@ -21,13 +21,13 @@ using "./../graph/ModuleExportStorage.cod" {
 };
 using "./../semantics/DeclarationTypes.cod" DeclaredType;
 using "./../semantics/GenericTypes.cod" { ConcreteMembers, MemberField, Products, TypeKey, TypeCategory { BitsNominal } };
-using "./../semantics/GenericBodyChecking.cod" { GenericElementSource { IndexedElementSource, BorrowedElementSource }, GenericBodyOperations, GenericBodyOperation { AccessGenericOffer, AllocateGenericRecord, TransferGenericOffer, EraseGenericArray, LoadGenericRecordPointer, StoreGenericRecordPointer, ConstructGenericManagedArray, TransferGenericValue, WriteGenericElement, ReturnGenericElement, ReturnGenericLayout, ReturnGenericArrayLayout, SelectGenericFit } };
+using "./../semantics/GenericBodyChecking.cod" { GenericIndexedPlace, GenericElementSource { IndexedElementSource, BorrowedElementSource }, GenericBodyOperations, GenericBodyOperation { AccessGenericOffer, AllocateGenericRecord, TransferGenericOffer, EraseGenericArray, LoadGenericRecordPointer, StoreGenericRecordPointer, ConstructGenericManagedArray, TransferGenericValue, WriteGenericElement, ReturnGenericElement, ReadGenericReferenceElement, ReturnGenericLayout, ReturnGenericArrayLayout, SelectGenericFit } };
 using "./../semantics/NameResolution.cod" { NameWork, record_type, named_region_schema, array_type, builtin_void, builtin_u8, builtin_u32, builtin_u64, closed_product_binding, abstract_type_binding };
 using "./../semantics/NameResolution.cod" TypeAssertionSelection { FittedArrayHead };
 using "./../semantics/NativeDeclarations.cod" {
     SuppliedViews, SuppliedView { PreparedArrayConstruction, PreparedFixedConstruction, PreparedGenericConstruction, ObjectScalarIndex,
         PreparedSumConstructor, PreparedSumConstruction, PreparedSumArgument, PreparedSumField },
-    ArraySlotElement { ProductArrayElement, SumArrayElement, ByteArrayElement, RequiredReferenceArrayElement }, declared_c_layout,
+    ArraySlotElement { ProductArrayElement, SumArrayElement, ByteArrayElement, RequiredReferenceArrayElement, NullableReferenceArrayElement }, declared_c_layout,
 };
 using "./../semantics/OperandChecking.cod" { array_bounds_checked, uses_c_record_storage, storage_locator_operand, product_loan_result };
 using "./../syntax/ParserStorage.cod" CaseFieldMode { CaseFieldValue };
@@ -136,7 +136,7 @@ export data ObjectAggregateOperation =
         length:UInt64, fill:UInt64, words:UInt64, layout:UInt64, packed_byte:bool, c_layout:UInt64,
         reuser:UInt64, claim:UInt64,
     } |
-    ConstructReferenceArray { length:UInt64, fill:UInt64, } |
+    ConstructReferenceArray { length:UInt64, fill:UInt64, nullable:bool, } |
     IndexReferenceArray { array:UInt64, index:UInt64, binding:bool, extent32:UInt64, extent64:UInt64, } |
     BindReferenceArraySlot { destination:UInt64, source:UInt64, } |
     IndexArray { array:UInt64, index:UInt64, stride:UInt64, byte_stride:bool, backed_stride:UInt64, } |
@@ -910,8 +910,9 @@ func packed_element_stride(type:const DeclaredType in T, layouts:const Aggregate
 func regional_offer_stride(facts:const OperandFacts in F, layouts:const AggregateFacts in L,
     interfaces:const ModuleInterfaces in I, published:UInt64, array:UInt64) -> UInt64
     where {const owner F, const owner L, const owner I} {
-    if (facts[array].array_element_mode == 2:UInt8) return 4:UInt64;
-    if (facts[array].array_element_mode != 0:UInt8) return 0:UInt64;
+    val mode <- facts[array].array_element_mode;
+    if (mode == 2:UInt8 || mode == 4:UInt8) return 4:UInt64;
+    if (mode != 0:UInt8) return 0:UInt64;
     if (facts[array].array_element_identity == no_node())
         return if (facts[array].array_scalar == scalar_u8()) { 1:UInt64 } else { 8:UInt64 };
     ref element = make DeclaredType {
@@ -946,7 +947,7 @@ func plan_shallow_spare(nodes:const ExprNodes in N, facts:const OperandFacts in 
         ShallowArraySpare { val locator <-, val pass_owner <-, } -> {
             plans[at] <- make RetireRegionalArray {
                 receiver <- field.receiver; item <- argument.item; stride32 <- stride;
-                stride64 <- if (facts[argument.item].array_element_mode == 2:UInt8) { 8:UInt64 } else { stride };
+                stride64 <- if (facts[argument.item].array_element_mode != 0:UInt8) { 8:UInt64 } else { stride };
                 callee <- interfaces[provider].native_function; locator <- locator; pass_owner <- pass_owner
             };
             true
@@ -1034,9 +1035,9 @@ func prepare_allocation(views:const SuppliedViews in V, layouts:const AggregateF
         PreparedArrayConstruction {
             val length <-, val fill <-, val element <-,
             val module <- element_module, val identity <- element_identity, val reuser <-, val claim <-, val generic_claim <-,
-        } | element == RequiredReferenceArrayElement -> {
+        } | element == RequiredReferenceArrayElement || element == NullableReferenceArrayElement -> {
             if (reuser != no_node() || claim != no_node()) return false;
-            (plans[at] <- make ConstructReferenceArray { length <- length; fill <- fill }):void;
+            (plans[at] <- make ConstructReferenceArray { length <- length; fill <- fill; nullable <- element == NullableReferenceArrayElement }):void;
             true
         };
         PreparedArrayConstruction {
@@ -1088,13 +1089,12 @@ func prepare_generic_aggregates(operations:const GenericBodyOperations in O, use
                 }):void
             };
             ReturnGenericElement { val input <-, val element <-, } -> {
-                if (!read_generic_array_layout(element, nominal, graph, layouts, interfaces, prefixes)) return false;
-                source_max <- generic_index_maximum(input.domain.type_kind, input.domain.module, input.domain.identity,
-                    work, interfaces, prefixes);
-                if (source_max == 0:UInt64) return false;
-                (plans[first + at] <- make GenericElementRead {
-                    stride32 <- graph.size32; stride64 <- graph.size64; maximum <- source_max
-                }):void
+                if (!plan_generic_element_read(input, element, nominal, graph, layouts, work, interfaces, prefixes, plans, first + at))
+                    return false
+            };
+            ReadGenericReferenceElement { val input <-, val element <-, } -> {
+                if (!plan_generic_element_read(input, element, nominal, graph, layouts, work, interfaces, prefixes, plans, first + at))
+                    return false
             };
             TransferGenericValue { val type <-, } -> {
                 if (type.category == BitsNominal && type.type_kind != enum_type()) {
@@ -1149,7 +1149,7 @@ func prepare_generic_aggregates(operations:const GenericBodyOperations in O, use
             };
             ConstructGenericManagedArray { val element <-, val raw <-, } -> {
                 if (!read_generic_array_layout(element, nominal, graph, layouts, interfaces, prefixes)) return false;
-                if (element.mode != 0:UInt8 && !raw) return false;
+                if (element.mode == 2:UInt8 && !raw) return false;
                 recipe <- no_node();
                 words <- 0:UInt64;
                 if (!raw && nominal.kind == sum_type()) {
@@ -1230,13 +1230,25 @@ func plan_generic_array_layout(element:const TypeKey in E, nominal:DeclaredType 
     return true
 }
 
+func plan_generic_element_read(input:const GenericIndexedPlace in D, element:const TypeKey in E,
+    nominal:DeclaredType in N, graph:BackedLayout in G, layouts:const AggregateFacts in L, work:const NameWork in W,
+    interfaces:const ModuleInterfaces in I, prefixes:const LayoutPrefixes in B, plans:ObjectAggregateSites in P,
+    at:UInt64) -> bool
+    where {const owner D, const owner E, owner N, owner G, const owner L, const owner W, const owner I, const owner B, owner P} {
+    if (!read_generic_array_layout(element, nominal, graph, layouts, interfaces, prefixes)) return false;
+    val maximum <- generic_index_maximum(input.domain.type_kind, input.domain.module, input.domain.identity, work, interfaces, prefixes);
+    if (maximum == 0:UInt64) return false;
+    plans[at] <- make GenericElementRead { stride32 <- graph.size32; stride64 <- graph.size64; maximum <- maximum };
+    return true
+}
+
 func read_generic_array_layout(element:const TypeKey in E, nominal:DeclaredType in N, graph:BackedLayout in G,
     layouts:const AggregateFacts in L, interfaces:const ModuleInterfaces in I, prefixes:const LayoutPrefixes in B)
     -> bool where {const owner E, owner N, owner G, const owner L, const owner I, const owner B} {
     nominal.kind <- element.type_kind;
     nominal.defining_module <- if (element.module == prefixes.module) { 0:UInt64 } else { (element.module) };
     nominal.identity <- element.identity;
-    if (element.mode == 2:UInt8) {
+    if (element.mode == 2:UInt8 || element.mode == 4:UInt8) {
         graph.size32 <- 4:UInt64;
         graph.size64 <- 8:UInt64;
         graph.align32 <- 8:UInt64;
@@ -1527,7 +1539,7 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                 if (erase_stride == 0:UInt64) return at;
                 (plans[at] <- make EraseRegionalArray {
                     operand <- erase_operand; stride32 <- erase_stride;
-                    stride64 <- if (facts[erase_operand].array_element_mode == 2:UInt8) { 8:UInt64 } else { erase_stride }
+                    stride64 <- if (facts[erase_operand].array_element_mode != 0:UInt8) { 8:UInt64 } else { erase_stride }
                 }):void
             } else {
                 if (facts[at].kind == never_result() || facts[erase_operand].kind == fitted_extent() ||

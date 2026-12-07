@@ -249,7 +249,7 @@ using "./NativeDeclarations.cod" {
 using "./NativeDeclarations.cod" {
     NamedArraySchema, ArraySlotElement, ArraySlotElement {
         Float32ArrayElement, Float64ArrayElement,
-        RequiredReferenceArrayElement,
+        RequiredReferenceArrayElement, NullableReferenceArrayElement,
         ByteArrayElement, SumArrayElement, UInt64ArrayElement, ProductArrayElement, BoolArrayElement,
         EnumArrayElement, BrandedWordArrayElement, UInt32ArrayElement, Int32ArrayElement, Int64ArrayElement, StringArrayElement,
     },
@@ -2778,11 +2778,11 @@ func require_prepared_widening_u64(facts:OperandFacts in F, operand:UInt64) -> U
 }
 
 func check_prepared_array_construction(nodes:const ExprNodes in N, names:const NameBindings in B,
-    selected:const SelectedExports in E, facts:OperandFacts in F, at:UInt64, used:UInt64, revision:UInt64,
+    selected:const SelectedExports in E, facts:OperandFacts in F, members:const ConcreteMembers in M, at:UInt64, used:UInt64, revision:UInt64,
     requested:UInt64, placement:UInt64, length:UInt64, fill:UInt64, owner_site:UInt64,
     type_module_id:UInt64, type_identity_id:UInt64, array_member:UInt64,
     element:ArraySlotElement, element_module:UInt64, element_identity:UInt64, contextual_region:bool, reuser:UInt64) -> UInt8
-    where {const owner N, const owner B, const owner E, owner F} {
+    where {const owner N, const owner B, const owner E, owner F, const owner M} {
     ref syntax = make ConstructionSites {
         requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
         initializer <- no_node(); contents <- no_node()
@@ -2811,7 +2811,8 @@ func check_prepared_array_construction(nodes:const ExprNodes in N, names:const N
     val element_kind <- slot_element_kind(element);
     val product <- element == (ProductArrayElement:ArraySlotElement);
     val sum <- element == (SumArrayElement:ArraySlotElement);
-    val reference <- element == (RequiredReferenceArrayElement:ArraySlotElement);
+    val nullable <- element == (NullableReferenceArrayElement:ArraySlotElement);
+    val reference <- nullable || element == (RequiredReferenceArrayElement:ArraySlotElement);
     val local_region <- placement != no_node() && names[placement].kind == owned_region_binding();
     if (reference && (!local_region || reuser != no_node())) return unsupported_product_layout();
     if (placement == no_node()) {
@@ -2851,10 +2852,16 @@ func check_prepared_array_construction(nodes:const ExprNodes in N, names:const N
     if (!raw) {
         if (facts[fill].kind == never_result()) { set_result(facts, at, never_result()); return 0:UInt8 };
         if (reference) {
+            if (array_member >= members.arrays.size || !members.arrays[array_member].complete) return invalid_operand_tree();
             const ref target = make DeclaredType {
-                kind <- record_type(); defining_module <- element_module; identity <- element_identity
+                kind <- if (members.arrays[array_member].element.category == ConcreteProductType) {
+                    closed_product_binding()
+                } else { record_type() };
+                defining_module <- element_module; identity <- element_identity
             };
-            diagnostic <- check_required_record_target(nodes, facts, fill, owner_site, target, false);
+            diagnostic <- if (nullable) {
+                check_nullable_array_target(nodes, facts, fill, owner_site, target)
+            } else { check_required_record_target(nodes, facts, fill, owner_site, target, false) };
             if (diagnostic != 0:UInt8) return diagnostic
         } else { if (element_kind != 0:UInt8) {
             if (facts[fill].kind == unresolved_integer() &&
@@ -2881,7 +2888,7 @@ func check_prepared_array_construction(nodes:const ExprNodes in N, names:const N
     facts[at].identity_module <- type_module_id;
     facts[at].array_member <- array_member;
     facts[at].array_scalar <- element_kind;
-    if (reference) { (facts[at].array_element_mode <- 2:UInt8):void };
+    if (reference) { (facts[at].array_element_mode <- if (nullable) { 4:UInt8 } else { 2:UInt8 }):void };
     if (element_kind == scalar_enum() || element == BrandedWordArrayElement || sum || reference) {
         facts[at].array_element_module <- element_module;
         (facts[at].array_element_identity <- element_identity):void
@@ -3642,7 +3649,7 @@ func contiguous_regional_array(nodes:const ExprNodes in N, names:const NameBindi
                 (reuser != no_node() ||
                  (placement != no_node() && owner == owner_site &&
                     (element == ByteArrayElement || element == UInt64ArrayElement || element == SumArrayElement ||
-                        element == RequiredReferenceArrayElement)));
+                        element == RequiredReferenceArrayElement || element == NullableReferenceArrayElement)));
             _ -> false
         }) return true;
         if (names[selected].kind != local_binding()) return false;
@@ -14290,6 +14297,24 @@ func check_extent_binding(nodes:const ExprNodes in N, facts:OperandFacts in F, a
     return 0:UInt8
 }
 
+func check_nullable_array_target(nodes:const ExprNodes in N, facts:const OperandFacts in F, operand:UInt64,
+    owner_site:UInt64, target:const DeclaredType in T) -> UInt8
+    where {const owner N, const owner F, const owner T} {
+    if (facts[operand].kind == null_literal()) {
+        val owner <- facts[operand].owner;
+        return if (owner == no_node() || owner == owner_site) { 0:UInt8 } else { owner_conflict(nodes, owner_site, owner) }
+    };
+    if (facts[operand].reception != nullable_ptr())
+        return check_required_record_target(nodes, facts, operand, owner_site, target, false);
+    val product <- if (target.kind == closed_product_binding()) {
+        facts[operand].kind == generic_member_loan()
+    } else { facts[operand].kind == source_product_loan() };
+    if (!product || facts[operand].identity != target.identity ||
+        facts[operand].identity_module != target.defining_module) return wrong_operand_type();
+    if (facts[operand].owner != owner_site) return owner_conflict(nodes, owner_site, facts[operand].owner);
+    return if (facts[operand].target_readonly != 0:UInt8) { expected_writable_place() } else { 0:UInt8 }
+}
+
 func check_required_record_target(nodes:const ExprNodes in N, facts:const OperandFacts in F, operand:UInt64,
     owner_site:UInt64, target:const DeclaredType in T, readonly:bool) -> UInt8
     where {const owner N, const owner F, const owner T} {
@@ -15667,7 +15692,8 @@ func collect_managed_sites(rows:const ModuleInterfaces in I, published:UInt64, p
                                 (used <- used + 1:UInt64):void
                             };
                             managed[next] <- make GenericManagedSite {
-                                recipe <- row; request <- child; member <- member; manager_module <- manager.defining_module;
+                                recipe <- row; request <- child; member <- member; type_past <- matched_past;
+                                manager_module <- manager.defining_module;
                                 manager_definition <- manager.identity; ready <- child == no_node(); ordinal <- no_node()
                             };
                             (next <- next + 1:UInt64):void
@@ -17880,8 +17906,9 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 val element_module <-, val declared_element <- element_identity, val c_record <-,
                 val index_module <-, val index_identity <-, val index_backing <-, val reuser <-, val claim <-, val generic_claim <-,
             } -> {
-                if (element == ProductArrayElement || element == RequiredReferenceArrayElement) {
-                    if (declared_element == no_node() || (element_module == 0:UInt64 && declared_element >= used))
+                if (element == ProductArrayElement || element == RequiredReferenceArrayElement || element == NullableReferenceArrayElement) {
+                    if (declared_element == no_node() || (element != NullableReferenceArrayElement &&
+                        element_module == 0:UInt64 && declared_element >= used))
                         return invalid_operand_tree()
                 } else {
                     if (!valid_array_slot_element(element, declared_element, element_module, used))
@@ -17907,7 +17934,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                         if (owner_constraint_syntax(nodes, actual_owner) == ReadonlyOwnerConstraint)
                             return readonly_owner_argument()
                     };
-                    array_problem <- check_prepared_array_construction(nodes, names, selected, facts, at, used, revision,
+                    array_problem <- check_prepared_array_construction(nodes, names, selected, facts, members, at, used, revision,
                         requested, placement, length, fill, actual_owner, module, identity, member, element,
                         element_module, declared_element, false, reuser);
                     if (array_problem != 0:UInt8 || facts[length].kind == never_result() || facts[reuser].kind == never_result())
@@ -17950,7 +17977,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 })))
                     return unproved_owner();
                 actual_owner <- if (contextual == no_node()) { owner_site } else { contextual };
-                array_problem <- check_prepared_array_construction(nodes, names, selected, facts, at, used, revision,
+                array_problem <- check_prepared_array_construction(nodes, names, selected, facts, members, at, used, revision,
                     requested, placement, length, fill, actual_owner, module, identity, member, element, element_module,
                     declared_element, contextual != no_node(), no_node());
                 if (array_problem == 0:UInt8 && facts[at].kind == source_array_loan()) {
@@ -20730,7 +20757,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
     val managed_count <- generic_managed_count(interfaces, requests, generic.calls);
     if (managed_count >= no_node() - generic.calls) return false;
     ref managed = make GenericManagedSites(managed_count, make GenericManagedSite {
-        recipe <- no_node(); request <- no_node(); member <- no_node(); manager_module <- no_node();
+        recipe <- no_node(); request <- no_node(); member <- no_node(); type_past <- no_node(); manager_module <- no_node();
         manager_definition <- no_node(); ready <- false; ordinal <- no_node()
     });
     ref prepared = requests;

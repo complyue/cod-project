@@ -1197,7 +1197,9 @@ func append_body_case(source:const SourceBytes in S, nodes:const ExprNodes in N,
     return append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyCase { concrete <- concrete }) &&
         (append_body_operand(source, nodes, names, work, interfaces, writer, choice.subject) ||
          (!concrete && (append_body_nominal_selection(source, nodes, names, work, interfaces, writer, choice.subject) ||
-            append_body_family_call(source, nodes, names, selected, work, interfaces, writer, choice.subject)))) &&
+            append_body_family_call(source, nodes, names, selected, work, interfaces, writer, choice.subject) ||
+            append_body_index(source, nodes, names, selected, work, interfaces, writer, choice.subject,
+                body_index_site(nodes, writer, choice.subject))))) &&
         append_body_block(source, nodes, names, selected, work, imported, spellings, interfaces, writer, unmatched_body, depth + 1:UInt64) &&
         append_recipe(interfaces, writer, reference_pattern, 0:UInt64, 0:UInt64, make RecipeBodyRefArm {
             binding <- reference_pattern; owner_role <- names[binding.owner_name].declaration; readonly <- binding.readonly
