@@ -409,7 +409,7 @@ func read_body_place(products:const Products in M, fields:const MemberFields in 
     val backed_reference <- optional_link || (result.mode == ReferenceFormal && controller != no_node() &&
         (result.type_kind == builtin_string() || result.type_kind == abstract_type_binding() ||
          (result.category == ConcreteArrayType && (use_backing || values[controller].layout_owner)) ||
-         (use_backing && result.type_kind == record_type())));
+         (use_backing && (result.type_kind == record_type() || result.category == ConcreteProductType))));
     if (!embedded && !backed_reference && result.origin != no_node() && (result.mode == ReferenceFormal || result.mode == PointerFormal)) {
         (values[result.origin].lexical_fields <- true):void
     };
@@ -539,7 +539,8 @@ func record_generic_return(fields:const MemberFields in F, input:const BodyValue
     ref operand = make GenericPlace { slot <- no_node(); offset <- no_node();
         offset32 <- no_node(); offset64 <- no_node(); scalar_bytes <- 0:UInt64;
         owner_formal <- no_node(); indirect <- false; address <- false; nullable <- false; required_reference_extent <- 0:UInt64 };
-    if (!record_generic_place(fields, input, operand, false, false)) return false;
+    if (!record_generic_place(fields, input, operand, false, word_loan && input.category == ConcreteProductType))
+        return false;
     operations[cursor.operations] <- make ReturnGenericPointer { input <- operand; word_loan <- word_loan };
     (cursor.operations <- cursor.operations + 1:UInt64):void;
     return true
@@ -1310,7 +1311,7 @@ export func recipe_argument_bit(formal:UInt64) -> UInt64 {
 }
 
 enum NestedCallResult:UInt8 {
-    VoidCallResult, WordCallResult, BooleanCallResult, NullableCallResult, DiscardedCallResult,
+    VoidCallResult, WordCallResult, BooleanCallResult, BorrowedCallResult, DiscardedCallResult,
 }
 
 func read_closed_product_term(rows:const ModuleInterfaces in I, members:const ConcreteMembers in M,
@@ -1328,16 +1329,18 @@ func read_nested_result(rows:const ModuleInterfaces in I, members:const Concrete
     body:UInt64, scope:const ClosedTypeScope in S, expected:NestedCallResult, result:PromiseValue in R,
     promised_owner:UInt64 in P) -> bool where {const owner I, const owner M, const owner S, owner R, owner P} {
     if (scope.parameters >= body) return false;
-    val pointer <- expected == (NullableCallResult:NestedCallResult);
+    val borrowed <- expected == (BorrowedCallResult:NestedCallResult);
     val kind <- builtin_void();
     for (row in scope.parameters .. body - 1:UInt64) {
         case rows[row:InterfaceRow].payload of {
             RecipeResult { val mode <-, val owner_role <-, val readonly <-, } -> {
-                if (pointer) {
-                    if (mode != PointerRecipe || owner_role == no_node()) return false;
-                    result.mode <- PointerFormal;
+                if (borrowed) {
+                    if ((mode != PointerRecipe && mode != ReferenceRecipe) || owner_role == no_node()) return false;
+                    result.mode <- if (mode == ReferenceRecipe) { ReferenceFormal } else { PointerFormal };
                     result.readonly <- readonly;
-                    (promised_owner <- owner_role):void
+                    promised_owner <- owner_role;
+                    if (mode == ReferenceRecipe)
+                        return read_closed_product_term(rows, members, body, row + 1:UInt64, scope, result.target)
                 } else { if (mode != ValueRecipe || owner_role != no_node()) { return false } };
                 if (expected == (DiscardedCallResult:NestedCallResult)) {
                     kind <- case rows[(row + 1:UInt64):InterfaceRow].payload of {
@@ -1349,7 +1352,7 @@ func read_nested_result(rows:const ModuleInterfaces in I, members:const Concrete
                 };
                 if (compare_closed_type(rows, body, members.products, members.arrays, members.arguments,
                     result.target, row + 1:UInt64, 0:UInt64, scope) != no_node()) return true;
-                if (!pointer) return false;
+                if (!borrowed) return false;
                 result.target.type_kind <- builtin_bool();
                 return compare_closed_type(rows, body, members.products, members.arrays, members.arguments,
                     result.target, row + 1:UInt64, 0:UInt64, scope) != no_node() ||
@@ -1607,7 +1610,7 @@ func finish_body_case(rows:const ModuleInterfaces in I, type_interfaces:const Mo
         if (concrete || !read_body_reference_element(rows, members, values, cursor, operations, subject)) return false
     } else { if (nested) {
         if (concrete || !read_nested_call(rows, type_interfaces, type_work, members, values, cursor, managed, operations,
-            NullableCallResult:NestedCallResult, subject)) return false
+            BorrowedCallResult:NestedCallResult, subject)) return false
     } else { if (call) {
         if (concrete || !read_body_family_call(rows, type_interfaces, members, values, cursor, operations, subject)) return false
     } else { if (stored) {
@@ -1889,7 +1892,7 @@ func register_pointer_local(rows:const ModuleInterfaces in I, imported:const Mod
         # Keep the local's destination separate from the invocation temporaries.
         cursor.values <- output + 1:UInt64;
         if (!read_nested_call(rows, imported, type_work, members, values, cursor, managed, operations,
-            NullableCallResult:NestedCallResult, input)) return false
+            BorrowedCallResult:NestedCallResult, input)) return false
     } else {
         if (!read_body_operand(rows, members.products, members.fields, values, cursor, true, false, input)) return false
     };
@@ -2081,7 +2084,12 @@ func finish_counted_layout_return(values:const BodyValues in V, cursor:BodyCurso
 
 func legal_body_return(result:const BodyValue in R, input:const BodyValue in I) -> bool
     where {const owner R, const owner I} {
-    if (result.mode != PointerFormal || input.raw_target != (NotRaw:RawBodyTarget)) return false;
+    if (input.raw_target != (NotRaw:RawBodyTarget)) return false;
+    if (result.mode == ReferenceFormal) {
+        return result.category == ConcreteProductType && input.mode == ReferenceFormal &&
+            same_body_type(result, input) && input.role == result.role && (!input.readonly || result.readonly)
+    };
+    if (result.mode != PointerFormal) return false;
     if (input.category == UnknownType)
         return input.role == no_node() || input.role == result.role;
     return same_body_type(result, input) && input.role == result.role &&
@@ -3230,11 +3238,12 @@ func finish_body_call_return(rows:const ModuleInterfaces in I, imported:const Mo
     operations:GenericBodyOperations in P, result:const BodyValue in R, input:BodyValue in B) -> bool
     where {const owner I, const owner J, const owner H, const owner M, owner V, owner C, const owner D, owner P, const owner R, owner B} {
     val scalar_result <- result.category == ScalarType && (result.type_kind == builtin_u64() || result.type_kind == builtin_bool());
+    val borrowed <- result.mode == PointerFormal || result.mode == ReferenceFormal;
     if (result.raw_target != (NotRaw:RawBodyTarget) ||
-        (!scalar_result && (result.category != ConcreteProductType || result.mode != PointerFormal))) return false;
+        (!scalar_result && (result.category != ConcreteProductType || !borrowed))) return false;
     val expected <- (WordCallResult:NestedCallResult);
-    if (result.mode == PointerFormal) {
-        (expected <- (NullableCallResult:NestedCallResult)):void
+    if (borrowed) {
+        (expected <- (BorrowedCallResult:NestedCallResult)):void
     } else {
         if (result.mode != ValueFormal) return false;
         if (result.type_kind == builtin_bool()) { (expected <- (BooleanCallResult:NestedCallResult)):void }
@@ -3246,8 +3255,8 @@ func finish_body_call_return(rows:const ModuleInterfaces in I, imported:const Mo
         if (!read_body_family_call(rows, imported, members, values, cursor, operations, input)) return false
     };
     if (!same_body_type(result, input)) return false;
-    if (result.mode == PointerFormal) {
-        if (input.mode != PointerFormal || !legal_body_return(result, input)) return false
+    if (borrowed) {
+        if ((scalar_result && input.mode != PointerFormal) || !legal_body_return(result, input)) return false
     } else { if (!independent_nested_scalar(input)) { return false } };
     if (cursor.emit_operations) {
         if (cursor.operations >= operations.size) return false;
@@ -3353,8 +3362,10 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
     val retained_type_past <- no_node();
     val preceding_array <- no_node();
     val fresh <- no_node();
-    val word_loan <- (result.category == ScalarType && (result.type_kind == builtin_u64() || result.type_kind == builtin_bool())) ||
-        (result.mode == PointerFormal && result.category == ConcreteProductType);
+    val product_loan <- (result.mode == PointerFormal || result.mode == ReferenceFormal) && result.category == ConcreteProductType;
+    val word_loan <- product_loan ||
+        (result.category == ScalarType && (result.type_kind == builtin_u64() || result.type_kind == builtin_bool()));
+    val store_inputs <- no_node();
     for (step in cursor.next .. cursor.past) {
         fresh <- preceding_array;
         preceding_array <- no_node();
@@ -3504,7 +3515,7 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
                         !finish_body_word_return(rows, type_interfaces, type_work, members, values, cursor, operations, input)) return false;
                     (cursor.normal <- false):void
                 } else {
-                    if (!read_body_operand(rows, products, fields, values, cursor, false, false, input)) return false;
+                    if (!read_body_operand(rows, products, fields, values, cursor, product_loan, false, input)) return false;
                     if (result.raw_target == (FittedArray:RawBodyTarget) || result.raw_target == (FittedFixed:RawBodyTarget)) {
                         if (input.category == UnknownType) {
                             if (input.role != no_node() && input.role != result.role) return false
@@ -3537,6 +3548,7 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
                         rows[row:InterfaceRow].defining_module, definition, destination, input)) return false
             };
             RecipeBodyStore { val binding <-, val field <-, val transfer <-, } -> {
+                store_inputs <- cursor.values;
                 if (!read_body_place(products, fields, values, cursor.values, binding, field, false, !transfer, destination) ||
                     !destination.can_rebind) return false;
                 if (transfer) {
@@ -3551,11 +3563,20 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
                         (values[destination.owner_formal].placement_owner <- true):void
                     }
                 } else {
-                    if (!read_body_operand(rows, products, fields, values, cursor, false, true, input) ||
-                        !can_bind_field(destination, input)) return false;
+                    if (cursor.next < cursor.past && (case rows[cursor.next:InterfaceRow].payload of {
+                        RecipeBodyNestedCall -> true; _ -> false
+                    })) {
+                        if (destination.field != no_node() || destination.mode != PointerFormal ||
+                            !read_nested_call(rows, type_interfaces, type_work, members, values, cursor, managed, operations,
+                                BorrowedCallResult:NestedCallResult, input)) return false
+                    } else {
+                        if (!read_body_operand(rows, products, fields, values, cursor, false, true, input)) return false
+                    };
+                    if (!can_bind_field(destination, input)) return false;
                     check_link_role(cursor, destination)
                 };
-                if (!record_generic_store(fields, destination, input, transfer, operations, cursor)) return false
+                if (!record_generic_store(fields, destination, input, transfer, operations, cursor)) return false;
+                (cursor.values <- store_inputs):void
             };
             _ -> { return false }
         }

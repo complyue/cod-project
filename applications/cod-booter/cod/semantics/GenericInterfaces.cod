@@ -1267,7 +1267,9 @@ func append_body_store(source:const SourceBytes in S, nodes:const ExprNodes in N
     return if (shape == PlaceTransfer) {
         append_body_transfer_input(source, nodes, names, work, interfaces, writer, assignment.input)
     } else {
-        append_body_operand(source, nodes, names, work, interfaces, writer, assignment.input)
+        append_body_operand(source, nodes, names, work, interfaces, writer, assignment.input) ||
+            (place.field == no_node() &&
+             append_body_family_call(source, nodes, names, selected, work, interfaces, writer, assignment.input))
     }
 }
 
