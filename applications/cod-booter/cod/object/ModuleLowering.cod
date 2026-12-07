@@ -179,7 +179,7 @@ using "./HereObjectPlan.cod" {
 using "./../semantics/OperandChecking.cod" {
     OperandFacts, has_value_product, scalar_kind, scalar_u8, scalar_u32, scalar_u64, void_result, never_result, product_kind,
     immutable_text_kind, string_kind, has_value_tail, independent_value, local_place,
-    nullable_ptr, borrowed_ref, borrowed_reception, null_literal, source_handle_loan, source_builder_loan, owned_region_value,
+    nullable_ptr, borrowed_ref, borrowed_reception, exception_type, null_literal, source_handle_loan, source_builder_loan, owned_region_value,
     unreachable_case_item, misses_case_arm, tests_case_arm, case_guard_passes, case_guard_declines, case_guard_tests,
     case_loads_discriminator, case_discriminator_may_be_absent, case_place_requires_read,
     case_resumes_after_cleanup, present_target, absent_target, unknown_target, selected_target_presence, function_value_result,
@@ -8541,6 +8541,10 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
         return
     };
     val declaration <- names[at].declaration;
+    if (facts[at].kind == exception_type() && facts[at].reception == borrowed_ref()) {
+        emit(code, plan, copy_word(), slot(at), slot(declaration));
+        return
+    };
     val captured <- captured_place(code, plan, state, at);
     if (selector_value(facts[at].kind) || selector_abstraction(facts[at].kind)) {
         if (captured == no_node()) { emit(code, plan, copy_word(), slot(at), slot(declaration)) }
@@ -8674,7 +8678,7 @@ func lower_group(nodes:const ExprNodes in N, names:const NameBindings in B, link
         emit(code, plan, word_constant(), slot(at), facts[at].value_bits);
         return
     };
-    if (is_raw_array_element(facts, at) ||
+    if (is_raw_array_element(facts, at) || facts[at].kind == exception_type() ||
         facts[at].kind == null_literal() || facts[at].kind == source_sum_target() || facts[at].kind == independent_sum_bits() ||
         facts[at].kind == source_product_loan() || facts[at].kind == independent_product_bits() ||
         facts[at].kind == abstract_root_loan() || facts[at].kind == generic_member_loan() || facts[at].kind == source_array_loan() || facts[at].kind == source_handle_loan() ||
@@ -11884,9 +11888,10 @@ func check_initialized_formals(nodes:const ExprNodes in N, links:const NameWork 
     };
 }
 
-func module_command_supported(names:const NameBindings in B, sites:const CompletionSites in S,
+func module_command_supported(names:const NameBindings in B, facts:const OperandFacts in F, sites:const CompletionSites in S,
     exceptions:const ObjectExceptionSites in E, at:UInt64) -> bool
-    where {const owner B, const owner S, const owner E} {
+    where {const owner B, const owner F, const owner S, const owner E} {
+    if (facts[at].kind == exception_type() && facts[at].reception == borrowed_ref()) return true;
     if (sites[at].event == skipped_operand() || names[at].scope == no_node() ||
         names[at].kind != exception_binding() || caught_operand_forwarded(sites, at)) return true;
     return at < exceptions.size && (case exceptions[at] of {
@@ -12476,7 +12481,7 @@ func write_checked_activations(nodes:const ExprNodes in N, tree:const ParseResul
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     for (at in 0:UInt64 .. tree.used) {
         plan.node <- at;
-        if (!module_command_supported(names, sites, state.exceptions, at)) { plan.diagnostic <- native_unsupported(); return false; } else {};
+        if (!module_command_supported(names, facts, sites, state.exceptions, at)) { plan.diagnostic <- native_unsupported(); return false; } else {};
         if (at < state.scoped.size) {
             case state.scoped[at].operation of {
                 LexicalProcedure { val arity <-, } -> {

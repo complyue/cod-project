@@ -284,6 +284,21 @@ func value_product_initializer(nodes:const ExprNodes in N, names:const NameBindi
     return construction.requested
 }
 
+func imported_borrowed_aggregate_header(names:const NameBindings in B, selected:const SelectedExports in E,
+    interfaces:const ModuleInterfaces in I, published:UInt64, callee:UInt64) -> InterfaceRow
+    where {const owner B, const owner E, const owner I} {
+    val absent <- (no_node()):InterfaceRow;
+    if (names[callee].kind != ordinary_selection()) return absent;
+    val site <- names[callee].declaration;
+    if (site >= selected.size || selected[site:AstRow].kind != callable_export() ||
+        selected[site:AstRow].shape != ordinary_callable_shape()) return absent;
+    val header <- find_interface(interfaces, published, selected[site:AstRow].origin_module, selected[site:AstRow].identity);
+    if (header == absent || (interfaces[header].owner_role >= interfaces[header].entry_count &&
+        interfaces[header].owner_role != caller_scope_result_owner())) return absent;
+    val kind <- interfaces[header].result_kind;
+    return if (kind == record_type() || kind == sum_type()) { header } else { absent }
+}
+
 export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, work:const NameWork in W, aggregate:const AggregateFacts in A,
     interfaces:const ModuleInterfaces in I, published:UInt64, used:UInt64, revision:UInt64)
@@ -300,6 +315,7 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const 
         requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
         initializer <- no_node(); contents <- no_node()
     };
+    ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
     val requested <- no_node();
     for (at in 0:UInt64 .. used) {
         if (inspect_local_binding(nodes, revision, used, at, local) &&
@@ -316,6 +332,9 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const 
                 if (requested < aggregate.size && aggregate[requested].storage == NonBitsAggregate) return true
             }
         };
+        if (checked_direct_invocation(nodes, work, revision, used, at, call) &&
+            imported_borrowed_aggregate_header(names, selected, interfaces, published, call.callee) != (no_node()):InterfaceRow)
+            return true;
         if (names[at].kind == sum_constructor_binding() ||
             work[at].inline_sum_initializer || is_array_construction(work, at) ||
             indexed_receiver(nodes, revision, used, at) != no_node() ||
@@ -1834,10 +1853,8 @@ func prepare_borrowed_aggregate_use(nodes:const ExprNodes in N, names:const Name
             at, generic_header:UInt64, call.arguments, used, revision, module);
         return
     };
-    if (selected[site:AstRow].kind != callable_export() || selected[site:AstRow].shape != ordinary_callable_shape()) return;
-    val header <- find_interface(interfaces, published, selected[site:AstRow].origin_module, selected[site:AstRow].identity);
-    if (header:UInt64 >= published || (interfaces[header].owner_role >= interfaces[header].entry_count &&
-        interfaces[header].owner_role != caller_scope_result_owner())) return;
+    val header <- imported_borrowed_aggregate_header(names, selected, interfaces, published, call.callee);
+    if (header == (no_node()):InterfaceRow) return;
     if (interfaces[header].result_kind == record_type()) {
         (facts[at] <- make BorrowedRecordType {
             value_type <- make DeclaredType {

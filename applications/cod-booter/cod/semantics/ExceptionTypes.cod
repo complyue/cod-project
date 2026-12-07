@@ -10,6 +10,8 @@ using "./../graph/ModuleExportStorage.cod" ExceptionSchema {
 using "./../syntax/ParserStorage.cod" {
     AstRow, ExprNodes, DeclarationSites, inspect_declaration, no_node, DeclarationSyntax { NominalRecord },
     SequenceEntry, inspect_sequence_entry, SequenceSyntax { ArgumentSequence },
+    BindingSites, FormalMode { ReferenceFormal }, owner_constraint_syntax,
+        OwnerConstraintSyntax { ReadonlyOwnerConstraint },
 };
 
 # Module zero identifies the builtin exception catalog. User definitions keep
@@ -103,6 +105,19 @@ export func resolve_exception_type(nodes:const ExprNodes in N, names:const NameB
     result.declaration <- selected[identity:AstRow].identity;
     result.checked <- selected[identity:AstRow].checked != 0:UInt8;
     return true;
+}
+
+# A readonly reference to a materialized exception selects the existing
+# object and its backing. The owner role lends access without allocation.
+export func resolve_exception_loan(nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, binding:const BindingSites in A, mode:FormalMode,
+    module:UInt64, used:UInt64, revision:UInt64, type:ExceptionType in T) -> bool
+    where {const owner N, const owner B, const owner E, const owner A, owner T} {
+    if (mode != ReferenceFormal || !binding.readonly || binding.owner_name >= used ||
+        owner_constraint_syntax(nodes, names[binding.owner_name].declaration) != ReadonlyOwnerConstraint)
+        return false;
+    return resolve_exception_type(nodes, names, selected, binding.target_type, module, used, revision, type) &&
+        type.defining_module != 0:UInt64
 }
 
 export func exception_type_covers(expected_module:UInt64, expected:UInt64, module:UInt64, category:UInt64,
