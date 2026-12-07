@@ -1,10 +1,12 @@
 # CoD booter: a compiler application written in CoD
 
-Roadmap revision: 64 · Recorded: 2026-12-04 · Phase: initial seed delivery through alternating booter and seed development.
+Roadmap revision: 67 · Recorded: 2026-12-07 · Phase: initial seed delivery through alternating booter and seed development.
 
 **Compiler design target.** On the command line, `cod` (Compile on Demand) compiles the entry for the host and executes it immediately, leaving no user-facing executable. The planned production command `cfe` (Compile for Ever) builds optimized executables for the host or a supported cross target and saves them for later use. The booter provides one practical code-generation mode. Both bootstrap compilers prioritize Go-like compile speed with moderate runtime performance. User-selectable performance options belong to `cfe`. **The seed’s default bootstrap build produces and keeps the `cod-booter` binary.** [Compiler modes and release milestones](docs/CompilerPipeline.md#default-execution-and-optimized-builds)
 
 ## Design authority
+
+R67 places the production grammar in CoD source compiled with the frontend. R66 is **continued** for production action sidecars, lexical bootstrap linking and the driver’s choice of owners. [Parser delivery decision](../../CHANGELOG.md#h-compiled-parser-grammar-20261207) · [P-882](../../design/DesignAuthorityRegistry.md#p-882)
 
 R64 records [bootstrap handling of quoted guards and the production HLVM](../../design/TypeLevelProgramming.md#bootstrap-and-production-compilers) under [P-870](../../design/DesignAuthorityRegistry.md#p-870). R63 is **continued** for the bundled vector source and its default bounds failure. Seed and booter retain its ordinary guard body even when the bounds option is set. [User decision](../../CHANGELOG.md#h-type-level-compiler-roles-20261204)
 
@@ -1169,6 +1171,16 @@ A Linux source run supplies readonly nullable `CString` views for `entry_module_
 
 Link seed-emitted objects or bitcode with the same archive when building an executable outside the seed.
 
+## Owner-bound actions and the production parser
+
+**Production target.** Plan the `action` syntax, type checking and generation of concrete receiver types and their call implementations for `e-wrks/cod`. For example, `action filed = filing_batch <$> report` should infer the argument and result, checked failures, required dynamic symbols and actual receiver owner. The compiler prepares the composed method in the selected module world. At invocation it uses the original receiver and the caller’s dynamic context. The [shipping source](../monad/shipping.cod) distinguishes a normal mapped result from a checked exit that skips the mapper. Its runnable ordinary-CoD counterpart is a behavioral comparator; the action surface is still a development target. [Invocation contract](../monad/protocol.md)
+
+**Production sidecars.** `e-wrks/cod` must be able to emit the machine code for generated action receivers in a sidecar and dynamically load a compatible sidecar where the target permits it. Exercise this with a prebuilt executor and a mapper defined after that executor shipped. The producer emits the receiver data and companion code. On a supported deployment the executor loads the code, invokes the mapper on the original receiver under the current effects, and returns its result without rebuilding the executor. The release format, target matrix and loader ABI remain design work. [Independent-reader study](../../papers/EffectfulLambda.md#can-one-prebuilt-interpreter-execute-another-programs-composed-actions)
+
+**First parser dependency.** The production frontend defines its grammar in CoD and builds it with the bundled `pcl.cod`. Its driver may compose the grammar, parse and consume the syntax in one live lexical scope. It may use other owners when convenient or more efficient, for example to reuse a grammar across files or keep an AST alive for a later compiler stage. Exercise the installed parser on a nested expression and on two malformed initializers followed by a valid statement. [Parser workloads](../../design/ParserCombinatorLibSupport.md#packaged-production-parser)
+
+**Conditional booter support.** If the bootstrap sources use lexical actions, the booter must read the forms they use, check owner and invocation requirements, generate their concrete receiver types and methods, and link the code into the same final binary as the caller. Run the composed rule through that binary and diagnose a view escaping its receiver’s lifetime. This delivery needs neither a sidecar emitter nor a dynamic loader in the booter. Scope any seed translation changes to the booter source it must compile. Migration of the booter’s own parser to `pcl.cod` is a separate decision.
+
 ## Next-stage repositories and native runtime
 
 The compiler and toolchain repositories are planned in the [e-wrks GitHub organization](https://github.com/e-wrks).
@@ -1185,7 +1197,7 @@ The planned `e-wrks/cod-seed` build consumes a pinned external LLVM **and Clang*
 
 The production `e-wrks/cod` compiler will parse quoted `'...'` programs into CoD functors and execute them with its type-level HLVM in the module-world environment. Its first option query selects or omits the bundled vector’s logical bounds check. [Type-level compiler responsibilities](../../design/TypeLevelProgramming.md#bootstrap-and-production-compilers)
 
-The `e-wrks/cod` toolchain will bundle `pcl.cod`, the parser combinator library that implements the parsing HLVM. The production CoD parser is one of its applications. Its DBMR grammar program ships as `cod.grammar` and runs on `pcl.cod` on the compiler’s normal source path. [Installed-toolchain workload](../../design/ParserCombinatorLibSupport.md#packaged-production-parser) · [CoD parser application case study](../../papers/AlgebraicEffectsIsAllYouNeed.md#the-cod-parser-as-an-application-of-the-parsing-hlvm)
+The production toolchain bundles `pcl.cod`. The parser driver composes its compiled CoD rules and can run them in lexical storage. [Installed-toolchain workload](../../design/ParserCombinatorLibSupport.md#packaged-production-parser)
 
 The `e-wrks/cod` toolchain will bundle `uuid.cod` so a program can import a UUID value type from the installed library. One possible consumer is a DBMR producer and reader that agree on a manually assigned root-type compatibility identifier. The first concrete consumer will guide the API, any external encoding and whether UUID generation is needed. The booter continues to use workspace-local identifiers for modules, AST nodes and declarations. [DBMR root compatibility](../../design/DomainLanguageDesign.md#dl-04)
 

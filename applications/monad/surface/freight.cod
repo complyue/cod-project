@@ -1,0 +1,18 @@
+using "./../shipping_types.cod" { Quote, BookingOutcome };
+using "./../freight.cod" { QuoteUnavailable, price_shipment, book_at, stocked, preapproved };
+
+export data QuoteRequest { shipment_id:UInt64 }
+export data BookingLimit { ceiling:UInt64 }
+export data StockCheck { article:UInt64 }
+export data Preapproval { account:UInt64 }
+
+proc const QuoteRequest.(())() -> Quote throws QuoteUnavailable {
+    return price_shipment(self.shipment_id)
+}
+
+proc const BookingLimit.(())(price:Quote) -> BookingOutcome {
+    return book_at(self.ceiling, price)
+}
+
+proc const StockCheck.(())() -> bool { return stocked(self.article) }
+proc const Preapproval.(())() -> bool { return preapproved(self.account) }

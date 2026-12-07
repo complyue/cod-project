@@ -1,0 +1,11 @@
+using "./../shipping_types.cod" { BookingOutcome, ReportId };
+using "./../audit.cod" { record_booking, consult_supervisor };
+
+export data ReportRequest { order_id:UInt64 }
+export data Supervisor { team:UInt64 }
+
+proc const ReportRequest.(())(outcome:BookingOutcome) -> ReportId {
+    return record_booking(self.order_id, outcome)
+}
+
+proc const Supervisor.(())() -> bool { return consult_supervisor(self.team) }
