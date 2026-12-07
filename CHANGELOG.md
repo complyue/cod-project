@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07 — Keep typed C loans live in a lexical catalog
+
+<a id="k-lexical-catalog-c-loans-20261207"></a>
+**K-LEXICAL-CATALOG-C-LOANS-20261207.** The seed and checked booter lend the catalog’s original row and selected sheets from one lexical span. The generated C view carries that span and the owner-base offset. It reads the lexical width while the same call lends a RAM row at either width. After real movement, C rebinds the original row to a same-owner replacement and edits the earlier sheet through its saved loan. The caller sees both selections. The local and imported workloads also cover refusal, a foreign proposal and abrupt cleanup. The standalone fixed-reference record keeps its earlier object. The optimized booter builds its full checked object on an 8 MiB stack and links it with the seed-generated providers. The resulting executable repeats the lexical, regional and saved catalog workloads. [Typed C views](applications/cod-booter/docs/LLVMInterop.md#typed-c-views-and-independent-values)
+
 ## 2026-12-07 — Rebind catalog links through typed C loans
 
 <a id="k-catalog-c-link-setters-20261207"></a>
