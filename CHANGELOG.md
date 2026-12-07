@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07 — Reuse storage in the compiler’s string table
+
+<a id="k-compiler-string-table-reuse-20261207"></a>
+**K-COMPILER-STRING-TABLE-REUSE-20261207.** The compiler’s string table acquires its byte, entry and bucket arrays through the Reuse policy captured at placement. The seed and checked booter each exercise an exact fit for all three named arrays at both pointer widths after the owner’s manager root is rebound. A later capacity refusal preserves earlier IDs, text, lookup results and published extents even after a donor was withdrawn. The checked booter rejects a same-layout claim for a different nominal array and preserves the previous object. The booter rebuilds and links its complete source on an 8 MiB stack. That compiler repeats the reuse and refusal checks and reports the original import location when package loading fails after text growth, with the previous object intact. [Graph-owned tables and retained spellings](applications/cod-booter/docs/ModuleGraph.md#graph-owned-tables-and-retained-spellings)
+
 ## 2026-12-07 — Generate typed function composition for the middle dot
 
 <a id="h-functional-composition-20261207"></a>
