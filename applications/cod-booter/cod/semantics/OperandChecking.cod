@@ -178,7 +178,7 @@ using "./../graph/ModuleExports.cod" {
     exception_root_identity, exception_type_export, index_out_of_bounds_identity, text_size_export, text_byte_export,
     text_slice_export, builder_append_export, lexical_result_export,
     workspace_limit_export, lookup_failure_export, raise_lookup_io_export, io_exception_identity, out_of_memory_identity,
-        callable_export, ordinary_callable_shape, array_slot_callable_shape, enum_export, array_export,
+        callable_export, ordinary_callable_shape, array_slot_callable_shape, enum_export, array_export, nominal_exception_export,
     generic_callable_export,
 };
 using "./../graph/ModuleExportStorage.cod" {
@@ -17197,7 +17197,7 @@ func check_imported_source_text(nodes:const ExprNodes in N, names:const NameBind
         kind <- interfaces[row:InterfaceRow].value_kind;
         if (interfaces[row:InterfaceRow].defining_module != module || interfaces[row:InterfaceRow].declaration == no_node() ||
             interfaces[row:InterfaceRow].entry_count != 0:UInt64 || interfaces[row:InterfaceRow].result_kind != builtin_void() ||
-            (kind != builtin_string() && kind != lexical_builder_type() && kind != builtin_u64()))
+            (kind != builtin_string() && kind != lexical_builder_type() && kind != builtin_u64() && kind != nominal_exception_export()))
             return unsupported_imported_call();
         row_ok <- if (kind == builtin_u64()) {
             interfaces[row:InterfaceRow].field_mode == ValueFormal && interfaces[row:InterfaceRow].owner_role == no_node() &&
@@ -17207,7 +17207,7 @@ func check_imported_source_text(nodes:const ExprNodes in N, names:const NameBind
             interfaces[row:InterfaceRow].owner_readonly == 1:UInt8 && interfaces[row:InterfaceRow].target_readonly == 1:UInt8
         };
         if (!row_ok) return unsupported_imported_call();
-        if (kind == lexical_builder_type() &&
+        if ((kind == lexical_builder_type() || kind == nominal_exception_export()) &&
             (interfaces[row:InterfaceRow].type_module == 0:UInt64 || interfaces[row:InterfaceRow].type_module == no_node() ||
                 interfaces[row:InterfaceRow].type_identity == no_node())) return unsupported_imported_call();
         matches <- if (kind == builtin_string()) {
@@ -17216,7 +17216,8 @@ func check_imported_source_text(nodes:const ExprNodes in N, names:const NameBind
             if (kind == builtin_u64()) {
                 facts[input].kind == scalar_u64() || supplies_enum_backing(facts, input, scalar_u64())
             } else {
-                facts[input].kind == source_builder_loan() && facts[input].identity_module == interfaces[row:InterfaceRow].type_module &&
+                facts[input].kind == (if (kind == nominal_exception_export()) { exception_type() } else { source_builder_loan() }) &&
+                    facts[input].identity_module == interfaces[row:InterfaceRow].type_module &&
                     facts[input].identity == interfaces[row:InterfaceRow].type_identity
             }
         };
@@ -17227,23 +17228,28 @@ func check_imported_source_text(nodes:const ExprNodes in N, names:const NameBind
     };
     if (method == no_node()) return wrong_operand_type();
     val diagnostic <- 0:UInt8;
-    if (interfaces[method:InterfaceRow].value_kind == builtin_u64()) {
+    val selected_kind <- interfaces[method:InterfaceRow].value_kind;
+    if (selected_kind == nominal_exception_export()) {
+        (diagnostic <- check_argument_operand(nodes, facts, call.arguments, exception_type(), borrowed_ref(),
+            interfaces[method:InterfaceRow].type_identity, interfaces[method:InterfaceRow].type_module,
+            1:UInt8, false, used, revision)):void
+    } else { if (selected_kind == builtin_u64()) {
         (diagnostic <- require_value_bits(nodes, facts, input, scalar_u64())):void;
     } else {
         if (facts[input].reception != borrowed_ref() || facts[input].target_presence != present_target())
             return unproved_nonnull_borrow();
         (diagnostic <- check_owner_access(nodes, facts[input].owner, false)):void
-    };
+    } };
     if (diagnostic != 0:UInt8) return diagnostic;
     case interfaces[method:InterfaceRow].payload of {
         CheckedTextReceiver -> {
             only_void(facts, at);
             if (interfaces[method:InterfaceRow].native_function != no_node()) {
-                if (interfaces[method:InterfaceRow].value_kind == builtin_u64()) {
+                if (selected_kind == builtin_u64()) {
                     set_result(facts, call.arguments, scalar_u64())
-                } else {
+                } else { if (selected_kind != nominal_exception_export()) {
                     copy_fact(facts, call.arguments, input)
-                };
+                } };
                 (facts[at].object_callee <- interfaces[method:InterfaceRow].native_function):void
             };
             facts[at].text_method <- method;

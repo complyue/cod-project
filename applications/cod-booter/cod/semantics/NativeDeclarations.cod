@@ -8757,7 +8757,7 @@ export func source_text_routine_signature(nodes:const ExprNodes in N, names:cons
 
 export data SourceTextMethodSites { formal:UInt64, body:UInt64, signature:UInt64, }
 
-export func unary_text_method(nodes:const ExprNodes in N, names:const NameBindings in B,
+func unary_void_formal(nodes:const ExprNodes in N, names:const NameBindings in B,
     work:const NameWork in W, definition:UInt64, used:UInt64, revision:UInt64, sites:SourceTextMethodSites in S)
     -> UInt64 where {const owner N, const owner B, const owner W, owner S} {
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
@@ -8781,12 +8781,36 @@ export func unary_text_method(nodes:const ExprNodes in N, names:const NameBindin
     val marker <- if (borrowed) { readonly_formal_marker(nodes, names, first, role, used, revision) }
         else { independent_formal_type(nodes, first, used, revision) };
     if (marker >= used) return no_node();
-    if (!borrowed && names[marker].kind != builtin_u64()) return no_node();
-    if (borrowed && names[marker].kind != builtin_string() && !is_lexical_builder(nodes, names, marker, revision, used))
-        return no_node();
     sites.formal <- first;
     sites.body <- callable.body;
     sites.signature <- callable.signature;
+    return marker
+}
+
+export func unary_text_method(nodes:const ExprNodes in N, names:const NameBindings in B,
+    work:const NameWork in W, definition:UInt64, used:UInt64, revision:UInt64, sites:SourceTextMethodSites in S)
+    -> UInt64 where {const owner N, const owner B, const owner W, owner S} {
+    val marker <- unary_void_formal(nodes, names, work, definition, used, revision, sites);
+    if (marker >= used) return no_node();
+    val borrowed <- owner_constraint_syntax(nodes, sites.signature) == ReadonlyOwnerConstraint;
+    if (borrowed) {
+        if (names[marker].kind == builtin_string() || is_lexical_builder(nodes, names, marker, revision, used))
+            return marker
+    } else {
+        if (names[marker].kind == builtin_u64()) return marker
+    };
+    return no_node()
+}
+
+func checked_exception_formatter(nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, work:const NameWork in W, routines:const ScopedRoutineContracts in T,
+    method:UInt64, used:UInt64, revision:UInt64, sites:SourceTextMethodSites in S)
+    -> UInt64 where {const owner N, const owner B, const owner E, const owner W, const owner T, owner S} {
+    if (method >= routines.size || !(case routines[method] of { CheckedTextReceiver -> true; _ -> false }))
+        return no_node();
+    val marker <- unary_void_formal(nodes, names, work, method, used, revision, sites);
+    if (marker >= used || owner_constraint_syntax(nodes, sites.signature) != ReadonlyOwnerConstraint ||
+        !nominal_exception(nodes, names, selected, marker, used, revision)) return no_node();
     return marker
 }
 
@@ -8883,6 +8907,7 @@ func stage_source_text_family(nodes:const ExprNodes in N, names:const NameBindin
     val marker <- no_node();
     val builder <- false;
     val numeric <- false;
+    val exception_formal <- false;
     ref sites = make SourceTextMethodSites { formal <- no_node(); body <- no_node(); signature <- no_node() };
     for (unused in 0:UInt64 .. used) {
         if (method == no_node()) {
@@ -8893,7 +8918,9 @@ func stage_source_text_family(nodes:const ExprNodes in N, names:const NameBindin
             return next
         };
         if (method >= used || names[method].declaration != head) return first;
-        marker <- if (object_base == no_node()) {
+        marker <- checked_exception_formatter(nodes, names, selected, work, routines, method, used, revision, sites);
+        exception_formal <- marker < used;
+        if (!exception_formal) { (marker <- if (object_base == no_node()) {
             unary_text_method(nodes, names, work, method, used, revision, sites)
         } else {
             case views[method] of {
@@ -8901,7 +8928,7 @@ func stage_source_text_family(nodes:const ExprNodes in N, names:const NameBindin
                 CompletedFormattingMethod { val formal_type <-, } -> formal_type;
                 _ -> no_node()
             }
-        };
+        }):void };
         if (marker == no_node()) return first;
         builder <- is_lexical_builder(nodes, names, marker, revision, used);
         numeric <- names[marker].kind == builtin_u64();
@@ -8910,8 +8937,10 @@ func stage_source_text_family(nodes:const ExprNodes in N, names:const NameBindin
         if (next >= contracts.size) return no_node();
         write_interface_header(contracts[next:InterfaceRow], defining_module, method, 0:UInt8, builtin_void(), 0:UInt64);
         contracts[next:InterfaceRow].value_kind <- if (numeric) { builtin_u64() }
-            else { if (builder) { lexical_builder_type() } else { builtin_string() } };
-        if (builder) {
+            else { if (builder) { lexical_builder_type() } else {
+                if (exception_formal) { nominal_exception_export() } else { builtin_string() }
+            } };
+        if (builder || exception_formal) {
             contracts[next:InterfaceRow].type_module <- type_module(names, selected, marker, defining_module);
             (contracts[next:InterfaceRow].type_identity <- type_identity(names, selected, marker)):void
         };
@@ -8946,7 +8975,10 @@ func stage_source_text_family(nodes:const ExprNodes in N, names:const NameBindin
                     out_of_memory <- out_of_memory; invalid_slice <- invalid_slice; numeric_fault <- numeric_fault; bounds <- bounds
                 }):void
             };
-            _ -> { (contracts[next:InterfaceRow].payload <- routines[method]):void }
+            _ -> {
+                if (object_base != no_node()) { (contracts[next:InterfaceRow].native_function <- object_base + method):void };
+                (contracts[next:InterfaceRow].payload <- routines[method]):void
+            }
         };
         method <- work[method].next_method;
         (next <- next + 1:UInt64):void
@@ -9294,6 +9326,7 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
         owner R} {
     val count <- start;
     if (object_base != no_node()) {
+        ref text_sites = make SourceTextMethodSites { formal <- no_node(); body <- no_node(); signature <- no_node() };
         for (site in 0:UInt64 .. used) {
             if (names[site].declaration == site && prepared_text_writer(views, site)) {
                 count <- stage_text_writer_family(names, work, views, site, used, defining_module,
@@ -9304,7 +9337,8 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
                 CheckedObjectTextRelay -> true;
                 CompletedFormattingMethod { val formal_type <-, } -> formal_type < used;
                 _ -> false
-            })) {
+            } || checked_exception_formatter(nodes, names, selected, work, routines, site,
+                used, revision, text_sites) < used)) {
                 count <- stage_source_text_family(nodes, names, selected, work, views, routines, site, used,
                     defining_module, revision, object_base, contracts, count);
                 if (count == no_node()) return no_node()
