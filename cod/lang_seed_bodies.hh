@@ -1132,6 +1132,11 @@ class BodyExtraction {
   }
   bool reference_product(const Type &type) const { return reference_product(declarations_.declarations_, type); }
 
+  static bool abstract_loan_formal(const Parameter &parameter, ArgumentMode mode, const Type &type) {
+    return type.kind == Type::abstract_type && mode == ArgumentMode::borrowed_ref &&
+        !parameter.selects_caller_place() && !parameter.owner.empty();
+  }
+
   static bool reference_aggregate(const CheckedProgram &program, const Type &type) {
     return reference_product(program, type) || program.reference_sum(type);
   }
@@ -2546,6 +2551,8 @@ class BodyExtraction {
                            const CheckedOperation &operation, const Location &at) {
       expect(operation.binding && !bindings.at(*operation.binding).value_binding &&
              !operation.fixed_binding, at, "seed needs a writable lexical reference slot");
+      if (bindings.at(*operation.binding).retained_abstract_target)
+        implementation_gap(at, "rebinding an ordinary abstract reference parameter");
     }
 
     void check_slot(const CheckedOperation &operation, const Location &at) const {
@@ -2564,6 +2571,8 @@ class BodyExtraction {
       const bool text_place = text_destination && parameter.selects_caller_place() && !slot && type == Type::string;
       const bool aggregate_loan = reference_aggregate_loan(declarations(), parameter, mode, type) &&
           (body_.input_placements.contains(owner) || handed_invocation_owner(owner));
+      const bool abstract_loan = method_ && !method_->source->c_linkage &&
+          abstract_loan_formal(parameter, mode, type) && owner_placement(owner) == OwnerPlacement::region;
       const bool value_input = method_ && method_->source->c_linkage ? scalar_type(type)
           : declarations().bits_payload(type) || declarations().selector_abstraction(type);
       if (materialized_exception(type) && mode != ArgumentMode::owning_exception)
@@ -2575,12 +2584,13 @@ class BodyExtraction {
              (mode == ArgumentMode::value ? value_input :
                 (mode == ArgumentMode::owning_exception && type.kind == Type::exception) ||
                 (mode == ArgumentMode::owning_region && type.kind == Type::region) ||
-                native_handle || aggregate_loan || text_place || (method_ && method_->product_initializer) ||
+                native_handle || aggregate_loan || abstract_loan || text_place || (method_ && method_->product_initializer) ||
                 ordinary_loan(declarations(), parameter, mode, type)),
              parameter.at, "formal type is outside the seed's supported parameter profile");
       expect(std::ranges::find(owners(), parameter.name, &OwnerParameter::name) == owners().end(),
              parameter.at, "seed has no lexical shadow of an owner name");
       const auto local = add_input(declarations(), body_, parameter, type, mode, owner, method_ && method_->product_initializer && slot);
+      body_.instance.bindings.at(local.binding).retained_abstract_target = abstract_loan;
       const bool ordinary_borrow = method_ && !parameter.owner.empty() &&
           (mode == ArgumentMode::borrowed_read || mode == ArgumentMode::borrowed_ref);
       const bool ordinary_loan_transport = ordinary_borrow && transports_ordinary_loan(declarations(), *method_);
@@ -4400,8 +4410,10 @@ class BodyExtraction {
         bind_consuming_region(source, arg, formal, parameter.read_only, loans);
       } else {
         const auto &at = source.at;
+        const bool abstract_loan = !deferred && !prepared_owner && arg.regional_storage &&
+            abstract_loan_formal(parameter, mode, formal);
         const bool aggregate_loan = single_method && !target.source->c_linkage &&
-            reference_aggregate_loan(declarations(), parameter, mode, formal);
+            (reference_aggregate_loan(declarations(), parameter, mode, formal) || abstract_loan);
         const auto ordinal = ordinary_borrow_role(declarations(), target, index, arg, source, aggregate_loan);
         if (parameter.selects_caller_ref_slot()) {
           check_slot(arg, at);

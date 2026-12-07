@@ -5361,6 +5361,15 @@ class LLVMEmission {
         const auto selected = select_region_root(child, Projection::slot);
         return reachable() ? pack_address(selected.address) : nullptr;
       }
+      if (!operand.symbol && call.callee && !argument.binding_slot && argument.type.kind == Type::abstract_type) {
+        auto *selected = emit_expression(child, Projection::slot);
+        if (!reachable()) return nullptr;
+        auto *owner = selected_owner(child);
+        auto *snapshot = slot(abstract_edge_layout(false), "abstract.argument");
+        store_graph_edge(snapshot, owner, load_graph_edge(selected, owner));
+        copy_abstract_discriminator(selected, snapshot, owner);
+        return pack_address(snapshot);
+      }
       if (!operand.symbol)
         implementation_gap(child.at, "an abstract reference argument needs a prepared concrete selection");
       const auto *source = &child;
@@ -7625,6 +7634,10 @@ class LLVMEmission {
       if (span_headers_.contains(place.binding)) continue;
       const auto &declaration = bindings[place.binding];
       auto &binding = bindings_.at(place.binding);
+      if (declaration.retained_abstract_target) {
+        binding.abstract_selection = view_address(arguments_[i]);
+        continue;
+      }
       if (input.binding_slot && declaration.array_selection_slot) {
         binding.regional_loan = array_slot_loan(place.type, view_address(arguments_[i]));
         continue;
@@ -7655,7 +7668,8 @@ class LLVMEmission {
       const auto &declaration = bindings[i];
       if (span_headers_.contains(i) || binding.regional_loan) continue;
       if (declaration.retained_abstract_target) {
-        binding.abstract_selection = slot(abstract_edge_layout(false), "abstract.selection");
+        if (!binding.abstract_selection)
+          binding.abstract_selection = slot(abstract_edge_layout(false), "abstract.selection");
         continue;
       }
       if (declaration.array_selection_slot || (declaration.adaptive_array_target && !declaration.native_reference_slot)) {
@@ -7679,7 +7693,8 @@ class LLVMEmission {
         b_.CreateStore(b_.CreateExtractValue(arguments_[i], 0), header->second);
         continue;
       }
-      if (input.binding_slot || input.regional_loan_owner || input.adaptive_address_owner || input.adaptive_array_owner) continue;
+      if (input.binding_slot || input.regional_loan_owner || input.adaptive_address_owner ||
+          input.adaptive_array_owner || bindings[binding].retained_abstract_target) continue;
       if (input.mode == ArgumentMode::owning_exception) {
         auto *layout = exception_input_layout();
         auto *carrier = view_address(arguments_[i]);
