@@ -9083,19 +9083,22 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         return true
     };
     if (header != (no_node()):InterfaceRow && contracts[header].interface_kind == source_text_family_interface()) {
-        if (obligation || !defining_view ||
-            !direct_source_using(nodes, selected[site:AstRow].selection_site, used, revision))
+        if (obligation || !direct_source_using(nodes, selection, used, revision))
             return source_only || operand_problem(report, at, unproved_call_target());
         val text_family_past <- source_text_family_past(contracts, interface_count, visits, visit_count, header_index, origin_module);
-        if (!source_only && (text_family_past == no_node() ||
-            !matches_object_call(views, selected[site:AstRow].checked_resource, revision,
-                selected[site:AstRow].selection_site, selected[site:AstRow].selection_row, origin_module,
-                origin_module, selected[site:AstRow].identity, contracts[header + 1:UInt64].native_function)))
-            return operand_problem(report, at, unproved_call_target());
-        if (text_family_past != no_node()) {
-            supplied[at] <- make ImportedSourceTextCall { family <- header_index; first <- header_index + 1:UInt64; past <- text_family_past };
-            if (required == no_node()) { (required <- at):void }
+        if (text_family_past == no_node()) return source_only || operand_problem(report, at, unproved_call_target());
+        val text_context <- if (source_only) {
+            matches_source_call(views, selected[site:AstRow].checked_resource, revision, selection,
+                selected[site:AstRow].selection_row, publisher, origin_module, selected[site:AstRow].identity)
+        } else {
+            matches_object_call(views, selected[site:AstRow].checked_resource, revision, selection,
+                selected[site:AstRow].selection_row, publisher, origin_module, selected[site:AstRow].identity,
+                contracts[header + 1:UInt64].native_function)
         };
+        if (!text_context)
+            return operand_problem(report, at, unproved_call_target());
+        supplied[at] <- make ImportedSourceTextCall { family <- header_index; first <- header_index + 1:UInt64; past <- text_family_past };
+        if (required == no_node()) { (required <- at):void };
         return true
     };
     if (source_only && header != (no_node()):InterfaceRow && contracts[header].interface_kind == callable_binding() &&
@@ -9570,7 +9573,7 @@ export func preserves_text_installations(nodes:const ExprNodes in N, facts:const
     for (unused in 0:UInt64 .. used) {
         if (argument == no_node()) return true;
         if (inspect_sequence_entry(nodes, revision, used, argument, entry) != ArgumentSequence) return false;
-        input <- entry.item;
+        input <- ungrouped(nodes, revision, used, entry.item);
         if (!plain_text_operand(nodes, facts, input, used, revision)) {
             if (!inspect_field_selection(nodes, revision, used, input, field)) return false;
             if (facts[field.receiver].kind == exception_type()) {
