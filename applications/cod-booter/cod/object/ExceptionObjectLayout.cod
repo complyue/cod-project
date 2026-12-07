@@ -147,14 +147,14 @@ func prepare_exception_writes(facts:const OperandFacts in A, constructions:const
                 if (parent != at || assignment >= field_site || input >= assignment ||
                     (next != no_node() && next <= field_site) || field >= fields.size) return field_site;
                 if (facts[assignment].call_definition != no_node()) {
-                    operations[field_site] <- make ObjectExceptionTextWrite {
+                    (operations[field_site] <- make ObjectExceptionTextWrite {
                         offset <- fields[field].offset; assignment <- assignment; input <- input; next <- next
-                    }
+                    }):void
                 } else {
-                    operations[field_site] <- make ObjectExceptionWrite {
+                    (operations[field_site] <- make ObjectExceptionWrite {
                         offset <- fields[field].offset; width <- fields[field].width; input <- input; next <- next;
                         checked_read <- case constructions[input] of { ExceptionInitializerTargetRead -> true; _ -> false }
-                    }
+                    }):void
                 };
                 (field_site <- next):void
             };
