@@ -2893,6 +2893,25 @@ class LLVMEmission {
     b_.CreateCall(runtime("cod_lang_print_" + suffix, b_.getVoidTy(), {argument->getType()}), {argument});
     return outcome(empty_scalar(), integer(0), integer(0), null_pointer());
   }
+  void save_here_transfer(HereExit exit, llvm::Value *payload,
+                          llvm::Value *result_owner = nullptr, bool region_result = false) {
+    if (!here_destination_) throw std::logic_error("here group has no protected destination");
+    clear_failure_owner();
+    discard_transfer(load(completion_.transfer), here_destination_);
+    retire_transfer_payload(b_, here_destination_);
+    unlink_here_transfer(b_, here_destination_);
+    if (result_owner) {
+      b_.CreateStore(result_owner, here_result_field(b_, here_destination_, result_custody_owner));
+      b_.CreateStore(b_.getInt1(region_result), here_result_field(b_, here_destination_, result_custody_is_region));
+    }
+    const bool returning = exit == HereExit::return_supplier;
+    b_.CreateStore(b_.getInt8(static_cast<unsigned>(exit)), b_.CreateStructGEP(here_transfer_, here_destination_, 0));
+    b_.CreateStore(payload, b_.CreateStructGEP(here_transfer_, here_destination_, 1));
+    publish_here_transfer(b_, current_group_entry_->activation, here_destination_, returning);
+    b_.CreateStore(here_destination_, completion_.transfer);
+    b_.CreateStore(b_.getInt1(returning), completion_.has_return);
+    b_.CreateStore(b_.getInt8(3), completion_.kind);
+  }
   llvm::Value *consume_here_transfer(llvm::Value *result, std::span<llvm::Value *const> here_sites,
                                      const CheckedOperation *call = nullptr,
                                      llvm::Value *exception_destination = nullptr) {
@@ -2937,7 +2956,10 @@ class LLVMEmission {
       release_result_owner(take_pointer(b_, completion_.result_owner));
       b_.CreateStore(owner, completion_.result_owner);
     }
-    save_return(value);
+    if (here_destination_) {
+      // The receiving group has no local return destination for this value.
+      save_here_transfer(HereExit::return_supplier, payload);
+    } else save_return(value);
     b_.CreateBr(control_->exit);
     llvm::Value *break_outcome = nullptr;
     llvm::BasicBlock *breaking = nullptr;
@@ -6844,23 +6866,8 @@ class LLVMEmission {
         } else value = convert_result(expr, *expr.children.front(), value);
       }
       if (fact.here_exit) {
-        if (!here_destination_) throw std::logic_error("here group has no protected destination");
-        clear_failure_owner();
-        discard_transfer(load(completion_.transfer), here_destination_);
-        retire_transfer_payload(b_, here_destination_);
-        unlink_here_transfer(b_, here_destination_);
-        if (result_owner) {
-          b_.CreateStore(result_owner, here_result_field(b_, here_destination_, result_custody_owner));
-          b_.CreateStore(b_.getInt1(region_result), here_result_field(b_, here_destination_, result_custody_is_region));
-        }
-        auto *payload = outcome(value, integer(0), integer(0), null_pointer());
-        b_.CreateStore(b_.getInt8(static_cast<unsigned>(*fact.here_exit)), b_.CreateStructGEP(here_transfer_, here_destination_, 0));
-        b_.CreateStore(payload, b_.CreateStructGEP(here_transfer_, here_destination_, 1));
-        publish_here_transfer(b_, current_group_entry_->activation, here_destination_,
-                              *fact.here_exit == HereExit::return_supplier);
-        b_.CreateStore(here_destination_, completion_.transfer);
-        b_.CreateStore(b_.getInt1(*fact.here_exit == HereExit::return_supplier), completion_.has_return);
-        b_.CreateStore(b_.getInt8(3), completion_.kind);
+        save_here_transfer(*fact.here_exit, outcome(value, integer(0), integer(0), null_pointer()),
+                           result_owner, region_result);
       } else {
         if (result_owner) {
           if (!completion_.result_owner) throw std::logic_error("owning return without a pending owner slot");

@@ -1657,7 +1657,7 @@ class BodyExtraction {
       const auto facts = owner_facts(provider);
       const auto placement = facts.owner_placement(actual);
       if (placement == OwnerPlacement::lexical ||
-          (placement == OwnerPlacement::region && actual > first_symbol_owner)) {
+          (placement == OwnerPlacement::region && (regional || actual > first_symbol_owner))) {
         body.input_placements.emplace(owner, *placement);
         if (!read_only)
           if (const auto allocator = facts.allocator_for(actual)) outline.allocators.emplace(role, *allocator);
@@ -1692,7 +1692,8 @@ class BodyExtraction {
         ((supplying || outlined.source->implicit_scope) && source.type.kind == Type::product &&
          declarations_.declarations_.bits_payload(source.type));
     const bool saved_reference = supplier.frame.saved_reference_owners.contains(original.owner);
-    const bool local_region = (direct || outlined.delayed_defer || feedback_loan || receiving_loan) &&
+    const bool local_region = (direct || outlined.delayed_defer || feedback_loan || receiving_loan ||
+        (outlined.here && source.type.kind == Type::array)) &&
         supplier.frame.region_controllers.contains(original.owner);
     std::optional<OwnerPlacement> captured_aggregate;
     if ((source.fixed || direct) && reference_aggregate(source.type)) {
@@ -1989,9 +1990,15 @@ class BodyExtraction {
       return !result_contract().type && (direct_scope_body() || delayed_supplier_body());
     }
 
+    const BoundBody &lexical_result_supplier() const {
+      auto *supplier = &extraction_.bodies_.at(body_.outline->supplier);
+      while (supplier->outline && supplier->outline->here && supplier->outline->source->supplied_group)
+        supplier = &extraction_.bodies_.at(supplier->outline->supplier);
+      return *supplier;
+    }
+
     const ResultContract &supplier_result() const {
-      return sealed_supplier_result_ ? *sealed_supplier_result_
-                                    : extraction_.bodies_.at(body_.outline->supplier).instance.result;
+      return sealed_supplier_result_ ? *sealed_supplier_result_ : lexical_result_supplier().instance.result;
     }
 
     bool inspects_supplier_return() const {
@@ -2289,7 +2296,7 @@ class BodyExtraction {
                at, "seed needs an owning region or an input owner");
         return local->owner;
       }
-      if (body_.outline && (supplier_context || body_.outline->direct_scope())) {
+      if (body_.outline && (supplier_context || forwards_outer_inputs(*body_.outline))) {
         if (const auto visible = lookup_outer(name, &Outline::visible)) {
           const auto *local = std::get_if<Local>(&visible->value);
           const auto &controllers = extraction_.bodies_.at(visible->supplier).instance.frame.region_controllers;
@@ -3278,7 +3285,14 @@ class BodyExtraction {
 
     NativeHereReception prepare_native_here_reception(const Expression &site, const CheckedHereContract &contract,
                                                       const ResultContract &result) {
-      expect(!body_.outline, site.at, "seed does not supply a here body from an outlined body");
+      expect(!body_.outline || body_.outline->here || direct_scope_body(), site.at,
+             "seed needs a synchronous supplier for a nested native here body");
+      if (supplied_group() && site.definition->supplied_group) {
+        const auto &supplied = supplier_result();
+        expect(supplied.mode == ResultMode::value && supplied.type &&
+               (*supplied.type == Type::void_type || scalar_type(*supplied.type)), site.at,
+               "seed needs an independent scalar or void destination for a nested here return");
+      }
       std::vector<std::pair<size_t, const Location *>> written_owners;
       auto reception = bind_here_reception(site, contract, 1, result,
           [&](const auto &type, const auto &at) { return resolve_annotation(type, at); },
