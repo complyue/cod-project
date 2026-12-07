@@ -1,4 +1,4 @@
-using "./../graph/ModuleExportStorage.cod" ordinary_value_family_interface;
+using "./../graph/ModuleExportStorage.cod" { ordinary_value_family_interface, interface_enum_word };
 using "./../graph/ModuleExportStorage.cod" BackedLayout;
 using "./NameResolution.cod" { is_array_construction, selector_abstraction, source_call_scalar, fresh_policy_binding };
 using "./../syntax/Lexer.cod" source_spelling_is;
@@ -7921,6 +7921,7 @@ export func prepare_module_calls(nodes:const ExprNodes in N, names:const NameBin
     ref assignment = make AssignmentSites { destination <- no_node(); input <- no_node(); operator_at <- 0:UInt64 };
     ref reuser = make UInt64 { no_node() };
     val profile <- (NoSourceHandle:SourceHandleProfile);
+    val returned <- 0:UInt8;
     for (at in 0:UInt64 .. used) {
         prepare_niladic_scalar_source(nodes, names, work, views, at, used, revision);
         if (is_array_construction(work, at)) {
@@ -8046,7 +8047,9 @@ export func prepare_module_calls(nodes:const ExprNodes in N, names:const NameBin
                 if (contracts[head:InterfaceRow].scalar_source_body && contracts[head:InterfaceRow].result_kind == builtin_bool()) {
                     (views[at] <- make ImportedScalarPredicateCandidate {}):void
                 };
-                work[at].value_kind <- contracts[head:InterfaceRow].result_kind;
+                returned <- contracts[head:InterfaceRow].result_kind;
+                # The pattern checker consumes the declared type of the result.
+                work[at].value_kind <- if (returned == interface_enum_word()) { enum_type() } else { returned };
                 work[at].value_module <- contracts[head:InterfaceRow].type_module;
                 work[at].value_identity <- contracts[head:InterfaceRow].type_identity;
                 (work[at].expects_here <- contracts[head:InterfaceRow].has_here):void;

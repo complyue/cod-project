@@ -272,8 +272,8 @@ export func describe_record_member(source:const SourceBytes in S, nodes:const Ex
         used, inline_only, result, ordinal, readonly)
 }
 
-# A fixed signature identifies the independent enum result before object
-# preparation. Ordinary argument checking still proves the call.
+# An ordinary fixed object signature already identifies its independent
+# enum result. Call preparation still checks the written operands and entry.
 func trace_imported_enum_result(names:const NameBindings in B, selected:const SelectedExports in E,
     interfaces:const ModuleInterfaces in I, published:UInt64, callee:UInt64, result:DeclaredType in R)
     -> bool where {const owner B, const owner E, const owner I, owner R} {
@@ -283,7 +283,7 @@ func trace_imported_enum_result(names:const NameBindings in B, selected:const Se
     val header <- (find_interface(interfaces, published, selected[selection:AstRow].origin_module, selected[selection:AstRow].identity)):UInt64;
     if (header == no_node() || interfaces[header:InterfaceRow].interface_kind != callable_binding() ||
         interfaces[header:InterfaceRow].membership != FixedMethods || interfaces[header:InterfaceRow].has_here != 0:UInt8 ||
-        interfaces[header:InterfaceRow].native_reception != 0:UInt8 || interfaces[header:InterfaceRow].owner_role != no_node()) return false;
+        interfaces[header:InterfaceRow].native_function == no_node() || interfaces[header:InterfaceRow].owner_role != no_node()) return false;
     val module <- interfaces[header:InterfaceRow].type_module;
     val identity <- interfaces[header:InterfaceRow].type_identity;
     if (module == 0:UInt64 || identity == no_node()) return false;
