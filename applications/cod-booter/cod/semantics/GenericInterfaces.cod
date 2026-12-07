@@ -674,6 +674,16 @@ func append_body_boolean(interfaces:ModuleInterfaces in I, writer:RecipeWriter i
     return append_recipe(interfaces, writer, site, 0:UInt64, 0:UInt64, make RecipeBodyBoolean { value <- value })
 }
 
+func append_body_u64_literal(nodes:const ExprNodes in N, names:const NameBindings in B, interfaces:ModuleInterfaces in I,
+    writer:RecipeWriter in W, at:UInt64) -> bool where {const owner N, const owner B, owner I, owner W} {
+    ref literal = make TypedIntegerSites { magnitude <- 0:UInt64; annotation <- no_node() };
+    return inspect_typed_integer(nodes, writer.revision, writer.used, at, literal) &&
+        names[literal.annotation].kind == builtin_u64() &&
+        append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyWord {
+            binding <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- literal.magnitude
+        })
+}
+
 func append_body_transfer_input(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
     work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, site:UInt64) -> bool
     where {const owner S, const owner N, const owner B, const owner L, owner I, owner W} {
@@ -682,7 +692,8 @@ func append_body_transfer_input(source:const SourceBytes in S, nodes:const ExprN
     if (literal != OtherBooleanSyntax) {
         return append_body_boolean(interfaces, writer, operand, literal == LiteralTrue)
     };
-    return append_body_operand(source, nodes, names, work, interfaces, writer, operand)
+    return append_body_u64_literal(nodes, names, interfaces, writer, operand) ||
+        append_body_operand(source, nodes, names, work, interfaces, writer, operand)
 }
 
 func append_field_initialization(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -1535,13 +1546,7 @@ func append_body_word(source:const SourceBytes in S, nodes:const ExprNodes in N,
     interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, operand:UInt64) -> bool
     where {const owner S, const owner N, const owner B, owner I, owner W} {
     val at <- ungrouped(nodes, writer.revision, writer.used, operand);
-    ref literal = make TypedIntegerSites { magnitude <- 0:UInt64; annotation <- no_node() };
-    if (inspect_typed_integer(nodes, writer.revision, writer.used, at, literal) &&
-        names[literal.annotation].kind == builtin_u64()) {
-        return append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyWord {
-            binding <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- literal.magnitude
-        })
-    };
+    if (append_body_u64_literal(nodes, names, interfaces, writer, at)) return true;
     ref member = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
     if (!inspect_field_selection(nodes, writer.revision, writer.used, at, member)) {
         if (at >= writer.used || (names[at].kind != formal_binding() && names[at].kind != loop_index() &&

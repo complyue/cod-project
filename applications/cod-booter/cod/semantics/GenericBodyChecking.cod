@@ -913,27 +913,32 @@ func read_body_transfer_input(rows:const ModuleInterfaces in I, products:const P
     input:BodyValue in B, temporary:UInt64) -> bool
     where {const owner I, const owner M, owner V, owner C, owner P, owner B} {
     if (cursor.next >= cursor.past) return false;
-    return case rows[cursor.next:InterfaceRow].payload of {
-        RecipeBodyBoolean { val value <-, } -> {
-            if (temporary >= values.size) return false;
-            if (cursor.emit_operations) {
-                if (cursor.operations >= operations.size) return false;
-                operations[cursor.operations] <- make SaveGenericWord {
-                    slot <- temporary;
-                    input <- make GenericWord {
-                        input <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- if (value) { 1:UInt64 } else { 0:UInt64 }
-                    }
-                };
-                (cursor.operations <- cursor.operations + 1:UInt64):void
-            };
-            store_scalar_body_value(input, builtin_bool(), ValueFormal, no_node(), no_node(),
-                true, temporary, no_node());
-            if (temporary >= cursor.slots) { (cursor.slots <- temporary + 1:UInt64):void };
-            (cursor.next <- cursor.next + 1:UInt64):void;
-            true
+    val kind <- builtin_bool();
+    val bits <- 0:UInt64;
+    case rows[cursor.next:InterfaceRow].payload of {
+        RecipeBodyBoolean { val value <-, } -> { (bits <- if (value) { 1:UInt64 } else { 0:UInt64 }):void };
+        RecipeBodyWord { val binding <-, val extent_part <-, val literal <-, } -> {
+            if (binding != no_node() || extent_part != (NoExtentPart:RecipeExtentPart)) return false;
+            kind <- builtin_u64();
+            (bits <- literal):void
         };
-        _ -> read_body_operand(rows, products, fields, values, cursor, false, false, input)
-    }
+        _ -> { return read_body_operand(rows, products, fields, values, cursor, false, false, input) }
+    };
+    if (temporary >= values.size) return false;
+    if (cursor.emit_operations) {
+        if (cursor.operations >= operations.size) return false;
+        operations[cursor.operations] <- make SaveGenericWord {
+            slot <- temporary;
+            input <- make GenericWord {
+                input <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- bits
+            }
+        };
+        (cursor.operations <- cursor.operations + 1:UInt64):void
+    };
+    store_scalar_body_value(input, kind, ValueFormal, no_node(), no_node(), true, temporary, no_node());
+    if (temporary >= cursor.slots) { (cursor.slots <- temporary + 1:UInt64):void };
+    cursor.next <- cursor.next + 1:UInt64;
+    return true
 }
 
 func finish_body_make(rows:const ModuleInterfaces in I, imported:const ModuleInterfaces in J, products:const Products in M,
