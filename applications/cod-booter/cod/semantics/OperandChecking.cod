@@ -14188,7 +14188,9 @@ func check_region_root_field(nodes:const ExprNodes in N, facts:OperandFacts in F
         return 0:UInt8
     };
     val kind <- if (type.kind == record_type()) { source_product_loan() } else {
-        if (type.kind == abstract_type_binding()) { abstract_root_loan() } else { declared_scalar(type.kind) }
+        if (type.kind == abstract_type_binding()) { abstract_root_loan() } else {
+            if (type.kind == closed_product_binding()) { generic_member_loan() } else { declared_scalar(type.kind) }
+        }
     };
     if (kind == 0:UInt8) return unsupported_product_layout();
     set_fact(facts, at, kind, borrowed_ref(), owner_site, type.identity, 0:UInt8);
@@ -14594,7 +14596,7 @@ func check_placed_product_member(nodes:const ExprNodes in N, facts:OperandFacts 
         if (item >= at) return invalid_operand_tree();
         case cases[item] of {
             ProductMemberInitializer { val construction <-, val ordinal <-, val operand <-, val target <-,
-                val readonly <-, val raw_target <-, val nullable <-, } -> {
+                val readonly <-, val raw_target <-, val nullable <-, val named_array <-, } -> {
                 if (construction != at || operand >= item || ordinal >= fields) return invalid_operand_tree();
                 kind <- target.kind;
                 if ((kind == array_type() || kind == record_type() || nullable || readonly) && initialized[ordinal])
@@ -14604,8 +14606,12 @@ func check_placed_product_member(nodes:const ExprNodes in N, facts:OperandFacts 
                     return 0:UInt8
                 };
                 if (kind == array_type()) {
-                    if (facts[operand].kind != source_array_loan() || facts[operand].reception != borrowed_ref() ||
-                        facts[operand].array_member != target.identity) return wrong_operand_type();
+                    if (facts[operand].kind != source_array_loan() || facts[operand].reception != borrowed_ref())
+                        return wrong_operand_type();
+                    if (named_array) {
+                        if (facts[operand].array_member != no_node() || facts[operand].identity != target.identity ||
+                            facts[operand].identity_module != target.defining_module) return wrong_operand_type()
+                    } else { if (facts[operand].array_member != target.identity) return wrong_operand_type() };
                     if (facts[operand].target_presence != present_target()) return unproved_nonnull_borrow();
                     if (!raw_target && array_payload_readiness(facts, operand) != (ReadyPayload:PayloadReadiness))
                         return raw_place_use_required();
@@ -14778,7 +14784,9 @@ func check_bits_construction(facts:OperandFacts in F, links:const NameWork in L,
                     set_result(facts, at, never_result());
                     return 0:UInt8
                 };
-                if (facts[operand].kind != source_product_loan() || facts[operand].reception != borrowed_ref() ||
+                if (facts[operand].kind != (if (target.kind == closed_product_binding()) {
+                    generic_member_loan()
+                } else { source_product_loan() }) || facts[operand].reception != borrowed_ref() ||
                     facts[operand].target_presence != present_target() || facts[operand].owner != region_owner ||
                     facts[operand].identity_module != target.defining_module || facts[operand].identity != target.identity)
                     return wrong_operand_type();
@@ -19181,7 +19189,8 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 copy_fact(facts, at, formal);
                 return 0:UInt8
             };
-            ProductMemberField { val receiver <-, val member <-, val owner_site <-, val kind <-, val array_member <-, val index <-,
+            ProductMemberField { val receiver <-, val member <-, val owner_site <-, val kind <-, val array_member <-,
+                val array_module <-, val array_identity <-, val index <-,
                 val element <-, val readonly <-, val fixed <-, val formal_owner <-, val raw_target <-, } -> {
                 if (receiver >= at) return unsupported_product_layout();
                 if (facts[receiver].kind == never_result()) { copy_fact(facts, at, receiver); return 0:UInt8 };
@@ -19194,13 +19203,15 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                         else { (facts[receiver].target_readonly) }):void;
                     return 0:UInt8
                 };
-                set_fact(facts, at, source_array_loan(), borrowed_ref(), owner_site, no_node(), 0:UInt8);
+                set_fact(facts, at, source_array_loan(), borrowed_ref(), owner_site, array_identity, 0:UInt8);
+                facts[at].identity_module <- array_module;
                 facts[at].array_member <- array_member;
-                facts[at].array_element_mode <- arrays[array_member].element.mode;
-                if (element.kind == sum_type() || facts[at].array_element_mode != 0:UInt8) {
+                facts[at].array_element_mode <- if (array_member == no_node()) { 0:UInt8 } else { (arrays[array_member].element.mode) };
+                if (element.kind == sum_type() || brand_type(element.kind) || facts[at].array_element_mode != 0:UInt8) {
                     facts[at].array_element_identity <- element.identity;
                     (facts[at].array_element_module <- element.defining_module):void
-                } else {
+                };
+                if (element.kind != sum_type() && facts[at].array_element_mode == 0:UInt8) {
                     (facts[at].array_scalar <- declared_scalar(element.kind)):void
                 };
                 facts[at].array_index_module <- index.defining_module;

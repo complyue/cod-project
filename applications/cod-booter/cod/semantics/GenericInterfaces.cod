@@ -1,3 +1,4 @@
+using "./NameResolution.cod" bound_type_application;
 using "./NameResolution.cod" TypeAssertionSelection { ConstantEnumAssertion };
 using "./CaseSchemas.cod" { published_named_field, published_recipe_field, published_erased_offer_field };
 using "./../SourceStorage.cod" SourceBytes;
@@ -124,7 +125,7 @@ func append_type_term(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
     ref syntax = make TypeApplicationSites { name <- no_node(); arguments <- no_node() };
     val argument <- no_node();
-    if (!inspect_type_application(nodes, writer.revision, writer.used, marker, syntax) ||
+    if (!bound_type_application(nodes, names, writer.revision, writer.used, marker, syntax) ||
         !first_sequence_entry(nodes, writer.revision, marker, syntax.arguments, TypeSequence, argument)) return false;
     val count <- type_list_count(nodes, syntax.arguments);
     val intrinsic <- names[syntax.name].kind == intrinsic_array_family();
@@ -346,7 +347,7 @@ func stage_product_recipe(source:const SourceBytes in S, nodes:const ExprNodes i
         parameters <- no_node(); name <- no_node(); schema <- no_node(); readonly <- false
     };
     val count <- type_list_count(nodes, product.parameters);
-    val required <- required_type_argument_count(nodes, product.parameters);
+    val required <- if (count == 0:UInt64) { 0:UInt64 } else { required_type_argument_count(nodes, product.parameters) };
     if (!append_type_parameters(nodes, names, selected, work, interfaces, writer, site, product.parameters, count, required))
         return false;
     val defaults <- writer.next - start - 1:UInt64 - count;
@@ -527,7 +528,7 @@ func recipe_product_field(source:const SourceBytes in S, nodes:const ExprNodes i
     if (marker >= writer.used || !product_application_binding(names[marker].kind)) return no_node();
 
     ref application = make TypeApplicationSites { name <- no_node(); arguments <- no_node() };
-    if (!inspect_type_application(nodes, writer.revision, writer.used, marker, application) ||
+    if (!bound_type_application(nodes, names, writer.revision, writer.used, marker, application) ||
         application.name >= writer.used) return no_node();
     val module <- type_module(names, selected, application.name, writer.module);
     if (module == writer.module) return no_node();

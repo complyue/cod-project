@@ -1772,18 +1772,25 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                     return at;
                 if (!stored && scalar_bytes != 1:UInt64 && scalar_bytes != 4:UInt64 && scalar_bytes != 8:UInt64) return at;
                 polymorphic <- stored && type.kind == abstract_type_binding();
-                extent <- if (stored && !polymorphic) { object_extent(type, layouts, interfaces, published) } else { 0:UInt64 };
-                if (stored && !polymorphic && (extent == 0:UInt64 || extent > 1152921504606846975:UInt64)) return at;
-                graph_target.size32 <- extent * 8:UInt64;
-                graph_target.size64 <- extent * 8:UInt64;
-                if (stored && !polymorphic) { read_record_layout(type, layouts, interfaces, published, graph_target):void };
+                if (stored && type.kind == closed_product_binding()) {
+                    if (type.identity >= products.size || !products[type.identity].complete ||
+                        products[type.identity].backed.align32 == 0:UInt64) return at;
+                    (graph_target <- products[type.identity].backed):void
+                } else {
+                    extent <- if (stored && !polymorphic) { object_extent(type, layouts, interfaces, published) } else { 0:UInt64 };
+                    if (stored && !polymorphic && (extent == 0:UInt64 || extent > 1152921504606846975:UInt64)) return at;
+                    graph_target.size32 <- extent * 8:UInt64;
+                    graph_target.size64 <- extent * 8:UInt64;
+                    if (stored && !polymorphic) { read_record_layout(type, layouts, interfaces, published, graph_target):void }
+                };
                 if (polymorphic && (root_field_layout.size32 != 16:UInt64 || root_field_layout.size64 != 16:UInt64))
                     return at;
                 (plans[at] <- make ProjectRegionRoot {
                     owner_site <- owner_site; offset32 <- root_field_layout.offset32;
                     offset64 <- root_field_layout.offset64;
                     scalar_bytes <- scalar_bytes;
-                    stored_extent <- extent * 8:UInt64; extent32 <- graph_target.size32; extent64 <- graph_target.size64;
+                    stored_extent <- if (type.kind == closed_product_binding()) { (graph_target.size64) } else { extent * 8:UInt64 };
+                    extent32 <- graph_target.size32; extent64 <- graph_target.size64;
                     polymorphic <- polymorphic
                 }):void
             };

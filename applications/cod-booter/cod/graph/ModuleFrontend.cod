@@ -1,3 +1,4 @@
+using "./../semantics/NameResolution.cod" bound_type_application;
 using "./../semantics/GenericTypes.cod" { ConcreteMembers, GenericMethodEntries, TypeKeys };
 using "./../semantics/GenericBodyChecking.cod" { GenericObjectBodies, GenericBodyOperations, GenericObjectCounts };
 using "./../syntax/ParserStorage.cod" NodeLink { NoLink };
@@ -428,16 +429,20 @@ func generic_application_diagnostic(nodes:const ExprNodes in N, bindings:const N
     revision:UInt64, used:UInt64, at:UInt64) -> UInt8
     where {const owner N, const owner B, const owner E, const owner I} {
     ref sites = make TypeApplicationSites { name <- no_node(); arguments <- no_node() };
-    if (!inspect_type_application(nodes, revision, used, at, sites)) return invalid_module_tree();
-    if (generic_type_binding(bindings[sites.name].kind) || bindings[sites.name].kind == intrinsic_array_family()) return 0:UInt8;
+    if (!bound_type_application(nodes, bindings, revision, used, at, sites)) return invalid_module_tree();
     val chosen <- bindings[sites.name].declaration;
-    if (bindings[sites.name].kind != ordinary_selection() || chosen >= used ||
+    val bare <- sites.name == at;
+    val kind <- bindings[sites.name].kind;
+    if (generic_type_binding(kind) || kind == intrinsic_array_family() ||
+        (bare && chosen < used && generic_type_binding(bindings[chosen].kind))) return 0:UInt8;
+    if ((!bare && kind != ordinary_selection()) || chosen >= used ||
         !generic_type_export(selected[chosen:AstRow].kind)) return invalid_module_tree();
     val header <- (find_interface(interfaces, published, selected[chosen:AstRow].origin_module,
         selected[chosen:AstRow].identity)):UInt64;
     ref required = make UInt64 { 0:UInt64 };
     val arity <- generic_recipe_arity(interfaces, published, header, required);
     if (arity == no_node()) return unsupported_generic_export();
+    if (bare && arity != 0:UInt64) return wrong_type_argument_count();
     val written <- type_list_count(nodes, sites.arguments);
     return if (written >= required && written <= arity) { 0:UInt8 } else { wrong_type_argument_count() }
 }

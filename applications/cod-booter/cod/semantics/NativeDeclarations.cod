@@ -10,6 +10,7 @@ using "./GenericTypes.cod" { ConcreteMembers, ArrayMember, matches_member_applic
 using "./NameResolution.cod" { unsupported_generic_type, generic_extension };
 using "./NameResolution.cod" closed_product_binding;
 using "./../graph/ModuleExportStorage.cod" { closed_member_term_interface, InterfacePayload { ClosedMemberTerm } };
+using "./NameResolution.cod" placement_only_product;
 using "./../graph/ModuleExportStorage.cod" {
     begins_generic_body, GenericMethodExit { NullMethodResult, FieldOperationsBody }, RecipeResultMode { FittedRecipe },
     InterfacePayload { GenericCallable, RecipeResult, RecipeFormal, RecipeBuiltin, RecipeNominal, RecipeOwner, RecipeReturnNull },
@@ -120,7 +121,7 @@ using "./../graph/ModuleExports.cod" {
     niladic_void_procedure_symbol_shape, u64_symbol_shape, enum_symbol_shape, scalar_symbol_shape,
     CheckedSelections, CheckedSelection { SelectedResource }, StagedExportNames, StagedExportUses, SelectionSpelling { SourceSpelling, GraphSpelling },
     checked_selection_site, project_public_import, same_selection_spelling,
-    generic_product_export, generic_array_export, generic_abstract_export, generic_callable_export, brand_export, region_schema_export,
+    generic_product_export, placement_only_product_shape, generic_array_export, generic_abstract_export, generic_callable_export, brand_export, region_schema_export,
 };
 using "./../graph/ModuleExportStorage.cod" FamilyMembership {
     UnprovedMembership, PromiseOnly, FixedMethods, VariadicMethod
@@ -9612,6 +9613,9 @@ func publish_declaration(nodes:const ExprNodes in N, names:const NameBindings in
         return true
     };
     if (generic_type_binding(kind)) {
+        if (placement_only_product(nodes, target, used, revision)) {
+            (exports[at:ExportRow].shape <- placement_only_product_shape()):void
+        };
         exports[at:ExportRow].kind <- if (kind == generic_array_binding()) { generic_array_export() } else {
             if (kind == generic_abstract_binding()) { generic_abstract_export() } else { generic_product_export() }
         };
