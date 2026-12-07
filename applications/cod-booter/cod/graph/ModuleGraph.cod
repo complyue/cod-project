@@ -1,4 +1,3 @@
-using "cod/lang" noreuse;
 using "reuse/vector" vector;
 using "./../object/NativeCommands.cod" { dbmr_shape, dbmr_definition, dbmr_field, dbmr_member, concrete_type_word, word_constant };
 using "./ModuleExportStorage.cod" { BackedLayout, enum_type, generic_callable_interface, scalar_need_interface, shallow_array_spare_interface, ordinary_value_family_interface, InterfacePayload { ScalarIncomingNeed } };
@@ -7,7 +6,7 @@ using "./../semantics/NameResolution.cod" named_value_export;
 using "./../semantics/OperandChecking.cod" { ordinary_value_family_rows, append_ordinary_value_families, bind_recipe_family_uses };
 using "./../semantics/OperandChecking.cod" { operand_has_omitted_result };
 using "./ModuleExportStorage.cod" ExportRow;
-using "./../Deque" { deque, push_back, pop_back };
+using "./../Deque" { QueueStore, deque, push_back, pop_back };
 using "std:text-storage" { utf8_size, utf8_byte };
 using "./../NativeProviderLayout.cod" { ProviderLayout, ProviderLayoutException };
 using "./../providers" {
@@ -1949,8 +1948,7 @@ data HostCallSite {
 array HostCallSites[UInt64]:HostCallSite;
 
 func close_host_requirements(calls:HostCallSites in C, used:UInt64) -> void where {owner C} {
-    ref reuser = make noreuse {};
-    ref pending = make deque[UInt64]();
+    ref pending = make deque[UInt64]() in (here:QueueStore { noreuse as reuser });
     for (at in 0:UInt64 .. used) {
         if (calls[at].requirement != no_node()) { push_back(pending, at) }
     };
@@ -1985,8 +1983,7 @@ func close_host_requirements(calls:HostCallSites in C, used:UInt64) -> void wher
 func enter_required_calls(calls:HostCallSites in C, facts:const OperandFacts in F, root:UInt64,
     used:UInt64) -> void where {owner C, const owner F} {
     if (calls[root].requirement == no_node()) return;
-    ref reuser = make noreuse {};
-    ref pending = make deque[UInt64]();
+    ref pending = make deque[UInt64]() in (here:QueueStore { noreuse as reuser });
     calls[root].entered <- true;
     push_back(pending, root);
     val edge <- no_node();
