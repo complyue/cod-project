@@ -221,6 +221,8 @@ export data InterfacePayload =
     } |
     RecipeManagedClaim { definition:UInt64, } |
     RecipeBodyMake { binding:UInt64, owner_role:UInt64, source_offset:UInt64, } |
+    RecipeBodyCopyString { binding:UInt64, owner_role:UInt64, source_offset:UInt64, } |
+    RecipeBodyBoolean { value:bool, } |
     RecipeBodyMakeOffer { binding:UInt64, owner_role:UInt64, source_offset:UInt64, } |
     RecipeBodyNominalStore { erased_owner:UInt64, } |
     RecipeBodyNominalField { binding:UInt64, projection:UInt64, record:UInt64, field:UInt64, ordinal:UInt64, } |
@@ -359,6 +361,7 @@ export func begins_generic_body(rows:const ModuleInterfaces in I, site:UInt64) -
         RecipeBodyManagedArray -> true;
         RecipeBodyManagedProduct -> true;
         RecipeBodyMake -> true;
+        RecipeBodyCopyString -> true;
         RecipeBodyMakeOffer -> true;
         RecipeBodyNominalStore -> true;
         RecipeBodyOfferField -> true;

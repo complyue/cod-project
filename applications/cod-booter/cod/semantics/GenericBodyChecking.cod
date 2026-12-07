@@ -20,7 +20,7 @@ using "./../graph/ModuleExportStorage.cod" {
     RecipeExtentPart, RecipeExtentPart { NoExtentPart, ExtentBytes, PrefixBytes, LeftoverBytes },
     RecipeResultMode { ValueRecipe, ReferenceRecipe, PointerRecipe, FittedRecipe },
     InterfacePayload { RecipeParameter, RecipeApplication, RecipeTypeParameter, RecipeBuiltin, RecipeNominal,
-        RecipeFormal, RecipeOwner, RecipeResult, RecipeBodyOperand, RecipeBodyOfferField, RecipeBodyRawTarget, RecipeBodyPointerLocal, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyRetain, RecipeBodyManagedArray, RecipeBodyManagedProduct, RecipeBodyMake, RecipeBodyMakeOffer, RecipeBodyNominalField, RecipeBodyNominalStore, RecipeBodyInitialize, RecipeBodyStore,
+        RecipeFormal, RecipeOwner, RecipeResult, RecipeBodyOperand, RecipeBodyOfferField, RecipeBodyRawTarget, RecipeBodyPointerLocal, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyRetain, RecipeBodyManagedArray, RecipeBodyManagedProduct, RecipeBodyMake, RecipeBodyCopyString, RecipeBodyBoolean, RecipeBodyMakeOffer, RecipeBodyNominalField, RecipeBodyNominalStore, RecipeBodyInitialize, RecipeBodyStore,
         RawExtentField, RecordReferenceField, RecordConformance, RecipeBodyLoanCall,
         RecipeBodyCase, RecipeBodyCompare, RecipeBodyPredicate, RecipeBodyRelation, RecipeBodyShortCircuit, RecipeBodyWord, RecipeBodyU64Assertion, RecipeBodyWordProjection, RecipeBodyArithmetic, RecipeBodyWordLocal, RecipeBodyWordStore, RecipeBodyBoundsRaise, RecipeBodyRange, RecipeBodyIndexedWrite, RecipeBodyIndexedReturn, RecipeBodyIndex, RecipeBodyFitCase, RecipeBodyExtentReturn, RecipeBodyReturn, RecipeBodyRefArm, RecipeBodyEnd },
 };
@@ -99,6 +99,7 @@ export data GenericBodyOperation =
         slot:UInt64, words:UInt64, owner_role:UInt64, source_offset:UInt64,
         size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64,
     } |
+    CopyGenericRegionString { slot:UInt64, owner_formal:UInt64, input:GenericPlace, source_offset:UInt64, } |
     AllocateGenericRecord { slot:UInt64, owner_formal:UInt64, module:UInt64, record:UInt64, source_offset:UInt64, } |
     TransferGenericOffer { place:GenericNominalPlace, selection:UInt64, store:bool, } |
     EraseGenericArray { input:GenericPlace, selection:UInt64, element:TypeKey, } |
@@ -376,9 +377,10 @@ func read_body_place(products:const Products in M, fields:const MemberFields in 
     result.field <- selected;
     result.managed_formal <- no_node();
     val controller <- result.owner_formal;
-    val optional_array <- result.category == ConcreteArrayType && result.mode == PointerFormal && controller != no_node();
-    if (optional_array) { (values[controller].placement_owner <- true):void };
-    val backed_reference <- optional_array || (result.mode == ReferenceFormal && controller != no_node() &&
+    val optional_link <- (result.category == ConcreteArrayType || result.category == ConcreteProductType) &&
+        result.mode == PointerFormal && controller != no_node();
+    if (optional_link) { (values[controller].placement_owner <- true):void };
+    val backed_reference <- optional_link || (result.mode == ReferenceFormal && controller != no_node() &&
         (result.type_kind == builtin_string() ||
          (result.category == ConcreteArrayType && (use_backing || values[controller].layout_owner)) ||
          (use_backing && (result.type_kind == record_type() || result.type_kind == abstract_type_binding()))));
@@ -800,6 +802,76 @@ func prepare_managed_product(rows:const ModuleInterfaces in I, products:const Pr
         manager_module, manager_identity, line, column)
 }
 
+func finish_body_string_copy(rows:const ModuleInterfaces in I, products:const Products in M,
+    fields:const MemberFields in M, values:BodyValues in V, cursor:BodyCursor in C,
+    operations:GenericBodyOperations in P, input:BodyValue in B, binding:UInt64, role:UInt64, source_offset:UInt64)
+    -> bool where {const owner I, const owner M, owner V, owner C, owner P, owner B} {
+    val output <- cursor.values;
+    val controller <- owner_formal(values, cursor.formals, role);
+    if (output >= values.size || controller == no_node() || !writable_body_role(rows, cursor.first, cursor.past, role) ||
+        (cursor.allocation != no_node() && cursor.allocation != role)) return false;
+    if (!read_body_operand(rows, products, fields, values, cursor, true, false, input) ||
+        input.category != NonBitsNominal || input.type_kind != builtin_string() || input.mode != ReferenceFormal ||
+        input.owner_formal == no_node()) return false;
+    values[input.owner_formal].placement_owner <- true;
+    values[controller].layout_owner <- true;
+    if (cursor.emit_operations) {
+        ref place = make GenericPlace { slot <- no_node(); offset <- no_node(); offset32 <- no_node(); offset64 <- no_node();
+            scalar_bytes <- 0:UInt64; owner_formal <- no_node(); indirect <- false; address <- false;
+            nullable <- false; required_reference_extent <- 0:UInt64 };
+        if (cursor.operations >= operations.size || !record_generic_place(fields, input, place, false, false)) return false;
+        operations[cursor.operations] <- make CopyGenericRegionString {
+            slot <- output; owner_formal <- controller; input <- place; source_offset <- source_offset
+        };
+        (cursor.operations <- cursor.operations + 1:UInt64):void
+    };
+    values[output] <- make BodyValue {
+        binding <- binding; category <- NonBitsNominal; type_kind <- builtin_string(); element_mode <- 0:UInt8;
+        module <- 0:UInt64; identity <- 0:UInt64; mode <- ReferenceFormal; role <- role; owner_formal <- controller;
+        readonly <- true; can_rebind <- false; field_place <- false; slot <- output; field <- no_node();
+        origin <- no_node(); managed_formal <- no_node(); lexical_fields <- false;
+        raw_target <- (NotRaw:RawBodyTarget); layout_owner <- false; placement_owner <- false
+    };
+    cursor.values <- output + 1:UInt64;
+    if (cursor.values > cursor.slots) { (cursor.slots <- cursor.values):void };
+    (cursor.allocation <- role):void;
+    return true
+}
+
+func read_product_initializer(rows:const ModuleInterfaces in I, products:const Products in M, fields:const MemberFields in M,
+    values:BodyValues in V, cursor:BodyCursor in C, operations:GenericBodyOperations in P,
+    input:BodyValue in B, product:UInt64) -> bool
+    where {const owner I, const owner M, owner V, owner C, owner P, owner B} {
+    if (cursor.next >= cursor.past) return false;
+    val temporary <- product + 1:UInt64;
+    return case rows[cursor.next:InterfaceRow].payload of {
+        RecipeBodyBoolean { val value <-, } -> {
+            if (temporary >= values.size) return false;
+            if (cursor.emit_operations) {
+                if (cursor.operations >= operations.size) return false;
+                operations[cursor.operations] <- make SaveGenericWord {
+                    slot <- temporary;
+                    input <- make GenericWord {
+                        input <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- if (value) { 1:UInt64 } else { 0:UInt64 }
+                    }
+                };
+                (cursor.operations <- cursor.operations + 1:UInt64):void
+            };
+            input <- make BodyValue {
+                binding <- no_node(); category <- ScalarType; type_kind <- builtin_bool(); element_mode <- 0:UInt8;
+                module <- 0:UInt64; identity <- 0:UInt64; mode <- ValueFormal; role <- no_node(); owner_formal <- no_node();
+                readonly <- true; can_rebind <- false; field_place <- false; slot <- temporary; field <- no_node();
+                origin <- no_node(); managed_formal <- no_node(); lexical_fields <- false;
+                raw_target <- (NotRaw:RawBodyTarget); layout_owner <- false; placement_owner <- false
+            };
+            if (temporary >= cursor.slots) { (cursor.slots <- temporary + 1:UInt64):void };
+            (cursor.next <- cursor.next + 1:UInt64):void;
+            true
+        };
+        _ -> read_body_operand(rows, products, fields, values, cursor, false, false, input)
+    }
+}
+
 func finish_body_make(rows:const ModuleInterfaces in I, products:const Products in M,
     arrays:const ArrayMembers in M, arguments:const TypeKeys in M, fields:const MemberFields in M,
     values:BodyValues in V, cursor:BodyCursor in C,
@@ -898,7 +970,7 @@ func finish_body_make(rows:const ModuleInterfaces in I, products:const Products 
                 ordinal <- fields[field_row].ordinal;
                 if (ordinal >= field_count ||
                     (initialized[ordinal] && (!destination.can_rebind || (transfer && destination.readonly))) ||
-                    !read_body_operand(rows, products, fields, values, cursor, false, false, input)) return false;
+                    !read_product_initializer(rows, products, fields, values, cursor, operations, input, output)) return false;
                 if (transfer) {
                     if ((destination.mode != ValueFormal && destination.mode != ExplicitValueFormal) ||
                         (destination.category != ScalarType && destination.category != BitsNominal) ||
@@ -2806,6 +2878,10 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
                 if (!finish_managed_array(rows, products, arrays, fields, values, cursor, managed, operations,
                     row, claims, binding, owner_role, source_offset, line, column, raw, input)) return false;
                 if (raw) { (preceding_array <- cursor.values - 1:UInt64):void }
+            };
+            RecipeBodyCopyString { val binding <-, val owner_role <-, val source_offset <-, } -> {
+                if (!finish_body_string_copy(rows, products, fields, values, cursor, operations, input,
+                    binding, owner_role, source_offset)) return false
             };
             RecipeBodyMake { val binding <-, val owner_role <-, val source_offset <-, } -> {
                 if (!finish_body_make(rows, products, arrays, arguments, fields, values, cursor, managed, operations,

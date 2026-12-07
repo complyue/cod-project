@@ -78,7 +78,7 @@ using "./../semantics/GenericBodyChecking.cod" {
     GenericPlace, GenericWord, GenericIndexedPlace, GenericElementSource,
     GenericElementSource { IndexedElementSource, BorrowedElementSource },
     GenericObjectBodies, GenericBodyOperations, GenericManagedProduct, GenericBodyOperation { NoGenericOperation,
-        AllocateGenericProduct, AllocateGenericRecord, TransferGenericOffer, EraseGenericArray, LoadGenericRecordPointer, StoreGenericRecordPointer, RetainGenericLoan, ConstructGenericManagedArray, ConstructGenericManagedProduct, ManagedClaimChoice, BindGenericPointer, InvokeGenericLoanCall, InvokeGenericFamily, GenericFamilyArgument, TransferGenericValue, AccessGenericOffer, ReadGenericControlWord, SaveGenericWord, CompareGenericWords, ComputeGenericWord, RaiseGenericBounds, RunGenericRange, WriteGenericElement, ReturnGenericElement, ReadGenericReferenceElement, SelectGenericComparison, SelectGenericPointer, SelectGenericFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericWord, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
+        AllocateGenericProduct, CopyGenericRegionString, AllocateGenericRecord, TransferGenericOffer, EraseGenericArray, LoadGenericRecordPointer, StoreGenericRecordPointer, RetainGenericLoan, ConstructGenericManagedArray, ConstructGenericManagedProduct, ManagedClaimChoice, BindGenericPointer, InvokeGenericLoanCall, InvokeGenericFamily, GenericFamilyArgument, TransferGenericValue, AccessGenericOffer, ReadGenericControlWord, SaveGenericWord, CompareGenericWords, ComputeGenericWord, RaiseGenericBounds, RunGenericRange, WriteGenericElement, ReturnGenericElement, ReadGenericReferenceElement, SelectGenericComparison, SelectGenericPointer, SelectGenericFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericWord, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
     },
 };
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFacts;
@@ -7473,6 +7473,14 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
                 val size32 <-, val align32 <-, val size64 <-, val align64 <-, } ->
                 lower_generic_allocation(code, plan, state, frame, slot, words, owner_role, source_offset,
                     size32, align32, size64, align64);
+            CopyGenericRegionString { val slot <-, val owner_formal <-, val input <-, val source_offset <-, } -> {
+                controller <- generic_controller(frame, owner_formal);
+                if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+                operand <- lower_generic_place(code, plan, state, frame, input);
+                recipe <- generic_controller(frame, input.owner_formal);
+                target <- copy_region_string(code, plan, state, controller, operand, recipe, source_offset);
+                command(code, plan, region_locator(), frame.base + slot, controller, target, 0:UInt64)
+            };
             AllocateGenericRecord { val slot <-, val owner_formal <-, val source_offset <-, } -> {
                 case state.aggregates[frame.copy_first + at] of {
                     GenericRecordLayout { val size32 <-, val align32 <-, val size64 <-, val align64 <-, } -> {
@@ -8059,6 +8067,18 @@ func lower_sum_constructor_call(nodes:const ExprNodes in N, names:const NameBind
     (plan.diagnostic <- invalid_native_module()):void
 }
 
+func copy_region_string(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    controller:UInt64, input:UInt64, origin:UInt64, source_offset:UInt64)
+    -> UInt64 where {owner C, owner P, owner R} {
+    val status <- new_slot(plan);
+    val prepared <- new_slot(plan);
+    val origin_operand <- if (origin == no_node()) { 0:UInt64 } else { origin + 1:UInt64 };
+    command(code, plan, region_text_create(), status, controller, input, origin_operand);
+    guard_region_backing(code, plan, state, status, source_offset, true);
+    guard_word(code, plan, state, status, false, region_capacity_identity(), source_offset);
+    return prepared
+}
+
 func lower_construction(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
                         facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                         plan:NativePlan in P, state:LoweringState in R, at:UInt64, reservation:bool,
@@ -8085,13 +8105,8 @@ func lower_construction(nodes:const ExprNodes in N, names:const NameBindings in 
         if (!state.live || plan.diagnostic != 0:UInt8) return;
         val controller <- region_controller(state, owner_site);
         if (controller != no_node()) {
-            val status <- new_slot(plan);
-            val prepared <- new_slot(plan);
             val origin <- record_controller(facts, code, plan, state, facts[text_input].owner);
-            val origin_operand <- if (origin == no_node()) { 0:UInt64 } else { origin + 1:UInt64 };
-            command(code, plan, region_text_create(), status, controller, slot(text_input), origin_operand);
-            guard_region_backing(code, plan, state, status, source_at, true);
-            guard_word(code, plan, state, status, false, region_capacity_identity(), source_at);
+            val prepared <- copy_region_string(code, plan, state, controller, slot(text_input), origin, source_at);
             emit(code, plan, copy_word(), slot(at), prepared);
             return
         };
