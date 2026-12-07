@@ -10436,8 +10436,8 @@ func callable_has_placement_signature(nodes:const ExprNodes in N, links:const Na
         find_signature_clause(nodes, revision, used, signature, ThrowsSignatureClause, failure);
     val array_signature <- record_signature && failure == no_node() && plain_array_signature;
     if (!regional_roles && !record_signature) return false;
-    # Mixed array and product operations retain their specialized source
-    # signatures. Their object parameters still publish the storage locator.
+    # Placement follows each formal's actual owner, including a source
+    # array read alongside a borrowed placed record.
     for (unused in 0:UInt64 .. used) {
         if (formal == no_node()) {
             return (has_record && record_signature && (failure == no_node() || has_handle)) ||
@@ -10454,7 +10454,8 @@ func callable_has_placement_signature(nodes:const ExprNodes in N, links:const Na
         value_input <- reception == local_place() && scalar_kind(kind);
         record_signature <- record_signature && (value_input ||
             (reception == borrowed_ref() && (kind == product_kind() || kind == source_product_loan() ||
-                kind == generic_member_loan() || kind == source_sum_target() || kind == source_handle_loan())));
+                kind == generic_member_loan() || kind == source_array_loan() ||
+                kind == source_sum_target() || kind == source_handle_loan())));
         array_signature <- array_signature && (value_input ||
             (reception == borrowed_ref() && has_slot_array(facts, formal) && !array_slot_alias(facts, formal)));
         (formal <- links[formal].next):void
