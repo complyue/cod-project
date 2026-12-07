@@ -75,6 +75,7 @@ export enum FamilyMembership:UInt8 { UnprovedMembership, PromiseOnly, FixedMetho
 
 export data CallableObjectView =
     NoCallableObjectView {} |
+    ReceiverIndependentBody {} |
     PublishedObjectView {
         selection_row:ExportRow,
         publisher:UInt64,
@@ -115,7 +116,7 @@ export data CallableUseProof =
         ordinal:UInt64,
     };
 export array CallableUseProofs[UInt64]:CallableUseProof;
-export enum ReceiverImportCheck:UInt8 { NoReceiverCallables, ReceiverCallablesReady, OtherReceiverResource, NamedPredecessorReady, }
+export enum ReceiverImportCheck:UInt8 { NoReceiverCallables, ReceiverCallablesReady, OtherReceiverResource, NamedPredecessorReady, GenericPredecessorReady, }
 
 export func checked_callable_context(proof:const CallableUseProofs in F, row:UInt64, revision:UInt64)
     -> UInt64 where {const owner F} {

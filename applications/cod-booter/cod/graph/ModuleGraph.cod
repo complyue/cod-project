@@ -223,7 +223,7 @@ using "./../semantics" { check_module_operands, check_module_completion };
 using "./../object" { first_c_storage_operation, native_unsupported, command_workspace_unavailable };
 using "./ScalarObjectProof.cod" {
     primitive_definition_namespace, primitive_receiver_namespace, mark_scalar_bodies,
-    ObjectPrefixes, prepare_callable_uses, publish_callable_views
+    ObjectPrefixes, prepare_callable_uses, publish_callable_views, mark_receiver_independent_bodies
 }
 using "./../CompilerStatus.cod" CompilerStatus {
     Complete, Rejected, FormUnsupported, LoweringFailed, ScratchFailed, SourceOpenFailed, DiagnosticsIncomplete
@@ -3314,6 +3314,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             };
         }
     };
+    mark_receiver_independent_bodies(nodes, names, selected, facts, staged, count,
+        publication.module_identity, staged_interfaces, generic_prefix, used, revision);
     interfaces <- append_scalar_needs(names, scalar_needs, scalar_need_count, staged_interfaces, interfaces,
         publication.module_identity, policy_module, policy_symbol, used);
     if (interfaces == no_node()) return ScratchFailed;

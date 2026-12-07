@@ -7,7 +7,7 @@ using "./../graph/ModuleExportStorage.cod" ExportRow;
 using "./NameResolution.cod" TypeAssertionSelection { ConstantNumericAssertion };
 using "./NameResolution.cod" { owned_region_binding, size_member_spelling, sum_constructor_binding };
 using "./GenericTypes.cod" { ConcreteMembers, ArrayMember, matches_member_application, TypeKey, TypeCategory { ScalarType, BitsNominal, NonBitsNominal, ConcreteProductType } };
-using "./NameResolution.cod" unsupported_generic_type;
+using "./NameResolution.cod" { unsupported_generic_type, generic_extension };
 using "./NameResolution.cod" closed_product_binding;
 using "./../graph/ModuleExportStorage.cod" { closed_member_term_interface, InterfacePayload { ClosedMemberTerm } };
 using "./../graph/ModuleExportStorage.cod" {
@@ -6524,8 +6524,8 @@ func prepare_local_calls(nodes:const ExprNodes in N, names:const NameBindings in
                 definition <- names[callee].declaration;
                 # Arithmetic permissions and results belong to the selected method.
                 if (work[definition].arithmetic_method == 0:UInt8) {
-                    if ((names[callee].kind != callable_binding() || work[definition].next_method ==
-                        no_node()) &&
+                    if ((names[callee].kind != callable_binding() ||
+                        (work[definition].next_method == no_node() && !generic_extension(work, definition))) &&
                         !check_callable_permissions(nodes, names, at,
                             checked_callable_kind(is_function(nodes, definition)), report))
                         return false;

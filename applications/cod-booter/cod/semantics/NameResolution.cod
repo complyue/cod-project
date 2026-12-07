@@ -145,7 +145,7 @@ using "./../graph/ModuleExportStorage.cod" {
 };
 using "./../graph/ModuleExportStorage.cod" InterfaceCallableKind { NoCallableKind, CheckedFunction };
 using "./../graph/ModuleExportStorage.cod" ArrayReadCompletion { NoArrayRead };
-using "./../graph/ModuleExportStorage.cod" ReceiverImportCheck { NoReceiverCallables, NamedPredecessorReady };
+using "./../graph/ModuleExportStorage.cod" ReceiverImportCheck { NoReceiverCallables, NamedPredecessorReady, GenericPredecessorReady };
 
 export enum ModuleNameUse:UInt8 {
     LexicalName,
@@ -292,6 +292,12 @@ export array NameWork[UInt64]:NameWorkSlot;
 # A local definition may retain the explicit selection of its preceding view.
 export func named_override(work:const NameWork in W, definition:UInt64) -> bool where {const owner W} {
     return work[definition].module_kind == callable_export() &&
+        work[definition].module_selection != no_node() &&
+        work[definition].imported_interface != (no_node():InterfaceRow)
+}
+
+export func generic_extension(work:const NameWork in W, definition:UInt64) -> bool where {const owner W} {
+    return work[definition].module_kind == generic_callable_export() &&
         work[definition].module_selection != no_node() &&
         work[definition].imported_interface != (no_node():InterfaceRow)
 }
@@ -5361,17 +5367,26 @@ func named_predecessor_selection(nodes:const ExprNodes in N, selections:const Ch
         path <- no_node(); resource <- no_node(); local <- no_node(); members <- no_node();
         symbolic <- false; mode <- ImportResource; nature <- OrdinaryResource;
     };
+    val generic <- false;
     return case selections[selection] of {
         SelectedResource { val origin <- revision, val mode <-, val kind <- export_kind, val shape <-,
             val module <- defining_module, val publisher <- publishing_module, val declaration <- identity,
             val selection_site <- site, } -> {
-            if (origin != revision || mode != ImportResource || kind != callable_export() ||
-                (shape != ordinary_callable_shape() && shape != named_value_family_shape()) ||
-                (shape == ordinary_callable_shape() && module != publisher)) return (no_node()):InterfaceRow;
+            generic <- kind == generic_callable_export();
+            if (origin != revision || mode != ImportResource ||
+                (!generic && (kind != callable_export() ||
+                    (shape != ordinary_callable_shape() && shape != named_value_family_shape()))) ||
+                ((generic || shape == ordinary_callable_shape()) && module != publisher)) return (no_node()):InterfaceRow;
             if (inspect_module_selection(nodes, revision, syntax_count, selection_site:UInt64, written) != SelectionReady ||
                 written.mode != ImportResource || written.symbolic || written.members != no_node())
                 return (no_node()):InterfaceRow;
             header <- find_interface(interfaces, published, module, declaration);
+            if (generic) {
+                if (header == (no_node()):InterfaceRow ||
+                    interfaces[header].interface_kind != generic_callable_interface()) return (no_node()):InterfaceRow;
+                site <- selection_site:UInt64;
+                return header
+            };
             if (shape == named_value_family_shape()) {
                 if (header == (no_node()):InterfaceRow ||
                     interfaces[header].interface_kind != named_value_family_interface()) return (no_node()):InterfaceRow;
@@ -5436,14 +5451,15 @@ func register_arithmetic_method(source:const SourceBytes in S, nodes:const ExprN
 
 func register_named_override(source:const SourceBytes in S, nodes:const ExprNodes in N,
     bindings:NameBindings in B, work:NameWork in W, state:NameState in R,
-    name:UInt64, form:UInt64, found:UInt64, selection:UInt64, predecessor:InterfaceRow, site:UInt64, multiple:bool) -> void
+    name:UInt64, form:UInt64, found:UInt64, selection:UInt64, predecessor:InterfaceRow, site:UInt64, multiple:bool, generic:bool) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
     val family <- no_node();
     val extends_selection <- found != no_node() && bindings[found].kind == ordinary_selection();
     if (found != no_node() && !extends_selection) {
         family <- bindings[found].declaration;
         if (!multiple || bindings[found].kind != callable_binding() || family >= state.syntax_used ||
-            !named_override(work, family) || work[family].imported_interface != predecessor) {
+            (if (generic) { !generic_extension(work, family) } else { !named_override(work, family) }) ||
+            work[family].imported_interface != predecessor) {
             reject_name(state, name, unproved_module_binding());
             return
         }
@@ -5455,7 +5471,8 @@ func register_named_override(source:const SourceBytes in S, nodes:const ExprNode
                 active <- work[at].active;
                 definition <- bindings[active].declaration;
                 if (bindings[active].kind == callable_binding() && definition < state.syntax_used &&
-                    named_override(work, definition) && work[definition].imported_interface == predecessor) {
+                    (if (generic) { generic_extension(work, definition) } else { named_override(work, definition) }) &&
+                    work[definition].imported_interface == predecessor) {
                     (family <- definition):void
                 }
             }
@@ -5471,10 +5488,10 @@ func register_named_override(source:const SourceBytes in S, nodes:const ExprNode
     # Keep the checked selection of the preceding view on the receiving
     # definition. Ordinary calls still bind to this local definition.
     work[form].module_selection <- selection;
-    work[form].module_kind <- callable_export();
+    work[form].module_kind <- if (generic) { generic_callable_export() } else { callable_export() };
     work[form].imported_interface <- predecessor;
-    set_named_value_method(work, form, multiple);
-    work[site].receiver_import <- NamedPredecessorReady;
+    set_named_value_method(work, form, multiple && !generic);
+    work[site].receiver_import <- if (generic) { GenericPredecessorReady } else { NamedPredecessorReady };
     work[site].module_selection <- selection;
     if (family != form) {
         work[form].next_method <- work[family].next_method;
@@ -5506,6 +5523,7 @@ func register_callables(source:const SourceBytes in S, nodes:const ExprNodes in 
     val predecessor <- (no_node()):InterfaceRow;
     val named_predecessor <- (no_node()):InterfaceRow;
     val operation <- 0:UInt8;
+    val generic_predecessor <- false;
     val inherited_operation <- 0:UInt8;
     ref named_site = make UInt64 { no_node() };
     for (unused in 0:UInt64 .. syntax_len(nodes)) {
@@ -5549,13 +5567,15 @@ func register_callables(source:const SourceBytes in S, nodes:const ExprNodes in 
                 };
                 register_arithmetic_method(source, nodes, bindings, work, state, name, form, found, predecessor, operation)
             } else { if (named_predecessor != (no_node():InterfaceRow)) {
-                if (!sites.function_form || module_item_publication(nodes, state.syntax_used, item)) {
+                generic_predecessor <- interfaces[named_predecessor].interface_kind == generic_callable_interface();
+                if ((!generic_predecessor && !sites.function_form) || module_item_publication(nodes, state.syntax_used, item)) {
                     reject_name(state, name, unproved_module_binding());
                     return
                 };
                 register_named_override(source, nodes, bindings, work, state,
                     name, form, found, candidate, named_predecessor, named_site,
-                    interfaces[named_predecessor].interface_kind == named_value_family_interface())
+                    generic_predecessor || interfaces[named_predecessor].interface_kind == named_value_family_interface(),
+                    generic_predecessor)
             } else { if (found != no_node() && bindings[found].kind == generic_product_binding()) {
                 product <- bindings[found].declaration;
                 if (work[product].next_method != no_node()) {

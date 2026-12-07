@@ -31,7 +31,7 @@ using "./GenericBodyChecking.cod" {
 };
 using "./GenericTypes.cod" { GenericMethodKey, GenericMethodEntry, GenericMethodEntries, equal_generic_methods, find_generic_method, intrinsic_array_declaration, type_argument_ordinal, same_type, same_underlying_type, canonical_element_mode, matches_builtin_term };
 using "./../graph/ModuleExportStorage.cod" {
-    InterfaceRow,
+    InterfaceRow, CallableObjectView { ReceiverIndependentBody },
     generic_callable_interface, generic_recipe_arity, closed_member_term_interface, GenericMethodExit, GenericMethodExit { UnprovedMethodBody, EmptyMethodBody, NullMethodResult, FieldOperationsBody },
     RecipeResultMode { ValueRecipe, ReferenceRecipe, PointerRecipe },
     begins_generic_body, shallow_array_spare_interface,
@@ -41,7 +41,7 @@ using "./../graph/ModuleExportStorage.cod" {
 };
 using "./GenericTypes.cod" { ConcreteMembers, Products, ArrayMembers, TypeKeys, TypeKey, MemberFields, find_member_field, satisfies_member_bound, append_specialization_term,
     TypeCategory { UnknownType, BitsNominal, NonBitsNominal, ScalarType, ConcreteArrayType, ConcreteProductType }, matches_member_application };
-using "./NameResolution.cod" { source_aggregate_formal, source_call_scalar, source_place_scalar, declares_fixed_loan, named_override,
+using "./NameResolution.cod" { source_aggregate_formal, source_call_scalar, source_place_scalar, declares_fixed_loan, named_override, generic_extension,
     checked_direct_invocation, selected_indexed_call, selected_indexed_transfer, selected_index_destination,
     invocation_argument_order, first_written_argument, next_written_argument,
     ArgumentOrder, ArgumentOrder { MembershipArgumentOrder, IndexedTransferArgumentOrder } };
@@ -8615,6 +8615,18 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         if (required == no_node()) { (required <- at):void };
         return true
     };
+    if (names[callee].kind == callable_binding() && target < used && generic_extension(links, target)) {
+        val predecessor <- links[target].imported_interface;
+        if (predecessor >= (interface_count:InterfaceRow) ||
+            contracts[predecessor].interface_kind != generic_callable_interface() ||
+            !contains_checked_interface(visits, visit_count, contracts[predecessor].defining_module, predecessor:UInt64, interface_count))
+            return operand_problem(report, at, unsupported_generic_type());
+        supplied[at] <- make BoundGenericCall {
+            header <- predecessor:UInt64; local_definition <- target; arguments <- call.arguments; supplier <- no_node()
+        };
+        if (source_only && required == no_node()) { (required <- at):void };
+        return true
+    };
     val generic <- if (names[callee].kind == callable_binding()) {
         target < used && (names[target].kind == generic_method_binding() || names[target].object_body_deferred)
     } else {
@@ -15503,7 +15515,7 @@ func select_generic_mode_method(interfaces:const ModuleInterfaces in I, publishe
     members:const ConcreteMembers in M, anchor:const GenericActualMember in A, actual:const TypeKey in T,
     supplier_offers:UInt64, target_readonly:bool, arguments_at:UInt64 in R) -> UInt64
     where {const owner I, const owner M, const owner A, const owner T, owner R} {
-    if (anchor.first > members.arguments.size || anchor.arity > members.arguments.size - anchor.first) return no_node();
+    if (anchor.first > members.arguments.size || anchor.arity > members.arguments.size - anchor.first) return unrepresented_promise_term();
     val module <- interfaces[head:InterfaceRow].defining_module;
     val candidate <- head;
     val next <- no_node();
@@ -15517,32 +15529,32 @@ func select_generic_mode_method(interfaces:const ModuleInterfaces in I, publishe
     ref signature_end = make UInt64 { no_node() };
     for (unused in 0:UInt64 .. published) {
         if (candidate == no_node() || candidate >= published || interfaces[candidate:InterfaceRow].defining_module != module)
-            return no_node();
+            return unrepresented_promise_term();
         entries <- interfaces[candidate:InterfaceRow].entry_count;
-        if (entries >= published - candidate) return no_node();
+        if (entries >= published - candidate) return unrepresented_promise_term();
         if (!(case interfaces[candidate:InterfaceRow].payload of {
             GenericCallable { val next_method <-, val count <- parameters, } -> { next <- next_method; parameters <- count; true };
             _ -> false
-        })) return no_node();
+        })) return unrepresented_promise_term();
         if (generic_bound_row(interfaces, candidate + 1:UInt64, candidate + 1:UInt64 + entries) != no_node())
-            return no_node();
+            return unrepresented_promise_term();
         begin <- generic_receiver_arguments(interfaces, candidate + 1:UInt64, candidate + 1:UInt64 + entries,
             parameters, members, anchor, actual);
-        if (begin == unrepresented_promise_term()) return no_node();
+        if (begin == unrepresented_promise_term()) return unrepresented_promise_term();
         if (begin != no_node()) {
             if (supplier_offers != no_node()) {
                 (access <- supplied_receiver_access(interfaces, candidate, candidate + 1:UInt64 + entries,
                     supplier_offers, target_readonly, signature_end)):void;
-                if (access == 3:UInt8) return no_node()
+                if (access == 3:UInt8) return unrepresented_promise_term()
             };
             if (access != 0:UInt8) {
                 if (winner != no_node()) {
-                    if (access == selected_access) return no_node();
+                    if (access == selected_access) return unrepresented_promise_term();
                     if (!(if (access > selected_access) {
                         same_supplied_receiver(interfaces, candidate, winner, signature_end, selected_end)
                     } else {
                         same_supplied_receiver(interfaces, winner, candidate, selected_end, signature_end)
-                    })) return no_node()
+                    })) return unrepresented_promise_term()
                 };
                 if (access > selected_access) {
                     selected_access <- access;
@@ -15555,7 +15567,7 @@ func select_generic_mode_method(interfaces:const ModuleInterfaces in I, publishe
         if (next == no_node()) return winner;
         (candidate <- (find_interface(interfaces, published, module, next)):UInt64):void
     };
-    return no_node()
+    return unrepresented_promise_term()
 }
 
 func check_generic_call(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
@@ -15598,7 +15610,7 @@ func check_generic_call(nodes:const ExprNodes in N, names:const NameBindings in 
         select_generic_mode_method(interfaces, published, header, members, anchor, type,
             offer_count, facts[first_actual].target_readonly != 0:UInt8, chosen_arguments)
     } else { header };
-    if (method == no_node()) return unsupported_generic_type();
+    if (method >= unrepresented_promise_term()) return unsupported_generic_type();
     val first <- method + 1:UInt64;
     val past <- first + interfaces[method:InterfaceRow].entry_count;
     ref signature = make GenericCallSignature {
@@ -15697,6 +15709,40 @@ func check_generic_call(nodes:const ExprNodes in N, names:const NameBindings in 
             work.module, at, used, revision);
         _ -> invalid_operand_tree()
     }
+}
+
+# The additive profile admits a unique matching receiver family. An overlap
+# or an unrepresented match needs composed specificity evidence before use.
+func select_extension_call(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
+    interfaces:const ModuleInterfaces in I, published:UInt64, members:const ConcreteMembers in M, module:UInt64,
+    at:UInt64, used:UInt64, revision:UInt64, head:UInt64, local:UInt64, tail:UInt64, imported_method:UInt64 in R)
+    -> UInt8 where {const owner N, const owner L, const owner F, const owner I, const owner M, owner R} {
+    ref argument = make UInt64 { no_node() };
+    if (!first_sequence_entry(nodes, revision, used, tail, ArgumentSequence, argument)) return invalid_operand_tree();
+    if (argument >= at) return wrong_argument_count();
+    val receiver <- ordinary_argument_value(nodes, used, revision, argument);
+    ref anchor = make GenericActualMember {
+        module <- 0:UInt64; declaration <- no_node(); first <- no_node(); arity <- 0:UInt64; self_argument <- no_node()
+    };
+    ref actual = make TypeKey {
+        category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
+    };
+    if (receiver >= at || !generic_member_actual(facts, receiver, members.products, members.arrays, anchor) ||
+        !read_promise_actual(facts, receiver, module, actual)) return wrong_operand_type();
+    ref chosen_arguments = make UInt64 { anchor.first };
+    val imported <- select_generic_mode_method(interfaces, published, head, members, anchor, actual,
+        no_node(), facts[receiver].target_readonly != 0:UInt8, chosen_arguments);
+    if (imported == unrepresented_promise_term()) return unsupported_generic_type();
+    ref local_method = make UInt64 { no_node() };
+    val local_issue <- select_value_method(nodes, links, facts, local, argument, used, revision,
+        no_node(), range_selector_type(), local_method);
+    if (local_issue == 0:UInt8) {
+        if (imported != no_node()) return unsupported_generic_type()
+    } else {
+        if (local_issue != wrong_operand_type() || imported == no_node()) return local_issue
+    };
+    imported_method <- imported;
+    return 0:UInt8
 }
 
 func check_bound_generic_call(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
@@ -15961,7 +16007,7 @@ func stage_selected_nested_recipe(rows:const ModuleInterfaces in I, count:UInt64
     };
     ref argument_first = make UInt64 { no_node() };
     val method <- select_generic_mode_method(rows, count, header:UInt64, members, anchor, actual, no_node(), false, argument_first);
-    if (method == no_node()) return false;
+    if (method >= unrepresented_promise_term()) return false;
     val first <- method + 1:UInt64;
     val past <- first + rows[method:InterfaceRow].entry_count;
     ref signature = make GenericCallSignature {
@@ -18364,6 +18410,34 @@ func check_imported_value_call(nodes:const ExprNodes in N, names:const NameBindi
         published, at, arguments, used, revision, source_only, false)
 }
 
+func check_composed_generic_call(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:NameWork in L, selected:const SelectedExports in E, facts:OperandFacts in F, owners:CallOwners in O,
+    views:const SuppliedViews in H, cases:const ConstructorCaseFacts in C, interfaces:const ModuleInterfaces in I,
+    published:UInt64, members:const ConcreteMembers in M, generic:GenericCallWork in W, report:OperandCheckResult in R,
+    at:UInt64, used:UInt64, revision:UInt64, header:UInt64, local_definition:UInt64, tail:UInt64,
+    supplier:UInt64, source_only:bool, mixed_aggregate_loan:bool) -> UInt8
+    where {const owner S, const owner N, const owner B, owner L, const owner E, owner F, owner O,
+        const owner H, const owner C, const owner I, const owner M, owner W, owner R} {
+    ref imported_method = make UInt64 { no_node() };
+    val issue <- select_extension_call(nodes, links, facts, interfaces, published, members, generic.module,
+        at, used, revision, header, local_definition, tail, imported_method);
+    if (issue != 0:UInt8) return issue;
+    if (imported_method == no_node()) {
+        ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+        if (inspect_invocation(nodes, revision, used, at, call) != OrdinaryInvocation)
+            return invalid_operand_tree();
+        return check_direct_call(source, nodes, names, links, selected, facts, owners, views, cases,
+            interfaces, published, report, at, call.callee, call.arguments, used, revision,
+            source_only, mixed_aggregate_loan)
+    };
+    if (!(case interfaces[imported_method:InterfaceRow].object_view of {
+        ReceiverIndependentBody -> true;
+        _ -> false
+    })) return unsupported_generic_type();
+    return check_generic_call(nodes, names, links, facts, interfaces, members, generic, at, used,
+        revision, header, published, tail, supplier, !source_only, false)
+}
+
 func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B, links:NameWork in L,
                    selected:const SelectedExports in E, facts:OperandFacts in F, owners:CallOwners in O,
                    fields:const CaughtFieldUses in X, views:const SuppliedViews in H, members:const ConcreteMembers in M,
@@ -18636,6 +18710,10 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     if (at < views.size) {
         case views[at] of {
             BoundGenericCall { val header <-, val local_definition <-, val tail <- arguments, val supplier <-, } -> {
+                if (header < published && local_definition < used)
+                    return check_composed_generic_call(source, nodes, names, links, selected, facts, owners, views, cases,
+                        interfaces, published, members, generic, report, at, used, revision,
+                        header, local_definition, tail, supplier, source_only, mixed_aggregate_loan);
                 return check_bound_generic_call(nodes, names, links, facts, interfaces, published, local_interfaces,
                     local_count, members, generic, at, used, revision, header, local_definition, tail, supplier, !source_only)
             };
@@ -20126,7 +20204,12 @@ func check_selected_call_promises(nodes:const ExprNodes in N, names:const NameBi
     val selected <- facts[at].call_definition;
     if (selected < used) {
         val local_family <- names[selected].declaration;
-        if (local_family >= used || links[local_family].first_promise == no_node()) return 0:UInt8;
+        if (local_family >= used) return 0:UInt8;
+        val predecessor <- if (generic_extension(links, local_family)) {
+            (links[local_family].imported_interface:UInt64)
+        } else { no_node() };
+        val first <- links[local_family].first_promise;
+        if (first == no_node() && predecessor == no_node()) return 0:UInt8;
         ref method = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
         ref failure = make UInt64 { no_node() };
         ref formals = make UInt64 { no_node() };
@@ -20134,8 +20217,17 @@ func check_selected_call_promises(nodes:const ExprNodes in N, names:const NameBi
             !callable_formals(nodes, revision, used, selected, formals) ||
             !supported_value_method(nodes, links, facts, selected, formals, used, revision) ||
             !find_signature_clause(nodes, revision, used, method.signature, ThrowsSignatureClause, failure)) return unsupported_callable_promise();
-        return check_call_promises(nodes, links, facts, members, local, local_count, module, links[local_family].first_promise,
-            method.function_form, failure != no_node() && facts[failure].checked_exception != 0:UInt8, module, at, used, revision)
+        val throws_checked <- failure != no_node() && facts[failure].checked_exception != 0:UInt8;
+        val issue <- check_call_promises(nodes, links, facts, members, local, local_count, module, first,
+            method.function_form, throws_checked, module, at, used, revision);
+        if (issue != 0:UInt8 || predecessor == no_node()) return issue;
+        if (predecessor >= published) return invalid_operand_tree();
+        return case imported[predecessor:InterfaceRow].payload of {
+            GenericCallable { val first_promise <-, } -> check_call_promises(nodes, links, facts, members, imported,
+                published, imported[predecessor:InterfaceRow].defining_module, first_promise,
+                method.function_form, throws_checked, module, at, used, revision);
+            _ -> invalid_operand_tree()
+        }
     };
     if (at >= views.size) return 0:UInt8;
     val family <- case views[at] of { ImportedOrdinaryValueCall { val family <-, } -> family; _ -> no_node() };

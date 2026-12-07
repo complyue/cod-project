@@ -428,7 +428,7 @@ func selection_profile(mode:ModuleSelectionMode, kind:UInt8, shape:UInt8, member
     if (mode == IdentityResource && kind != symbol_export()) return wrong_export_kind();
     if (mode == ImportResource && kind != scalar_type_export() && kind != brand_export() &&
         kind != enum_export() && kind != sum_export() &&
-        kind != nominal_exception_export() &&
+        kind != nominal_exception_export() && kind != generic_callable_export() &&
         !(named_procedure && kind == symbol_export() && shape == niladic_void_procedure_symbol_shape()) &&
         !(kind == callable_export() && (shape == arithmetic_family_shape() || shape == named_value_family_shape() ||
             (declarations_only && shape == ordinary_callable_shape()))))
