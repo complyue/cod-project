@@ -3744,19 +3744,20 @@ class BodyExtraction {
       return name;
     }
 
-    static bool mode_receiver_overload(const CheckedMethod &method) {
-      if (method.type_parameters.empty() || method.parameters.empty() || method.scope_inputs || method.interpretation ||
-          !method.here.empty() || !method.type_bounds.empty() || !nominal_application(method.parameters.front()) ||
-          (std::ranges::none_of(method.parameters.front().parameters, [](const Type &argument) {
-            return argument.element_mode != ElementMode::unspecified;
-          }) && std::ranges::none_of(method.source->type_parameters, &TypeParameter::element_modes))) return false;
+    static bool nominal_receiver_overload(const CheckedProgram &program, const CheckedMethod &method) {
+      if (method.parameters.empty() || method.scope_inputs || method.interpretation ||
+          !method.here.empty() || !method.type_bounds.empty() ||
+          (!nominal_application(method.parameters.front()) && !program.member_application(method.parameters.front()))) return false;
       const auto formals = method.input_parameters();
       if (argument_mode(formals.front()) != ArgumentMode::borrowed_ref ||
           std::ranges::any_of(formals, [](const auto &formal) {
             return formal.automatic_conversion || formal.not_init_ref || formal.selects_caller_place();
           })) return false;
-      for (size_t i = 1; i < formals.size(); ++i)
-        if (argument_mode(formals[i]) != ArgumentMode::value || !scalar_type(method.parameters[i])) return false;
+      for (size_t i = 1; i < formals.size(); ++i) {
+        const auto mode = argument_mode(formals[i]);
+        if ((mode != ArgumentMode::value || !scalar_type(method.parameters[i])) &&
+            (mode != ArgumentMode::borrowed_ref || !formals[i].read_only || !text_type(method.parameters[i]))) return false;
+      }
       return true;
     }
 
@@ -3780,10 +3781,14 @@ class BodyExtraction {
       }
       if (candidates.empty())
         fail(expr.at, "no method with the written arity for " + overload_name(expr, definition(family.methods.front())));
+      const bool generic_receiver = admits_mode_patterns && std::ranges::any_of(candidates, [&](size_t id) {
+        const auto &method = definition(id);
+        return !method.type_parameters.empty() && nominal_receiver_overload(declarations.declarations_, method);
+      });
       for (const auto id : candidates) {
         const auto &method = definition(id);
         expect(fixed_overload_inputs(declarations.declarations_, method, method) ||
-               (admits_mode_patterns && mode_receiver_overload(method)), expr.at,
+               (generic_receiver && nominal_receiver_overload(declarations.declarations_, method)), expr.at,
                "seed needs fixed ordinary overload inputs");
       }
       return candidates;
@@ -3821,12 +3826,13 @@ class BodyExtraction {
       std::optional<size_t> selected;
       for (const auto id : candidates) {
         const auto &method = declarations.method(id);
-        if (!mode_receiver_overload(method)) implementation_gap(expr.at, "mixed mode receiver overload signatures");
+        if (!nominal_receiver_overload(declarations.declarations_, method))
+          implementation_gap(expr.at, "mixed nominal receiver overload signatures");
         if (!declarations.matches_mode_receiver(method, actuals.front())) continue;
         auto closed = actuals;
         closed.front() = method.parameters.front();
         if (!matches_fixed_inputs(declarations.declarations_, method, closed, true, &expr, &numerals)) continue;
-        if (selected) implementation_gap(expr.at, "overlapping mode receiver overloads");
+        if (selected) implementation_gap(expr.at, "overlapping nominal receiver overloads");
         selected = id;
       }
       if (!selected) fail(expr.at, "no applicable method for " + overload_name(expr, declarations.method(candidates.front())));
@@ -3947,7 +3953,10 @@ class BodyExtraction {
         operands[i] = &arg;
         types[i] = arg.type;
       }
-      if (std::ranges::any_of(candidates, [&](size_t id) { return mode_receiver_overload(extraction_.method(id)); })) {
+      if (std::ranges::any_of(candidates, [&](size_t id) {
+        const auto &method = extraction_.method(id);
+        return !method.type_parameters.empty() && nominal_receiver_overload(declarations(), method);
+      })) {
         if (!literal_arrays.empty()) implementation_gap(expr.at, "static array literal in a mode receiver overload");
         const auto selected = select_mode_receiver(expr, candidates, types, numerals);
         const auto &method = extraction_.method(selected);
@@ -4863,7 +4872,7 @@ class BodyExtraction {
         } else {
           op.arguments[i] = bind_ordinary_argument(target, i, source, arg,
                                                    operator_method.has_value() || selected->methods.size() == 1 ||
-                                                   expr.has_here_body() || mode_receiver_overload(definition),
+                                                   expr.has_here_body() || nominal_receiver_overload(declarations(), definition),
                                                    region_receiver, deferred, loans);
         }
       }
@@ -4878,7 +4887,8 @@ class BodyExtraction {
       BoundCall edge{&expr, callee, {}};
       edge.deferred_to_supplier = deferred && supplied_group();
       edge.replay = replay_inputs(expr.at, deferred);
-      if (!selector_overload && selected->methods.size() != 1 && !mode_receiver_overload(definition))
+      if (!selector_overload && selected->methods.size() != 1 &&
+          (definition.type_parameters.empty() || !nominal_receiver_overload(declarations(), definition)))
         edge.family = selected;
       edge.owners = call_allocators(target, loans);
       if (!target.result.type) {
