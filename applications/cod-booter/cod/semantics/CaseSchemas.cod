@@ -2891,6 +2891,7 @@ func prepare_stored_reference_field(source:const SourceBytes in S, nodes:const E
     val owner_site <- no_node();
     val readonly <- false;
     val formal_owner <- false;
+    val lexical_graph <- false;
     val record_origin <- if (origin == no_node()) { receiver } else { origin };
     case facts[record_origin] of {
         BorrowedRecordType { val type <- value_type, val access <- readonly, } -> {
@@ -2933,11 +2934,12 @@ func prepare_stored_reference_field(source:const SourceBytes in S, nodes:const E
         ConstructedProductReference { val construction <-, val origin_owner <- owner_site, val access <- readonly, }
             | origin != no_node() -> {
             case facts[construction] of {
-                ReferenceRecordConstruction { val product <- record, val formal_region <-, } -> {
+                ReferenceRecordConstruction { val product <- record, val formal_region <-, val lexical <- lexical_graph, } -> {
                     record.identity <- product.identity;
                     record.defining_module <- product.defining_module;
                     owner_site <- origin_owner;
                     readonly <- access;
+                    lexical_graph <- lexical;
                     (formal_owner <- formal_region):void
                 };
                 _ -> { return }
@@ -2956,7 +2958,7 @@ func prepare_stored_reference_field(source:const SourceBytes in S, nodes:const E
     val regional <- owner_site < site && (local_region_owner(facts, owner_site) ||
         (formal_owner && (case facts[record_origin] of { ConstructedProductReference -> true; _ -> false })));
     if (read_stored_reference_member(source, nodes, names, selected, work, spellings, spelling_used,
-        interfaces, published, aggregate, views, imported_fields, record, selection.field, used, revision, regional, array, field)) {
+        interfaces, published, aggregate, views, imported_fields, record, selection.field, used, revision, regional || lexical_graph, array, field)) {
         remember_stored_reference_field(facts, site, selection.receiver, owner_site, field, record, array, readonly, formal_owner)
     }
 }
@@ -4183,11 +4185,13 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
             return case_problem(report, assignment.destination, unsupported_bits_construction());
         if (transfer == FieldRebind) {
             if (imported) {
-                if (!read_published_initializer_field(interfaces, published, imported_fields, field, regional || owner_formal, array))
+                if (!read_published_initializer_field(interfaces, published, imported_fields, field,
+                    regional || owner_formal || lexical_graph, array))
                     return case_problem(report, assignment.destination, unsupported_bits_construction())
             } else {
                 if (!read_local_reference_field(nodes, names, selected, views, interfaces, published, aggregate,
-                    field, regional || owner_formal, array, used, revision) || (!array.fixed && owner_site == names[at].scope && !lexical_graph))
+                    field, regional || owner_formal || lexical_graph, array, used, revision) ||
+                    (!array.fixed && owner_site == names[at].scope && !lexical_graph))
                     return case_problem(report, assignment.destination, unsupported_bits_construction())
             };
             if (array.raw_target && array.nullable) {
@@ -4702,17 +4706,23 @@ func prepare_product_reference(source:const SourceBytes in S, nodes:const ExprNo
             if (local.declaration_const || regional) {
                 val reference_shape <- local_reference_field_record(nodes, names, selected, interfaces, published,
                     aggregate, views, work, type.identity, !regional, regional, used, revision);
-                reference_record <- reference_shape != (UnrepresentedReferenceRecord:ReferenceRecordSchema);
-                (lexical_graph <- reference_shape == (LexicalSelfReferenceRecord:ReferenceRecordSchema)):void
+                lexical_graph <- reference_shape == (LexicalSelfReferenceRecord:ReferenceRecordSchema) ||
+                    (!regional && reference_shape == (UnrepresentedReferenceRecord:ReferenceRecordSchema) &&
+                     native_graph_record(nodes, names, selected, syntax.requested, used, revision));
+                (reference_record <- lexical_graph ||
+                    reference_shape != (UnrepresentedReferenceRecord:ReferenceRecordSchema)):void
             };
             if (!reference_record && !placed_bits) return true
         }
     } else {
         val storage <- checked_aggregate_storage(interfaces, published, type.defining_module, type.identity, record_type());
         if (storage == NonBitsAggregate) {
-            reference_record <- published_reference_field_record(interfaces, published, type.defining_module, type.identity) ||
+            val native_graph <- native_graph_record(nodes, names, selected, syntax.requested, used, revision);
+            lexical_graph <- !regional && local.declaration_const && native_graph;
+            reference_record <- lexical_graph ||
+                published_reference_field_record(interfaces, published, type.defining_module, type.identity) ||
                 (regional && (published_regional_offer_record(interfaces, published, type.defining_module, type.identity) ||
-                    native_graph_record(nodes, names, selected, syntax.requested, used, revision)));
+                    native_graph));
             if (!reference_record) return true
         } else { if (storage != CLayoutBitsRecord && storage != CoDBitsAggregate) return true }
     };

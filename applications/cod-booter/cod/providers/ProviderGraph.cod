@@ -27,7 +27,7 @@ proc emit_graph_view(view:const String in V, layout:const BackedLayout in L, dec
     emit(", storage) == 4 * sizeof(uint64_t), \"unexpected graph record loan layout\");\n");
     emit("extern uint64_t cod_lang_graph_region_ptr_bits(const void *owner);\nuint64_t ");
     emit(view); emit("_ptr_bits("); emit(view); emit(" loan) {\n");
-    emit("    return loan.storage == COD_NATIVE_STORAGE_REGION && loan.owner ? cod_lang_graph_region_ptr_bits(loan.owner) : 0;\n}\n");
+    emit("    return loan.owner && (loan.storage == COD_NATIVE_STORAGE_REGION || loan.storage == COD_NATIVE_STORAGE_LEXICAL)\n        ? cod_lang_graph_region_ptr_bits(loan.owner) : 0;\n}\n");
     emit("uint64_t "); emit(view); emit("_region_kind("); emit(view); emit(" loan) {\n");
     emit("    return loan.storage == COD_NATIVE_STORAGE_REGION ? cod_lang_graph_region_kind(loan.owner) : COD_NATIVE_REGION_UNKNOWN;\n}\n");
     emit("static const uint8_t *"); emit(view); emit("_payload("); emit(view); emit(" loan, uint64_t width) {\n");
@@ -79,7 +79,7 @@ proc emit_graph_set_edge(view:const String in V, field:const String in F, child:
     if (declaration) { emit(";\n"); return };
     emit(" {\n    const uint64_t width = "); emit(view); emit("_ptr_bits(loan);\n");
     emit("    uint8_t *payload = (uint8_t *)"); emit(view); emit("_payload(loan, width);\n");
-    emit("    if (!payload || target.storage != COD_NATIVE_STORAGE_REGION || target.owner != loan.owner) return 0;\n");
+    emit("    if (!payload || target.storage != loan.storage || target.owner != loan.owner) return 0;\n");
     if (nullable) {
         emit("    if (!target.count) {\n        if (target.offset) return 0;\n    } else if (!target.offset || !");
     } else { emit("    if (!target.offset || !") };

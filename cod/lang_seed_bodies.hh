@@ -3280,11 +3280,13 @@ class BodyExtraction {
         return argument;
       }
       if (input.type.kind == Type::product) {
-        argument.native_regional_view = facts.owner_placement(owner) == OwnerPlacement::region;
-        if (input.graph_record && !argument.native_regional_view)
-          implementation_gap(at, "C graph record loan outside an ordinary region");
-        if (!argument.native_regional_view && !facts.native_owner(owner))
-          implementation_gap(at, "C record loan without a native or regional target");
+        const auto placement = facts.owner_placement(owner);
+        argument.native_regional_view = placement == OwnerPlacement::region;
+        argument.native_lexical_view = input.graph_record && placement == OwnerPlacement::lexical;
+        if (input.graph_record && !argument.native_regional_view && !argument.native_lexical_view)
+          implementation_gap(at, "C graph record loan needs an ordinary region or backed lexical owner");
+        if (!argument.native_regional_view && !argument.native_lexical_view && !facts.native_owner(owner))
+          implementation_gap(at, "C record loan without represented target placement");
       }
       const auto &role = form.owner_parameters.at(*input.owner);
       if (!role.read_only && (actual.read_only || (handle ? facts.const_input_owner(owner) : !facts.allocator_for(owner))))
