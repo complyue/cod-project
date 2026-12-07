@@ -133,7 +133,7 @@ using "./../graph/ModuleExportStorage.cod" {
     CallableUseProofs, checked_callable_context,
     ModuleInterfaceRow, ModuleInterfaces, find_interface, write_interface_header, enum_type, sum_type, checked_aggregate_storage,
     array_length_family_interface, source_text_family_interface, text_writer_family_interface, ScopedRoutineContracts, native_here_offer_count,
-    InterfacePayload { NoInterfacePayload, ExtensibleTextFamily, CheckedTextReceiver, CheckedLocalTextRoutine, CheckedSourceLoanSignature, CheckedNiladicProcedureSignature, CheckedTextWriter, CheckedReadonlyProductSignature, NativeHereOffers }, constructor_type,
+    InterfacePayload { NoInterfacePayload, ExtensibleTextFamily, CheckedTextReceiver, CheckedLocalTextRoutine, CheckedSourceLoanSignature, CheckedNiladicProcedureSignature, CheckedTextWriter, CheckedReadonlyProductSignature, CheckedSelectorProjection, NativeHereOffers }, constructor_type,
     AggregateStorage { UnprovedAggregate, CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate },
 };
 using "./DeclarationTypes.cod" { DeclaredType, describe_type, type_module, type_identity, interior_nul_in_c_string,
@@ -9508,7 +9508,10 @@ export func publish_interfaces(nodes:const ExprNodes in N, names:const NameBindi
                         (contracts[loan_header].interface_kind == ordinary_value_family_interface() ||
                             contracts[loan_header].placement_signature || (case contracts[loan_header].payload of {
                                 CheckedReadonlyProductSignature -> true; _ -> false
-                            }))) { (ordinary <- false):void }
+                            }) || ((loan_header:UInt64) + 1:UInt64 < start &&
+                                (case contracts[((loan_header:UInt64) + 1:UInt64):InterfaceRow].payload of {
+                                    CheckedSelectorProjection -> true; _ -> false
+                                })))) { (ordinary <- false):void }
                 };
                 source_handle <- ordinary &&
                     source_handle_callable(nodes, names, selected, work, at, used, revision);

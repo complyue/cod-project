@@ -1227,7 +1227,7 @@ func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
         if (selector_abstraction(facts[actual].kind)) {
             emit(code, plan, copy_word(), slot(argument), slot(actual))
         } else {
-            snapshot_selector_argument(facts, code, plan, argument, actual)
+            snapshot_selector_argument(facts, code, plan, argument, actual, state.module)
         };
         return
     };
@@ -1255,6 +1255,11 @@ func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
             };
             _ -> {}
         }
+    };
+    if (slice_argument) {
+        plan.node <- argument;
+        plan.diagnostic <- invalid_native_module();
+        return
     };
     if (facts[argument].reception == owning_region_argument()) {
         val controller <- region_controller(state, facts[argument].owner);
@@ -1821,7 +1826,7 @@ func invoke_slice_field_dispatch(links:const NameWork in L, facts:const OperandF
         position(code, plan, state, type_matched);
         val module <- descriptor_load(code, plan, selector, 5:UInt64);
         val identity <- new_block(plan);
-        command(code, plan, branch_equal(), module, facts[argument].identity_module, identity, next);
+        command(code, plan, branch_equal(), module, selector_defining_module(facts, argument, state.module), identity, next);
         position(code, plan, state, identity);
         val nominal <- descriptor_load(code, plan, selector, 6:UInt64);
         command(code, plan, branch_equal(), nominal, facts[argument].identity, matched, next)
@@ -3267,7 +3272,8 @@ func test_mirrored_slice(facts:const OperandFacts in F, code:NativeCommands in C
         if (abstract_subject) {
             val check_identity <- new_block(plan);
             val module_word <- descriptor_load(code, plan, slot(subject), 5:UInt64);
-            command(code, plan, branch_equal(), module_word, facts[coordinate].identity_module, check_identity, next);
+            command(code, plan, branch_equal(), module_word, selector_defining_module(facts, coordinate, state.module),
+                check_identity, next);
             position(code, plan, state, check_identity);
             val check_inclusion <- new_block(plan);
             val identity_word <- descriptor_load(code, plan, slot(subject), 6:UInt64);
@@ -6225,10 +6231,15 @@ func selector_shape_word(facts:const OperandFacts in F, at:UInt64) -> UInt64 whe
         (coordinate:UInt64) * 16777216:UInt64 + backing * 4294967296:UInt64
 }
 
+func selector_defining_module(facts:const OperandFacts in F, at:UInt64, module:UInt64) -> UInt64
+    where {const owner F} {
+    return if (facts[at].identity_module == 0:UInt64) { module } else { (facts[at].identity_module) }
+}
+
 # The payload uses the same words as a saved concrete selector. Its type
 # evidence travels with the snapshot when a formal sees an abstraction.
 func snapshot_selector_argument(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
-    argument:UInt64, actual:UInt64) -> void where {const owner F, owner C, owner P} {
+    argument:UInt64, actual:UInt64, module:UInt64) -> void where {const owner F, owner C, owner P} {
     val descriptor <- slot(argument);
     val kind <- facts[actual].kind;
     emit(code, plan, allocate_words(), descriptor, 7:UInt64);
@@ -6240,7 +6251,7 @@ func snapshot_selector_argument(facts:const OperandFacts in F, code:NativeComman
     };
     emit(code, plan, word_constant(), scratch, selector_shape_word(facts, actual));
     emit(code, plan, store_target(), descriptor_word(code, plan, descriptor, 4:UInt64), scratch);
-    emit(code, plan, word_constant(), scratch, facts[actual].identity_module);
+    emit(code, plan, word_constant(), scratch, selector_defining_module(facts, actual, module));
     emit(code, plan, store_target(), descriptor_word(code, plan, descriptor, 5:UInt64), scratch);
     emit(code, plan, word_constant(), scratch, facts[actual].identity);
     emit(code, plan, store_target(), descriptor_word(code, plan, descriptor, 6:UInt64), scratch)
@@ -6271,7 +6282,7 @@ func test_selector_member(facts:const OperandFacts in F, code:NativeCommands in 
         position(code, plan, state, shape_match);
         val module_match <- new_block(plan);
         val module <- descriptor_load(code, plan, descriptor, 5:UInt64);
-        command(code, plan, branch_equal(), module, facts[pattern].identity_module, module_match, next);
+        command(code, plan, branch_equal(), module, selector_defining_module(facts, pattern, state.module), module_match, next);
         position(code, plan, state, module_match);
         val identity <- descriptor_load(code, plan, descriptor, 6:UInt64);
         command(code, plan, branch_equal(), identity, facts[pattern].identity, matched, next)

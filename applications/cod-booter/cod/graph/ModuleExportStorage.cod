@@ -183,6 +183,7 @@ export data InterfacePayload =
         out_of_memory:bool, invalid_slice:bool, numeric_fault:bool, bounds:bool,
     } |
     CheckedSourceLoanSignature {} |
+    CheckedSelectorProjection { first:OperatorOperand, second:OperatorOperand, } |
     CheckedNiladicProcedureSignature {} |
     HostProcessExit {} |
     HostWorkingDirectory {} |

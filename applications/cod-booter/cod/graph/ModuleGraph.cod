@@ -4045,7 +4045,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             case_exclusion_next <- no_node(); case_exit_link <- no_node(); case_exit_tail <- no_node();
             owner <- no_node(); identity <- 0:UInt64; reservation <- no_node(); product_words <- 0:UInt64; product_field <- no_node();
             word_offset <- 0:UInt64; last_initializer <- no_node(); call_definition <- no_node(); scalar_family <- no_node(); scalar_recipe_call <- false;
-            selector_slice_callee <- no_node(); selector_dispatch_argument <- no_node(); object_callee <- no_node();
+            selector_slice_callee <- no_node(); selector_projection_call <- no_node(); selector_dispatch_argument <- no_node(); object_callee <- no_node();
             shallow_spare <- (no_node()):InterfaceRow;
             inherited_claims_first <- no_node(); inherited_claims_past <- no_node();
             imported_arithmetic <- (no_node()):InterfaceRow;
