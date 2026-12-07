@@ -25,7 +25,7 @@ using "./graph/ModuleExportStorage.cod" {
 };
 using "./graph/ModuleExportStorage.cod" InterfaceCallableKind { NoCallableKind };
 using "reuse/vector" { PublicStore as VectorStore, SavedExtent, VectorCells, vector };
-using "./graph/ModuleIndex.cod" { VisitId, ModuleIndex, PathVisits, no_visit, CanonicalKeyRange, checked_module_key };
+using "./graph/ModuleIndex.cod" { VisitId, ModuleIndex, ModuleIndexStore, PathVisits, no_visit, CanonicalKeyRange, checked_module_key };
 using "./StringTable.cod" { StringTable, StringEntries, StringBuckets, no_string };
 using "./graph/ModuleIndex.cod" VisitSlot;
 using "./object/NativeCommands.cod" {
@@ -160,8 +160,10 @@ func fresh_graph(graph_budget:UInt64, string_limit:UInt64) -> own region :GraphR
             used <- 0:UInt64; count <- 0:UInt64; limit <- string_limit
         };
         const ref empty = make VectorCells[VisitSlot, VisitId](0:UInt64, raw) in preparing;
-        index = make ModuleIndex {
-            by_string = make PathVisits(0:UInt64, no_visit());
+        const ref path_slots = make PathVisits(0:UInt64, no_visit()) in preparing;
+        index = make ModuleIndex in (preparing:ModuleIndexStore { noreuse as reuser }) {
+            by_string = path_slots;
+            path_extent = make SavedExtent { span = path_slots:raw ptr void in preparing };
             visits = make vector[VisitSlot, VisitId] in (preparing:VectorStore { noreuse as reuser }) {
                 cells = empty;
                 extent = make SavedExtent { span = empty:raw ptr void in preparing };

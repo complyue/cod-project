@@ -1,3 +1,5 @@
+using "cod/lang" Reuse;
+using "reuse/vector" { Offers, SavedExtent };
 using "reuse/vector" { vector, grow_unfilled, ([]), ([]<-) };
 using "./../SourceStorage.cod" { SourceBytes, SourcePosition };
 using "./../syntax/ParserStorage.cod" no_node;
@@ -59,8 +61,13 @@ export data VisitSlot =
 
 export type VisitId =: UInt64
 export array PathVisits[StringId]:VisitId;
-export data ModuleIndex {
+region PathIndexStore { ref reuser:Reuse }
+export type ModuleIndexStore = PathIndexStore;
+
+export data ModuleIndex[owner O:PathIndexStore] {
+    const ref reuser:Reuse,
     ref by_string:PathVisits,
+    ref path_extent:SavedExtent,
     ref visits:vector[VisitSlot, VisitId],
     next_revision:UInt64,
 }
@@ -113,6 +120,74 @@ export proc lookup_path(handle path:PathOwner in P, strings:const StringTable in
     };
 }
 
+proc claim_counted(manager:Offers in G, count:UInt64) -> raw ptr PathVisits in G where {owner G} {
+    case manager.donor:PathVisits(count) of {
+        null -> {};
+        raw ptr fitted -> {
+            if (fitted.prefix.nbytes == 0:UInt64 && fitted.leftover.nbytes == 0:UInt64) {
+                (manager.donor = null in G):void;
+                return fitted
+            }
+        }
+    };
+    case manager.retired of {
+        null -> { return null in G };
+        ref previous:SavedExtent in G -> {
+            case previous.span:PathVisits(count) of {
+                null -> { return null in G };
+                raw ptr fitted -> {
+                    if (fitted.prefix.nbytes != 0:UInt64 || fitted.leftover.nbytes != 0:UInt64) return null in G;
+                    (manager.retired = null in G):void;
+                    return fitted
+                }
+            }
+        }
+    }
+}
+
+proc complete_path_association(key:const SourceBytes in P, strings:StringTable in G,
+    mapping:PathVisits in G, index:StringId, id:VisitId, result:const KeyLookup in R) -> bool
+    where {const owner P, owner G, const owner R} {
+    if (result.canonical == no_string() &&
+        insert_string_miss(strings, key, 0:UInt64, key.size, result.miss_hash, result.miss_bucket) == no_string())
+        return false;
+    mapping[index] <- id;
+    return true
+}
+
+proc replace_path_mapping(key:const SourceBytes in P, strings:StringTable in G, paths:ModuleIndex in G,
+    index:StringId, id:VisitId, result:const KeyLookup in R) -> bool
+    where {const owner P, owner G, const owner R} {
+    const ref previous = paths.by_string;
+    const ref replacement = make PathVisits(growth_capacity(previous.size, (index:UInt64) + 1:UInt64), no_visit())
+        in G by paths.reuser;
+    for (row in 0:UInt64 .. previous.size) { (replacement[row:StringId] <- previous[row:StringId]):void };
+    raw ptr extent = replacement : raw ptr void in G;
+    if (!complete_path_association(key, strings, replacement, index, id, result)) return false;
+    paths.by_string = replacement;
+    paths.path_extent.span = extent;
+    return true
+}
+
+proc replace_retained_path_mapping(key:const SourceBytes in P, strings:StringTable in G, paths:ModuleIndex in G,
+    manager:Offers in G, index:StringId, id:VisitId, result:const KeyLookup in R) -> bool
+    where {const owner P, owner G, const owner R} {
+    const ref handoff = make SavedExtent in G { span = paths.path_extent.span };
+    if (!replace_path_mapping(key, strings, paths, index, id, result)) return false;
+    (manager.retired = handoff):void;
+    return true
+}
+
+proc grow_path_association(key:const SourceBytes in P, strings:StringTable in G, paths:ModuleIndex in G,
+    index:StringId, id:VisitId, result:const KeyLookup in R) -> bool
+    where {const owner P, owner G, const owner R} {
+    const ref manager = paths.reuser;
+    return case manager of {
+        ref offered:Offers in G -> { replace_retained_path_mapping(key, strings, paths, offered, index, id, result) };
+        _ -> { replace_path_mapping(key, strings, paths, index, id, result) }
+    }
+}
+
 proc associate_path(key:const SourceBytes in P, entry_allowed:bool, strings:StringTable in G, paths:ModuleIndex in G,
                     id:VisitId, result:KeyLookup in R) -> CompilerStatus where {const owner P, owner G, owner R} {
     val length <- key.size;
@@ -128,18 +203,12 @@ proc associate_path(key:const SourceBytes in P, entry_allowed:bool, strings:Stri
         (past <- first + length):void
     } else { if (first >= past || past > strings.used) return ScratchFailed };
     ref mapping = paths.by_string;
-    val current <- mapping.size;
-    if ((index:UInt64) >= current) {
-        (mapping = make PathVisits(growth_capacity(current, (index:UInt64) + 1:UInt64), no_visit()) in G):void;
-        for (row in 0:UInt64 .. current) { (mapping[row:StringId] <- paths.by_string[row:StringId]):void }
+    if ((index:UInt64) >= mapping.size) {
+        if (!grow_path_association(key, strings, paths, index, id, result)) return ScratchFailed
     } else {
-        if (mapping[index] != no_visit()) return ScratchFailed
+        if (mapping[index] != no_visit() || !complete_path_association(key, strings, mapping, index, id, result))
+            return ScratchFailed
     };
-    if (existing == no_string() &&
-        insert_string_miss(strings, key, 0:UInt64, length, result.miss_hash, result.miss_bucket) == no_string())
-        return ScratchFailed;
-    mapping[index] <- id;
-    paths.by_string = mapping;
     result.id <- id;
     result.canonical <- index;
     result.first <- first;

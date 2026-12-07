@@ -6,6 +6,7 @@ using "./../syntax/ParserStorage.cod" {
     CallableSites, inspect_callable, first_sequence_entry, signature_formals, SequenceEntry, inspect_sequence_entry,
     HereSites, inspect_here_invocation, inspect_here_actual,
     name_syntax, ReturningSites, inspect_returning, ReturningMode { InferredReturnMode },
+    LocalBindingSites, inspect_local_binding, LocalMode { ReferenceLocal },
     DirectInvocationSyntax { DirectInvocationReady },
     CallableSyntax { ModuleCallable },
     HereSyntax { HereReady },
@@ -24,12 +25,13 @@ using "./../semantics/NativeDeclarations.cod" {
 };
 using "./../semantics/OperandChecking.cod" {
     OperandFacts, has_bits_product, scalar_kind, independent_value, local_place, source_array_loan, source_handle_loan,
-    product_kind, source_product_loan, borrowed_ref, immutable_text_kind
+    product_kind, source_product_loan, generic_member_loan, borrowed_ref, present_target, immutable_text_kind
 };
 using "./../semantics/CompletionChecking.cod" CompletionSites;
 using "./../semantics/CaseSchemas.cod" {
     ConstructorCaseFacts, ConstructorCaseFact {
-        StoredArrayField, StoredProductReference, RegionRootField, RegionLocalAcquisition, RegionLocalTransfer, RegionParameter
+        StoredArrayField, StoredProductReference, ProductMemberFormal, RegionRootField,
+        RegionLocalAcquisition, RegionLocalTransfer, RegionParameter
     },
 };
 using "./NativeCommands.cod" slot;
@@ -154,7 +156,8 @@ func formal_order(links:const NameWork in L, map:HereArgumentMap in M, here:Here
 array HereArgumentMap[UInt64]:UInt64;
 
 func capturable_place(nodes:const ExprNodes in N, facts:const OperandFacts in F,
-    used:UInt64, place:UInt64, binding:UInt8, imported:bool, mixed_native:bool) -> bool where {const owner N, const owner F} {
+    cases:const ConstructorCaseFacts in C, used:UInt64, revision:UInt64, place:UInt64, binding:UInt8,
+    imported:bool, mixed_native:bool) -> bool where {const owner N, const owner F, const owner C} {
     if (is_here_formal(nodes, used, place)) return true;
     if (facts[place].kind == source_handle_loan()) {
         # A handle formal's slot already holds the prepared borrow descriptor.
@@ -166,6 +169,17 @@ func capturable_place(nodes:const ExprNodes in N, facts:const OperandFacts in F,
     };
     if (facts[place].kind == source_array_loan()) {
         return imported && facts[place].reception == borrowed_ref()
+    };
+    if (facts[place].kind == generic_member_loan()) {
+        val origin <- facts[place].selection;
+        if (binding != local_binding() || facts[place].reception != borrowed_ref() ||
+            facts[place].target_presence != present_target() || origin >= place ||
+            !(case cases[origin] of { ProductMemberFormal -> true; _ -> false })) return false;
+        ref local = make LocalBindingSites {
+            binding <- no_node(); initializer <- no_node(); mode <- ReferenceLocal; declaration_const <- false
+        };
+        return inspect_local_binding(nodes, revision, used, place, local) &&
+            local.mode == ReferenceLocal && local.declaration_const
     };
     if (facts[place].kind == source_product_loan()) {
         return facts[place].reception == borrowed_ref() && !uses_c_record_storage(facts, place) &&
@@ -256,16 +270,17 @@ func complete_capture_layout(facts:const OperandFacts in F, cases:const Construc
     val owner_site <- no_node();
     val is_scalar <- false;
     val initializes_word <- false;
-    val array_placement <- false;
+    val aggregate_placement <- false;
     for (unused in 0:UInt64 .. here[outline].capture_count) {
         case here[use].operation of {
             HereCaptureUse { val place <-, val requires_binding <-, val indirect <-, } -> {
                 owner_site <- facts[place].owner;
-                array_placement <- facts[place].kind == source_array_loan() && owner_site < used &&
+                aggregate_placement <- (facts[place].kind == source_array_loan() ||
+                    facts[place].kind == generic_member_loan()) && owner_site < used &&
                     (regional_here_owner(cases, owner_site) ||
                         (facts[owner_site].passes_owner != 0:UInt8 && facts[owner_site].owner_chain != no_node() &&
                             facts[owner_site].owner_requirement != LexicalAllocator));
-                if (array_placement || storage_locator_operand(facts, place)) {
+                if (aggregate_placement || storage_locator_operand(facts, place)) {
                     if (!capture_here_owner(cases, facts, completes, here, owners, owner_count,
                             outline, owner_site, used, true)) return use;
                 };
@@ -549,7 +564,7 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
                             facts[place].kind == source_array_loan() && facts[place].reception == borrowed_ref() &&
                             regional_here_owner(cases, facts[place].owner);
                         if (facts[place].reservation != no_node() ||
-                            (!regional_array && !capturable_place(nodes, facts, used, place, binding,
+                            (!regional_array && !capturable_place(nodes, facts, cases, used, revision, place, binding,
                                 imported, mixed_native || generic_supply)))
                             return at;
                         if (regional_array) {

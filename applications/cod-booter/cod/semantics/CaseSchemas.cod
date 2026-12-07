@@ -2502,6 +2502,7 @@ func member_field_kind(arrays:const ArrayMembers in M, member_fields:const Membe
         return 0:UInt8
     };
     if (mode != ReferenceFormal) return 0:UInt8;
+    if (category == ConcreteProductType) return closed_product_binding();
     if ((category == BitsNominal || category == NonBitsNominal) &&
         (kind == record_type() || kind == abstract_type_binding() || kind == array_type())) return kind;
     val array <- member_fields[field].target.identity;
@@ -2521,8 +2522,12 @@ func read_member_array_schema(views:const SuppliedViews in V, interfaces:const M
         if (identity >= views.size) return false;
         return case views[identity] of {
             BrandedArraySchema { val schema <- element, val domain <- index, } -> {
-                element <- schema;
-                index <- domain;
+                element.kind <- schema.kind;
+                element.defining_module <- schema.defining_module;
+                element.identity <- schema.identity;
+                index.defining_module <- domain.defining_module;
+                index.identity <- domain.identity;
+                index.backing <- domain.backing;
                 true
             };
             _ -> false
@@ -2567,6 +2572,12 @@ func prepare_product_member_field(source:const SourceBytes in S, nodes:const Exp
                     member <- product;
                     (owner_site <- owner):void
                 };
+                ProductMemberRecordField { val target <-, val formal <- formal_owner, }
+                    | target.kind == closed_product_binding() -> {
+                    member <- target.identity;
+                    owner_site <- owner;
+                    (formal_owner <- formal):void
+                };
                 StoredProductReference { val target <-, val formal <- formal_owner, }
                     | target.kind == closed_product_binding() -> {
                     member <- target.identity;
@@ -2581,6 +2592,13 @@ func prepare_product_member_field(source:const SourceBytes in S, nodes:const Exp
             member <- target.identity;
             owner_site <- owner;
             (formal_owner <- formal):void
+        };
+        ProductMemberRecordField { val target <-, val owner <- owner_site, val formal <- formal_owner, val readonly <-, }
+            | target.kind == closed_product_binding() -> {
+            member <- target.identity;
+            owner_site <- owner;
+            formal_owner <- formal;
+            (receiver_readonly <- readonly):void
         };
         RegionRootField { val target <- value_type, val owner <- owner_site, val readonly <-, }
             | target.kind == closed_product_binding() -> {
@@ -2622,14 +2640,15 @@ func prepare_product_member_field(source:const SourceBytes in S, nodes:const Exp
     };
     val kind <- member_field_kind(arrays, member_fields, field);
     if (kind == 0:UInt8) return case_problem(report, selection.field, unsupported_bits_construction());
-    if (kind == record_type() || kind == abstract_type_binding()) {
+    if (kind == record_type() || kind == abstract_type_binding() || kind == closed_product_binding()) {
         val origin_module <- member_fields[field].target.module;
         (facts[site] <- make ProductMemberRecordField {
             receiver <- receiver; member <- member; owner_site <- owner_site;
             offset <- member_fields[field].object_offset;
             offset32 <- member_fields[field].backed.offset32; offset64 <- member_fields[field].backed.offset64;
             target <- make DeclaredType {
-                kind <- kind; defining_module <- if (origin_module == module) { 0:UInt64 } else { origin_module };
+                kind <- kind;
+                defining_module <- if (origin_module == module || kind == closed_product_binding()) { 0:UInt64 } else { origin_module };
                 identity <- member_fields[field].target.identity
             };
             readonly <- member_fields[field].readonly; fixed <- member_fields[field].fixed; formal_owner <- formal_owner
@@ -4493,6 +4512,10 @@ func prepare_product_reference(source:const SourceBytes in S, nodes:const ExprNo
                 facts[at] <- make ProductMemberLocal { construction <- input; owner_site <- owner_site };
                 return true
             };
+            ProductMemberRecordField { val owner_site <-, val target <-, } | target.kind == closed_product_binding() -> {
+                facts[at] <- make ProductMemberLocal { construction <- input; owner_site <- owner_site };
+                return true
+            };
             StoredProductReference { val owner_site <-, val target <-, } | target.kind == closed_product_binding() -> {
                 facts[at] <- make ProductMemberLocal { construction <- input; owner_site <- owner_site };
                 return true
@@ -4589,8 +4612,7 @@ func prepare_product_reference(source:const SourceBytes in S, nodes:const ExprNo
         val storage <- checked_aggregate_storage(interfaces, published, type.defining_module, type.identity, record_type());
         if (storage == NonBitsAggregate) {
             reference_record <- published_reference_field_record(interfaces, published, type.defining_module, type.identity) ||
-                (regional && !owner_formal &&
-                 published_regional_offer_record(interfaces, published, type.defining_module, type.identity));
+                (regional && published_regional_offer_record(interfaces, published, type.defining_module, type.identity));
             if (!reference_record) return true
         } else { if (storage != CLayoutBitsRecord && storage != CoDBitsAggregate) return true }
     };

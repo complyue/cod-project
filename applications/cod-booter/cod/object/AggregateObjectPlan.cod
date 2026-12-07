@@ -13,6 +13,7 @@ using "./../syntax/ParserStorage.cod" {
     InvocationSyntax { OrdinaryInvocation }, SequenceEntry, inspect_sequence_entry, first_sequence_entry, SequenceSyntax { ArgumentSequence },
     BinarySites, inspect_binary, BinarySyntax { ArithmeticBinary },
     ArithmeticOperation { Addition }, ComparisonRelation { Equal }, no_node, ungrouped,
+    case_pattern, CasePatternSyntax { ReferenceCaseTarget },
 };
 using "./../semantics/AggregateSchemas.cod" { AggregateFacts, graph_scalar_size };
 using "./../graph/ModuleExportStorage.cod" {
@@ -740,7 +741,8 @@ func prepare_placed_product_fields(cases:const ConstructorCaseFacts in C, links:
             ProductMemberInitializer { val construction <-, val operand <-, val offset <-, val target <-,
                 val offset32 <-, val offset64 <-, val scalar_bytes <-, val nullable <-, } -> {
                 if (construction != at || operand >= item || offset >= words) return item;
-                if (target.kind == array_type() || target.kind == record_type() || target.kind == builtin_string() || nullable) {
+                if (target.kind == array_type() || target.kind == record_type() || target.kind == closed_product_binding() ||
+                    target.kind == builtin_string() || nullable) {
                     (plans[item] <- make InitializeStoredReference {
                         operand <- operand; offset <- offset; next <- next; nullable <- nullable;
                         offset32 <- offset32; offset64 <- offset64
@@ -1568,6 +1570,14 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
         };
         case cases[at] of {
             NoConstructorCase -> {
+                if (facts[at].kind == source_product_loan() && storage_locator_operand(facts, at) &&
+                    case_pattern(nodes, used, at) == ReferenceCaseTarget) {
+                    argument_type.kind <- record_type();
+                    argument_type.defining_module <- facts[at].identity_module;
+                    argument_type.identity <- facts[at].identity;
+                    if (!plan_record_loan(argument_type, layouts, interfaces, published, graph_target, plans, at, true))
+                        return at
+                };
                 if (facts[at].product_field != no_node()) {
                     if (!inspect_field_selection(nodes, revision, used, at, projection)) return at;
                     argument_type.kind <- record_type();
@@ -1865,13 +1875,20 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             };
             ProductMemberRecordField { val receiver <-, val owner_site <-, val offset <-, val target <-,
                 val offset32 <-, val offset64 <-, } -> {
-                if (offset == no_node() ||
-                    declared_c_layout(layouts, interfaces, published, target.defining_module, target.identity)) return at;
-                words <- object_extent(target, layouts, interfaces, published);
+                if (offset == no_node()) return at;
+                if (target.kind == closed_product_binding()) {
+                    if (target.identity >= products.size || !products[target.identity].complete ||
+                        !read_fixed_extent_layout(facts, layouts, products, interfaces, published, at, graph_target)) return at;
+                    (words <- products[target.identity].object_words):void
+                } else {
+                    if (declared_c_layout(layouts, interfaces, published, target.defining_module, target.identity)) return at;
+                    words <- object_extent(target, layouts, interfaces, published);
+                    if (words == 0:UInt64 || words > 1152921504606846975:UInt64) return at;
+                    graph_target.size32 <- words * 8:UInt64;
+                    graph_target.size64 <- words * 8:UInt64;
+                    read_record_layout(target, layouts, interfaces, published, graph_target):void
+                };
                 if (words == 0:UInt64 || words > 1152921504606846975:UInt64) return at;
-                graph_target.size32 <- words * 8:UInt64;
-                graph_target.size64 <- words * 8:UInt64;
-                read_record_layout(target, layouts, interfaces, published, graph_target):void;
                 (plans[at] <- make ProjectStoredReference {
                     receiver <- receiver; owner_site <- owner_site; offset <- offset;
                     extent <- words * 8:UInt64; nullable <- false;
