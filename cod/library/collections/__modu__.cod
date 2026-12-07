@@ -48,15 +48,15 @@ func claim_fixed(manager:Offers in O) -> raw ptr Entry[K,V] in O where {K,V,owne
     }
 }
 
-proc claim_counted(manager:noreuse in O, count:UInt64) -> raw ptr VectorCells[ptr Entry[K,V], UInt64] in O
-    where {K,V,owner O} {
+proc claim_counted(manager:noreuse in O, count:UInt64) -> raw ptr VectorCells[E,I] in O
+    where {E,I,owner O} {
     return null in O
 }
 
-proc claim_counted(manager:Offers in O, count:UInt64) -> raw ptr VectorCells[ptr Entry[K,V], UInt64] in O
-    where {K,V,owner O} {
+proc claim_counted(manager:Offers in O, count:UInt64) -> raw ptr VectorCells[E,I] in O
+    where {E,I,owner O} {
     raw ptr offered = manager.donor;
-    case offered:VectorCells[ptr Entry[K,V], UInt64](count) of {
+    case offered:VectorCells[E,I](count) of {
         null -> {};
         raw ptr fitted -> {
             if (fitted.prefix.nbytes == 0:UInt64 && fitted.leftover.nbytes == 0:UInt64) {
@@ -68,7 +68,7 @@ proc claim_counted(manager:Offers in O, count:UInt64) -> raw ptr VectorCells[ptr
     case manager.retired of {
         null -> { return null in O };
         ref retired:SavedExtent in O -> {
-            case retired.span:VectorCells[ptr Entry[K,V], UInt64](count) of {
+            case retired.span:VectorCells[E,I](count) of {
                 null -> { return null in O };
                 raw ptr fitted -> {
                     if (fitted.prefix.nbytes != 0:UInt64 || fitted.leftover.nbytes != 0:UInt64) return null in O;
