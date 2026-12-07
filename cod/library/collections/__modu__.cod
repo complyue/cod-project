@@ -321,3 +321,17 @@ export func remove(table:dict[String,V] in O, key:const String in S) -> bool
         }
     }
 }
+
+export func visit(here member(ref key:const String in O, ref value:const V in O) -> void,
+    table:const dict[String,V] in O) -> void where {V,const owner O} {
+    ptr current:const Entry[String,V] in O = table.first;
+    for (position in 0:UInt64 .. table.length) {
+        case current of {
+            null -> { return };
+            ref entry:const Entry[String,V] in O -> {
+                member(entry.key, entry.value);
+                (current = entry.next):void
+            }
+        }
+    }
+}

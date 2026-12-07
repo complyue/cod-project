@@ -204,6 +204,7 @@ export data InterfacePayload =
         method_exit:GenericMethodExit, source_bytes:UInt64, dependency_sites:UInt64, next_method:UInt64, first_promise:UInt64,
     } |
     RecipeBodyOperand { binding:UInt64, field:UInt64, owner_role:UInt64, } |
+    RecipeBodyHereCall { formal:UInt64, arguments:UInt64, } |
     RecipeBodyOfferField {
         binding:UInt64, receiver:UInt64, field:UInt64, ordinal:UInt64,
         readonly:bool, fixed:bool, clear:bool, owner_role:UInt64,
@@ -271,6 +272,8 @@ export data InterfacePayload =
     } |
     RecipeField { mode:FormalMode, readonly:bool, fixed:bool, raw_target:bool, } |
     RecipeFormal { mode:FormalMode, owner_role:UInt64, readonly:bool, fixed:bool, raw_target:bool, } |
+    RecipeHereFormal { entries:UInt64, offers:UInt64, } |
+    RecipeHereOffer { mode:FormalMode, owner_role:UInt64, readonly:bool, } |
     RecipeResult { mode:RecipeResultMode, owner_role:UInt64, readonly:bool, } |
     RecipeBuiltin { kind:UInt8, mode:UInt8, } |
     RecipeNominal { defining_module:UInt64, declaration:UInt64, mode:UInt8, } |
@@ -371,6 +374,7 @@ export func begins_generic_body(rows:const ModuleInterfaces in I, site:UInt64) -
         RecipeBodyCountedLayoutReturn -> true;
         RecipeBodyStore -> true;
         RecipeBodyLoanCall -> true;
+        RecipeBodyHereCall -> true;
         RecipeBodyNestedCall -> true;
         RecipeBodyReturn -> true;
         RecipeBodyCase -> true;

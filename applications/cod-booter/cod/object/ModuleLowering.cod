@@ -19,6 +19,7 @@ using "./NativeCommands.cod" { array_literal, array_literal_element, array_liter
 using "./../syntax/ParserStorage.cod" { ArrayLiteralSites, inspect_array_brackets, syntax_past };
 using "./../semantics/NameResolution.cod" { builtin_f32, builtin_f64 };
 using "./../semantics/NameResolution.cod" { static_array_literal_binding, static_text_owner };
+using "./../semantics/NameResolution.cod" here_receiver_binding;
 using "./../semantics/OperandChecking.cod" { owning_region_argument, region_consumption_link };
 using "./../semantics/OperandChecking.cod" { checks_text_assertion, has_writable_text_place, operand_text_intrinsic };
 using "./../semantics/OperandChecking.cod" { arm_result_mode, case_item_status, case_match_kind, case_guard_behavior, case_resume_mode, case_end_reachability, arithmetic_call_kind, arithmetic_copy_modes, arithmetic_left_owner, arithmetic_right_owner };
@@ -77,7 +78,7 @@ using "./../semantics/GenericTypes.cod" ConcreteMembers;
 using "./../semantics/GenericBodyChecking.cod" {
     GenericPlace, GenericWord, GenericIndexedPlace, GenericElementSource,
     GenericElementSource { IndexedElementSource, BorrowedElementSource },
-    GenericObjectBodies, GenericBodyOperations, GenericManagedProduct, GenericBodyOperation { NoGenericOperation,
+    GenericObjectBodies, GenericBodyOperations, GenericManagedProduct, GenericBodyOperation { NoGenericOperation, InvokeGenericHere,
         AllocateGenericProduct, CopyGenericRegionString, AllocateGenericRecord, TransferGenericOffer, EraseGenericArray, LoadGenericRecordPointer, StoreGenericRecordPointer, RetainGenericLoan, ConstructGenericManagedArray, ConstructGenericManagedProduct, ManagedClaimChoice, BindGenericPointer, InvokeGenericLoanCall, InvokeGenericFamily, GenericFamilyArgument, TransferGenericValue, AccessGenericOffer, ReadGenericControlWord, SaveGenericWord, CompareGenericWords, ComputeGenericWord, RaiseGenericBounds, RunGenericRange, WriteGenericElement, ReturnGenericElement, ReadGenericReferenceElement, SelectGenericComparison, SelectGenericPointer, SelectGenericFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericWord, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
     },
 };
@@ -6731,7 +6732,7 @@ func lower_region_acquisition(nodes:const ExprNodes in N, names:const NameBindin
 
 data GenericFrame {
     base:UInt64, owners:UInt64, allocation_role:UInt64,
-    allocator:UInt64, copy_first:UInt64,
+    allocator:UInt64, copy_first:UInt64, supplier:UInt64,
 }
 
 func generic_controller(frame:const GenericFrame in F, owner_formal:UInt64) -> UInt64 where {const owner F} {
@@ -7451,7 +7452,7 @@ func prepare_generic_call_argument(code:NativeCommands in C, plan:NativePlan in 
 
 func lower_generic_family_call(operations:const GenericBodyOperations in O, code:NativeCommands in C,
     plan:NativePlan in P, state:LoweringState in R, frame:const GenericFrame in F,
-    first:UInt64, past:UInt64, callee:UInt64, result:UInt64) -> void
+    first:UInt64, past:UInt64, callee:UInt64, target:UInt64, supplied:bool) -> void
     where {const owner O, owner C, owner P, owner R, const owner F} {
     ref prepared = make GenericPreparedArguments(past - first, make GenericPreparedArgument { word <- no_node(); view <- no_node() });
     for (at in first .. past) {
@@ -7466,8 +7467,7 @@ func lower_generic_family_call(operations:const GenericBodyOperations in O, code
         emit(code, plan, pass_argument(), prepared[at].word, 0:UInt64);
         if (prepared[at].view != no_node()) { emit(code, plan, pass_argument(), prepared[at].view, 0:UInt64) }
     };
-    val target <- frame.base + result;
-    command(code, plan, invoke_function(), callee, target, call_category(), call_site());
+    command(code, plan, if (supplied) { invoke_here() } else { invoke_function() }, callee, target, call_category(), call_site());
     propagate_invocation_failure(code, plan, state, target, no_node())
 }
 
@@ -7487,7 +7487,14 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
         case operations[at] of {
             InvokeGenericFamily { val callee <-, val arguments <-, val result <-, } -> {
                 if (arguments > past - next) { plan.diagnostic <- invalid_native_module(); return };
-                lower_generic_family_call(operations, code, plan, state, frame, next, next + arguments, callee, result);
+                lower_generic_family_call(operations, code, plan, state, frame, next, next + arguments,
+                    callee, frame.base + result, false);
+                (next <- next + arguments):void
+            };
+            InvokeGenericHere { val arguments <-, } -> {
+                if (arguments > past - next || frame.supplier == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+                lower_generic_family_call(operations, code, plan, state, frame, next, next + arguments,
+                    frame.supplier, new_slot(plan), true);
                 (next <- next + arguments):void
             };
             InvokeGenericLoanCall { val callee <-, val first <-, val second <-, val owner_formal <-,
@@ -8473,13 +8480,22 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
         resolve_storage_address(facts, code, plan, state, facts[declaration].owner, slot(at), 16:UInt64);
         return
     };
+    if (names[at].kind == here_receiver_binding() && declaration < at && storage_locator_operand(facts, declaration)) {
+        if (captured == no_node()) { emit(code, plan, copy_word(), slot(at), slot(declaration)) }
+        else { emit(code, plan, load_target(), slot(at), captured) };
+        val bytes <- if (immutable_text_kind(facts[at].kind)) { 8:UInt64 } else { region_scalar_bytes(facts, at) };
+        resolve_storage_address(facts, code, plan, state, facts[declaration].owner, slot(at), bytes);
+        return
+    };
     if (captured != no_node()) {
         val read <- if (facts[at].reception == local_place()) { copy_word() } else { load_target() };
         emit(code, plan, read, slot(at), captured);
         if (facts[at].kind == source_array_loan() &&
             (regional_here_slot(state, declaration) || names[at].kind == local_binding())) {
             resolve_storage_address(facts, code, plan, state, facts[declaration].owner, slot(at), 16:UInt64)
-        };
+        } else { if (facts[at].kind == source_product_loan() && storage_locator_operand(facts, declaration)) {
+            resolve_storage_address(facts, code, plan, state, facts[declaration].owner, slot(at), 1:UInt64)
+        } };
         return
     };
     if (names[at].kind == formal_binding() && facts[at].kind == generic_member_loan()) {
@@ -10933,19 +10949,26 @@ func lower_generic_method(operations:const GenericBodyOperations in O,
     };
     val view <- if (placements != 0:UInt64) { new_slot(plan) } else { no_node() };
     val allocator <- if (allocates) { new_slot(plan) } else { no_node() };
+    val has_here <- bodies[selected].body.has_here;
+    val supplier <- if (has_here) { new_slot(plan) } else { no_node() };
     const ref frame = make GenericFrame {
         base <- base; owners <- owner_base; allocation_role <- bodies[selected].body.allocation;
-        allocator <- allocator; copy_first <- copy_first
+        allocator <- allocator; copy_first <- copy_first; supplier <- supplier
     };
     val fitted_result <- bodies[selected].body.fitted_result;
     val extra_allocator <- allocates && placements == 0:UInt64;
     command(code, plan, declare_function(), ordinal,
-        formals + placements + (if (extra_allocator || fitted_result) { 1:UInt64 } else { 0:UInt64 }), 0:UInt64, 0:UInt64);
+        formals + placements + (if (extra_allocator || fitted_result) { 1:UInt64 } else { 0:UInt64 }) +
+        (if (has_here) { 1:UInt64 } else { 0:UInt64 }), 0:UInt64, 0:UInt64);
     val entry <- new_block(plan);
     val exited <- new_block(plan);
     reset_activation(state, 0:UInt64, exited, exited, returned_word(), no_node());
     start_activation(code, plan, state, entry);
     val argument <- 0:UInt64;
+    if (has_here) {
+        emit(code, plan, receive_parameter(), supplier, argument);
+        (argument <- argument + 1:UInt64):void
+    };
     val placement <- bodies[selected].body.past_operation;
     val fields_past <- bodies[selected].method.fields_past;
     for (formal in 0:UInt64 .. formals) {
@@ -12205,6 +12228,7 @@ func lower_generic_units(bodies:const GenericObjectBodies in G, operations:const
         units[at].command_first <- plan.used;
         units[at].literal_first <- literals;
         plan.function_base <- bodies[at].method.ordinal;
+        plan.here_outcomes <- bodies[at].body.has_here;
         plan.labels <- 0:UInt64;
         plan.slots <- slot(0:UInt64);
         plan.exception_names <- 0:UInt64;

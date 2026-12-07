@@ -1807,7 +1807,7 @@ export data SuppliedView =
         manager_module:UInt64, manager_identity:UInt64, first:UInt64, body:UInt64, past:UInt64, owner_role:UInt64,
     } |
     PendingManagedArrayConstruction { inputs:ArrayConstructionInputs, reuser:UInt64, claim:UInt64, } |
-    BoundGenericCall { header:UInt64, local_definition:UInt64, arguments:UInt64, } |
+    BoundGenericCall { header:UInt64, local_definition:UInt64, arguments:UInt64, supplier:UInt64, } |
     SuppliedArrayView { type_module:UInt64, type_identity:UInt64, owner_role:UInt64, body:UInt64, readonly:bool, byte_elements:bool,
         index_module:UInt64, index_identity:UInt64, index_backing:UInt8,
         } |
@@ -6477,6 +6477,16 @@ func prepare_ordinary_here_calls(source:const SourceBytes in S, nodes:const Expr
     return true
 }
 
+func generic_here_callee(names:const NameBindings in B, selected:const SelectedExports in E, callee:UInt64, used:UInt64)
+    -> bool where {const owner B, const owner E} {
+    val definition <- names[callee].declaration;
+    if (definition >= used) return false;
+    if (names[callee].kind == ordinary_selection()) {
+        return selected[definition:AstRow].kind == generic_callable_export()
+    };
+    return names[callee].kind == callable_binding() && names[definition].kind == generic_method_binding()
+}
+
 func prepare_local_calls(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
                          contracts:const ModuleInterfaces in C, published:UInt64,
                          work:NameWork in W, views:SuppliedViews in V, used:UInt64, revision:UInt64,
@@ -6544,7 +6554,15 @@ func prepare_local_calls(nodes:const ExprNodes in N, names:const NameBindings in
                     return false;
                 };
                 callee <- invocation.callee;
-                if (names[callee].kind == ordinary_selection() &&
+                if (generic_here_callee(names, selected, callee, used)) {
+                    views[call] <- make BoundGenericCall {
+                        header <- no_node(); local_definition <- no_node(); arguments <- invocation.arguments; supplier <- sites.supplied
+                    };
+                    views[sites.supplied] <- make OrdinaryHereBody {
+                        call <- call; result_kind <- builtin_void(); result_module <- 0:UInt64; result_identity <- no_node()
+                    };
+                    (views[at] <- make OrdinaryHereWrapper {}):void
+                } else { if (names[callee].kind == ordinary_selection() &&
                     selected[names[callee].declaration:AstRow].kind == callable_export()) {
                     if (emit_object) {
                         check_selected_here(nodes, names, selected, contracts, work, views, at,
@@ -6565,7 +6583,7 @@ func prepare_local_calls(nodes:const ExprNodes in N, names:const NameBindings in
                     check_local_here(nodes, names, selected, work, views, at, callback, revision,
                         used, emit_object, report);
                     if (report.diagnostic != 0:UInt8) return false;
-                };
+                } };
             } else {};
         };
     };
@@ -7815,7 +7833,7 @@ export func prepare_module_calls(nodes:const ExprNodes in N, names:const NameBin
         } else {
             if (inspect_here_invocation(nodes, revision, used, at, sites) == HereReady &&
                 direct_invocation(nodes, revision, used, sites.call, call) == DirectInvocationReady) {
-                if (names[call.callee].kind == ordinary_selection()) {
+                if (names[call.callee].kind == ordinary_selection() && !generic_here_callee(names, selected, call.callee, used)) {
                     check_selected_here(nodes, names, selected, contracts, work, views, at,
                                         selected_call_interface(names, selected, contracts, interface_count, call.callee),
                                         interface_count, revision, used, false, report);
