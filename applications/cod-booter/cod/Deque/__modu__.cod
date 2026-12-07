@@ -2,6 +2,7 @@ using "cod/lang" { Reuse, noreuse };
 using "reuse/vector" Offers;
 
 region DequeStore { ref reuser:Reuse }
+export type QueueStore = DequeStore;
 
 data Link[T] {
     item:T,

@@ -5865,11 +5865,11 @@ class BodyExtraction {
       return view.aliases.front().first.text;
     }
 
-    std::optional<Type> bundled_noreuse_type() const {
+    std::optional<Type> bundled_lang_type(const std::string &spelling) const {
       const auto &source = extraction_.declarations_.source_;
       if (!source.bundled_cod_lang) return {};
       const auto &types = extraction_.declarations_.modules_.at(*source.bundled_cod_lang).types;
-      const auto found = types.find("noreuse");
+      const auto found = types.find(spelling);
       return found == types.end() ? std::nullopt : std::optional{found->second};
     }
 
@@ -5886,7 +5886,7 @@ class BodyExtraction {
           (!required.readonly_target() && binding.read_only) ||
           !declarations().conforms_to(binding.type, required.type))
         fail(expr.at, "owner root '" + name + "' must supply the required type, reference mode and target access");
-      if (binding.type != bundled_noreuse_type())
+      if (binding.type != bundled_lang_type("noreuse"))
         implementation_gap(expr.at, "a lexical placement root other than the bundled noreuse manager");
       return {local->binding, local->place};
     }
@@ -5921,6 +5921,12 @@ class BodyExtraction {
         if (root.type.kind == Type::abstract_type && !schema.placement_root_field)
           implementation_gap(expr.at, "capturing an abstract owner root needs its fixed field");
         const auto &name = placement_root_name(expr, *required, root);
+        if (expr.owner_root_view && name == "noreuse" && root.type == bundled_lang_type("Reuse")) {
+          if (!operation.regional_storage && (owner || !schema.placement_root_field))
+            implementation_gap(expr.at, "an intrinsic policy outside a fixed collection field");
+          operation.selected_root = CheckedOperation::FreshPlacementRoot{};
+          return;
+        }
         if (operation.regional_storage)
           operation.selected_root = bind_placement_root(expr, owner, name, root);
         else if (!owner && schema.placement_root_field)
@@ -6775,7 +6781,8 @@ class BodyExtraction {
       // During the source migration this name still comes from the bundled
       // policy declaration. Ordinary names and other nominal types are distinct.
       const auto selected = names().types.find(operand.text);
-      return selected != names().types.end() && selected->second == bundled_noreuse_type();
+      if (selected != names().types.end()) return selected->second == bundled_lang_type("noreuse");
+      return operand.text == "noreuse" && intrinsic_available(operand.text);
     }
 
     CheckedOperation make_managed(const Expression &expr, const Type &type, const std::string &contextual_owner) {
@@ -6821,8 +6828,10 @@ class BodyExtraction {
         op.lexical_noreuse = true;
         return op;
       }
-      expect(allocator && placement == OwnerPlacement::region, manager.at,
-             "managed acquisition requires an actual region with allocation access");
+      const bool lexical_fresh = fresh && placement == OwnerPlacement::lexical;
+      expect(allocator && (placement == OwnerPlacement::region || lexical_fresh), manager.at,
+             "managed acquisition requires an actual owner with supported allocation access");
+      op.lexical_noreuse = lexical_fresh;
       op.owners.insert(owner);
       op.extent_allocator = allocator;
 
@@ -6892,10 +6901,11 @@ class BodyExtraction {
         op = scalar_type(type) ? make_scalar(expr, type, owner)
                                : make_product(expr, type, AggregateTarget::object, nullptr, {}, owner);
         op.extent_allocator = allocator;
-        op.regional_storage = true;
+        op.regional_storage = !lexical_fresh;
       }
       complete_scope();
       op.explicit_fresh = fresh;
+      op.lexical_noreuse = lexical_fresh;
       op.managed_claim = direct;
       if (abstract) {
         op.managed_claim_dispatch = std::make_shared<const std::vector<CheckedOperation::ManagedClaimArm>>(std::move(dispatch));
@@ -14977,6 +14987,8 @@ class BodyExtraction {
       const auto *capture = origin(instance, argument, false);
       if (!capture || !direct_placements.contains(capture)) return {};
       const auto &op = instance.operations.at(capture);
+      if (std::holds_alternative<CheckedOperation::FreshPlacementRoot>(op.selected_root))
+        return std::set<size_t>{};
       const auto *root = std::get_if<CheckedOperation::PlacementRoot>(&op.selected_root);
       if (!root || op.owners.size() != 1 || op.managed_claim || op.managed_claim_dispatch) return {};
       const auto owner = *op.owners.begin();

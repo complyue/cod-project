@@ -1139,7 +1139,8 @@ class LLVMEmission {
   }
 
   llvm::Value *emit_array_construction(const Expression &expr, bool discard, llvm::Value *regional_owner = nullptr) {
-    if (!expr.construction_reuser) return emit_array_storage(expr, discard, regional_owner);
+    if (!expr.construction_reuser || checked_.at(&expr).lexical_noreuse)
+      return emit_array_storage(expr, discard, regional_owner);
     return with_managed_scope(expr, [&](auto *manager, auto *owner, auto *discriminator) {
       return emit_array_storage(expr, discard, regional_owner, manager, owner, discriminator);
     });
@@ -6949,13 +6950,13 @@ class LLVMEmission {
       return emit_attached_native_handle(expr);
     case K::make_object: {
       if (fact.operand_type.kind == Type::array) return emit_array_construction(expr, discard);
-      if (fact.lexical_noreuse) {
+      if (fact.lexical_noreuse && !fact.explicit_fresh) {
         emit_expression(*expr.construction_reuser, Projection::target);
         if (!reachable()) return nullptr;
         auto *address = emit_product_construction(expr, discard);
         return !reachable() || !read || discard ? address : load_place(address, expr);
       }
-      if (expr.construction_reuser)
+      if (expr.construction_reuser && !fact.lexical_noreuse)
         return with_managed_scope(expr, [&](auto *manager, auto *owner, auto *discriminator) -> llvm::Value * {
           auto *selection = emit_selected_claim(expr, manager, owner, discriminator, nullptr);
           if (!reachable()) return nullptr;
@@ -7310,6 +7311,16 @@ class LLVMEmission {
       auto *manager = binding_address(root->binding, root->place);
       auto *field = b_.CreateStructGEP(layout, address, *program_->schemas[schema].placement_root_field);
       b_.CreateStore(manager, field);
+    }
+    if (std::holds_alternative<CheckedOperation::FreshPlacementRoot>(fact.selected_root)) {
+      if (owner) {
+        auto *destination = instance_root_slot(schema, address, owner);
+        store_graph_edge(destination, owner, integer(0));
+        b_.CreateStore(integer(0), graph_discriminator_address(destination, owner));
+      } else {
+        auto *field = b_.CreateStructGEP(layout, address, *program_->schemas[schema].placement_root_field);
+        b_.CreateStore(null_pointer(), field);
+      }
     }
     if (fact.callee) emit_product_initializer(expr, address, layout, owner);
     else emit_product_initializers(expr, address, owner);
