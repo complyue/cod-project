@@ -245,7 +245,7 @@ data ObjectNativeSite =
     NativeHandleRelease { header:UInt64, acquisition:UInt64, } |
     NativeAdapterOperand { input:UInt64, width:UInt64, } |
     NativeTextAdapterOperand { input:UInt64, } |
-    NativeRecordAdapterOperand { input:UInt64, selection:UInt64, } |
+    NativeRecordAdapterOperand { input:UInt64, selection:UInt64, owner_site:UInt64, regional:bool, } |
     NativeByteAdapterOperand { selection:UInt64, owner_site:UInt64, native_origin:bool, } |
     NativeArrayAdapterOperand { input:UInt64, owner_site:UInt64, owner_view:UInt64, native_origin:bool, locator_required:bool, };
 array ObjectNativeSites[UInt64]:ObjectNativeSite;
@@ -267,7 +267,7 @@ func stage_native_operands(views:const SuppliedViews in V, links:const NameWork 
     for (position in 0:UInt64 .. arity) {
         case views[argument] of {
             PreparedNativeOperand { val input <-, val kind <-, val width <- object_width, val intrinsic_handle <-,
-                val role <- owner_role, } -> {
+                val role <- owner_role, val regional_record <-, } -> {
                 if (kind == array_type() || (kind == builtin_u8() && (role != no_node() || intrinsic_handle))) {
                     owner_site <- facts[argument].owner;
                     native_origin <- intrinsic_handle || (locator_required && owner_site < views.size &&
@@ -286,7 +286,8 @@ func stage_native_operands(views:const SuppliedViews in V, links:const NameWork 
                     }
                 } else { if (kind == record_type()) {
                     (native[argument] <- make NativeRecordAdapterOperand {
-                        input <- input; selection <- facts[argument].selection
+                        input <- input; selection <- facts[argument].selection;
+                        owner_site <- facts[argument].owner; regional <- regional_record
                     }):void
                 } else {
                     if (kind == builtin_string() || kind == builtin_c_string()) {
@@ -2021,7 +2022,7 @@ func prepare_native_selected_view(code:NativeCommands in C, plan:NativePlan in P
     write_native_array_view(code, plan, view, target, one, owner, zero, zero)
 }
 
-func prepare_native_byte_view(code:NativeCommands in C, plan:NativePlan in P, state:const LoweringState in R,
+func prepare_native_single_view(code:NativeCommands in C, plan:NativePlan in P, state:const LoweringState in R,
     facts:const OperandFacts in F, view:UInt64, target:UInt64, selection:UInt64, owner_site:UInt64, native_origin:bool)
     -> void where {owner C, owner P, const owner R, const owner F} {
     if (native_origin) {
@@ -2097,7 +2098,7 @@ func lower_native_arguments(nodes:const ExprNodes in N, names:const NameBindings
                 if (!state.live || plan.diagnostic != 0:UInt8) return;
                 emit_native_text_view(code, plan, slot(argument), slot(input))
             };
-            NativeRecordAdapterOperand { val input <-, val selection <-, } -> {
+            NativeRecordAdapterOperand { val input <-, val selection <-, val owner_site <-, val regional <-, } -> {
                 if (lexical_record_place(facts, state, input)) {
                     plan.node <- input;
                     plan.diagnostic <- native_unsupported();
@@ -2105,7 +2106,7 @@ func lower_native_arguments(nodes:const ExprNodes in N, names:const NameBindings
                 };
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
                 if (!state.live || plan.diagnostic != 0:UInt8) return;
-                prepare_native_selected_view(code, plan, state, slot(argument), slot(input), selection)
+                prepare_native_single_view(code, plan, state, facts, slot(argument), slot(input), selection, owner_site, !regional)
             };
             NativeByteAdapterOperand { val selection <-, val owner_site <-, val native_origin <-, } -> {
                 if (lexical_record_projection(facts, state, selection)) {
@@ -2115,7 +2116,7 @@ func lower_native_arguments(nodes:const ExprNodes in N, names:const NameBindings
                 };
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, selection);
                 if (!state.live || plan.diagnostic != 0:UInt8) return;
-                prepare_native_byte_view(code, plan, state, facts, slot(argument), slot(selection), selection, owner_site, native_origin)
+                prepare_native_single_view(code, plan, state, facts, slot(argument), slot(selection), selection, owner_site, native_origin)
             };
             NativeAdapterOperand { val input <-, val width <-, } -> {
                 if (width == 0:UInt64) {
@@ -4303,6 +4304,7 @@ func retained_region_extent(nodes:const ExprNodes in N, facts:const OperandFacts
             return 16:UInt64;
         return 0:UInt64
     };
+    if (at < state.here.size && state.here[at].regional_record_slot) return 1:UInt64;
     if (binding.declaration_const && (at >= state.here.size || !state.here[at].captured_slot)) {
         val record_bytes <- selected_record_scalar(facts, state, binding.initializer);
         if (record_bytes != 0:UInt64) return record_bytes
@@ -8745,6 +8747,24 @@ func resolve_received_product(facts:const OperandFacts in F, code:NativeCommands
     }
 }
 
+func resolve_captured_regional_record(nodes:const ExprNodes in N, facts:const OperandFacts in F,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, binding:UInt64, at:UInt64)
+    -> void where {const owner N, const owner F, owner C, owner P, owner R} {
+    ref local = make LocalBindingSites {
+        binding <- no_node(); initializer <- no_node(); mode <- ReferenceLocal; declaration_const <- false
+    };
+    if (!inspect_local_binding(nodes, state.syntax_revision, state.syntax_used, binding, local) ||
+        local.initializer >= state.aggregates.size) {
+        plan.diagnostic <- invalid_native_module();
+        return
+    };
+    case state.aggregates[local.initializer] of {
+        ConstructReferenceRecord { val size32 <-, val size64 <-, } ->
+            resolve_storage_range(facts, code, plan, state, facts[binding].owner, slot(at), size32, size64);
+        _ -> { (plan.diagnostic <- invalid_native_module()):void }
+    }
+}
+
 func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
                        facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                        plan:NativePlan in P, state:LoweringState in R, at:UInt64) -> void
@@ -8825,6 +8845,10 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
             resolve_received_product(facts, code, plan, state, at, facts[declaration].selection);
             return
         };
+        if (declaration < state.here.size && state.here[declaration].regional_record_slot) {
+            resolve_captured_regional_record(nodes, facts, code, plan, state, declaration, at);
+            return
+        };
         if (facts[at].kind == source_array_loan() &&
             (regional_here_slot(state, declaration) || names[at].kind == local_binding())) {
             resolve_storage_address(facts, code, plan, state, facts[declaration].owner, slot(at), 16:UInt64)
@@ -8871,6 +8895,10 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
             val width <- retained_region_extent(nodes, facts, state, declaration, binding);
             if (width != 0:UInt64) {
                 emit(code, plan, copy_word(), slot(at), slot(declaration));
+                if (declaration < state.here.size && state.here[declaration].regional_record_slot) {
+                    resolve_captured_regional_record(nodes, facts, code, plan, state, declaration, at);
+                    return
+                };
                 val controller <- direct_record_controller(facts, code, plan, state, declaration);
                 if (binding.mode == PointerLocal) {
                     nullable_storage_address_from(facts, code, plan, state, facts[declaration].owner, controller, slot(at), width, false)
@@ -12329,7 +12357,8 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         first_capture <- no_node(); capture_count <- 0:UInt64; capture_words <- 0:UInt64;
         first_relay <- no_node(); relay_words <- 0:UInt64; inherits_return <- false;
         first_owner <- no_node(); owners <- 0:UInt64; owner_seen_by <- no_node(); supplier_drain <- false;
-        reads_supplier_return <- false; lends_return_view <- false; captured_slot <- false; regional_array_slot <- false
+        reads_supplier_return <- false; lends_return_view <- false; captured_slot <- false;
+        regional_array_slot <- false; regional_record_slot <- false
     });
     ref here_owners = make HereOwnerCaptures(here_capacity * 2:UInt64,
         make HereOwnerCapture { storage <- make CapturedOwnerWord { word <- 0:UInt64 }; next <- no_node() });

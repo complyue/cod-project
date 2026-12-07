@@ -511,6 +511,7 @@ struct CheckedNativeInput {
   std::optional<size_t> owner;
   bool intrinsic_handle_owner = false;
   bool read_only = true;
+  bool graph_record = false;
   bool borrows() const { return owner.has_value() || intrinsic_handle_owner; }
 };
 

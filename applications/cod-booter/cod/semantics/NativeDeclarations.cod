@@ -117,7 +117,8 @@ using "./../graph/ModuleExports.cod" {
     SelectedExports, ModuleExports, exception_type_export, exception_root_identity, error_root_identity,
     native_handle_export, record_export, array_export, nominal_exception_export, callable_export, enum_export, sum_export, ordinary_callable_shape,
     array_slot_callable_shape, named_value_family_shape,
-    symbol_export, abstract_type_export, lexical_builder_export, scalar_type_export, aggregate_export_shape, numeric_record_shape,
+    symbol_export, abstract_type_export, lexical_builder_export, scalar_type_export, aggregate_export_shape,
+    numeric_record_shape, graph_record_shape, graph_word_record_shape,
     niladic_void_procedure_symbol_shape, u64_symbol_shape, enum_symbol_shape, scalar_symbol_shape,
     CheckedSelections, CheckedSelection { SelectedResource }, StagedExportNames, StagedExportUses, SelectionSpelling { SourceSpelling, GraphSpelling },
     checked_selection_site, project_public_import, same_selection_spelling,
@@ -505,6 +506,66 @@ func native_record_view(nodes:const ExprNodes in N, names:const NameBindings in 
         selected[record:AstRow].shape == numeric_record_shape()
 }
 
+func graph_word_record(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
+    marker:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B, const owner E} {
+    if (names[marker].kind != record_type()) {
+        return imported_kind(names, selected, marker) == record_export() &&
+            selected[names[marker].declaration:AstRow].shape == graph_word_record_shape()
+    };
+    ref shape = make DeclarationSites {
+        name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
+        index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
+    };
+    if (inspect_declaration(nodes, revision, used, names[marker].declaration, shape) != NominalRecord ||
+        shape.parent_type != no_node() || shape.entries == no_node()) return false;
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    ref formal = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal };
+    ref binding = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    val field <- shape.entries;
+    for (unused in 0:UInt64 .. used) {
+        if (field == no_node()) return true;
+        if (inspect_sequence_entry(nodes, revision, used, field, entry) != FormalSequence ||
+            !typed_formal(nodes, revision, used, field, formal, binding) ||
+            passed_by_reference(formal.mode) || names[binding.target_type].kind != builtin_u64()) return false;
+        field <- entry.previous
+    };
+    return false
+}
+
+export func native_graph_record(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
+    marker:UInt64, used:UInt64, revision:UInt64) -> bool where {const owner N, const owner B, const owner E} {
+    if (names[marker].kind != record_type()) {
+        return imported_kind(names, selected, marker) == record_export() &&
+            selected[names[marker].declaration:AstRow].shape == graph_record_shape()
+    };
+    ref shape = make DeclarationSites {
+        name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
+        index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
+    };
+    if (inspect_declaration(nodes, revision, used, names[marker].declaration, shape) != NominalRecord ||
+        shape.parent_type != no_node() || shape.entries == no_node()) return false;
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    ref formal = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal };
+    ref binding = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    val field <- shape.entries;
+    val has_link <- false;
+    for (unused in 0:UInt64 .. used) {
+        if (field == no_node()) return has_link;
+        if (inspect_sequence_entry(nodes, revision, used, field, entry) != FormalSequence ||
+            !typed_formal(nodes, revision, used, field, formal, binding)) return false;
+        if (formal.mode == ReferenceFormal || formal.mode == PointerFormal) {
+            if (!graph_word_record(nodes, names, selected, binding.target_type, used, revision)) return false;
+            (has_link <- true):void
+        } else { if (passed_by_reference(formal.mode) || names[binding.target_type].kind != builtin_u64()) { return false } };
+        field <- entry.previous
+    };
+    return false
+}
+
 func array_shape(nodes:const ExprNodes in N, names:const NameBindings in B, selected:const SelectedExports in E,
                  form:UInt64, used:UInt64, revision:UInt64) -> UInt8 where {const owner N, const owner B, const owner E} {
     ref declaration = make DeclarationSites {
@@ -634,7 +695,8 @@ func check_native_argument(nodes:const ExprNodes in N, names:const NameBindings 
             native_writable_byte_array(nodes, names, selected, declared_type, used, revision);
         if (direction != c_operation() || (!readonly && !writable_bytes) || !const_role ||
             (!byte_loan && !native_array_view(nodes, names, selected, declared_type, true, used, revision) &&
-             !native_record_view(nodes, names, selected, declared_type, used, revision))) {
+             !native_record_view(nodes, names, selected, declared_type, used, revision) &&
+             !(here && !intrinsic && native_graph_record(nodes, names, selected, declared_type, used, revision)))) {
             reject_declaration(report, parameter, invalid_native_parameter());
         } else {
             if (!intrinsic && work[role].active == no_node()) { (work[role].active <- role):void; } else {};
@@ -795,7 +857,8 @@ func check_c_arguments(nodes:const ExprNodes in N, names:const NameBindings in B
         byte_loan <- here && parameter != first && formal.mode == ReferenceFormal &&
             names[binding.target_type].kind == builtin_u8();
         if (here && parameter != first && (formal.mode != ReferenceFormal ||
-            (!byte_loan && !native_array_view(nodes, names, selected, binding.target_type, true, used, revision)))) {
+            (!byte_loan && !native_array_view(nodes, names, selected, binding.target_type, true, used, revision) &&
+            !native_graph_record(nodes, names, selected, binding.target_type, used, revision)))) {
             reject_declaration(report, parameter, invalid_native_callback());
             return
         };
@@ -1094,6 +1157,10 @@ func describe_parameter(nodes:const ExprNodes in N, names:const NameBindings in 
         } };
         row.owner_role <- role;
         row.target_readonly <- if (binding.readonly || (mode == HandleFormal && provider && const_role)) { 1:UInt8 } else { 0:UInt8 };
+        if (provider && mode == ReferenceFormal && row.value_kind == record_type() &&
+            native_graph_record(nodes, names, selected, marker, used, revision)) {
+            (row.regional_owner_required <- true):void
+        };
         (row.owner_readonly <- if (const_role) { 1:UInt8 } else { 0:UInt8 }):void;
     } else {
         row.value_kind <- native_value_kind(names, selected, marker);
@@ -1906,7 +1973,7 @@ export data SuppliedView =
         requires_body:bool, function_form:bool, scalars_only:bool, } |
     PreparedNativeOperand { call_site:UInt64, revision:UInt64, position:UInt64, input:UInt64,
         kind:UInt8, owner_role:UInt64, owner_site:UInt64, type_module:UInt64, type_identity:UInt64,
-        target_readonly:bool, owner_readonly:bool, intrinsic_handle:bool, object_width:UInt64, } |
+        target_readonly:bool, owner_readonly:bool, intrinsic_handle:bool, regional_record:bool, object_width:UInt64, } |
     ObjectScalarIndex { target:UInt64, index:UInt64, writable:bool, loan:bool, } |
     ReadonlyByteRead { array_site:UInt64, index:UInt64, formal:UInt64, owner_site:UInt64,
         type_module:UInt64, type_identity:UInt64, } |
@@ -5450,7 +5517,8 @@ func prepare_imported_here_operands(nodes:const ExprNodes in N, work:const NameW
     for (position in 0:UInt64 .. arity) {
         if (position != 0:UInt64 &&
             ((contracts[row:InterfaceRow].value_kind != array_type() &&
-              contracts[row:InterfaceRow].value_kind != builtin_u8()) ||
+              contracts[row:InterfaceRow].value_kind != builtin_u8() &&
+              !(contracts[row:InterfaceRow].value_kind == record_type() && contracts[row:InterfaceRow].regional_owner_required)) ||
              contracts[row:InterfaceRow].field_mode != ReferenceFormal ||
              contracts[row:InterfaceRow].target_readonly == 0:UInt8 ||
              contracts[row:InterfaceRow].owner_readonly == 0:UInt8)) return false;
@@ -7120,6 +7188,7 @@ func remember_native_operand(views:SuppliedViews in V, argument:UInt64, call:UIn
         type_identity <- row.type_identity;
         target_readonly <- row.target_readonly != 0:UInt8; owner_readonly <- row.owner_readonly != 0:UInt8;
         intrinsic_handle <- intrinsic_handle_loan(row);
+        regional_record <- row.value_kind == record_type() && row.regional_owner_required;
         object_width <- object_width
     };
     return
@@ -8173,7 +8242,7 @@ export func check_native_declarations(source:const SourceBytes in S, nodes:const
                                       names:NameBindings in B, work:NameWork in W,
                                       selected:const SelectedExports in E, interfaces:const ModuleInterfaces in I, interface_used:UInt64,
                                       facts:AggregateFacts in F, views:SuppliedViews in V, used:UInt64,
-                                          revision:UInt64, emit_object:bool,
+                                          revision:UInt64, emit_object:bool, provider_layout:bool,
                                       report:NativeDeclarationResult in R) -> bool
     where {const owner S, const owner N, owner B, owner W, const owner E, const owner I, owner F, owner V,
         owner R} {
@@ -8203,7 +8272,7 @@ export func check_native_declarations(source:const SourceBytes in S, nodes:const
         work[at].expects_here <- 0:UInt8;
     };
     ref schemas = make SchemaCheck { diagnostic <- 0:UInt8; node <- no_node(); };
-    if (!check_aggregate_schemas(nodes, names, work, selected, interfaces, interface_used, facts, used, revision, emit_object, schemas)) {
+    if (!check_aggregate_schemas(nodes, names, work, selected, interfaces, interface_used, facts, used, revision, emit_object || provider_layout, schemas)) {
         reject_declaration(report, schemas.node, schemas.diagnostic);
         return false;
     };
@@ -9869,8 +9938,12 @@ func publish_declaration(nodes:const ExprNodes in N, names:const NameBindings in
             exports[at:ExportRow].kind <- record_export();
             val record_storage <- facts[target].storage;
             if (record_storage == UnprovedAggregate) return false;
-            (exports[at:ExportRow].shape <- aggregate_export_shape(record_storage, record_storage == CLayoutBitsRecord &&
-                declaration.entries != no_node() && uses_direct_scalars(nodes, names, declaration.entries, true, used, revision))):void;
+            (exports[at:ExportRow].shape <- if (record_storage == NonBitsAggregate &&
+                native_graph_record(nodes, names, selected, name, used, revision)) { graph_record_shape() }
+            else { if (record_storage == CoDBitsAggregate && graph_word_record(nodes, names, selected, name, used, revision)) {
+                graph_word_record_shape()
+            } else { aggregate_export_shape(record_storage, record_storage == CLayoutBitsRecord &&
+                declaration.entries != no_node() && uses_direct_scalars(nodes, names, declaration.entries, true, used, revision)) } }):void;
         };
         return true;
     } else {};

@@ -2418,7 +2418,10 @@ class LLVMEmission {
       const auto &place = *body.places[i];
       const auto projection = inputs.live_bindings.contains(first_capture + i) ? Projection::slot : Projection::target;
       auto *address = emit_expression(place, projection);
-      b_.CreateStore(pack_view(address, place), b_.CreateStructGEP(entry.activation, activation, entry.group + i));
+      auto *selection = instance.frame.inputs.at(first_capture + i).regional_loan_owner
+          ? b_.CreateInsertValue(empty_scalar(), regional_locator(selected_owner(place), address), 0)
+          : pack_view(address, place);
+      b_.CreateStore(selection, b_.CreateStructGEP(entry.activation, activation, entry.group + i));
     }
     for (size_t i = 0; i < body.owners.size(); ++i)
       b_.CreateStore(owner_identity(body.owners[i], at), b_.CreateStructGEP(entry.activation, activation, entry.group + body.places.size() + i));
@@ -8405,21 +8408,34 @@ public:
     if (emit_bitcode) { llvm::raw_string_ostream output(bitcode); llvm::WriteBitcodeToFile(module_, output); }
     return {std::move(text), std::move(bitcode)};
   }
-  NativeRowLayouts provider_row_layouts() {
-    NativeRowLayouts result;
+  NativeProviderLayouts provider_row_layouts() {
+    NativeProviderLayouts result;
     const auto &data = module_.getDataLayout();
-    const auto measure = [&](const Type &type) {
-      const auto &element = type.kind == Type::array ? program_->arrays.at(type.identity).element : type;
-      if (element.kind != Type::product || result.contains(element.identity)) return;
-      auto *row = product_layout(element.identity);
+    const auto measure = [&](llvm::StructType *row) {
       const auto *layout = data.getStructLayout(row);
       NativeRowLayout measured{data.getTypeAllocSize(row).getFixedValue(), data.getABITypeAlign(row).value(), {}};
       for (size_t i = 0; i < row->getNumElements(); ++i) measured.offsets.push_back(layout->getElementOffset(i));
-      result.emplace(element.identity, std::move(measured));
+      return measured;
+    };
+    const auto direct = [&](const Type &type) {
+      const auto &element = type.kind == Type::array ? program_->arrays.at(type.identity).element : type;
+      if (element.kind == Type::product && !result.direct.contains(element.identity))
+        result.direct.emplace(element.identity, measure(product_layout(element.identity)));
+    };
+    const auto regional = [&](size_t record) {
+      if (result.regional.contains(record)) return;
+      result.regional.emplace(record, std::array{measure(regional_product_layout(record, true)),
+                                                  measure(regional_product_layout(record, false))});
     };
     for (const auto &native : program_->native_operations) {
-      if (native.has_here()) for (const auto &input : native.arrays()) measure(input.type);
-      for (const auto &input : native.inputs) measure(input.type);
+      if (native.has_here()) for (const auto &input : native.arrays()) direct(input.type);
+      for (const auto &input : native.inputs) {
+        if (input.graph_record) {
+          regional(input.type.identity);
+          for (const auto &field : program_->schemas.at(input.type.identity).fields)
+            if (field.storage != PlaceKind::value) regional(field.type.identity);
+        } else direct(input.type);
+      }
     }
     return result;
   }

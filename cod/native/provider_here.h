@@ -10,6 +10,7 @@ typedef struct {
     const char *scalar;
     bool read_only;
     bool single_element;
+    bool graph_record;
 } cod_provider_view;
 
 typedef struct {
@@ -211,7 +212,10 @@ static inline void cod_provider_write_here(cod_provider_text *header, cod_provid
         "    if (!handle || !body || !context || !completion || !value)\n"
         "        return COD_NATIVE_BOUNDARY_ERROR;\n");
     for (size_t i = 0; i < outbound_count; ++i) {
-        if (outbound[i].single_element) cod_provider_check_single_view(stubs, name, count + i, i);
+        if (outbound[i].graph_record)
+            cod_provider_print(stubs, "    if (!arg%zu || !cod_native_%s_view%zu_valid(*arg%zu))"
+                " return COD_NATIVE_BOUNDARY_ERROR;\n", i, name, count + i, i);
+        else if (outbound[i].single_element) cod_provider_check_single_view(stubs, name, count + i, i);
         else cod_provider_check_outbound_view(stubs, name, count + i, i);
     }
     if (managed)

@@ -1,0 +1,62 @@
+#ifndef COD_NATIVE_PROVIDER_GRAPH_H
+#define COD_NATIVE_PROVIDER_GRAPH_H
+
+#include "provider_here.h"
+
+static inline void cod_provider_graph_view(cod_provider_text *header, cod_provider_text *stubs, const char *view,
+                                           uint64_t size32, uint64_t size64, uint64_t align32, uint64_t align64) {
+    cod_provider_print(header, "typedef struct %s {\n"
+        "    const void *native_base;\n    uint64_t count;\n    void *owner;\n    uint64_t offset;\n    uint64_t storage;\n"
+        "} %s;\nuint64_t %s_ptr_bits(%s loan);\nint %s_valid(%s loan);\n",
+        view, view, view, view, view, view);
+    cod_provider_print(stubs, "_Static_assert(sizeof(%s) == 5 * sizeof(uint64_t) && offsetof(%s, owner) == 2 * sizeof(uint64_t)"
+        " && offsetof(%s, offset) == 3 * sizeof(uint64_t) && offsetof(%s, storage) == 4 * sizeof(uint64_t),"
+        " \"unexpected graph record loan layout\");\n"
+        "extern uint64_t cod_lang_graph_region_ptr_bits(const void *owner);\n"
+        "uint64_t %s_ptr_bits(%s loan) {\n"
+        "    return loan.storage == COD_NATIVE_STORAGE_REGION && loan.owner ? cod_lang_graph_region_ptr_bits(loan.owner) : 0;\n"
+        "}\n"
+        "static const uint8_t *%s_payload(%s loan, uint64_t width) {\n"
+        "    if (loan.count != 1 || (width != 32 && width != 64)) return NULL;\n"
+        "    return cod_array_data(NULL, 1, loan.owner, loan.offset, loan.storage,\n"
+        "                          width == 32 ? %" PRIu64 " : %" PRIu64 ", width == 32 ? %" PRIu64 " : %" PRIu64 ");\n"
+        "}\n"
+        "int %s_valid(%s loan) { return %s_payload(loan, %s_ptr_bits(loan)) != NULL; }\n",
+        view, view, view, view, view, view, view, view, size32, size64, align32, align64, view, view, view, view);
+}
+
+static inline void cod_provider_graph_word(cod_provider_text *header, cod_provider_text *stubs, const char *view,
+                                           const char *field, uint64_t offset32, uint64_t offset64) {
+    cod_provider_print(header, "int %s_read_%s(%s loan, uint64_t *value);\n", view, field, view);
+    cod_provider_print(stubs, "int %s_read_%s(%s loan, uint64_t *value) {\n"
+        "    const uint64_t width = %s_ptr_bits(loan);\n"
+        "    const uint8_t *payload = %s_payload(loan, width);\n"
+        "    if (!payload) return 0;\n"
+        "    memcpy(value, payload + (width == 32 ? %" PRIu64 " : %" PRIu64 "), sizeof(*value));\n"
+        "    return 1;\n}\n",
+        view, field, view, view, view, offset32, offset64);
+}
+
+static inline void cod_provider_graph_edge(cod_provider_text *header, cod_provider_text *stubs, const char *view,
+                                           const char *field, const char *child, uint64_t offset32, uint64_t offset64,
+                                           bool nullable) {
+    cod_provider_print(header, "%s %s_select_%s(%s loan);\n", child, view, field, view);
+    cod_provider_print(stubs, "%s %s_select_%s(%s loan) {\n"
+        "    const uint64_t width = %s_ptr_bits(loan);\n"
+        "    const uint8_t *payload = %s_payload(loan, width);\n"
+        "    uint64_t offset = 0;\n"
+        "    if (!payload) return (%s){0};\n"
+        "    if (width == 32) {\n"
+        "        uint32_t narrow;\n"
+        "        memcpy(&narrow, payload + %" PRIu64 ", sizeof(narrow));\n"
+        "        offset = narrow;\n"
+        "    } else {\n"
+        "        memcpy(&offset, payload + %" PRIu64 ", sizeof(offset));\n"
+        "    }\n"
+        "    return (%s){NULL, %s, loan.owner, offset, loan.storage};\n"
+        "}\n",
+        child, view, field, view, view, view, child, offset32, offset64, child,
+        nullable ? "offset != 0" : "1");
+}
+
+#endif

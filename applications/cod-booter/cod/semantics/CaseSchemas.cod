@@ -9,7 +9,7 @@ using "./../syntax/ParserStorage.cod" { inspect_index_call, indexed_receiver };
 using "./NativeDeclarations.cod" {
     SuppliedViews, prepared_writable_product_formal, describe_byte_array,
     ArraySlotType, branded_aggregate_array_formal,
-    published_array_field_header, published_reference_field_record, published_workspace_array, declared_c_layout,
+    published_array_field_header, published_reference_field_record, published_workspace_array, declared_c_layout, native_graph_record,
     ArrayIndexDomain, read_published_array_index, completed_array_index,
     SuppliedView { BrandedArraySchema, PreparedArrayConstruction, ArraySlotFormal, IndexedArrayDestination, IndexedArraySource, ObjectScalarIndex,
         ImportedWorkspaceSumWriterCandidate, PreparedSumConstructor, PreparedSumConstruction,
@@ -4688,8 +4688,8 @@ func prepare_product_reference(source:const SourceBytes in S, nodes:const ExprNo
             (!owner_formal && !local_region_owner(facts, owner_site)))
             return case_problem(report, syntax.placement, unsupported_bits_construction())
     } };
-    val placed_bits <- regional && type.defining_module == 0:UInt64 && type.identity < aggregate.size &&
-        !aggregate[type.identity].declared_c && case_bits_type(type, aggregate, interfaces, published);
+    val placed_bits <- regional && !declared_c_layout(aggregate, interfaces, published, type.defining_module, type.identity) &&
+        case_bits_type(type, aggregate, interfaces, published);
     val reference_record <- false;
     val lexical_graph <- false;
     if (type.defining_module == 0:UInt64) {
@@ -4709,7 +4709,8 @@ func prepare_product_reference(source:const SourceBytes in S, nodes:const ExprNo
         val storage <- checked_aggregate_storage(interfaces, published, type.defining_module, type.identity, record_type());
         if (storage == NonBitsAggregate) {
             reference_record <- published_reference_field_record(interfaces, published, type.defining_module, type.identity) ||
-                (regional && published_regional_offer_record(interfaces, published, type.defining_module, type.identity));
+                (regional && (published_regional_offer_record(interfaces, published, type.defining_module, type.identity) ||
+                    native_graph_record(nodes, names, selected, syntax.requested, used, revision)));
             if (!reference_record) return true
         } else { if (storage != CLayoutBitsRecord && storage != CoDBitsAggregate) return true }
     };
