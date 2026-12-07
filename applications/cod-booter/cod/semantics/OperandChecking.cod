@@ -5033,12 +5033,9 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (operand < used &&
         (facts[operand].kind == received_sum() || facts[operand].kind == received_product())) {
         if (checked_ref_argument(nodes, argument)) return unproved_owner();
-        if (source_only) {
-            if (!receipt_loan_signature(nodes, links, facts, definition, first, used, revision,
-                false, false, mixed_aggregate_loan)) return unproved_owner()
-        } else {
-            if (!permits_scoped_loan) return unproved_owner()
-        };
+        if (!permits_scoped_loan &&
+            (!source_only || !receipt_loan_signature(nodes, links, facts, definition, first, used, revision,
+                false, false, mixed_aggregate_loan))) return unproved_owner();
         return check_receipt_argument(nodes, names, facts, owners, argument, operand, formal, invocation)
     };
     if (!source_only && operand < used) {
@@ -7067,6 +7064,7 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
         _ -> false
     }));
     val writes_inline_product <- source_only && (case views[at] of {
+        ImportedProductLoanCall -> true;
         ImportedProductWriter -> true;
         CheckedParserWriterCall -> true;
         CheckedWorkspaceWriterCall -> true;
