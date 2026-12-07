@@ -265,9 +265,6 @@ export data NameWorkSlot {
     # Effect prefix at expression entry. An installation links to its
     # preceding prefix. The syntax count marks an unresolved join.
     effect_prefix:UInt64,
-    # Full scopes head the available local references. A declaration links
-    # to its predecessor and a constructor retains the head at its use.
-    lexical_root_link:UInt64,
     next:UInt64,
     next_method:UInt64,
     first_promise:UInt64,
@@ -676,6 +673,7 @@ export func bounded_range_member() -> UInt8 { return 78:UInt8 }
 export func bounded_slice_member() -> UInt8 { return 79:UInt8 }
 export func generic_abstract_binding() -> UInt8 { return 80:UInt8 }
 export func abstract_application_binding() -> UInt8 { return 81:UInt8 }
+export func fresh_policy_binding() -> UInt8 { return 82:UInt8 }
 export func static_text_owner() -> UInt64 { return no_node() - 1:UInt64 }
 
 # Result contract marker used by the bundled path procedure and its imports.
@@ -2455,10 +2453,6 @@ func resolve_local(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     state.inline_field_input <- previous_inline;
     if (state.diagnostic != 0:UInt8) return;
     declare_name(source, nodes, bindings, work, state, binder_name(nodes, state.syntax_revision, state.syntax_used, binding.index), at, local_binding(), duplicate_binding());
-    if (state.diagnostic == 0:UInt8 && mode == ReferenceLocal) {
-        work[at].lexical_root_link <- work[state.scope_node].lexical_root_link;
-        (work[state.scope_node].lexical_root_link <- at):void
-    };
     if (state.diagnostic == 0:UInt8 && state.guard != no_node()) {
         val scope <- state.scope_node;
         bindings[at].runtime_state <- GuardsInitialization:LocalRuntimeState;
@@ -2853,6 +2847,12 @@ func resolve_region_schema(source:const SourceBytes in S, nodes:const ExprNodes 
     remember(bindings, name, declaration, named_region_schema())
 }
 
+func fresh_policy_spelling(source:const SourceBytes in S, nodes:const ExprNodes in N, used:UInt64, at:UInt64)
+    -> bool where {const owner S, const owner N} {
+    return name_syntax(nodes, used, at) == OrdinaryName &&
+        source_spelling_is(source, syntax_first(nodes, used, at), syntax_past(nodes, used, at), "noreuse")
+}
+
 func resolve_adapted_placement(source:const SourceBytes in S, nodes:const ExprNodes in N,
     bindings:NameBindings in B, work:const NameWork in W, state:NameState in R, placement:UInt64) -> void
     where {const owner S, const owner N, owner B, const owner W, owner R} {
@@ -2865,13 +2865,16 @@ func resolve_adapted_placement(source:const SourceBytes in S, nodes:const ExprNo
     };
     resolve_owner(source, nodes, bindings, work, state, view.owner_name, state.used, true);
     if (state.diagnostic != 0:UInt8) return;
-    if (bindings[view.owner_name].kind != owned_region_binding()) {
+    val owner_kind <- bindings[view.owner_name].kind;
+    val fresh <- fresh_policy_spelling(source, nodes, state.syntax_used, view.actual_root);
+    if (owner_kind != owned_region_binding() && !(fresh && owner_kind == lexical_owner())) {
         reject_name(state, view.owner_name, unsupported_structural_owner());
         return
     };
     resolve_region_schema(source, nodes, bindings, work, state, view.schema, true);
     if (state.diagnostic == 0:UInt8) {
-        remember(bindings, placement, bindings[view.owner_name].declaration, owned_region_binding());
+        if (fresh) { remember(bindings, view.actual_root, no_node(), fresh_policy_binding()) };
+        remember(bindings, placement, bindings[view.owner_name].declaration, owner_kind);
         bindings[placement].scope <- state.scope_node;
         (bindings[placement].finalizer <- state.finalizer):void
     }
@@ -3127,6 +3130,18 @@ func resolve_sum_construction(source:const SourceBytes in S, nodes:const ExprNod
     return true
 }
 
+func resolve_reuser(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
+    work:NameWork in W, state:NameState in R, reuser:UInt64) -> void
+    where {const owner S, const owner N, owner B, owner W, owner R} {
+    if (fresh_policy_spelling(source, nodes, state.syntax_used, reuser) &&
+        lookup(source, nodes, work, reuser, 0:UInt64, state.used) == no_node() &&
+        work[reuser].module_selection == no_node()) {
+        remember(bindings, reuser, no_node(), fresh_policy_binding());
+        return
+    };
+    resolve_expression(source, nodes, bindings, work, state, reuser)
+}
+
 func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
                           work:NameWork in W, state:NameState in R, at:UInt64, managed:bool) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
@@ -3267,7 +3282,6 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
         };
         if (state.diagnostic != 0:UInt8) return;
     } else {};
-    if (generic_constructor) { (work[at].lexical_root_link <- work[state.scope_node].lexical_root_link):void };
     if (shape == PositionalConstruction || text_initializer || builder_initializer) {
         val tail <- construction.contents;
         ref first = make UInt64 { no_node() };
@@ -3328,12 +3342,12 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
         state.local_sum_input <- previous_input;
         state.inline_field_input <- previous_inline;
         if (managed && state.diagnostic == 0:UInt8) {
-            resolve_expression(source, nodes, bindings, work, state, reuser)
+            resolve_reuser(source, nodes, bindings, work, state, reuser)
         };
         return;
     } else {};
     if (managed) {
-        resolve_expression(source, nodes, bindings, work, state, reuser);
+        resolve_reuser(source, nodes, bindings, work, state, reuser);
         if (state.diagnostic != 0:UInt8) return
     };
     val body <- construction.contents;

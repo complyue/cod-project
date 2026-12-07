@@ -1,3 +1,4 @@
+using "./NameResolution.cod" fresh_policy_binding;
 using "./NameResolution.cod" LocalRuntimeState { NoLocalRuntimeState };
 using "./NativeDeclarations.cod" SuppliedView { PreparedFixedConstruction };
 using "./GenericTypes.cod" { Products, ArrayMembers, MemberFields, ImportedProductFields, TypeKeys, find_member_field, type_argument_ordinal, matches_member_application,
@@ -151,6 +152,7 @@ export data ConstructorCaseFact =
     RegionParameter { schema:UInt64, place:UInt64, } |
     RegionLocalTransfer { source:UInt64, acquisition:UInt64, } |
     ConstructionRegionOwner { acquisition:UInt64, schema:UInt64, schema_module:UInt64, } |
+    FreshRegionalRoot {} |
     RegionRootField {
         owner_site:UInt64, field:UInt64, schema_module:UInt64, value_type:DeclaredType,
         readonly:bool, stored:bool, fixed:bool, scalar_bytes:UInt64,
@@ -199,11 +201,11 @@ export data ConstructorCaseFact =
     ProductRootReceiver { formal:UInt64, } |
     ProductMemberLocal { construction:UInt64, owner_site:UInt64, } |
     LexicalProductRoot {
-        binding:UInt64, owner_site:UInt64, module:UInt64, identity:UInt64, offset:UInt64, words:UInt64, readonly:bool,
+        owner_site:UInt64, offset:UInt64, words:UInt64,
     } |
     PlacedProductMember {
         member:UInt64, owner_site:UInt64, words:UInt64, fields:UInt64,
-        first_initializer:UInt64, last_initializer:UInt64, root:UInt64, by_constructor:bool,
+        first_initializer:UInt64, last_initializer:UInt64, root:UInt64, by_constructor:bool, abstract_root:bool,
         root_ordinal:UInt64, root_offset32:UInt64, root_offset64:UInt64,
         size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64,
     } |
@@ -2628,53 +2630,26 @@ func matches_required_root_name(source:const SourceBytes in S, nodes:const ExprN
         same_name(source, nodes, binding.name, name)
 }
 
-func lexical_root_binding(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
-    work:const NameWork in W, spellings:const SourceBytes in G, spelling_used:UInt64,
-    interfaces:const ModuleInterfaces in G, published:UInt64, module:UInt64, schema_module:UInt64, schema:UInt64,
-    field:UInt64, at:UInt64, owner_site:UInt64, used:UInt64, revision:UInt64) -> UInt64
-    where {const owner S, const owner N, const owner B, const owner W, const owner G} {
-    val candidate <- work[at].lexical_root_link;
-    ref local = make LocalBindingSites {
-        binding <- no_node(); initializer <- no_node(); mode <- ReferenceLocal; declaration_const <- false
+export func bundled_reuse_type(interfaces:const ModuleInterfaces in I, published:UInt64, module:UInt64)
+    -> UInt64 where {const owner I} {
+    if (module == 0:UInt64 || module == no_node() || published > interfaces.size) return no_node();
+    val identity <- no_node();
+    for (row in 0:UInt64 .. published) {
+        if (interfaces[row:InterfaceRow].defining_module == module &&
+            interfaces[row:InterfaceRow].interface_kind == abstract_type_binding()) {
+            if (identity != no_node()) return no_node();
+            (identity <- interfaces[row:InterfaceRow].declaration):void
+        }
     };
-    ref binding = make BindingSites {
-        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
-    };
-    for (step in 0:UInt64 .. at) {
-        if (candidate >= at || names[candidate].scope != owner_site ||
-            !inspect_local_binding(nodes, revision, used, candidate, local) || local.mode != ReferenceLocal ||
-            inspect_binding(nodes, revision, used, local.binding, binding) == InvalidBindingSyntax) return no_node();
-        if (matches_required_root_name(source, nodes, spellings, spelling_used, interfaces, published,
-            module, schema_module, schema, field, binding.name, used, revision)) return candidate;
-        (candidate <- work[candidate].lexical_root_link):void
-    };
-    return no_node()
-}
-
-func find_bundled_noreuse(spellings:const SourceBytes in G, spelling_used:UInt64,
-    interfaces:const ModuleInterfaces in G, published:UInt64, reuse_module:UInt64) -> UInt64 where {const owner G} {
-    if (reuse_module == 0:UInt64) return no_node();
-    val row <- 0:UInt64;
-    val next <- 0:UInt64;
-    for (step in 0:UInt64 .. published) {
-        if (row >= published || interfaces[row:InterfaceRow].entry_count >= published - row) return no_node();
-        if (interfaces[row:InterfaceRow].defining_module == reuse_module &&
-            interfaces[row:InterfaceRow].interface_kind == record_type() &&
-            interfaces[row:InterfaceRow].name_past <= spelling_used &&
-            source_spelling_is(spellings, interfaces[row:InterfaceRow].name_first, interfaces[row:InterfaceRow].name_past,
-                "noreuse")) return interfaces[row:InterfaceRow].declaration;
-        next <- row + 1:UInt64 + interfaces[row:InterfaceRow].entry_count;
-        (row <- next):void
-    };
-    return no_node()
+    return identity
 }
 
 func prepare_lexical_product_root(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
-    work:const NameWork in W, spellings:const SourceBytes in G, spelling_used:UInt64,
+    selected:const SelectedExports in E, spellings:const SourceBytes in G, spelling_used:UInt64,
     interfaces:const ModuleInterfaces in G, published:UInt64, module:UInt64, reuse_module:UInt64,
     products:const Products in M, member_fields:const MemberFields in M, facts:ConstructorCaseFacts in F,
     at:UInt64, member:UInt64, owner_site:UInt64, used:UInt64, revision:UInt64, report:DeclaredExpressionResult in R) -> bool
-    where {const owner S, const owner N, const owner B, const owner W, const owner G, const owner M, owner F, owner R} {
+    where {const owner S, const owner N, const owner B, const owner E, const owner G, const owner M, owner F, owner R} {
     if (owner_site != names[at].scope || member >= products.size)
         return case_problem(report, at, unsupported_structural_owner());
     val required <- products[member].root_field;
@@ -2683,17 +2658,29 @@ func prepare_lexical_product_root(source:const SourceBytes in S, nodes:const Exp
         member_fields[required].target.module != reuse_module ||
         member_fields[required].target.type_kind != abstract_type_binding())
         return case_problem(report, at, unsupported_structural_owner());
-    val binding <- lexical_root_binding(source, nodes, names, work, spellings, spelling_used, interfaces, published,
-        module, products[member].root_schema_module, products[member].root_schema,
-        member_fields[required].declaration, at, owner_site, used, revision);
-    if (binding == no_node() || names[binding].runtime_state != (NoLocalRuntimeState:LocalRuntimeState))
-        return case_problem(report, at, missing_lexical_root());
-    val identity <- find_bundled_noreuse(spellings, spelling_used, interfaces, published, reuse_module);
-    if (identity == no_node()) return case_problem(report, at, unsupported_structural_owner());
+    ref syntax = make ConstructionSites {
+        requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
+        initializer <- no_node(); contents <- no_node()
+    };
+    ref view = make OwnerRootViewSites {
+        owner_name <- no_node(); schema <- no_node(); actual_root <- no_node(); required_root <- no_node()
+    };
+    inspect_construction(nodes, revision, used, at, syntax):void;
+    if (!inspect_single_owner_root_view(nodes, revision, used, syntax.placement, view) ||
+        names[view.actual_root].kind != fresh_policy_binding())
+        return case_problem(report, at, unsupported_structural_owner());
+    val required_type <- bundled_reuse_type(interfaces, published, reuse_module);
+    if (required_type == no_node() || member_fields[required].target.identity != required_type ||
+        type_module(names, selected, view.schema, module) != products[member].root_schema_module ||
+        type_identity(names, selected, view.schema) != products[member].root_schema ||
+        !matches_required_root_name(source, nodes, spellings, spelling_used, interfaces, published,
+            module, products[member].root_schema_module, products[member].root_schema,
+            member_fields[required].declaration, view.required_root, used, revision))
+        return case_problem(report, at, unsupported_structural_owner());
     facts[at] <- make LexicalProductRoot {
-        binding <- binding; owner_site <- owner_site; module <- reuse_module; identity <- identity;
-        offset <- member_fields[target].object_offset; words <- products[member].object_words;
-        readonly <- member_fields[required].readonly
+        owner_site <- owner_site;
+        offset <- member_fields[target].object_offset;
+        words <- products[member].object_words
     };
     return true
 }
@@ -3319,7 +3306,6 @@ func unsupported_bits_construction() -> UInt8 { return 149:UInt8 }
 func wrong_construction_type() -> UInt8 { return 150:UInt8 }
 func unknown_inline_field() -> UInt8 { return 151:UInt8 }
 func unknown_region_root() -> UInt8 { return 176:UInt8 }
-func missing_lexical_root() -> UInt8 { return 236:UInt8 }
 func repeated_placement_field() -> UInt8 { return 234:UInt8 }
 
 func read_inline_field_type(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -4067,12 +4053,11 @@ func prepare_reference_record(source:const SourceBytes in S, nodes:const ExprNod
     return case_problem(report, at, unsupported_bits_construction())
 }
 
-func published_product_member_field(source:const SourceBytes in S, nodes:const ExprNodes in N,
+export func published_recipe_field(source:const SourceBytes in S, nodes:const ExprNodes in N,
     spellings:const SourceBytes in G, spelling_used:UInt64, interfaces:const ModuleInterfaces in G,
-    published:UInt64, header:UInt64, products:const Products in M, fields:const MemberFields in M,
-    member:UInt64, selector:UInt64, used:UInt64) -> UInt64
-    where {const owner S, const owner N, const owner G, const owner M} {
-    if (header >= published || interfaces[header:InterfaceRow].interface_kind != generic_product_interface() ||
+    published:UInt64, header:UInt64, selector:UInt64, used:UInt64) -> UInt64
+    where {const owner S, const owner N, const owner G} {
+    if (published > interfaces.size || header >= published || interfaces[header:InterfaceRow].interface_kind != generic_product_interface() ||
         interfaces[header:InterfaceRow].entry_count >= published - header || spelling_used > spellings.size)
         return no_node();
     val first <- syntax_first(nodes, used, selector);
@@ -4086,16 +4071,24 @@ func published_product_member_field(source:const SourceBytes in S, nodes:const E
                 start <- interfaces[row:InterfaceRow].name_first;
                 end <- interfaces[row:InterfaceRow].name_past;
                 if (start >= end || end > spelling_used) return no_node();
-                if (same_bytes(source, first, past, spellings, start, end)) {
-                    if (interfaces[row:InterfaceRow].defining_module != products[member].module)
-                        return no_node();
-                    return find_member_field(fields, products[member].first_field, interfaces[row:InterfaceRow].declaration)
-                }
+                if (same_bytes(source, first, past, spellings, start, end)) return row
             };
             _ -> {}
         }
     };
     return no_node()
+}
+
+func published_product_member_field(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    spellings:const SourceBytes in G, spelling_used:UInt64, interfaces:const ModuleInterfaces in G,
+    published:UInt64, header:UInt64, products:const Products in M, fields:const MemberFields in M,
+    member:UInt64, selector:UInt64, used:UInt64) -> UInt64
+    where {const owner S, const owner N, const owner G, const owner M} {
+    val row <- published_recipe_field(source, nodes, spellings, spelling_used, interfaces, published,
+        header, selector, used);
+    if (row == no_node() || interfaces[row:InterfaceRow].defining_module != products[member].module)
+        return no_node();
+    return find_member_field(fields, products[member].first_field, interfaces[row:InterfaceRow].declaration)
 }
 
 func remember_product_member_initializer(facts:ConstructorCaseFacts in F, fields:const MemberFields in M,
@@ -4170,7 +4163,7 @@ func prepare_product_root(source:const SourceBytes in S, nodes:const ExprNodes i
     selected:const SelectedExports in E, work:const NameWork in W, facts:ConstructorCaseFacts in F,
     spellings:const SourceBytes in G, spelling_used:UInt64, interfaces:const ModuleInterfaces in G, published:UInt64,
     member_fields:const MemberFields in M, placement:UInt64, owner_site:UInt64,
-    schema_module:UInt64, required_schema:UInt64, root_field:UInt64, module:UInt64, used:UInt64, revision:UInt64,
+    schema_module:UInt64, required_schema:UInt64, root_field:UInt64, module:UInt64, reuse_module:UInt64, used:UInt64, revision:UInt64,
     niladic:bool, report:DeclaredExpressionResult in R) -> bool
     where {const owner S, const owner N, const owner B, const owner E, const owner W, owner F, const owner G, const owner M, owner R} {
     ref view = make OwnerRootViewSites {
@@ -4190,6 +4183,15 @@ func prepare_product_root(source:const SourceBytes in S, nodes:const ExprNodes i
         if (names[placement].declaration != owner_site ||
             (!niladic && !(case facts[owner_site] of { ConstructionRegionOwner -> true; _ -> false })))
             return case_problem(report, placement, unsupported_bits_construction())
+    };
+    if (adapted && names[view.actual_root].kind == fresh_policy_binding()) {
+        val required_type <- bundled_reuse_type(interfaces, published, reuse_module);
+        if (required_type == no_node() || member_fields[root_field].target.module != reuse_module ||
+            member_fields[root_field].target.type_kind != abstract_type_binding() ||
+            member_fields[root_field].target.identity != required_type)
+            return case_problem(report, view.actual_root, unsupported_structural_owner());
+        facts[placement] <- make FreshRegionalRoot;
+        return true
     };
     val actual_schema <- case facts[owner_site] of {
         RegionLocalAcquisition { val schema <-, val schema_module <-, } | schema_module == 0:UInt64 -> schema;
@@ -4214,9 +4216,20 @@ func prepare_product_root(source:const SourceBytes in S, nodes:const ExprNodes i
         return case_problem(report, root_site, unsupported_bits_construction());
     val actual_module <- if (actual_type.defining_module == 0:UInt64) { module } else { (actual_type.defining_module) };
     val readonly <- member_fields[root_field].readonly;
-    if (actual_type.kind != member_fields[root_field].target.type_kind || actual_module != member_fields[root_field].target.module ||
-        actual_type.identity != member_fields[root_field].target.identity ||
-        (!readonly && actual_readonly)) return case_problem(report, root_site, unsupported_bits_construction());
+    val same_type <- actual_type.kind == member_fields[root_field].target.type_kind &&
+        actual_module == member_fields[root_field].target.module && actual_type.identity == member_fields[root_field].target.identity;
+    if (!same_type) {
+        const ref required = make DeclaredType {
+            kind <- member_fields[root_field].target.type_kind;
+            defining_module <- member_fields[root_field].target.module;
+            identity <- member_fields[root_field].target.identity
+        };
+        if (!adapted || required.defining_module != reuse_module ||
+            required.identity != bundled_reuse_type(interfaces, published, reuse_module) ||
+            !direct_record_conformance(nodes, names, selected, interfaces, published, actual_type, required, used, revision))
+            return case_problem(report, root_site, unsupported_structural_owner())
+    };
+    if (!readonly && actual_readonly) return case_problem(report, root_site, unsupported_structural_owner());
     facts[placement] <- make RegionRootField {
         owner_site <- owner_site; field <- actual; schema_module <- 0:UInt64; value_type <- actual_type;
         readonly <- readonly; stored <- true; fixed <- formal_binding_is_fixed(nodes, revision, used, actual); scalar_bytes <- 0:UInt64
@@ -4226,7 +4239,7 @@ func prepare_product_root(source:const SourceBytes in S, nodes:const ExprNodes i
 
 func prepare_placed_product_member(source:const SourceBytes in S, nodes:const ExprNodes in N,
     names:const NameBindings in B, selected:const SelectedExports in E, work:const NameWork in W, products:const Products in M,
-    arrays:const ArrayMembers in M, member_fields:const MemberFields in M, module:UInt64,
+    arrays:const ArrayMembers in M, member_fields:const MemberFields in M, module:UInt64, reuse_module:UInt64,
     spellings:const SourceBytes in G, spelling_used:UInt64, interfaces:const ModuleInterfaces in G, published:UInt64,
     aggregate:const AggregateFacts in A, views:const SuppliedViews in V, imported_fields:const ImportedProductFields in M,
     facts:ConstructorCaseFacts in F, at:UInt64, member:UInt64, owner_site:UInt64, used:UInt64,
@@ -4261,18 +4274,20 @@ func prepare_placed_product_member(source:const SourceBytes in S, nodes:const Ex
     val root_ordinal <- no_node();
     val root_offset32 <- no_node();
     val root_offset64 <- no_node();
+    val abstract_root <- false;
     val words <- products[member].object_words;
     if (products[member].root_schema != no_node()) {
         (root <- syntax.placement):void;
         if (!prepare_product_root(source, nodes, names, selected, work, facts, spellings, spelling_used, interfaces, published,
             member_fields, root, owner_site, products[member].root_schema_module, products[member].root_schema,
-            products[member].root_field, module, used, revision, niladic, report)) return false;
+            products[member].root_field, module, reuse_module, used, revision, niladic, report)) return false;
         if (root_member != no_node()) {
             (root_ordinal <- member_fields[root_member].ordinal):void
         };
         val layout_field <- if (root_member == no_node()) { (products[member].root_field) } else { root_member };
         root_offset32 <- member_fields[layout_field].backed.offset32;
-        (root_offset64 <- member_fields[layout_field].backed.offset64):void
+        (root_offset64 <- member_fields[layout_field].backed.offset64):void;
+        (abstract_root <- member_fields[products[member].root_field].target.type_kind == abstract_type_binding()):void
     };
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
     ref assignment = make AssignmentSites { destination <- no_node(); input <- no_node(); operator_at <- 0:UInt64 };
@@ -4291,7 +4306,7 @@ func prepare_placed_product_member(source:const SourceBytes in S, nodes:const Ex
             facts[at] <- make PlacedProductMember {
                 member <- member; owner_site <- owner_site; words <- words;
                 fields <- products[member].field_count; first_initializer <- first; last_initializer <- last;
-                root <- root; root_ordinal <- root_ordinal; by_constructor <- niladic;
+                root <- root; root_ordinal <- root_ordinal; by_constructor <- niladic; abstract_root <- abstract_root;
                 root_offset32 <- root_offset32; root_offset64 <- root_offset64;
                 size32 <- products[member].backed.size32; align32 <- products[member].backed.align32;
                 size64 <- products[member].backed.size64; align64 <- products[member].backed.align64
@@ -5404,18 +5419,18 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
             };
             PreparedGenericConstruction { val member <-, val owner_site <-, val capture_root <-, } | capture_root -> {
                 if (owner_site == names[at].scope) {
-                    if (!prepare_lexical_product_root(source, nodes, names, work, spellings, spelling_used,
+                    if (!prepare_lexical_product_root(source, nodes, names, selected, spellings, spelling_used,
                         interfaces, published, module, reuse_module, products, member_fields, facts,
                         at, member, owner_site, used, revision, report)) return false
                 } else {
-                    if (!prepare_placed_product_member(source, nodes, names, selected, work, products, arrays, member_fields, module,
+                    if (!prepare_placed_product_member(source, nodes, names, selected, work, products, arrays, member_fields, module, reuse_module,
                         spellings, spelling_used, interfaces, published, aggregate, views, imported_fields, facts,
                         at, member, owner_site, used, revision, true, report)) return false
                 };
                 if (first == no_node()) { (first <- at):void }
             };
             BoundPlacedMemberInitializer { val member <-, val owner_site <-, } -> {
-                if (!prepare_placed_product_member(source, nodes, names, selected, work, products, arrays, member_fields, module,
+                if (!prepare_placed_product_member(source, nodes, names, selected, work, products, arrays, member_fields, module, reuse_module,
                     spellings, spelling_used, interfaces, published, aggregate, views, imported_fields, facts,
                     at, member, owner_site, used, revision, false, report)) return false;
                 if (first == no_node()) { (first <- at):void }

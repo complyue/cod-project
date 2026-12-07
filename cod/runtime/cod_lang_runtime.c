@@ -335,7 +335,7 @@ static void release_lexical_extent(void *allocation) {
 struct cod_host_region {
     cod_region_storage storage;
     size_t page_size;
-    const cod_lang_manager_scope *current_manager;
+    cod_lang_manager_selection current_manager;
 };
 
 #if defined(MAP_ANONYMOUS)
@@ -524,7 +524,7 @@ static uint64_t acquire_file_region(const char *hint, uint64_t capacity_hint, si
     builder->region.backing.storage = (cod_region_storage){
         base, length, 0, grow_file_region, close_file_region, 0
     };
-    builder->region.backing.current_manager = NULL;
+    builder->region.backing.current_manager = (cod_lang_manager_selection){0};
     *result = &builder->region.backing.storage;
     return 0;
 }
@@ -546,7 +546,7 @@ void *cod_lang_region_acquire(uint64_t capacity) {
     }
     region->storage = (cod_region_storage){bytes, (size_t)capacity, 0, activate_region_pages, close_host_region, 0};
     region->page_size = (size_t)page_size;
-    region->current_manager = NULL;
+    region->current_manager = (cod_lang_manager_selection){0};
     return &region->storage;
 #else
     struct cod_host_region *region = calloc(1, sizeof(*region));
@@ -595,7 +595,7 @@ uint64_t cod_lang_region_acquire_growable(uint64_t capacity_hint, uint64_t max_c
         base, length, 0, grow_region_pages, close_host_region, 0
     };
     region->backing.page_size = page_size;
-    region->backing.current_manager = NULL;
+    region->backing.current_manager = (cod_lang_manager_selection){0};
     region->limit = max_capacity == COD_RUNTIME_REGION_NO_LIMIT ? (size_t)PTRDIFF_MAX : (size_t)max_capacity;
     *result = &region->backing.storage;
     return 0;
@@ -1109,7 +1109,7 @@ void *cod_lang_region_address(void *owner, uint64_t offset, uint64_t bytes) {
     return resolve_region_storage(owner, offset, bytes);
 }
 
-const cod_lang_manager_scope *cod_lang_region_current_manager(void *owner) {
+const cod_lang_manager_selection *cod_lang_region_current_manager(void *owner) {
     const cod_region_storage *storage = owner;
     if (!storage || !storage->graph_ptr_bits) return NULL;
 #if defined(MAP_ANONYMOUS)
@@ -1119,17 +1119,19 @@ const cod_lang_manager_scope *cod_lang_region_current_manager(void *owner) {
 #endif
     ) return NULL;
 #endif
-    return ((struct cod_host_region *)owner)->current_manager;
+    const cod_lang_manager_selection *selection = &((struct cod_host_region *)owner)->current_manager;
+    return selection->discriminator ? selection : NULL;
 }
 
-void cod_lang_region_push_manager(void *owner, cod_lang_manager_scope *scope, uint64_t locator, uint64_t discriminator) {
+void cod_lang_region_install_manager(void *owner, cod_lang_manager_selection *saved,
+                                     uint64_t locator, uint64_t discriminator) {
     struct cod_host_region *region = owner;
-    *scope = (cod_lang_manager_scope){region->current_manager, locator, discriminator};
-    region->current_manager = scope;
+    *saved = region->current_manager;
+    region->current_manager = (cod_lang_manager_selection){locator, discriminator};
 }
 
-void cod_lang_region_pop_manager(void *owner, const cod_lang_manager_scope *scope) {
-    ((struct cod_host_region *)owner)->current_manager = scope->previous;
+void cod_lang_region_restore_manager(void *owner, const cod_lang_manager_selection *saved) {
+    ((struct cod_host_region *)owner)->current_manager = *saved;
 }
 
 uint64_t cod_lang_region_remaining(const void *owner) {

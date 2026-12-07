@@ -1,6 +1,6 @@
 using "./../graph/ModuleExportStorage.cod" ordinary_value_family_interface;
 using "./../graph/ModuleExportStorage.cod" BackedLayout;
-using "./NameResolution.cod" { is_array_construction, selector_abstraction, source_call_scalar };
+using "./NameResolution.cod" { is_array_construction, selector_abstraction, source_call_scalar, fresh_policy_binding };
 using "./../syntax/Lexer.cod" source_spelling_is;
 using "./../syntax/ParserStorage.cod" inspect_managed_construction;
 using "./../graph/ModuleExportStorage.cod" ExportRow;
@@ -2704,7 +2704,7 @@ func bind_array_construction_inputs(nodes:const ExprNodes in N, names:const Name
 func prepare_ordinary_array_construction(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, contracts:const ModuleInterfaces in C, published:UInt64,
     aggregate:const AggregateFacts in A, work:const NameWork in W, views:SuppliedViews in V,
-    at:UInt64, used:UInt64, revision:UInt64, inputs:const ArrayConstructionInputs in S,
+    at:UInt64, used:UInt64, revision:UInt64, inputs:const ArrayConstructionInputs in S, reuser:UInt64,
     report:NativeDeclarationResult in R) -> bool
     where {const owner N, const owner B, const owner E, const owner C, const owner A, const owner W,
            owner V, const owner S, owner R} {
@@ -2756,7 +2756,7 @@ func prepare_ordinary_array_construction(nodes:const ExprNodes in N, names:const
         c_record <- kind == record_type() && declared_c_layout(aggregate, contracts, published, element_module, element_identity);
         index_module <- index.defining_module;
         index_identity <- index.identity;
-        index_backing <- index.backing; reuser <- no_node(); claim <- no_node();
+        index_backing <- index.backing; reuser <- reuser; claim <- no_node();
         generic_claim <- false
     };
     return true
@@ -2854,7 +2854,8 @@ func prepare_source_array_construction(nodes:const ExprNodes in N, names:const N
     if (!bind_array_construction_inputs(nodes, names, at, used, revision, construction, inputs, report))
         return false;
     val requested <- inputs.requested;
-    if (reuser != no_node()) {
+    val fresh <- reuser != no_node() && names[reuser].kind == fresh_policy_binding();
+    if (reuser != no_node() && !fresh) {
         val claim <- managed_vector_claim(views, used - 1:UInt64);
         if (claim == no_node() || !array_application_binding(names[requested].kind)) {
             reject_declaration(report, reuser, unsupported_ordinary_construction());
@@ -2867,11 +2868,13 @@ func prepare_source_array_construction(nodes:const ExprNodes in N, names:const N
         return true
     };
     if (array_application_binding(names[requested].kind)) {
-        (views[at] <- make PendingArrayConstruction { inputs <- inputs }):void;
+        if (fresh) {
+            (views[at] <- make PendingManagedArrayConstruction { inputs <- inputs; reuser <- reuser; claim <- no_node() }):void
+        } else { (views[at] <- make PendingArrayConstruction { inputs <- inputs }):void };
         return true
     };
     return prepare_ordinary_array_construction(nodes, names, selected, contracts, published,
-        aggregate, work, views, at, used, revision, inputs, report)
+        aggregate, work, views, at, used, revision, inputs, reuser, report)
 }
 
 func inspect_array_source(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,

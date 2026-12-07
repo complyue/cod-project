@@ -1494,23 +1494,23 @@ static bool cod_llvm_construct_region(cod_llvm_construction *state, cod_llvm_com
       cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, scope, state->word, ""));
       return true;
     }
-    case COD_LLVM_MANAGER_PUSH: {
+    case COD_LLVM_MANAGER_INSTALL: {
       if (a >= slots || b >= slots || c >= slots || d >= slots) return false;
-      LLVMValueRef scope = cod_llvm_allocate_words(state, 3);
+      LLVMValueRef saved = cod_llvm_allocate_words(state, 2);
       LLVMTypeRef types[] = {state->pointer, state->pointer, state->word, state->word};
       LLVMValueRef args[] = {
-        cod_llvm_read_address(state, b), scope, cod_llvm_read_word(state, c), cod_llvm_read_word(state, d)
+        cod_llvm_read_address(state, b), saved, cod_llvm_read_word(state, c), cod_llvm_read_word(state, d)
       };
-      cod_llvm_runtime_call(state, "cod_lang_region_push_manager",
+      cod_llvm_runtime_call(state, "cod_lang_region_install_manager",
                             LLVMVoidTypeInContext(state->session->context), types, args, 4);
-      cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, scope, state->word, ""));
+      cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, saved, state->word, ""));
       return true;
     }
-    case COD_LLVM_MANAGER_POP: {
+    case COD_LLVM_MANAGER_RESTORE: {
       if (a >= slots || b >= slots || c || d) return false;
       LLVMTypeRef types[] = {state->pointer, state->pointer};
       LLVMValueRef args[] = {cod_llvm_read_address(state, a), cod_llvm_read_address(state, b)};
-      cod_llvm_runtime_call(state, "cod_lang_region_pop_manager",
+      cod_llvm_runtime_call(state, "cod_lang_region_restore_manager",
                             LLVMVoidTypeInContext(state->session->context), types, args, 2);
       return true;
     }
@@ -1874,8 +1874,8 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
     case COD_LLVM_REGION_RELEASE:
     case COD_LLVM_REGION_LOCATOR:
     case COD_LLVM_MANAGER_CURRENT:
-    case COD_LLVM_MANAGER_PUSH:
-    case COD_LLVM_MANAGER_POP:
+    case COD_LLVM_MANAGER_INSTALL:
+    case COD_LLVM_MANAGER_RESTORE:
     case COD_LLVM_LEXICAL_SPAN_RESERVE:
     case COD_LLVM_LEXICAL_SPAN_ADDRESS:
     case COD_LLVM_LEXICAL_SPAN_RELEASE:

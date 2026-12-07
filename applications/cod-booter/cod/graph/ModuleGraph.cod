@@ -1,4 +1,3 @@
-using "cod/lang" noreuse;
 using "reuse/vector" vector;
 using "./../object/NativeCommands.cod" { dbmr_shape, dbmr_definition, dbmr_field, dbmr_member, concrete_type_word, word_constant };
 using "./ModuleExportStorage.cod" { BackedLayout, enum_type, generic_callable_interface, scalar_need_interface, shallow_array_spare_interface, ordinary_value_family_interface, InterfacePayload { ScalarIncomingNeed } };
@@ -7,7 +6,7 @@ using "./../semantics/NameResolution.cod" named_value_export;
 using "./../semantics/OperandChecking.cod" { ordinary_value_family_rows, append_ordinary_value_families, bind_recipe_family_uses };
 using "./../semantics/OperandChecking.cod" { operand_has_omitted_result };
 using "./ModuleExportStorage.cod" ExportRow;
-using "./../Deque" { deque, push_back, pop_back };
+using "./../Deque" { QueueStore, deque, push_back, pop_back };
 using "std:text-storage" { utf8_size, utf8_byte };
 using "./../NativeProviderLayout.cod" { ProviderLayout, ProviderLayoutException };
 using "./../providers" {
@@ -1949,8 +1948,7 @@ data HostCallSite {
 array HostCallSites[UInt64]:HostCallSite;
 
 func close_host_requirements(calls:HostCallSites in C, used:UInt64) -> void where {owner C} {
-    ref reuser = make noreuse {};
-    ref pending = make deque[UInt64]();
+    ref pending = make deque[UInt64]() in (here:QueueStore { noreuse as reuser });
     for (at in 0:UInt64 .. used) {
         if (calls[at].requirement != no_node()) { push_back(pending, at) }
     };
@@ -1985,8 +1983,7 @@ func close_host_requirements(calls:HostCallSites in C, used:UInt64) -> void wher
 func enter_required_calls(calls:HostCallSites in C, facts:const OperandFacts in F, root:UInt64,
     used:UInt64) -> void where {owner C, const owner F} {
     if (calls[root].requirement == no_node()) return;
-    ref reuser = make noreuse {};
-    ref pending = make deque[UInt64]();
+    ref pending = make deque[UInt64]() in (here:QueueStore { noreuse as reuser });
     calls[root].entered <- true;
     push_back(pending, root);
     val edge <- no_node();
@@ -3294,7 +3291,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         (interfaces <- publish_callable_views(staged, export_uses, callable_uses, named_count, export_count,
             publication.module_identity, revision, native, staged_interfaces, interfaces)):void
     };
-    if (interfaces != no_node() && (workspace.bundled_managed_vector || workspace.reuse_module == publication.module_identity)) {
+    if (interfaces != no_node() && workspace.bundled_managed_vector) {
         reserve_interfaces(staged_interfaces, interfaces, interfaces + 1:UInt64);
         (interfaces <- append_shallow_spare_interface(source, nodes, names, work, facts, staged_interfaces,
             interfaces, used, revision, publication.module_identity, object_base)):void
@@ -3406,7 +3403,7 @@ proc reserve_generic_entries(objects:ObjectPublications in G, needed:UInt64) -> 
         key <- make GenericMethodKey {
             interface_row <- no_node(); argument_first <- 0:UInt64; argument_past <- 0:UInt64
         };
-        ordinal <- no_node(); allocation <- no_node(); fields_first <- 0:UInt64; fields_past <- 0:UInt64;
+        ordinal <- no_node(); allocation <- no_node(); may_use_incoming_policy <- true; fields_first <- 0:UInt64; fields_past <- 0:UInt64;
         claims_first <- 0:UInt64; claims_past <- 0:UInt64
     };
     ref next = make GenericMethodEntries(growth_capacity(capacity, needed), empty) in G;
@@ -3455,6 +3452,7 @@ func copy_generic_units(bodies:const GenericObjectBodies in F, staged:const Nati
         methods[published].key.argument_past <- argument_first + bodies[at].method.key.argument_past;
         methods[published].ordinal <- bodies[at].method.ordinal;
         methods[published].allocation <- bodies[at].method.allocation;
+        methods[published].may_use_incoming_policy <- bodies[at].method.may_use_incoming_policy;
         methods[published].fields_first <- field_next;
         for (field in bodies[at].method.fields_first .. bodies[at].method.fields_past) {
             case operations[field] of {
@@ -3977,7 +3975,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
         });
         ref work = make NameWork(parsed_tree.used, make NameWorkSlot {
             receiver_import <- NoReceiverCallables;
-            effect_prefix <- no_node(); lexical_root_link <- no_node();
+            effect_prefix <- no_node();
             case_schema_prepared <- false; declaring_sum <- no_node();
             enclosing_case_arm <- no_node(); membership_guard <- no_node(); arm_case <- no_node();
             sum_loan_formals <- false; value_product_signature <- false; published_extent_function <- false;
@@ -4031,7 +4029,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             inherited_claims_first <- no_node(); inherited_claims_past <- no_node();
             imported_arithmetic <- (no_node()):InterfaceRow;
             arithmetic_left_kind <- 0:UInt8; arithmetic_right_kind <- 0:UInt8; arithmetic_argument_kind <- 0:UInt8;
-            generic_operand <- NoGenericOperand;
+            generic_operand <- NoGenericOperand; may_use_incoming_policy <- true;
             allocation_owner <- no_node(); here_owner <- no_node();
             owner_requirement <- NoOwnerRequirement; owner_chain <- no_node(); owner_use_next <- no_node();
             passes_owner <- 0:UInt8;
@@ -4098,11 +4096,11 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
                     key <- make GenericMethodKey {
                         interface_row <- no_node(); argument_first <- 0:UInt64; argument_past <- 0:UInt64
                     };
-                    ordinal <- no_node(); allocation <- no_node(); fields_first <- 0:UInt64; fields_past <- 0:UInt64;
+                    ordinal <- no_node(); allocation <- no_node(); may_use_incoming_policy <- true; fields_first <- 0:UInt64; fields_past <- 0:UInt64;
                     claims_first <- 0:UInt64; claims_past <- 0:UInt64
                 };
                 body <- make GenericBodyPlan {
-                    allocation <- no_node(); first_operation <- 0:UInt64; past_operation <- 0:UInt64;
+                    allocation <- no_node(); may_use_incoming_policy <- true; first_operation <- 0:UInt64; past_operation <- 0:UInt64;
                     formals <- 0:UInt64; slots <- 0:UInt64; placements <- 0:UInt64; fields_past <- 0:UInt64; storage_role <- no_node(); emit_operations <- true; fitted_result <- false; has_here <- false
                 };
                 valid <- false

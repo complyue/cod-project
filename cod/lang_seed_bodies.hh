@@ -1179,7 +1179,11 @@ class BodyExtraction {
 
   size_t specialize(size_t base, std::span<const Type> patterns, std::span<const Type> actuals, const Location &at) {
     const auto &source = declarations_.method(base);
-    auto arguments = declarations_.infer_direct_types(source, patterns, actuals, at);
+    return specialize_arguments(base, declarations_.infer_direct_types(source, patterns, actuals, at), at);
+  }
+
+  size_t specialize_arguments(size_t base, std::vector<Type> arguments, const Location &at) {
+    const auto &source = declarations_.method(base);
     for (const auto &[ordinal, bound] : source.type_bounds) {
       const auto required = nominal_layouts_.resolve(Declarations::apply_direct_types(source, bound, arguments), at);
       if (!declarations_.declarations_.conforms_to(arguments[ordinal], required))
@@ -2597,7 +2601,10 @@ class BodyExtraction {
       const bool fitted_result_transport = ordinary_borrow && ordinary_loan_callable(*method_) &&
           method_->result.fitted_extent();
       const bool initializer_record = ordinary_borrow && method_->product_initializer && reference_product(declarations(), type);
-      if ((initializer_record || ((ordinary_loan_transport || fitted_result_transport) && type.kind == Type::product) ||
+      const bool nullable_record_loan = method_ && type.kind == Type::product && mode == ArgumentMode::borrowed_ptr &&
+          !parameter.owner.empty() && !parameter.selects_caller_place() && transports_ordinary_loan(declarations(), *method_);
+      if ((initializer_record || nullable_record_loan ||
+           ((ordinary_loan_transport || fitted_result_transport) && type.kind == Type::product) ||
            (ordinary_borrow && !slot && type.kind == Type::array && ordinary_loan_callable(*method_))) &&
           owner_placement(owner) == OwnerPlacement::region)
         body_.instance.frame.inputs.back().regional_loan_owner = owner;
@@ -3765,10 +3772,21 @@ class BodyExtraction {
           })) return false;
       for (size_t i = 1; i < formals.size(); ++i) {
         const auto mode = argument_mode(formals[i]);
-        if ((mode != ArgumentMode::value || !scalar_type(method.parameters[i])) &&
-            (mode != ArgumentMode::borrowed_ref || !formals[i].read_only || !text_type(method.parameters[i]))) return false;
+        const auto &type = method.parameters[i];
+        if ((mode != ArgumentMode::value || (!scalar_type(type) && !Declarations::method_type_parameter(method, type))) &&
+            (mode != ArgumentMode::borrowed_ref || !formals[i].read_only || !text_type(type))) return false;
       }
       return true;
+    }
+
+    static bool uses_mode_receiver_matching(const Declarations &declarations, std::span<const size_t> candidates) {
+      const auto &program = declarations.declarations_;
+      return std::ranges::any_of(candidates, [&](size_t id) {
+        const auto &method = declarations.method(id);
+        return !fixed_overload_inputs(program, method, method);
+      }) && std::ranges::all_of(candidates, [&](size_t id) {
+        return nominal_receiver_overload(program, declarations.method(id));
+      });
     }
 
     static std::vector<size_t> overload_candidates(const Declarations &declarations, const Expression &expr,
@@ -3791,16 +3809,12 @@ class BodyExtraction {
       }
       if (candidates.empty())
         fail(expr.at, "no method with the written arity for " + overload_name(expr, definition(family.methods.front())));
-      const bool generic_receiver = admits_mode_patterns && std::ranges::any_of(candidates, [&](size_t id) {
-        const auto &method = definition(id);
-        return !method.type_parameters.empty() && nominal_receiver_overload(declarations.declarations_, method);
-      });
-      for (const auto id : candidates) {
-        const auto &method = definition(id);
-        expect(fixed_overload_inputs(declarations.declarations_, method, method) ||
-               (generic_receiver && nominal_receiver_overload(declarations.declarations_, method)), expr.at,
-               "seed needs fixed ordinary overload inputs");
-      }
+      if (!(admits_mode_patterns && uses_mode_receiver_matching(declarations, candidates)))
+        for (const auto id : candidates) {
+          const auto &method = definition(id);
+          expect(fixed_overload_inputs(declarations.declarations_, method, method), expr.at,
+                 "seed needs fixed ordinary overload inputs");
+        }
       return candidates;
     }
 
@@ -3831,22 +3845,67 @@ class BodyExtraction {
     };
 
     size_t select_mode_receiver(const Expression &expr, std::span<const size_t> candidates,
-                                const std::vector<Type> &actuals, const CallNumerals &numerals) {
-      auto &declarations = extraction_.declarations_;
-      std::optional<size_t> selected;
+                                std::vector<const CheckedOperation *> &operands,
+                                const CheckedOperation *prepared_first) {
+      const auto &declarations = extraction_.declarations_;
+      const auto &actual = prepared_first ? *prepared_first
+          : ordinary_operand(*expr.children.front(), OperandUse::ordinary_argument);
+      operands.resize(expr.children.size());
+      operands.front() = &actual;
+      struct ReceiverCandidate {
+        size_t id;
+        CheckedMethod signature;
+        std::vector<Type> arguments;
+      };
+      std::vector<ReceiverCandidate> applicable;
       for (const auto id : candidates) {
         const auto &method = declarations.method(id);
-        if (!nominal_receiver_overload(declarations.declarations_, method))
-          implementation_gap(expr.at, "mixed nominal receiver overload signatures");
-        if (!declarations.matches_mode_receiver(method, actuals.front())) continue;
-        auto closed = actuals;
-        closed.front() = method.parameters.front();
-        if (!matches_fixed_inputs(declarations.declarations_, method, closed, true, &expr, &numerals)) continue;
-        if (selected) implementation_gap(expr.at, "overlapping nominal receiver overloads");
-        selected = id;
+        if (!actual.view || (actual.read_only && !method.input_parameters().front().read_only)) continue;
+        auto arguments = declarations.mode_receiver_arguments(method, actual.type);
+        if (!arguments) continue;
+        auto signature = method;
+        signature.parameters.front() = actual.type;
+        for (size_t i = 1; i < signature.parameters.size(); ++i) {
+          auto &formal = signature.parameters[i];
+          formal = Declarations::apply_direct_types(method, formal, *arguments);
+          formal.element_mode = ElementMode::unspecified;
+          if (argument_mode(signature.input_parameters()[i]) == ArgumentMode::value && !scalar_type(formal))
+            implementation_gap(expr.at, "a nonscalar value in a nominal receiver overload");
+        }
+        applicable.push_back({id, std::move(signature), std::move(*arguments)});
       }
-      if (!selected) fail(expr.at, "no applicable method for " + overload_name(expr, declarations.method(candidates.front())));
-      return *selected;
+      const auto no_match = [&] {
+        fail(expr.at, "no applicable method for " + overload_name(expr, declarations.method(candidates.front())));
+      };
+      if (applicable.empty()) no_match();
+      std::vector<Type> types(expr.children.size());
+      types.front() = actual.type;
+      CallNumerals numerals;
+      for (size_t i = 1; i < expr.children.size(); ++i) {
+        const auto &source = *expr.children[i];
+        if (std::ranges::any_of(applicable, [&](const ReceiverCandidate &candidate) {
+              return numeric_literal_type(candidate.signature.parameters[i]) &&
+                  argument_mode(candidate.signature.input_parameters()[i]) == ArgumentMode::value;
+            })) {
+          if (const auto numeral = bare_numeral(source)) {
+            numerals.emplace(i, *numeral);
+            continue;
+          }
+        }
+        const auto &operand = ordinary_operand(source, OperandUse::ordinary_argument);
+        operands[i] = &operand;
+        types[i] = operand.type;
+      }
+      std::erase_if(applicable, [&](const ReceiverCandidate &candidate) {
+        return !matches_fixed_inputs(declarations.declarations_, candidate.signature, types, true, &expr, &numerals);
+      });
+      if (applicable.empty()) no_match();
+      if (applicable.size() != 1) implementation_gap(expr.at, "overlapping nominal receiver overloads");
+      auto &selected = applicable.front();
+      for (const auto &[i, numeral] : numerals)
+        operands[i] = &remember(*expr.children[i], prepared_numeral(*expr.children[i], numeral, selected.signature.parameters[i]));
+      return selected.arguments.empty() ? selected.id
+          : extraction_.specialize_arguments(selected.id, std::move(selected.arguments), expr.at);
     }
 
     size_t select_supplied_overload(const Expression &expr, const CheckedFamily &family,
@@ -3926,8 +3985,12 @@ class BodyExtraction {
     size_t select_overload(const Expression &expr, const CheckedFamily &family,
                            std::vector<const CheckedOperation *> &operands,
                            const CheckedOperation *prepared_first, const CheckedOperation &binding,
-                           std::optional<SelectorOverload> &dispatch) {
+                           std::optional<SelectorOverload> &dispatch, bool &selected_nominal_receiver) {
       auto candidates = overload_candidates(extraction_.declarations_, expr, family, true);
+      if (uses_mode_receiver_matching(extraction_.declarations_, candidates)) {
+        selected_nominal_receiver = true;
+        return select_mode_receiver(expr, candidates, operands, prepared_first);
+      }
       // Common preparation makes the same view/access checks apply to every
       // candidate. Select from the types of the ordered, already extracted operands.
       std::vector<Type> types;
@@ -3962,17 +4025,6 @@ class BodyExtraction {
         const auto &arg = ordinary_operand(source, OperandUse::ordinary_argument);
         operands[i] = &arg;
         types[i] = arg.type;
-      }
-      if (std::ranges::any_of(candidates, [&](size_t id) {
-        const auto &method = extraction_.method(id);
-        return !method.type_parameters.empty() && nominal_receiver_overload(declarations(), method);
-      })) {
-        if (!literal_arrays.empty()) implementation_gap(expr.at, "static array literal in a mode receiver overload");
-        const auto selected = select_mode_receiver(expr, candidates, types, numerals);
-        const auto &method = extraction_.method(selected);
-        for (const auto &[i, numeral] : numerals)
-          operands[i] = &remember(*expr.children[i], prepared_numeral(*expr.children[i], numeral, method.parameters[i]));
-        return selected;
       }
       const auto &selectors = declarations().selector_abstractions;
       std::optional<size_t> axis;
@@ -4809,12 +4861,13 @@ class BodyExtraction {
         return explicit_text_transfer(expr, target, selected);
       }
       std::optional<SelectorOverload> selector_overload;
+      bool selected_nominal_receiver = false;
       auto method_id = operator_method ? *operator_method : selected->methods.size() == 1 ? selected->methods.front() :
           expr.has_here_body() ? select_supplied_overload(expr, *selected, operands) :
-          select_overload(expr, *selected, operands, prepared_first, op, selector_overload);
+          select_overload(expr, *selected, operands, prepared_first, op, selector_overload, selected_nominal_receiver);
       if (selector_overload && (deferred || region_receiver || expr.has_here_body()))
         implementation_gap(expr.at, "a non-immediate selector dispatch");
-      const auto &definition = extraction_.declarations_.method(method_id);
+      const auto &definition = extraction_.method(method_id);
       expect(deferred || definition.result.owns_region() == region_receiver, expr.at,
              "an owning region result requires a direct owning declaration");
       if (definition.result.owns_exception()) {
@@ -4884,7 +4937,8 @@ class BodyExtraction {
         } else {
           op.arguments[i] = bind_ordinary_argument(target, i, source, arg,
                                                    operator_method.has_value() || selected->methods.size() == 1 ||
-                                                   expr.has_here_body() || nominal_receiver_overload(declarations(), definition),
+                                                   expr.has_here_body() || selected_nominal_receiver ||
+                                                   nominal_receiver_overload(declarations(), definition),
                                                    region_receiver, deferred, loans);
         }
       }
@@ -4899,7 +4953,9 @@ class BodyExtraction {
       BoundCall edge{&expr, callee, {}};
       edge.deferred_to_supplier = deferred && supplied_group();
       edge.replay = replay_inputs(expr.at, deferred);
-      if (!selector_overload && selected->methods.size() != 1 &&
+      // The closed receiver path can call the chosen body without demanding
+      // unspecialized sibling bodies for seed replay.
+      if (!selector_overload && !selected_nominal_receiver && selected->methods.size() != 1 &&
           (definition.type_parameters.empty() || !nominal_receiver_overload(declarations(), definition)))
         edge.family = selected;
       edge.owners = call_allocators(target, loans);
@@ -5865,30 +5921,12 @@ class BodyExtraction {
       return view.aliases.front().first.text;
     }
 
-    std::optional<Type> bundled_noreuse_type() const {
+    std::optional<Type> bundled_lang_type(const std::string &spelling) const {
       const auto &source = extraction_.declarations_.source_;
       if (!source.bundled_cod_lang) return {};
       const auto &types = extraction_.declarations_.modules_.at(*source.bundled_cod_lang).types;
-      const auto found = types.find("noreuse");
+      const auto found = types.find(spelling);
       return found == types.end() ? std::nullopt : std::optional{found->second};
-    }
-
-    CheckedOperation::LexicalPlacementRoot bind_lexical_placement_root(const Expression &expr,
-                                                                       const std::string &name,
-                                                                       const CheckedSchema::Field &required) {
-      const auto &names = declaration_scope().names;
-      const auto entry = names.find(name);
-      const auto *local = entry == names.end() ? nullptr : std::get_if<Local>(&entry->second);
-      if (!local || local->owner || find(name) != &entry->second)
-        fail(expr.at, "missing directly declared lexical owner root '" + name + "'");
-      const auto &binding = body_.instance.bindings.at(local->binding);
-      if (binding.value_binding || binding.nullable || binding.readiness != PayloadReadiness::ready ||
-          (!required.readonly_target() && binding.read_only) ||
-          !declarations().conforms_to(binding.type, required.type))
-        fail(expr.at, "owner root '" + name + "' must supply the required type, reference mode and target access");
-      if (binding.type != bundled_noreuse_type())
-        implementation_gap(expr.at, "a lexical placement root other than the bundled noreuse manager");
-      return {local->binding, local->place};
     }
 
     CheckedOperation::PlacementRoot bind_placement_root(const Expression &expr, size_t owner, const std::string &source_name,
@@ -5904,7 +5942,9 @@ class BodyExtraction {
         return field.source->name == source_name;
       });
       if (selected == fields.end()) fail(expr.at, "unknown selected owner root '" + source_name + "'");
-      if (selected->storage != PlaceKind::reference || selected->type != required.type ||
+      const bool adapts_manager = expr.owner_root_view && required.type == bundled_lang_type("Reuse") &&
+          selected->type.kind == Type::product && declarations().conforms_to(selected->type, required.type);
+      if (selected->storage != PlaceKind::reference || (selected->type != required.type && !adapts_manager) ||
           selected->source->raw_target || (!required.readonly_target() && selected->readonly_target()))
         fail(expr.at, "owner root '" + source_name + "' must supply the required type, reference mode and target access");
       const auto ordinal = static_cast<size_t>(selected - fields.begin());
@@ -5921,11 +5961,15 @@ class BodyExtraction {
         if (root.type.kind == Type::abstract_type && !schema.placement_root_field)
           implementation_gap(expr.at, "capturing an abstract owner root needs its fixed field");
         const auto &name = placement_root_name(expr, *required, root);
+        if (expr.owner_root_view && name == "noreuse" && root.type == bundled_lang_type("Reuse")) {
+          if (!operation.regional_storage && (owner || !schema.placement_root_field))
+            implementation_gap(expr.at, "an intrinsic policy outside a fixed collection field");
+          operation.selected_root = CheckedOperation::FreshPlacementRoot{};
+          return;
+        }
         if (operation.regional_storage)
           operation.selected_root = bind_placement_root(expr, owner, name, root);
-        else if (!owner && schema.placement_root_field)
-          operation.selected_root = bind_lexical_placement_root(expr, name, root);
-        else implementation_gap(expr.at, "instance-bound construction outside the current lexical owner or a named region");
+        else implementation_gap(expr.at, "this lexical placement needs the intrinsic Reuse policy");
       } else if (expr.owner_root_view) {
         implementation_gap(expr.at, "an adapted owner view without an instance-bound product requirement");
       }
@@ -6770,8 +6814,14 @@ class BodyExtraction {
       return OperandCompletion::normal;
     }
 
+    bool selects_intrinsic_fresh(const Expression &operand) const {
+      return operand.kind == Kind::name && operand.text == "noreuse" &&
+          !names().types.contains(operand.text) && intrinsic_available(operand.text);
+    }
+
     CheckedOperation make_managed(const Expression &expr, const Type &type, const std::string &contextual_owner) {
       const auto &manager = *expr.construction_reuser;
+      const bool fresh = selects_intrinsic_fresh(manager);
       const bool counted = type.kind == Type::array;
       const auto *count = counted && expr.children.size() == 2 ? expr.children.front().get() : nullptr;
       if (supplied_body() ||
@@ -6788,16 +6838,23 @@ class BodyExtraction {
       CheckedOperation op;
       op.type = op.operand_type = type;
       op.view = true;
-      const auto &actual = ordinary_operand(manager, OperandUse::ordinary_argument);
-      if (actual.type == Type::never) return abrupt_place(std::move(op));
-      const auto owner = single_owner(actual, manager.at);
-      if ((!expr.owner_name.empty() && named_owner(expr.owner_name, expr.at) != owner) ||
-          (!contextual_owner.empty() && named_owner(contextual_owner, expr.at) != owner))
-        fail(manager.at, "managed construction requires the manager's actual owner");
+      op.explicit_fresh = fresh;
+      const CheckedOperation *actual = nullptr;
+      size_t owner;
+      if (fresh) {
+        owner = named_owner(expr.owner_name.empty() ? contextual_owner : expr.owner_name, expr.at, false, true);
+      } else {
+        actual = &ordinary_operand(manager, OperandUse::ordinary_argument);
+        if (actual->type == Type::never) return abrupt_place(std::move(op));
+        owner = single_owner(*actual, manager.at);
+        if ((!expr.owner_name.empty() && named_owner(expr.owner_name, expr.at) != owner) ||
+            (!contextual_owner.empty() && named_owner(contextual_owner, expr.at) != owner))
+          fail(manager.at, "managed construction requires the manager's actual owner");
+      }
       const auto allocator = allocator_for(owner);
       const auto placement = owner_placement(owner);
-      const bool captured_lexical_root = actual.product_field && actual.operand_type.kind == Type::product &&
-          declarations().schemas.at(actual.operand_type.identity).placement_root_field == actual.product_field;
+      const bool captured_lexical_root = actual && actual->product_field && actual->operand_type.kind == Type::product &&
+          declarations().schemas.at(actual->operand_type.identity).placement_root_field == actual->product_field;
       if (allocator && placement == OwnerPlacement::lexical && captured_lexical_root &&
           !counted && type.kind == Type::product) {
         // A root captured in the admitted lexical placement can only be noreuse.
@@ -6805,8 +6862,10 @@ class BodyExtraction {
         op.lexical_noreuse = true;
         return op;
       }
-      expect(allocator && placement == OwnerPlacement::region, manager.at,
-             "managed acquisition requires an actual region with allocation access");
+      const bool lexical_fresh = fresh && placement == OwnerPlacement::lexical;
+      expect(allocator && (placement == OwnerPlacement::region || lexical_fresh), manager.at,
+             "managed acquisition requires an actual owner with supported allocation access");
+      op.lexical_noreuse = lexical_fresh;
       op.owners.insert(owner);
       op.extent_allocator = allocator;
 
@@ -6814,7 +6873,7 @@ class BodyExtraction {
       const auto accepts_shape = [&](size_t id) {
         return extraction_.method(id).parameters.size() == (counted ? 2u : 1u);
       };
-      const bool abstract = actual.type.kind == Type::abstract_type;
+      const bool abstract = actual && actual->type.kind == Type::abstract_type;
       struct PreparedClaim {
         size_t method;
         std::uint64_t discriminator;
@@ -6822,23 +6881,25 @@ class BodyExtraction {
       };
       std::vector<PreparedClaim> prepared;
       std::set<size_t> scope_claims;
-      for (const auto id : claims) {
-        if (!accepts_shape(id)) continue;
-        const auto &definition = extraction_.method(id);
-        const auto receiver = definition.parameters.front();
-        if (!(abstract ? declarations().conforms_to(receiver, actual.type) : receiver == actual.type)) continue;
-        const auto method = extraction_.specialize_managed_claim(id, type, manager.at);
-        const auto &claim = extraction_.method(method);
-        if (*claim.result.type->target != type)
-          fail(manager.at, "the selected manager's private acquisition does not supply the requested type " + type_name(type));
-        OrdinaryLoans loans;
-        auto narrow = actual;
-        narrow.type = receiver;
-        (void)bind_ordinary_argument(claim, 0, manager, narrow, true, false, false, loans);
-        prepared.push_back({method, declarations().schemas.at(receiver.identity).concrete_discriminator, std::move(loans)});
-        scope_claims.insert(id);
+      if (actual) {
+        for (const auto id : claims) {
+          if (!accepts_shape(id)) continue;
+          const auto &definition = extraction_.method(id);
+          const auto receiver = definition.parameters.front();
+          if (!(abstract ? declarations().conforms_to(receiver, actual->type) : receiver == actual->type)) continue;
+          const auto method = extraction_.specialize_managed_claim(id, type, manager.at);
+          const auto &claim = extraction_.method(method);
+          if (*claim.result.type->target != type)
+            fail(manager.at, "the selected manager's private acquisition does not supply the requested type " + type_name(type));
+          OrdinaryLoans loans;
+          auto narrow = *actual;
+          narrow.type = receiver;
+          (void)bind_ordinary_argument(claim, 0, manager, narrow, true, false, false, loans);
+          prepared.push_back({method, declarations().schemas.at(receiver.identity).concrete_discriminator, std::move(loans)});
+          scope_claims.insert(id);
+        }
+        if (prepared.empty()) implementation_gap(manager.at, "no managed acquisition for the selected manager and request shape");
       }
-      if (prepared.empty()) implementation_gap(manager.at, "no managed acquisition for the selected manager and request shape");
 
       const auto first_call = body_.calls.size();
       const auto first_allocation = body_.managed_allocations.size();
@@ -6874,9 +6935,11 @@ class BodyExtraction {
         op = scalar_type(type) ? make_scalar(expr, type, owner)
                                : make_product(expr, type, AggregateTarget::object, nullptr, {}, owner);
         op.extent_allocator = allocator;
-        op.regional_storage = true;
+        op.regional_storage = !lexical_fresh;
       }
       complete_scope();
+      op.explicit_fresh = fresh;
+      op.lexical_noreuse = lexical_fresh;
       op.managed_claim = direct;
       if (abstract) {
         op.managed_claim_dispatch = std::make_shared<const std::vector<CheckedOperation::ManagedClaimArm>>(std::move(dispatch));
@@ -14958,6 +15021,8 @@ class BodyExtraction {
       const auto *capture = origin(instance, argument, false);
       if (!capture || !direct_placements.contains(capture)) return {};
       const auto &op = instance.operations.at(capture);
+      if (std::holds_alternative<CheckedOperation::FreshPlacementRoot>(op.selected_root))
+        return std::set<size_t>{};
       const auto *root = std::get_if<CheckedOperation::PlacementRoot>(&op.selected_root);
       if (!root || op.owners.size() != 1 || op.managed_claim || op.managed_claim_dispatch) return {};
       const auto owner = *op.owners.begin();
@@ -15245,10 +15310,8 @@ class BodyExtraction {
     auto &body = bodies_.at(id);
     auto &outline = *body.outline;
     auto &supplier = bodies_.at(outline.supplier);
-    if (body.instance.method != program.methods.size())
-      throw std::logic_error("outlined method order changed before emission");
-
-    auto &method = program.methods.emplace_back();
+    auto &method = program.methods.at(body.instance.method);
+    if (method.source) throw std::logic_error("outlined method already completed before emission");
     method.source = outline.source;
     method.module = outline.module;
     method.definition = body.instance.method;
@@ -15452,6 +15515,19 @@ class BodyExtraction {
     for (const auto &entry : program.native_entries)
       expect(completed[selected_.at(entry.method)].allocations.empty(), program.methods[entry.method].source->at,
              "a C entry cannot import an allocator capability");
+    // A managed claim can receive its signature index before its count
+    // prepares and demands other bodies. Keep signature and body order separate.
+    auto method_count = program.methods.size();
+    for (size_t i = 0; i < executable; ++i)
+      method_count = std::max(method_count, bodies_[i].instance.method + 1);
+    program.methods.resize(method_count);
+    for (auto &[id, specialization] : specializations_) {
+      if (id >= method_count) break;
+      auto &method = program.methods[id];
+      method = std::move(specialization.method);
+      if (!method.result.type)
+        if (const auto result = results.find(id); result != results.end()) method.result = result->second.contract;
+    }
     for (size_t i = 0; i < executable; ++i) {
       const auto &body = bodies_[i];
       if (const auto &outline = body.outline) {
@@ -15459,12 +15535,6 @@ class BodyExtraction {
                completed[i].allocations.empty(), outline->source->at,
                "seed needs an ordinary outlined body without imported allocators");
         seal_outline(program, i, results, completed[i].allocations);
-      } else if (const auto found = specializations_.find(body.instance.method); found != specializations_.end()) {
-        if (found->first != program.methods.size())
-          throw std::logic_error("generated method order changed before emission");
-        program.methods.push_back(std::move(found->second.method));
-        if (!program.methods.back().result.type)
-          program.methods.back().result = results.at(found->first).contract;
       }
     }
     for (size_t i = 0; i < executable; ++i) {

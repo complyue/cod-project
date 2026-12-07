@@ -3,6 +3,7 @@ using "./../syntax/ParserStorage.cod" { AstRow, no_node, ResourceNature, Arithme
 # Codes shared by checked operands and their published callable rows.
 export func interface_u64_word() -> UInt8 { return 2:UInt8 }
 export func interface_bool_word() -> UInt8 { return 6:UInt8 }
+export func interface_enum_word() -> UInt8 { return 7:UInt8 }
 export func interface_string_loan() -> UInt8 { return 9:UInt8 }
 export func interface_independent_value() -> UInt8 { return 1:UInt8 }
 export func interface_reference_mode() -> UInt8 { return 3:UInt8 }
@@ -214,7 +215,7 @@ export data InterfacePayload =
     RecipeBodyPointerLocal { binding:UInt64, owner_role:UInt64, readonly:bool, } |
     RecipeBodyLayoutReturn { binding:UInt64, alignment:bool, } |
     RecipeBodyCountedLayoutReturn { binding:UInt64, source_offset:UInt64, } |
-    RecipeBodyRetain { binding:UInt64, source:UInt64, field:UInt64, owner_role:UInt64, readonly:bool, } |
+    RecipeBodyRetain { binding:UInt64, source:UInt64, field:UInt64, owner_role:UInt64, readonly:bool, fixed:bool, } |
     RecipeBodyManagedArray {
         binding:UInt64, claims:UInt64, owner_role:UInt64, source_offset:UInt64, line:UInt64, column:UInt64, raw:bool,
     } |
@@ -232,7 +233,10 @@ export data InterfacePayload =
     RecipeBodyStore { binding:UInt64, field:UInt64, transfer:bool, } |
     RecipeBodyLoanCall { definition:UInt64, } |
     RecipeBodyFamilyCall { module:UInt64, family:UInt64, arity:UInt64, } |
-    RecipeBodyNestedCall { module:UInt64, family:UInt64, arity:UInt64, receiver:UInt64, discarded:bool, } |
+    RecipeBodyNestedCall {
+        module:UInt64, family:UInt64, arity:UInt64, receiver:UInt64, discarded:bool,
+        supplier:UInt64, supplier_offers:UInt64,
+    } |
     ShallowArraySpare {
         manager_module:UInt64, manager_identity:UInt64,
         locator:bool, pass_owner:bool, reserves_storage:bool,
@@ -250,7 +254,10 @@ export data InterfacePayload =
     RecipeBodyPredicate {} |
     RecipeBodyRelation { relation:ComparisonRelation, } |
     RecipeBodyShortCircuit { conjunction:bool, } |
+    RecipeBodyNot {} |
+    RecipeBodyConditionalWord {} |
     RecipeBodyWord { binding:UInt64, extent_part:RecipeExtentPart, literal:UInt64, } |
+    RecipeBodyEnum { defining_module:UInt64, identity:UInt64, code:UInt64, } |
     RecipeBodyU64Assertion { binding:UInt64, } |
     RecipeBodyWordProjection { binding:UInt64, field:UInt64, array_count:bool, } |
     RecipeBodyArithmetic { operation:ArithmeticOperation, source_offset:UInt64, } |

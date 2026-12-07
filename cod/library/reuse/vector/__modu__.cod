@@ -1,5 +1,5 @@
 using "std:exceptions" IndexOutOfBoundsError;
-using "cod/lang" { Reuse, noreuse };
+using "cod/lang" Reuse;
 
 export array VectorCells[(val | ref | ptr) T, I = UInt32][I]:T
 
@@ -72,10 +72,6 @@ proc claim_vector_cells(manager:Offers in O, count:UInt64) -> raw ptr VectorCell
             }
         }
     }
-}
-
-proc claim_vector_cells(manager:noreuse in O, count:UInt64) -> raw ptr VectorCells[E, I] in O where {E, I, owner O} {
-    return null in O
 }
 
 proc submit_vector_spare(manager:Offers in O, prepared:SavedExtent in O) -> void where {owner O} {
