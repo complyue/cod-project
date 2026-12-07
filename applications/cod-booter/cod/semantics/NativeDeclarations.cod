@@ -5105,7 +5105,7 @@ func prepare_byte_function(nodes:const ExprNodes in N, names:const NameBindings 
         return;
     ref result = make UInt64 { no_node() };
     val kind <- declared_call_result(nodes, names, work, selected, at, used, revision, result);
-    if ((kind != enum_type() && kind != builtin_bool()) || result == no_node()) return;
+    if ((kind != enum_type() && kind != builtin_bool() && kind != builtin_u64()) || result == no_node()) return;
     ref first = make UInt64 { no_node() };
     ref proof = make ArraySlotType {
         owner_site <- no_node(); type_module <- 0:UInt64; type_identity <- no_node(); element_module <- 0:UInt64; element_identity <- no_node()

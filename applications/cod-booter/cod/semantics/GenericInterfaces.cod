@@ -2216,7 +2216,14 @@ export func stage_generic_interfaces(source:const SourceBytes in S, nodes:const 
         } else { if (kind == generic_abstract_binding() && names[site].declaration == site) {
             stage_abstract_recipe(nodes, names, selected, work, interfaces, writer, site)
         } else {
-            if (family != no_node() && (kind == generic_constructor_binding() || kind == generic_method_binding() ||
+            # A generic result clause can carry the binding kind without declaring a method.
+            if (family != no_node() && (kind == generic_constructor_binding() ||
+                (kind == generic_method_binding() &&
+                    (case inspect_callable(nodes, revision, used, site, declaration) of {
+                        ModuleCallable -> true;
+                        ModuleCallablePromise -> true;
+                        _ -> false
+                    })) ||
                 (kind == callable_binding() &&
                  ((family < used && names[family].kind == generic_method_binding() &&
                    inspect_callable(nodes, revision, used, site, declaration) == ModuleCallable) ||

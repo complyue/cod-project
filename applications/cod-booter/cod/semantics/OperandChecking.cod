@@ -5100,11 +5100,13 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
         # against its own actual when that argument is prepared.
         val allow_writable_array <- scoped_aggregate_call &&
             (forwarded || (indexed && facts[operand].target_readonly != 0:UInt8));
-        # A bound array-slot call already checks the other actuals against
-        # their prepared formals. Check this initialized record on its own.
+        # Forward an initialized formal's target under its actual owner.
+        # Each argument still checks its own access and owner substitution.
+        val forwarded_record <- names[operand].kind == formal_binding() &&
+            facts[operand].case_receipt == no_node() && facts[operand].reservation == no_node();
         if (checked_ref_argument(nodes, argument)) return unproved_owner();
         if (source_only) {
-            if (!(permits_scoped_loan && (slot_call || region_root)) &&
+            if (!(permits_scoped_loan && (slot_call || region_root || forwarded_record)) &&
                 !receipt_loan_signature(nodes, links, facts, definition, first, used, revision,
                     allow_writable_array, scoped_aggregate_call, mixed_aggregate_loan))
                 return unproved_owner()
@@ -8715,7 +8717,7 @@ func checked_placement_parameters(contracts:const ModuleInterfaces in I, header:
     source_only:bool) -> bool where {const owner I} {
     val first <- header + 1:UInt64;
     # The result destination participates even when all written inputs are read-only loans.
-    val has_placement <- contracts[header:InterfaceRow].owner_role == caller_scope_result_owner();
+    val has_loan <- contracts[header:InterfaceRow].owner_role == caller_scope_result_owner();
     val role <- no_node();
     val anchor <- no_node();
     val kind <- 0:UInt8;
@@ -8751,14 +8753,15 @@ func checked_placement_parameters(contracts:const ModuleInterfaces in I, header:
             if (contracts[parameter].storage_locator && !source_only &&
                 contracts[anchor:InterfaceRow].native_passes_owner < owner_requirement_code(OwnerPlacement:OwnerRequirement))
                 return false;
-            has_placement <- has_placement || contracts[parameter].regional_owner_required || contracts[parameter].storage_locator
+            has_loan <- has_loan || contracts[parameter].regional_owner_required || contracts[parameter].storage_locator ||
+                (source_only && (kind == source_product_loan() || kind == source_array_loan()))
         } else {
             if (!scalar_kind(kind) || contracts[parameter].native_reception != local_place() ||
                 role != no_node() || contracts[parameter].regional_owner_required || contracts[parameter].storage_locator ||
                 contracts[parameter].native_passes_owner != 0:UInt8) return false
         };
     };
-    return has_placement
+    return has_loan
 }
 
 func placement_value_result(kind:UInt8) -> bool {
@@ -10605,7 +10608,8 @@ export func append_named_value_interfaces(nodes:const ExprNodes in N, names:cons
 }
 
 func callable_has_placement_signature(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
-    definition:UInt64, signature:UInt64, regional_roles:bool, plain_array_signature:bool, used:UInt64, revision:UInt64) -> bool
+    definition:UInt64, signature:UInt64, regional_roles:bool, plain_array_signature:bool,
+    completed_source_body:bool, used:UInt64, revision:UInt64) -> bool
     where {const owner N, const owner L, const owner F} {
     ref first = make UInt64 { no_node() };
     if (!callable_formals(nodes, revision, used, definition, first)) return false;
@@ -10621,6 +10625,7 @@ func callable_has_placement_signature(nodes:const ExprNodes in N, links:const Na
     val record_signature <- placement_value_result(facts[definition].kind) &&
         find_signature_clause(nodes, revision, used, signature, ThrowsSignatureClause, failure);
     val array_signature <- record_signature && failure == no_node() && plain_array_signature;
+    val semantic_loan <- completed_source_body && plain_array_signature;
     if (!regional_roles && !record_signature) return false;
     # A plain array loan can accompany a placed record. A caller's
     # reference slot or a checked array-read body uses its own contract.
@@ -10634,7 +10639,11 @@ func callable_has_placement_signature(nodes:const ExprNodes in N, links:const Na
         if (regional_roles && owner_site < used && requires_regional_owner(facts, owner_site)) return true;
         kind <- facts[formal].kind;
         reception <- facts[formal].reception;
-        has_record <- has_record || (kind != source_array_loan() && storage_locator_operand(facts, formal));
+        # Source checking can publish an aggregate loan without choosing
+        # how an object build will carry its location.
+        has_record <- has_record || (kind != source_array_loan() && storage_locator_operand(facts, formal)) ||
+            (semantic_loan && reception == borrowed_ref() &&
+             (kind == source_product_loan() || kind == product_kind() || kind == source_array_loan()));
         has_array <- has_array || (kind == source_array_loan() && storage_locator_operand(facts, formal));
         has_handle <- has_handle || kind == source_handle_loan();
         value_input <- reception == local_place() && scalar_kind(kind);
@@ -10642,7 +10651,8 @@ func callable_has_placement_signature(nodes:const ExprNodes in N, links:const Na
             (reception == borrowed_ref() && (kind == product_kind() || kind == source_product_loan() ||
                 kind == generic_member_loan() ||
                 (kind == source_array_loan() && plain_array_signature && !array_slot_alias(facts, formal)) ||
-                kind == source_sum_target() || kind == source_handle_loan())));
+                kind == source_sum_target() || kind == source_handle_loan() ||
+                (semantic_loan && immutable_text_kind(kind)))));
         array_signature <- array_signature && (value_input ||
             (reception == borrowed_ref() && has_slot_array(facts, formal) && !array_slot_alias(facts, formal)));
         (formal <- links[formal].next):void
@@ -10927,14 +10937,15 @@ export func append_shallow_spare_interface(source:const SourceBytes in S, nodes:
 }
 
 export func append_callable_interfaces(nodes:const ExprNodes in N, names:const NameBindings in B,
-                                   links:const NameWork in L, facts:const OperandFacts in F, views:const SuppliedViews in V,
+                                   links:const NameWork in L, facts:const OperandFacts in F, demand:const DeclarationDemands in D,
+                                       views:const SuppliedViews in V,
                                        routines:const ScopedRoutineContracts in H, exports:const ModuleExports in E, export_count:UInt64,
                                        cases:const ConstructorCaseFacts in C, used:UInt64, revision:UInt64,
                                        module_id:UInt64, product_only:bool, checked_loans_only:bool, base:UInt64, start:UInt64,
                                        loan_recipe_past:UInt64,
                                        contracts:ModuleInterfaces in I,
                                    report:OperandCheckResult in R) -> UInt64
-    where {const owner N, const owner B, const owner L, const owner F, const owner V, const owner E,
+    where {const owner N, const owner B, const owner L, const owner F, const owner D, const owner V, const owner E,
            const owner H, const owner C, owner I, owner R} {
     if (start > contracts.size || loan_recipe_past > start || export_count > exports.size) return no_node();
     val source_only <- base == no_node();
@@ -10976,7 +10987,10 @@ export func append_callable_interfaces(nodes:const ExprNodes in N, names:const N
             (publishes_ordinary_call(exports, export_count, module_id, at, false) ||
              generic_loan_contract_needed(contracts, loan_recipe_past, at)) &&
             callable_has_placement_signature(nodes, links, facts, at, callable.signature, report.regional_roles,
-                published_array_read_completion(views, at) == NoArrayRead, used, revision);
+                published_array_read_completion(views, at) == NoArrayRead,
+                source_only && at < demand.size && needs_body_check(demand, at) &&
+                    !(case views[at] of { PreparedArrayLengthMethod -> true; _ -> false }),
+                used, revision);
         selector_projection <- ordinary && callable_formals(nodes, revision, used, at, first) && first < used &&
             facts[first].selector_projection_call < used &&
             publishes_ordinary_call(exports, export_count, module_id, at, false);
