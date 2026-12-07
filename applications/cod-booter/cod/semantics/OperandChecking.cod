@@ -15025,7 +15025,7 @@ func generic_prepared_type(facts:const OperandFacts in F, operand:UInt64, key:co
 func prepare_generic_here_receivers(nodes:const ExprNodes in N, links:const NameWork in L, facts:OperandFacts in F,
     interfaces:const ModuleInterfaces in I, arguments:const TypeKeys in M, owners:const PreparedGenericOwners in O,
     signature:const GenericCallSignature in H, first:UInt64, past:UInt64, argument_first:UInt64, arity:UInt64,
-    at:UInt64, supplier:UInt64, used:UInt64, revision:UInt64) -> UInt8
+    at:UInt64, supplier:UInt64, first_receiver:UInt64, used:UInt64, revision:UInt64) -> UInt8
     where {const owner N, const owner L, owner F, const owner I, const owner M, const owner O, const owner H} {
     if (supplier == no_node() || signature.here_formal == no_node()) {
         return if (supplier == no_node() && signature.here_formal == no_node()) { 0:UInt8 }
@@ -15037,13 +15037,7 @@ func prepare_generic_here_receivers(nodes:const ExprNodes in N, links:const Name
         _ -> no_node()
     };
     if (header >= past || entries >= past - header) return invalid_operand_tree();
-    ref actual = make HereSites {
-        call <- no_node(); supplied <- no_node(); receivers <- no_node(); body <- no_node(); full_scope <- false
-    };
-    if (!inspect_here_actual(nodes, revision, used, supplier, actual)) return invalid_operand_tree();
-    val receiver <- no_node();
-    if (!first_sequence_entry(nodes, revision, used, actual.receivers, HereReceiverSequence, receiver))
-        return invalid_operand_tree();
+    val receiver <- first_receiver;
     ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
     ref binding = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
@@ -15087,6 +15081,23 @@ func prepare_generic_here_receivers(nodes:const ExprNodes in N, links:const Name
         }
     };
     return if (receiver == no_node()) { 0:UInt8 } else { wrong_argument_count() }
+}
+
+func generic_supplier_receivers(nodes:const ExprNodes in N, links:const NameWork in L,
+    supplier:UInt64, used:UInt64, revision:UInt64, first:UInt64 in R) -> UInt64
+    where {const owner N, const owner L, owner R} {
+    ref actual = make HereSites {
+        call <- no_node(); supplied <- no_node(); receivers <- no_node(); body <- no_node(); full_scope <- false
+    };
+    if (!inspect_here_actual(nodes, revision, used, supplier, actual) ||
+        !first_sequence_entry(nodes, revision, used, actual.receivers, HereReceiverSequence, first)) return no_node();
+    val receiver <- first;
+    for (count in 0:UInt64 .. used) {
+        if (receiver == no_node()) return count;
+        if (receiver >= supplier) return no_node();
+        (receiver <- links[receiver].next):void
+    };
+    return no_node()
 }
 
 func generic_member_actual(facts:const OperandFacts in F, operand:UInt64, products:const Products in M,
@@ -15379,11 +15390,112 @@ func generic_bound_row(interfaces:const ModuleInterfaces in I, first:UInt64, pas
     return no_node()
 }
 
+func matching_supplied_owner(rows:const ModuleInterfaces in I, left:UInt64, left_past:UInt64, owner:UInt64,
+    right:UInt64, right_past:UInt64, other:UInt64) -> bool where {const owner I} {
+    val role <- generic_owner_row(rows, left, left_past, owner);
+    val other_role <- generic_owner_row(rows, right, right_past, other);
+    return role != no_node() && other_role != no_node() && role - left == other_role - right
+}
+
+# Compare the bound signature rows when the receiver's access is the only
+# dispatch distinction. Parameter terms compare by ordinal inside each recipe.
+func same_supplied_receiver(rows:const ModuleInterfaces in I, writable:UInt64, readonly:UInt64,
+    writable_past:UInt64, readonly_past:UInt64) -> bool where {const owner I} {
+    val left <- writable + 1:UInt64;
+    val right <- readonly + 1:UInt64;
+    if (writable_past - left != readonly_past - right) return false;
+    val other <- right;
+    val same <- false;
+    for (at in left .. writable_past) {
+        same <- case rows[at:InterfaceRow].payload of {
+            RecipeParameter { val modes <-, val default_terms <-, } -> case rows[other:InterfaceRow].payload of {
+                RecipeParameter { val other_modes <- modes, val other_defaults <- default_terms, } ->
+                    modes == other_modes && default_terms == other_defaults;
+                _ -> false
+            };
+            RecipeOwner { val constant <- readonly, } -> case rows[other:InterfaceRow].payload of {
+                RecipeOwner { val other_const <- readonly, } -> constant == other_const;
+                _ -> false
+            };
+            RecipeFormal { val mode <-, val fixed <-, val owner <- owner_role, val raw_target <-, } ->
+                case rows[other:InterfaceRow].payload of {
+                    RecipeFormal { val other_mode <- mode, val other_fixed <- fixed,
+                        val other_owner <- owner_role, val other_raw <- raw_target, } ->
+                        mode == other_mode && fixed == other_fixed && !raw_target && !other_raw &&
+                        matching_supplied_owner(rows, left, at, owner, right, other, other_owner);
+                    _ -> false
+                };
+            RecipeHereFormal { val offers <-, val entries <-, } -> case rows[other:InterfaceRow].payload of {
+                RecipeHereFormal { val other_offers <- offers, val other_entries <- entries, } ->
+                    offers == other_offers && entries == other_entries;
+                _ -> false
+            };
+            RecipeHereOffer { val mode <-, val access <- readonly, val owner <- owner_role, } -> case rows[other:InterfaceRow].payload of {
+                RecipeHereOffer { val other_mode <- mode, val other_access <- readonly, val other_owner <- owner_role, } ->
+                    mode == ReferenceFormal && mode == other_mode && (!access || other_access) &&
+                    matching_supplied_owner(rows, left, at, owner, right, other, other_owner);
+                _ -> false
+            };
+            RecipeBuiltin { val kind <-, val mode <-, } -> case rows[other:InterfaceRow].payload of {
+                RecipeBuiltin { val other_kind <- kind, val other_mode <- mode, } -> kind == other_kind && mode == other_mode;
+                _ -> false
+            };
+            RecipeNominal { val defining_module <-, val declaration <-, val mode <-, } ->
+                case rows[other:InterfaceRow].payload of {
+                    RecipeNominal { val module <- defining_module, val nominal <- declaration, val other_mode <- mode, } ->
+                        defining_module == module && declaration == nominal && mode == other_mode;
+                    _ -> false
+                };
+            RecipeApplication { val defining_module <-, val declaration <-, val arguments <-, val mode <-, } ->
+                case rows[other:InterfaceRow].payload of {
+                    RecipeApplication { val module <- defining_module, val nominal <- declaration,
+                        val arity <- arguments, val other_mode <- mode, } ->
+                        defining_module == module && declaration == nominal && arguments == arity && mode == other_mode;
+                    _ -> false
+                };
+            RecipeTypeParameter { val binder <-, val mode <-, } -> case rows[other:InterfaceRow].payload of {
+                RecipeTypeParameter { val other_binder <- binder, val other_mode <- mode, } ->
+                    mode == other_mode && type_argument_ordinal(rows, left, at, binder) ==
+                        type_argument_ordinal(rows, right, other, other_binder);
+                _ -> false
+            };
+            RecipeResult -> case rows[other:InterfaceRow].payload of { RecipeResult -> true; _ -> false };
+            _ -> false
+        };
+        if (!same) return false;
+        (other <- other + 1:UInt64):void
+    };
+    return true
+}
+
+func supplied_receiver_access(rows:const ModuleInterfaces in I, header:UInt64, signature_past:UInt64,
+    offer_count:UInt64, target_readonly:bool, signature_end:UInt64 in E) -> UInt8
+    where {const owner I, owner E} {
+    ref signature = make GenericCallSignature {
+        count <- 0:UInt64; formal_count <- 0:UInt64; first_formal <- no_node(); second_formal <- no_node();
+        third_formal <- no_node(); here_formal <- no_node(); result <- no_node(); null_return <- no_node();
+        body <- no_node(); exit <- UnprovedMethodBody; function_form <- false
+    };
+    if (!generic_call_signature(rows, header, signature_past, signature)) return 3:UInt8;
+    if (signature.here_formal == no_node() || signature.formal_count != 1:UInt64) return 0:UInt8;
+    if (!(case rows[signature.here_formal:InterfaceRow].payload of {
+        RecipeHereFormal { val offers <-, } -> offers == offer_count;
+        _ -> false
+    })) return 0:UInt8;
+    signature_end <- if (signature.body == no_node()) { signature_past } else { (signature.body) };
+    return case rows[signature.first_formal:InterfaceRow].payload of {
+        RecipeFormal { val readonly <-, val owner_role <-, val raw_target <-, val mode <-, }
+            | owner_role != no_node() && !raw_target && (mode == ValueFormal || mode == ReferenceFormal) ->
+            if (readonly) { 1:UInt8 } else { if (target_readonly) { 0:UInt8 } else { 2:UInt8 } };
+        _ -> 3:UInt8
+    }
+}
+
 # The completed receiver determines the mode in this family profile.
 # Each reached method still checks its own argument and owner contract.
 func select_generic_mode_method(interfaces:const ModuleInterfaces in I, published:UInt64, head:UInt64,
     members:const ConcreteMembers in M, anchor:const GenericActualMember in A, actual:const TypeKey in T,
-    arguments_at:UInt64 in R) -> UInt64
+    supplier_offers:UInt64, target_readonly:bool, arguments_at:UInt64 in R) -> UInt64
     where {const owner I, const owner M, const owner A, const owner T, owner R} {
     if (anchor.first > members.arguments.size || anchor.arity > members.arguments.size - anchor.first) return no_node();
     val module <- interfaces[head:InterfaceRow].defining_module;
@@ -15393,6 +15505,10 @@ func select_generic_mode_method(interfaces:const ModuleInterfaces in I, publishe
     val entries <- 0:UInt64;
     val parameters <- 0:UInt64;
     val begin <- no_node();
+    val access <- 1:UInt8;
+    val selected_access <- 0:UInt8;
+    val selected_end <- no_node();
+    ref signature_end = make UInt64 { no_node() };
     for (unused in 0:UInt64 .. published) {
         if (candidate == no_node() || candidate >= published || interfaces[candidate:InterfaceRow].defining_module != module)
             return no_node();
@@ -15408,9 +15524,27 @@ func select_generic_mode_method(interfaces:const ModuleInterfaces in I, publishe
             parameters, members, anchor, actual);
         if (begin == unrepresented_promise_term()) return no_node();
         if (begin != no_node()) {
-            if (winner != no_node()) return no_node();
-            arguments_at <- begin;
-            (winner <- candidate):void
+            if (supplier_offers != no_node()) {
+                (access <- supplied_receiver_access(interfaces, candidate, candidate + 1:UInt64 + entries,
+                    supplier_offers, target_readonly, signature_end)):void;
+                if (access == 3:UInt8) return no_node()
+            };
+            if (access != 0:UInt8) {
+                if (winner != no_node()) {
+                    if (access == selected_access) return no_node();
+                    if (!(if (access > selected_access) {
+                        same_supplied_receiver(interfaces, candidate, winner, signature_end, selected_end)
+                    } else {
+                        same_supplied_receiver(interfaces, winner, candidate, selected_end, signature_end)
+                    })) return no_node()
+                };
+                if (access > selected_access) {
+                    selected_access <- access;
+                    selected_end <- signature_end;
+                    arguments_at <- begin;
+                    (winner <- candidate):void
+                }
+            }
         };
         if (next == no_node()) return winner;
         (candidate <- (find_interface(interfaces, published, module, next)):UInt64):void
@@ -15442,9 +15576,21 @@ func check_generic_call(nodes:const ExprNodes in N, names:const NameBindings in 
     val bound <- generic_bound_row(interfaces, header + 1:UInt64, header + 1:UInt64 + entries);
     ref type = make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
     if (!read_promise_actual(facts, first_actual, work.module, type)) return wrong_operand_type();
+    ref first_receiver = make UInt64 { no_node() };
+    val offer_count <- no_node();
+    if (supplier != no_node()) {
+        offer_count <- generic_supplier_receivers(nodes, links, supplier, used, revision, first_receiver);
+        if (offer_count == no_node()) return invalid_operand_tree();
+        if (links[first_argument].next != no_node() ||
+            (case interfaces[header:InterfaceRow].payload of {
+                GenericCallable { val next_method <-, } -> next_method == no_node();
+                _ -> true
+            })) { (offer_count <- no_node()):void }
+    };
     ref chosen_arguments = make UInt64 { anchor.first };
     val method <- if (bound == no_node()) {
-        select_generic_mode_method(interfaces, published, header, members, anchor, type, chosen_arguments)
+        select_generic_mode_method(interfaces, published, header, members, anchor, type,
+            offer_count, facts[first_actual].target_readonly != 0:UInt8, chosen_arguments)
     } else { header };
     if (method == no_node()) return unsupported_generic_type();
     val first <- method + 1:UInt64;
@@ -15533,7 +15679,7 @@ func check_generic_call(nodes:const ExprNodes in N, names:const NameBindings in 
     if (argument != no_node()) return wrong_argument_count();
     if (abrupt) { set_result(facts, at, never_result()); return 0:UInt8 };
     diagnostic <- prepare_generic_here_receivers(nodes, links, facts, interfaces, arguments, owners, signature,
-        first, past, argument_first, arity, at, supplier, used, revision);
+        first, past, argument_first, arity, at, supplier, first_receiver, used, revision);
     if (diagnostic != 0:UInt8) return diagnostic;
     if (object) { (facts[at].generic_operand <- (GenericInvocation:GenericOperand)):void };
     diagnostic <- apply_generic_result(facts, interfaces, arguments, owners, at, first, past, signature, argument_first, arity,
@@ -15787,7 +15933,7 @@ func stage_nested_recipe(rows:const ModuleInterfaces in I, count:UInt64, members
         (anchor.arity <- members.arrays[array].arity):void
     };
     ref argument_first = make UInt64 { no_node() };
-    val method <- select_generic_mode_method(rows, count, header:UInt64, members, anchor, actual, argument_first);
+    val method <- select_generic_mode_method(rows, count, header:UInt64, members, anchor, actual, no_node(), false, argument_first);
     if (method == no_node()) return false;
     val first <- method + 1:UInt64;
     val past <- first + rows[method:InterfaceRow].entry_count;

@@ -335,3 +335,17 @@ export func visit(here member(ref key:const String in O, ref value:const V in O)
         }
     }
 }
+
+export func visit(here member(ref key:const String in O, ref value:V in O) -> void,
+    table:dict[String,V] in O) -> void where {V,const owner O} {
+    ptr current:Entry[String,V] in O = table.first;
+    for (position in 0:UInt64 .. table.length) {
+        case current of {
+            null -> { return };
+            ref entry:Entry[String,V] in O -> {
+                member(entry.key, entry.value);
+                (current = entry.next):void
+            }
+        }
+    }
+}

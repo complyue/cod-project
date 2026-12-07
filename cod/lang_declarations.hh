@@ -2684,6 +2684,9 @@ public:
     static bool implies_owners(const CheckedMethod &narrow, const CheckedMethod &broad) {
       return ModuleBinder::implies_owners(narrow, broad);
     }
+    static Type rigid_type(const CheckedMethod &method, const Type &type) {
+      return ModuleBinder::rigid_type(method, type);
+    }
     static Type callable_signature(const CheckedMethod &method) {
       return ModuleBinder::callable_signature(method, method.parameters, method.result);
     }

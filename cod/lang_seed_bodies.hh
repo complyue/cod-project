@@ -3831,6 +3831,80 @@ class BodyExtraction {
       return *selected;
     }
 
+    size_t select_supplied_overload(const Expression &expr, const CheckedFamily &family,
+                                    std::vector<const CheckedOperation *> &operands) {
+      const auto &supplier = *expr.children.back();
+      expect(expr.children.size() == 2 && supplier.definition && supplier.receiving &&
+             supplier.receiving->shape == ReceivingHeader::Shape::ordered,
+             supplier.at, "seed needs an ordered supplier and one ordinary operand for this overload");
+      const auto &written = *expr.children.front();
+      const auto &source = written_argument(written);
+      auto &decls = extraction_.declarations_;
+      const auto definition = [&](size_t id) -> const CheckedMethod & { return decls.method(id); };
+      std::vector<size_t> candidates;
+      for (const auto id : family.methods) {
+        const auto &method = definition(id);
+        if (method.here.size() != 1 || method.input_parameters().size() != 1) continue;
+        const auto &formal = method.input_parameters().front();
+        if (written.kind == Kind::named_argument && formal.name != written.text) continue;
+        const auto &contract = method.here.front();
+        if (contract.labelled || contract.inputs.size() != supplier.definition->parameters.size()) continue;
+        if (formal.variadic || formal.automatic_conversion || formal.selects_caller_place() ||
+            argument_mode(formal) != ArgumentMode::borrowed_ref || !method.type_bounds.empty())
+          implementation_gap(written.at, "supplied overload outside the borrowed receiver profile");
+        candidates.push_back(id);
+      }
+      const auto no_match = [&] {
+        fail(expr.at, "no applicable method for " + overload_name(expr, definition(family.methods.front())));
+      };
+      if (candidates.empty()) no_match();
+      const auto &actual = ordinary_operand(source, OperandUse::ordinary_argument);
+      operands.push_back(&actual);
+      std::erase_if(candidates, [&](size_t id) {
+        const auto &method = definition(id);
+        const auto &formal = method.input_parameters().front();
+        if (!actual.view || (actual.read_only && !formal.read_only)) return true;
+        return method.type_parameters.empty() ? actual.type != method.parameters.front()
+                                             : !decls.matches_mode_receiver(method, actual.type);
+      });
+      if (candidates.empty()) no_match();
+
+      const auto prefers = [&](size_t left_id, size_t right_id) {
+        const auto &left = definition(left_id);
+        const auto &right = definition(right_id);
+        if (left.input_parameters().front().read_only || !right.input_parameters().front().read_only ||
+            left.input_owners().size() != 1 || right.input_owners().size() != 1 ||
+            !Declarations::implies_owners(left, right) || !Declarations::implies_owners(right, left) ||
+            Declarations::rigid_type(left, left.parameters.front()) !=
+                Declarations::rigid_type(right, right.parameters.front()) ||
+            !std::ranges::equal(left.source->type_parameters, right.source->type_parameters, {},
+                               &TypeParameter::element_modes, &TypeParameter::element_modes)) return false;
+        const auto &a = left.here.front();
+        const auto &b = right.here.front();
+        if (!a.here.empty() || !b.here.empty() || a.feedback || b.feedback ||
+            a.result != b.result || a.throws_root != b.throws_root ||
+            a.throws_categories != b.throws_categories) return false;
+        for (size_t i = 0; i < a.inputs.size(); ++i) {
+          const auto &x = a.inputs[i];
+          const auto &y = b.inputs[i];
+          if (x.mode != y.mode || x.owner != y.owner ||
+              Declarations::rigid_type(left, x.type) != Declarations::rigid_type(right, y.type) ||
+              (x.read_only != y.read_only &&
+               (x.read_only || !y.read_only || x.mode != ArgumentMode::borrowed_ref || x.owner != 1)))
+            return false;
+        }
+        return true;
+      };
+      std::optional<size_t> selected;
+      for (const auto id : candidates) {
+        if (std::ranges::any_of(candidates, [&](size_t other) { return prefers(other, id); })) continue;
+        if (selected) fail(expr.at, "ambiguous methods for " + overload_name(expr, definition(id)));
+        selected = id;
+      }
+      if (!selected) no_match();
+      return selected.value();
+    }
+
     size_t select_overload(const Expression &expr, const CheckedFamily &family,
                            std::vector<const CheckedOperation *> &operands,
                            const CheckedOperation *prepared_first, const CheckedOperation &binding,
@@ -4713,6 +4787,7 @@ class BodyExtraction {
       }
       std::optional<SelectorOverload> selector_overload;
       auto method_id = operator_method ? *operator_method : selected->methods.size() == 1 ? selected->methods.front() :
+          expr.has_here_body() ? select_supplied_overload(expr, *selected, operands) :
           select_overload(expr, *selected, operands, prepared_first, op, selector_overload);
       if (selector_overload && (deferred || region_receiver || expr.has_here_body()))
         implementation_gap(expr.at, "a non-immediate selector dispatch");
@@ -4786,7 +4861,7 @@ class BodyExtraction {
         } else {
           op.arguments[i] = bind_ordinary_argument(target, i, source, arg,
                                                    operator_method.has_value() || selected->methods.size() == 1 ||
-                                                   mode_receiver_overload(definition),
+                                                   expr.has_here_body() || mode_receiver_overload(definition),
                                                    region_receiver, deferred, loans);
         }
       }
