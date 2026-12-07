@@ -3460,7 +3460,7 @@ func binary_formals(nodes:const ExprNodes in N, links:const NameWork in L,
     return first;
 }
 
-func owner_parameter(nodes:const ExprNodes in N, owner_site:UInt64) -> bool where {const owner N} {
+export func owner_parameter(nodes:const ExprNodes in N, owner_site:UInt64) -> bool where {const owner N} {
     return owner_constraint_syntax(nodes, owner_site) != NotOwnerConstraint;
 }
 

@@ -176,7 +176,9 @@ For `Backing { id:UInt64 }`, C receives offsets 40 and 41 with counts two and on
 
 The inner callback can also pass the captured regional array selection to a local or imported CoD helper with an ordinary `ref var` formal. The helper receives the original slot and the checked actual target owner. Two such formals forwarding the same slot observe one another's rebinds. The helper can reserve in that owner and update the original slot. A failure before the rebind preserves the selection, and a failure after the rebind leaves the completed update visible. An ordinary loan prepared before the update still selects its original array. The two native frames independently resolve their original byte ranges after the helper and callback return.
 
-Lexical arrays in mixed callback signatures and callback offers of CoD-owned storage remain open.
+On the Linux span backend, a mixed callback can also lend a scalar array from the supplier's lexical span. The array and a later reservation through the helper's owner role share that span. The captured slot stays in the original activation. Both compilers give C the lexical owner witness with a byte offset, including for a present empty range. The two-frame lexical Sample test sees offsets 32 and 33 with counts two and one. After a real move or refused growth, each C frame resolves its original range. The supplier releases the span after both handles drain. The linked helper uses a checked private placement shared by its admitted entries.
+
+Callback offers of CoD-owned storage remain open.
 
 The instrumented one-callback comparator supplied the owner and locator in its test provider. C resolved original offset 24 and read 17 and 31 after a callback moved the backing and rebound the source slot. After a handled growth refusal it read the same bytes at the old base.
 

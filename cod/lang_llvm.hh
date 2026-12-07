@@ -360,6 +360,14 @@ class LLVMEmission {
     const auto owner = lexical_span_frame_->array_bindings.at(checked_.at(&expr).binding.value());
     return lexical_span(owner_identity(owner, expr.at));
   }
+  bool callback_span_owner(size_t owner) const {
+    return lexical_span_frame_ && lexical_span_frame_->callback_owners.contains(owner);
+  }
+  llvm::Value *callback_span(const Expression &operand) {
+    const auto &owners = checked_.at(&operand).owners;
+    if (owners.size() != 1 || !callback_span_owner(*owners.begin())) return nullptr;
+    return lexical_span(owner_identity(*owners.begin(), operand.at));
+  }
   bool lexical_graph_record(const CheckedOperation &fact) const {
     return lexical_span_frame_ && lexical_span_frame_->owns_span && fact.type.kind == Type::product &&
         fact.view && fact.owners.size() == 1 && *fact.owners.begin() == 0 &&
@@ -682,6 +690,7 @@ class LLVMEmission {
   }
   llvm::Value *native_region_owner(const Expression &operand) {
     if (const auto *loan = bound_array_loan(operand)) return loan_controller(*loan);
+    if (auto *span = callback_span(operand)) return span;
     const auto &owners = checked_.at(&operand).owners;
     if (owners.size() != 1) return null_pointer();
     const auto owner = *owners.begin();
@@ -1079,6 +1088,12 @@ class LLVMEmission {
       auto *span = lexical_span(b_.CreateExtractValue(capability, 1));
       offset = reserve_span(span, bytes, layout.alignment, expr.at);
       storage = span_address(span, offset, bytes);
+    } else if (auto *span = callback_span(expr)) {
+      if (array.storage != PlaceKind::value || !scalar_type(element) ||
+          fact.readiness != PayloadReadiness::ready)
+        implementation_gap(expr.at, "this array layout in a lexical C loan's backing");
+      auto *position = reserve_span(span, bytes, layout.alignment, expr.at);
+      storage = span_address(span, position, bytes);
     } else storage = allocate_extent(capability, bytes, layout.alignment, expr.at);
     initialize_array_storage(storage, count, layout, element, fill, fill_value);
     return discard ? empty_scalar() : offset ? offset : storage;
@@ -2478,6 +2493,23 @@ class LLVMEmission {
     const auto &operand = call.argument(expr, i);
     const auto &selected = ungrouped_expression(operand);
     if (auto *header = span_header(selected)) return prepare_native_span_loan(header, input.type, selected);
+    if (call.arguments.at(i).native_lexical_view) {
+      auto *span = callback_span(selected);
+      if (!span) implementation_gap(operand.at, "C here loan whose lexical span placement is unrepresented");
+      if (input.type.kind == Type::array) {
+        const auto place = capture_array_place(selected);
+        if (!reachable()) return nullptr;
+        const auto &shape = program_->arrays.at(input.type.identity);
+        const auto prefix = array_prefix(inline_layout(shape.element));
+        auto *header = span_address(span, place.position, integer(prefix));
+        return native_array_selection(null_pointer(), array_length(header), span,
+                                      b_.CreateAdd(place.position, integer(prefix)), integer(2));
+      }
+      if (selected.kind != Expression::Kind::index)
+        implementation_gap(operand.at, "C lexical byte loan without a prepared array selection");
+      const auto place = select_indexed_place(selected);
+      return reachable() ? native_array_selection(null_pointer(), integer(1), span, place.position, integer(2)) : nullptr;
+    }
     auto *argument = input.borrows() ? emit_expression(operand, Projection::target) : native_scalar_argument(operand, input.type);
     if (!reachable()) return nullptr;
     if (input.type.kind == Type::array) {
@@ -5299,6 +5331,22 @@ class LLVMEmission {
           ? checked_address(target, true, child.checked_ref_argument.value()) : target;
     };
     const auto *formal = call.callee ? &program_->instances.at(*call.callee).frame.inputs.at(index) : nullptr;
+    if (formal && argument.type.kind == Type::array && operand.owners.size() == 1 &&
+        callback_span_owner(*operand.owners.begin())) {
+      const auto &target = program_->instances.at(*call.callee);
+      const auto *span = lexical_span_layouts_.frame(target.method);
+      if (!span || !span->callback_bindings.contains(target.storage.at(formal->place).binding))
+        implementation_gap(child.at, "ordinary call without a compatible lexical array placement");
+      if (current_owners) {
+        if (current_owners->empty()) current_owners->resize(call.argument_count(expr));
+        (*current_owners)[index] = owner_identity(*operand.owners.begin(), child.at);
+      }
+      if (!formal->binding_slot) {
+        const auto selection = capture_array_place(child);
+        if (!reachable()) return nullptr;
+        return b_.CreateInsertValue(empty_scalar(), selection.position, 0);
+      }
+    }
     if (formal && formal->regional_loan_owner) {
       if (!current_owners) throw std::logic_error("regional loan argument lacks owner preparation");
       const auto selected = prepare_reference(child);
@@ -7702,8 +7750,8 @@ class LLVMEmission {
                           b_.CreateStructGEP(array_selection_, address, array_selection_position),
                           type, true, address};
     };
-    const auto make_regional_loan = [&](const CheckedBinding &binding) {
-      if (binding.array_selection_slot)
+    const auto make_regional_loan = [&](const CheckedBinding &binding, bool span_slot = false) {
+      if (binding.array_selection_slot || span_slot)
         return array_slot_loan(binding.type, slot(array_selection_, "array.binding"));
       return RegionalLoan{slot(b_.getPtrTy(), "region.loan.owner"), slot(b_.getInt64Ty(), "region.loan.offset"), binding.type};
     };
@@ -7719,6 +7767,14 @@ class LLVMEmission {
       }
       if (input.binding_slot && declaration.array_selection_slot) {
         binding.regional_loan = array_slot_loan(place.type, view_address(arguments_[i]));
+        continue;
+      }
+      if (span_frame && span_frame->callback_bindings.contains(place.binding)) {
+        const auto owner = span_frame->callback_bindings.at(place.binding);
+        auto loan = make_regional_loan(declaration, true);
+        b_.CreateStore(lexical_span(owner_identities_.at(owner)), loan.controller);
+        b_.CreateStore(b_.CreateExtractValue(arguments_[i], 0), loan.offset);
+        binding.regional_loan = loan;
         continue;
       }
       if (input.regional_loan_owner) {
@@ -7746,6 +7802,10 @@ class LLVMEmission {
       auto &binding = bindings_[i];
       const auto &declaration = bindings[i];
       if (span_headers_.contains(i) || binding.regional_loan) continue;
+      if (span_frame && span_frame->callback_bindings.contains(i)) {
+        binding.regional_loan = make_regional_loan(declaration, true);
+        continue;
+      }
       if (declaration.retained_abstract_target) {
         if (!binding.abstract_selection)
           binding.abstract_selection = slot(abstract_edge_layout(false), "abstract.selection");
@@ -7772,6 +7832,7 @@ class LLVMEmission {
         b_.CreateStore(b_.CreateExtractValue(arguments_[i], 0), header->second);
         continue;
       }
+      if (span_frame && span_frame->callback_bindings.contains(binding)) continue;
       if (input.binding_slot || input.regional_loan_owner || input.adaptive_address_owner ||
           input.adaptive_array_owner || bindings[binding].retained_abstract_target) continue;
       if (input.mode == ArgumentMode::owning_exception) {
