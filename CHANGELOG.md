@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07 — Check ordinary aggregate loans when generating C providers
+
+<a id="k-booter-provider-loans-20261207"></a>
+**K-BOOTER-PROVIDER-LOANS-20261207.** The booter checks ordinary aggregate loans in declaration and C-provider commands using the selected method’s completed signature. An indexed token keeps its nominal type, original array, actual owner and bounds check. The native path callback forwards the initialized module-index record with its existing access. The lexer uses its selected array length contract and checks the reached trivia scan and predicate. Generic result clauses are included in their method’s recipe. An entry importing the real parser helpers, module exports and module index generates the same C pair with the seed and checked booter. The linked entry returns 17. A layout-identical wrong token is rejected and preserves the preceding header and stubs. The full checked object builds on an 8 MiB stack. The linked compiler regenerates the same provider pair and the hosted startup and command body print 29 and 17. [Provider checking](applications/cod-booter/docs/ModuleGraph.md#checking-declarations-and-publishing-generated-providers)
+
 ## 2026-12-07 — Keep typed C loans live in a lexical catalog
 
 <a id="k-lexical-catalog-c-loans-20261207"></a>

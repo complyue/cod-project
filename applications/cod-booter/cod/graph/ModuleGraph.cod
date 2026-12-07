@@ -2134,24 +2134,16 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
                                 module:UInt64, first:UInt64, caught_field:UInt64,
                                 first_imported_text:UInt64, executable:bool, ambient_handles:bool,
                                 plans:ExceptionConstructionFacts in H, fields:CaughtFieldUses in H,
-                                facts:OperandFacts in W, owners:CallOwners in W,
+                                facts:OperandFacts in W, owners:CallOwners in W, demand:DeclarationDemands in D,
                                     sites:CompletionSites in W, entries:const GenericMethodEntries in G, method_count:UInt64, published_arguments:const TypeKeys in G, published_fields:const GenericBodyOperations in G,
                                     ref var generic_bodies:GenericObjectBodies in W, ref var generic_operations:GenericBodyOperations in W, ref var generic_arguments:TypeKeys in W,
                                     generic_counts:GenericObjectCounts in W, method_base:UInt64,
                                 operands:OperandCheckResult in H, returns:ReturnRecovery in H,
                                 ref var recovery:CompletionRecoverySites in H, state:CompletionRecovery in H,
                                 result:ModuleBindingResult in R)
-    -> bool where {const owner S, const owner V, owner W, const owner G, const owner A, owner J, owner H, const owner M, const owner C, owner R} {
+    -> bool where {const owner S, const owner V, owner W, const owner G, const owner A, owner J, owner H, const owner M, const owner C, owner D, owner R} {
     val used <- result.frontend.tree.used;
     val revision <- result.frontend.tree.revision;
-    val demands <- if (executable) { 0:UInt64 } else { used };
-    ref demand = make DeclarationDemands(demands, make DeclarationDemand {
-        scope <- no_node(); first_call <- no_node(); next_call <- no_node(); callee <- no_node();
-        pending <- no_node(); receipt_pending <- no_node(); declared_failure <- no_node();
-        receipt_body <- false; aggregate_body_dependency <- false; mixed_aggregate_loan <- false;
-        slot_body <- false; fixed_borrow <- false; text_call <- false; public_text_routine <- false; requires_byte_completion <- false;
-        signature <- false; body <- false;
-    });
     if (caught_field != no_node()) {
         val field_problem <- prepare_caught_fields(source, nodes, names, work, selected,
             aggregate_facts, spellings, spelling_used,
@@ -3053,6 +3045,14 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     val needs_text_outcomes <- if (native) { required != no_node() } else { first_imported_text != no_node() };
     ref text = make ScopedTextOutcomes(if (needs_text_outcomes) { used } else { 0:UInt64 },
         make ScopedTextOutcome { out_of_memory <- false; invalid_slice <- false; numeric_fault <- false; bounds <- false });
+    val demands <- if (!native && (needs_exception_path || result.has_source_bodies)) { used } else { 0:UInt64 };
+    ref demand = make DeclarationDemands(demands, make DeclarationDemand {
+        scope <- no_node(); first_call <- no_node(); next_call <- no_node(); callee <- no_node();
+        pending <- no_node(); receipt_pending <- no_node(); declared_failure <- no_node();
+        receipt_body <- false; aggregate_body_dependency <- false; mixed_aggregate_loan <- false;
+        slot_body <- false; fixed_borrow <- false; text_call <- false; public_text_routine <- false; requires_byte_completion <- false;
+        signature <- false; body <- false;
+    });
     if (needs_exception_path || result.has_source_bodies) {
         ref returns = make ReturnRecovery {
             maximum <- if (native) { 0:UInt64 } else { maximum };
@@ -3076,7 +3076,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
                 spelling_size, published_interfaces, interface_count, aggregate_facts, staged_interfaces, native_prefix,
                 views, routines, policy_module, policy_symbol, scalar_needs, scalar_need_count, text,
                 members, cases, progress[0:UInt64].identity, constructed, caught_field, first_imported_text, native, ambient_handles,
-                constructions, fields, facts, owners, sites, entries, method_count, published_arguments, published_fields,
+                constructions, fields, facts, owners, demand, sites, entries, method_count, published_arguments, published_fields,
                 generic_bodies, generic_operations, generic_arguments, generic_counts,
                 if (native) { progress[0:UInt64].function_base + used } else { no_node() },
                 operands, returns, completion_rows, completion, result)):void
@@ -3133,13 +3133,6 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             visits, visit_count, key_used, key_first, key_past, generic_bodies, generic_counts.count, generic_units)) return ScratchFailed;
         finish_text_writer_contracts(nodes, names, work, views, facts, sites, used, revision);
         if (formatter != no_node()) {
-            ref demand = make DeclarationDemands(0:UInt64, make DeclarationDemand {
-                scope <- no_node(); first_call <- no_node(); next_call <- no_node(); callee <- no_node();
-                pending <- no_node(); receipt_pending <- no_node(); declared_failure <- no_node();
-                receipt_body <- false; aggregate_body_dependency <- false; mixed_aggregate_loan <- false;
-                slot_body <- false; fixed_borrow <- false; text_call <- false; public_text_routine <- false;
-                requires_byte_completion <- false; signature <- false; body <- false
-            });
             ref formatter_exits = make ScopedRoutineExits(0:UInt64, make ScopedRoutineExit {
                 available <- false; out_of_memory <- false; invalid_slice <- false; numeric_fault <- false; bounds <- false
             });
@@ -3222,7 +3215,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     val loan_recipe_past <- if (vector_claim != no_node()) { generic_prefix } else { 0:UInt64 };
     if (operands.regional_roles || operands.array_placement || result.has_closed_application || source_cases || object_cases ||
         loan_recipe_past != 0:UInt64) {
-        (loan_prefix <- append_callable_interfaces(nodes, names, work, facts, views, routines, staged, count, cases, used,
+        (loan_prefix <- append_callable_interfaces(nodes, names, work, facts, demand, views, routines, staged, count, cases, used,
             revision, publication.module_identity, false, true, object_base, named_prefix, loan_recipe_past, staged_interfaces, operands)):void
     };
     if (loan_prefix != no_node()) {
@@ -3257,7 +3250,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             staged_interfaces, publication.module_identity, interfaces, used, revision, operands)):void
     };
     if (interfaces != no_node() && (native || declared != no_node() || source_cases)) {
-        (interfaces <- append_callable_interfaces(nodes, names, work, facts, views, routines, staged, count, cases, used,
+        (interfaces <- append_callable_interfaces(nodes, names, work, facts, demand, views, routines, staged, count, cases, used,
             revision, publication.module_identity, declared == no_node(), false,
                                                   object_base, interfaces, loan_recipe_past, staged_interfaces,
                                                       operands)):void;

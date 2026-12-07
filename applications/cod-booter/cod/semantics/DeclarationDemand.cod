@@ -310,7 +310,8 @@ func require_byte_completions(views:const SuppliedViews in V, demand:Declaration
             }
         } else {
             definition <- demand[call].callee;
-            if (prepared_byte_function(views, definition, false) && !demand[definition].requires_byte_completion) {
+            if ((prepared_byte_function(views, definition, false) || prepared_scalar_predicate(views, definition)) &&
+                !demand[definition].requires_byte_completion) {
                 if (!require_body(demand, definition, count, used, true)) return call;
                 demand[definition].requires_byte_completion <- true;
                 push_back(pending, definition)

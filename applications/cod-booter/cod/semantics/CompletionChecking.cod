@@ -2675,7 +2675,8 @@ func record_array_read_completion(nodes:const ExprNodes in N, names:const NameBi
         inspect_index_selection(nodes, revision, used, at, index);
     if (unproved_index) return unproved_byte_completion();
     if (invokes && links[at].imported_array_read_completion == NoArrayRead &&
-        !prepared_byte_function(views, facts[at].call_definition, false))
+        !prepared_array_length_call(views, at) &&
+        !requires_byte_completion(views, demand, facts[at].call_definition))
         return unproved_byte_completion();
     if (failed && sites[at].replacing_try != no_node()) return unproved_byte_completion();
     if (failed && sites[at].destination == definition) {
