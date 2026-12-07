@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-06 — Restore the owner’s allocation policy at the make site
+
+<a id="k-reuse-policy-restore-20261206"></a>
+**K-REUSE-POLICY-RESTORE-20261206.** On the project user’s suggestion, the Reuse implementation plan uses a current-policy field on the actual owner control. Each active explicit `by` saves the previous value locally and restores it after cleanup. The [earlier runtime](https://github.com/complyue/cod-project/blob/cd5b7767782fb9a5dde4e549fd642e5c0631571a/cod/runtime/cod_lang_runtime.c#L1112-L1133) linked caller-supplied scope records and used only the current selection and the saved predecessor. Keep its ordinary and abrupt restoration behavior in the same collection workload. [Design discussion](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) · [Reuse plan](design/ReuseImplementationPlan.md#3-deliver-the-actual-cod-workload)
+
 ## 2026-12-06 — Supply intrinsic noreuse in a collection placement cast
 
 <a id="h-noreuse-placement-cast-20261206"></a>
