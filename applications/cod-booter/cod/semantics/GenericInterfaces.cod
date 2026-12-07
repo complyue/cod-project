@@ -516,7 +516,7 @@ func discarded_operand(nodes:const ExprNodes in N, writer:const RecipeWriter in 
     }
 }
 
-func constructor_product_field(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
+func recipe_product_field(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, work:const NameWork in L, writer:const RecipeWriter in W,
     imported:const ModuleInterfaces in G, spellings:const SourceBytes in G, marker:UInt64, label:UInt64)
     -> UInt64 where {const owner S,const owner N,const owner B,const owner E,const owner L,const owner W,const owner G} {
@@ -558,7 +558,7 @@ func append_field_initializer(source:const SourceBytes in S, nodes:const ExprNod
     val field <- names[destination].declaration;
     val nested <- no_node();
     if (projected) {
-        nested <- constructor_product_field(source, nodes, names, selected, work, writer, imported, spellings,
+        nested <- recipe_product_field(source, nodes, names, selected, work, writer, imported, spellings,
             body_receiver_marker(nodes, writer, field), selection.field);
         if (nested == no_node()) return false
     };
@@ -1280,9 +1280,30 @@ func append_body_store(source:const SourceBytes in S, nodes:const ExprNodes in N
     }
 }
 
+func append_here_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, work:const NameWork in L, imported:const ModuleInterfaces in G,
+    spellings:const SourceBytes in G, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, site:UInt64) -> bool
+    where {const owner S, const owner N, const owner B, const owner E, const owner L, const owner G, owner I, owner W} {
+    if (append_body_operand(source, nodes, names, work, interfaces, writer, site)) return true;
+    val at <- ungrouped(nodes, writer.revision, writer.used, site);
+    ref field = make FieldSelectionSites { receiver <- no_node(); field <- no_node() };
+    ref receiver = make BodyPlaceSites { binding <- no_node(); field <- no_node() };
+    if (!inspect_field_selection(nodes, writer.revision, writer.used, at, field) ||
+        !body_place(source, nodes, names, work, writer,
+            ungrouped(nodes, writer.revision, writer.used, field.receiver), receiver) ||
+        receiver.field != no_node()) return false;
+    val definition <- recipe_product_field(source, nodes, names, selected, work, writer, imported, spellings,
+        body_receiver_marker(nodes, writer, receiver.binding), field.field);
+    return definition != no_node() &&
+        append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyOperand {
+            binding <- receiver.binding; field <- definition; owner_role <- no_node()
+        })
+}
+
 func append_body_here_call(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
-    work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, at:UInt64) -> bool
-    where {const owner S, const owner N, const owner B, const owner L, owner I, owner W} {
+    selected:const SelectedExports in E, work:const NameWork in L, imported:const ModuleInterfaces in G,
+    spellings:const SourceBytes in G, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, at:UInt64) -> bool
+    where {const owner S, const owner N, const owner B, const owner E, const owner L, const owner G, owner I, owner W} {
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
     if (inspect_invocation(nodes, writer.revision, writer.used, at, call) != OrdinaryInvocation ||
         call.callee >= writer.used || names[call.callee].kind != formal_binding()) return false;
@@ -1305,7 +1326,8 @@ func append_body_here_call(source:const SourceBytes in S, nodes:const ExprNodes 
         };
         if (checked_ref_argument(nodes, argument) ||
             inspect_sequence_entry(nodes, writer.revision, writer.used, argument, entry) != ArgumentSequence ||
-            !append_body_operand(source, nodes, names, work, interfaces, writer, entry.item)) return false;
+            !append_here_operand(source, nodes, names, selected, work, imported, spellings, interfaces, writer, entry.item))
+            return false;
         (count <- count + 1:UInt64):void;
         (argument <- work[argument].next):void
     };
@@ -1921,7 +1943,7 @@ func append_body_block(source:const SourceBytes in S, nodes:const ExprNodes in N
                     if (!append_body_range(source, nodes, names, selected, work, imported, spellings, interfaces, writer, at, range, depth))
                         return false
                 } else {
-                    if (!append_body_here_call(source, nodes, names, work, interfaces, writer, at) &&
+                    if (!append_body_here_call(source, nodes, names, selected, work, imported, spellings, interfaces, writer, at) &&
                         !append_body_loan_call(source, nodes, names, work, interfaces, writer, at) &&
                         !append_body_store(source, nodes, names, selected, work, imported, spellings, interfaces, writer, at, work[item].next != no_node()) &&
                         !append_body_family_call(source, nodes, names, selected, work, interfaces, writer, at)) return false
