@@ -287,6 +287,7 @@ export func contains(table:const dict[String,V] in O, key:const String in S) -> 
 }
 
 func unlink(table:dict[K,V] in O, entry:Entry[K,V] in O) -> void where {K,V,owner O} {
+    val next_length <- table.length - 1:UInt64;
     case entry.previous of {
         null -> { (table.first = entry.next):void };
         ref previous:Entry[K,V] in O -> { (previous.next = entry.next):void }
@@ -296,7 +297,7 @@ func unlink(table:dict[K,V] in O, entry:Entry[K,V] in O) -> void where {K,V,owne
         ref next:Entry[K,V] in O -> { (next.previous = entry.previous):void }
     };
     (entry.linked <- false):void;
-    (table.length <- table.length - 1:UInt64):void
+    (table.length <- next_length):void
 }
 
 export func remove(table:dict[String,V] in O, key:const String in S) -> bool
@@ -310,9 +311,11 @@ export func remove(table:dict[String,V] in O, key:const String in S) -> bool
             case buckets[slot] of {
                 null -> { return false };
                 ref entry:Entry[String,V] in O -> {
-                    if (!entry.linked) return false;
-                    unlink(table, entry);
-                    return true
+                    if (entry.linked) {
+                        unlink(table, entry);
+                        return true
+                    };
+                    return false
                 }
             }
         }

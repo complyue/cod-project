@@ -838,12 +838,11 @@ func finish_body_string_copy(rows:const ModuleInterfaces in I, products:const Pr
     return true
 }
 
-func read_product_initializer(rows:const ModuleInterfaces in I, products:const Products in M, fields:const MemberFields in M,
+func read_body_transfer_input(rows:const ModuleInterfaces in I, products:const Products in M, fields:const MemberFields in M,
     values:BodyValues in V, cursor:BodyCursor in C, operations:GenericBodyOperations in P,
-    input:BodyValue in B, product:UInt64) -> bool
+    input:BodyValue in B, temporary:UInt64) -> bool
     where {const owner I, const owner M, owner V, owner C, owner P, owner B} {
     if (cursor.next >= cursor.past) return false;
-    val temporary <- product + 1:UInt64;
     return case rows[cursor.next:InterfaceRow].payload of {
         RecipeBodyBoolean { val value <-, } -> {
             if (temporary >= values.size) return false;
@@ -970,7 +969,11 @@ func finish_body_make(rows:const ModuleInterfaces in I, products:const Products 
                 ordinal <- fields[field_row].ordinal;
                 if (ordinal >= field_count ||
                     (initialized[ordinal] && (!destination.can_rebind || (transfer && destination.readonly))) ||
-                    !read_product_initializer(rows, products, fields, values, cursor, operations, input, output)) return false;
+                    !(if (transfer) {
+                        read_body_transfer_input(rows, products, fields, values, cursor, operations, input, output + 1:UInt64)
+                    } else {
+                        read_body_operand(rows, products, fields, values, cursor, false, false, input)
+                    })) return false;
                 if (transfer) {
                     if ((destination.mode != ValueFormal && destination.mode != ExplicitValueFormal) ||
                         (destination.category != ScalarType && destination.category != BitsNominal) ||
@@ -3187,9 +3190,10 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
             };
             RecipeBodyStore { val binding <-, val field <-, val transfer <-, } -> {
                 if (!read_body_place(products, fields, values, cursor.values, binding, field, false, !transfer, destination) ||
-                    !destination.can_rebind ||
-                    !read_body_operand(rows, products, fields, values, cursor, false, !transfer, input)) return false;
+                    !destination.can_rebind) return false;
                 if (transfer) {
+                    if (!read_body_transfer_input(rows, products, fields, values, cursor, operations, input, cursor.values))
+                        return false;
                     if (!destination.field_place || destination.readonly || destination.category != ScalarType ||
                         (destination.mode != ValueFormal && destination.mode != ExplicitValueFormal) ||
                         (input.mode != ValueFormal && input.mode != ExplicitValueFormal) ||
@@ -3199,7 +3203,8 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
                         (values[destination.owner_formal].placement_owner <- true):void
                     }
                 } else {
-                    if (!can_bind_field(destination, input)) return false;
+                    if (!read_body_operand(rows, products, fields, values, cursor, false, true, input) ||
+                        !can_bind_field(destination, input)) return false;
                     check_link_role(cursor, destination)
                 };
                 if (!record_generic_store(fields, destination, input, transfer, operations, cursor)) return false

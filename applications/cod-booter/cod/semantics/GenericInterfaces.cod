@@ -577,6 +577,19 @@ func append_body_operand(source:const SourceBytes in S, nodes:const ExprNodes in
     })
 }
 
+func append_body_transfer_input(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
+    work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, site:UInt64) -> bool
+    where {const owner S, const owner N, const owner B, const owner L, owner I, owner W} {
+    val operand <- ungrouped(nodes, writer.revision, writer.used, site);
+    val literal <- boolean_literal(nodes, writer.used, operand);
+    if (literal != OtherBooleanSyntax) {
+        return append_recipe(interfaces, writer, operand, 0:UInt64, 0:UInt64, make RecipeBodyBoolean {
+            value <- literal == LiteralTrue
+        })
+    };
+    return append_body_operand(source, nodes, names, work, interfaces, writer, operand)
+}
+
 func append_field_initialization(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
     work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, marker:UInt64, site:UInt64) -> bool
     where {const owner S, const owner N, const owner B, const owner L, owner I, owner W} {
@@ -588,16 +601,11 @@ func append_field_initialization(source:const SourceBytes in S, nodes:const Expr
     if (!append_recipe(interfaces, writer, site, 0:UInt64, 0:UInt64, make RecipeBodyInitialize {
         field <- field; transfer <- shape == FieldTransfer
     })) return false;
-    if (shape == FieldTransfer) {
-        val operand <- ungrouped(nodes, writer.revision, writer.used, assignment.input);
-        val literal <- boolean_literal(nodes, writer.used, operand);
-        if (literal != OtherBooleanSyntax) {
-            return append_recipe(interfaces, writer, operand, 0:UInt64, 0:UInt64, make RecipeBodyBoolean {
-                value <- literal == LiteralTrue
-            })
-        }
-    };
-    return append_body_operand(source, nodes, names, work, interfaces, writer, assignment.input)
+    return if (shape == FieldTransfer) {
+        append_body_transfer_input(source, nodes, names, work, interfaces, writer, assignment.input)
+    } else {
+        append_body_operand(source, nodes, names, work, interfaces, writer, assignment.input)
+    }
 }
 
 func append_body_end(interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, site:UInt64) -> bool
@@ -1140,9 +1148,14 @@ func append_body_store(source:const SourceBytes in S, nodes:const ExprNodes in N
                 })
         }
     };
-    return append_recipe(interfaces, writer, rebind, 0:UInt64, 0:UInt64, make RecipeBodyStore {
+    if (!append_recipe(interfaces, writer, rebind, 0:UInt64, 0:UInt64, make RecipeBodyStore {
         binding <- place.binding; field <- place.field; transfer <- shape == PlaceTransfer
-    }) && append_body_operand(source, nodes, names, work, interfaces, writer, assignment.input)
+    })) return false;
+    return if (shape == PlaceTransfer) {
+        append_body_transfer_input(source, nodes, names, work, interfaces, writer, assignment.input)
+    } else {
+        append_body_operand(source, nodes, names, work, interfaces, writer, assignment.input)
+    }
 }
 
 func append_body_loan_call(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
