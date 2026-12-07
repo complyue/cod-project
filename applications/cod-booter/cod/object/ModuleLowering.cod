@@ -9,8 +9,11 @@ using "./NativeCommands.cod" {
     bounds_words, pending_bounds, call_bounds, negate_word, sign_extend_i32, wrap_add, wrap_subtract, word_and,
 };
 using "./../syntax/ParserStorage.cod" { SelectorSites, inspect_selector, ExprPayload { BoundedRangeExpression, SliceExpression } };
-using "./../semantics/OperandChecking.cod" { selector_value, slice_value, matched_slice_field, signed_integer_kind, scalar_i32, declared_scalar };
-using "./../semantics/NameResolution.cod" { brand_type, selector_abstraction };
+using "./../semantics/OperandChecking.cod" {
+    selector_value, bounded_range_value, slice_value, matched_slice_field, local_slice_product,
+    prepared_slice_product_argument, signed_integer_kind, scalar_i32, declared_scalar,
+};
+using "./../semantics/NameResolution.cod" { brand_type, selector_abstraction, slice_selector_type };
 using "./../graph/ModuleExports.cod" invalid_slice_step_identity;
 using "./../semantics/OperandChecking.cod" { builtin_prefix_operation, negation_float_width };
 using "./InitializationChecking.cod" publish_initialization_commands;
@@ -1234,13 +1237,19 @@ func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
         plan.diagnostic <- native_unsupported();
         return
     };
+    val slice_argument <- facts[argument].kind == prepared_slice_product_argument();
+    val payload <- no_node();
     if (argument < state.aggregates.size) {
         case state.aggregates[argument] of {
             SnapshotProductArgument { val words <-, val layout <-, } -> {
                 lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, actual);
                 if (state.live) {
-                    emit(code, plan, allocate_words(), slot(argument), words);
-                    copy_bits_from_place(facts, code, plan, state, slot(argument), actual, layout)
+                    payload <- if (slice_argument) { new_slot(plan) } else { slot(argument) };
+                    emit(code, plan, allocate_words(), payload, words);
+                    copy_bits_from_place(facts, code, plan, state, payload, actual, layout);
+                    if (slice_argument) {
+                        snapshot_slice_product_argument(facts, code, plan, argument, payload)
+                    }
                 };
                 return
             };
@@ -1770,7 +1779,7 @@ func invoke_selector_dispatch(links:const NameWork in L, facts:const OperandFact
     val slice_path <- new_block(plan);
     val range_path <- new_block(plan);
     val joined <- new_block(plan);
-    command(code, plan, branch_equal(), shape, slice_value():UInt64, slice_path, range_path);
+    command(code, plan, branch_equal(), shape, bounded_range_value():UInt64, range_path, slice_path);
     position(code, plan, state, slice_path);
     invoke_selector_method(links, code, plan, call, first, facts[call].selector_slice_callee, state.syntax_used);
     finish_block(code, plan, state, joined);
@@ -3287,6 +3296,29 @@ func receive_mirrored_slice_field(facts:const OperandFacts in F, code:NativeComm
     emit(code, plan, copy_word(), slot(binding), payload)
 }
 
+func test_slice_product(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
+    state:LoweringState in R, descriptor:UInt64, pattern:UInt64, matched:UInt64, next:UInt64) -> void
+    where {const owner F, owner C, owner P, owner R} {
+    val shape <- descriptor_load(code, plan, descriptor, 4:UInt64);
+    val nominal <- new_block(plan);
+    command(code, plan, branch_equal(), shape, slice_selector_type():UInt64, nominal, next);
+    position(code, plan, state, nominal);
+    command(code, plan, branch_equal(), descriptor_load(code, plan, descriptor, 6:UInt64),
+        facts[pattern].identity, matched, next)
+}
+
+func receive_slice_product(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    subject:UInt64, pattern:UInt64) -> void where {owner C, owner P, owner R} {
+    case state.aggregates[pattern] of {
+        SnapshotProductLocal { val words <-, val layout <-, } -> {
+            emit(code, plan, allocate_words(), slot(pattern), words);
+            copy_active_bits(code, plan, state, slot(pattern),
+                descriptor_load(code, plan, slot(subject), 0:UInt64), layout)
+        };
+        _ -> { (plan.diagnostic <- invalid_native_module()):void }
+    }
+}
+
 func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L, interfaces:const ModuleInterfaces in EC,
                      facts:const OperandFacts in F, sites:const CompletionSites in S, code:NativeCommands in C,
                      plan:NativePlan in P, state:LoweringState in R, arm:UInt64, subject:UInt64, selection:UInt64, syntax:const CaseArmSites in I) -> void
@@ -3298,6 +3330,8 @@ func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, l
     val abstract <- facts[subject].kind == abstract_root_loan();
     val concrete <- abstract && pattern_kind == ReferenceCaseTarget;
     val selector <- selector_abstraction(facts[subject].kind) && pattern < state.syntax_used && selector_value(facts[pattern].kind);
+    val slice_product <- selector_abstraction(facts[subject].kind) && pattern_kind == ValueCaseTarget &&
+        pattern < state.syntax_used && local_slice_product(facts, pattern);
     ref slice = make SliceCaseSites {
         start <- no_node(); stop <- no_node(); step <- no_node(); supplied <- 0:UInt8; stop_inclusive <- false
     };
@@ -3305,7 +3339,7 @@ func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, l
         (plan.diagnostic <- invalid_native_module()):void;
         return
     };
-    val loads_target <- !mirrored && !selector && !abstract && case_loads_discriminator(facts, arm) &&
+    val loads_target <- !mirrored && !selector && !slice_product && !abstract && case_loads_discriminator(facts, arm) &&
         (facts[subject].reception != independent_value() || facts[subject].kind == independent_sum_bits());
     val test_presence <- loads_target && case_discriminator_may_be_absent(facts, arm);
     val next <- if (mode != misses_case_arm() || test_presence) { new_block(plan) } else { no_node() };
@@ -3344,6 +3378,8 @@ func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, l
         val matched <- new_block(plan);
         if (mirrored) {
             test_mirrored_slice(facts, code, plan, state, subject, slice, matched, next)
+        } else { if (slice_product) {
+            test_slice_product(facts, code, plan, state, slot(subject), pattern, matched, next)
         } else { if (selector) {
             test_selector_member(facts, code, plan, state, slot(subject), pattern, matched, next);
         } else { if (concrete) {
@@ -3358,13 +3394,15 @@ func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, l
             command(code, plan, branch_on_flow_flag(), state.case_present_flag, 0:UInt64, absent, present);
         } else {
             command(code, plan, branch_equal(), discriminator, facts[pattern].value_bits, matched, next);
-        } } } };
+        } } } } };
         position(code, plan, state, matched);
     } else {};
     if (mirrored) {
         receive_mirrored_slice_field(facts, code, plan, subject, slice.start, 0:UInt64);
         receive_mirrored_slice_field(facts, code, plan, subject, slice.stop, 1:UInt64);
         receive_mirrored_slice_field(facts, code, plan, subject, slice.step, 3:UInt64);
+    } else { if (slice_product) {
+        receive_slice_product(code, plan, state, subject, pattern)
     } else { if (selector) {
         val kind <- facts[pattern].kind;
         emit(code, plan, allocate_words(), slot(pattern), selector_value_words(kind));
@@ -3389,7 +3427,7 @@ func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, l
                 read_case_place(facts, code, plan, state, slot(pattern), subject, pattern)
             }
         }
-    } } } };
+    } } } } };
     receive_case_fields(facts, state, code, plan, subject, pattern);
     val guard <- syntax.guard;
     if (guard != no_node()) {
@@ -6205,6 +6243,20 @@ func snapshot_selector_argument(facts:const OperandFacts in F, code:NativeComman
     emit(code, plan, word_constant(), scratch, facts[actual].identity_module);
     emit(code, plan, store_target(), descriptor_word(code, plan, descriptor, 5:UInt64), scratch);
     emit(code, plan, word_constant(), scratch, facts[actual].identity);
+    emit(code, plan, store_target(), descriptor_word(code, plan, descriptor, 6:UInt64), scratch)
+}
+
+func snapshot_slice_product_argument(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
+    argument:UInt64, payload:UInt64) -> void where {const owner F, owner C, owner P} {
+    val descriptor <- slot(argument);
+    val scratch <- new_slot(plan);
+    emit(code, plan, allocate_words(), descriptor, 7:UInt64);
+    emit(code, plan, store_target(), descriptor, payload);
+    emit(code, plan, word_constant(), scratch, slice_selector_type():UInt64);
+    emit(code, plan, store_target(), descriptor_word(code, plan, descriptor, 4:UInt64), scratch);
+    emit(code, plan, word_constant(), scratch, 0:UInt64);
+    emit(code, plan, store_target(), descriptor_word(code, plan, descriptor, 5:UInt64), scratch);
+    emit(code, plan, word_constant(), scratch, facts[argument].identity);
     emit(code, plan, store_target(), descriptor_word(code, plan, descriptor, 6:UInt64), scratch)
 }
 

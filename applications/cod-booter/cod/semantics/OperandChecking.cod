@@ -315,6 +315,7 @@ export data OperandFact {
     selector_endpoints:UInt8,
     selector_advance:UInt8,
     selector_field:bool,
+    slice_conformer:bool,
     scalar_backing:UInt8,
     generic_operand:GenericOperand,
     may_use_incoming_policy:bool,
@@ -983,6 +984,7 @@ export func bounded_range_value() -> UInt8 { return 41:UInt8 }
 export func slice_value() -> UInt8 { return 42:UInt8 }
 export func abstract_root_loan() -> UInt8 { return 43:UInt8 }
 export func matched_slice_field() -> UInt8 { return 44:UInt8 }
+export func prepared_slice_product_argument() -> UInt8 { return 45:UInt8 }
 
 export func selector_value(kind:UInt8) -> bool {
     return kind == bounded_range_value() || kind == slice_value()
@@ -997,6 +999,17 @@ func selector_parent(kind:UInt8) -> UInt8 {
 func accepts_selector(actual:UInt8, formal:UInt8) -> bool {
     val parent <- selector_parent(actual);
     return selector_abstraction(parent) && (parent == formal || formal == axis_selector_type())
+}
+export func local_slice_product(facts:const OperandFacts in F, at:UInt64) -> bool where {const owner F} {
+    val kind <- facts[at].kind;
+    val record <- facts[at].identity;
+    return (kind == source_product_loan() || kind == product_kind() || kind == independent_product_bits() ||
+        kind == received_product()) && facts[at].identity_module == 0:UInt64 &&
+        record < facts.size && facts[record].slice_conformer && !uses_c_record_storage(facts, at)
+}
+
+func selector_input_kind(facts:const OperandFacts in F, at:UInt64) -> UInt8 where {const owner F} {
+    return if (local_slice_product(facts, at)) { slice_selector_type() } else { (facts[at].kind) }
 }
 func unproved_generic_body() -> UInt8 { return 167:UInt8 }
 
@@ -1389,7 +1402,8 @@ func declared_borrow(names:const NameBindings in B, facts:const OperandFacts in 
 }
 
 func prepare_product_layout(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
-                            facts:OperandFacts in F, record:UInt64, revision:UInt64, used:UInt64, tail:UInt64) -> void
+                            facts:OperandFacts in F, record:UInt64, revision:UInt64, used:UInt64, tail:UInt64,
+                            parent:UInt64) -> void
     where {const owner N, const owner B, const owner L, owner F} {
     if (has_exception_parent(nodes, names, record, revision, used)) return;
     ref field = make UInt64 { no_node() };
@@ -1405,6 +1419,7 @@ func prepare_product_layout(nodes:const ExprNodes in N, names:const NameBindings
         if (field == no_node()) {
             facts[record].product_words <- words;
             set_bits_product(facts, record, bits);
+            facts[record].slice_conformer <- bits && parent < used && names[parent].kind == slice_selector_type();
             return;
         };
         if (inspect_formal(nodes, revision, used, field, formal) != OrdinaryFormal ||
@@ -4599,8 +4614,16 @@ func check_argument_operand(nodes:const ExprNodes in N, facts:OperandFacts in F,
         return checked_selection_requires_ref();
     if (wanted == local_place()) {
         if (selector_abstraction(kind)) {
-            if (binds_local_storage(nodes, actual) || !accepts_selector(facts[actual].kind, kind))
+            if (binds_local_storage(nodes, actual) || !accepts_selector(selector_input_kind(facts, actual), kind))
                 return wrong_operand_type();
+            if (local_slice_product(facts, actual)) {
+                val record <- facts[actual].identity;
+                ref type = make DeclaredType { kind <- record_type(); defining_module <- 0:UInt64; identity <- record };
+                val issue <- check_bits_field_value(facts, actual, type, false);
+                if (issue != 0:UInt8) return issue;
+                set_fact(facts, argument, prepared_slice_product_argument(), independent_value(), no_node(), record, 0:UInt8);
+                return 0:UInt8
+            };
             set_fact(facts, argument, kind, independent_value(), no_node(), no_node(), 0:UInt8);
             return 0:UInt8
         };
@@ -4948,6 +4971,9 @@ func check_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (has_writable_text_place(facts, formal)) return unsupported_text_operation();
     val kind <- facts[formal].kind;
     val operand <- ordinary_argument_value(nodes, used, revision, argument);
+    if (selector_abstraction(kind) && facts[formal].reception == local_place())
+        return check_argument_operand(nodes, facts, argument, kind, local_place(), no_node(), 0:UInt64,
+            0:UInt8, false, used, revision);
     if (operand < used && facts[operand].kind == unresolved_array_literal()) {
         if (!readonly_intrinsic_array_formal(nodes, facts, formal)) return wrong_operand_type();
         val literal_problem <- complete_local_array_argument(nodes, links, facts, operand, formal, used, revision);
@@ -5950,7 +5976,7 @@ func value_applicability(nodes:const ExprNodes in N, links:const NameWork in L, 
             if (!fits_builtin_integer_formal(facts, actual, formal)) return (InapplicableValue:ValueApplicability)
         } else { if (selector_abstraction(facts[formal].kind)) {
             actual_selector <- if (argument == selector && projected == no_node()) { selector_kind }
-                else { (facts[actual].kind) };
+                else { selector_input_kind(facts, actual) };
             if (!accepts_selector(actual_selector, facts[formal].kind)) {
                 if (accepts_selector(facts[formal].kind, actual_selector) ||
                     facts[actual].kind == source_product_loan() || facts[actual].kind == independent_product_bits() ||
@@ -5995,7 +6021,7 @@ func better_value_method(nodes:const ExprNodes in N, links:const NameWork in L, 
         if (selector_abstraction(facts[a].kind) && selector_abstraction(facts[b].kind)) {
             if (facts[a].kind != facts[b].kind) {
                 actual_selector <- if (arg == selector && projected == no_node()) { selector_kind }
-                    else { (facts[actual].kind) };
+                    else { selector_input_kind(facts, actual) };
                 if (!accepts_selector(facts[a].kind, facts[b].kind) ||
                     !accepts_selector(actual_selector, facts[a].kind)) return false;
                 (strictly_better <- true):void
@@ -11913,7 +11939,7 @@ func complete_slice_field_call(nodes:const ExprNodes in N, names:const NameBindi
             projected <- ordinary_argument_value(nodes, used, revision, first);
             if (projected >= used) return wrong_argument_count();
             (projected <- ungrouped(nodes, revision, used, projected)):void;
-            if (facts[projected].kind != bounded_range_value()) {
+            if (facts[projected].kind != bounded_range_value() && !local_slice_product(facts, projected)) {
                 if (facts[projected].kind != slice_value() || !inspect_selector(nodes, revision, used, projected, selector))
                     return unsupported_value_family();
                 if (selector.stop_inclusive == pattern.stop_inclusive &&
@@ -11990,6 +12016,16 @@ func prepare_selector_value_case(nodes:const ExprNodes in N, names:const NameBin
     val target <- receiver.target_type;
     if (target >= used || receiver.owner_name != no_node()) return unsupported_case_pattern();
     val schema <- names[target].kind;
+    if (schema == record_type()) {
+        val record <- names[target].declaration;
+        if (record >= used || !facts[record].slice_conformer ||
+            !accepts_selector(slice_selector_type(), facts[subject].kind)) return impossible_case_type();
+        set_fact(facts, pattern, received_product(), local_place(), names[pattern].scope, record, 0:UInt8);
+        facts[pattern].case_receipt <- pattern;
+        facts[pattern].target_readonly <- if (receiver.readonly) { 1:UInt8 } else { 0:UInt8 };
+        set_value_product(facts, pattern, true);
+        return 0:UInt8
+    };
     if (schema != bounded_range_member() && schema != bounded_slice_member()) return unsupported_case_pattern();
     val kind <- if (schema == bounded_range_member()) { bounded_range_value() } else { slice_value() };
     if (!accepts_selector(kind, facts[subject].kind)) return impossible_case_type();
@@ -12258,7 +12294,8 @@ func finish_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, 
         } else {};
     } else {
         if (matches_absence) { (coverage.absent <- false):void; } else {};
-        val typed_selector <- pattern == ValueCaseTarget && selector_value(facts[sites.pattern].kind);
+        val typed_selector <- pattern == ValueCaseTarget &&
+            (selector_value(facts[sites.pattern].kind) || local_slice_product(facts, sites.pattern));
         val typed_reference <- pattern == ReferenceCaseTarget && member != no_node();
         if (pattern == AnyCaseTarget || (direct_case_receiver(pattern) && !typed_selector && !typed_reference)) {
             (coverage.remaining <- 0:UInt64):void
@@ -21869,6 +21906,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         facts[at].call_definition <- no_node();
         facts[at].selector_slice_callee <- no_node();
         facts[at].selector_dispatch_argument <- no_node();
+        facts[at].slice_conformer <- false;
         facts[at].imported_arithmetic <- (no_node()):InterfaceRow;
         facts[at].arithmetic_left_kind <- 0:UInt8;
         facts[at].arithmetic_right_kind <- 0:UInt8;
@@ -21980,7 +22018,8 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
             (managed_scopes <- true):void
         };
         if (inspect_declaration(nodes, tree.revision, tree.used, at, declaration) == NominalRecord) {
-            prepare_product_layout(nodes, names, links, facts, at, tree.revision, tree.used, declaration.entries);
+            prepare_product_layout(nodes, names, links, facts, at, tree.revision, tree.used, declaration.entries,
+                declaration.parent_type);
         };
     };
     val source_only <- demand.size != 0:UInt64;

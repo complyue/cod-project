@@ -35,7 +35,7 @@ using "./../semantics/OperandChecking.cod" { array_bounds_checked, uses_c_record
 using "./../syntax/ParserStorage.cod" CaseFieldMode { CaseFieldValue };
 using "./../semantics/OperandChecking.cod" {
     OperandFacts, has_value_product, scalar_kind, scalar_u8, never_result, independent_product_bits, independent_sum_bits,
-    prepared_product_argument, selected_arithmetic_call, erased_extent, fitted_extent, absent_target,
+    prepared_product_argument, prepared_slice_product_argument, selected_arithmetic_call, erased_extent, fitted_extent, absent_target,
     source_array_loan, source_product_loan, source_sum_target, generic_member_loan, fixed_scalar_storage_type,
     raw_layout_use, raw_layout_alignment, raw_layout_counted, has_raw_array_layout, void_result, immutable_text_kind,
 };
@@ -1605,7 +1605,8 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                             projection.receiver, plans, at)) return at
                     }
                 };
-                if (facts[at].kind == prepared_product_argument()) {
+                if (facts[at].kind == prepared_product_argument() || facts[at].kind == prepared_slice_product_argument()) {
+                    argument_type.kind <- record_type();
                     argument_type.defining_module <- facts[at].identity_module;
                     argument_type.identity <- facts[at].identity;
                     words <- object_extent(argument_type, layouts, interfaces, published);

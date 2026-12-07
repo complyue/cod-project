@@ -4039,6 +4039,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             case_after_subject <- no_node();
             constant_value <- 0:UInt8; range_shape <- InvalidRange; scalar_backing <- 0:UInt8;
             range_coordinate <- 0:UInt8; selector_endpoints <- 0:UInt8; selector_advance <- 0:UInt8; selector_field <- false;
+            slice_conformer <- false;
             value_bits <- 0:UInt64;
             case_excluded_at <- no_node(); case_exclusion_member <- no_node(); case_exclusion_previous <- no_node();
             case_exclusion_next <- no_node(); case_exit_link <- no_node(); case_exit_tail <- no_node();
