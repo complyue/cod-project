@@ -6770,8 +6770,17 @@ class BodyExtraction {
       return OperandCompletion::normal;
     }
 
+    bool selects_intrinsic_fresh(const Expression &operand) const {
+      if (operand.kind != Kind::name || find(operand.text)) return false;
+      // During the source migration this name still comes from the bundled
+      // policy declaration. Ordinary names and other nominal types are distinct.
+      const auto selected = names().types.find(operand.text);
+      return selected != names().types.end() && selected->second == bundled_noreuse_type();
+    }
+
     CheckedOperation make_managed(const Expression &expr, const Type &type, const std::string &contextual_owner) {
       const auto &manager = *expr.construction_reuser;
+      const bool fresh = selects_intrinsic_fresh(manager);
       const bool counted = type.kind == Type::array;
       const auto *count = counted && expr.children.size() == 2 ? expr.children.front().get() : nullptr;
       if (supplied_body() ||
@@ -6788,16 +6797,23 @@ class BodyExtraction {
       CheckedOperation op;
       op.type = op.operand_type = type;
       op.view = true;
-      const auto &actual = ordinary_operand(manager, OperandUse::ordinary_argument);
-      if (actual.type == Type::never) return abrupt_place(std::move(op));
-      const auto owner = single_owner(actual, manager.at);
-      if ((!expr.owner_name.empty() && named_owner(expr.owner_name, expr.at) != owner) ||
-          (!contextual_owner.empty() && named_owner(contextual_owner, expr.at) != owner))
-        fail(manager.at, "managed construction requires the manager's actual owner");
+      op.explicit_fresh = fresh;
+      const CheckedOperation *actual = nullptr;
+      size_t owner;
+      if (fresh) {
+        owner = named_owner(expr.owner_name.empty() ? contextual_owner : expr.owner_name, expr.at, false, true);
+      } else {
+        actual = &ordinary_operand(manager, OperandUse::ordinary_argument);
+        if (actual->type == Type::never) return abrupt_place(std::move(op));
+        owner = single_owner(*actual, manager.at);
+        if ((!expr.owner_name.empty() && named_owner(expr.owner_name, expr.at) != owner) ||
+            (!contextual_owner.empty() && named_owner(contextual_owner, expr.at) != owner))
+          fail(manager.at, "managed construction requires the manager's actual owner");
+      }
       const auto allocator = allocator_for(owner);
       const auto placement = owner_placement(owner);
-      const bool captured_lexical_root = actual.product_field && actual.operand_type.kind == Type::product &&
-          declarations().schemas.at(actual.operand_type.identity).placement_root_field == actual.product_field;
+      const bool captured_lexical_root = actual && actual->product_field && actual->operand_type.kind == Type::product &&
+          declarations().schemas.at(actual->operand_type.identity).placement_root_field == actual->product_field;
       if (allocator && placement == OwnerPlacement::lexical && captured_lexical_root &&
           !counted && type.kind == Type::product) {
         // A root captured in the admitted lexical placement can only be noreuse.
@@ -6814,7 +6830,7 @@ class BodyExtraction {
       const auto accepts_shape = [&](size_t id) {
         return extraction_.method(id).parameters.size() == (counted ? 2u : 1u);
       };
-      const bool abstract = actual.type.kind == Type::abstract_type;
+      const bool abstract = actual && actual->type.kind == Type::abstract_type;
       struct PreparedClaim {
         size_t method;
         std::uint64_t discriminator;
@@ -6822,23 +6838,25 @@ class BodyExtraction {
       };
       std::vector<PreparedClaim> prepared;
       std::set<size_t> scope_claims;
-      for (const auto id : claims) {
-        if (!accepts_shape(id)) continue;
-        const auto &definition = extraction_.method(id);
-        const auto receiver = definition.parameters.front();
-        if (!(abstract ? declarations().conforms_to(receiver, actual.type) : receiver == actual.type)) continue;
-        const auto method = extraction_.specialize_managed_claim(id, type, manager.at);
-        const auto &claim = extraction_.method(method);
-        if (*claim.result.type->target != type)
-          fail(manager.at, "the selected manager's private acquisition does not supply the requested type " + type_name(type));
-        OrdinaryLoans loans;
-        auto narrow = actual;
-        narrow.type = receiver;
-        (void)bind_ordinary_argument(claim, 0, manager, narrow, true, false, false, loans);
-        prepared.push_back({method, declarations().schemas.at(receiver.identity).concrete_discriminator, std::move(loans)});
-        scope_claims.insert(id);
+      if (actual) {
+        for (const auto id : claims) {
+          if (!accepts_shape(id)) continue;
+          const auto &definition = extraction_.method(id);
+          const auto receiver = definition.parameters.front();
+          if (!(abstract ? declarations().conforms_to(receiver, actual->type) : receiver == actual->type)) continue;
+          const auto method = extraction_.specialize_managed_claim(id, type, manager.at);
+          const auto &claim = extraction_.method(method);
+          if (*claim.result.type->target != type)
+            fail(manager.at, "the selected manager's private acquisition does not supply the requested type " + type_name(type));
+          OrdinaryLoans loans;
+          auto narrow = *actual;
+          narrow.type = receiver;
+          (void)bind_ordinary_argument(claim, 0, manager, narrow, true, false, false, loans);
+          prepared.push_back({method, declarations().schemas.at(receiver.identity).concrete_discriminator, std::move(loans)});
+          scope_claims.insert(id);
+        }
+        if (prepared.empty()) implementation_gap(manager.at, "no managed acquisition for the selected manager and request shape");
       }
-      if (prepared.empty()) implementation_gap(manager.at, "no managed acquisition for the selected manager and request shape");
 
       const auto first_call = body_.calls.size();
       const auto first_allocation = body_.managed_allocations.size();
@@ -6877,6 +6895,7 @@ class BodyExtraction {
         op.regional_storage = true;
       }
       complete_scope();
+      op.explicit_fresh = fresh;
       op.managed_claim = direct;
       if (abstract) {
         op.managed_claim_dispatch = std::make_shared<const std::vector<CheckedOperation::ManagedClaimArm>>(std::move(dispatch));

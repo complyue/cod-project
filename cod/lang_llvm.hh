@@ -982,8 +982,10 @@ class LLVMEmission {
     const auto &arms = *checked_.at(&expr).managed_claim_dispatch;
     auto *missing = block("managed.claim.missing");
     auto *done = block("managed.claim.done");
-    auto *dispatch = b_.CreateSwitch(tag, missing, arms.size());
-    std::vector<std::pair<llvm::Value *, llvm::BasicBlock *>> outcomes;
+    auto *fresh = b_.GetInsertBlock();
+    auto *dispatch = b_.CreateSwitch(tag, missing, arms.size() + 1);
+    dispatch->addCase(b_.getInt64(0), done);
+    std::vector<std::pair<llvm::Value *, llvm::BasicBlock *>> outcomes{{null_pointer(), fresh}};
     for (const auto &arm : arms) {
       auto *entry = block("managed.claim");
       dispatch->addCase(b_.getInt64(arm.discriminator), entry);
@@ -1088,6 +1090,7 @@ class LLVMEmission {
   llvm::Value *emit_selected_claim(const Expression &expr, llvm::Value *manager, llvm::Value *owner,
                                    llvm::Value *discriminator, llvm::Value *count) {
     const auto &fact = checked_.at(&expr);
+    if (fact.explicit_fresh) return null_pointer();
     if (fact.managed_claim) return emit_managed_claim(expr, *fact.managed_claim, manager, owner, count);
     return emit_managed_claim_dispatch(expr, manager, owner, discriminator, count);
   }
@@ -1095,9 +1098,13 @@ class LLVMEmission {
   template <typename Emit>
   llvm::Value *with_managed_scope(const Expression &expr, Emit emit) {
     const auto &receiver = *expr.construction_reuser;
-    const auto &source = checked_.at(&receiver);
+    const auto &fact = checked_.at(&expr);
     llvm::Value *manager = nullptr, *owner = nullptr, *discriminator = nullptr;
-    if (source.type.kind == Type::abstract_type) {
+    if (fact.explicit_fresh) {
+      owner = b_.CreateExtractValue(allocation_capability(fact.extent_allocator.value()), 1);
+      manager = b_.CreateInsertValue(empty_scalar(), integer(0), 0);
+      discriminator = integer(0);
+    } else if (checked_.at(&receiver).type.kind == Type::abstract_type) {
       auto *pair = emit_expression(receiver, Projection::slot);
       if (!reachable()) return nullptr;
       owner = selected_owner(receiver);
@@ -1108,7 +1115,8 @@ class LLVMEmission {
       if (!reachable()) return nullptr;
       owner = selected.owner;
       manager = b_.CreateInsertValue(empty_scalar(), regional_locator(owner, selected.address), 0);
-      discriminator = integer(program_->schemas.at(source.type.identity).concrete_discriminator);
+      const auto &type = checked_.at(&receiver).type;
+      discriminator = integer(program_->schemas.at(type.identity).concrete_discriminator);
     }
     auto *scope = slot(manager_scope_layout(), "management.scope");
     auto push = runtime("cod_lang_region_push_manager", b_.getVoidTy(),
