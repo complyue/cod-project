@@ -86,7 +86,10 @@ export proc write_provider_preamble(header:StringBuilder in H, stubs:StringBuild
                                     features:const ProviderPreamble in F) -> void
     where {owner H, owner S, const owner F} {
     begin_provider_pair(header, stubs);
-    if (features.outgoing_graph_loans) { append(stubs, "#include <string.h>\n\n") };
+    if (features.outgoing_graph_loans) {
+        append(header, "enum { COD_NATIVE_REGION_UNKNOWN = 0, COD_NATIVE_REGION_RAM = 1, COD_NATIVE_REGION_DBMR_BUILDER = 2, COD_NATIVE_REGION_DBMR_READER = 3 };\n\n");
+        append(stubs, "#include <string.h>\n\nextern uint64_t cod_lang_graph_region_kind(const void *owner);\n\n")
+    };
     if (features.boolean_results) {
         append(header, "typedef uint8_t COD_BOOL;\n\n")
     };

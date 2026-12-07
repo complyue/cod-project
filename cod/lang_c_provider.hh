@@ -232,7 +232,7 @@ inline NativeProviderFiles emit_native_providers(const CheckedProgram &program, 
   std::ostringstream header, stubs;
   cod_provider_text header_text{provider_stream_write, &header, false}, stubs_text{provider_stream_write, &stubs, false};
   cod_provider_begin(&header_text, &stubs_text);
-  if (!layouts.regional.empty()) cod_provider_print(&stubs_text, "#include <string.h>\n\n");
+  if (!layouts.regional.empty()) cod_provider_graph_preamble(&header_text, &stubs_text);
   if (std::ranges::any_of(program.native_entries, [](const auto &entry) { return entry.result == Type::boolean; }) ||
       std::ranges::any_of(program.native_operations, [](const auto &operation) {
         return *operation.contract.result.type == Type::boolean;

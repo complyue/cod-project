@@ -89,6 +89,13 @@ uint64_t cod_lang_dbmr_open(const char *filename, uint64_t ptr_bits, const cod_l
                             void **result);
 /* Ordinary native work storage has width zero. */
 uint64_t cod_lang_graph_region_ptr_bits(const void *owner);
+enum cod_runtime_graph_region_kind {
+    COD_RUNTIME_REGION_UNKNOWN = 0,
+    COD_RUNTIME_REGION_RAM = 1,
+    COD_RUNTIME_REGION_DBMR_BUILDER = 2,
+    COD_RUNTIME_REGION_DBMR_READER = 3,
+};
+uint64_t cod_lang_graph_region_kind(const void *owner);
 /* The owner must be a live graph backing. The root offset is always positive. */
 uint64_t cod_lang_graph_region_root_offset(const void *owner);
 uint64_t cod_lang_region_reserve(void *owner, uint64_t bytes, uint64_t alignment);

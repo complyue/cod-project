@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07 — Distinguish reopened catalog loans from live RAM loans in C
+
+<a id="k-saved-catalog-c-loans-20261207"></a>
+**K-SAVED-CATALOG-C-LOANS-20261207.** The generated regional record views identify a private DBMR builder, a reopened DBMR image and a RAM region through their actual owners. The catalog calls one provider before publication and after reopening. Both the row and its selected sheet carry the same backing kind. With either pointer-width order, the provider reads the saved row and the live RAM row before and after forced relocation or refused growth in RAM. The seed and checked booter generate identical C for local and imported declarations. Lending the reopened row to a writable formal is rejected with the previous output intact. The full checked self-build passes on an 8 MiB stack and repeats the linked catalog and writable RAM controls. [Typed C views](applications/cod-booter/docs/LLVMInterop.md#typed-c-views-and-independent-values)
+
 ## 2026-12-07 — Update a catalog through writable C field loans
 
 <a id="k-writable-catalog-c-loans-20261207"></a>
