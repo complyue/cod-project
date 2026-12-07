@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07 — Keep lexical array loans live through C callbacks
+
+<a id="k-lexical-array-callbacks-20261207"></a>
+**K-LEXICAL-ARRAY-CALLBACKS-20261207.** The seed and checked booter lend scalar arrays from their actual lexical scope through mixed C callbacks on Linux, including an imported declaration and a present empty range. In the two-frame catalog, both C activations retain their original Sample at byte offsets 32 and 33. The inner CoD callback grows the supplier’s span through a private helper and rebinds the original slot. C recovers 17 and 31 from the earlier selection after relocation or refused growth. CoD observes 11 on success, 17 on refusal and 41 on the abrupt return. Both handles drain before the span releases. The checked compiler diagnoses the unrepresented mixed placement of a helper and preserves the previous object. The booter builds and links its complete source on an 8 MiB stack. The resulting compiler repeats the lexical cases, the ordinary lexical count loan and the regional two-frame loan at both pointer widths. [Regional loans across callbacks](applications/cod-booter/docs/LLVMInterop.md#regional-loans-across-callbacks)
+
 ## 2026-12-07 — Forward a captured array slot from a native callback
 
 <a id="k-captured-regional-array-slot-20261207"></a>
