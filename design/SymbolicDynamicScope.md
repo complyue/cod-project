@@ -1,8 +1,10 @@
 # CoD symbols, dynamic scope and callable kinds
 
-Design revision: 315 · Recorded: 2026-12-06 · Phase: language/application co-design.
+Design revision: 316 · Recorded: 2026-12-06 · Phase: language/application co-design.
 
 ## Design authority
+
+R316 adds the middle dot to [symbolic operator tokens](#symbolic-operator-tokens) for [typed function composition](#function-composition). P-700/P-701 **continue** for source spans and maximal runs. The archive’s report lookup and reporting action exercise the same compiler-generated mapper. [User decision](../CHANGELOG.md#h-functional-composition-20261207)
 
 R315 **continues** r314/[P-880](DesignAuthorityRegistry.md#p-880) and P-738/P-739. [Call-path binding checks](#call-path-binding-checks) distinguish requirements carried by an intermediate function or procedure from the binding evidence checked at each entry. [Clarification](../CHANGELOG.md#k-effect-propagation-at-entry-20261206)
 
@@ -2375,11 +2377,17 @@ The parser and source tools must preserve the parenthesized expression boundary 
 
 The [selected library vocabulary](JuliaPackagePortability.md#operator-grouping-belongs-to-the-selected-vocabulary) supplies precedence and associativity for its expression operators. Grouping precedes method selection and is stable across changes in operand types. The production compiler applies the selected rules to recorded tokens. The existing bootstrap reader covers its working vocabulary.
 
-At the start of a symbolic token, the lexer consumes the longest contiguous run of operator characters. Its spelling and source span are fixed before grammar, module lookup or type checking. The current alphabet is `!`, `$`, `%`, `&`, `*`, `+`, `-`, `.`, `/`, `:`, `<`, `=`, `>` and `|`. Whitespace (including a newline), identifiers and structural delimiters `()[]{};,` end a run. Symbol names beginning with `@`, comments beginning with `#`, quoted text and numeric literals follow their own lexical rules. In particular, `1e-3` has an exponent sign, `1.5` has a decimal point, and `1..3` has a range token between two integers. In `1..=3`, the inclusive range token is the whole `..=` run. [Bounds and contextual step](RangedForAndGenerators.md#stepped-range-values)
+At the start of a symbolic token, the lexer consumes the longest contiguous run of operator characters. Its spelling and source span are fixed before grammar, module lookup or type checking. The current alphabet is `!`, `$`, `%`, `&`, `*`, `+`, `-`, `.`, `/`, `:`, `<`, `=`, `>`, `|` and `·` (U+00B7 MIDDLE DOT). Whitespace (including a newline), identifiers and structural delimiters `()[]{};,` end a run. Symbol names beginning with `@`, comments beginning with `#`, quoted text and numeric literals follow their own lexical rules. In particular, `1e-3` has an exponent sign, `1.5` has a decimal point, and `1..3` has a range token between two integers. In `1..=3`, the inclusive range token is the whole `..=` run. [Bounds and contextual step](RangedForAndGenerators.md#stepped-range-values)
 
 Classify the exact spelling. For example, `->`, `=>`, `<:`, `:=`, `..` and the five augmented transfers are each one token. Grammar still determines where each can occur. Exact `//` is reserved for fraction types and fraction construction and exact `::` retains its existing rejection. A longer run beginning with either spelling is still a single token. An unsupported spelling such as `<+>` retains its whole span for an error at its use. [Fraction construction and comments](FixedWidthFractions.md#construction-comments-and-output)
 
 Write `n <- -1` to store negative one, `! !flag` or `not not flag` to negate twice, and `a && !b` for a conjunction with a negated operand. The joined forms contain the single spellings `<--`, `!!` and `&&!` respectively, each currently unsupported. A single known operator may touch an identifier or literal, as in `n+1`. The same boundaries apply in operator names and in source emitted by tools.
+
+### Function composition
+
+The `cod/lang` vocabulary supplies `(·)` for functional composition. For selected unary functions `f : A → B` and `g : B → C`, `g · f` produces a callable from A to C. Prepare the operand selections once in written order. Applying the composition calls f once with the actual argument, then calls g once with its normal result. If preparing an operand or calling f exits abruptly, the subsequent work follows ordinary abrupt-completion rules. Keep ordinary argument and result types, effects, checked departures, borrowing and access at each call. A same-width representation cannot satisfy a different branded intermediate type. Parentheses in the archive example make the composition’s extent explicit. Operator grouping belongs to the [selected vocabulary](JuliaPackagePortability.md#operator-grouping-belongs-to-the-selected-vocabulary).
+
+The compiler derives the concrete composition type and its call implementation from the two checked selections. The UTF-8 spelling `·` occupies one operator position and two source bytes. Both `g·f` and `g · f` select the same operator. The archive writes `(shelf_for_batch · filing_batch)(id)` to locate an issued report. The same expression for the mapper can be bound as a function or supplied to `<$>` to compute the shelf when a new report is issued. With statically selected capture-free functions the generated implementation can call both directly and needs no receiver allocation. A use that retains a receiver remains subject to that receiver’s callable kind and actual-owner lifetime. The archive’s two named functions are sufficient to establish the capture-free case. [Function and functor values](CallableStorageAndHereAccess.md#function-value-and-functor-value) · [Archive source](../applications/monad/shipping.cod)
 
 ### Augmented transfer
 

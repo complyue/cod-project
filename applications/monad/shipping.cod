@@ -1,9 +1,9 @@
 # Proposed CoD source. The ordinary CoD executable starts at __main__.cod.
-using "cod/lang" { (>>=), (<$>), (<&>), (<|>) };
+using "cod/lang" { (·), (>>=), (<$>), (<&>), (<|>) };
 using symbol "std:io" @print;
-using "./shipping_types.cod" { Quote, BookingOutcome, ReportId, FilingBatch };
+using "./shipping_types.cod" { Quote, BookingOutcome, ReportId, FilingBatch, ArchiveShelf };
 using "./freight.cod" { QuoteUnavailable, var @tariff, var @stock, var @approval };
-using "./audit.cod" { filing_batch, var @report_base, var @on_duty };
+using "./audit.cod" { filing_batch, shelf_for_batch, var @report_base, var @on_duty };
 using "./surface/freight.cod" { QuoteRequest, BookingLimit, StockCheck, Preapproval };
 using "./surface/audit.cod" { ReportRequest, Supervisor };
 
@@ -25,6 +25,18 @@ proc filing(report:const ReportRequest in O)
     -> action[BookingOutcome -> FilingBatch] from (@report_base, @print) in O where {owner O} {
     action filed = filing_batch <$> report
     return filed
+}
+
+# The retrieval desk starts with an issued report number.
+func locate_issued_report(id:ReportId) -> ArchiveShelf {
+    func locate = shelf_for_batch · filing_batch
+    return locate(id)
+}
+
+proc shelf_on_issue(report:const ReportRequest in O)
+    -> action[BookingOutcome -> ArchiveShelf] from (@report_base, @print) in O where {owner O} {
+    action shelved = (shelf_for_batch · filing_batch) <$> report
+    return shelved
 }
 
 # Mapping the completed sequence keeps its niladic call and checked quote failure.

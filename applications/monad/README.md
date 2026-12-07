@@ -1,22 +1,27 @@
-# Effectful Lambda — The Ultimate Action?
-
-A shipping desk prepares a quotation, a booking limit and a report request in the same order book. It can keep the resulting workflow until the tariff is known. The booking limit can change before the workflow runs. The report should use the selected shipment, its current limit and the tariff installed for that invocation.
-
-In the [proposed CoD source](shipping.cod), each `>>=` constructs a receiver ADT in the left receiver’s owner. The app can retain that object in the order graph. Returning it through the following signature lends the caller a lexical view of it.
+# Composing effectful expressions in CoD
 
 ```cod
-proc shipment(request:const QuoteRequest in O, limit:const BookingLimit in O, report:const ReportRequest in O)
-    -> action[-> ReportId] throwing QuoteUnavailable from (@tariff, @report_base, @print) in O
-    where {owner O} {
-    action book:[Quote -> BookingOutcome] from (@print) in O = limit
-    action workflow = request >>= book >>= report
-    return workflow
-}
+action shelved = (shelf_for_batch · filing_batch) <$> report
 ```
 
-Calling the resulting `job()` obtains the quote, passes it once to the booking action and passes the booking outcome once to the reporting action. The trace uses `@print`, hence its presence in the invocation contract. The [freight](surface/freight.cod) and [audit](surface/audit.cod) call methods supply the vocabulary. The application selects the composition operators from `cod/lang`. The [protocol](protocol.md) gives the ownership rules for both receivers and views.
+What does this expression describe? Read the parentheses first. `filing_batch` maps an issued `ReportId` to a `FilingBatch`. `shelf_for_batch` maps that batch to an `ArchiveShelf`. The middle dot composes those two functions right to left. A retrieval clerk looking up report 171080 gets batch 171 and shelf 17. That lookup works from the printed ID alone. At a shelf boundary, issued IDs 179999 and 180000 give shelves 17 and 18 respectively, with no reporting destination installed.
 
-The archive uses `filing_batch <$> report` to turn the report stage into a stage returning a filing batch. It still takes the same booking outcome. Applying the same mapper to the whole shipment gives a niladic receiver that can still raise `QuoteUnavailable`. In both cases `<$>` constructs a receiver in the original owner. [Functor, concrete result types and laws](protocol.md#functor-and-the-mapped-receiver-type)
+Now read `<$> report`. The issuing desk starts with a `BookingOutcome`. It needs to issue the report under the current reporting destination, then give the clerk the shelf for the newly issued ID. Mapping the shelf function over `report` does exactly that. Constructing `shelved` prepares a receiver. When the desk calls `shelved(outcome)`, the action issues one report and applies the shelf function to its result. The expected trace contains one report marker (33) and the answer 17. Looking up an already issued report produces the shelf directly. [Proposed source for both desks](shipping.cod) · [Executable filing rules](audit.cod)
+
+## What can you substitute?
+
+```cod
+action two_maps = shelf_for_batch <$> (filing_batch <$> report)
+action one_map  = (shelf_for_batch · filing_batch) <$> report
+```
+
+With both actions prepared, give each the same live inputs and effects. Each reports once and gives the same shelf. The first form constructs two mapping receivers. The second constructs one. The budget example below shows why a substitution valid for invocation can change observable behavior during preparation. The [function composition contract](../../design/SymbolicDynamicScope.md#function-composition) requires the compiler to generate the mapper type and call implementation for `·`. The booter must compile the written expression and link the generated call implementation into its executable. The current executable comparator writes the pure composition as `shelf_for_batch(filing_batch(id))` and builds the two receiver shapes explicitly. [Invocation laws](protocol.md#functor-and-the-mapped-receiver-type)
+
+## What can you repeat?
+
+In `request >>= book >>= report`, each stage receives the preceding stage’s normal result. The `shipment` factory returns a lexical action view in the caller’s owner O. After the factory returns, `charge` still has the selected receiver. It installs the tariff and reporting destination and calls `job()`. Each new call to the *whole* workflow obtains a quote. [Shipment and charge](shipping.cod)
+
+Sometimes the policy needs one quote and *two uses of the remainder*. The runnable example supplies that remainder as a `here` filing body. On the two-shot path, the trace reads `21 33 271 33 172 271`: one quote, two filings with distinct answers, then their maximum. The body can be used repeatedly during its supplying call. The paper asks when the compiler can give the same remainder an owner-bound action representation directly from the surrounding expression. [Delimited-control comparison](../../papers/EffectfulLambda.md#which-equivalence-could-we-establish)
 
 ## Run it
 
@@ -49,8 +54,8 @@ The identity-map control prints `33 171080 61` and `33 171080 33 171080` at each
 
 The final three runs at each width quote once and synchronously forward the caller’s filing body to the archive policy. The policy invokes it zero, one or two times before the supplying call returns. [Callable lifetimes](protocol.md#what-keeps-a-callable-usable-for-its-next-invocation) The traces are `21 0`, `21 33 271 271` and `21 33 271 33 172 271`. The last number is the highest batch filed, or zero when the policy declined. The [paper](../../papers/EffectfulLambda.md) uses this explicit remainder as a control for a proposed compiler-generated resumption.
 
-At booter revision `a83192d4` the positional object command and the hosted run both succeed. Three single-edit object controls reject: allocate the booking limit in a second region before linking it into the first, pass the quote directly to the report procedure that requires a booking outcome, or remove the installation of `@on_duty`. The standalone declaration checker on that revision stops earlier at the imported branded quotation result with a checked exception. The booter also rejects the proposed operator syntax in [shipping.cod](shipping.cod). The executable establishes the behavior of the concrete graph; language-level action checking and generic operator lowering remain prospective.
+At booter revision `a83192d4` the positional object command and the hosted run both succeed. Three single-edit object controls reject: allocate the booking limit in a second region before linking it into the first, pass the quote directly to the report procedure that requires a booking outcome, or remove the installation of `@on_duty`. The standalone declaration checker on that revision stops earlier at the imported branded quotation result with a checked exception. The booter also rejects the proposed operator syntax in [shipping.cod](shipping.cod). The executable establishes the behavior of the concrete graph; action checking and operator code generation are required booter work. [Delivery plan](../cod-booter/README.md#owner-bound-actions-and-the-production-parser)
 
 ## Research question
 
-Can a compiler give a composed, effectful computation an ordinary action signature, including when a library needs to invoke the caller’s remaining work several times? The [paper draft](../../papers/EffectfulLambda.md) sets out a delimited-control correspondence and a bounded-space question for tail transfers. The [protocol](protocol.md) covers the operator contracts and invocation laws. [CoD world preparation](../../design/AheadOfTimeExecutionPreparation.md#selected-worlds-and-required-dynamic-context) · [Wadler, *Monads for functional programming*](https://homepages.inf.ed.ac.uk/wadler/papers/marktoberdorf/baastad.pdf) · [Danvy and Nielsen, *Defunctionalization at Work*](https://tidsskrift.dk/brics/article/view/21684)
+Can programmers use typed actions to reason about substitution and delimited control with the same expressive distinctions as the reference calculus? The [paper draft](../../papers/EffectfulLambda.md) sets out a delimited-control correspondence and a bounded-space question for tail transfers. The [protocol](protocol.md) covers the operator contracts and invocation laws. [CoD world preparation](../../design/AheadOfTimeExecutionPreparation.md#selected-worlds-and-required-dynamic-context) · [Wadler, *Monads for functional programming*](https://homepages.inf.ed.ac.uk/wadler/papers/marktoberdorf/baastad.pdf) · [Danvy and Nielsen, *Defunctionalization at Work*](https://tidsskrift.dk/brics/article/view/21684)
