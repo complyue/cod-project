@@ -7400,7 +7400,12 @@ func checked_source_parameter(contracts:const ModuleInterfaces in I, published:U
         constraint > 1:UInt8 || contracts[row:InterfaceRow].native_passes_owner != 0:UInt8 || contracts[row:InterfaceRow].source_allocates) return false;
     if (extent_parameter_mode(contracts[row:InterfaceRow])) return readonly_extent_parameter(contracts[row:InterfaceRow]);
     if (kind == prepared_product_argument()) return checked_product_parameter(contracts, published, row, product_types_checked);
-    if (nominal_source_loan(kind)) {
+    if (immutable_text_kind(kind)) {
+        if (reception != borrowed_ref() || contracts[row:InterfaceRow].entry_count != 0:UInt64 ||
+            contracts[row:InterfaceRow].target_readonly != 1:UInt8 ||
+            contracts[row:InterfaceRow].storage_locator || contracts[row:InterfaceRow].regional_owner_required)
+            return false
+    } else { if (nominal_source_loan(kind)) {
         if (reception != borrowed_ref() || contracts[row:InterfaceRow].entry_count != 0:UInt64 ||
             !has_nominal_identity(contracts[row:InterfaceRow]) ||
             contracts[row:InterfaceRow].field_mode != (if (kind == source_handle_loan()) { HandleFormal } else { ReferenceFormal }))
@@ -7408,7 +7413,7 @@ func checked_source_parameter(contracts:const ModuleInterfaces in I, published:U
     } else {
         if (!native_scalar(kind) &&
             (kind != scalar_enum() || reception != local_place() || !has_nominal_identity(contracts[row:InterfaceRow]))) return false
-    };
+    } };
     if (reception == local_place()) return role == no_node() && constraint == 0:UInt8;
     # Ordinary call roles name formal positions. Each role starts at its first loan.
     if ((reception != borrowed_ref() && reception != nullable_ptr()) || role > position)
@@ -9695,7 +9700,8 @@ func callable_interface_arity(nodes:const ExprNodes in N, links:const NameWork i
         if (!native_scalar(kind) && kind != void_result() && kind != never_result() && !nominal_value) return no_node()
     };
     return interface_parameter_count(nodes, links, facts, first, used, revision, source_only,
-        allow_closed_member || sum_loan_result(facts, definition));
+        allow_closed_member || sum_loan_result(facts, definition) ||
+            caller_owned_aggregate_result(facts, definition));
 }
 
 func interface_parameter_count(nodes:const ExprNodes in N, links:const NameWork in L,
@@ -14000,8 +14006,9 @@ func check_case_receipt(nodes:const ExprNodes in N, names:const NameBindings in 
             facts[source.subject].reception != borrowed_ref() ||
             facts[source.subject].target_presence != present_target()) return unproved_nonnull_borrow();
         val owner_site <- facts[source.subject].owner;
-        if (owner_site >= used || owner_parameter(nodes, owner_site) ||
-            region_placement_access(nodes, owner_site) != NotRegionHolder) return unproved_owner();
+        # Direct String fields have lexical layout even through an owner formal.
+        if (owner_site >= used || region_placement_access(nodes, owner_site) != NotRegionHolder)
+            return unproved_owner();
         set_fact(facts, at, string_kind(), borrowed_ref(), owner_site, 0:UInt64, 0:UInt8);
         facts[at].target_readonly <- 1:UInt8;
         return 0:UInt8

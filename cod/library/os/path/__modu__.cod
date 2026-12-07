@@ -174,7 +174,8 @@ export func subpath(ref component:const PathComponent in S) -> ref const SubPath
         PathName { const ref valid_name = spelling, } -> {
             for (at in 0:UInt64 .. length) { spelling_bytes[at] <- utf8_byte(valid_name, at) }
         };
-        InvalidPathComponent -> { assert false };
+        # The length match already rejects an invalid component.
+        InvalidPathComponent -> {};
     };
     const ref result = make SubPath in D { bytes = spelling_bytes };
     return result

@@ -1400,7 +1400,7 @@ func prepare_direct_sum_case(source:const SourceBytes in S, nodes:const ExprNode
     if (declaration >= subject) return case_problem(report, subject, unproved_sum_subject());
     ref sum = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     val nominal <- case facts[declaration] of {
-        CaseSumFormal { val readonly <-, val nullable <-, val type <- value_type, val bits <-, } | readonly && !nullable && bits -> {
+        CaseSumFormal { val readonly <-, val nullable <-, val type <- value_type, } | readonly && !nullable -> {
             sum.kind <- type.kind;
             sum.defining_module <- type.defining_module;
             type.identity

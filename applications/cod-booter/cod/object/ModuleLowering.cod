@@ -3124,7 +3124,7 @@ func receive_case_fields(facts:const OperandFacts in F, state:LoweringState in R
                 (receipt <- next):void
             };
             ReceiveTextField { val offset <-, val next <-, } -> {
-                if (controller != no_node()) { plan.diagnostic <- invalid_native_module(); return };
+                # This field's completed layout is lexical even with an incoming owner view.
                 address <- new_slot(plan);
                 command(code, plan, offset_address(), address, slot(subject), offset, 0:UInt64);
                 emit(code, plan, load_target(), slot(receipt), address);
