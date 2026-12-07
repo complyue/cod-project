@@ -199,7 +199,7 @@ The linked catalog fixture has two adjacent byte fields, a UInt64 and a UInt32. 
 
 In the paired lexical array-call workload, both compilers place records with scalar values and same-type stored references in the owner's span from construction. The private anchor holds the backing controller used for graph field loads, stores and locator resolution. A forwarded array construction can read a scalar from that owner before reserving its new payload. The default 32-bit catalog uses a positive offset for its first-field self-link. A typed case retains the original selection when the backing moves and the source field is rebound. A prepared field write also survives movement during evaluation of its right operand. The linked controls exercise stationary backing, forced movement and handled refusal, with one release per path.
 
-The profile covers local records of one self-linked shape in the selected span. Scalar field views outside its represented consumers receive a located diagnostic. Additional lexical graph shapes and the lexical 64-bit opt-in remain development work.
+A module can contain independent catalog scopes with their own spans. Each represented scope supports local records of one self-linked shape and uses the same span for its forwarded allocation. The [paired catalog workload](../workloads/native-lexical-catalogs.cod) exercises both scopes in one object. It checks the original selections after a forced move and a refused growth, a stationary control, and one release per activation. Scalar field views outside the represented consumers receive a located diagnostic. Additional lexical graph shapes and the lexical 64-bit opt-in remain development work.
 
 ### Generic regional product members
 
