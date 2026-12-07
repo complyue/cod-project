@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07 — Reuse the validated spelling across package probes
+
+<a id="k-package-suffix-consumers-20261207"></a>
+**K-PACKAGE-SUFFIX-CONSUMERS-20261207.** The booter carries the classified module name through its exact target copy or namespace append. Each package and bundle probe, winning-path preparation and claim rendering uses that same bounded target. Each root checks its own bytes and join extent. Ordered lookup, the original request spelling, the selected symlink spelling and prior outputs on ambiguity are preserved. The object-built booter at an 8 MiB stack verifies both `plates/catalog.cod` and `plates/catalog` across the declaration, provider, object and run commands. [Module graph contract](applications/cod-booter/docs/ModuleGraph.md#validated-package-suffix)
+
 ## 2026-12-07 — Link ordered catalog reports and intrinsic fresh allocation
 
 <a id="k-key-sorted-catalog-20261207"></a>
