@@ -35,6 +35,12 @@ samples[3] <- counter.total
 val first_sample <- samples[0]
 val sample_count <- samples.size
 
+## Readonly image data uses the static owner.
+type SheetRow =: UInt32
+default Int32, Int64
+const ref adjustments:const array[Int64, SheetRow] in static = [3, -2, 5]
+val adjustment <- adjustments[1:SheetRow]
+
 region Stock { remaining:UInt64 }
 
 func remaining_stock(region stock:const Stock) -> UInt64 {
@@ -178,7 +184,11 @@ effect proc @quote;
 }}
 
 
-# 07 — Loops, Compound Ranges, and Selector Patterns
+# 07 — Conditions, Loops, and Selectors
+
+func may_ship(paid:bool, held:bool, override_ok:bool) -> bool {
+    paid and not held or override_ok
+}
 
 func sum_indices(first:UInt64, past:UInt64) -> UInt64 {
     val total <- 0:UInt64
@@ -188,7 +198,7 @@ func sum_indices(first:UInt64, past:UInt64) -> UInt64 {
     return total
 }
 
-val sample_points <- first + 1 ..= last - 1 by stride
+val sample_points:Slice <- first + 1 ..= last - 1 by stride
 val recent_values <- readings[.. last, column]
 
 func slice_step(selection:const Slice in O) -> Int64 where {const owner O} {
@@ -272,13 +282,17 @@ data Page {
 }
 reuse Page { bytes }
 
+## Request fresh backing for this allocation or bind that policy to a collection.
+ref fresh = make PageBytes(64, 0) in arena by noreuse
+ref picks = make WorkList() in (arena:CollectionStore { noreuse as reuser })
+
 ## The caller has established that the slot contains an initialized entry.
 func ready_entry(raw ref slot:Entry in O) -> ref Entry in O where {owner O} {
     return slot : ref Entry in O
 }
 
 
-# 11 — Collection Type Families and Operator Delegation
+# 11 — Collection Type Families and Method Delegation
 
 array FieldSlots[(val | ref) E][UInt64]:E
 data ReportField[(val | ref) E] {
@@ -299,6 +313,15 @@ export func (+)(a:Points, b:Points) -> val Points {
     val count <- default (+)(a.count, b.count)
     return make Points { count <- if (count > 100) { 100 } else { count } }
 }
+
+import "./tariff.cod" postage;
+
+func postage(weight:UInt64) -> UInt64 {
+    if (weight == 0) return 0
+    return default postage(weight)
+}
+
+if (1:SheetRow not in seen) { record_missing_sheet() }
 
 
 # 12 — Command Exit and Module Initialization
