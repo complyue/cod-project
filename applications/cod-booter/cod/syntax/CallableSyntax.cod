@@ -532,7 +532,8 @@ func parse_constraint(source:const SourceBytes in S, tokens:const Tokens in T,
         result.next <- result.next + 1:UInt64;
         if (!parse_named_type(source, tokens, nodes, result, past)) return false;
         end <- result.root;
-        (upper = make LinkTo { node <- make NodeId { revision <- result.revision; index <- end } }):void
+        upper = make LinkTo { node <- make NodeId { revision <- result.revision; index <- end } };
+        {}
     };
     append_syntax_node(nodes, result, syntax_first(nodes, result.used, name), syntax_past(nodes, result.used, end),
                        make TypeConstraint {

@@ -14730,11 +14730,13 @@ func check_indexed_bits_transfer(names:const NameBindings in B, facts:OperandFac
         facts[input].reception == borrowed_ref() && facts[input].target_presence == present_target() &&
         array_payload_readiness(facts, input) == (ReadyPayload:PayloadReadiness) &&
         (case cases[input] of { AssertedArrayElement -> true; _ -> false });
-    val borrowed_sum_formal <- type.kind == sum_type() && names[input].kind == formal_binding() &&
-        declaration < input && (case cases[declaration] of { CaseSumFormal { val nullable <-, val bits <-, } -> !nullable && bits; _ -> false }) &&
-        facts[input].kind == source_sum_target() && facts[input].reception == borrowed_ref() &&
-        facts[input].target_presence == present_target() && facts[input].owner != no_node();
-    if (!copied_product && !indexed_aggregate && !asserted_aggregate && !borrowed_sum_formal && (facts[input].kind != value_kind || facts[input].reception != independent_value() ||
+    val borrowed_bits_formal <- names[input].kind == formal_binding() && declaration < input &&
+        (case cases[declaration] of {
+            CaseSumFormal { val nullable <-, val bits <-, } -> type.kind == sum_type() && !nullable && bits;
+            InlineProductFormal { val c_storage <-, } -> type.kind == record_type() && !c_storage;
+            _ -> false
+        }) && check_bits_field_value(facts, input, type, false) == 0:UInt8;
+    if (!copied_product && !indexed_aggregate && !asserted_aggregate && !borrowed_bits_formal && (facts[input].kind != value_kind || facts[input].reception != independent_value() ||
         (case cases[input] of { BitsConstruction { val transfer <-, } -> transfer != at; _ -> true })))
         return wrong_operand_type();
     only_void(facts, at);

@@ -4800,6 +4800,29 @@ func prepare_indexed_sum_formal_copy(nodes:const ExprNodes in N, names:const Nam
     return true
 }
 
+# A local product constructed as finite bits has a completed destination
+# schema. The operand checker still proves the source type and readiness.
+func prepare_local_bits_product_copy(names:const NameBindings in B, interfaces:const ModuleInterfaces in G,
+    published:UInt64, aggregate:const AggregateFacts in A, facts:ConstructorCaseFacts in F,
+    transfer:UInt64, assignment:const AssignmentSites in S) -> bool
+    where {const owner B, const owner G, const owner A, owner F, const owner S} {
+    val destination <- assignment.destination;
+    if (names[transfer].kind != 0:UInt8 || names[destination].kind != local_binding()) return false;
+    val local <- names[destination].declaration;
+    if (local >= destination) return false;
+    return case facts[local] of {
+        ConstructedProductReference { val construction <-, } | construction < local -> case facts[construction] of {
+            BitsConstruction { val type <- value_type, } | type.kind == record_type() &&
+                case_bits_type(type, aggregate, interfaces, published) -> {
+                facts[transfer] <- make BitsPlaceTransfer { destination <- destination; input <- assignment.input; value_type <- type };
+                true
+            };
+            _ -> false
+        };
+        _ -> false
+    }
+}
+
 func prepare_indexed_local_product_copy(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, interfaces:const ModuleInterfaces in G, published:UInt64,
     aggregate:const AggregateFacts in A, facts:ConstructorCaseFacts in F,
@@ -4807,8 +4830,9 @@ func prepare_indexed_local_product_copy(nodes:const ExprNodes in N, names:const 
     -> bool where {const owner N, const owner B, const owner E, const owner G, const owner A, owner F, const owner S} {
     val source <- assignment.input;
     val destination <- assignment.destination;
+    val source_kind <- names[source].kind;
     if (names[transfer].kind != 0:UInt8 || names[destination].kind != 0:UInt8 ||
-        names[source].kind != local_binding()) return false;
+        (source_kind != local_binding() && source_kind != formal_binding())) return false;
     val declaration <- names[source].declaration;
     if (declaration >= source) return false;
     ref loan = make IndexedCaseLoan {
@@ -4818,8 +4842,18 @@ func prepare_indexed_local_product_copy(nodes:const ExprNodes in N, names:const 
     ref type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     if (!describe_indexed_case_loan(nodes, names, selected, interfaces, published, destination,
         used, revision, record_type(), ReferenceFormal, loan, type) || loan.array_module != 0:UInt64 ||
-        type.defining_module != 0:UInt64 || type.identity >= used || aggregate[type.identity].storage != CLayoutBitsRecord)
+        type.defining_module != 0:UInt64 || type.identity >= used || !case_bits_type(type, aggregate, interfaces, published))
         return false;
+    if (source_kind == formal_binding()) {
+        if (!(case facts[declaration] of {
+            InlineProductFormal { val product <- value_type, val c_storage <-, } ->
+                !c_storage && product.defining_module == type.defining_module && product.identity == type.identity;
+            _ -> false
+        })) return false;
+        remember_indexed_aggregate_destination(nodes, facts, destination, transfer, assignment.input, loan, type);
+        return true
+    };
+    if (aggregate[type.identity].storage != CLayoutBitsRecord) return false;
     ref local = make LocalBindingSites {
         binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false
     };
@@ -5508,7 +5542,8 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
             if (first == no_node()) { (first <- at):void }
         };
         if (transfer == PlaceTransfer &&
-            (prepare_indexed_sum_formal_copy(nodes, names, selected, interfaces, published, facts,
+            (prepare_local_bits_product_copy(names, interfaces, published, aggregate, facts, at, assignment) ||
+             prepare_indexed_sum_formal_copy(nodes, names, selected, interfaces, published, facts,
                 at, assignment, used, revision) ||
              prepare_indexed_local_product_copy(nodes, names, selected, interfaces, published, aggregate,
                 facts, at, assignment, used, revision) ||
