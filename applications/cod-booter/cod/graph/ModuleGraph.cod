@@ -1,10 +1,10 @@
 using "cod/lang" noreuse;
 using "reuse/vector" vector;
 using "./../object/NativeCommands.cod" { dbmr_shape, dbmr_definition, dbmr_field, dbmr_member, concrete_type_word, word_constant };
-using "./ModuleExportStorage.cod" { BackedLayout, enum_type, scalar_need_interface, shallow_array_spare_interface, InterfacePayload { ScalarIncomingNeed } };
+using "./ModuleExportStorage.cod" { BackedLayout, enum_type, generic_callable_interface, scalar_need_interface, shallow_array_spare_interface, ordinary_value_family_interface, InterfacePayload { ScalarIncomingNeed } };
 using "./ModuleExports.cod" index_out_of_bounds_identity;
 using "./../semantics/NameResolution.cod" named_value_export;
-using "./../semantics/OperandChecking.cod" { ordinary_value_family_rows, append_ordinary_value_families };
+using "./../semantics/OperandChecking.cod" { ordinary_value_family_rows, append_ordinary_value_families, bind_recipe_family_uses };
 using "./../semantics/OperandChecking.cod" { operand_has_omitted_result };
 using "./ModuleExportStorage.cod" ExportRow;
 using "./../Deque" { deque, push_back, pop_back };
@@ -71,7 +71,7 @@ using "./../syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, ModuleCal
 using "./../syntax/ParserStorage.cod" DeclarationSyntax {
     NominalRecord, NativeRecord, NominalSum, ArrayTypeDeclaration, EnumTypeDeclaration, TypeSynonymDeclaration,
     NumericBrandDeclaration, OpaqueBrandDeclaration,
-    AbstractTypeDeclaration, GenericProductDeclaration, GenericArrayDeclaration, LocalPublication,
+    AbstractTypeDeclaration, GenericProductDeclaration, GenericArrayDeclaration, GenericAbstractTypeDeclaration, LocalPublication,
     NativeSymbolDeclaration, ReferenceSymbolDeclaration, ProcedureSymbolDeclaration, ValueSymbolDeclaration, HandleTypeDeclaration, NamedRegion
 };
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
@@ -163,7 +163,8 @@ using "./ModuleExportStorage.cod" InterfacePayload { GenericCallable, RecordConf
 using "./ModuleExportStorage.cod" InterfacePayload { ClosedMemberTerm };
 using "./../semantics/OperandChecking.cod" GenericOperand { NoGenericOperand, PendingSourceGeneric };
 using "./../semantics/GenericTypes.cod" {
-    ConcreteMembers, Products, Product, ArrayMembers, ArrayMember, TypeKeys, TypeKey, MemberFields, MemberField,
+    ConcreteMembers, Products, Product, ArrayMembers, ArrayMember, AbstractMembers, AbstractMember,
+    TypeKeys, TypeKey, MemberFields, MemberField, MemberInitializerWrites, MemberInitializerWrite,
     ImportedProductFields, ImportedProductField,
     TypeCategory { UnknownType }
 };
@@ -222,7 +223,7 @@ using "./../semantics" { check_module_operands, check_module_completion };
 using "./../object" { first_c_storage_operation, native_unsupported, command_workspace_unavailable };
 using "./ScalarObjectProof.cod" {
     primitive_definition_namespace, primitive_receiver_namespace, mark_scalar_bodies,
-    ObjectPrefixes, prepare_callable_uses, publish_callable_views
+    ObjectPrefixes, prepare_callable_uses, publish_callable_views, mark_receiver_independent_bodies
 }
 using "./../CompilerStatus.cod" CompilerStatus {
     Complete, Rejected, FormUnsupported, LoweringFailed, ScratchFailed, SourceOpenFailed, DiagnosticsIncomplete
@@ -827,7 +828,9 @@ proc append_scalar_needs(names:const NameBindings in N, requirements:const Scala
     for (header in 0:UInt64 .. headers) {
         definition <- rows[header:InterfaceRow].declaration;
         if ((rows[header:InterfaceRow].interface_kind == callable_binding() ||
-             rows[header:InterfaceRow].interface_kind == shallow_array_spare_interface()) &&
+             rows[header:InterfaceRow].interface_kind == shallow_array_spare_interface() ||
+             rows[header:InterfaceRow].interface_kind == ordinary_value_family_interface() ||
+             rows[header:InterfaceRow].interface_kind == generic_callable_interface()) &&
             rows[header:InterfaceRow].defining_module == home && definition < used) {
             family <- names[definition].declaration;
             first <- past;
@@ -1312,6 +1315,7 @@ func library_declaration(nodes:const ExprNodes in N, tree:const ParseResult in T
     val shape <- inspect_declaration(nodes, tree.revision, tree.used, at, declaration);
     return shape == NominalRecord || shape == NativeRecord || shape == NominalSum || shape == ArrayTypeDeclaration ||
         shape == AbstractTypeDeclaration || shape == GenericProductDeclaration || shape == GenericArrayDeclaration ||
+        shape == GenericAbstractTypeDeclaration ||
         shape == EnumTypeDeclaration ||
         shape == TypeSynonymDeclaration || shape == NumericBrandDeclaration || shape == OpaqueBrandDeclaration ||
         shape == NativeSymbolDeclaration || shape == ReferenceSymbolDeclaration ||
@@ -1678,13 +1682,13 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
                         ambient_handles:bool,
                         cases:const ConstructorCaseFacts in H, aggregate:const AggregateFacts in H,
                         constructions:const ExceptionConstructionFacts in H, fields:const CaughtFieldUses in H,
-                        local_types:const ModuleInterfaces in L, type_prefix:UInt64,
+                        local_types:ModuleInterfaces in L, type_prefix:UInt64,
                         members:const ConcreteMembers in H, entries:const GenericMethodEntries in G, method_count:UInt64, published_arguments:const TypeKeys in G, published_fields:const GenericBodyOperations in G,
                         ref var generic_bodies:GenericObjectBodies in W, ref var generic_operations:GenericBodyOperations in W, ref var generic_arguments:TypeKeys in W,
                         generic_counts:GenericObjectCounts in W, ref var generic_units:NativeUnitRows in W, target:ABITypeLayouts in G,
                         result:ModuleBindingResult in R, keys:const SourceBytes in G,
                             key_first:UInt64, key_past:UInt64, run:DiagnosticRuns in G) -> CompilerStatus
-    where {const owner S, owner D, owner V, owner W, owner H, const owner L, owner R, owner G} {
+    where {const owner S, owner D, owner V, owner W, owner H, owner L, owner R, owner G} {
     val delivered <- Complete;
     val initializer <- first_library_initialization(nodes, work, result.frontend.tree);
     if (initializer == no_node()) {
@@ -1805,7 +1809,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         };
     };
     if (!checked || !write_bound_commands(nodes, names, work, interfaces, interface_count, facts, sites,
-        constructions, fields, commands, ordinary_capacity, views, cases, aggregate, members.products, local_types, type_prefix,
+        constructions, fields, commands, ordinary_capacity, views, cases, aggregate, members, local_types, type_prefix,
         target, storage, progress[0:UInt64].identity, generic_bodies, generic_operations,
         generic_counts.count, generic_counts.used, generic_units, plan, result,
         progress[0:UInt64].function_base, program, startup, initializers,
@@ -2119,7 +2123,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
                                 spellings:const SourceBytes in G, spelling_used:UInt64,
                                     interfaces:const ModuleInterfaces in G,
                                 interface_count:UInt64, aggregate_facts:const AggregateFacts in A,
-                                local:const ModuleInterfaces in J, local_count:UInt64,
+                                local:ModuleInterfaces in J, local_count:UInt64,
                                 views:SuppliedViews in H, routines:ScopedRoutineContracts in H,
                                 policy_module:UInt64, policy_symbol:UInt64, ref var scalar_needs:ScalarRequirementRows in H, scalar_need_count:UInt64 in H,
                                     text_outcomes:ScopedTextOutcomes in H,
@@ -2134,7 +2138,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
                                 operands:OperandCheckResult in H, returns:ReturnRecovery in H,
                                 ref var recovery:CompletionRecoverySites in H, state:CompletionRecovery in H,
                                 result:ModuleBindingResult in R)
-    -> bool where {const owner S, const owner V, owner W, const owner G, const owner A, const owner J, owner H, const owner M, const owner C, owner R} {
+    -> bool where {const owner S, const owner V, owner W, const owner G, const owner A, owner J, owner H, const owner M, const owner C, owner R} {
     val used <- result.frontend.tree.used;
     val revision <- result.frontend.tree.revision;
     val demands <- if (executable) { 0:UInt64 } else { used };
@@ -2169,7 +2173,7 @@ proc check_graph_exception_body(source:const SourceBytes in S, nodes:const ExprN
     });
     val operands_ready <- check_module_operands(source, nodes, result.frontend.tree, names, work, selected, module,
         facts, interfaces, interface_count, spellings, spelling_used, local, local_count, owners, fields, views,
-        members.products, members.arrays, members.arguments, members.fields, cases, demand, entries, method_count, published_arguments, published_fields, generic_bodies,
+        members, cases, demand, entries, method_count, published_arguments, published_fields, generic_bodies,
         generic_operations, generic_arguments, generic_counts, method_base, omitted_void, operands, returns);
     if (!operands_ready) {
         if (returns.rejected == 0:UInt64 || operands.diagnostic != 0:UInt8) {
@@ -2821,9 +2825,12 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     ref member_products = make Products(member_capacity, make Product {
         module <- 0:UInt64; declaration <- no_node(); arguments <- no_node(); arity <- 0:UInt64;
         complete <- false; bits <- true; constructor <- no_node(); initializer_problem <- 157:UInt8;
+        initializer_first <- no_node(); initializer_past <- no_node();
         first_field <- no_node(); field_count <- 0:UInt64;
         object_words <- 0:UInt64; root_schema_module <- 0:UInt64; root_schema <- no_node();
         root_field <- no_node(); root_member <- no_node();
+        parent <- make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
+        self_argument <- no_node();
         backed <- make BackedLayout { size32 <- 0:UInt64; align32 <- 0:UInt64; offset32 <- 0:UInt64;
             size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64 }
     });
@@ -2831,6 +2838,10 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         module <- 0:UInt64; declaration <- no_node(); arguments <- no_node(); arity <- 0:UInt64; complete <- false;
         index <- make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
         element <- make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node() }
+    });
+    ref abstract_members = make AbstractMembers(member_capacity, make AbstractMember {
+        module <- 0:UInt64; declaration <- no_node(); arguments <- no_node(); arity <- 0:UInt64; complete <- false;
+        parent <- make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node() }
     });
     ref member_arguments = make TypeKeys(member_capacity, make TypeKey {
         category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
@@ -2843,6 +2854,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         backed <- make BackedLayout { size32 <- 0:UInt64; align32 <- 0:UInt64; offset32 <- 0:UInt64;
             size64 <- 0:UInt64; align64 <- 0:UInt64; offset64 <- 0:UInt64 }
     });
+    ref initializer_writes = make MemberInitializerWrites(member_capacity,
+        make MemberInitializerWrite { field <- no_node(); nested <- no_node(); value <- 0:UInt64 });
     ref imported_fields = make ImportedProductFields(
         if (imported_fields_site == no_node()) { 0:UInt64 } else { interface_count },
         make ImportedProductField { site <- no_node(); term <- no_node(); member <- no_node() });
@@ -2850,7 +2863,9 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         request_imported_product_fields(published_interfaces, interface_count, selected, imported_fields_site, used, imported_fields)
     };
     ref members = make ConcreteMembers {
-        products = member_products; arrays = array_members; arguments = member_arguments; fields = member_fields;
+        product_count <- 0:UInt64; field_count <- 0:UInt64; initializer_count <- 0:UInt64;
+        products = member_products; arrays = array_members; abstractions = abstract_members;
+        arguments = member_arguments; fields = member_fields; initializers = initializer_writes;
         imported_fields = imported_fields
     };
     val vector_claim <- managed_vector_claim(views, result.frontend.tree.root);
@@ -3007,6 +3022,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     val ambient_handles <- needs_ambient_handle_requirements(views, used);
     ref policy_module = make UInt64 { 0:UInt64 };
     ref policy_symbol = make UInt64 { no_node() };
+    bind_recipe_family_uses(staged_interfaces, generic_prefix, progress[0:UInt64].identity,
+        published_interfaces, interface_count, work, facts, used);
     ref has_scalar_needs = make bool { result.has_scalar_symbols };
     if (!discover_path_policy(work, views, published_interfaces, interface_count, used,
         progress[0:UInt64].identity, result.path_default_site, policy_module, policy_symbol, has_scalar_needs))
@@ -3204,7 +3221,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             revision, publication.module_identity, false, true, object_base, named_prefix, loan_recipe_past, staged_interfaces, operands)):void
     };
     if (loan_prefix != no_node()) {
-        val family_rows <- ordinary_value_family_rows(nodes, names, work, facts, staged, count,
+        val family_rows <- ordinary_value_family_rows(nodes, names, work, facts, views, routines, staged, count,
             publication.module_identity, used, revision);
         if (family_rows != 0:UInt64) {
             val base_capacity <- if (progress[0:UInt64].purpose == (Declarations:GraphPurpose) &&
@@ -3213,7 +3230,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             } else { loan_prefix };
             if (family_rows >= no_node() - base_capacity) return ScratchFailed;
             reserve_interfaces(staged_interfaces, loan_prefix, base_capacity + family_rows);
-            (loan_prefix <- append_ordinary_value_families(nodes, names, work, facts, staged, count,
+            (loan_prefix <- append_ordinary_value_families(nodes, names, work, facts, views, routines, staged, count,
                 publication.module_identity, object_base, used, revision, staged_interfaces, loan_prefix)):void
         }
     };
@@ -3297,6 +3314,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             };
         }
     };
+    mark_receiver_independent_bodies(nodes, names, selected, facts, staged, count,
+        publication.module_identity, staged_interfaces, generic_prefix, used, revision);
     interfaces <- append_scalar_needs(names, scalar_needs, scalar_need_count, staged_interfaces, interfaces,
         publication.module_identity, policy_module, policy_symbol, used);
     if (interfaces == no_node()) return ScratchFailed;
@@ -3971,7 +3990,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             product_type_diagnostic <- 0:UInt8; product_type_site <- no_node();
             active <- no_node(); module_selection <- no_node(); module_kind <- 0:UInt8; module_scalar <- 0:UInt8;
             local_symbol_conflict <- no_node();
-            next <- no_node(); next_method <- no_node();
+            next <- no_node(); next_method <- no_node(); first_promise <- no_node(); next_promise <- no_node(); recipe_callee <- false;
             imported_interface <- (no_node()):InterfaceRow; imported_type_module <- 0:UInt64; imported_type_identity <-
                 0:UInt64;
             imported_named_array <- false; imported_regional_owner <- false; imported_storage_locator <- false; imported_member <- no_node();
@@ -4006,7 +4025,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             case_excluded_at <- no_node(); case_exclusion_member <- no_node(); case_exclusion_previous <- no_node();
             case_exclusion_next <- no_node(); case_exit_link <- no_node(); case_exit_tail <- no_node();
             owner <- no_node(); identity <- 0:UInt64; reservation <- no_node(); product_words <- 0:UInt64; product_field <- no_node();
-            word_offset <- 0:UInt64; last_initializer <- no_node(); call_definition <- no_node();
+            word_offset <- 0:UInt64; last_initializer <- no_node(); call_definition <- no_node(); scalar_family <- no_node(); scalar_recipe_call <- false;
             selector_slice_callee <- no_node(); selector_dispatch_argument <- no_node(); object_callee <- no_node();
             shallow_spare <- (no_node()):InterfaceRow;
             inherited_claims_first <- no_node(); inherited_claims_past <- no_node();
@@ -4084,7 +4103,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
                 };
                 body <- make GenericBodyPlan {
                     allocation <- no_node(); first_operation <- 0:UInt64; past_operation <- 0:UInt64;
-                    formals <- 0:UInt64; slots <- 0:UInt64; placements <- 0:UInt64; fields_past <- 0:UInt64; storage_role <- no_node(); emit_operations <- true; fitted_result <- false
+                    formals <- 0:UInt64; slots <- 0:UInt64; placements <- 0:UInt64; fields_past <- 0:UInt64; storage_role <- no_node(); emit_operations <- true; fitted_result <- false; has_here <- false
                 };
                 valid <- false
             });

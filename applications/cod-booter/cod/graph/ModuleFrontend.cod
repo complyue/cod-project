@@ -22,9 +22,9 @@ using "./../syntax/ParserStorage.cod" DeclarationSyntax {
     NominalRecord, NativeRecord, NominalSum, ArrayTypeDeclaration, LocalPublication, EnumTypeDeclaration,
     TypeSynonymDeclaration, NumericBrandDeclaration, OpaqueBrandDeclaration, AbstractTypeDeclaration,
     NativeSymbolDeclaration, ReferenceSymbolDeclaration, ProcedureSymbolDeclaration, ValueSymbolDeclaration,
-    OtherDeclaration, GenericProductDeclaration, GenericArrayDeclaration, HandleTypeDeclaration, NamedRegion
+    OtherDeclaration, GenericProductDeclaration, GenericArrayDeclaration, GenericAbstractTypeDeclaration, HandleTypeDeclaration, NamedRegion
 };
-using "./../syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, LexicalCallable, CProvider, CEntry };
+using "./../syntax/ParserStorage.cod" CallableSyntax { ModuleCallable, ModuleCallablePromise, LexicalCallable, CProvider, CEntry };
 using "./../syntax/ParserStorage.cod" SignatureSyntax {
     BorrowedResultClause, PointerResultClause, OtherSignatureSyntax, ScopedProcedureHead, ValueResultClause,
 };
@@ -79,7 +79,7 @@ using "./../semantics/NativeDeclarations.cod" {
 };
 using "./../semantics/AggregateSchemas.cod" AggregateFacts;
 using "./ModuleExportStorage.cod" {
-    ReceiverImportCheck { ReceiverCallablesReady, NamedPredecessorReady },
+    ReceiverImportCheck { ReceiverCallablesReady, NamedPredecessorReady, GenericPredecessorReady },
     ModuleInterfaces, find_interface, generic_recipe_arity, sum_type,
 };
 using "./../semantics/ExceptionPayload.cod" { CaughtFieldUses, CaughtFieldUse { NoCaughtField } };
@@ -187,7 +187,8 @@ func first_extended_declaration(nodes:const ExprNodes in N, work:const NameWork 
         if (item == no_node()) return no_node();
         if (inspect_sequence_entry(nodes, tree.revision, tree.used, item, entry) != ModuleSequence) return item;
         if (!(emit_object && (work[entry.item].receiver_import == ReceiverCallablesReady ||
-              work[entry.item].receiver_import == NamedPredecessorReady)) &&
+              work[entry.item].receiver_import == NamedPredecessorReady ||
+              work[entry.item].receiver_import == GenericPredecessorReady)) &&
             extended_declaration(nodes, tree.revision, tree.used, item, entry.item, emit_object)) return entry.item;
         item <- work[item].next;
     };
@@ -208,7 +209,7 @@ func extended_declaration(nodes:const ExprNodes in N, revision:UInt64, used:UInt
     };
     val shape <- inspect_declaration(nodes, revision, used, form, declaration);
     if (shape == EnumTypeDeclaration || shape == TypeSynonymDeclaration || shape == GenericProductDeclaration ||
-        shape == GenericArrayDeclaration ||
+        shape == GenericArrayDeclaration || shape == GenericAbstractTypeDeclaration ||
         shape == NumericBrandDeclaration || shape == OpaqueBrandDeclaration) return false;
     val mode <- inspect_callable(nodes, revision, used, form, callable);
     val reexport <- inspect_module_selection(nodes, revision, used, form, selected) == SelectionReady &&
@@ -217,7 +218,8 @@ func extended_declaration(nodes:const ExprNodes in N, revision:UInt64, used:UInt
         shape == AbstractTypeDeclaration || shape == NativeSymbolDeclaration ||
         shape == ReferenceSymbolDeclaration || shape == ProcedureSymbolDeclaration || shape == ValueSymbolDeclaration ||
         shape == LocalPublication ||
-        shape == HandleTypeDeclaration || mode == ModuleCallable || mode == CProvider || mode == CEntry || reexport))
+        shape == HandleTypeDeclaration || mode == ModuleCallable || mode == ModuleCallablePromise ||
+        mode == CProvider || mode == CEntry || reexport))
         return false;
     return shape != OtherDeclaration || mode == CProvider || mode == CEntry || reexport || module_item_publication(nodes, used, item);
 }
@@ -834,7 +836,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
 export proc analyze_bound_operands(source:const SourceBytes in S, nodes:const ExprNodes in N,
                                    selected:const SelectedExports in X, bindings:const NameBindings in Y,
                                    work:NameWork in W, interfaces:const ModuleInterfaces in I, interface_count:UInt64,
-                                   local:const ModuleInterfaces in J, local_count:UInt64,
+                                   local:ModuleInterfaces in J, local_count:UInt64,
                                    spellings:const SourceBytes in I, spelling_used:UInt64,
                                    module:UInt64, facts:OperandFacts in F,
                                    owners:CallOwners in O, views:const SuppliedViews in H,
@@ -846,7 +848,7 @@ export proc analyze_bound_operands(source:const SourceBytes in S, nodes:const Ex
                                    counts:GenericObjectCounts in P, method_base:UInt64,
                                    ref var omitted_void:OmittedVoidNeeds in U,
                                    result:ModuleBindingResult in R) -> bool
-    where {const owner S, const owner N, const owner X, const owner Y, owner W, const owner I, const owner J,
+    where {const owner S, const owner N, const owner X, const owner Y, owner W, const owner I, owner J,
            owner F, owner O, const owner H, const owner M, const owner G, owner P, owner U, owner R} {
     val declaration <- first_extended_declaration(nodes, work, result.frontend.tree, true);
     if (declaration != no_node()) {
@@ -869,7 +871,7 @@ export proc analyze_bound_operands(source:const SourceBytes in S, nodes:const Ex
     });
     if (!check_module_operands(source, nodes, result.frontend.tree, bindings, work, selected, module,
         facts, interfaces, interface_count, spellings, spelling_used, local, local_count, owners, fields, views,
-        members.products, members.arrays, members.arguments, members.fields, cases, executable,
+        members, cases, executable,
         entries, method_count, published_arguments, published_fields, bodies, operations, staged_arguments, counts, method_base, omitted_void, operands, recovery)) {
         binding_diagnostic(nodes, result, module_operands_failed(), operands.diagnostic, operands.node);
         return false;

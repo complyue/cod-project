@@ -1,6 +1,6 @@
 using "ASCII" ASCII {
     LEFT_PAREN, RIGHT_PAREN, COMMA, MINUS, PERIOD, COLON, SEMICOLON, GREATER_THAN, LEFT_BRACE,
-    RIGHT_BRACE
+    RIGHT_BRACE, LESS_THAN
 };
 using "./Lexer.cod" {
     const_word, exception_word, func_word, handle_word, here_word, identifier, init_word, in_word, not_word, own_word, owner_word,
@@ -526,11 +526,21 @@ func parse_constraint(source:const SourceBytes in S, tokens:const Tokens in T,
     if (result.diagnostic != 0:UInt8) return false;
     if (!parse_module_name(source, tokens, nodes, result, past)) return false;
     val name <- result.root;
-    append_syntax_node(nodes, result, syntax_first(nodes, result.used, name), syntax_past(nodes, result.used, name),
+    ref upper = make NoLink {};
+    val end <- name;
+    if (punct_pair_at(source, tokens, result.next, past, LESS_THAN, COLON)) {
+        result.next <- result.next + 1:UInt64;
+        if (!parse_named_type(source, tokens, nodes, result, past)) return false;
+        end <- result.root;
+        upper = make LinkTo { node <- make NodeId { revision <- result.revision; index <- end } };
+        {}
+    };
+    append_syntax_node(nodes, result, syntax_first(nodes, result.used, name), syntax_past(nodes, result.used, end),
                        make TypeConstraint {
         previous <- make NodeId { revision <- result.revision; index <- previous; };
         type_name <- make NodeId { revision <- result.revision; index <- name; };
         modes <- modes;
+        upper_bound <- upper;
     });
     return result.diagnostic == 0:UInt8;
 }

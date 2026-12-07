@@ -240,7 +240,7 @@ struct Type {
               named, unit, quantity, product, region_schema, region, regional, array, reference, null_ref, abstract_type, arguments, parameter,
               exception, never, c_type_marker, native_handle, exception_holder, enumeration, string, c_string, builder_storage,
               sum, product_template, product_application, sum_template, sum_application, numeric_brand, opaque_brand,
-              array_template, array_application, int32, raw_extent };
+              array_template, array_application, int32, raw_extent, abstract_template, abstract_application };
   Kind kind;
   std::string name;
   size_t identity = 0;
@@ -305,13 +305,15 @@ inline Type raw_extent_type(Type target = Type::void_type) {
 }
 inline bool nominal_application(const Type &type) {
   return type.kind == Type::product_application || type.kind == Type::sum_application ||
-      type.kind == Type::array_application;
+      type.kind == Type::array_application || type.kind == Type::abstract_application;
 }
 inline bool nominal_template(const Type &type) {
-  return type.kind == Type::product_template || type.kind == Type::sum_template || type.kind == Type::array_template;
+  return type.kind == Type::product_template || type.kind == Type::sum_template ||
+      type.kind == Type::array_template || type.kind == Type::abstract_template;
 }
 inline Type::Kind application_kind(Type::Kind family) {
   if (family == Type::array_template) return Type::array_application;
+  if (family == Type::abstract_template) return Type::abstract_application;
   return family == Type::sum_template ? Type::sum_application : Type::product_application;
 }
 inline bool floating(Type type) { return type.kind == Type::float32 || type.kind == Type::float64; }
@@ -395,7 +397,8 @@ inline std::string type_name(const Type &type) {
   case Type::float64: return "Float64";
   case Type::quantity: return type_name(*type.target) + "(" + type.name + ")";
   case Type::unit: return type.name;
-  case Type::product_application: case Type::sum_application: case Type::array_application: {
+  case Type::product_application: case Type::sum_application: case Type::array_application:
+  case Type::abstract_application: {
     auto name = type.name + "[";
     for (size_t i = 0; i < type.parameters.size(); ++i) {
       if (i) name += ", ";
@@ -407,7 +410,7 @@ inline std::string type_name(const Type &type) {
     }
     return name + "]";
   }
-  case Type::product_template: case Type::sum_template: case Type::array_template:
+  case Type::product_template: case Type::sum_template: case Type::array_template: case Type::abstract_template:
   case Type::named: case Type::product: case Type::sum: case Type::region_schema: case Type::regional: case Type::array:
   case Type::abstract_type: case Type::c_type_marker: case Type::enumeration: case Type::builder_storage:
   case Type::numeric_brand: case Type::opaque_brand: return type.name;
@@ -3875,11 +3878,10 @@ public:
           append(std::move(form));
           return;
         }
-        if (data && !region && !form->c_data && take("[")) {
-          nominal_type_parameters(*form, true);
-          if (!is("{") && !is("=")) fail(peek().at, "a generic data head requires fields or sum alternatives");
-        }
+        const bool generic = !region && !form->c_data && take("[");
+        if (generic) nominal_type_parameters(*form, data);
         if (!data && take("=")) {
+          if (generic) fail(start.at, "a type synonym does not declare its own type parameters");
           form->kind = Form::Kind::type_synonym;
           form->result_type = parse_type();
           take(";");
@@ -3895,6 +3897,7 @@ public:
           return;
         }
         if (!is("{")) {
+          if (data && generic) fail(peek().at, "a generic data head requires fields or sum alternatives");
           if (form->c_data) fail(peek().at, "expected fields for a data \"C\" record; declare native handles with 'handle type'");
           if (data && !form->parent_type)
             fail(start.at, "a head-only data declaration requires an abstract parent");

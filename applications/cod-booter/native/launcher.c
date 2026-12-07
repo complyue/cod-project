@@ -519,6 +519,8 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: this generic method has no completed body for the selected member type\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 152)
         fputs(": error: generic call instantiation is outside the supported compiler profile\n", stderr);
+    else if (diagnostic->stage == 4 && diagnostic->code == 197)
+        fputs(": error: the selected method cannot supply the declared here parameter\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 253)
         fputs(": error: no linked claim for this allocation under the active Reuse scope\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 147)

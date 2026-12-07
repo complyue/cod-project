@@ -346,6 +346,7 @@ export func host_entry_module_path_export() -> UInt8 { return 147:UInt8 }
 export func host_launcher_executable_export() -> UInt8 { return 148:UInt8 }
 export func host_entry_module_dir_export() -> UInt8 { return 149:UInt8 }
 export func host_project_root_export() -> UInt8 { return 150:UInt8 }
+export func generic_abstract_export() -> UInt8 { return 151:UInt8 }
 export func ordinary_callable_shape() -> UInt8 { return 1:UInt8; }
 export func array_slot_callable_shape() -> UInt8 { return 2:UInt8; }
 export func arithmetic_family_shape() -> UInt8 { return 3:UInt8; }
@@ -427,7 +428,7 @@ func selection_profile(mode:ModuleSelectionMode, kind:UInt8, shape:UInt8, member
     if (mode == IdentityResource && kind != symbol_export()) return wrong_export_kind();
     if (mode == ImportResource && kind != scalar_type_export() && kind != brand_export() &&
         kind != enum_export() && kind != sum_export() &&
-        kind != nominal_exception_export() &&
+        kind != nominal_exception_export() && kind != generic_callable_export() &&
         !(named_procedure && kind == symbol_export() && shape == niladic_void_procedure_symbol_shape()) &&
         !(kind == callable_export() && (shape == arithmetic_family_shape() || shape == named_value_family_shape() ||
             (declarations_only && shape == ordinary_callable_shape()))))

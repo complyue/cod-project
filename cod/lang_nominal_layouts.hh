@@ -126,6 +126,9 @@ inline bool complete_nominal_layouts(CheckedProgram &program, size_t first_produ
       if (type.kind != Type::product && type.kind != Type::sum) return;
       valid &= check_schema_part(diagnostics, [&] {
         if (program.bits_payload(type)) return;
+        if (layout.type.kind == Type::product && member && type.kind == Type::product &&
+            !layout.source->c_data && !program.builder_type(type) &&
+            !program.schemas.at(type.identity).owner_root_schema) return;
         if (member)
           implementation_gap(field.source->at, layout.type.kind == Type::sum
               ? "generic sum payload requires a finite bits value"
@@ -166,6 +169,7 @@ inline bool complete_nominal_layouts(CheckedProgram &program, size_t first_produ
             const auto &nested = program.schemas.at(field.type.identity);
             has_sum |= nested.has_sum_storage;
             has_enum |= nested.has_enum_storage;
+            schema.bits &= nested.bits;
           }
         });
         if (schema.source->c_data && (has_sum || has_enum)) {
@@ -308,7 +312,9 @@ private:
     std::deque<CheckedSchema> schemas;
     std::deque<CheckedSum> sums;
     std::deque<CheckedArray> arrays;
+    std::deque<CheckedAbstractType> abstractions;
     std::set<Family> active_templates;
+    std::set<size_t> active_abstract_members;
   };
 
   Type expand_type(Type type, std::span<const Type> arguments, Expansion &draft, const Location &at, size_t depth) {
@@ -337,30 +343,44 @@ private:
                  " does not admit the '" + std::string(element_mode_name(mode)) + "' element mode");
       }
       if (mode == ElementMode::value) argument.element_mode = ElementMode::unspecified;
-      if (!scalar_type(argument) && argument.kind != Type::product && argument.kind != Type::sum &&
-          argument.kind != Type::array && !(&source == &intrinsic_array_family() && text_type(argument)))
+      if (!scalar_type(argument) && !text_type(argument) && argument.kind != Type::product &&
+          argument.kind != Type::sum && argument.kind != Type::array && argument.kind != Type::abstract_type)
         implementation_gap(at, "generic data needs a concrete scalar or nominal type argument");
       key.second.emplace_back(argument.kind, argument.identity, argument.element_mode);
     }
     type.name = source.name;
     const auto name = type_name(type);
     const auto kind = type.kind == Type::array_application ? Type::array :
-        type.kind == Type::sum_application ? Type::sum : Type::product;
+        type.kind == Type::sum_application ? Type::sum :
+        type.kind == Type::abstract_application ? Type::abstract_type : Type::product;
     if (const auto found = completed_.find(key); found != completed_.end())
       return apply_element_mode({kind, name, found->second}, type.element_mode);
     if (const auto found = draft.pending.find(key); found != draft.pending.end())
       return apply_element_mode({kind, name, found->second}, type.element_mode);
-    if (const auto found = draft.identities.find(key); found != draft.identities.end())
+    if (const auto found = draft.identities.find(key); found != draft.identities.end()) {
+      if (kind == Type::abstract_type && draft.active_abstract_members.contains(found->second))
+        fail(at, "abstract parent declarations form a cycle");
       return apply_element_mode({kind, name, found->second}, type.element_mode);
+    }
 
     if (!draft.active_templates.insert(family).second)
       implementation_gap(at, "recursive generic data changes its type arguments");
     const auto id = kind == Type::array ? program_.arrays.size() + draft.arrays.size() :
-        kind == Type::sum ? program_.sums.size() + draft.sums.size() : program_.schemas.size() + draft.schemas.size();
+        kind == Type::sum ? program_.sums.size() + draft.sums.size() :
+        kind == Type::abstract_type ? program_.abstract_types.size() + draft.abstractions.size() :
+        program_.schemas.size() + draft.schemas.size();
     draft.identities.emplace(std::move(key), id);
     if (kind == Type::array) expand_array(type, draft, depth, at);
     else if (kind == Type::sum) expand_sum(type, draft, depth);
-    else expand_product(type, draft, depth);
+    else if (kind == Type::abstract_type) {
+      const auto &declaration = program_.abstract_templates.at(type.identity);
+      auto &member = draft.abstractions.emplace_back(CheckedAbstractType{declaration.source, {}, type});
+      if (declaration.parent) {
+        draft.active_abstract_members.insert(id);
+        member.parent = expand_type(*declaration.parent, type.parameters, draft, declaration.source->at, depth + 1).identity;
+        draft.active_abstract_members.erase(id);
+      }
+    } else expand_product(type, draft, depth);
     draft.active_templates.erase(family);
     return apply_element_mode({kind, name, id}, type.element_mode);
   }
@@ -398,8 +418,10 @@ private:
       const bool value = storage == PlaceKind::value;
       const bool abstract_capture = type.kind == Type::product_application &&
           member.kind == Type::abstract_type && field.storage == PlaceKind::reference && field.source->fixed_binding;
+      const bool stored_string = type.kind == Type::product_application &&
+          member == Type::string && storage == PlaceKind::reference && field.source->read_only;
       if (!scalar_type(member) && member.kind != Type::product && member.kind != Type::sum &&
-          !(member.kind == Type::array && !value) && !abstract_capture)
+          !(member.kind == Type::array && !value) && !abstract_capture && !stored_string)
         implementation_gap(field.source->at, type.kind == Type::sum_application
             ? "generic sum payload requires a finite bits value"
             : value ? "generic inline field requires a finite bits payload"
@@ -423,12 +445,70 @@ private:
     auto &layout = draft.schemas.emplace_back(CheckedSchema{declaration.source, {}, true});
     layout.application = type;
     layout.owner_root_schema = declaration.owner_root_schema;
+    if (declaration.abstract_parent)
+      layout.abstract_parent =
+          expand_type(*declaration.abstract_parent, type.parameters, draft, declaration.source->at, depth + 1).identity;
     expand_fields(type, draft, depth, declaration.fields, layout.fields);
     layout.bits = !layout.owner_root_schema && std::ranges::none_of(layout.fields, &CheckedSchema::Field::stores_target);
   }
 
+  static std::string defining_name(const Form &definition) {
+    return definition.at.filename() + '\0' + definition.name;
+  }
+
+  std::string argument_identity(const Type &type) const {
+    const Form *source = nullptr;
+    switch (type.kind) {
+    case Type::product: source = program_.schemas.at(type.identity).source; break;
+    case Type::sum: source = program_.sums.at(type.identity).source; break;
+    case Type::array: source = program_.arrays.at(type.identity).source; break;
+    case Type::abstract_type: source = program_.abstract_types.at(type.identity).source; break;
+    case Type::enumeration: source = program_.enums.at(type.identity).source; break;
+    case Type::numeric_brand: case Type::opaque_brand: source = program_.brand_definitions.at(type.identity); break;
+    default: break;
+    }
+    auto key = std::to_string(type.kind) + ':' + std::to_string(static_cast<int>(type.element_mode)) + ':';
+    key += source ? defining_name(*source) : type_name(type);
+    if (const auto *application = program_.member_application(type)) {
+      append_argument_identities(key, application->parameters);
+    } else if (source == &intrinsic_range_family() || source == &intrinsic_slice_family()) {
+      for (const auto &field : program_.schemas.at(type.identity).fields) {
+        const auto field_key = argument_identity(field.type);
+        key += '\0' + std::to_string(field_key.size()) + ':' + field_key;
+      }
+    }
+    return key;
+  }
+
+  void append_argument_identities(std::string &key, std::span<const Type> arguments) const {
+    for (const auto &argument : arguments) {
+      const auto argument_key = argument_identity(argument);
+      key += '\0' + std::to_string(argument_key.size()) + ':' + argument_key;
+    }
+  }
+
+  void assign_discriminator(CheckedSchema &schema, std::map<std::uint64_t, std::string> &staged) const {
+    auto key = defining_name(*schema.source);
+    if (schema.application) append_argument_identities(key, schema.application->parameters);
+    std::uint64_t code = 0;
+    for (unsigned char byte : key) code = (code * 131 + byte + 1) % (std::uint64_t{1} << 56);
+    const auto known = program_.concrete_definitions.find(code);
+    if (!code || (known != program_.concrete_definitions.end() && known->second != key))
+      implementation_gap(schema.source->at, "a colliding concrete type discriminator");
+    const auto [prior, inserted] = staged.try_emplace(code, key);
+    if (!inserted && prior->second != key)
+      implementation_gap(schema.source->at, "a colliding concrete type discriminator");
+    schema.concrete_discriminator = code;
+  }
+
 public:
   NominalLayouts(CheckedProgram &program, Members &completed) : program_(program), completed_(completed) {}
+
+  void register_concrete_discriminator(CheckedSchema &schema) {
+    std::map<std::uint64_t, std::string> staged;
+    assign_discriminator(schema, staged);
+    program_.concrete_definitions.merge(staged);
+  }
 
   Type range_type(const Type &coordinate) {
     for (const auto id : program_.range_schemas) {
@@ -476,22 +556,33 @@ public:
   // in the current module. Only its layout pass can publish those identities.
   Type expand(const Type &type, const Location &at, Members &pending) {
     if (!nominal_application(type)) return type;
-    Expansion draft{pending, {}, {}, {}, {}, {}};
+    Expansion draft{pending, {}, {}, {}, {}, {}, {}, {}};
     auto result = expand_type(type, {}, draft, at, 0);
     for (auto &schema : draft.schemas) program_.schemas.push_back(std::move(schema));
     for (auto &sum : draft.sums) program_.sums.push_back(std::move(sum));
     for (auto &array : draft.arrays) program_.arrays.push_back(std::move(array));
+    for (auto &abstraction : draft.abstractions) program_.abstract_types.push_back(std::move(abstraction));
     pending.merge(draft.identities);
     return result;
   }
 
-  void publish(Members &pending) { completed_.merge(pending); }
+  void publish(Members &pending) {
+    std::map<std::uint64_t, std::string> discriminators;
+    for (const auto &[key, id] : pending) {
+      if (key.first.first != Type::product_application) continue;
+      auto &schema = program_.schemas.at(id);
+      if (schema.abstract_parent) assign_discriminator(schema, discriminators);
+    }
+    program_.concrete_definitions.merge(discriminators);
+    completed_.merge(pending);
+  }
 
   // Later users can ask only for a fresh member from the sealed recipes.
   // Both the completed prefix and its recorded identities stay unchanged.
   Type resolve(const Type &type, const Location &at) {
     const auto first_product = program_.schemas.size(), first_sum = program_.sums.size();
     const auto first_array = program_.arrays.size();
+    const auto first_abstract = program_.abstract_types.size();
     Members pending;
     try {
       auto result = expand(type, at, pending);
@@ -506,6 +597,7 @@ public:
       program_.schemas.resize(first_product);
       program_.sums.resize(first_sum);
       program_.arrays.resize(first_array);
+      program_.abstract_types.resize(first_abstract);
       throw;
     }
   }

@@ -306,10 +306,12 @@ class ModuleBinder {
             (field.read_only || indexed_product(program_.arrays.at(type.identity).element, field.at));
         const bool bits_view = program_.bits_payload(type) &&
             (mode == ArgumentMode::borrowed_ref || mode == ArgumentMode::borrowed_ptr);
+        const bool text_view = text_type(type) && field.read_only && mode == ArgumentMode::borrowed_ref;
         const bool lexical_product = field.owner == "here" && type.kind == Type::product &&
             (mode == ArgumentMode::borrowed_ref || mode == ArgumentMode::borrowed_ptr);
         const bool bits_value = mode == ArgumentMode::value && inline_aggregate_type(type) && program_.bits_payload(type);
-        if (!bits_value) signature_type(receiver, type, field.at, false, array_ref || bits_view || lexical_product);
+        if (!bits_value)
+          signature_type(receiver, type, field.at, false, array_ref || bits_view || text_view || lexical_product);
         result.push_back({labelled ? field.name : std::string{}, type, mode,
                           owner_role(field.owner, field.at), field.read_only});
       }
@@ -1035,10 +1037,13 @@ class ModuleBinder {
   void register_abstract_types(const SourceModule &source, const TypeSynonymTargets &synonyms) {
     const auto first = program_.abstract_types.size();
     for (const auto &form : source.forms()) if (form->kind == Form::Kind::abstract_type) {
-      const Type type{Type::abstract_type, form->name, program_.abstract_types.size()};
+      const bool generic = !form->type_parameters.empty();
+      const auto id = generic ? program_.abstract_templates.size() : program_.abstract_types.size();
+      const Type type{generic ? Type::abstract_template : Type::abstract_type, form->name, id};
       if (!module_names().types.emplace(form->name, type).second)
         fail(form->at, "duplicate type binding '" + form->name + "'");
-      program_.abstract_types.push_back({form.get()});
+      if (generic) program_.abstract_templates.push_back({form.get()});
+      else program_.abstract_types.push_back({form.get()});
     }
     for (auto &type : std::span(program_.abstract_types).subspan(first)) if (type.source->parent_type) {
       const auto parent = resolve_declaration_head(*type.source->parent_type, synonyms);
@@ -1246,10 +1251,12 @@ class ModuleBinder {
     const bool text_place = !schema.source->c_data && schema.source->kind == Form::Kind::data &&
         storage == PlaceKind::value && type == Type::string;
     const bool array_reference = type.kind == Type::array && storage != PlaceKind::value;
+    const bool stored_string = schema.source->kind == Form::Kind::data &&
+        type == Type::string && storage == PlaceKind::reference && field.read_only;
     const bool abstract_root = schema.source->kind == Form::Kind::region_definition &&
         type.kind == Type::abstract_type && storage == PlaceKind::reference;
     if (!scalar_type(type) && type.kind != Type::product && type.kind != Type::sum &&
-        !text_place && !array_reference && !abstract_root)
+        !text_place && !array_reference && !abstract_root && !stored_string)
       implementation_gap(field.at, "field representation for type '" + type_name(type) + "'");
     if (type.kind == Type::sum && storage != PlaceKind::value && !program_.bits_payload(type))
       implementation_gap(field.at, "stored references to a reference-bearing sum");
@@ -1350,9 +1357,19 @@ class ModuleBinder {
     supply_nominal_defaults(type, family, nominal_defaults_);
   }
 
+  std::optional<Type> bind_abstract_parent(const Form &definition) const {
+    if (!definition.parent_type) return {};
+    auto parent = nominal_recipe_type(*definition.parent_type, definition, definition.at);
+    if ((parent.kind != Type::abstract_type && parent.kind != Type::abstract_application) ||
+        parent.element_mode != ElementMode::unspecified)
+      fail(definition.at, "a parent must name an abstract type");
+    return parent;
+  }
+
   bool bind_product_template(ProductTemplate &recipe, CompilationDiagnostics *diagnostics) const {
     const auto &definition = *recipe.source;
     if (!check_schema_part(diagnostics, [&] { collect_nominal_defaults(definition); })) return false;
+    if (!check_schema_part(diagnostics, [&] { recipe.abstract_parent = bind_abstract_parent(definition); })) return false;
     if (const auto &owner = definition.placement_owner) {
       const auto required = resolve_type(*owner->root);
       if (required.kind != Type::region_schema)
@@ -1374,9 +1391,10 @@ class ModuleBinder {
           implementation_gap(field.at, "raw generic fields outside non-null array references");
         const bool abstract_capture = type.kind == Type::abstract_type && recipe.owner_root_schema &&
             mode == PlaceKind::reference && field.fixed_binding && !field.raw_target;
+        const bool stored_string = type == Type::string && mode == PlaceKind::reference && field.read_only;
         if (type.kind != Type::parameter && !nominal_application(type) &&
             !scalar_type(type) && type.kind != Type::product && type.kind != Type::sum &&
-            !(type.kind == Type::array && mode != PlaceKind::value) && !abstract_capture)
+            !(type.kind == Type::array && mode != PlaceKind::value) && !abstract_capture && !stored_string)
           implementation_gap(field.at, "field representation for type '" + type_name(type) + "'");
         fields.push_back({&field, std::move(type), mode});
       });
@@ -1384,21 +1402,6 @@ class ModuleBinder {
     }
     if (valid) recipe.fields = std::move(fields);
     return valid;
-  }
-
-  void register_concrete_discriminator(CheckedSchema &schema) {
-    const auto &definition = *schema.source;
-    std::uint64_t discriminator = 0;
-    const auto append = [&](unsigned char byte) {
-      discriminator = (discriminator * 131 + byte + 1) % (std::uint64_t{1} << 56);
-    };
-    for (const char byte : definition.at.filename()) append(static_cast<unsigned char>(byte));
-    append(0);
-    for (const char byte : definition.name) append(static_cast<unsigned char>(byte));
-    const auto [prior, inserted] = program_.concrete_definitions.emplace(discriminator, &definition);
-    if (!discriminator || (!inserted && prior->second != &definition))
-      implementation_gap(definition.at, "a colliding concrete type discriminator");
-    schema.concrete_discriminator = discriminator;
   }
 
   bool bind_sum_template(SumTemplate &recipe, CompilationDiagnostics *diagnostics) const {
@@ -1427,6 +1430,7 @@ class ModuleBinder {
   bool register_nominal_types(const SourceModule &source, CompilationDiagnostics *diagnostics) {
     synonym_targets_ = complete_type_synonym_targets(source);
     const auto &synonyms = synonym_targets_;
+    const auto first_abstract_template = program_.abstract_templates.size();
     register_abstract_types(source, synonyms);
     for (const auto &form : source.forms()) {
       if (form->kind != Form::Kind::numeric_brand && form->kind != Form::Kind::opaque_brand) continue;
@@ -1448,7 +1452,7 @@ class ModuleBinder {
     const auto first_sum = program_.sums.size();
     for (const auto &form : source.forms()) {
       if (form->placement_owner && (form->kind != Form::Kind::data || form->type_parameters.empty() ||
-                                   form->c_data || form->parent_type))
+                                   form->c_data))
         implementation_gap(form->placement_owner->at, "structural owner requirements outside ordinary generic products");
       if (form->kind == Form::Kind::sum_data) {
         register_sum_type(*form);
@@ -1502,7 +1506,7 @@ class ModuleBinder {
       else if (!exception) {
         program_.schemas.push_back({form.get(), {}, kind == Type::product});
         program_.schemas.back().abstract_parent = abstract_parent;
-        if (abstract_parent) register_concrete_discriminator(program_.schemas.back());
+        if (abstract_parent) nominal_layouts_.register_concrete_discriminator(program_.schemas.back());
       }
     }
     // Nominal declarations and imported types supply identities to every
@@ -1514,6 +1518,13 @@ class ModuleBinder {
         fail(target.at, "unknown type synonym target '" + canonical.name + "'");
       if (!module_names().types.emplace(form->name, canonical).second)
         fail(form->at, "duplicate type binding '" + form->name + "'");
+    }
+    for (size_t id = first_abstract_template; id < program_.abstract_templates.size(); ++id) {
+      auto &recipe = program_.abstract_templates[id];
+      if (!check_schema_part(diagnostics, [&] {
+        collect_nominal_defaults(*recipe.source);
+        recipe.parent = bind_abstract_parent(*recipe.source);
+      })) return false;
     }
     for (size_t id = first_template; id < program_.product_templates.size(); ++id)
       if (!bind_product_template(program_.product_templates[id], diagnostics)) return false;
@@ -2067,6 +2078,15 @@ class ModuleBinder {
       prepared.module = module_;
       prepared.sum_initializer = constructor;
       for (const auto &p : form->type_parameters) prepared.type_parameters.push_back(p.name);
+      for (size_t ordinal = 0; ordinal < form->type_parameters.size(); ++ordinal) {
+        const auto &parameter = form->type_parameters[ordinal];
+        if (!parameter.bound) continue;
+        auto bound = resolve_type(*parameter.bound, &prepared);
+        if ((bound.kind != Type::abstract_type && bound.kind != Type::abstract_application) ||
+            bound.element_mode != ElementMode::unspecified)
+          fail(parameter.at, "a type parameter bound must name an abstract type");
+        prepared.type_bounds.emplace_back(ordinal, std::move(bound));
+      }
       const auto resolve_signature = [&](const Type &type, const Location &at) {
         auto resolved = resolve_type(type, &prepared);
         if (!prepared.type_parameters.empty() || !nominal_application(resolved)) return resolved;
@@ -2215,9 +2235,9 @@ class ModuleBinder {
           const auto type = resolve_signature(parameter.type, parameter.at);
           if (type.kind != Type::array || parameter.owner.empty() || parameter.read_only || parameter.fixed_binding)
             fail(parameter.at, "ref var requires a writable owner-qualified named array binding");
-          if (form->kind != Form::Kind::procedure || !operation.empty() || !form->body || here || form->symbolic ||
+          if (!operation.empty() || !form->body || here || form->symbolic ||
               form->c_linkage || prepared.result.borrowed())
-            implementation_gap(parameter.at, "ref var named-array input outside an ordinary procedure with an independent result");
+            implementation_gap(parameter.at, "ref var named-array input outside an ordinary callable with an independent result");
         } else if (parameter.selects_caller_place()) {
           if (resolve_signature(parameter.type, parameter.at) != Type::string || parameter.read_only || parameter.fixed_binding)
             fail(parameter.at, "a direct String place parameter requires writable val var storage");
@@ -2363,8 +2383,6 @@ class ModuleBinder {
           implementation_gap(form->at, "indexed operation outside a fixed product loan and positional operands");
       }
       check_aggregate_owner_roles(prepared, prepared.parameters);
-      for (const auto &parameter : form->type_parameters)
-        if (parameter.bound) implementation_gap(parameter.at, "bounded type parameters");
       const auto nominal = module_names().types.find(form->name);
       if (nominal != module_names().types.end() && nominal->second.kind == Type::product_template) {
         auto &product = program_.product_templates.at(nominal->second.identity);
@@ -2456,6 +2474,8 @@ class ModuleBinder {
       std::optional<size_t> replaced;
       for (const auto other : family) {
         const auto &definition = program_.methods[other];
+        if (!prepared.type_bounds.empty() || !definition.type_bounds.empty())
+          implementation_gap(form->at, "overload selection with bounded type parameters");
         if (implies(prepared, definition) && implies(definition, prepared) && same_here_signature(prepared, definition)) {
           const auto inputs = prepared.input_parameters();
           for (size_t p = 0; p < inputs.size(); ++p) {
@@ -2468,7 +2488,7 @@ class ModuleBinder {
             else fail(form->at, "duplicate method signature for '" + form->name + "'");
           }
         }
-        if (definition.source->kind != form->kind && (prepared.operation.empty() || definition.operation.empty()))
+        if (symbol && definition.source->kind != form->kind && (prepared.operation.empty() || definition.operation.empty()))
           implementation_gap(form->at, "mixed function/procedure family");
       }
       program_.methods.push_back(std::move(prepared));
@@ -2639,8 +2659,10 @@ class ModuleBinder {
           bind_managed_claims(*source.bundled_reuse_vector, "claim_vector_cells", true, reuse->second);
           bind_shallow_array_spares(*source.bundled_reuse_vector, reuse->second);
         }
-        for (const auto module : source.construction_order)
+        for (const auto module : source.construction_order) {
           bind_managed_claims(module, "claim_fixed", false, reuse->second);
+          bind_managed_claims(module, "claim_counted", true, reuse->second);
+        }
       }
     }
     return true;
@@ -2661,6 +2683,9 @@ public:
 
     static bool implies_owners(const CheckedMethod &narrow, const CheckedMethod &broad) {
       return ModuleBinder::implies_owners(narrow, broad);
+    }
+    static Type rigid_type(const CheckedMethod &method, const Type &type) {
+      return ModuleBinder::rigid_type(method, type);
     }
     static Type callable_signature(const CheckedMethod &method) {
       return ModuleBinder::callable_signature(method, method.parameters, method.result);
@@ -2739,7 +2764,8 @@ public:
         auto &type = *substitutions[i];
         if (!admits_element_mode(method, i, type))
           fail(at, "element mode is outside the selected method's domain for '" + method.type_parameters[i] + "'");
-        if (!scalar_type(type) && type.kind != Type::product && type.kind != Type::sum && type.kind != Type::array)
+        if (!scalar_type(type) && !text_type(type) && type.kind != Type::product &&
+            type.kind != Type::sum && type.kind != Type::array)
           implementation_gap(at, "seed needs a scalar or nominal data type argument");
         types.push_back(std::move(type));
       }
@@ -2764,6 +2790,14 @@ public:
         return complete(actual);
       };
       for (auto &type : completed.parameters) type = target_type(type);
+      const auto complete_here = [&](const auto &self, CheckedHereContract &contract) -> void {
+        for (auto &formal : contract.here) self(self, formal);
+        for (auto &input : contract.inputs) input.type = target_type(input.type);
+        if (contract.feedback)
+          for (auto &field : *contract.feedback) field.type = target_type(field.type);
+        else contract.result.type = target_type(contract.result.type);
+      };
+      for (auto &formal : completed.here) complete_here(complete_here, formal);
       const auto &result_type = *method.result.type;
       if (method.result.fitted_extent())
         completed.result.type = raw_extent_type(target_type(*result_type.target));

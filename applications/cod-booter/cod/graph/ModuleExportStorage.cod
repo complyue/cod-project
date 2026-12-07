@@ -1,4 +1,12 @@
-using "./../syntax/ParserStorage.cod" { AstRow, no_node, ResourceNature, ComparisonRelation, FormalMode { ValueFormal } };
+using "./../syntax/ParserStorage.cod" { AstRow, no_node, ResourceNature, ArithmeticOperation, ComparisonRelation, FormalMode { ValueFormal } };
+
+# Codes shared by checked operands and their published callable rows.
+export func interface_u64_word() -> UInt8 { return 2:UInt8 }
+export func interface_bool_word() -> UInt8 { return 6:UInt8 }
+export func interface_string_loan() -> UInt8 { return 9:UInt8 }
+export func interface_independent_value() -> UInt8 { return 1:UInt8 }
+export func interface_reference_mode() -> UInt8 { return 3:UInt8 }
+export func interface_pointer_mode() -> UInt8 { return 4:UInt8 }
 
 # The name span and any builtin path span belong to the catalog's spelling
 # bytes. A source export names its publishing module independently of origin.
@@ -67,6 +75,7 @@ export enum FamilyMembership:UInt8 { UnprovedMembership, PromiseOnly, FixedMetho
 
 export data CallableObjectView =
     NoCallableObjectView {} |
+    ReceiverIndependentBody {} |
     PublishedObjectView {
         selection_row:ExportRow,
         publisher:UInt64,
@@ -91,6 +100,7 @@ export func named_value_family_interface() -> UInt8 { return 52:UInt8 }
 export func ordinary_value_family_interface() -> UInt8 { return 53:UInt8 }
 export func shallow_array_spare_interface() -> UInt8 { return 54:UInt8 }
 export func scalar_need_interface() -> UInt8 { return 55:UInt8 }
+export func generic_abstract_interface() -> UInt8 { return 56:UInt8 }
 
 export data CallableUseProof =
     UnselectedCallable {} |
@@ -106,7 +116,7 @@ export data CallableUseProof =
         ordinal:UInt64,
     };
 export array CallableUseProofs[UInt64]:CallableUseProof;
-export enum ReceiverImportCheck:UInt8 { NoReceiverCallables, ReceiverCallablesReady, OtherReceiverResource, NamedPredecessorReady, }
+export enum ReceiverImportCheck:UInt8 { NoReceiverCallables, ReceiverCallablesReady, OtherReceiverResource, NamedPredecessorReady, GenericPredecessorReady, }
 
 export func checked_callable_context(proof:const CallableUseProofs in F, row:UInt64, revision:UInt64)
     -> UInt64 where {const owner F} {
@@ -184,14 +194,18 @@ export data InterfacePayload =
     ConstructorReference { defining_module:UInt64, declaration:UInt64, } |
     ConstructorInterface { sum_module:UInt64, sum_declaration:UInt64, } |
     ConstructorField { field_kind:UInt8, field_module:UInt64, field_identity:UInt64, mode:FormalMode, readonly:bool, } |
-    GenericProduct { parameters:UInt64, required:UInt64, defaults:UInt64, constructor:UInt64, placement_member:UInt64, } |
+    GenericProduct { parameters:UInt64, required:UInt64, defaults:UInt64, constructor:UInt64, placement_member:UInt64, parent_terms:UInt64, } |
     GenericArray { parameters:UInt64, required:UInt64, defaults:UInt64, } |
+    GenericAbstract { parameters:UInt64, required:UInt64, defaults:UInt64, } |
     ClosedMemberTerm { marker:UInt64, } |
+    CallablePromise { parameters:UInt64, next_promise:UInt64, } |
+    OrdinaryValueFamily { first_promise:UInt64, } |
     GenericCallable {
-        parameters:UInt64, constructor_of:UInt64, function_form:bool, null_initialization:bool,
-        method_exit:GenericMethodExit, source_bytes:UInt64, managed_sites:UInt64, next_method:UInt64,
+        parameters:UInt64, constructor_of:UInt64, function_form:bool, field_initialization:bool,
+        method_exit:GenericMethodExit, source_bytes:UInt64, dependency_sites:UInt64, next_method:UInt64, first_promise:UInt64,
     } |
     RecipeBodyOperand { binding:UInt64, field:UInt64, owner_role:UInt64, } |
+    RecipeBodyHereCall { formal:UInt64, arguments:UInt64, } |
     RecipeBodyOfferField {
         binding:UInt64, receiver:UInt64, field:UInt64, ordinal:UInt64,
         readonly:bool, fixed:bool, clear:bool, owner_role:UInt64,
@@ -200,7 +214,7 @@ export data InterfacePayload =
     RecipeBodyPointerLocal { binding:UInt64, owner_role:UInt64, readonly:bool, } |
     RecipeBodyLayoutReturn { binding:UInt64, alignment:bool, } |
     RecipeBodyCountedLayoutReturn { binding:UInt64, source_offset:UInt64, } |
-    RecipeBodyRetain { binding:UInt64, source:UInt64, field:UInt64, } |
+    RecipeBodyRetain { binding:UInt64, source:UInt64, field:UInt64, owner_role:UInt64, readonly:bool, } |
     RecipeBodyManagedArray {
         binding:UInt64, claims:UInt64, owner_role:UInt64, source_offset:UInt64, line:UInt64, column:UInt64, raw:bool,
     } |
@@ -209,18 +223,22 @@ export data InterfacePayload =
     } |
     RecipeManagedClaim { definition:UInt64, } |
     RecipeBodyMake { binding:UInt64, owner_role:UInt64, source_offset:UInt64, } |
-    RecipeBodyMakeOffer { binding:UInt64, owner_role:UInt64, source_offset:UInt64, } |
+    RecipeBodyCopyString { binding:UInt64, owner_role:UInt64, source_offset:UInt64, } |
+    RecipeBodyBoolean { value:bool, } |
+    RecipeBodyMakeOffer { binding:UInt64, owner_role:UInt64, source_offset:UInt64, erased_owner:UInt64, } |
     RecipeBodyNominalStore { erased_owner:UInt64, } |
-    RecipeBodyNominalField { binding:UInt64, projection:UInt64, record:UInt64, field:UInt64, ordinal:UInt64, } |
+    RecipeBodyNominalField { binding:UInt64, projection:UInt64, record_module:UInt64, record:UInt64, field:UInt64, ordinal:UInt64, } |
     RecipeBodyInitialize { field:UInt64, transfer:bool, } |
     RecipeBodyStore { binding:UInt64, field:UInt64, transfer:bool, } |
     RecipeBodyLoanCall { definition:UInt64, } |
+    RecipeBodyFamilyCall { module:UInt64, family:UInt64, arity:UInt64, } |
+    RecipeBodyNestedCall { module:UInt64, family:UInt64, arity:UInt64, receiver:UInt64, discarded:bool, } |
     ShallowArraySpare {
         manager_module:UInt64, manager_identity:UInt64,
         locator:bool, pass_owner:bool, reserves_storage:bool,
     } |
-    RecipeBodyReturn {} |
-    RecipeBodyCase { concrete:bool, } |
+    RecipeBodyReturn { has_value:bool, } |
+    RecipeBodyCase { concrete:bool, binds_present:bool, } |
     RecipeBodyRange { binding:UInt64, } |
     RecipeBodyIndexedWrite { binds_target:bool, } |
     RecipeBodyIndexedReturn {} |
@@ -229,18 +247,25 @@ export data InterfacePayload =
         has_readiness_assertion:bool, ready_owner:UInt64, ready_readonly:bool,
     } |
     RecipeBodyCompare { relation:ComparisonRelation, } |
+    RecipeBodyPredicate {} |
+    RecipeBodyRelation { relation:ComparisonRelation, } |
+    RecipeBodyShortCircuit { conjunction:bool, } |
     RecipeBodyWord { binding:UInt64, extent_part:RecipeExtentPart, literal:UInt64, } |
     RecipeBodyU64Assertion { binding:UInt64, } |
     RecipeBodyWordProjection { binding:UInt64, field:UInt64, array_count:bool, } |
-    RecipeBodyWordLocal { binding:UInt64, } |
+    RecipeBodyArithmetic { operation:ArithmeticOperation, source_offset:UInt64, } |
+    RecipeBodyWordLocal { binding:UInt64, readonly:bool, } |
+    RecipeBodyWordStore { binding:UInt64, } |
     RecipeBodyBoundsRaise { source_offset:UInt64, } |
     RecipeBodyFitCase { binding:UInt64, counted:bool, } |
     RecipeBodyExtentReturn { binding:UInt64, } |
     RecipeBodyRefArm { binding:UInt64, owner_role:UInt64, readonly:bool, } |
     RecipeBodyEnd {} |
     RecipeReturnNull { owner_role:UInt64, } |
-    RecipeNullInitializer { field:UInt64, owner_role:UInt64, } |
+    RecipeNullInitializer { field:UInt64, nested:UInt64, owner_role:UInt64, } |
+    RecipeWordInitializer { field:UInt64, nested:UInt64, value:UInt64, } |
     RecipeParameter { default_terms:UInt64, modes:UInt8, } |
+    RecipeUpperBound { terms:UInt64, } |
     RecipeOwner { readonly:bool, } |
     RecipeRequiredRoot {
         schema_module:UInt64, schema:UInt64, target_module:UInt64, target_declaration:UInt64,
@@ -248,6 +273,8 @@ export data InterfacePayload =
     } |
     RecipeField { mode:FormalMode, readonly:bool, fixed:bool, raw_target:bool, } |
     RecipeFormal { mode:FormalMode, owner_role:UInt64, readonly:bool, fixed:bool, raw_target:bool, } |
+    RecipeHereFormal { entries:UInt64, offers:UInt64, } |
+    RecipeHereOffer { mode:FormalMode, owner_role:UInt64, readonly:bool, } |
     RecipeResult { mode:RecipeResultMode, owner_role:UInt64, readonly:bool, } |
     RecipeBuiltin { kind:UInt8, mode:UInt8, } |
     RecipeNominal { defining_module:UInt64, declaration:UInt64, mode:UInt8, } |
@@ -338,6 +365,7 @@ export func begins_generic_body(rows:const ModuleInterfaces in I, site:UInt64) -
         RecipeBodyManagedArray -> true;
         RecipeBodyManagedProduct -> true;
         RecipeBodyMake -> true;
+        RecipeBodyCopyString -> true;
         RecipeBodyMakeOffer -> true;
         RecipeBodyNominalStore -> true;
         RecipeBodyOfferField -> true;
@@ -347,13 +375,17 @@ export func begins_generic_body(rows:const ModuleInterfaces in I, site:UInt64) -
         RecipeBodyCountedLayoutReturn -> true;
         RecipeBodyStore -> true;
         RecipeBodyLoanCall -> true;
+        RecipeBodyHereCall -> true;
+        RecipeBodyNestedCall -> true;
         RecipeBodyReturn -> true;
         RecipeBodyCase -> true;
         RecipeBodyRange -> true;
         RecipeBodyIndexedWrite -> true;
         RecipeBodyIndexedReturn -> true;
         RecipeBodyCompare -> true;
+        RecipeBodyPredicate -> true;
         RecipeBodyWordLocal -> true;
+        RecipeBodyWordStore -> true;
         RecipeBodyBoundsRaise -> true;
         RecipeBodyFitCase -> true;
         RecipeBodyExtentReturn -> true;
@@ -572,6 +604,11 @@ export func generic_recipe_arity(interfaces:const ModuleInterfaces in I, publish
             (terms <- defaults):void
         };
         GenericArray { val parameters <-, val required <-, val defaults <-, } -> {
+            arity <- parameters;
+            minimum <- required;
+            (terms <- defaults):void
+        };
+        GenericAbstract { val parameters <-, val required <-, val defaults <-, } -> {
             arity <- parameters;
             minimum <- required;
             (terms <- defaults):void

@@ -48,7 +48,8 @@ using "./../syntax/ParserStorage.cod" DeclarationSyntax {
     OtherDeclaration, InvalidDeclaration, NominalRecord, NativeRecord, HandleTypeDeclaration, ArrayTypeDeclaration,
     EnumTypeDeclaration, AbstractTypeDeclaration, TypeSynonymDeclaration, NumericBrandDeclaration,
     OpaqueBrandDeclaration, NativeSymbolDeclaration, ReferenceSymbolDeclaration, ValueSymbolDeclaration,
-    LocalPublication, NominalSum, GenericProductDeclaration, GenericArrayDeclaration, ProcedureSymbolDeclaration, NamedRegion,
+    LocalPublication, NominalSum, GenericProductDeclaration, GenericArrayDeclaration, GenericAbstractTypeDeclaration,
+    ProcedureSymbolDeclaration, NamedRegion,
 };
 using "./../syntax/ParserStorage.cod" {
     ProcedureTypeSites, inspect_procedure_type, FunctionValueTypeSites, inspect_function_value_type, module_item_publication,
@@ -120,7 +121,7 @@ using "./../syntax/ParserStorage.cod" {
     ungrouped,
     local_resource_name, inspect_default_set, BulkSelectionSites, inspect_bulk_selection,
     TypeApplicationSites, GenericProductSites, inspect_type_application, inspect_generic_product, type_list_count,
-    type_parameter_default, required_type_argument_count, type_item_modes,
+    type_parameter_default, type_parameter_bound, required_type_argument_count, type_item_modes,
     numeric_default_types,
 };
 using "./../syntax/ParserInput.cod" ParseResult;
@@ -132,7 +133,7 @@ using "./../graph/ModuleExports.cod" {
     find_selected_name, checked_lexical_selection_kind, project_checked_resource, symbol_export,
     array_export, enum_export, sum_export, abstract_type_export, nominal_exception_export,
     native_handle_export, scalar_type_export, brand_export, permits_module_family_extension,
-    generic_product_export, generic_array_export, region_schema_export, host_arguments_export,
+    generic_product_export, generic_array_export, generic_abstract_export, region_schema_export, host_arguments_export,
     host_executable_export, host_launch_dir_export, host_entry_module_path_export, host_launcher_executable_export,
     host_entry_module_dir_export, host_project_root_export,
 };
@@ -144,7 +145,7 @@ using "./../graph/ModuleExportStorage.cod" {
 };
 using "./../graph/ModuleExportStorage.cod" InterfaceCallableKind { NoCallableKind, CheckedFunction };
 using "./../graph/ModuleExportStorage.cod" ArrayReadCompletion { NoArrayRead };
-using "./../graph/ModuleExportStorage.cod" ReceiverImportCheck { NoReceiverCallables, NamedPredecessorReady };
+using "./../graph/ModuleExportStorage.cod" ReceiverImportCheck { NoReceiverCallables, NamedPredecessorReady, GenericPredecessorReady };
 
 export enum ModuleNameUse:UInt8 {
     LexicalName,
@@ -269,6 +270,9 @@ export data NameWorkSlot {
     lexical_root_link:UInt64,
     next:UInt64,
     next_method:UInt64,
+    first_promise:UInt64,
+    recipe_callee:bool,
+    next_promise:UInt64,
     imported_interface:InterfaceRow,
     imported_type_module:UInt64,
     imported_type_identity:UInt64,
@@ -288,6 +292,12 @@ export array NameWork[UInt64]:NameWorkSlot;
 # A local definition may retain the explicit selection of its preceding view.
 export func named_override(work:const NameWork in W, definition:UInt64) -> bool where {const owner W} {
     return work[definition].module_kind == callable_export() &&
+        work[definition].module_selection != no_node() &&
+        work[definition].imported_interface != (no_node():InterfaceRow)
+}
+
+export func generic_extension(work:const NameWork in W, definition:UInt64) -> bool where {const owner W} {
+    return work[definition].module_kind == generic_callable_export() &&
         work[definition].module_selection != no_node() &&
         work[definition].imported_interface != (no_node():InterfaceRow)
 }
@@ -664,6 +674,8 @@ export func range_selector_type() -> UInt8 { return 76:UInt8 }
 export func slice_selector_type() -> UInt8 { return 77:UInt8 }
 export func bounded_range_member() -> UInt8 { return 78:UInt8 }
 export func bounded_slice_member() -> UInt8 { return 79:UInt8 }
+export func generic_abstract_binding() -> UInt8 { return 80:UInt8 }
+export func abstract_application_binding() -> UInt8 { return 81:UInt8 }
 export func static_text_owner() -> UInt64 { return no_node() - 1:UInt64 }
 
 # Result contract marker used by the bundled path procedure and its imports.
@@ -690,15 +702,15 @@ export func intrinsic_array_application(names:const NameBindings in B, at:UInt64
 }
 
 export func type_application_binding(kind:UInt8) -> bool {
-    return product_application_binding(kind) || array_application_binding(kind)
+    return product_application_binding(kind) || array_application_binding(kind) || kind == abstract_application_binding()
 }
 
 export func generic_type_binding(kind:UInt8) -> bool {
-    return kind == generic_product_binding() || kind == generic_array_binding()
+    return kind == generic_product_binding() || kind == generic_array_binding() || kind == generic_abstract_binding()
 }
 
 export func generic_type_export(kind:UInt8) -> bool {
-    return kind == generic_product_export() || kind == generic_array_export()
+    return kind == generic_product_export() || kind == generic_array_export() || kind == generic_abstract_export()
 }
 
 export func uninstantiated_method(kind:UInt8) -> bool {
@@ -835,7 +847,7 @@ func missing_case_arm() -> UInt8 { return 92:UInt8; }
 func unsupported_constructor_initializer() -> UInt8 { return 118:UInt8; }
 func conflicting_variadic_family() -> UInt8 { return 129:UInt8 }
 func unsupported_variadic_body() -> UInt8 { return 130:UInt8 }
-func unsupported_callable_promise() -> UInt8 { return 131:UInt8 }
+export func unsupported_callable_promise() -> UInt8 { return 131:UInt8 }
 export func unprovided_callable_promise() -> UInt8 { return 132:UInt8 }
 func unsupported_handle_rebind() -> UInt8 { return 133:UInt8 }
 func fixed_reference_rebind() -> UInt8 { return 148:UInt8 }
@@ -1534,7 +1546,7 @@ func scoped_type_parameter(source:const SourceBytes in S, nodes:const ExprNodes 
     if (definition == no_node()) return no_node();
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false; };
     val mode <- inspect_callable(nodes, revision, used, definition, callable);
-    if (mode != ModuleCallable && mode != LexicalCallable) return no_node();
+    if (mode != ModuleCallable && mode != ModuleCallablePromise && mode != LexicalCallable) return no_node();
     ref sites = make SignatureSites {
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false;
     };
@@ -1577,6 +1589,7 @@ func resolve_template_application(source:const SourceBytes in S, nodes:const Exp
     val declaration <- no_node();
     val count <- type_list_count(nodes, tail);
     val array_family <- false;
+    val abstract_family <- false;
     val first_byte <- spelling_start(nodes, name);
     val past_byte <- spelling_end(source, nodes, name);
     val selector <- if (found != no_node() || work[name].module_selection != no_node()) { 0:UInt8 }
@@ -1605,23 +1618,26 @@ func resolve_template_application(source:const SourceBytes in S, nodes:const Exp
             return
         };
         array_family <- work[name].module_kind == generic_array_export();
+        abstract_family <- work[name].module_kind == generic_abstract_export();
         (declaration <- name):void;
     } else {
         declaration <- bindings[found].declaration;
         val kind <- bindings[found].kind;
         if (generic_type_binding(kind)) {
             val parameters <- no_node();
-            if (kind == generic_array_binding()) {
-                ref array = make DeclarationSites {
+            if (kind == generic_array_binding() || kind == generic_abstract_binding()) {
+                ref declaration_sites = make DeclarationSites {
                     name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
                     index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
                 };
-                if (inspect_declaration(nodes, revision, used, declaration, array) == GenericArrayDeclaration) {
-                    array_family <- true;
-                    (parameters <- array.entries):void
+                val shape <- inspect_declaration(nodes, revision, used, declaration, declaration_sites);
+                if (shape == GenericArrayDeclaration || shape == GenericAbstractTypeDeclaration) {
+                    array_family <- shape == GenericArrayDeclaration;
+                    abstract_family <- shape == GenericAbstractTypeDeclaration;
+                    (parameters <- declaration_sites.entries):void
                 }
             } else {
-                ref product = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node() };
+                ref product = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node(); parent_type <- no_node() };
                 if (inspect_generic_product(nodes, revision, used, declaration, product)) {
                     (parameters <- product.parameters):void
                 }
@@ -1639,6 +1655,7 @@ func resolve_template_application(source:const SourceBytes in S, nodes:const Exp
                 return
             };
             array_family <- work[declaration].module_kind == generic_array_export();
+            abstract_family <- work[declaration].module_kind == generic_abstract_export();
             remember(bindings, name, declaration, ordinary_selection())
         }
     } } };
@@ -1659,7 +1676,7 @@ func resolve_template_application(source:const SourceBytes in S, nodes:const Exp
             reject_name(state, at, invalid_module_tree());
             return
         };
-        if (state.generic_method != no_node() && type_item_modes(nodes, argument, false) != 0:UInt8) {
+        if (state.generic_method != no_node() && !array_family && type_item_modes(nodes, argument, false) != 0:UInt8) {
             reject_name(state, argument, unsupported_generic_type());
             return
         };
@@ -1682,7 +1699,9 @@ func resolve_template_application(source:const SourceBytes in S, nodes:const Exp
     val application <- if (array_family) {
         if (closed) { closed_array_binding() } else { applied_array_binding() }
     } else {
-        if (closed) { closed_product_binding() } else { applied_product_binding() }
+        if (abstract_family) { abstract_application_binding() } else {
+            if (closed) { closed_product_binding() } else { applied_product_binding() }
+        }
     };
     remember(bindings, at, declaration, application);
     if (state.generic_method != no_node()) {
@@ -1841,6 +1860,9 @@ func link_entries(nodes:const ExprNodes in N, work:NameWork in W, revision:UInt6
         work[at].next <- no_node();
         work[at].receiver_import <- NoReceiverCallables;
         work[at].next_method <- no_node();
+        work[at].first_promise <- no_node();
+        work[at].recipe_callee <- false;
+        work[at].next_promise <- no_node();
         work[at].case_schema_prepared <- false;
         work[at].declaring_sum <- no_node();
         work[at].enclosing_case_arm <- no_node();
@@ -3232,7 +3254,8 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
             return
         };
         if (adapted) {
-            if (shape != BracedConstruction || requested >= at || bindings[requested].kind != closed_product_binding()) {
+            if ((shape != BracedConstruction && (!generic_constructor || construction.contents != no_node())) ||
+                requested >= at || bindings[requested].kind != closed_product_binding()) {
                 reject_name(state, owner_name, unsupported_structural_owner());
                 return
             };
@@ -3587,7 +3610,7 @@ func resolve_case_arm_body(source:const SourceBytes in S, nodes:const ExprNodes 
         };
         if (receiver_form == TypedBinding) {
             resolve_type_annotation(source, nodes, bindings, work, state, receiver.annotation, state.used,
-                if (mode == ReferenceCaseTarget) { ReferenceLocal:LocalMode } else { ValueLocal:LocalMode }, false);
+                if (mode == ReferenceCaseTarget) { ReferenceLocal:LocalMode } else { ValueLocal:LocalMode }, mode == ReferenceCaseTarget);
             if (state.diagnostic != 0:UInt8) return
         };
         declare_name(source, nodes, bindings, work, state, receiver.name, arm.pattern, local_binding(), duplicate_binding());
@@ -4916,6 +4939,7 @@ func declaration_binding_kind(shape:DeclarationSyntax) -> UInt8 {
         NamedRegion -> named_region_schema();
         GenericProductDeclaration -> generic_product_binding();
         GenericArrayDeclaration -> generic_array_binding();
+        GenericAbstractTypeDeclaration -> generic_abstract_binding();
         (NativeRecord) -> { record_type() };
         (ArrayTypeDeclaration) -> { array_type() };
         (EnumTypeDeclaration) -> { enum_type() };
@@ -5343,17 +5367,26 @@ func named_predecessor_selection(nodes:const ExprNodes in N, selections:const Ch
         path <- no_node(); resource <- no_node(); local <- no_node(); members <- no_node();
         symbolic <- false; mode <- ImportResource; nature <- OrdinaryResource;
     };
+    val generic <- false;
     return case selections[selection] of {
         SelectedResource { val origin <- revision, val mode <-, val kind <- export_kind, val shape <-,
             val module <- defining_module, val publisher <- publishing_module, val declaration <- identity,
             val selection_site <- site, } -> {
-            if (origin != revision || mode != ImportResource || kind != callable_export() ||
-                (shape != ordinary_callable_shape() && shape != named_value_family_shape()) ||
-                (shape == ordinary_callable_shape() && module != publisher)) return (no_node()):InterfaceRow;
+            generic <- kind == generic_callable_export();
+            if (origin != revision || mode != ImportResource ||
+                (!generic && (kind != callable_export() ||
+                    (shape != ordinary_callable_shape() && shape != named_value_family_shape()))) ||
+                ((generic || shape == ordinary_callable_shape()) && module != publisher)) return (no_node()):InterfaceRow;
             if (inspect_module_selection(nodes, revision, syntax_count, selection_site:UInt64, written) != SelectionReady ||
                 written.mode != ImportResource || written.symbolic || written.members != no_node())
                 return (no_node()):InterfaceRow;
             header <- find_interface(interfaces, published, module, declaration);
+            if (generic) {
+                if (header == (no_node()):InterfaceRow ||
+                    interfaces[header].interface_kind != generic_callable_interface()) return (no_node()):InterfaceRow;
+                site <- selection_site:UInt64;
+                return header
+            };
             if (shape == named_value_family_shape()) {
                 if (header == (no_node()):InterfaceRow ||
                     interfaces[header].interface_kind != named_value_family_interface()) return (no_node()):InterfaceRow;
@@ -5418,14 +5451,15 @@ func register_arithmetic_method(source:const SourceBytes in S, nodes:const ExprN
 
 func register_named_override(source:const SourceBytes in S, nodes:const ExprNodes in N,
     bindings:NameBindings in B, work:NameWork in W, state:NameState in R,
-    name:UInt64, form:UInt64, found:UInt64, selection:UInt64, predecessor:InterfaceRow, site:UInt64, multiple:bool) -> void
+    name:UInt64, form:UInt64, found:UInt64, selection:UInt64, predecessor:InterfaceRow, site:UInt64, multiple:bool, generic:bool) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
     val family <- no_node();
     val extends_selection <- found != no_node() && bindings[found].kind == ordinary_selection();
     if (found != no_node() && !extends_selection) {
         family <- bindings[found].declaration;
         if (!multiple || bindings[found].kind != callable_binding() || family >= state.syntax_used ||
-            !named_override(work, family) || work[family].imported_interface != predecessor) {
+            (if (generic) { !generic_extension(work, family) } else { !named_override(work, family) }) ||
+            work[family].imported_interface != predecessor) {
             reject_name(state, name, unproved_module_binding());
             return
         }
@@ -5437,7 +5471,8 @@ func register_named_override(source:const SourceBytes in S, nodes:const ExprNode
                 active <- work[at].active;
                 definition <- bindings[active].declaration;
                 if (bindings[active].kind == callable_binding() && definition < state.syntax_used &&
-                    named_override(work, definition) && work[definition].imported_interface == predecessor) {
+                    (if (generic) { generic_extension(work, definition) } else { named_override(work, definition) }) &&
+                    work[definition].imported_interface == predecessor) {
                     (family <- definition):void
                 }
             }
@@ -5453,10 +5488,10 @@ func register_named_override(source:const SourceBytes in S, nodes:const ExprNode
     # Keep the checked selection of the preceding view on the receiving
     # definition. Ordinary calls still bind to this local definition.
     work[form].module_selection <- selection;
-    work[form].module_kind <- callable_export();
+    work[form].module_kind <- if (generic) { generic_callable_export() } else { callable_export() };
     work[form].imported_interface <- predecessor;
-    set_named_value_method(work, form, multiple);
-    work[site].receiver_import <- NamedPredecessorReady;
+    set_named_value_method(work, form, multiple && !generic);
+    work[site].receiver_import <- if (generic) { GenericPredecessorReady } else { NamedPredecessorReady };
     work[site].module_selection <- selection;
     if (family != form) {
         work[form].next_method <- work[family].next_method;
@@ -5488,6 +5523,7 @@ func register_callables(source:const SourceBytes in S, nodes:const ExprNodes in 
     val predecessor <- (no_node()):InterfaceRow;
     val named_predecessor <- (no_node()):InterfaceRow;
     val operation <- 0:UInt8;
+    val generic_predecessor <- false;
     val inherited_operation <- 0:UInt8;
     ref named_site = make UInt64 { no_node() };
     for (unused in 0:UInt64 .. syntax_len(nodes)) {
@@ -5531,13 +5567,15 @@ func register_callables(source:const SourceBytes in S, nodes:const ExprNodes in 
                 };
                 register_arithmetic_method(source, nodes, bindings, work, state, name, form, found, predecessor, operation)
             } else { if (named_predecessor != (no_node():InterfaceRow)) {
-                if (!sites.function_form || module_item_publication(nodes, state.syntax_used, item)) {
+                generic_predecessor <- interfaces[named_predecessor].interface_kind == generic_callable_interface();
+                if ((!generic_predecessor && !sites.function_form) || module_item_publication(nodes, state.syntax_used, item)) {
                     reject_name(state, name, unproved_module_binding());
                     return
                 };
                 register_named_override(source, nodes, bindings, work, state,
                     name, form, found, candidate, named_predecessor, named_site,
-                    interfaces[named_predecessor].interface_kind == named_value_family_interface())
+                    generic_predecessor || interfaces[named_predecessor].interface_kind == named_value_family_interface(),
+                    generic_predecessor)
             } else { if (found != no_node() && bindings[found].kind == generic_product_binding()) {
                 product <- bindings[found].declaration;
                 if (work[product].next_method != no_node()) {
@@ -5646,19 +5684,31 @@ func register_callable_promises(source:const SourceBytes in S, nodes:const ExprN
     ref promise = make CallableSites { signature <- no_node(); body <- no_node(); function_form <-
         false; };
     val name <- no_node();
+    val found <- no_node();
+    val family <- no_node();
     for (at in 0:UInt64 .. state.syntax_used) {
         if (inspect_callable(nodes, state.syntax_revision, state.syntax_used, at,
             promise) == ModuleCallablePromise) {
             name <- signature_name(nodes, state.syntax_revision, state.syntax_used,
                 promise.signature);
             if (name == no_node()) { reject_name(state, at, invalid_module_tree()); return };
-            if (lookup(source, nodes, work, name, 0:UInt64, state.used) != no_node()) {
-                reject_name(state, name, unsupported_callable_promise());
-                return
+            found <- lookup(source, nodes, work, name, 0:UInt64, state.used);
+            family <- at;
+            if (found == no_node()) {
+                declare_name(source, nodes, bindings, work, state, name, at, callable_binding(), duplicate_binding())
+            } else {
+                family <- bindings[found].declaration;
+                if (bindings[found].kind != callable_binding() || family >= state.syntax_used ||
+                    work[family].arithmetic_method != 0:UInt8 || work[family].imported_interface != (no_node()):InterfaceRow) {
+                    reject_name(state, name, unsupported_callable_promise());
+                    return
+                };
+                remember(bindings, name, family, callable_binding())
             };
-            declare_name(source, nodes, bindings, work, state, name, at, callable_binding(),
-                duplicate_binding());
-            remember(bindings, at, at, callable_binding())
+            if (state.diagnostic != 0:UInt8) return;
+            remember(bindings, at, family, callable_binding());
+            work[at].next_promise <- work[family].first_promise;
+            (work[family].first_promise <- at):void
         }
     }
 }
@@ -5811,9 +5861,28 @@ func resolve_header_types(source:const SourceBytes in S, nodes:const ExprNodes i
     ref output = make ProcedureTypeSites { name <- no_node(); mode <- ValueFormal; readonly <- false };
     val clause <- work[head].next;
     val shape <- InvalidSignature;
+    val upper <- no_node();
+    val upper_kind <- 0:UInt8;
     for (unused in 0:UInt64 .. state.syntax_used) {
         if (clause == no_node()) return;
         shape <- inspect_signature(nodes, state.syntax_revision, state.syntax_used, clause, signature);
+        if (shape == TypeSignatureClause) {
+            upper <- type_parameter_bound(nodes, state.syntax_revision, clause);
+            if (upper != no_node()) {
+                if (state.generic_method == no_node()) { reject_name(state, upper, unsupported_generic_type()); return };
+                resolve_type_name(source, nodes, bindings, work, state, upper);
+                if (state.diagnostic != 0:UInt8) return;
+                upper_kind <- bindings[upper].kind;
+                if (upper_kind != abstract_application_binding() && upper_kind != abstract_type_binding() &&
+                    !selector_abstraction(upper_kind) &&
+                    !(upper_kind == ordinary_selection() && work[bindings[upper].declaration].module_kind == abstract_type_export())) {
+                    reject_name(state, upper, expected_type_binding());
+                    return
+                };
+                if (bindings[state.generic_method].kind == callable_binding())
+                    { (bindings[state.generic_method].kind <- generic_method_binding()):void }
+            }
+        };
         if (!state.source_only) { (bindings[clause].scope <- state.scope_node):void };
         if ((shape == PointerResultClause || shape == BorrowedResultClause) && state.generic_method != no_node()) {
             if (bindings[state.generic_method].kind == callable_binding()) {
@@ -6230,7 +6299,7 @@ func bind_generic_constructor(source:const SourceBytes in S, nodes:const ExprNod
     };
     check_owner_inputs(nodes, bindings, work, state, head, formals, destination);
     if (state.diagnostic == 0:UInt8) {
-        ref fields = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node() };
+        ref fields = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node(); parent_type <- no_node() };
         if (!inspect_generic_product(nodes, revision, used, product, fields)) {
             reject_name(state, product, invalid_module_tree());
             return
@@ -6295,6 +6364,35 @@ func bind_sum_constructor(source:const SourceBytes in S, nodes:const ExprNodes i
     reject_name(state, definition, invalid_module_tree())
 }
 
+# A closed member can implement a generic declaration without introducing
+# type parameters of its own. Its checked method uses the family's recipe route.
+func complete_closed_callable_method(nodes:const ExprNodes in N, bindings:NameBindings in B,
+    work:const NameWork in W, state:NameState in R, definition:UInt64, formals:UInt64) -> void
+    where {const owner N, owner B, const owner W, owner R} {
+    val family <- bindings[definition].declaration;
+    if (family >= state.syntax_used || work[family].first_promise == no_node()) return;
+    ref first = make UInt64 { no_node() };
+    ref formal = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal };
+    ref binding = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    if (!first_sequence_entry(nodes, state.syntax_revision, state.syntax_used, formals, FormalSequence, first) ||
+        first >= state.syntax_used ||
+        inspect_formal(nodes, state.syntax_revision, state.syntax_used, first, formal) != OrdinaryFormal ||
+        inspect_binding(nodes, state.syntax_revision, state.syntax_used, formal.binding, binding) != TypedBinding ||
+        binding.owner_name == no_node() || binding.target_type >= state.syntax_used)
+        return;
+    val kind <- bindings[binding.target_type].kind;
+    if (kind != closed_product_binding() && kind != closed_array_binding()) return;
+    bindings[definition].kind <- generic_method_binding();
+    bindings[definition].template_body <- true;
+    if (!state.source_only) {
+        bindings[definition].object_body_deferred <- true;
+        (bindings[family].object_body_deferred <- true):void
+    };
+    (state.generic_method <- definition):void
+}
+
 func resolve_callable_body(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
                            work:NameWork in W, state:NameState in R, definition:UInt64) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
@@ -6316,9 +6414,9 @@ func resolve_callable_body(source:const SourceBytes in S, nodes:const ExprNodes 
         mode == ModuleCallable && !constructor && !sum_constructor);
     if (state.diagnostic != 0:UInt8) return;
     if (type_parameters) { bindings[definition].template_body <- true };
-    if (mode == ModuleCallable && type_parameters) {
+    if (type_parameters && (mode == ModuleCallable || mode == ModuleCallablePromise)) {
         state.generic_method <- definition;
-        if (!state.source_only) {
+        if (!state.source_only && mode == ModuleCallable) {
             bindings[definition].object_body_deferred <- true;
             if (!constructor) {
                 # A mixed family needs all its candidates before selection.
@@ -6328,11 +6426,14 @@ func resolve_callable_body(source:const SourceBytes in S, nodes:const ExprNodes 
     };
     resolve_header_types(source, nodes, bindings, work, state, head);
     if (state.diagnostic != 0:UInt8) return;
-    val role <- if (mode == ModuleCallable || mode == LexicalCallable) {
+    val role <- if (mode == ModuleCallable || mode == ModuleCallablePromise || mode == LexicalCallable) {
         OrdinaryParameters:FormalNameRole
     } else { OtherCallableParameters:FormalNameRole };
     resolve_formals(source, nodes, bindings, work, state, header.parameter_tail, role);
     if (state.diagnostic != 0:UInt8) return;
+    if (mode == ModuleCallable && !constructor && !sum_constructor && !type_parameters) {
+        complete_closed_callable_method(nodes, bindings, work, state, definition, header.parameter_tail)
+    };
     if (constructor) {
         bind_generic_constructor(source, nodes, bindings, work, state, definition, callable, head, header.parameter_tail);
         if (state.diagnostic != 0:UInt8) return
@@ -6366,6 +6467,7 @@ func resolve_callable_body(source:const SourceBytes in S, nodes:const ExprNodes 
         };
         check_owner_inputs(nodes, bindings, work, state, head, header.parameter_tail, result_owner);
     };
+    if (mode == ModuleCallablePromise) { (bindings[definition].kind <- callable_binding()):void };
 }
 
 func resolve_callable(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
@@ -6731,7 +6833,7 @@ func bind_generic_parameters(source:const SourceBytes in S, nodes:const ExprNode
 func bind_generic_product_fields(source:const SourceBytes in S, nodes:const ExprNodes in N,
     bindings:NameBindings in B, work:NameWork in W, state:NameState in R, form:UInt64) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
-    ref product = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node() };
+    ref product = make GenericProductSites { name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node(); parent_type <- no_node() };
     if (!inspect_generic_product(nodes, state.syntax_revision, state.syntax_used, form, product)) {
         reject_name(state, form, invalid_module_tree());
         return
@@ -6749,6 +6851,10 @@ func bind_generic_product_fields(source:const SourceBytes in S, nodes:const Expr
         if (state.diagnostic != 0:UInt8) return
     };
     if (!bind_generic_parameters(source, nodes, bindings, work, state, form, product.parameters)) return;
+    if (product.parent_type != no_node()) {
+        resolve_type_name(source, nodes, bindings, work, state, product.parent_type);
+        if (state.diagnostic != 0:UInt8) return
+    };
     if (owner_requirement.name != no_node()) {
         declare_name(source, nodes, bindings, work, state, owner_requirement.name, product.owner_constraint,
             owner_binding(), duplicate_binding());
@@ -6787,6 +6893,17 @@ func resolve_module_types(source:const SourceBytes in S, nodes:const ExprNodes i
         } else {
             if (shape == GenericProductDeclaration) {
                 bind_generic_product_fields(source, nodes, bindings, work, state, entry.item);
+                state.used <- state.module_names;
+                state.first <- floor;
+                state.scope_node <- enclosing;
+                if (state.diagnostic != 0:UInt8) return
+            };
+            if (shape == GenericAbstractTypeDeclaration) {
+                if (!bind_generic_parameters(source, nodes, bindings, work, state, entry.item, declaration.entries))
+                    return;
+                if (declaration.parent_type != no_node()) {
+                    resolve_type_name(source, nodes, bindings, work, state, declaration.parent_type)
+                };
                 state.used <- state.module_names;
                 state.first <- floor;
                 state.scope_node <- enclosing;

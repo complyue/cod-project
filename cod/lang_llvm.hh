@@ -495,7 +495,10 @@ class LLVMEmission {
       for (const auto &field : schema.fields) {
         if (field.type.kind == Type::abstract_type) fields.push_back(abstract_edge_layout(narrow));
         else if (erased_raw_extent(field.type)) fields.push_back(narrow ? stored_extent32_ : stored_extent_);
-        else fields.push_back(field.stores_target() ? graph_edge_type(narrow) : inline_layout(field.type));
+        else if (field.stores_target()) fields.push_back(graph_edge_type(narrow));
+        else if (field.type.kind == Type::product && !program_->bits_payload(field.type))
+          fields.push_back(regional_product_layout(field.type.identity, narrow));
+        else fields.push_back(inline_layout(field.type));
       }
       if (schema.owner_root_schema && !schema.placement_root_field) fields.push_back(graph_edge_type(narrow));
       if (fields.empty()) fields.push_back(b_.getInt8Ty());
@@ -5204,7 +5207,7 @@ class LLVMEmission {
     auto *kind = b_.CreateSelect(b_.CreateIsNull(place.region), direct, b_.getInt32(0));
     return b_.CreateInsertValue(word, kind, 1);
   }
-  llvm::Value *pack_bits_loan(llvm::Value *address, const Expression &source) {
+  llvm::Value *pack_adaptive_loan(llvm::Value *address, const Expression &source) {
     const auto &fact = checked_.at(&source);
     auto *direct = pack_view(address, source);
     if (fact.owners.size() != 1) return direct;
@@ -5358,6 +5361,15 @@ class LLVMEmission {
         const auto selected = select_region_root(child, Projection::slot);
         return reachable() ? pack_address(selected.address) : nullptr;
       }
+      if (!operand.symbol && call.callee && !argument.binding_slot && argument.type.kind == Type::abstract_type) {
+        auto *selected = emit_expression(child, Projection::slot);
+        if (!reachable()) return nullptr;
+        auto *owner = selected_owner(child);
+        auto *snapshot = slot(abstract_edge_layout(false), "abstract.argument");
+        store_graph_edge(snapshot, owner, load_graph_edge(selected, owner));
+        copy_abstract_discriminator(selected, snapshot, owner);
+        return pack_address(snapshot);
+      }
       if (!operand.symbol)
         implementation_gap(child.at, "an abstract reference argument needs a prepared concrete selection");
       const auto *source = &child;
@@ -5375,8 +5387,10 @@ class LLVMEmission {
         (argument.mode == ArgumentMode::borrowed_read || (expr.kind == Expression::Kind::transfer && index == 0)))
       value = checked_address(value, child, child.at);
     if (save_selection && argument.mode == ArgumentMode::borrowed_handle) value = snapshot_native_handle(value);
+    if ((call.invokes_here && adaptive_here_loan(argument.type, argument.mode)) ||
+        (formal && formal->adaptive_address_owner))
+      return pack_adaptive_loan(check_selected_target(value), child);
     if (text_type(argument.type)) return pack_view(check_selected_target(value), argument.type);
-    if (formal && formal->adaptive_bits_owner) return pack_bits_loan(check_selected_target(value), child);
     return pack_view(check_selected_target(value), child);
   }
   std::vector<llvm::Value *> prepare_arguments(const Expression &expr, llvm::Value *first_place = nullptr,
@@ -6252,30 +6266,35 @@ class LLVMEmission {
                                 llvm::StructType *layout, llvm::Value *region) {
     const auto &fact = checked_.at(&expr);
     const auto &schema = program_->schemas.at(fact.type.identity);
-    std::vector<llvm::AllocaInst *> slots(schema.fields.size(), nullptr);
-    std::vector<llvm::Value *> arguments;
-    for (size_t ordinal = 0; ordinal < schema.fields.size(); ++ordinal) {
-      if (schema.placement_root_field == ordinal) continue;
-      auto *selection = slot(b_.getPtrTy(), "initializer.reference");
-      slots[ordinal] = selection;
-      auto *carrier = b_.CreateInsertValue(empty_scalar(), b_.CreatePtrToInt(selection, b_.getInt64Ty()), 0);
-      arguments.push_back(b_.CreateInsertValue(carrier, b_.getInt32(tag(schema.fields[ordinal].type)), 1));
-    }
-    const auto method = program_->instances.at(*fact.callee).method;
+    const auto &instance = program_->instances.at(*fact.callee);
     const auto graph = region ? graph_product_layout(fact.type.identity) : GraphLayout{layout, layout};
     auto *offset = region ? regional_locator(region, destination) : nullptr;
-    propagate(native_call(expr, methods_.at(method), method, std::move(arguments)));
+    std::vector<llvm::AllocaInst *> slots(schema.fields.size(), nullptr);
+    std::vector<llvm::Value *> arguments;
+    std::vector<llvm::Value *> loan_owners;
+    for (size_t ordinal = 0; ordinal < schema.fields.size(); ++ordinal) {
+      if (schema.placement_root_field == ordinal) continue;
+      const auto &field = schema.fields[ordinal];
+      if (instance.frame.inputs.at(arguments.size()).regional_loan_owner) {
+        auto *embedded = graph_field_address(graph, destination, ordinal, region);
+        arguments.push_back(b_.CreateInsertValue(empty_scalar(), regional_locator(region, embedded), 0));
+        loan_owners.push_back(region);
+        continue;
+      }
+      auto *storage = slot(field.stores_target() ? b_.getPtrTy() : native_type(field.type), "initializer.field");
+      slots[ordinal] = storage;
+      arguments.push_back(pack_view(storage, field.type));
+      loan_owners.push_back(nullptr);
+    }
+    propagate(native_call(expr, methods_.at(instance.method), instance.method, std::move(arguments), nullptr, loan_owners));
     if (!reachable()) return;
     if (region) destination = region_address(region, offset, graph_size(graph, region));
     for (size_t i = 0; i < slots.size(); ++i) {
       if (!slots[i]) continue;
-      auto *target = load(slots[i]);
-      if (region) {
-        auto *field = graph_field_address(graph, destination, i, region);
-        store_graph_edge(field, region, regional_locator(region, target, 0));
-      } else {
-        b_.CreateStore(target, b_.CreateStructGEP(layout, destination, i));
-      }
+      auto *field = region ? graph_field_address(graph, destination, i, region) : b_.CreateStructGEP(layout, destination, i);
+      auto *value = load(slots[i]);
+      if (region && schema.fields[i].stores_target()) store_graph_edge(field, region, regional_locator(region, value, 0));
+      else b_.CreateStore(value, field);
     }
   }
 
@@ -7615,6 +7634,10 @@ class LLVMEmission {
       if (span_headers_.contains(place.binding)) continue;
       const auto &declaration = bindings[place.binding];
       auto &binding = bindings_.at(place.binding);
+      if (declaration.retained_abstract_target) {
+        binding.abstract_selection = view_address(arguments_[i]);
+        continue;
+      }
       if (input.binding_slot && declaration.array_selection_slot) {
         binding.regional_loan = array_slot_loan(place.type, view_address(arguments_[i]));
         continue;
@@ -7624,7 +7647,7 @@ class LLVMEmission {
         b_.CreateStore(owner_identities_.at(*input.regional_loan_owner), loan.controller);
         b_.CreateStore(b_.CreateExtractValue(arguments_[i], 0), loan.offset);
         binding.regional_loan = loan;
-      } else if (const auto owner_role = input.adaptive_bits_owner ? input.adaptive_bits_owner : input.adaptive_array_owner) {
+      } else if (const auto owner_role = input.adaptive_address_owner ? input.adaptive_address_owner : input.adaptive_array_owner) {
         auto loan = make_regional_loan(declaration);
         loan.may_be_direct = true;
         // A zero tag identifies an owner-base locator in this private loan.
@@ -7645,7 +7668,8 @@ class LLVMEmission {
       const auto &declaration = bindings[i];
       if (span_headers_.contains(i) || binding.regional_loan) continue;
       if (declaration.retained_abstract_target) {
-        binding.abstract_selection = slot(abstract_edge_layout(false), "abstract.selection");
+        if (!binding.abstract_selection)
+          binding.abstract_selection = slot(abstract_edge_layout(false), "abstract.selection");
         continue;
       }
       if (declaration.array_selection_slot || (declaration.adaptive_array_target && !declaration.native_reference_slot)) {
@@ -7654,7 +7678,7 @@ class LLVMEmission {
         binding.regional_loan = loan;
         continue;
       }
-      if ((span_frame && span_frame->record_bindings.contains(i)) || declaration.regional_case_record ||
+      if ((span_frame && span_frame->record_bindings.contains(i)) || declaration.regional_case_target ||
           (declaration.retained_regional_target && !declaration.native_reference_slot)) {
         binding.regional_loan = make_regional_loan(declaration);
         continue;
@@ -7669,7 +7693,8 @@ class LLVMEmission {
         b_.CreateStore(b_.CreateExtractValue(arguments_[i], 0), header->second);
         continue;
       }
-      if (input.binding_slot || input.regional_loan_owner || input.adaptive_bits_owner || input.adaptive_array_owner) continue;
+      if (input.binding_slot || input.regional_loan_owner || input.adaptive_address_owner ||
+          input.adaptive_array_owner || bindings[binding].retained_abstract_target) continue;
       if (input.mode == ArgumentMode::owning_exception) {
         auto *layout = exception_input_layout();
         auto *carrier = view_address(arguments_[i]);
