@@ -168,7 +168,7 @@ func prepare_graph_children(rows:const ModuleInterfaces in G, used:UInt64, first
 }
 
 proc write_graph_child(header:StringBuilder in H, stubs:StringBuilder in S, name:const String in N, index:UInt64,
-    child:const GraphChild in C) -> void where {owner H, owner S, const owner N, const owner C} {
+    readonly_view:bool, writable_view:bool) -> void where {owner H, owner S, const owner N} {
     ref readable_spelling = make StringBuilder();
     ref writable_spelling = make StringBuilder();
     {{ effect @sout = readable_spelling; emit_graph_child_name(name, index, false); }};
@@ -177,13 +177,13 @@ proc write_graph_child(header:StringBuilder in H, stubs:StringBuilder in S, name
     ref writable = make String(writable_spelling);
     {{
         effect @sout = header;
-        if (child.readonly_view) { emit_graph_carrier(readable) };
-        if (child.writable_view) { emit_graph_carrier(writable) };
-        if (child.readonly_view && child.writable_view) {
+        if (readonly_view) { emit_graph_carrier(readable) };
+        if (writable_view) { emit_graph_carrier(writable) };
+        if (readonly_view && writable_view) {
             emit(readable); emit(" "); emit(writable); emit("_as_const("); emit(writable); emit(" loan);\n")
         }
     }};
-    if (child.readonly_view && child.writable_view) {
+    if (readonly_view && writable_view) {
         {{
             effect @sout = stubs;
             emit(readable); emit(" "); emit(writable); emit("_as_const("); emit(writable); emit(" loan) {\n");
@@ -198,7 +198,7 @@ export proc write_provider_graph_children(header:StringBuilder in H, stubs:Strin
     -> bool where {owner H, owner S, const owner N, const owner G, owner C, owner D} {
     if (!prepare_graph_children(rows, used, first, past, children, count)) return false;
     for (index in 0:UInt64 .. count) {
-        write_graph_child(header, stubs, name, index, children[index])
+        write_graph_child(header, stubs, name, index, children[index].readonly_view, children[index].writable_view)
     };
     return true
 }
