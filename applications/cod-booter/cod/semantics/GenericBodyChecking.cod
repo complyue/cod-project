@@ -22,7 +22,7 @@ using "./../graph/ModuleExportStorage.cod" {
     InterfacePayload { RecipeParameter, RecipeApplication, RecipeTypeParameter, RecipeBuiltin, RecipeNominal,
         RecipeFormal, RecipeHereFormal, RecipeHereOffer, RecipeOwner, RecipeResult, RecipeBodyOperand, RecipeBodyHereCall, RecipeBodyOfferField, RecipeBodyRawTarget, RecipeBodyPointerLocal, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyRetain, RecipeBodyManagedArray, RecipeBodyManagedProduct, RecipeBodyMake, RecipeBodyCopyString, RecipeBodyBoolean, RecipeBodyMakeOffer, RecipeBodyNominalField, RecipeBodyNominalStore, RecipeBodyInitialize, RecipeBodyStore,
         RawExtentField, RecordReferenceField, RecordConformance, RecipeBodyLoanCall,
-        RecipeBodyCase, RecipeBodyCompare, RecipeBodyPredicate, RecipeBodyRelation, RecipeBodyShortCircuit, RecipeBodyWord, RecipeBodyEnum, RecipeBodyU64Assertion, RecipeBodyWordProjection, RecipeBodyArithmetic, RecipeBodyWordLocal, RecipeBodyWordStore, RecipeBodyBoundsRaise, RecipeBodyRange, RecipeBodyIndexedWrite, RecipeBodyIndexedReturn, RecipeBodyIndex, RecipeBodyFitCase, RecipeBodyExtentReturn, RecipeBodyReturn, RecipeBodyRefArm, RecipeBodyEnd },
+        RecipeBodyCase, RecipeBodyCompare, RecipeBodyPredicate, RecipeBodyRelation, RecipeBodyShortCircuit, RecipeBodyNot, RecipeBodyConditionalWord, RecipeBodyWord, RecipeBodyEnum, RecipeBodyU64Assertion, RecipeBodyWordProjection, RecipeBodyArithmetic, RecipeBodyWordLocal, RecipeBodyWordStore, RecipeBodyBoundsRaise, RecipeBodyRange, RecipeBodyIndexedWrite, RecipeBodyIndexedReturn, RecipeBodyIndex, RecipeBodyFitCase, RecipeBodyExtentReturn, RecipeBodyReturn, RecipeBodyRefArm, RecipeBodyEnd },
 };
 
 enum RawBodyTarget:UInt8 { NotRaw, FixedLayoutRequest, ArrayLayoutRequest, ErasedOffer, FittedArray, FittedFixed, RawArrayElements, }
@@ -1491,6 +1491,29 @@ func record_nested_arguments(rows:const ModuleInterfaces in I, signature:const M
 
 array BodyCallOwners[UInt64]:UInt64;
 
+# A value argument copies its field while preparing the operand. The invocation
+# must not read that field after a later argument has run.
+func snapshot_nested_scalar_field(fields:const MemberFields in F, values:BodyValues in V, cursor:BodyCursor in C,
+    operations:GenericBodyOperations in P, input:BodyValue in B) -> bool
+    where {const owner F, owner V, owner C, owner P, owner B} {
+    if (input.field == no_node() || !input.field_place || input.category != ScalarType ||
+        input.mode != ValueFormal || (input.type_kind != builtin_u64() && input.type_kind != builtin_bool())) return true;
+    val slot <- cursor.values;
+    if (slot >= values.size) return false;
+    if (input.owner_formal != no_node()) { (values[input.owner_formal].placement_owner <- true):void };
+    if (cursor.emit_operations) {
+        ref selected = make GenericPlace { slot <- no_node(); offset <- no_node(); offset32 <- no_node(); offset64 <- no_node();
+            scalar_bytes <- 0:UInt64; owner_formal <- no_node(); indirect <- false; address <- false;
+            nullable <- false; required_reference_extent <- 0:UInt64 };
+        if (cursor.operations >= operations.size || !record_generic_place(fields, input, selected, false, false)) return false;
+        operations[cursor.operations] <- make ReadGenericControlWord { slot <- slot; input <- selected; array_count <- false };
+        (cursor.operations <- cursor.operations + 1:UInt64):void
+    };
+    store_scalar_body_value(input, input.type_kind, ValueFormal, no_node(), no_node(), true, slot, no_node());
+    if (slot >= cursor.slots) { (cursor.slots <- slot + 1:UInt64):void };
+    return true
+}
+
 func read_nested_call(rows:const ModuleInterfaces in I, imported:const ModuleInterfaces in J,
     type_work:const NameWork in H, members:const ConcreteMembers in M, values:BodyValues in V, cursor:BodyCursor in C, dependencies:const GenericRecipeSites in D,
     operations:GenericBodyOperations in P, expected:NestedCallResult, result:BodyValue in R) -> bool
@@ -1514,15 +1537,20 @@ func read_nested_call(rows:const ModuleInterfaces in I, imported:const ModuleInt
         raw_target <- (NotRaw:RawBodyTarget); layout_owner <- false; placement_owner <- false
     });
     val stable_operands <- true;
+    val predicate <- false;
     ref comparison = make GenericWord { input <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- 0:UInt64 };
     for (at in 0:UInt64 .. arity) {
         if (cursor.next >= cursor.past) return false;
-        case rows[cursor.next:InterfaceRow].payload of {
-            RecipeBodyRelation { val relation <-, } -> {
-                if (!read_body_relation(rows, imported, type_work, members, values, cursor, operations, actuals[at], comparison, relation))
-                    return false;
-                store_scalar_body_value(actuals[at], builtin_bool(), ValueFormal, no_node(), no_node(), true, comparison.input, no_node())
-            };
+        predicate <- case rows[cursor.next:InterfaceRow].payload of {
+            RecipeBodyRelation -> true;
+            RecipeBodyNot -> true;
+            _ -> false
+        };
+        if (predicate) {
+            if (!read_body_predicate(rows, imported, type_work, members, values, cursor, dependencies, operations,
+                actuals[at], comparison)) return false;
+            store_scalar_body_value(actuals[at], builtin_bool(), ValueFormal, no_node(), no_node(), true, comparison.input, no_node())
+        } else { case rows[cursor.next:InterfaceRow].payload of {
             RecipeBodyFamilyCall -> {
                 if (!stable_operands || at + 1:UInt64 != arity ||
                     !read_body_family_call(rows, imported, members, values, cursor, operations, actuals[at]) ||
@@ -1533,14 +1561,15 @@ func read_nested_call(rows:const ModuleInterfaces in I, imported:const ModuleInt
             };
             _ -> {
                 if (!read_body_transfer_input(rows, members.products, members.fields, values, cursor, operations,
-                    actuals[at], cursor.values)) return false;
+                    actuals[at], cursor.values) ||
+                    !snapshot_nested_scalar_field(members.fields, values, cursor, operations, actuals[at])) return false;
                 if (actuals[at].slot == cursor.values) {
                     values[cursor.values].binding <- no_node();
                     (cursor.values <- cursor.values + 1:UInt64):void
                 };
                 (stable_operands <- stable_operands && actuals[at].field == no_node()):void
             }
-        }
+        } }
     };
     val start <- cursor.operations;
     if (cursor.values >= values.size || (cursor.emit_operations &&
@@ -2139,15 +2168,15 @@ func unsigned_control_word(type_interfaces:const ModuleInterfaces in I, type_wor
 }
 
 func read_body_arithmetic(rows:const ModuleInterfaces in I, type_interfaces:const ModuleInterfaces in J,
-    type_work:const NameWork in H, products:const Products in M, fields:const MemberFields in M,
-    values:BodyValues in V, cursor:BodyCursor in C, operations:GenericBodyOperations in P,
+    type_work:const NameWork in H, members:const ConcreteMembers in M,
+    values:BodyValues in V, cursor:BodyCursor in C, managed:const GenericRecipeSites in D, operations:GenericBodyOperations in P,
     input:BodyValue in T, output:GenericWord in R, operation:ArithmeticOperation, source_offset:UInt64) -> bool
-    where {const owner I, const owner J, const owner H, const owner M, owner V, owner C, owner P, owner T, owner R} {
+    where {const owner I, const owner J, const owner H, const owner M, owner V, owner C, const owner D, owner P, owner T, owner R} {
     cursor.next <- cursor.next + 1:UInt64;
     ref left = make GenericWord { input <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- 0:UInt64 };
     ref right = make GenericWord { input <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- 0:UInt64 };
-    if (!read_body_control_word(rows, type_interfaces, type_work, products, fields, values, cursor, operations, input, left) ||
-        !read_body_control_word(rows, type_interfaces, type_work, products, fields, values, cursor, operations, input, right))
+    if (!read_body_control_word(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input, left) ||
+        !read_body_control_word(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input, right))
         return false;
     val computed <- cursor.values;
     if (computed >= values.size) return false;
@@ -2204,17 +2233,66 @@ func read_word_projection(products:const Products in M, fields:const MemberField
     return true
 }
 
-func read_body_control_word(rows:const ModuleInterfaces in I, type_interfaces:const ModuleInterfaces in J, type_work:const NameWork in H, products:const Products in M, fields:const MemberFields in M,
-    values:BodyValues in V, cursor:BodyCursor in C, operations:GenericBodyOperations in P,
+func save_control_word(operations:GenericBodyOperations in P, cursor:BodyCursor in C,
+    result:UInt64, input:const GenericWord in I) -> bool where {owner P, owner C, const owner I} {
+    if (cursor.emit_operations) {
+        if (cursor.operations >= operations.size) return false;
+        operations[cursor.operations] <- make SaveGenericWord { slot <- result; input <- input };
+        (cursor.operations <- cursor.operations + 1:UInt64):void
+    };
+    return true
+}
+
+func read_body_conditional_word(rows:const ModuleInterfaces in I, type_interfaces:const ModuleInterfaces in J,
+    type_work:const NameWork in H, members:const ConcreteMembers in M, values:BodyValues in V, cursor:BodyCursor in C,
+    managed:const GenericRecipeSites in D, operations:GenericBodyOperations in P, input:BodyValue in T, output:GenericWord in R)
+    -> bool where {const owner I, const owner J, const owner H, const owner M, owner V, owner C, const owner D, owner P, owner T, owner R} {
+    cursor.next <- cursor.next + 1:UInt64;
+    ref test = make GenericWord { input <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- 0:UInt64 };
+    ref selected = make GenericWord { input <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- 0:UInt64 };
+    if (!read_body_predicate(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input, test) ||
+        !reserve_predicate_word(values, cursor, output)) return false;
+    val incoming <- cursor.values;
+    val branch <- cursor.operations;
+    if (cursor.emit_operations) {
+        if (branch >= operations.size) return false;
+        (cursor.operations <- branch + 1:UInt64):void
+    };
+    if (!read_body_control_word(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input, selected) ||
+        !save_control_word(operations, cursor, output.input, selected)) return false;
+    val consequent <- cursor.operations;
+    cursor.values <- incoming;
+    if (!read_body_control_word(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input, selected) ||
+        !save_control_word(operations, cursor, output.input, selected)) return false;
+    cursor.values <- incoming;
+    if (cursor.emit_operations) {
+        (operations[branch] <- make SelectGenericComparison {
+            left <- test;
+            right <- make GenericWord { input <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- 0:UInt64 };
+            relation <- (Unequal:ComparisonRelation); consequent <- consequent; past <- cursor.operations
+        }):void
+    };
+    return true
+}
+
+func read_body_control_word(rows:const ModuleInterfaces in I, type_interfaces:const ModuleInterfaces in J, type_work:const NameWork in H, members:const ConcreteMembers in M,
+    values:BodyValues in V, cursor:BodyCursor in C, managed:const GenericRecipeSites in D, operations:GenericBodyOperations in P,
     input:BodyValue in T, output:GenericWord in R) -> bool
-    where {const owner I, const owner J, const owner H, const owner M, owner V, owner C, owner P, owner T, owner R} {
+    where {const owner I, const owner J, const owner H, const owner M, owner V, owner C, const owner D, owner P, owner T, owner R} {
     val term <- cursor.next;
     if (term >= cursor.past) return false;
+    if (word_call_recipe(rows, cursor)) {
+        if (!read_body_word_call(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input) ||
+            !independent_u64(input)) return false;
+        return reserve_predicate_word(values, cursor, output)
+    };
     val operand <- no_node();
     case rows[term:InterfaceRow].payload of {
         RecipeBodyArithmetic { val operation <-, val source_offset <-, } ->
-            read_body_arithmetic(rows, type_interfaces, type_work, products, fields, values, cursor, operations,
+            read_body_arithmetic(rows, type_interfaces, type_work, members, values, cursor, managed, operations,
                 input, output, operation, source_offset);
+        RecipeBodyConditionalWord ->
+            read_body_conditional_word(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input, output);
         RecipeBodyU64Assertion { val binding <-, } -> {
             operand <- body_binding(values, cursor.values, binding);
             if (operand == no_node() ||
@@ -2227,7 +2305,7 @@ func read_body_control_word(rows:const ModuleInterfaces in I, type_interfaces:co
             return true
         };
         RecipeBodyWordProjection { val binding <-, val field <-, val array_count <-, } ->
-            read_word_projection(products, fields, values, cursor, operations, input, output,
+            read_word_projection(members.products, members.fields, values, cursor, operations, input, output,
                 binding, field, array_count, builtin_u64());
         _ -> { return read_body_word(rows, values, cursor, output, false) }
     }
@@ -2260,13 +2338,11 @@ func finish_body_range(rows:const ModuleInterfaces in I, type_interfaces:const M
     managed:const GenericRecipeSites in D, operations:GenericBodyOperations in P, result:const BodyValue in R, input:BodyValue in T,
     binding:UInt64, fresh:UInt64, depth:UInt64) -> bool
     where {const owner I, const owner J, const owner H, const owner M, owner V, owner C, const owner D, owner P, const owner R, owner T} {
-    const ref products = members.products;
-    const ref fields = members.fields;
     ref lower = make GenericWord { input <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- 0:UInt64 };
     ref upper = make GenericWord { input <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- 0:UInt64 };
     val incoming <- cursor.values;
-    if (!read_body_control_word(rows, type_interfaces, type_work, products, fields, values, cursor, operations, input, lower) ||
-        !read_body_control_word(rows, type_interfaces, type_work, products, fields, values, cursor, operations, input, upper)) return false;
+    if (!read_body_control_word(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input, lower) ||
+        !read_body_control_word(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input, upper)) return false;
     val index <- cursor.values;
     if (index >= values.size) return false;
     values[index].binding <- binding;
@@ -2584,35 +2660,34 @@ func read_body_enum_word(rows:const ModuleInterfaces in I, values:const BodyValu
 
 func read_body_value_word(rows:const ModuleInterfaces in I, type_interfaces:const ModuleInterfaces in J,
     type_work:const NameWork in H, members:const ConcreteMembers in M, values:BodyValues in V, cursor:BodyCursor in C,
-    operations:GenericBodyOperations in P, input:BodyValue in B, output:GenericWord in R, type:TypeKey in T)
-    -> bool where {const owner I, const owner J, const owner H, const owner M, owner V, owner C, owner P, owner B, owner R, owner T} {
+    managed:const GenericRecipeSites in D, operations:GenericBodyOperations in P, input:BodyValue in B, output:GenericWord in R, type:TypeKey in T)
+    -> bool where {const owner I, const owner J, const owner H, const owner M, owner V, owner C, const owner D, owner P, owner B, owner R, owner T} {
     if (read_body_enum_word(rows, values, cursor, output, type)) return true;
     store_type_key(type, ScalarType, builtin_u64(), 0:UInt8, 0:UInt64, 0:UInt64);
-    return read_body_control_word(rows, type_interfaces, type_work, members.products, members.fields,
-        values, cursor, operations, input, output)
+    return read_body_control_word(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input, output)
 }
 
 func read_body_comparison_words(rows:const ModuleInterfaces in I, type_interfaces:const ModuleInterfaces in J,
     type_work:const NameWork in H, members:const ConcreteMembers in M, values:BodyValues in V, cursor:BodyCursor in C,
-    operations:GenericBodyOperations in P, input:BodyValue in B, left:GenericWord in L, right:GenericWord in R,
+    managed:const GenericRecipeSites in D, operations:GenericBodyOperations in P, input:BodyValue in B, left:GenericWord in L, right:GenericWord in R,
     relation:ComparisonRelation) -> bool
-    where {const owner I, const owner J, const owner H, const owner M, owner V, owner C, owner P, owner B, owner L, owner R} {
+    where {const owner I, const owner J, const owner H, const owner M, owner V, owner C, const owner D, owner P, owner B, owner L, owner R} {
     ref left_type = make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
     ref right_type = make TypeKey { category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64 };
-    if (!read_body_value_word(rows, type_interfaces, type_work, members, values, cursor, operations, input, left, left_type) ||
-        !read_body_value_word(rows, type_interfaces, type_work, members, values, cursor, operations, input, right, right_type) ||
+    if (!read_body_value_word(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input, left, left_type) ||
+        !read_body_value_word(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input, right, right_type) ||
         !same_type(left_type, right_type)) return false;
     return left_type.type_kind != enum_type() || relation == (Equal:ComparisonRelation) || relation == (Unequal:ComparisonRelation)
 }
 
 func read_body_relation(rows:const ModuleInterfaces in I, type_interfaces:const ModuleInterfaces in J,
     type_work:const NameWork in H, members:const ConcreteMembers in M, values:BodyValues in V, cursor:BodyCursor in C,
-    operations:GenericBodyOperations in P, input:BodyValue in T, output:GenericWord in R, relation:ComparisonRelation)
-    -> bool where {const owner I, const owner J, const owner H, const owner M, owner V, owner C, owner P, owner T, owner R} {
+    managed:const GenericRecipeSites in D, operations:GenericBodyOperations in P, input:BodyValue in T, output:GenericWord in R, relation:ComparisonRelation)
+    -> bool where {const owner I, const owner J, const owner H, const owner M, owner V, owner C, const owner D, owner P, owner T, owner R} {
     cursor.next <- cursor.next + 1:UInt64;
     ref left = make GenericWord { input <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- 0:UInt64 };
     ref right = make GenericWord { input <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- 0:UInt64 };
-    if (!read_body_comparison_words(rows, type_interfaces, type_work, members, values, cursor, operations, input, left, right, relation) ||
+    if (!read_body_comparison_words(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input, left, right, relation) ||
         !reserve_predicate_word(values, cursor, output)) return false;
     if (cursor.emit_operations) {
         if (cursor.operations >= operations.size) return false;
@@ -2626,11 +2701,11 @@ func read_body_relation(rows:const ModuleInterfaces in I, type_interfaces:const 
 
 func read_body_short_circuit(rows:const ModuleInterfaces in I, type_interfaces:const ModuleInterfaces in J,
     type_work:const NameWork in H, members:const ConcreteMembers in M, values:BodyValues in V, cursor:BodyCursor in C,
-    operations:GenericBodyOperations in P, input:BodyValue in T, output:GenericWord in R, conjunction:bool)
-    -> bool where {const owner I, const owner J, const owner H, const owner M, owner V, owner C, owner P, owner T, owner R} {
+    managed:const GenericRecipeSites in D, operations:GenericBodyOperations in P, input:BodyValue in T, output:GenericWord in R, conjunction:bool)
+    -> bool where {const owner I, const owner J, const owner H, const owner M, owner V, owner C, const owner D, owner P, owner T, owner R} {
     cursor.next <- cursor.next + 1:UInt64;
     ref operand = make GenericWord { input <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- 0:UInt64 };
-    if (!read_body_predicate(rows, type_interfaces, type_work, members, values, cursor, operations, input, operand) ||
+    if (!read_body_predicate(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input, operand) ||
         !reserve_predicate_word(values, cursor, output)) return false;
     val incoming <- cursor.values;
     val branch <- cursor.operations + 1:UInt64;
@@ -2639,7 +2714,7 @@ func read_body_short_circuit(rows:const ModuleInterfaces in I, type_interfaces:c
         operations[cursor.operations] <- make SaveGenericWord { slot <- output.input; input <- operand };
         (cursor.operations <- branch + 1:UInt64):void
     };
-    if (!read_body_predicate(rows, type_interfaces, type_work, members, values, cursor, operations, input, operand)) return false;
+    if (!read_body_predicate(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input, operand)) return false;
     if (cursor.emit_operations) {
         if (cursor.operations >= operations.size) return false;
         operations[cursor.operations] <- make SaveGenericWord { slot <- output.input; input <- operand };
@@ -2656,10 +2731,29 @@ func read_body_short_circuit(rows:const ModuleInterfaces in I, type_interfaces:c
     return true
 }
 
+func read_body_not(rows:const ModuleInterfaces in I, type_interfaces:const ModuleInterfaces in J,
+    type_work:const NameWork in H, members:const ConcreteMembers in M, values:BodyValues in V, cursor:BodyCursor in C,
+    managed:const GenericRecipeSites in D, operations:GenericBodyOperations in P, input:BodyValue in T, output:GenericWord in R)
+    -> bool where {const owner I, const owner J, const owner H, const owner M, owner V, owner C, const owner D, owner P, owner T, owner R} {
+    cursor.next <- cursor.next + 1:UInt64;
+    ref operand = make GenericWord { input <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- 0:UInt64 };
+    if (!read_body_predicate(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input, operand) ||
+        !reserve_predicate_word(values, cursor, output)) return false;
+    if (cursor.emit_operations) {
+        if (cursor.operations >= operations.size) return false;
+        operations[cursor.operations] <- make CompareGenericWords {
+            slot <- output.input; left <- operand; relation <- (Equal:ComparisonRelation);
+            right <- make GenericWord { input <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- 0:UInt64 }
+        };
+        (cursor.operations <- cursor.operations + 1:UInt64):void
+    };
+    return true
+}
+
 func read_body_predicate(rows:const ModuleInterfaces in I, type_interfaces:const ModuleInterfaces in J,
     type_work:const NameWork in H, members:const ConcreteMembers in M, values:BodyValues in V, cursor:BodyCursor in C,
-    operations:GenericBodyOperations in P, input:BodyValue in T, output:GenericWord in R)
-    -> bool where {const owner I, const owner J, const owner H, const owner M, owner V, owner C, owner P, owner T, owner R} {
+    managed:const GenericRecipeSites in D, operations:GenericBodyOperations in P, input:BodyValue in T, output:GenericWord in R)
+    -> bool where {const owner I, const owner J, const owner H, const owner M, owner V, owner C, const owner D, owner P, owner T, owner R} {
     val site <- cursor.next;
     if (site >= cursor.past) return false;
     val slot <- no_node();
@@ -2673,9 +2767,11 @@ func read_body_predicate(rows:const ModuleInterfaces in I, type_interfaces:const
             read_word_projection(members.products, members.fields, values, cursor, operations, input, output,
                 binding, field, array_count, builtin_bool());
         RecipeBodyRelation { val relation <-, } ->
-            read_body_relation(rows, type_interfaces, type_work, members, values, cursor, operations, input, output, relation);
+            read_body_relation(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input, output, relation);
+        RecipeBodyNot ->
+            read_body_not(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input, output);
         RecipeBodyShortCircuit { val conjunction <-, } ->
-            read_body_short_circuit(rows, type_interfaces, type_work, members, values, cursor, operations, input, output, conjunction);
+            read_body_short_circuit(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input, output, conjunction);
         RecipeBodyWord { val binding <-, val extent_part <-, } -> {
             if (binding == no_node() || extent_part != (NoExtentPart:RecipeExtentPart)) return false;
             slot <- body_binding(values, cursor.values, binding);
@@ -2695,10 +2791,10 @@ func finish_body_compare(rows:const ModuleInterfaces in I, type_interfaces:const
     ref right = make GenericWord { input <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- 0:UInt64 };
     val incoming <- cursor.values;
     if (predicate) {
-        if (!read_body_predicate(rows, type_interfaces, type_work, members, values, cursor, operations, input, left)) return false;
+        if (!read_body_predicate(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input, left)) return false;
         (right.literal <- 1:UInt64):void
     } else {
-        if (!read_body_comparison_words(rows, type_interfaces, type_work, members, values, cursor, operations, input, left, right, relation))
+        if (!read_body_comparison_words(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input, left, right, relation))
             return false
     };
     val branch <- cursor.operations;
@@ -2735,7 +2831,7 @@ func finish_body_word_local(rows:const ModuleInterfaces in I, type_interfaces:co
             return false;
         store_type_key(type, input.category, input.type_kind, 0:UInt8, input.module, input.identity)
     } else {
-        if (!read_body_value_word(rows, type_interfaces, type_work, members, values, cursor, operations, input, word, type))
+        if (!read_body_value_word(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input, word, type))
             return false
     };
     val slot <- cursor.values;
@@ -2775,7 +2871,7 @@ func finish_body_word_store(rows:const ModuleInterfaces in I, type_interfaces:co
         word.input <- input.slot;
         if (cursor.values >= cursor.slots) { (cursor.slots <- cursor.values + 1:UInt64):void }
     } else {
-        if (!read_body_value_word(rows, type_interfaces, type_work, members, values, cursor, operations, input, word, type))
+        if (!read_body_value_word(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input, word, type))
             return false
     };
     if (type.category != values[slot].category || type.type_kind != values[slot].type_kind ||
@@ -2790,14 +2886,14 @@ func finish_body_word_store(rows:const ModuleInterfaces in I, type_interfaces:co
 }
 
 func finish_body_bounds_raise(rows:const ModuleInterfaces in I, type_interfaces:const ModuleInterfaces in J,
-    type_work:const NameWork in H, products:const Products in M, fields:const MemberFields in M,
-    values:BodyValues in V, cursor:BodyCursor in C, operations:GenericBodyOperations in P, input:BodyValue in T,
+    type_work:const NameWork in H, members:const ConcreteMembers in M,
+    values:BodyValues in V, cursor:BodyCursor in C, managed:const GenericRecipeSites in D, operations:GenericBodyOperations in P, input:BodyValue in T,
     row:UInt64, source_offset:UInt64) -> bool
-    where {const owner I, const owner J, const owner H, const owner M, owner V, owner C, owner P, owner T} {
+    where {const owner I, const owner J, const owner H, const owner M, owner V, owner C, const owner D, owner P, owner T} {
     ref index = make GenericWord { input <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- 0:UInt64 };
     ref count = make GenericWord { input <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- 0:UInt64 };
-    if (!read_body_control_word(rows, type_interfaces, type_work, products, fields, values, cursor, operations, input, index) ||
-        !read_body_control_word(rows, type_interfaces, type_work, products, fields, values, cursor, operations, input, count))
+    if (!read_body_control_word(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input, index) ||
+        !read_body_control_word(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input, count))
         return false;
     if (cursor.emit_operations) {
         if (cursor.operations >= operations.size) return false;
@@ -3175,13 +3271,12 @@ func finish_body_loan_call(interfaces:const ModuleInterfaces in I, fields:const 
 
 func finish_body_word_return(rows:const ModuleInterfaces in I, type_interfaces:const ModuleInterfaces in J,
     type_work:const NameWork in H, members:const ConcreteMembers in M, values:BodyValues in V, cursor:BodyCursor in C,
-    operations:GenericBodyOperations in P, input:BodyValue in T) -> bool
-    where {const owner I, const owner J, const owner H, const owner M, owner V, owner C, owner P, owner T} {
+    managed:const GenericRecipeSites in D, operations:GenericBodyOperations in P, input:BodyValue in T) -> bool
+    where {const owner I, const owner J, const owner H, const owner M, owner V, owner C, const owner D, owner P, owner T} {
     ref word = make GenericWord {
         input <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- 0:UInt64
     };
-    if (!read_body_control_word(rows, type_interfaces, type_work, members.products, members.fields,
-        values, cursor, operations, input, word)) return false;
+    if (!read_body_control_word(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input, word)) return false;
     if (cursor.emit_operations) {
         if (cursor.operations >= operations.size) return false;
         operations[cursor.operations] <- make ReturnGenericWord { input <- word };
@@ -3338,6 +3433,28 @@ func finish_body_here_call(rows:const ModuleInterfaces in I, members:const Concr
     return accepted == count
 }
 
+func read_body_store_input(rows:const ModuleInterfaces in I, type_interfaces:const ModuleInterfaces in J,
+    type_work:const NameWork in H, members:const ConcreteMembers in M, values:BodyValues in V, cursor:BodyCursor in C,
+    managed:const GenericRecipeSites in D, operations:GenericBodyOperations in P, input:BodyValue in T) -> bool
+    where {const owner I, const owner J, const owner H, const owner M, owner V, owner C, const owner D, owner P, owner T} {
+    if (cursor.next >= cursor.past) return false;
+    val computed <- case rows[cursor.next:InterfaceRow].payload of {
+        RecipeBodyArithmetic -> true;
+        RecipeBodyConditionalWord -> true;
+        RecipeBodyU64Assertion -> true;
+        RecipeBodyWordProjection -> true;
+        _ -> false
+    };
+    if (!computed)
+        return read_body_transfer_input(rows, members.products, members.fields, values, cursor, operations, input, cursor.values);
+    ref word = make GenericWord { input <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- 0:UInt64 };
+    ref prepared = make GenericWord { input <- no_node(); extent_part <- (NoExtentPart:RecipeExtentPart); literal <- 0:UInt64 };
+    if (!read_body_control_word(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input, word) ||
+        !reserve_predicate_word(values, cursor, prepared) || !save_control_word(operations, cursor, prepared.input, word)) return false;
+    store_scalar_body_value(input, builtin_u64(), ValueFormal, no_node(), no_node(), true, prepared.input, no_node());
+    return true
+}
+
 func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const ModuleInterfaces in J, type_work:const NameWork in H, members:const ConcreteMembers in M,
     values:BodyValues in V, cursor:BodyCursor in C,
     managed:const GenericRecipeSites in D, operations:GenericBodyOperations in P, result:const BodyValue in R, depth:UInt64) -> bool
@@ -3476,8 +3593,8 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
                     managed, operations, input, binding)) return false
             };
             RecipeBodyBoundsRaise { val source_offset <-, } -> {
-                if (!finish_body_bounds_raise(rows, type_interfaces, type_work, products, fields, values, cursor,
-                    operations, input, row, source_offset)) return false
+                if (!finish_body_bounds_raise(rows, type_interfaces, type_work, members, values, cursor,
+                    managed, operations, input, row, source_offset)) return false
             };
             RecipeBodyFitCase { val binding <-, val counted <-, } -> {
                 if (!finish_body_fit_case(rows, type_interfaces, type_work, members, values, cursor, managed, operations, result,
@@ -3507,12 +3624,13 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
                 } else { if (case rows[cursor.next:InterfaceRow].payload of {
                     RecipeBodyWord -> true;
                     RecipeBodyArithmetic -> true;
+                    RecipeBodyConditionalWord -> true;
                     RecipeBodyWordProjection -> true;
                     RecipeBodyU64Assertion -> true;
                     _ -> false
                 }) {
                     if (!independent_u64(result) ||
-                        !finish_body_word_return(rows, type_interfaces, type_work, members, values, cursor, operations, input)) return false;
+                        !finish_body_word_return(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input)) return false;
                     (cursor.normal <- false):void
                 } else {
                     if (!read_body_operand(rows, products, fields, values, cursor, product_loan, false, input)) return false;
@@ -3552,7 +3670,7 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
                 if (!read_body_place(products, fields, values, cursor.values, binding, field, false, !transfer, destination) ||
                     !destination.can_rebind) return false;
                 if (transfer) {
-                    if (!read_body_transfer_input(rows, products, fields, values, cursor, operations, input, cursor.values))
+                    if (!read_body_store_input(rows, type_interfaces, type_work, members, values, cursor, managed, operations, input))
                         return false;
                     if (!destination.field_place || destination.readonly || destination.category != ScalarType ||
                         (destination.mode != ValueFormal && destination.mode != ExplicitValueFormal) ||

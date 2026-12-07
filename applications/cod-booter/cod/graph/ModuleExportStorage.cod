@@ -251,6 +251,8 @@ export data InterfacePayload =
     RecipeBodyPredicate {} |
     RecipeBodyRelation { relation:ComparisonRelation, } |
     RecipeBodyShortCircuit { conjunction:bool, } |
+    RecipeBodyNot {} |
+    RecipeBodyConditionalWord {} |
     RecipeBodyWord { binding:UInt64, extent_part:RecipeExtentPart, literal:UInt64, } |
     RecipeBodyEnum { defining_module:UInt64, identity:UInt64, code:UInt64, } |
     RecipeBodyU64Assertion { binding:UInt64, } |
