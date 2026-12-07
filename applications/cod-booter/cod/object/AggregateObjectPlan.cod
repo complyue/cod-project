@@ -920,10 +920,20 @@ func regional_offer_stride(facts:const OperandFacts in F, layouts:const Aggregat
     if (scalar_element == numeric_brand_type()) return 8:UInt64;
     if (facts[array].array_element_identity == no_node())
         return if (scalar_element == scalar_u8()) { 1:UInt64 } else { 8:UInt64 };
-    ref element = make DeclaredType {
-        kind <- sum_type(); defining_module <- facts[array].array_element_module; identity <- facts[array].array_element_identity
+    val module <- facts[array].array_element_module;
+    val identity <- facts[array].array_element_identity;
+    if (module == 0:UInt64) {
+        if (identity >= layouts.size || layouts[identity].declared_c || layouts[identity].backed.size32 != layouts[identity].backed.size64)
+            return 0:UInt64;
+        return layouts[identity].backed.size32
     };
-    return packed_element_stride(element, layouts, interfaces, published)
+    val header <- (find_interface(interfaces, published, module, identity)):UInt64;
+    if (header == no_node() || interfaces[header:InterfaceRow].declared_c ||
+        (interfaces[header:InterfaceRow].interface_kind != record_type() &&
+         interfaces[header:InterfaceRow].interface_kind != sum_type()) ||
+        interfaces[header:InterfaceRow].backed.size32 != interfaces[header:InterfaceRow].backed.size64)
+        return 0:UInt64;
+    return interfaces[header:InterfaceRow].backed.size32
 }
 
 func plan_shallow_spare(nodes:const ExprNodes in N, facts:const OperandFacts in F, layouts:const AggregateFacts in L,
@@ -1276,7 +1286,8 @@ func read_array_element_layout(type:const DeclaredType in E, layouts:const Aggre
         target.align64 <- target.align32;
         return true
     };
-    if (type.kind != sum_type() || !read_record_layout(type, layouts, interfaces, published, target) ||
+    if ((type.kind != record_type() && type.kind != sum_type()) ||
+        !read_record_layout(type, layouts, interfaces, published, target) ||
         target.size32 != target.size64 || target.align32 != target.align64) return false;
     if (target.align32 < raw_array_alignment_bytes()) {
         target.align32 <- raw_array_alignment_bytes();
@@ -1290,7 +1301,7 @@ func read_array_request_layout(facts:const OperandFacts in F, at:UInt64, layouts
     where {const owner F, const owner L, const owner I, owner T} {
     val element <- facts[at].array_scalar;
     const ref type = make DeclaredType {
-        kind <- if (element == 0:UInt8) { sum_type() } else {
+        kind <- if (element == 0:UInt8) { (facts[at].fitted_element_kind) } else {
             if (element == scalar_u8()) { builtin_u8() } else { builtin_u64() }
         };
         defining_module <- facts[at].array_element_module; identity <- facts[at].array_element_identity
@@ -1451,7 +1462,7 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
     ref fitted_fill = make SequenceEntry { previous <- no_node(); item <- no_node() };
     ref index = make IndexSites { target <- no_node(); index <- no_node() };
     ref assignment = make AssignmentSites { destination <- no_node(); input <- no_node(); operator_at <- 0:UInt64 };
-    ref fitted_type = make DeclaredType { kind <- sum_type(); defining_module <- 0:UInt64; identity <- no_node() };
+    ref fitted_type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     val fitted_member <- no_node();
     val layout_use <- 0:UInt64;
     val record_reuser <- no_node();
@@ -1521,6 +1532,7 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             words <- 0:UInt64;
             recipe <- no_node();
             if (facts[at].array_scalar == 0:UInt8 && facts[fitted_fill.item].kind != void_result()) {
+                fitted_type.kind <- facts[at].fitted_element_kind;
                 fitted_type.defining_module <- facts[at].array_element_module;
                 fitted_type.identity <- facts[at].array_element_identity;
                 words <- object_extent(fitted_type, layouts, interfaces, published);

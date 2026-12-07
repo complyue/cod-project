@@ -143,6 +143,8 @@ export array ArrayMembers[UInt64]:ArrayMember;
 export data ImportedProductField { site:UInt64, term:UInt64, member:UInt64, }
 export array ImportedProductFields[InterfaceRow]:ImportedProductField;
 export data ConcreteMembers {
+    array_count:UInt64,
+    argument_count:UInt64,
     product_count:UInt64,
     field_count:UInt64,
     initializer_count:UInt64,
@@ -746,6 +748,16 @@ export func array_recipe_body(rows:const ModuleInterfaces in I, header:UInt64, a
     return case rows[header:InterfaceRow].payload of {
         GenericArray { val defaults <-, } -> header + 1:UInt64 + arity + defaults;
         _ -> no_node()
+    }
+}
+
+export func matches_counted_type_parameter(rows:const ModuleInterfaces in I, first:UInt64, past:UInt64, term:UInt64)
+    -> bool where {const owner I} {
+    if (first >= past || term >= past) return false;
+    return case rows[term:InterfaceRow].payload of {
+        RecipeTypeParameter { val binder <-, val mode <-, } ->
+            mode == 0:UInt8 && type_argument_ordinal(rows, first, past, binder) == 0:UInt64;
+        _ -> false
     }
 }
 

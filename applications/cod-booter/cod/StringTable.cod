@@ -1,3 +1,5 @@
+using "cod/lang" Reuse;
+using "reuse/vector" { Offers, SavedExtent };
 using "./SourceStorage.cod" SourceBytes;
 using "./SourceAccess.cod" same_bytes;
 
@@ -9,7 +11,11 @@ export data StringEntry { first:UInt64, past:UInt64, hash:UInt64, }
 export array StringEntries[StringId]:StringEntry;
 export array StringBuckets[UInt64]:StringId;
 
-export data StringTable {
+region StringTablePlacement { ref reuser:Reuse }
+export type StringTableStore = StringTablePlacement;
+
+export data StringTable[owner G:StringTablePlacement] {
+    const ref reuser:Reuse,
     ref bytes:SourceBytes,
     raw ref entries:StringEntries,
     ref buckets:StringBuckets,
@@ -95,6 +101,35 @@ export proc intern_string(table:StringTable in G, source:const SourceBytes in S,
     return insert_string_miss(table, source, first, past, hash, slot)
 }
 
+proc claim_counted(manager:Offers in G, count:UInt64) -> raw ptr A in G where {A, owner G} {
+    case manager.donor:A(count) of {
+        null -> {};
+        raw ptr fitted -> {
+            if (fitted.prefix.nbytes == 0:UInt64 && fitted.leftover.nbytes == 0:UInt64) {
+                (manager.donor = null in G):void;
+                return fitted
+            }
+        }
+    };
+    case manager.retired of {
+        null -> { return null in G };
+        ref previous:SavedExtent in G -> {
+            case previous.span:A(count) of {
+                null -> { return null in G };
+                raw ptr fitted -> {
+                    if (fitted.prefix.nbytes != 0:UInt64 || fitted.leftover.nbytes != 0:UInt64) return null in G;
+                    (manager.retired = null in G):void;
+                    return fitted
+                }
+            }
+        }
+    }
+}
+
+proc submit_retirement(manager:Offers in G, pending:SavedExtent in G) -> void where {owner G} {
+    (manager.retired = pending):void
+}
+
 # The caller retains a miss for these same bytes and the unchanged table.
 export proc insert_string_miss(table:StringTable in G, source:const SourceBytes in S,
     first:UInt64, past:UInt64, saved_hash:UInt64, saved_bucket:UInt64) -> StringId where {owner G, const owner S} {
@@ -106,22 +141,45 @@ export proc insert_string_miss(table:StringTable in G, source:const SourceBytes 
     val bucket_capacity <- table.buckets.size;
     val hash <- if (bucket_capacity == 0:UInt64) { text_hash(source, first, past) } else { saved_hash };
 
+    const ref manager = table.reuser;
+    const val retaining <- case manager of {
+        ref offered:Offers in G -> { true };
+        _ -> { false }
+    };
+    ptr retired_bytes:SavedExtent in G = null in G;
+    ptr retired_entries:SavedExtent in G = null in G;
+    ptr retired_buckets:SavedExtent in G = null in G;
     ref bytes = table.bytes;
     ref entries = table.entries;
     ref buckets = table.buckets;
-    if (bytes.size < required) {
-        (bytes = make SourceBytes(growing_extent(bytes.size, required), 0:UInt8) in G):void;
+    const val grow_bytes <- bytes.size < required;
+    const val grow_entries <- entries.size < count;
+    const val grow_buckets <- bucket_capacity < count * 2:UInt64;
+    if (grow_bytes) {
+        if (retaining) {
+            const ref previous_bytes = make SavedExtent in G { span = table.bytes:raw ptr void in G };
+            (retired_bytes = previous_bytes):void
+        };
+        (bytes = make SourceBytes(growing_extent(bytes.size, required), 0:UInt8) in G by table.reuser):void;
         for (index in 0:UInt64 .. table.used) { (bytes[index] <- table.bytes[index]):void };
     };
-    if (entries.size < count) {
-        (entries = make StringEntries(growing_extent(entries.size, count), raw) in G):void;
+    if (grow_entries) {
+        if (retaining) {
+            const ref previous_entries = make SavedExtent in G { span = table.entries:raw ptr void in G };
+            (retired_entries = previous_entries):void
+        };
+        (entries = make StringEntries(growing_extent(entries.size, count), raw) in G by table.reuser):void;
         for (index in 0:UInt64 .. table.count) {
             (entries[index:StringId] <- table.entries[index:StringId] : ref const StringEntry in G):void
         };
     };
     val slot <- saved_bucket;
-    if (bucket_capacity < count * 2:UInt64) {
-        (buckets = make StringBuckets(growing_extent(bucket_capacity, count * 2:UInt64), no_string()) in G):void;
+    if (grow_buckets) {
+        if (retaining) {
+            const ref previous_buckets = make SavedExtent in G { span = table.buckets:raw ptr void in G };
+            (retired_buckets = previous_buckets):void
+        };
+        (buckets = make StringBuckets(growing_extent(bucket_capacity, count * 2:UInt64), no_string()) in G by table.reuser):void;
         for (index in 0:UInt64 .. table.count) {
             (buckets[vacant_bucket(buckets, published_entry_hash(table, index:StringId))] <- index:StringId):void
         };
@@ -138,5 +196,22 @@ export proc insert_string_miss(table:StringTable in G, source:const SourceBytes 
     table.buckets = buckets;
     table.used <- required;
     table.count <- count;
+    case manager of {
+        ref offered:Offers in G -> {
+            case retired_bytes of {
+                ref prepared:SavedExtent in G -> { submit_retirement(offered, prepared) };
+                null -> {}
+            };
+            case retired_entries of {
+                ref prepared:SavedExtent in G -> { submit_retirement(offered, prepared) };
+                null -> {}
+            };
+            case retired_buckets of {
+                ref prepared:SavedExtent in G -> { submit_retirement(offered, prepared) };
+                null -> {}
+            }
+        };
+        _ -> {}
+    };
     return id
 }

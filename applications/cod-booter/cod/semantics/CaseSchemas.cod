@@ -2195,10 +2195,12 @@ func prepare_lexical_bits_array(nodes:const ExprNodes in N, names:const NameBind
                 };
                 return true
             };
-            ProductMemberField { val owner_site <-, val array_member <-, val element <-, val index <-, val readonly <-, } -> {
-                if (element.kind != sum_type() || (!local.declaration_const && index.identity == no_node())) return false;
+            ProductMemberField { val owner_site <-, val array_member <-, val array_module <-, val array_identity <-,
+                val element <-, val index <-, val readonly <-, } -> {
+                if ((element.kind != record_type() && element.kind != sum_type()) ||
+                    (!local.declaration_const && index.identity == no_node())) return false;
                 facts[at] <- make BoundBitsArray {
-                    owner_site <- owner_site; array_module <- 0:UInt64; array_type <- no_node(); array_member <- array_member;
+                    owner_site <- owner_site; array_module <- array_module; array_type <- array_identity; array_member <- array_member;
                     element <- element; readonly <- readonly || binding.readonly
                 };
                 return true
@@ -2265,15 +2267,17 @@ func describe_prepared_bits_element(nodes:const ExprNodes in N, names:const Name
                 (ReadonlyLexicalArray:LexicalArrayAccess)
             } else { (WritableLexicalArray:LexicalArrayAccess) }
         };
-        ProductMemberField { val owner_site <-, val array_member <-, val schema <- element, val readonly <-, } -> {
-            if (schema.kind != sum_type() || (expected_kind != 0:UInt8 && schema.kind != expected_kind) ||
+        ProductMemberField { val owner_site <-, val array_member <-, val array_module <-, val array_identity <-,
+            val schema <- element, val readonly <-, } -> {
+            if ((schema.kind != record_type() && schema.kind != sum_type()) ||
+                (expected_kind != 0:UInt8 && schema.kind != expected_kind) ||
                 names[expression].kind != 0:UInt8) return (NoLexicalArray:LexicalArrayAccess);
             loan.expression <- expression;
             loan.array <- indexed.target;
             loan.index <- indexed.index;
             loan.owner_site <- owner_site;
-            loan.array_module <- 0:UInt64;
-            loan.array_type <- no_node();
+            loan.array_module <- array_module;
+            loan.array_type <- array_identity;
             loan.array_member <- array_member;
             element.kind <- schema.kind;
             element.defining_module <- schema.defining_module;
@@ -2809,9 +2813,10 @@ func prepare_product_root_field(source:const SourceBytes in S, nodes:const ExprN
 
 # This row describes the receiver's field schema. Operand checking
 # establishes its type, owner, access and presence from the selected subject.
-func prepare_stored_record_case_receiver(nodes:const ExprNodes in N, work:const NameWork in W,
+func prepare_stored_record_case_receiver(nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, work:const NameWork in W,
     facts:ConstructorCaseFacts in F, pattern:UInt64, used:UInt64, revision:UInt64) -> void
-    where {const owner N, const owner W, owner F} {
+    where {const owner N, const owner B, const owner E, const owner W, owner F} {
     val arm <- work[pattern].enclosing_case_arm;
     if (arm <= pattern || arm >= used || case_pattern(nodes, used, pattern) != ReferenceCaseTarget) return;
     val case_site <- work[arm].arm_case;
@@ -2830,10 +2835,30 @@ func prepare_stored_record_case_receiver(nodes:const ExprNodes in N, work:const 
             (facts[pattern] <- make StoredRecordCaseReceiver {
                 subject <- choice.subject; owner_site <- owner_site; target <- target; formal_owner <- formal_owner;
                 readonly <- readonly || receiver.readonly
-            }):void
+            }):void;
+            return
         };
         _ -> {}
-    }
+    };
+    val subject <- choice.subject;
+    val declaration <- names[subject].declaration;
+    if (names[subject].kind != local_binding() || declaration >= subject) return;
+    ref local = make LocalBindingSites {
+        binding <- no_node(); initializer <- no_node(); mode <- PointerLocal; declaration_const <- false
+    };
+    ref source = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    if (!inspect_local_binding(nodes, revision, used, declaration, local) || local.mode != PointerLocal ||
+        inspect_binding(nodes, revision, used, local.binding, source) != TypedBinding ||
+        source.owner_name >= declaration || names[source.owner_name].kind != owner_binding()) return;
+    ref target = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
+    if (!describe_type(nodes, names, selected, source.annotation, 0:UInt64, revision, used, target) ||
+        target.kind != record_type()) return;
+    (facts[pattern] <- make StoredRecordCaseReceiver {
+        subject <- subject; owner_site <- names[source.owner_name].declaration; target <- target; formal_owner <- true;
+        readonly <- source.readonly || receiver.readonly
+    }):void
 }
 
 func prepare_stored_reference_field(source:const SourceBytes in S, nodes:const ExprNodes in N,
@@ -5526,7 +5551,7 @@ export func prepare_constructor_cases(source:const SourceBytes in S, nodes:const
         };
         if (!prepare_product_member_field(source, nodes, names, work, products, arrays, member_fields, module,
             spellings, spelling_used, interfaces, published, views, facts, at, used, revision, report)) return false;
-        prepare_stored_record_case_receiver(nodes, work, facts, at, used, revision);
+        prepare_stored_record_case_receiver(nodes, names, selected, work, facts, at, used, revision);
         prepare_stored_reference_field(source, nodes, names, selected, work, spellings, spelling_used,
             interfaces, published, aggregate, views, imported_fields, facts, at, used, revision);
         if (completion_syntax(nodes, at) == ReturnCompletion &&

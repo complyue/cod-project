@@ -330,6 +330,7 @@ export data OperandFact {
     array_element_module:UInt64,
     array_element_identity:UInt64,
     array_element_mode:UInt8,
+    fitted_element_kind:UInt8,
     array_index_module:UInt64,
     array_index_identity:UInt64,
     array_slot:UInt64,
@@ -1185,6 +1186,7 @@ func set_fact(facts:OperandFacts in F, at:UInt64, kind:UInt8, reception:UInt8,
     facts[at].array_element_module <- 0:UInt64;
     facts[at].array_element_identity <- no_node();
     facts[at].array_element_mode <- 0:UInt8;
+    facts[at].fitted_element_kind <- 0:UInt8;
     facts[at].array_index_module <- 0:UInt64;
     facts[at].array_index_identity <- no_node();
     facts[at].array_index_backing <- 0:UInt8;
@@ -1225,6 +1227,7 @@ func copy_fact(facts:OperandFacts in F, destination:UInt64, source:UInt64) -> vo
     facts[destination].array_element_module <- facts[source].array_element_module;
     facts[destination].array_element_identity <- facts[source].array_element_identity;
     facts[destination].array_element_mode <- facts[source].array_element_mode;
+    facts[destination].fitted_element_kind <- facts[source].fitted_element_kind;
     facts[destination].array_index_module <- facts[source].array_index_module;
     facts[destination].array_index_identity <- facts[source].array_index_identity;
     facts[destination].array_index_backing <- facts[source].array_index_backing;
@@ -1910,7 +1913,7 @@ func check_fitted_result(nodes:const ExprNodes in N, names:const NameBindings in
     if (!owner_parameter(nodes, owner_site)) return unproved_owner();
     case views[binding.target_type] of {
         CheckedArrayMember { val member <-, val schema <-, } -> {
-            if (!fitted_array_element(schema.element)) return unproved_result_contract();
+            if (schema.c_record || !fitted_array_element(schema.element)) return unproved_result_contract();
             set_fact(facts, definition, fitted_extent(), nullable_ptr(), owner_site, no_node(), 0:UInt8);
             record_raw_array_shape(facts, definition, member, schema);
             require_owner(facts, owner_site, OwnerPlacement:OwnerRequirement);
@@ -2283,18 +2286,21 @@ func fixed_aggregate_raw_target(kind:UInt8) -> bool {
 }
 
 export func has_raw_array_layout(facts:const OperandFacts in F, at:UInt64) -> bool where {const owner F} {
-    return facts[at].array_scalar != 0:UInt8 || facts[at].array_member != no_node()
+    return facts[at].array_scalar != 0:UInt8 || facts[at].array_member != no_node() ||
+        facts[at].fitted_element_kind != 0:UInt8
 }
 
 func fitted_array_element(element:ArraySlotElement) -> bool {
     return element == ByteArrayElement || element == UInt64ArrayElement ||
-        element == BrandedWordArrayElement || element == SumArrayElement
+        element == BrandedWordArrayElement || element == SumArrayElement || element == ProductArrayElement
 }
 
 func record_raw_array_shape(facts:OperandFacts in F, at:UInt64, member:UInt64, schema:const NamedArraySchema in A)
     -> void where {owner F, const owner A} {
     facts[at].array_member <- member;
     facts[at].array_scalar <- slot_element_kind(schema.element);
+    facts[at].fitted_element_kind <- if (schema.element == ProductArrayElement) { record_type() }
+        else { if (schema.element == SumArrayElement) { sum_type() } else { 0:UInt8 } };
     facts[at].array_element_module <- schema.element_module;
     facts[at].array_element_identity <- schema.element_identity;
     facts[at].array_index_module <- schema.index.defining_module;
@@ -2309,9 +2315,12 @@ func record_named_array_fit(nodes:const ExprNodes in N, names:const NameBindings
     if (identity >= used || identity >= views.size) return false;
     case views[identity] of {
         BrandedArraySchema { val element <-, val index <-, } -> {
-            if (element.kind != numeric_brand_type() && element.kind != builtin_u64() && element.kind != builtin_u8())
-                return false;
+            if (element.kind != numeric_brand_type() && element.kind != builtin_u64() && element.kind != builtin_u8() &&
+                element.kind != record_type() && element.kind != sum_type()) return false;
             facts[at].array_scalar <- declared_scalar(element.kind);
+            if (element.kind == record_type() || element.kind == sum_type()) {
+                (facts[at].fitted_element_kind <- element.kind):void
+            };
             facts[at].array_element_module <- element.defining_module;
             facts[at].array_element_identity <- element.identity;
             facts[at].array_index_module <- index.defining_module;
@@ -2356,7 +2365,7 @@ func check_typed_raw_local(nodes:const ExprNodes in N, names:const NameBindings 
         } else {
             case views[written] of {
                 CheckedArrayMember { val member <-, val schema <-, } -> {
-                    if (!fitted_array_element(schema.element)) return unsupported_product_layout();
+                    if (schema.c_record || !fitted_array_element(schema.element)) return unsupported_product_layout();
                     set_fact(facts, at, typed_raw_target(), nullable_ptr(), owner_site, no_node(), 0:UInt8);
                     record_raw_array_shape(facts, at, member, schema);
                     facts[at].target_presence <- absent_target();
@@ -2520,12 +2529,25 @@ func check_local(nodes:const ExprNodes in N, names:const NameBindings in B, sele
             }
         };
         ref type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
+        val formal_region <- required_owner < at && owner_parameter(nodes, required_owner);
         if (describe_type(nodes, names, selected, binding.annotation, 0:UInt64, revision, used, type) &&
             (type.kind == sum_type() ||
-                (type.kind == record_type() && (facts[initializer].kind == source_product_loan() ||
+                (type.kind == record_type() && (facts[initializer].kind == source_product_loan() || formal_region ||
                  region_placement_access(nodes, required_owner) != NotRegionHolder ||
-                 region_placement_access(nodes, facts[initializer].owner) != NotRegionHolder))))
-            return check_aggregate_pointer(nodes, facts, at, initializer, required_owner, readonly, type)
+                 region_placement_access(nodes, facts[initializer].owner) != NotRegionHolder)))) {
+            val problem <- check_aggregate_pointer(nodes, facts, at, initializer, required_owner, readonly, type);
+            if (problem == 0:UInt8 && formal_region && type.kind == record_type() &&
+                facts[at].reception == nullable_ptr()) {
+                require_owner(facts, required_owner, OwnerPlacement:OwnerRequirement);
+                require_regional_owner(facts, required_owner);
+                mark_storage_locator_operand(facts, at);
+                if (!local.declaration_const) {
+                    facts[at].target_presence <- unknown_target();
+                    (facts[at].selection <- no_node()):void
+                }
+            };
+            return problem
+        }
     };
     if (initializer < views.size &&
         (case views[initializer] of { PreparedSumConstruction -> true; _ -> false })) {
@@ -3920,6 +3942,11 @@ func check_extent_erasure(nodes:const ExprNodes in N, names:const NameBindings i
     val owner_site <- names[annotation.owner_name].declaration;
     val actual_owner <- facts[operand].owner;
     if (owner_site != actual_owner) return owner_conflict(nodes, actual_owner, owner_site);
+    val base <- ungrouped(nodes, revision, used, operand);
+    val stored_array <- base < cases.size && (case cases[base] of {
+        ProductMemberField { val kind <-, val array_member <-, } -> kind == array_type() && array_member == no_node();
+        _ -> false
+    });
     val region_access <- region_placement_access(nodes, owner_site);
     val input_kind <- facts[operand].kind;
     val captured <- input_kind == typed_raw_target() || input_kind == fitted_extent();
@@ -3927,7 +3954,7 @@ func check_extent_erasure(nodes:const ExprNodes in N, names:const NameBindings i
     val scalar_field <- inline_scalar_offer(nodes, facts, cases, operand, used, revision);
     val needs_region <- false;
     if (region_access == NotRegionHolder) {
-        if (captured || aggregate || scalar_field) {
+        if (captured || aggregate || scalar_field || stored_array) {
             if (!owner_parameter(nodes, owner_site)) return unproved_owner();
             (needs_region <- true):void
         } else {
@@ -3940,7 +3967,6 @@ func check_extent_erasure(nodes:const ExprNodes in N, names:const NameBindings i
             }
         }
     };
-    val base <- ungrouped(nodes, revision, used, operand);
     if (base < at && names[base].kind == local_binding() && names[base].declaration < at &&
         rebinds_local_selection(links, names[base].declaration)) return unsupported_product_layout();
     val absent <- facts[operand].target_presence == absent_target();
@@ -3949,7 +3975,7 @@ func check_extent_erasure(nodes:const ExprNodes in N, names:const NameBindings i
             return unsupported_product_layout();
         if (input_kind == source_array_loan()) {
             if (facts[operand].reception != borrowed_ref() ||
-                !contiguous_regional_array(nodes, names, facts, views, operand, owner_site, used, revision))
+                (!stored_array && !contiguous_regional_array(nodes, names, facts, views, operand, owner_site, used, revision)))
                 return unsupported_product_layout()
         } else {
             if ((!aggregate && !scalar_field) || facts[operand].reception != borrowed_ref()) return unsupported_product_layout()
@@ -4055,7 +4081,7 @@ func check_array_fit(nodes:const ExprNodes in N, names:const NameBindings in B, 
     if (array_application_binding(names[annotation].kind)) {
         case views[annotation] of {
             CheckedArrayMember { val member <-, val schema <-, } -> {
-                if (!fitted_array_element(schema.element)) return unsupported_product_layout();
+                if (schema.c_record || !fitted_array_element(schema.element)) return unsupported_product_layout();
                 record_raw_array_shape(facts, at, member, schema)
             };
             _ -> { return unsupported_product_layout() }
@@ -4152,7 +4178,7 @@ func check_fitted_initializer(nodes:const ExprNodes in N, names:const NameBindin
     if (!raw) {
         if (element == 0:UInt8) {
             ref type = make DeclaredType {
-                kind <- sum_type(); defining_module <- facts[destination].array_element_module;
+                kind <- facts[destination].fitted_element_kind; defining_module <- facts[destination].array_element_module;
                 identity <- facts[destination].array_element_identity
             };
             diagnostic <- check_bits_field_value(facts, fill.item, type, binds_local_storage(nodes, fill.item))
@@ -11593,6 +11619,13 @@ func prepare_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B,
     return 0:UInt8;
 }
 
+func local_regional_record_pointer(names:const NameBindings in B, facts:const OperandFacts in F, subject:UInt64)
+    -> bool where {const owner B, const owner F} {
+    return names[subject].kind == local_binding() && names[subject].declaration < subject &&
+        facts[subject].kind == source_product_loan() && facts[subject].reception == nullable_ptr() &&
+        storage_locator_operand(facts, names[subject].declaration)
+}
+
 func prepare_reference_case(nodes:const ExprNodes in N, names:const NameBindings in B,
                             selected:const SelectedExports in E, facts:OperandFacts in F,
                             views:const SuppliedViews in V, cases:const ConstructorCaseFacts in C,
@@ -11675,7 +11708,7 @@ func prepare_reference_case(nodes:const ExprNodes in N, names:const NameBindings
     set_fact(facts, pattern, if (abstract) { source_product_loan() } else { kind },
         borrowed_ref(), owner_site, identity, 0:UInt8);
     facts[pattern].identity_module <- module;
-    if (abstract) {
+    if (abstract || local_regional_record_pointer(names, facts, subject)) {
         facts[pattern].selection <- pattern;
         mark_storage_locator_operand(facts, pattern);
         if (owner_parameter(nodes, owner_site)) {
@@ -12127,8 +12160,9 @@ proc check_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names
         kind != null_literal() && kind != source_sum_target() && kind != independent_sum_bits() &&
         kind != fitted_extent() && kind != erased_extent() &&
         !optional_host_text(facts, subject) &&
-        !(kind == source_product_loan() && facts[subject].reception == nullable_ptr() && subject < cases.size &&
-          (case cases[subject] of { StoredProductReference { val nullable <-, } -> nullable; _ -> false })) &&
+        !(kind == source_product_loan() && facts[subject].reception == nullable_ptr() &&
+          ((subject < cases.size && (case cases[subject] of { StoredProductReference { val nullable <-, } -> nullable; _ -> false })) ||
+           local_regional_record_pointer(names, facts, subject))) &&
         !(kind == generic_member_loan() && facts[subject].reception == nullable_ptr()) &&
         !fixed_integer_kind(kind) && !selector_abstraction(kind) && kind != slice_value() &&
         !(kind == abstract_root_loan() && facts[subject].reception == borrowed_ref()))
@@ -15198,11 +15232,11 @@ func count_inherited_claims(links:const NameWork in L, family:UInt64, used:UInt6
     return no_node()
 }
 
-func retain_inherited_array_claims(views:const SuppliedViews in V, links:const NameWork in L,
-    arrays:const ArrayMembers in M, work:GenericCallWork in W, facts:OperandFacts in F,
-    site:UInt64, family:UInt64, owner_site:UInt64, member:UInt64, used:UInt64) -> bool
-    where {const owner V, const owner L, const owner M, owner W, owner F} {
-    if (member >= arrays.size || !arrays[member].complete) return false;
+func retain_array_claim_arms(views:const SuppliedViews in V, links:const NameWork in L,
+    work:GenericCallWork in W, facts:OperandFacts in F,
+    site:UInt64, family:UInt64, owner_site:UInt64, argument:UInt64, arity:UInt64, used:UInt64,
+    policy_module:UInt64, policy_identity:UInt64, line:UInt64, column:UInt64) -> bool
+    where {const owner V, const owner L, owner W, owner F} {
     val first_choice <- work.inherited_used;
     val method <- family;
     val request <- no_node();
@@ -15220,12 +15254,12 @@ func retain_inherited_array_claims(views:const SuppliedViews in V, links:const N
                 if (request != no_node()) {
                     if (request >= work.requests.size || work.bindings >= work.owners.size) return false;
                     retain_managed_generic_body(work, first, body, past, owner_role,
-                        site, owner_site, arrays[member].arguments, arrays[member].arity, true)
+                        site, owner_site, argument, arity, true)
                 };
                 (work.inherited[work.inherited_used] <- make InheritedClaimChoice {
                     site <- site; module <- manager_module; identity <- manager_identity; request <- request;
-                    definition <- no_node(); policy_module <- no_node(); policy_identity <- no_node();
-                    line <- 0:UInt64; column <- 0:UInt64
+                    definition <- no_node(); policy_module <- policy_module; policy_identity <- policy_identity;
+                    line <- line; column <- column
                 }):void;
                 (work.inherited_used <- work.inherited_used + 1:UInt64):void
             };
@@ -15234,6 +15268,44 @@ func retain_inherited_array_claims(views:const SuppliedViews in V, links:const N
         (method <- links[method].next_method):void
     };
     return false
+}
+
+func retain_explicit_array_claim(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    views:const SuppliedViews in V, links:const NameWork in L, arrays:const ArrayMembers in A,
+    interfaces:const ModuleInterfaces in I, published:UInt64, work:GenericCallWork in W, facts:OperandFacts in F,
+    at:UInt64, claim:UInt64, reuser:UInt64, member:UInt64, claim_argument:UInt64, actual_owner:UInt64, used:UInt64) -> UInt8
+    where {const owner S, const owner N, const owner V, const owner L, const owner A, const owner I, owner W, owner F} {
+    if (claim_argument == no_node() && (member >= arrays.size || !arrays[member].complete))
+        return unsupported_generic_type();
+    val argument <- if (claim_argument == no_node()) { (arrays[member].arguments) } else { claim_argument };
+    val arity <- if (claim_argument == no_node()) { (arrays[member].arity) } else { 1:UInt64 };
+    if (facts[reuser].kind == abstract_root_loan()) {
+        val reuse_module <- case views[used - 1:UInt64] of {
+            ManagedClaimFamilies { val reuse_module <-, } -> reuse_module;
+            _ -> no_node()
+        };
+        val reuse_identity <- bundled_reuse_type(interfaces, published, reuse_module);
+        if (reuse_identity == no_node() || facts[reuser].identity != reuse_identity ||
+            facts[reuser].identity_module != reuse_module) return wrong_operand_type();
+        ref location = make ManagedClaimLocation { line <- 0:UInt64; column <- 0:UInt64 };
+        find_managed_claim_location(source, syntax_first(nodes, used, reuser), location);
+        if (!retain_array_claim_arms(views, links, work, facts, at, claim, actual_owner, argument, arity, used,
+            reuse_module, reuse_identity, location.line, location.column)) return unsupported_generic_type();
+        return 0:UInt8
+    };
+    val selected <- (concrete_managed_claim(views, links, facts, claim, reuser, used)):UInt64;
+    if (selected == no_node()) return wrong_operand_type();
+    return case views[selected] of {
+        ManagedClaimMethod { val first <-, val body <-, val past <-, val owner_role <-, } -> {
+            if (body != no_node()) {
+                retain_managed_generic_body(work, first, body, past, owner_role,
+                    at, actual_owner, argument, arity, false);
+                mark_storage_locator_operand(facts, at)
+            };
+            0:UInt8
+        };
+        _ -> unsupported_generic_type()
+    }
 }
 
 func generic_call_signature(interfaces:const ModuleInterfaces in I, header:UInt64, past:UInt64,
@@ -16443,7 +16515,7 @@ func collect_body_dependencies(rows:const ModuleInterfaces in I, published:UInt6
                 if (claim == no_node()) return false;
                 header <- (find_interface(rows, published, rows[row:InterfaceRow].defining_module, claim)):UInt64;
                 if (!select_generic_fitted_claim(rows, published, header, target_module, target_declaration,
-                    target_arity, counted, no_node(), manager, claim_recipe)) return false;
+                    target_arity, counted, false, no_node(), manager, claim_recipe)) return false;
                 # A checked null result needs a construction plan but no executable method.
                 child <- no_node();
                 if (claim_recipe.body != no_node()) {
@@ -17237,19 +17309,27 @@ func record_managed_call_coverage(nodes:const ExprNodes in N, names:const NameBi
             (at <- at + 1:UInt64):void
         }
     };
-    val first_choice <- no_node();
+    val site <- no_node();
+    val first <- no_node();
+    val past <- no_node();
     for (arm in 0:UInt64 .. work.inherited_used) {
-        if (work.inherited[arm].definition != no_node()) {
-            first_choice <- facts[work.inherited[arm].site].inherited_claims_first;
-            if (at >= operations.size || operations.size - at < 2:UInt64 || first_choice >= counts.used) return false;
+        if (work.inherited[arm].policy_module != no_node() && work.inherited[arm].site != site) {
+            site <- work.inherited[arm].site;
+            first <- facts[site].inherited_claims_first;
+            past <- facts[site].inherited_claims_past;
+            if (first >= past || past > counts.used || at >= operations.size ||
+                past - first >= operations.size - at) return false;
             operations[at] <- make ManagedClaimRequired {
                 method <- no_node(); formal <- no_node();
                 module <- work.inherited[arm].policy_module; identity <- work.inherited[arm].policy_identity;
                 line <- work.inherited[arm].line; column <- work.inherited[arm].column;
-                path_first <- 0:UInt64; path_past <- 0:UInt64; choices <- 1:UInt64
+                path_first <- 0:UInt64; path_past <- 0:UInt64; choices <- past - first
             };
-            operations[at + 1:UInt64] <- operations[first_choice];
-            (at <- at + 2:UInt64):void
+            (at <- at + 1:UInt64):void;
+            for (choice in first .. past) {
+                operations[at] <- operations[choice];
+                (at <- at + 1:UInt64):void
+            }
         }
     };
     (counts.claim_calls <- at - counts.used):void;
@@ -18827,7 +18907,6 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
     val array_problem <- 0:UInt8;
     val contextual <- no_node();
     val actual_owner <- no_node();
-    val selected_claim <- no_node();
     val writer_piece <- no_node();
     val symbol_payload_kind <- 0:UInt8;
     if (at < views.size) {
@@ -18931,6 +19010,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 val module <- type_module, val identity <- type_identity, val member <- array_member, val element <-,
                 val element_module <-, val declared_element <- element_identity, val c_record <-,
                 val index_module <-, val index_identity <-, val index_backing <-, val reuser <-, val claim <-, val generic_claim <-,
+                val claim_argument <-,
             } -> {
                 if (element == ProductArrayElement || element == RequiredReferenceArrayElement || element == NullableReferenceArrayElement) {
                     if (declared_element == no_node() || (element != NullableReferenceArrayElement &&
@@ -18954,16 +19034,12 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     return array_problem
                 };
                 if (reuser != no_node()) {
-                    if (!fitted_array_element(element)) return unsupported_product_layout();
+                    if (c_record || !fitted_array_element(element)) return unsupported_product_layout();
                     actual_owner <- owner_site;
                     if (facts[reuser].kind != never_result()) {
                         array_problem <- check_managed_reuser(source, nodes, names, links, facts, views, selected, interfaces,
                             published, generic, at, claim, reuser, member, module, identity, generic_claim, used, revision);
                         if (array_problem != 0:UInt8) return array_problem;
-                        if (generic_claim) {
-                            selected_claim <- (concrete_managed_claim(views, links, facts, claim, reuser, used)):UInt64;
-                            if (selected_claim == no_node()) return wrong_operand_type()
-                        };
                         actual_owner <- facts[reuser].owner;
                         if (placement != no_node() && actual_owner != owner_site)
                             return owner_conflict(nodes, actual_owner, owner_site);
@@ -18981,17 +19057,9 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     if (!generic_claim) {
                         (facts[at].call_definition <- claim):void
                     } else {
-                        case views[selected_claim] of {
-                            ManagedClaimMethod { val first <-, val body <-, val past <-, val owner_role <-, } -> {
-                                if (body != no_node()) {
-                                    if (member >= arrays.size || !arrays[member].complete) return unsupported_generic_type();
-                                    retain_managed_generic_body(generic, first, body, past, owner_role,
-                                        at, actual_owner, arrays[member].arguments, arrays[member].arity, false);
-                                    mark_storage_locator_operand(facts, at)
-                                }
-                            };
-                            _ -> { return unsupported_generic_type() }
-                        }
+                        array_problem <- retain_explicit_array_claim(source, nodes, views, links, arrays, interfaces,
+                            published, generic, facts, at, claim, reuser, member, claim_argument, actual_owner, used);
+                        if (array_problem != 0:UInt8) return array_problem
                     };
 
                     facts[at].allocation_owner <- actual_owner;
@@ -19025,9 +19093,12 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     (facts[at].array_index_backing <- index_backing):void
                 };
                 if (array_problem == 0:UInt8 && facts[at].kind == source_array_loan() && generic_claim &&
-                    (owner_parameter(nodes, actual_owner) || region_placement_access(nodes, actual_owner) == WritableRegionHolder) &&
-                    !retain_inherited_array_claims(views, links, arrays, generic, facts, at, claim, actual_owner, member, used))
-                    return unsupported_generic_type();
+                    (owner_parameter(nodes, actual_owner) || region_placement_access(nodes, actual_owner) == WritableRegionHolder)) {
+                    if (member >= arrays.size || !arrays[member].complete) return unsupported_generic_type();
+                    if (!retain_array_claim_arms(views, links, generic, facts, at, claim, actual_owner,
+                        arrays[member].arguments, arrays[member].arity, used,
+                        no_node(), no_node(), 0:UInt64, 0:UInt64)) return unsupported_generic_type()
+                };
                 if (!source_only && array_problem == 0:UInt8 && facts[at].allocation_owner != no_node()) {
                     set_c_record_storage(facts, at, c_record);
                     if (c_record) {
@@ -19316,7 +19387,8 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 facts[at].identity_module <- array_module;
                 facts[at].array_member <- array_member;
                 facts[at].array_element_mode <- if (array_member == no_node()) { 0:UInt8 } else { (arrays[array_member].element.mode) };
-                if (element.kind == sum_type() || brand_type(element.kind) || facts[at].array_element_mode != 0:UInt8) {
+                if (element.kind == sum_type() || element.kind == record_type() ||
+                    brand_type(element.kind) || facts[at].array_element_mode != 0:UInt8) {
                     facts[at].array_element_identity <- element.identity;
                     (facts[at].array_element_module <- element.defining_module):void
                 };
@@ -21703,8 +21775,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         };
         inherited_family <- if (at < views.size) {
             case views[at] of {
-                PreparedArrayConstruction { val claim <-, val generic_claim <-, val reuser <-, } |
-                    generic_claim && reuser == no_node() -> claim;
+                PreparedArrayConstruction { val claim <-, val generic_claim <-, } | generic_claim -> claim;
                 _ -> no_node()
             }
         } else { no_node() };

@@ -2813,7 +2813,8 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     };
     ref interface_report = make NativeDeclarationResult { diagnostic <- 0:UInt8; node <- no_node(); source_interface_rows <- no_node() };
     val imported_fields_site <- first_imported_product_fields(published_interfaces, interface_count, selected, used);
-    val has_member_requests <- result.has_closed_application || imported_fields_site != no_node();
+    val vector_claim <- managed_vector_claim(views, result.frontend.tree.root);
+    val has_member_requests <- result.has_closed_application || imported_fields_site != no_node() || vector_claim != no_node();
     val member_capacity <- 0:UInt64;
     if (has_member_requests) {
         if (interface_allowance > no_node() - interface_count) return ScratchFailed;
@@ -2860,12 +2861,12 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         request_imported_product_fields(published_interfaces, interface_count, selected, imported_fields_site, used, imported_fields)
     };
     ref members = make ConcreteMembers {
+        array_count <- 0:UInt64; argument_count <- 0:UInt64;
         product_count <- 0:UInt64; field_count <- 0:UInt64; initializer_count <- 0:UInt64;
         products = member_products; arrays = array_members; abstractions = abstract_members;
         arguments = member_arguments; fields = member_fields; initializers = initializer_writes;
         imported_fields = imported_fields
     };
-    val vector_claim <- managed_vector_claim(views, result.frontend.tree.root);
     val fixed_claim <- managed_fixed_claim(views, result.frontend.tree.root);
     val generic_prefix <- stage_generic_interfaces(source, nodes, names, selected, work, staged_interfaces,
         published_interfaces, spellings, interface_count, interface_report,
@@ -2875,7 +2876,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
          !prepare_generic_constructions(nodes, names, selected, work, aggregate_facts, staged_interfaces,
              published_interfaces, interface_count, progress[0:UInt64].identity, generic_prefix,
              members, views, interface_report, used, revision, native)) ||
-        (result.has_closed_application && !complete_named_array_operands(members, aggregate_facts, work,
+        (has_member_requests && !complete_named_array_operands(members, aggregate_facts, work,
             published_interfaces, interface_count, staged_interfaces, generic_prefix,
             progress[0:UInt64].identity, views, used, interface_report))) {
         if (interface_report.diagnostic == 0:UInt8) {
@@ -4025,7 +4026,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
                 identity_module <- 0:UInt64;
                 target_readonly <- 0:UInt8; needs_target <- 0:UInt8;
             array_place <- 0:UInt64; array_scalar <- 0:UInt8; array_element_module <- 0:UInt64; array_element_identity <- no_node();
-            array_element_mode <- 0:UInt8;
+            array_element_mode <- 0:UInt8; fitted_element_kind <- 0:UInt8;
             array_member <- no_node(); array_intrinsic <- false; array_literal_elements <- 0:UInt8;
             array_index_module <- 0:UInt64; array_index_identity <- no_node(); array_index_backing <- 0:UInt8;
             array_slot <- no_node();

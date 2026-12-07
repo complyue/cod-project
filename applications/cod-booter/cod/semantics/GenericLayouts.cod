@@ -367,7 +367,8 @@ func fill_product(names:const NameBindings in B, schemas:const AggregateFacts in
                     }
                 };
                 field_type.mode <- 0:UInt8;
-                if (raw_target && (mode != ReferenceFormal || field_type.category != ConcreteArrayType)) return false;
+                if (raw_target && (mode != ReferenceFormal ||
+                    (field_type.category != ConcreteArrayType && field_type.type_kind != array_type()))) return false;
                 captures_root <- root != no_node() && rows[recipe:InterfaceRow].declaration == root_member &&
                     mode == ReferenceFormal && fixed && !raw_target &&
                     same_type(field_type, members.fields[root].target) && (readonly || !members.fields[root].readonly);
@@ -1053,6 +1054,8 @@ export func complete_generic_constructions(names:const NameBindings in B, schema
             (members.imported_fields[field:InterfaceRow].member <- result.identity):void
         }
     };
+    members.array_count <- layouts.array_count;
+    members.argument_count <- layouts.argument_count;
     members.product_count <- layouts.product_count;
     members.field_count <- layouts.field_count;
     return apply_constructor_requests(local, local_count, imported, imported_count, module,
