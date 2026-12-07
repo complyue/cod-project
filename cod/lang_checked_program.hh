@@ -167,6 +167,13 @@ struct CheckedOperation {
     size_t slice_callee;
   };
   std::shared_ptr<const SelectorDispatch> selector_dispatch;
+  struct SelectorFieldMethod {
+    Type selector;
+    Type argument;
+    Type parameter;
+    size_t callee;
+  };
+  std::shared_ptr<const std::vector<SelectorFieldMethod>> selector_field_methods;
   bool explicit_fresh = false;
   std::optional<size_t> managed_claim;
   struct ManagedClaimArm {

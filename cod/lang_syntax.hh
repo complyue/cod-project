@@ -240,7 +240,8 @@ struct Type {
               named, unit, quantity, product, region_schema, region, regional, array, reference, null_ref, abstract_type, arguments, parameter,
               exception, never, c_type_marker, native_handle, exception_holder, enumeration, string, c_string, builder_storage,
               sum, product_template, product_application, sum_template, sum_application, numeric_brand, opaque_brand,
-              array_template, array_application, int32, raw_extent, abstract_template, abstract_application };
+              array_template, array_application, int32, raw_extent, abstract_template, abstract_application,
+              selector_field };
   Kind kind;
   std::string name;
   size_t identity = 0;
@@ -422,6 +423,7 @@ inline std::string type_name(const Type &type) {
   case Type::null_ref: return "null";
   case Type::arguments: return "variadic arguments";
   case Type::parameter: return "type parameter " + std::to_string(type.identity + 1);
+  case Type::selector_field: return "field of the matched selector";
   case Type::exception: return type.name;
   case Type::never: return "non-returning expression";
   }

@@ -804,11 +804,26 @@ class BodyExtraction {
     size_t first_call, past_call;
     size_t first_allocation, past_allocation;
   };
+  struct BoundSelectorField {
+    size_t input;
+    const Expression *arm;
+    size_t field;
+  };
+
+  struct BoundSelectorCall {
+    const Expression *site;
+    const CheckedFamily *family;
+    size_t place;
+    ReplayInputs replay;
+  };
+
   struct BoundBody {
     CheckedInstance instance;
     OwnerPlacements input_placements;
     std::set<size_t> allocations;
     std::vector<BoundCall> calls;
+    std::map<size_t, BoundSelectorField> selector_fields;
+    std::vector<BoundSelectorCall> selector_calls;
     std::vector<const Expression *> managed_allocations;
     std::vector<const Expression *> abstract_acquisitions;
     std::vector<const Expression *> direct_capture_bindings;
@@ -1769,6 +1784,7 @@ class BodyExtraction {
   }
 
   class Frame : private LexicalContext {
+    friend class BodyExtraction;
     BodyExtraction &extraction_;
     BoundBody &body_;
     size_t id_;
@@ -4886,6 +4902,13 @@ class BodyExtraction {
         const auto &target = operand(expr, 0);
         if (target.type == Type::never) return abrupt_write_target(expr);
         return explicit_text_transfer(expr, target, selected);
+      }
+      if (!operator_method) {
+        if (const auto place = selector_field_argument(expr)) {
+          expect(!deferred && !region_receiver && !expr.has_here_body() && !body_.outline,
+                 expr.at, "a direct ordinary call of a matched selector field");
+          return bind_selector_field_call(expr, *selected, *place);
+        }
       }
       std::optional<SelectorOverload> selector_overload;
       bool selected_nominal_receiver = false;
@@ -9760,8 +9783,47 @@ class BodyExtraction {
       return resolve_annotation(written, at);
     }
 
-    std::shared_ptr<CasePattern::Slice> bind_slice_case(const Expression &arm, const Type &subject) {
+    std::optional<size_t> selector_field_argument(const Expression &expr) const {
+      if (expr.children.size() != 1) return {};
+      const auto &source = ungrouped_expression(*expr.children.front());
+      const auto *binding = source.kind == Kind::name ? find(source.text) : nullptr;
+      const auto *local = binding ? std::get_if<Local>(binding) : nullptr;
+      return local && local->place && body_.selector_fields.contains(*local->place) ? local->place : std::nullopt;
+    }
+
+    CheckedOperation bind_selector_field_call(const Expression &expr, const CheckedFamily &family, size_t place) {
+      const auto &source = *expr.children.front();
+      const auto &operand = ordinary_operand(source, OperandUse::ordinary_argument);
+      expect(!source.spread && !source.checked_ref_argument && operand.place == place,
+             source.at, "an ordinary value argument for the matched selector field");
+      const ResultContract *result = nullptr;
+      for (const auto id : family.methods) {
+        const auto &candidate = extraction_.method(id);
+        if (candidate.parameters.size() != 1) continue;
+        const auto &parameter = candidate.input_parameters().front();
+        const auto &contract = candidate.result;
+        expect(!parameter.variadic && !parameter.automatic_conversion && !candidate.source->c_linkage &&
+                   candidate.source->kind == Form::Kind::function && candidate.here.empty() &&
+                   candidate.type_parameters.empty() && candidate.input_owners().empty() &&
+                   argument_mode(parameter) == ArgumentMode::value && contract.type &&
+                   contract.mode == ResultMode::value && scalar_type(*contract.type),
+               expr.at, "a fixed function with an independent scalar result for the matched selector field");
+        expect(!result || *result == contract, expr.at,
+               "one result contract across methods for the matched selector field");
+        result = &contract;
+      }
+      if (!result) fail(expr.at, "no applicable method for " + expr.text);
+      CheckedOperation operation;
+      operation.type = *result->type;
+      bind_bits_result(*result, operation);
+      operation.arguments.push_back({ArgumentMode::value, operand.type});
+      body_.selector_calls.push_back({&expr, &family, place, replay_inputs(expr.at)});
+      return operation;
+    }
+
+    std::shared_ptr<CasePattern::Slice> bind_slice_case(const Expression &arm, const CaseScan &scan) {
       const auto &program = declarations();
+      const auto &subject = scan.subject_type;
       const bool concrete = program.slice_value(subject);
       expect(concrete || (program.selector_abstraction(subject) &&
                           subject.identity != program.selector_abstractions.range),
@@ -9773,8 +9835,22 @@ class BodyExtraction {
         if (!(arm.selector_fields & (1u << field))) continue;
         const auto &binding = *arm.case_bindings.at(written++);
         if (binding.declaration_kind.empty()) continue;
-        if (!binding.annotation && !concrete)
-          implementation_gap(binding.at, "an untyped slice field binding on an abstract selector");
+        if (!binding.annotation && !concrete) {
+          const auto &operand = body_.instance.operations.at(scan.input.site->children.front().get());
+          const auto &inputs = body_.instance.frame.inputs;
+          const auto incoming = std::ranges::find_if(inputs, [&](const auto &input) {
+            return operand.place == input.place && input.mode == ArgumentMode::value;
+          });
+          expect(incoming != inputs.end() && method_ && !body_.outline,
+                 binding.at, "a matched selector field from a fixed ordinary selector input");
+          const auto local = declare(binding.at, binding.text, Type::selector_field, true, false,
+                                     binding.fixed_binding, 0);
+          remember(binding, place_operand(body_.instance, local));
+          body_.selector_fields.emplace(*local.place, BoundSelectorField{
+              static_cast<size_t>(incoming - inputs.begin()), &arm, field});
+          pattern->bindings[field] = &binding;
+          continue;
+        }
         const auto type = binding.annotation ? resolve_annotation(*binding.annotation, binding.at)
                                              : program.schemas.at(subject.identity).fields[field].type;
         expect(fixed_integer(brand_backing(type)) && type.kind != Type::opaque_brand,
@@ -9826,7 +9902,7 @@ class BodyExtraction {
       std::vector<size_t> payload_fields;
       scopes_.emplace_back();
       if (arm.slice_case_pattern) {
-        pattern.slice_pattern = bind_slice_case(arm, scan.subject_type);
+        pattern.slice_pattern = bind_slice_case(arm, scan);
       } else if (selector_member) {
         const auto &binding = *arm.case_bindings.front();
         const auto local = declare(binding.at, binding.text, *selector_member, true, binding.read_only,
@@ -10474,7 +10550,7 @@ class BodyExtraction {
     std::optional<OperandCall> method_operand_call(const Expression &expr, CallSite site) const {
       if (const auto *lexical = lexical_method(); lexical && lexical->interpretation) return {};
       if (expr.kind != Kind::call || expr.lexical_symbol_call || eager_operator_site(expr) ||
-          expr.text == "[]<-" || expr.children.empty() ||
+          expr.text == "[]<-" || expr.children.empty() || selector_field_argument(expr) ||
           expr.has_here_body() || visible_local(expr.text) || visible_here_formal(expr.text) ||
           names().native_operations.contains(expr.text) || names().intrinsic_operations.contains(expr.text) ||
           std::ranges::any_of(expr.children, [](const auto &argument) {
@@ -14084,6 +14160,8 @@ class BodyExtraction {
         if (operation.callee) depend(id, body_target(*operation.callee));
         if (operation.managed_claim) depend(id, body_target(*operation.managed_claim));
         if (operation.selector_dispatch) depend(id, body_target(operation.selector_dispatch->slice_callee));
+        if (operation.selector_field_methods)
+          for (const auto &arm : *operation.selector_field_methods) depend(id, body_target(arm.callee));
         if (operation.managed_claim_dispatch)
           for (const auto &arm : *operation.managed_claim_dispatch) depend(id, body_target(arm.callee));
         // A function value needs no symbol capture, but its body may do native work.
@@ -15179,6 +15257,112 @@ class BodyExtraction {
     }
   }
 
+  std::vector<Type> selector_field_inputs(size_t target, const BoundSelectorCall &call) const {
+    using Kind = Expression::Kind;
+    const auto &program = declarations_.declarations_;
+    const auto &body = bodies_.at(target);
+    const auto &field = body.selector_fields.at(call.place);
+    const auto &at = call.site->at;
+    const auto &instance = body.instance;
+    const auto &pattern = *instance.operations.at(field.arm).case_pattern.slice_pattern;
+    const auto place = instance.frame.inputs.at(field.input).place;
+    const auto changes_selection = [&](const auto &row) {
+      const auto &site = *row.first;
+      if ((site.kind != Kind::transfer && site.kind != Kind::augmented_transfer && site.kind != Kind::rebind) ||
+          site.children.empty()) return false;
+      const auto destination = instance.operations.find(&ungrouped_expression(*site.children.front()));
+      return destination != instance.operations.end() &&
+          (destination->second.place == place || destination->second.place == call.place);
+    };
+    if (std::ranges::any_of(instance.operations, changes_selection) ||
+        std::ranges::any_of(program.native_entries, [&](const auto &entry) { return entry.method == instance.method; }))
+      implementation_gap(at, "input coverage of the matched selector field");
+
+    std::vector<Type> types;
+    bool incoming = false;
+    for (const auto &caller : bodies_) {
+      const auto &operations = caller.instance.operations;
+      if (std::ranges::any_of(operations, [&](const auto &row) { return row.second.function_value_entry == target; }))
+        implementation_gap(at, "an indirect entry to a matched selector field");
+      for (const auto &edge : caller.calls) {
+        if (edge.callee != target) continue;
+        incoming = true;
+        const auto invocation = operations.find(edge.site);
+        expect(!edge.installs_handler && !edge.symbolic_family && invocation != operations.end() &&
+                   invocation->second.callee == target && field.input < invocation->second.argument_count(*edge.site),
+               at, "a direct input for the matched selector field");
+        const auto &argument = invocation->second.argument(*edge.site, field.input);
+        const auto &selection = operations.at(&argument).type;
+        if (program.bounded_range(selection) ||
+            (program.can_snapshot_slice(selection) && !program.slice_value(selection)))
+          continue;
+        expect(program.slice_value(selection), argument.at, "a completed concrete selector at this input");
+        const auto &fields = program.schemas.at(selection.identity).fields;
+        const auto &written = ungrouped_expression(argument);
+        if (written.kind == Kind::slice_value && (written.text == "..=") != pattern.stop_inclusive) continue;
+        bool matches = true;
+        for (size_t i = 0; i < pattern.bindings.size(); ++i) {
+          const auto &type = fields[i].type;
+          const auto *binding = pattern.bindings[i];
+          if ((type != Type::boolean) != bool(pattern.supplied & (1u << i)) ||
+              (binding && binding->annotation && instance.operations.at(binding).type != type)) {
+            matches = false;
+            break;
+          }
+        }
+        if (matches && std::ranges::find(types, selection) == types.end())
+          types.push_back(selection);
+      }
+    }
+    if (!incoming) implementation_gap(at, "an open entry to a matched selector field");
+    return types;
+  }
+
+  bool prepare_selector_field_calls() {
+    const auto collected = bodies_.size();
+    for (size_t id = 0; id < collected; ++id) {
+      auto &body = bodies_[id];
+      for (const auto &call : body.selector_calls) {
+        const auto &site = *call.site;
+        auto &operation = body.instance.operations.at(&site);
+        const auto &field = body.selector_fields.at(call.place);
+        const auto selectors = selector_field_inputs(id, call);
+        expect(!selectors.empty(), site.at, "a reachable input to the matched selector field");
+        auto arms = std::make_shared<std::vector<CheckedOperation::SelectorFieldMethod>>();
+        auto methods = call.family->methods;
+        std::erase_if(methods, [&](size_t method_id) { return method(method_id).parameters.size() != 1; });
+        for (const auto &selector : selectors) {
+          const auto type = declarations_.declarations_.schemas.at(selector.identity).fields[field.field].type;
+          const auto selected = Frame::rank_overload(declarations_, site, methods.front(), methods, std::span(&type, 1));
+          require_callable_body(selected, site.at, false);
+          const auto callee = demand_direct_body(selected, site.at, {});
+          arms->push_back({selector, type, method(selected).parameters.front(), callee});
+          BoundCall edge{&site, callee, {}};
+          edge.replay = call.replay;
+          body.calls.push_back(std::move(edge));
+        }
+        operation.callee = arms->front().callee;
+        operation.selector_field_methods = std::move(arms);
+      }
+    }
+    return bodies_.size() != collected;
+  }
+
+  void check_selector_field_coverage() const {
+    for (size_t id = 0; id < bodies_.size(); ++id) {
+      const auto &body = bodies_[id];
+      for (const auto &call : body.selector_calls) {
+        const auto &operation = body.instance.operations.at(call.site);
+        const auto selectors = selector_field_inputs(id, call);
+        if (!operation.selector_field_methods || std::ranges::any_of(selectors, [&](const auto &selector) {
+              return std::ranges::find(*operation.selector_field_methods, selector,
+                                       &CheckedOperation::SelectorFieldMethod::selector) ==
+                  operation.selector_field_methods->end();
+            })) implementation_gap(call.site->at, "an uncovered input to the matched selector field");
+      }
+    }
+  }
+
   class ExecutableBinding {
     BodyExtraction &extraction_;
     CompletedResults results_;
@@ -15289,8 +15473,7 @@ class BodyExtraction {
   public:
     explicit ExecutableBinding(BodyExtraction &extraction) : extraction_(extraction) {}
 
-    CompletedResults run() {
-      ManagerReach manager_reach;
+    void collect_reached_bodies(ManagerReach &manager_reach) {
       do {
         while (next_ < extraction_.bodies_.size() || !pending_patterns_.empty()) {
           for (; next_ < extraction_.bodies_.size(); ++next_)
@@ -15300,6 +15483,17 @@ class BodyExtraction {
           for (auto &[id, pending] : patterns) collect_patterns(id, std::move(pending));
         }
       } while (extraction_.prepare_inherited_managers(manager_reach));
+    }
+
+    CompletedResults run() {
+      ManagerReach manager_reach;
+      collect_reached_bodies(manager_reach);
+      // Complete the field calls from the incoming edges. A selected method
+      // can introduce more edges when its body is collected for the first time.
+      if (extraction_.prepare_selector_field_calls()) {
+        collect_reached_bodies(manager_reach);
+        extraction_.check_selector_field_coverage();
+      }
       extraction_.complete_abstract_acquisitions();
       return std::move(results_);
     }
