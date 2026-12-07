@@ -1,7 +1,7 @@
 using "./NameResolution.cod" LocalRuntimeState { NoLocalRuntimeState };
 using "./NativeDeclarations.cod" SuppliedView { PreparedFixedConstruction };
 using "./GenericTypes.cod" { Products, ArrayMembers, MemberFields, ImportedProductFields, TypeKeys, find_member_field, type_argument_ordinal, matches_member_application,
-    TypeCategory { BitsNominal, NonBitsNominal, ConcreteArrayType, ScalarType }, };
+    TypeCategory { BitsNominal, NonBitsNominal, ConcreteArrayType, ConcreteProductType, ScalarType }, };
 using "./NameResolution.cod" { is_array_construction, is_repeated_indexed_initializer,
     checked_direct_invocation, mark_indexed_call, selected_indexed_call };
 using "./../syntax/ParserStorage.cod" { inspect_index_call, indexed_receiver };
@@ -209,7 +209,8 @@ export data ConstructorCaseFact =
     } |
     ProductMemberInitializer {
         construction:UInt64, ordinal:UInt64, operand:UInt64, offset:UInt64,
-        offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64, target:DeclaredType, readonly:bool, raw_target:bool,
+        offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64, target:DeclaredType,
+        readonly:bool, raw_target:bool, nullable:bool,
     } |
     ProductMemberField {
         receiver:UInt64, member:UInt64, owner_site:UInt64, offset:UInt64, kind:UInt8, array_member:UInt64,
@@ -4087,11 +4088,21 @@ func remember_product_member_initializer(facts:ConstructorCaseFacts in F, fields
         offset32 <- fields[field].backed.offset32; offset64 <- fields[field].backed.offset64;
         scalar_bytes <- fields[field].backed.size32;
         target <- make DeclaredType {
-            kind <- kind; defining_module <- if (origin == module) { 0:UInt64 } else { origin };
+            kind <- kind; defining_module <- if (origin == module || kind == closed_product_binding()) { 0:UInt64 } else { origin };
             identity <- fields[field].target.identity
         };
-        readonly <- fields[field].readonly; raw_target <- fields[field].raw_target
+        readonly <- fields[field].readonly; raw_target <- fields[field].raw_target;
+        nullable <- fields[field].mode == PointerFormal
     }):void
+}
+
+func placed_member_initializer_kind(arrays:const ArrayMembers in M, fields:const MemberFields in M, site:UInt64)
+    -> UInt8 where {const owner M} {
+    const ref field = fields[site];
+    if (field.mode == ReferenceFormal && field.target.type_kind == builtin_string() && field.readonly) return builtin_string();
+    if (field.mode == PointerFormal && field.target.category == ConcreteProductType && !field.raw_target && !field.readonly)
+        return closed_product_binding();
+    return member_field_kind(arrays, fields, site)
 }
 
 func matching_root_spelling(source:const SourceBytes in S, nodes:const ExprNodes in N, work:const NameWork in W,
@@ -4283,8 +4294,9 @@ func prepare_placed_product_member(source:const SourceBytes in S, nodes:const Ex
         if (field == no_node()) return case_problem(report, assignment.destination, unknown_inline_field());
         if (field == root_member)
             return case_problem(report, assignment.destination, repeated_placement_field());
-        kind <- member_field_kind(arrays, member_fields, field);
-        if (kind == 0:UInt8 || (mode == FieldRebind) != (kind == array_type() || kind == record_type()))
+        kind <- placed_member_initializer_kind(arrays, member_fields, field);
+        if (kind == 0:UInt8 || (mode == FieldRebind) !=
+            (kind == array_type() || kind == record_type() || kind == builtin_string() || kind == closed_product_binding()))
             return case_problem(report, assignment.destination, unsupported_bits_construction());
         if (kind == array_type() && assignment.input < views.size && (case views[assignment.input] of {
             PreparedArrayConstruction { val placement <-, val reuser <-, } ->

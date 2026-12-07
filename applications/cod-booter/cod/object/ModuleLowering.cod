@@ -78,7 +78,7 @@ using "./../semantics/GenericBodyChecking.cod" {
     GenericPlace, GenericWord, GenericIndexedPlace, GenericElementSource,
     GenericElementSource { IndexedElementSource, BorrowedElementSource },
     GenericObjectBodies, GenericBodyOperations, GenericManagedProduct, GenericBodyOperation { NoGenericOperation,
-        AllocateGenericProduct, AllocateGenericRecord, TransferGenericOffer, EraseGenericArray, LoadGenericRecordPointer, StoreGenericRecordPointer, RetainGenericLoan, ConstructGenericManagedArray, ConstructGenericManagedProduct, ManagedClaimChoice, BindGenericPointer, InvokeGenericLoanCall, InvokeGenericFamily, GenericFamilyArgument, TransferGenericValue, AccessGenericOffer, ReadGenericControlWord, SaveGenericWord, RaiseGenericBounds, RunGenericRange, WriteGenericElement, ReturnGenericElement, ReadGenericReferenceElement, SelectGenericComparison, SelectGenericPointer, SelectGenericFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericWord, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
+        AllocateGenericProduct, AllocateGenericRecord, TransferGenericOffer, EraseGenericArray, LoadGenericRecordPointer, StoreGenericRecordPointer, RetainGenericLoan, ConstructGenericManagedArray, ConstructGenericManagedProduct, ManagedClaimChoice, BindGenericPointer, InvokeGenericLoanCall, InvokeGenericFamily, GenericFamilyArgument, TransferGenericValue, AccessGenericOffer, ReadGenericControlWord, SaveGenericWord, CompareGenericWords, ComputeGenericWord, RaiseGenericBounds, RunGenericRange, WriteGenericElement, ReturnGenericElement, ReadGenericReferenceElement, SelectGenericComparison, SelectGenericPointer, SelectGenericFit, ReturnGenericPointer, ReturnGenericFit, ReturnGenericScalar, ReturnGenericWord, ReturnGenericExtentBytes, ReturnGenericLayout, ReturnGenericArrayLayout, GenericFormalPlacement,
     },
 };
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFacts;
@@ -6984,7 +6984,9 @@ func lower_generic_range(operations:const GenericBodyOperations in O, code:Nativ
     index:UInt64, lower:const GenericWord in W, upper:const GenericWord in W, first:UInt64, past:UInt64, copy_prefix:bool) -> void
     where {const owner O, owner C, owner P, owner R, const owner F, const owner W} {
     val start <- lower_generic_word(code, plan, frame, lower);
-    val limit <- lower_generic_word(code, plan, frame, upper);
+    val upper_word <- lower_generic_word(code, plan, frame, upper);
+    val limit <- new_slot(plan);
+    emit(code, plan, copy_word(), limit, upper_word);
     val cursor <- frame.base + index;
     val one <- new_slot(plan);
     val condition <- new_slot(plan);
@@ -7594,6 +7596,17 @@ func lower_generic_operations(operations:const GenericBodyOperations in O,
             SaveGenericWord { val slot <-, val input <-, } -> {
                 operand <- lower_generic_word(code, plan, frame, input);
                 emit(code, plan, copy_word(), frame.base + slot, operand)
+            };
+            CompareGenericWords { val slot <-, val left <-, val right <-, val relation <-, } -> {
+                operand <- lower_generic_word(code, plan, frame, left);
+                target <- lower_generic_word(code, plan, frame, right);
+                command(code, plan, compare_words(), frame.base + slot, operand, target, native_relation(relation))
+            };
+            ComputeGenericWord { val slot <-, val left <-, val right <-, val operation <-, val source_offset <-, } -> {
+                operand <- lower_generic_word(code, plan, frame, left);
+                target <- lower_generic_word(code, plan, frame, right);
+                lower_arithmetic(code, plan, state, frame.base + slot, operand, target,
+                    native_arithmetic(operation, scalar_u64()), source_offset)
             };
             RaiseGenericBounds { val index <-, val count <-, val source_offset <-, val name_row <-, } -> {
                 operand <- lower_generic_word(code, plan, frame, index);

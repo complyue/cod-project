@@ -1,4 +1,4 @@
-using "./../graph/ModuleExportStorage.cod" { interface_u64_word, interface_string_loan, interface_independent_value, interface_reference_mode, interface_pointer_mode };
+using "./../graph/ModuleExportStorage.cod" { interface_u64_word, interface_bool_word, interface_string_loan, interface_independent_value, interface_reference_mode, interface_pointer_mode };
 using "./GenericTypes.cod" { ClosedTypeScope, compare_closed_type, closed_member_formal_term, closed_product_match, unrepresented_promise_term, generic_owner_row, PromiseValue, PromiseValues, check_family_promises, match_promise_term,
     PromiseCheck { PromiseSatisfied, PromiseUnrepresented, PromiseWrongKind, PromiseWrongResult, PromiseWrongOwner } };
 using "./NameResolution.cod" { unsupported_callable_promise, unprovided_callable_promise };
@@ -928,7 +928,7 @@ export func scalar_u64() -> UInt8 { return interface_u64_word(); }
 export func exception_type() -> UInt8 { return 3:UInt8; }
 export func null_literal() -> UInt8 { return 4:UInt8; }
 export func never_result() -> UInt8 { return 5:UInt8; }
-export func scalar_bool() -> UInt8 { return 6:UInt8; }
+export func scalar_bool() -> UInt8 { return interface_bool_word(); }
 func scalar_enum() -> UInt8 { return 7:UInt8; }
 export func product_kind() -> UInt8 { return 8:UInt8; }
 export func string_kind() -> UInt8 { return interface_string_loan(); }
@@ -2860,7 +2860,7 @@ func check_prepared_array_construction(nodes:const ExprNodes in N, names:const N
                 defining_module <- element_module; identity <- element_identity
             };
             diagnostic <- if (nullable) {
-                check_nullable_array_target(nodes, facts, fill, owner_site, target)
+                check_nullable_record_target(nodes, facts, fill, owner_site, target)
             } else { check_required_record_target(nodes, facts, fill, owner_site, target, false) };
             if (diagnostic != 0:UInt8) return diagnostic
         } else { if (element_kind != 0:UInt8) {
@@ -14297,7 +14297,7 @@ func check_extent_binding(nodes:const ExprNodes in N, facts:OperandFacts in F, a
     return 0:UInt8
 }
 
-func check_nullable_array_target(nodes:const ExprNodes in N, facts:const OperandFacts in F, operand:UInt64,
+func check_nullable_record_target(nodes:const ExprNodes in N, facts:const OperandFacts in F, operand:UInt64,
     owner_site:UInt64, target:const DeclaredType in T) -> UInt8
     where {const owner N, const owner F, const owner T} {
     if (facts[operand].kind == null_literal()) {
@@ -14368,10 +14368,10 @@ func check_placed_product_member(nodes:const ExprNodes in N, facts:OperandFacts 
         if (item >= at) return invalid_operand_tree();
         case cases[item] of {
             ProductMemberInitializer { val construction <-, val ordinal <-, val operand <-, val target <-,
-                val readonly <-, val raw_target <-, } -> {
+                val readonly <-, val raw_target <-, val nullable <-, } -> {
                 if (construction != at || operand >= item || ordinal >= fields) return invalid_operand_tree();
                 kind <- target.kind;
-                if ((kind == array_type() || kind == record_type() || readonly) && initialized[ordinal])
+                if ((kind == array_type() || kind == record_type() || nullable || readonly) && initialized[ordinal])
                     return repeated_readonly_initializer();
                 if (facts[operand].kind == never_result()) {
                     set_result(facts, at, never_result());
@@ -14387,12 +14387,23 @@ func check_placed_product_member(nodes:const ExprNodes in N, facts:OperandFacts 
                         return owner_conflict(nodes, owner_site, facts[operand].owner);
                     if (!readonly && facts[operand].target_readonly != 0:UInt8) return expected_writable_place()
                 } else {
-                    issue <- if (kind == record_type()) {
-                        check_required_record_target(nodes, facts, operand, owner_site, target, readonly)
+                    if (kind == builtin_string()) {
+                        if (facts[operand].kind != string_kind() || facts[operand].reception != borrowed_ref())
+                            return wrong_operand_type();
+                        if (facts[operand].target_presence != present_target()) return unproved_nonnull_borrow();
+                        if (facts[operand].owner != owner_site) return owner_conflict(nodes, owner_site, facts[operand].owner)
                     } else {
-                        require_typed_bits(nodes, facts, operand, declared_scalar(kind))
-                    };
-                    if (issue != 0:UInt8) return issue
+                        issue <- if (nullable) {
+                            check_nullable_record_target(nodes, facts, operand, owner_site, target)
+                        } else {
+                            if (kind == record_type()) {
+                                check_required_record_target(nodes, facts, operand, owner_site, target, readonly)
+                            } else {
+                                require_typed_bits(nodes, facts, operand, declared_scalar(kind))
+                            }
+                        };
+                        if (issue != 0:UInt8) return issue
+                    }
                 };
                 if (!initialized[ordinal]) {
                     initialized[ordinal] <- true;

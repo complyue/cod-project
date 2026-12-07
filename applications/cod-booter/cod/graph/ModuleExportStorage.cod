@@ -1,7 +1,8 @@
-using "./../syntax/ParserStorage.cod" { AstRow, no_node, ResourceNature, ComparisonRelation, FormalMode { ValueFormal } };
+using "./../syntax/ParserStorage.cod" { AstRow, no_node, ResourceNature, ArithmeticOperation, ComparisonRelation, FormalMode { ValueFormal } };
 
 # Codes shared by checked operands and their published callable rows.
 export func interface_u64_word() -> UInt8 { return 2:UInt8 }
+export func interface_bool_word() -> UInt8 { return 6:UInt8 }
 export func interface_string_loan() -> UInt8 { return 9:UInt8 }
 export func interface_independent_value() -> UInt8 { return 1:UInt8 }
 export func interface_reference_mode() -> UInt8 { return 3:UInt8 }
@@ -241,10 +242,15 @@ export data InterfacePayload =
         has_readiness_assertion:bool, ready_owner:UInt64, ready_readonly:bool,
     } |
     RecipeBodyCompare { relation:ComparisonRelation, } |
+    RecipeBodyPredicate {} |
+    RecipeBodyRelation { relation:ComparisonRelation, } |
+    RecipeBodyShortCircuit { conjunction:bool, } |
     RecipeBodyWord { binding:UInt64, extent_part:RecipeExtentPart, literal:UInt64, } |
     RecipeBodyU64Assertion { binding:UInt64, } |
     RecipeBodyWordProjection { binding:UInt64, field:UInt64, array_count:bool, } |
-    RecipeBodyWordLocal { binding:UInt64, } |
+    RecipeBodyArithmetic { operation:ArithmeticOperation, source_offset:UInt64, } |
+    RecipeBodyWordLocal { binding:UInt64, readonly:bool, } |
+    RecipeBodyWordStore { binding:UInt64, } |
     RecipeBodyBoundsRaise { source_offset:UInt64, } |
     RecipeBodyFitCase { binding:UInt64, counted:bool, } |
     RecipeBodyExtentReturn { binding:UInt64, } |
@@ -367,7 +373,9 @@ export func begins_generic_body(rows:const ModuleInterfaces in I, site:UInt64) -
         RecipeBodyIndexedWrite -> true;
         RecipeBodyIndexedReturn -> true;
         RecipeBodyCompare -> true;
+        RecipeBodyPredicate -> true;
         RecipeBodyWordLocal -> true;
+        RecipeBodyWordStore -> true;
         RecipeBodyBoundsRaise -> true;
         RecipeBodyFitCase -> true;
         RecipeBodyExtentReturn -> true;
