@@ -9,14 +9,14 @@
 
 static uint8_t session_token = 7;
 static void *first_owner, *second_owner;
-static void *old_base;
+static uintptr_t old_address;
 static uint64_t first_width, second_width;
 static unsigned active, moves, visits, destroyed, released;
 static int refusal, abrupt;
 
 void *__real_mremap(void *, size_t, size_t, int, ...);
 void *__wrap_mremap(void *base, size_t previous, size_t next, int flags, ...) {
-    assert(active && base == old_base && moves++ == 0 && next > previous && flags == MREMAP_MAYMOVE);
+    assert(active && (uintptr_t)base == old_address && moves++ == 0 && next > previous && flags == MREMAP_MAYMOVE);
     if (refusal) {
         errno = ENOMEM;
         return MAP_FAILED;
@@ -90,7 +90,7 @@ cod_native_status cod_native_inspect_impl(cod_native_Session_borrow handle, cod_
     assert(cod_native_inspect_view2_ptr_bits(second) == second_width);
     first_owner = first.owner;
     second_owner = second.owner;
-    old_base = cod_lang_region_address(first_owner, 0, 0);
+    old_address = (uintptr_t)cod_lang_region_address(first_owner, 0, 0);
 
     check_rows(first, second);
     const cod_native_inspect_view1_field1 saved = cod_native_inspect_view1_select_sheet(first);
@@ -101,7 +101,7 @@ cod_native_status cod_native_inspect_impl(cod_native_Session_borrow handle, cod_
     const cod_native_here_step step = resume(context, &offer, feedback);
     assert(step == (abrupt ? COD_NATIVE_HERE_PROTECTED : COD_NATIVE_HERE_VALUE));
     if (!abrupt) assert(*feedback == (refusal ? 91 : 71));
-    assert(moves == 1 && (cod_lang_region_address(first_owner, 0, 0) == old_base) == refusal);
+    assert(moves == 1 && ((uintptr_t)cod_lang_region_address(first_owner, 0, 0) == old_address) == refusal);
 
     check_rows(first, second);
     assert(cod_native_inspect_view1_field1_read_units(saved, &value) && value == 17);

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07 — Borrow catalog records across C callbacks
+
+<a id="k-catalog-record-c-loans-20261207"></a>
+**K-CATALOG-RECORD-C-LOANS-20261207.** The seed and checked booter generate typed C loans for readonly regional records with word fields and required or nullable links to fixed word records. The catalog observer uses two live owners with equal row offsets in both width orders. After a callback moves backing, rebinds a link and replaces the selected row, C still sees the original row. Its saved sheet reads 17 and a new selection from that row reads 1. The other owner keeps its own values and absent link. The second inspection sees the replacement on success and the original on refusal. Abrupt completion preserves the live views until C finishes and the handles and owners drain. Local and imported declarations produce identical C from both compilers. The full checked build passes on an 8 MiB stack and the linked successor repeats the catalog and whole-array cases. A wrong shared owner is diagnosed with the previous object intact. The report signature retains its independent count. [Typed C views](applications/cod-booter/docs/LLVMInterop.md#typed-c-views-and-independent-values)
+
 ## 2026-12-07 — Return a regional array through a C callback
 
 <a id="k-cod-callback-roundtrip-20261207"></a>
