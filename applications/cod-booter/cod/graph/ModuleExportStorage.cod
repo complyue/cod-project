@@ -223,9 +223,9 @@ export data InterfacePayload =
     RecipeBodyMake { binding:UInt64, owner_role:UInt64, source_offset:UInt64, } |
     RecipeBodyCopyString { binding:UInt64, owner_role:UInt64, source_offset:UInt64, } |
     RecipeBodyBoolean { value:bool, } |
-    RecipeBodyMakeOffer { binding:UInt64, owner_role:UInt64, source_offset:UInt64, } |
+    RecipeBodyMakeOffer { binding:UInt64, owner_role:UInt64, source_offset:UInt64, erased_owner:UInt64, } |
     RecipeBodyNominalStore { erased_owner:UInt64, } |
-    RecipeBodyNominalField { binding:UInt64, projection:UInt64, record:UInt64, field:UInt64, ordinal:UInt64, } |
+    RecipeBodyNominalField { binding:UInt64, projection:UInt64, record_module:UInt64, record:UInt64, field:UInt64, ordinal:UInt64, } |
     RecipeBodyInitialize { field:UInt64, transfer:bool, } |
     RecipeBodyStore { binding:UInt64, field:UInt64, transfer:bool, } |
     RecipeBodyLoanCall { definition:UInt64, } |
@@ -236,7 +236,7 @@ export data InterfacePayload =
         locator:bool, pass_owner:bool, reserves_storage:bool,
     } |
     RecipeBodyReturn { has_value:bool, } |
-    RecipeBodyCase { concrete:bool, } |
+    RecipeBodyCase { concrete:bool, binds_present:bool, } |
     RecipeBodyRange { binding:UInt64, } |
     RecipeBodyIndexedWrite { binds_target:bool, } |
     RecipeBodyIndexedReturn {} |

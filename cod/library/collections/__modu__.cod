@@ -134,6 +134,13 @@ func empty_slot(buckets:const VectorCells[ptr Entry[K,V], UInt64] in O, hash:UIn
     return capacity
 }
 
+func index_entry(buckets:VectorCells[ptr Entry[K,V], UInt64] in O, entry:Entry[K,V] in O) -> void
+    where {K,V,owner O} {
+    val hash <- entry.hash;
+    val slot <- empty_slot(buckets, hash);
+    (buckets[slot] = entry):void
+}
+
 func index_entries(table:dict[K,V] in O, buckets:VectorCells[ptr Entry[K,V], UInt64] in O) -> void
     where {K,V,owner O} {
     ptr current:Entry[K,V] in O = table.first;
@@ -142,10 +149,57 @@ func index_entries(table:dict[K,V] in O, buckets:VectorCells[ptr Entry[K,V], UIn
             null -> { return };
             ref entry:Entry[K,V] in O -> {
                 # The index stores the original writable entry selection.
-                (buckets[empty_slot(buckets, entry.hash)] = entry):void;
+                index_entry(buckets, entry);
                 (current = entry.next):void
             }
         }
+    }
+}
+
+func publish_entry(table:dict[K,V] in O, buckets:VectorCells[ptr Entry[K,V], UInt64] in O,
+    added:Entry[K,V] in O, slot:UInt64) -> void where {K,V,owner O} {
+    val next_length <- table.length + 1:UInt64;
+    (buckets[slot] = added):void;
+    (table.buckets = buckets):void;
+    case table.last of {
+        null -> { (table.first = added):void };
+        ref tail:Entry[K,V] in O -> { (tail.next = added):void }
+    };
+    (table.last = added):void;
+    (table.length <- next_length):void
+}
+
+func install_first_entry(table:dict[K,V] in O, added:Entry[K,V] in O, hash:UInt64) -> void
+    where {K,V,owner O} {
+    val capacity <- 4:UInt64;
+    ref buckets = make VectorCells[ptr Entry[K,V], UInt64](capacity, null in O) in O by table.reuser;
+    val slot <- hash % capacity;
+    publish_entry(table, buckets, added, slot)
+}
+
+func grow_index(table:dict[K,V] in O, previous:VectorCells[ptr Entry[K,V], UInt64] in O,
+    added:Entry[K,V] in O, hash:UInt64) -> void where {K,V,owner O} {
+    const ref manager = table.reuser;
+    ptr staged:SavedExtent in O = null in O;
+    case manager of {
+        ref offered:Offers in O -> {
+            (staged = make SavedExtent in O { span = previous : raw ptr void in O }):void
+        };
+        _ -> {}
+    };
+    val capacity <- previous.size * 2:UInt64;
+    ref replacement = make VectorCells[ptr Entry[K,V], UInt64](capacity, null in O) in O by manager;
+    index_entries(table, replacement);
+    val slot <- empty_slot(replacement, hash);
+    publish_entry(table, replacement, added, slot);
+    case manager of {
+        ref offered:Offers in O -> {
+            case staged of {
+                null -> {};
+                ref prepared:SavedExtent in O -> { (offered.retired = prepared):void }
+            }
+        };
+        _ -> {}
     }
 }
 
@@ -160,56 +214,17 @@ func insert_entry(table:dict[String,V] in O, key:const String in S, value:V, has
         previous = table.last;
         next = null
     };
-    ptr available:VectorCells[ptr Entry[String,V], UInt64] in O = table.buckets;
     val slot <- 0:UInt64;
-    const ref manager = table.reuser;
-    ptr staged:SavedExtent in O = null in O;
-    case available of {
-        null -> {
-            (available = make VectorCells[ptr Entry[String,V], UInt64](4:UInt64, null in O) in O by table.reuser):void;
-            (slot <- hash % 4:UInt64):void
-        };
+    case table.buckets of {
+        null -> { install_first_entry(table, added, hash) };
         ref previous:VectorCells[ptr Entry[String,V], UInt64] in O -> {
             if (table.length >= previous.size / 2:UInt64) {
-                case manager of {
-                    ref offered:Offers in O -> {
-                        (staged = make SavedExtent in O { span = previous : raw ptr void in O }):void
-                    };
-                    _ -> {}
-                };
-                (available = make VectorCells[ptr Entry[String,V], UInt64](previous.size * 2:UInt64, null in O)
-                    in O by manager):void;
-                case available of {
-                    null -> { return };
-                    ref replacement:VectorCells[ptr Entry[String,V], UInt64] in O -> {
-                        index_entries(table, replacement);
-                        (slot <- empty_slot(replacement, hash)):void
-                    }
-                }
-            } else { (slot <- find_slot(previous, key, hash)):void }
-        }
-    };
-    case available of {
-        null -> { return };
-        ref ready:VectorCells[ptr Entry[String,V], UInt64] in O -> {
-            (ready[slot] = added):void;
-            (table.buckets = ready):void
-        }
-    };
-    case table.last of {
-        null -> { (table.first = added):void };
-        ref tail:Entry[String,V] in O -> { (tail.next = added):void }
-    };
-    (table.last = added):void;
-    (table.length <- table.length + 1:UInt64):void;
-    case manager of {
-        ref offered:Offers in O -> {
-            case staged of {
-                null -> {};
-                ref prepared:SavedExtent in O -> { (offered.retired = prepared):void }
+                grow_index(table, previous, added, hash)
+            } else {
+                (slot <- find_slot(previous, key, hash)):void;
+                publish_entry(table, previous, added, slot)
             }
-        };
-        _ -> {}
+        }
     }
 }
 

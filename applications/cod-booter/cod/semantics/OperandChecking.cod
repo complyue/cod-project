@@ -15208,16 +15208,35 @@ func generic_receiver_formal(interfaces:const ModuleInterfaces in I, first:UInt6
     return no_node()
 }
 
-func receiver_argument_range(arguments:const TypeKeys in A, anchor:const GenericActualMember in R,
-    inferred:const TypeKeys in T) -> UInt64 where {const owner A, const owner R, const owner T} {
-    if (inferred.size > anchor.arity) return unrepresented_promise_term();
+func matching_receiver_arguments(arguments:const TypeKeys in A, first:UInt64, count:UInt64,
+    inferred:const TypeKeys in T) -> UInt64 where {const owner A, const owner T} {
+    if (first > arguments.size || count > arguments.size - first || inferred.size > count)
+        return unrepresented_promise_term();
     val equal <- false;
-    for (candidate in anchor.first ..= anchor.first + anchor.arity - inferred.size) {
+    for (candidate in first ..= first + count - inferred.size) {
         equal <- true;
         for (ordinal in 0:UInt64 .. inferred.size) {
             if (!same_type(inferred[ordinal], arguments[candidate + ordinal])) { (equal <- false):void }
         };
         if (equal) return candidate
+    };
+    return unrepresented_promise_term()
+}
+
+func receiver_argument_range(members:const ConcreteMembers in M, anchor:const GenericActualMember in R,
+    inferred:const TypeKeys in T) -> UInt64 where {const owner M, const owner R, const owner T} {
+    const ref arguments = members.arguments;
+    val matched <- matching_receiver_arguments(arguments, anchor.first, anchor.arity, inferred);
+    if (matched != unrepresented_promise_term()) return matched;
+    # A named array can infer its arguments from the concrete element, as in
+    # a bucket array of Entry[K,V]. That member already owns this tuple.
+    val identity <- no_node();
+    for (entry in anchor.first .. anchor.first + anchor.arity) {
+        identity <- arguments[entry].identity;
+        if (arguments[entry].category == ConcreteProductType && identity < members.products.size) {
+            matched <- matching_receiver_arguments(arguments, members.products[identity].arguments, members.products[identity].arity, inferred);
+            if (matched != unrepresented_promise_term()) return matched
+        }
     };
     return unrepresented_promise_term()
 }
@@ -15238,7 +15257,7 @@ func generic_receiver_arguments(interfaces:const ModuleInterfaces in I, first:UI
         if (matched >= unrepresented_promise_term()) return matched;
         # Reuse the receiver's completed range when it contains the bindings
         # in defining parameter order, as in dict[String,V].
-        begin <- receiver_argument_range(arguments, anchor, inferred);
+        begin <- receiver_argument_range(members, anchor, inferred);
         if (begin == unrepresented_promise_term()) return begin
     };
     val ordinal <- 0:UInt64;
@@ -15612,16 +15631,21 @@ func recipe_dependency_count(rows:const ModuleInterfaces in I, header:UInt64)
     }
 }
 
-# This receiver's written type comes from a completed formal or ref-arm
-# recipe. The later body checker still validates the actual loan at the call.
+# The written receiver type comes from a formal, case reception, or the
+# checked construction that supplies the local. The body checker still
+# validates the actual loan and placement at the call.
 func find_nested_receiver(rows:const ModuleInterfaces in I, first:UInt64, call:UInt64, binding:UInt64)
     -> UInt64 where {const owner I} {
     for (site in first .. call) {
-        if (rows[site:InterfaceRow].declaration == binding && (case rows[site:InterfaceRow].payload of {
-            RecipeFormal -> true;
-            RecipeBodyRefArm -> true;
-            _ -> false
-        })) return site + 1:UInt64
+        if (rows[site:InterfaceRow].declaration == binding) {
+            case rows[site:InterfaceRow].payload of {
+                RecipeFormal -> { return site + 1:UInt64 };
+                RecipeBodyRefArm -> { return site + 1:UInt64 };
+                RecipeBodyManagedArray { val selected <- binding, val claims <-, } |
+                    selected == binding && claims < call - site - 1:UInt64 -> { return site + 1:UInt64 + claims };
+                _ -> {}
+            }
+        }
     };
     return no_node()
 }
