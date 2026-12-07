@@ -1,3 +1,4 @@
+using "./NativeDeclarations.cod" attached_here_call;
 using "./NameResolution.cod" { owned_region_binding, region_identity, callable_binding, bound_dbmr_publication };
 using "./OperandChecking.cod" { region_consumption_link, region_publication_retry };
 using "./OperandChecking.cod" { checks_text_assertion, operand_text_intrinsic, authored_bounds_call, slice_value };
@@ -2573,11 +2574,12 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
     val completion <- completion_syntax(nodes, at);
     if (completion == BreakCompletion) {
         val destination <- names[at].declaration;
-        if (destination < views.size && (case views[destination] of {
-            OrdinaryHereBody -> true;
-            OrdinaryHereWrapper -> true;
-            _ -> false
-        })) {
+        if (attached_here_call(nodes, links, destination, used, revision) != no_node() ||
+            (destination < views.size && (case views[destination] of {
+                OrdinaryHereBody -> true;
+                OrdinaryHereWrapper -> true;
+                _ -> false
+            }))) {
             sites[at].can_continue <- 0:UInt8;
             return 0:UInt8
         };

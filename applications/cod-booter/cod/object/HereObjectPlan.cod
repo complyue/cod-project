@@ -15,13 +15,12 @@ using "./../syntax/ParserStorage.cod" {
 };
 using "./../semantics/NameResolution.cod" LocalRuntimeState { GuardsInitialization };
 using "./../semantics/NameResolution.cod" {
-    NameBindings, NameWork, local_binding, formal_binding, loop_index, here_receiver_binding, return_pattern_binding,
+    NameBindings, NameWork, local_binding, formal_binding, handle_binding, loop_index, here_receiver_binding, return_pattern_binding,
 };
 using "./../semantics/NativeDeclarations.cod" {
     SuppliedViews, checked_native_supplier_owner, mixed_native_here_call,
     SuppliedView { OrdinaryHereCall, OrdinaryHereArgument, OrdinaryHereInvocation,
-        OrdinaryHereBody, OrdinaryHereWrapper, OrdinaryHereReceiver, OrdinaryHereArrayReceiver,
-        ImportedHereCall, ImportedHereArrayReceiver, PreparedObjectNativeHere, BoundGenericCall },
+        OrdinaryHereBody, OrdinaryHereWrapper, ImportedHereCall, PreparedObjectNativeHere, BoundGenericCall },
 };
 using "./../semantics/OperandChecking.cod" {
     OperandFacts, has_bits_product, scalar_kind, independent_value, local_place, source_array_loan, source_handle_loan,
@@ -49,9 +48,13 @@ export data HereObjectOperation =
 export data HereObjectSite {
     operation:HereObjectOperation,
     next:UInt64,
+    receiver_outline:UInt64,
     first_capture:UInt64,
     capture_count:UInt64,
     capture_words:UInt64,
+    first_relay:UInt64,
+    relay_words:UInt64,
+    inherits_return:bool,
     first_owner:UInt64,
     owners:UInt64,
     owner_seen_by:UInt64,
@@ -63,6 +66,12 @@ export data HereObjectSite {
     regional_array_slot:bool,
 }
 export array HereObjectSites[UInt64]:HereObjectSite;
+
+# An enclosing outline relays a binding's original slot to a nested supplier.
+export data HereSlotRelay {
+    place:UInt64, offset:UInt64, next:UInt64, indirect:bool, needs_word:bool,
+}
+export array HereSlotRelays[UInt64]:HereSlotRelay;
 
 export data HereOwnerStorage =
     CapturedOwnerWord { word:UInt64, } |
@@ -84,11 +93,13 @@ export func needs_here_outcomes(nodes:const ExprNodes in N, views:const Supplied
     return false
 }
 
-func chain_length(links:const NameWork in L, first:UInt64, used:UInt64) -> UInt64 where {const owner L} {
+func record_here_receivers(links:const NameWork in L, here:HereObjectSites in H,
+    first:UInt64, outline:UInt64, used:UInt64) -> UInt64 where {const owner L, owner H} {
     val next <- first;
     for (count in 0:UInt64 .. used) {
         if (next == no_node()) return count;
-        next <- links[next].next;
+        here[next].receiver_outline <- outline;
+        next <- links[next].next
     };
     return used
 }
@@ -160,8 +171,9 @@ func capturable_place(nodes:const ExprNodes in N, facts:const OperandFacts in F,
     imported:bool, mixed_native:bool) -> bool where {const owner N, const owner F, const owner C} {
     if (is_here_formal(nodes, used, place)) return true;
     if (facts[place].kind == source_handle_loan()) {
-        # A handle formal's slot already holds the prepared borrow descriptor.
-        return binding == formal_binding() && facts[place].reception == borrowed_ref()
+        # The existing handle borrow descriptor carries the payload and native owner.
+        return (binding == formal_binding() || (mixed_native && binding == handle_binding())) &&
+            facts[place].reception == borrowed_ref()
     };
     if (immutable_text_kind(facts[place].kind)) {
         return binding == formal_binding() && facts[place].reception == borrowed_ref() &&
@@ -208,14 +220,10 @@ func regional_here_owner(cases:const ConstructorCaseFacts in C, owner_site:UInt6
         })
 }
 
-func capture_here_owner(cases:const ConstructorCaseFacts in I, facts:const OperandFacts in F,
-    completes:const CompletionSites in S, here:HereObjectSites in H, owners:HereOwnerCaptures in H,
-    count:UInt64 in C, outline:UInt64, owner_site:UInt64, used:UInt64, capture_controller:bool) -> bool
-    where {const owner I, const owner F, const owner S, owner H, owner C} {
-    if (owner_site == no_node()) return true;
-    if (owner_site >= used) return false;
-    if (owner_site == outline || completes[owner_site].supplied_body == outline ||
-        here[owner_site].owner_seen_by == outline) return true;
+func add_here_owner(cases:const ConstructorCaseFacts in I, facts:const OperandFacts in F,
+    here:HereObjectSites in H, owners:HereOwnerCaptures in H,
+    count:UInt64 in C, outline:UInt64, owner_site:UInt64, capture_controller:bool) -> bool
+    where {const owner I, const owner F, owner H, owner C} {
     val chain <- facts[owner_site].owner_chain;
     val regional <- regional_here_owner(cases, owner_site);
     # Traversal can visit another outline between uses in this one.
@@ -240,6 +248,25 @@ func capture_here_owner(cases:const ConstructorCaseFacts in I, facts:const Opera
     here[outline].owners <- here[outline].owners + 1:UInt64;
     (count <- count + 1:UInt64):void;
     return true
+}
+
+func capture_here_owner(cases:const ConstructorCaseFacts in I, facts:const OperandFacts in F,
+    completes:const CompletionSites in S, here:HereObjectSites in H, owners:HereOwnerCaptures in H,
+    count:UInt64 in C, outline:UInt64, owner_site:UInt64, used:UInt64, capture_controller:bool) -> bool
+    where {const owner I, const owner F, const owner S, owner H, owner C} {
+    if (owner_site == no_node()) return true;
+    if (owner_site >= used) return false;
+    val activation <- outline;
+    for (unused in 0:UInt64 .. used) {
+        if (activation == no_node() || owner_site == activation ||
+            completes[owner_site].supplied_body == activation) return true;
+        if (activation >= used ||
+            !(case here[activation].operation of { HereOutline -> true; _ -> false })) return false;
+        if (here[owner_site].owner_seen_by == activation) return true;
+        if (!add_here_owner(cases, facts, here, owners, count, activation, owner_site, capture_controller)) return false;
+        activation <- completes[activation].supplied_body
+    };
+    return false
 }
 
 func has_captured_owner(here:const HereObjectSites in H, owners:const HereOwnerCaptures in H,
@@ -308,6 +335,107 @@ func complete_capture_layout(facts:const OperandFacts in F, cases:const Construc
     return no_node()
 }
 
+func bound_capture_offset(here:const HereObjectSites in H, outline:UInt64, place:UInt64) -> UInt64
+    where {const owner H} {
+    val use <- here[outline].first_capture;
+    for (unused in 0:UInt64 .. here[outline].capture_count) {
+        case here[use].operation of {
+            HereCaptureUse { val source <- place, val offset <-, } | source == place -> { return offset };
+            _ -> {}
+        };
+        use <- here[use].next
+    };
+    return no_node()
+}
+
+func has_slot_relay(here:const HereObjectSites in H, relays:const HereSlotRelays in H,
+    outline:UInt64, place:UInt64) -> bool where {const owner H} {
+    val row <- here[outline].first_relay;
+    for (unused in 0:UInt64 .. relays.size) {
+        if (row == no_node()) return false;
+        if (relays[row].place == place) return true;
+        row <- relays[row].next
+    };
+    return false
+}
+
+func grow_slot_relays(ref var relays:HereSlotRelays in H, count:UInt64) -> bool where {owner H} {
+    if (count < relays.size) return true;
+    if (count >= no_node() / 2:UInt64) return false;
+    val capacity <- if (count == 0:UInt64) { 8:UInt64 } else { count * 2:UInt64 };
+    ref next = make HereSlotRelays(capacity, make HereSlotRelay {
+        place <- no_node(); offset <- no_node(); next <- no_node(); indirect <- false; needs_word <- false
+    }) in H;
+    for (row in 0:UInt64 .. count) { (next[row] <- relays[row]):void };
+    relays = next;
+    return true
+}
+
+func binding_outline(completes:const CompletionSites in C, here:const HereObjectSites in H, place:UInt64)
+    -> UInt64 where {const owner C, const owner H} {
+    val receiver <- here[place].receiver_outline;
+    if (receiver == no_node()) return completes[place].supplied_body;
+    return receiver
+}
+
+func relay_captured_slot(completes:const CompletionSites in C, here:HereObjectSites in H,
+    ref var relays:HereSlotRelays in H, count:UInt64 in R, outline:UInt64,
+    place:UInt64, indirect:bool, requires_binding:bool, used:UInt64) -> bool
+    where {const owner C, owner H, owner R} {
+    val parent <- completes[outline].supplied_body;
+    val origin <- binding_outline(completes, here, place);
+    val offset <- no_node();
+    val needs_word <- false;
+    for (unused in 0:UInt64 .. used) {
+        if (parent == origin) return true;
+        # A relay supplies the place only. Guarded initialization across
+        # outlined frames needs separate readiness evidence.
+        if (parent >= used || requires_binding || !(case here[parent].operation of { HereOutline -> true; _ -> false }))
+            return false;
+        if (has_slot_relay(here, relays, parent, place)) return true;
+        if (!grow_slot_relays(relays, count)) return false;
+        offset <- bound_capture_offset(here, parent, place);
+        needs_word <- offset == no_node();
+        if (needs_word) {
+            offset <- 3:UInt64 + here[parent].capture_words + here[parent].relay_words;
+            (here[parent].relay_words <- here[parent].relay_words + 1:UInt64):void
+        };
+        relays[count] <- make HereSlotRelay {
+            place <- place; offset <- offset; next <- here[parent].first_relay;
+            indirect <- indirect; needs_word <- needs_word
+        };
+        here[parent].first_relay <- count;
+        count <- count + 1:UInt64;
+        (parent <- completes[parent].supplied_body):void
+    };
+    return false
+}
+
+func complete_here_slot_relays(completes:const CompletionSites in C, here:HereObjectSites in H,
+    ref var relays:HereSlotRelays in H, first_outline:UInt64, used:UInt64) -> UInt64 where {const owner C, owner H} {
+    ref count = make UInt64 { 0:UInt64 };
+    val outline <- first_outline;
+    val use <- no_node();
+    for (index in 0:UInt64 .. used) {
+        if (outline == no_node()) return no_node();
+        if (completes[outline].supplied_body != no_node()) {
+            use <- here[outline].first_capture;
+            for (unused in 0:UInt64 .. here[outline].capture_count) {
+                case here[use].operation of {
+                    HereCaptureUse { val place <-, val indirect <-, val requires_binding <-, } -> {
+                        if (!relay_captured_slot(completes, here, relays, count, outline,
+                            place, indirect, requires_binding, used)) return use
+                    };
+                    _ -> { return use }
+                };
+                (use <- here[use].next):void
+            }
+        };
+        (outline <- here[outline].next):void
+    };
+    return no_node()
+}
+
 func complete_here_capture_layouts(facts:const OperandFacts in F, cases:const ConstructorCaseFacts in I,
     completes:const CompletionSites in C, here:HereObjectSites in H, owners:HereOwnerCaptures in H,
     owner_count:UInt64 in O, first_outline:UInt64, used:UInt64) -> UInt64
@@ -328,7 +456,8 @@ func complete_here_capture_layouts(facts:const OperandFacts in F, cases:const Co
 export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseResult in T,
     names:const NameBindings in B, links:const NameWork in L, facts:const OperandFacts in F,
     completes:const CompletionSites in S, views:const SuppliedViews in V, cases:const ConstructorCaseFacts in C,
-    here:HereObjectSites in H, owners:HereOwnerCaptures in H, base:UInt64) -> UInt64
+    here:HereObjectSites in H, owners:HereOwnerCaptures in H, ref var relays:HereSlotRelays in H,
+    base:UInt64) -> UInt64
     where {const owner N, const owner T, const owner B, const owner L, const owner F, const owner S,
            const owner V, const owner C, owner H} {
     val used <- tree.used;
@@ -383,13 +512,12 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
                 # The recipe owns a template's supplied body. A supplier syntax
                 # node need not have the same scope marker as its body.
                 if (!names[call].object_body_deferred && !names[here_syntax.body].object_body_deferred) {
-                    if (completes[at].supplied_body != no_node() ||
-                        (!here_syntax.full_scope && !ordinary && !deferred_native_group(views, completes, at, call) &&
+                    if ((!here_syntax.full_scope && !ordinary && !deferred_native_group(views, completes, at, call) &&
                             (completes[at].delayed_action != no_node() || completes[at].replacing_try != no_node())) ||
                         !first_sequence_entry(nodes, revision, used, here_syntax.receivers, HereReceiverSequence, first))
                         return at;
                     (here[at].operation <- make HereOutline {
-                        body <- here_syntax.body; first_offer <- first; offers <- chain_length(links, first, used);
+                        body <- here_syntax.body; first_offer <- first; offers <- record_here_receivers(links, here, first, at, used);
                         full_scope <- here_syntax.full_scope; result <- result
                     }):void
                 }
@@ -401,6 +529,17 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     ref parameters = make UInt64 { no_node() };
     for (at in 0:UInt64 .. used) {
+        outline <- completes[at].supplied_body;
+        if (group_literal(here, at) && group_literal(here, outline)) {
+            supplier_scope <- case here[outline].operation of {
+                HereOutline { val body <-, } -> names[body].scope;
+                _ -> no_node()
+            };
+            (here[at].inherits_return <- case here[at].operation of {
+                HereOutline { val body <-, } -> names[body].scope == supplier_scope;
+                _ -> false
+            }):void
+        };
         case views[at] of {
             BoundGenericCall { val arguments <-, val supplier <-, } |
                 supplier != no_node() && !names[at].object_body_deferred -> {
@@ -544,22 +683,15 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
             if (name_syntax(nodes, used, at) == OrdinaryName) {
                 binding <- names[at].kind;
                 if (binding == local_binding() || binding == formal_binding() ||
-                    binding == loop_index() || binding == here_receiver_binding()) {
+                    binding == loop_index() || binding == here_receiver_binding() ||
+                    (binding == handle_binding() && mixed_native)) {
                     place <- names[at].declaration;
                     if (place >= used) return at;
                     pattern_guard <- names[place].guard_site;
                     local_pattern <- pattern_guard < used && completes[pattern_guard].supplied_body == outline &&
                         names[pattern_guard].kind == return_pattern_binding() && names[pattern_guard].declaration == place;
-                    if (!local_pattern && completes[place].supplied_body != outline &&
-                        !(generic_supply && binding == here_receiver_binding() && storage_locator_operand(facts, place)) &&
-                        !(case views[place] of {
-                            OrdinaryHereReceiver -> true;
-                            OrdinaryHereArrayReceiver { val call <-, } ->
-                                trailing_sites[call] != no_node() && here[trailing_sites[call]].next == outline;
-                            ImportedHereArrayReceiver { val call <-, } ->
-                                trailing_sites[call] != no_node() && here[trailing_sites[call]].next == outline;
-                            _ -> false
-                        })) {
+                    if (!local_pattern && binding_outline(completes, here, place) != outline &&
+                        !(generic_supply && binding == here_receiver_binding() && storage_locator_operand(facts, place))) {
                         regional_array <- mixed_native && binding == local_binding() &&
                             facts[place].kind == source_array_loan() && facts[place].reception == borrowed_ref() &&
                             regional_here_owner(cases, facts[place].owner);
@@ -589,5 +721,7 @@ export func collect_here_objects(nodes:const ExprNodes in N, tree:const ParseRes
             };
         };
     };
-    return complete_here_capture_layouts(facts, cases, completes, here, owners, owner_count, first_capture_outline, used)
+    val problem <- complete_here_capture_layouts(facts, cases, completes, here, owners, owner_count, first_capture_outline, used);
+    if (problem != no_node()) return problem;
+    return complete_here_slot_relays(completes, here, relays, first_capture_outline, used)
 }

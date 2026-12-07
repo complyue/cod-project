@@ -6663,19 +6663,24 @@ func prepare_local_calls(nodes:const ExprNodes in N, names:const NameBindings in
     return true;
 }
 
+export func attached_here_call(nodes:const ExprNodes in N, work:const NameWork in W,
+    target:UInt64, used:UInt64, revision:UInt64) -> UInt64 where {const owner N, const owner W} {
+    if (target >= used) return no_node();
+    ref sites = make HereSites {
+        call <- no_node(); supplied <- no_node(); receivers <- no_node(); body <- no_node(); full_scope <- false
+    };
+    if (inspect_here_invocation(nodes, revision, used, target, sites) != HereReady ||
+        work[sites.call].expects_here == 0:UInt8) return no_node();
+    return sites.call
+}
+
 func here_completion_destination(nodes:const ExprNodes in N, names:const NameBindings in B,
                                  work:const NameWork in W, at:UInt64, revision:UInt64, used:UInt64) -> UInt64
     where {const owner N, const owner B, const owner W} {
     val kind <- completion_syntax(nodes, at);
     if (kind == ContinueCompletion || kind == BreakCompletion) {
         val target <- names[at].declaration;
-        if (target == no_node()) return no_node();
-        ref sites = make HereSites {
-            call <- no_node(); supplied <- no_node(); receivers <- no_node(); body <- no_node(); full_scope <- false;
-        };
-        if (inspect_here_invocation(nodes, revision, used, target, sites) == HereReady &&
-            work[sites.call].expects_here != 0:UInt8) return target;
-        return no_node();
+        return if (attached_here_call(nodes, work, target, used, revision) != no_node()) { target } else { no_node() }
     };
     val scope <- names[at].scope;
     if (kind == ReturnCompletion && is_scope_block(nodes, scope)) return work[scope].active;

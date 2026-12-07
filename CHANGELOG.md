@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07 — Resume two C loans through directly nested callbacks
+
+<a id="k-direct-native-callbacks-20261207"></a>
+**K-DIRECT-NATIVE-CALLBACKS-20261207.** The seed and checked booter link two directly nested C callbacks that retain separate loans into the original Sample. At both graph pointer widths C resolves offsets 40 and 41 after the backing moves or a growth request is refused. The caller sees its rebound selection on success and preserves the original on refusal. A nested return reaches the original supplier and releases both native handles before the region. Separate controls exercise a break to the inner call and a return local to the outer full-scope callback. The booter builds and links its complete source on an 8 MiB stack. The resulting compiler repeats these controls, the existing helper-based callback and the native source-line loan. [Regional loans across callbacks](applications/cod-booter/docs/LLVMInterop.md#regional-loans-across-callbacks)
+
 ## 2026-12-07 — Save and reopen catalog row arrays
 
 <a id="k-dbmr-catalog-row-arrays-20261207"></a>

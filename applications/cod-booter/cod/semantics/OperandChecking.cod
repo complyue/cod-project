@@ -1,3 +1,4 @@
+using "./NativeDeclarations.cod" attached_here_call;
 using "./GenericInterfaces.cod" { ManagedClaimLocation, find_managed_claim_location };
 using "./NameResolution.cod" fresh_policy_binding;
 using "./../graph/ModuleExportStorage.cod" { interface_u64_word, interface_bool_word, interface_enum_word, interface_string_loan, interface_independent_value, interface_reference_mode, interface_pointer_mode };
@@ -14325,11 +14326,24 @@ func ordinary_here_site(views:const SuppliedViews in V, at:UInt64) -> bool where
     })
 }
 
+func check_native_here_break(nodes:const ExprNodes in N, links:const NameWork in L, facts:OperandFacts in F,
+    target:UInt64, at:UInt64, used:UInt64, revision:UInt64)
+    -> UInt8 where {const owner N, const owner L, owner F} {
+    val input <- no_node();
+    if (!completion_operand(nodes, revision, used, at, input)) return invalid_operand_tree();
+    val diagnostic <- check_here_result(nodes, facts, input, links[target].value_kind,
+        links[target].value_module, links[target].value_identity);
+    if (diagnostic == 0:UInt8) { set_result(facts, at, never_result()) };
+    return diagnostic
+}
+
 func check_break(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     facts:OperandFacts in F, views:const SuppliedViews in H, at:UInt64, used:UInt64, revision:UInt64)
     -> UInt8 where {const owner N, const owner B, const owner L, owner F, const owner H} {
     val target <- names[at].declaration;
     if (ordinary_here_site(views, target)) return check_ordinary_here_exit(nodes, links, facts, views, target, at, used, revision);
+    val call <- attached_here_call(nodes, links, target, used, revision);
+    if (call != no_node()) return check_native_here_break(nodes, links, facts, call, at, used, revision);
     return record_case_break(nodes, names, facts, at, used, revision)
 }
 
@@ -14342,12 +14356,7 @@ func check_here_continue(nodes:const ExprNodes in N, names:const NameBindings in
     if (target >= used) return unproved_call_target();
     if (ordinary_here_site(views, target))
         return check_ordinary_here_exit(nodes, links, facts, views, target, at, used, revision);
-    ref invocation = make HereSites {
-        call <- no_node(); supplied <- no_node(); receivers <- no_node(); body <- no_node();
-            full_scope <- false
-    };
-    if (inspect_here_invocation(nodes, revision, used, target, invocation) != HereReady ||
-        links[invocation.call].expects_here == 0:UInt8) return unproved_call_target();
+    if (attached_here_call(nodes, links, target, used, revision) == no_node()) return unproved_call_target();
     val value <- no_node();
     if (!completion_operand(nodes, revision, used, at, value) || value == no_node())
         return wrong_return_type();
