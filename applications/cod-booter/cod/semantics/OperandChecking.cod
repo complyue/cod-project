@@ -274,7 +274,7 @@ using "./NativeDeclarations.cod" SuppliedView {
     PreparedArgumentLabel, OrdinaryHereWrapper, OrdinaryHereInvocation,
     PreparedSumConstructor, PreparedSumField, PreparedSumFieldDestination, PreparedSumConstruction, PreparedSumArgument,
     ObjectScalarIndex, ReadonlyByteRead, PreparedArrayConstruction, PreparedGenericConstruction,
-    CheckedArrayMember, CompletedProductMember, BoundGenericCall, ArraySlotFormal, IndexedArrayDestination,
+    BrandedArraySchema, CheckedArrayMember, CompletedProductMember, BoundGenericCall, ArraySlotFormal, IndexedArrayDestination,
     IndexedArraySource, EmptySumArrayFill, CheckedArraySlotBody, CheckedLiteralCall, CheckedReadonlyCall,
     CheckedScalarFunctionCall, CheckedScalarPredicateCall, SourceLoanProcedureCall, ImportedNiladicProcedure, ImportedExtentFunction, ImportedProductLoanCall,
     CheckedWriterCall, CheckedParserWriterCall, CheckedWorkspaceWriterCall, CheckedSumWriterCall, CheckedArrayCall, CheckedArrayReaderCall, ImportedProductWriter, CheckedImportedArraySlotCall
@@ -1918,6 +1918,14 @@ func check_fitted_result(nodes:const ExprNodes in N, names:const NameBindings in
         };
         _ -> {}
     };
+    if (names[binding.target_type].kind == array_type()) {
+        set_fact(facts, definition, fitted_extent(), nullable_ptr(), owner_site, no_node(), 0:UInt8);
+        if (!record_named_array_fit(nodes, names, selected, facts, views, definition,
+            names[binding.target_type].declaration, used, revision)) return unproved_result_contract();
+        require_owner(facts, owner_site, OwnerPlacement:OwnerRequirement);
+        require_regional_owner(facts, owner_site);
+        return 0:UInt8
+    };
     ref target = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     if (!describe_fixed_raw_target(nodes, names, selected, views, signature.annotation,
         binding.target_type, used, revision, target) ||
@@ -2278,7 +2286,8 @@ export func has_raw_array_layout(facts:const OperandFacts in F, at:UInt64) -> bo
 }
 
 func fitted_array_element(element:ArraySlotElement) -> bool {
-    return element == ByteArrayElement || element == UInt64ArrayElement || element == SumArrayElement
+    return element == ByteArrayElement || element == UInt64ArrayElement ||
+        element == BrandedWordArrayElement || element == SumArrayElement
 }
 
 func record_raw_array_shape(facts:OperandFacts in F, at:UInt64, member:UInt64, schema:const NamedArraySchema in A)
@@ -2290,6 +2299,35 @@ func record_raw_array_shape(facts:OperandFacts in F, at:UInt64, member:UInt64, s
     facts[at].array_index_module <- schema.index.defining_module;
     facts[at].array_index_identity <- schema.index.identity;
     (facts[at].array_index_backing <- schema.index.backing):void
+}
+
+func record_named_array_fit(nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, facts:OperandFacts in F, views:const SuppliedViews in V,
+    at:UInt64, identity:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner B, const owner E, owner F, const owner V} {
+    if (identity >= used || identity >= views.size) return false;
+    case views[identity] of {
+        BrandedArraySchema { val element <-, val index <-, } -> {
+            if (element.kind != numeric_brand_type() && element.kind != builtin_u64() && element.kind != builtin_u8())
+                return false;
+            facts[at].array_scalar <- declared_scalar(element.kind);
+            facts[at].array_element_module <- element.defining_module;
+            facts[at].array_element_identity <- element.identity;
+            facts[at].array_index_module <- index.defining_module;
+            facts[at].array_index_identity <- index.identity;
+            facts[at].array_index_backing <- index.backing;
+            facts[at].identity <- identity;
+            return true
+        };
+        _ -> {}
+    };
+    ref element = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
+    if (!describe_local_u64_array_element(nodes, names, selected, identity, used, revision, element) ||
+        element.kind != builtin_u64()) return false;
+    facts[at].array_scalar <- scalar_u64();
+    facts[at].array_index_backing <- builtin_u64();
+    facts[at].identity <- identity;
+    return true
 }
 
 func check_typed_raw_local(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -2933,9 +2971,10 @@ func check_prepared_array_construction(nodes:const ExprNodes in N, names:const N
 }
 
 func check_managed_reuser(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
-    facts:OperandFacts in F, at:UInt64, claim:UInt64, reuser:UInt64, member:UInt64,
-    generic_claim:bool, used:UInt64, revision:UInt64) -> UInt8
-    where {const owner N, const owner B, const owner L, owner F} {
+    facts:OperandFacts in F, views:const SuppliedViews in V, selected:const SelectedExports in E,
+    interfaces:const ModuleInterfaces in I, published:UInt64, at:UInt64, claim:UInt64, reuser:UInt64, member:UInt64,
+    module:UInt64, identity:UInt64, generic_claim:bool, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner B, const owner L, owner F, const owner V, const owner E, const owner I} {
     if (claim >= used || reuser >= at) return unproved_call_target();
     val scope <- enclosing_callable(nodes, names, names[at].scope);
     ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
@@ -2948,7 +2987,9 @@ func check_managed_reuser(nodes:const ExprNodes in N, names:const NameBindings i
         return if (facts[reuser].target_readonly != 0:UInt8) { expected_writable_place() } else { 0:UInt8 }
     };
     if (facts[claim].kind != fitted_extent() || facts[claim].reception != nullable_ptr() ||
-        facts[claim].array_member != member) return unproved_call_target();
+        !has_raw_array_layout(facts, claim) || facts[claim].array_member != member ||
+        (member == no_node() && (facts[claim].identity_module != module || facts[claim].identity != identity)))
+        return unproved_call_target();
     ref first = make UInt64 { no_node() };
     if (!signature_formals(nodes, revision, used, callable.signature, first) || first >= used)
         return unproved_call_target();
@@ -2961,6 +3002,20 @@ func check_managed_reuser(nodes:const ExprNodes in N, names:const NameBindings i
         facts[reuser].identity != facts[first].identity || facts[reuser].identity_module != facts[first].identity_module)
         return wrong_operand_type();
     if (facts[reuser].target_readonly != 0:UInt8) return expected_writable_place();
+    val reuse_module <- case views[used - 1:UInt64] of {
+        ManagedClaimFamilies { val reuse_module <-, } -> reuse_module;
+        _ -> no_node()
+    };
+    val reuse_identity <- bundled_reuse_type(interfaces, published, reuse_module);
+    if (reuse_identity == no_node() || facts[first].kind != source_product_loan()) return unproved_call_target();
+    const ref required = make DeclaredType {
+        kind <- abstract_type_binding(); defining_module <- reuse_module; identity <- reuse_identity
+    };
+    const ref concrete = make DeclaredType {
+        kind <- record_type(); defining_module <- facts[first].identity_module; identity <- facts[first].identity
+    };
+    if (!direct_record_conformance(nodes, names, selected, interfaces, published, concrete, required, used, revision))
+        return wrong_operand_type();
     if (storage_locator_operand(facts, first)) { mark_storage_locator_operand(facts, at) };
     return 0:UInt8
 }
@@ -3734,8 +3789,8 @@ func contiguous_regional_array(nodes:const ExprNodes in N, names:const NameBindi
                 facts[selected].allocation_owner == owner_site &&
                 (reuser != no_node() ||
                  (placement != no_node() && owner == owner_site &&
-                    (element == ByteArrayElement || element == UInt64ArrayElement || element == SumArrayElement ||
-                        element == RequiredReferenceArrayElement || element == NullableReferenceArrayElement)));
+                    (fitted_array_element(element) || element == RequiredReferenceArrayElement ||
+                        element == NullableReferenceArrayElement)));
             _ -> false
         }) return true;
         if (names[selected].kind != local_binding()) return false;
@@ -3985,12 +4040,9 @@ func check_array_fit(nodes:const ExprNodes in N, names:const NameBindings in B, 
             _ -> { return unsupported_product_layout() }
         }
     } else {
-        ref element = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
-        if (!describe_local_u64_array_element(nodes, names, selected, identity, used, revision, element) ||
-            element.kind != builtin_u64()) return unsupported_product_layout();
-        facts[at].identity <- identity;
-        facts[at].array_scalar <- scalar_u64();
-        (facts[at].array_index_backing <- builtin_u64()):void
+        if (names[annotation].kind != array_type() ||
+            !record_named_array_fit(nodes, names, selected, facts, views, at, identity, used, revision))
+            return unsupported_product_layout()
     };
     facts[at].target_readonly <- facts[source].target_readonly;
     if (owner_parameter(nodes, owner_site)) { require_owner(facts, owner_site, OwnerPlacement:OwnerRequirement) };
@@ -18788,8 +18840,8 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     if (!fitted_array_element(element)) return unsupported_product_layout();
                     actual_owner <- owner_site;
                     if (facts[reuser].kind != never_result()) {
-                        array_problem <- check_managed_reuser(nodes, names, links, facts, at, claim, reuser, member,
-                            generic_claim, used, revision);
+                        array_problem <- check_managed_reuser(nodes, names, links, facts, views, selected, interfaces,
+                            published, at, claim, reuser, member, module, identity, generic_claim, used, revision);
                         if (array_problem != 0:UInt8) return array_problem;
                         if (generic_claim) {
                             selected_claim <- (concrete_managed_claim(views, links, facts, claim, reuser, used)):UInt64;
