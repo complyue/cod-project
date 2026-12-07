@@ -399,6 +399,7 @@ inline std::string type_name(const Type &type) {
   case Type::unit: return type.name;
   case Type::product_application: case Type::sum_application: case Type::array_application:
   case Type::abstract_application: {
+    if (type.kind == Type::product_application && type.parameters.empty()) return type.name;
     auto name = type.name + "[";
     for (size_t i = 0; i < type.parameters.size(); ++i) {
       if (i) name += ", ";
