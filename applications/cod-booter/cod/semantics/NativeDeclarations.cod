@@ -52,7 +52,7 @@ using "./../syntax/ParserStorage.cod" {
     HandleConstructionSites, inspect_handle_construction, LocalBindingSites, inspect_local_binding,
     published_syntax_id, inspect_type_annotation, syntax_first, syntax_past, module_item_publication,
     ModuleSelectionSites, inspect_module_selection,
-    FormalMode, FormalSites, inspect_formal, formal_binding_is_fixed, formal_variadic_at, BindingSites, inspect_binding,
+    FormalMode, FormalSites, inspect_formal, formal_binding_is_fixed, formal_raw_target, formal_variadic_at, BindingSites, inspect_binding,
     SignatureSites, inspect_signature, find_signature_clause, signature_formals, CallableSites, inspect_callable, owner_constraint_syntax,
     ProcedureSymbolSites, inspect_procedure_symbol, ProcedureTypeSites, inspect_procedure_type,
     TypeApplicationSites, inspect_type_application,
@@ -556,11 +556,14 @@ export func native_graph_record(nodes:const ExprNodes in N, names:const NameBind
     for (unused in 0:UInt64 .. used) {
         if (field == no_node()) return has_link;
         if (inspect_sequence_entry(nodes, revision, used, field, entry) != FormalSequence ||
-            !typed_formal(nodes, revision, used, field, formal, binding)) return false;
+            inspect_formal(nodes, revision, used, field, formal) != OrdinaryFormal ||
+            formal_raw_target(nodes, revision, used, field) ||
+            inspect_binding(nodes, revision, used, formal.binding, binding) != TypedBinding) return false;
         if (formal.mode == ReferenceFormal || formal.mode == PointerFormal) {
             if (!graph_word_record(nodes, names, selected, binding.target_type, used, revision)) return false;
             (has_link <- true):void
-        } else { if (passed_by_reference(formal.mode) || names[binding.target_type].kind != builtin_u64()) { return false } };
+        } else { if ((formal.mode != ValueFormal && formal.mode != ExplicitValueFormal) ||
+            names[binding.target_type].kind != builtin_u64()) { return false } };
         field <- entry.previous
     };
     return false
