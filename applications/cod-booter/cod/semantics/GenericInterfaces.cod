@@ -36,11 +36,11 @@ using "./NameResolution.cod" {
     generic_product_binding, generic_array_binding, array_application_binding, applied_array_binding, raw_array_fill, intrinsic_array_family, builtin_u32, closed_array_binding, closed_product_binding,
     generic_abstract_binding,
     generic_method_binding, generic_constructor_binding, callable_binding, owner_binding, layout_nbytes_spelling, layout_alignment_spelling, size_member_spelling,
-    unsupported_generic_export, formal_binding, loop_index, lexical_owner, local_binding, find_named_field, record_type, ordinary_selection,
+    unsupported_generic_export, direct_source_using, formal_binding, loop_index, lexical_owner, local_binding, find_named_field, record_type, ordinary_selection,
 };
 using "./ExceptionTypes.cod" { bounds_constructor_callee, first_bounds_argument };
 using "./GenericTypes.cod" intrinsic_array_declaration;
-using "./../graph/ModuleExports.cod" { SelectedExports, record_export };
+using "./../graph/ModuleExports.cod" { SelectedExports, record_export, callable_export };
 using "./DeclarationTypes.cod" { type_module, type_identity, abstract_type_marker };
 using "./NativeDeclarations.cod" NativeDeclarationResult;
 using "./../graph/ModuleExportStorage.cod" {
@@ -54,7 +54,7 @@ using "./../graph/ModuleExportStorage.cod" {
     InterfacePayload { NoInterfacePayload, GenericProduct, GenericArray, GenericAbstract, GenericCallable, CallablePromise, ClosedMemberTerm, RecipeParameter, RecipeOwner, RecipeUpperBound,
         RecipeRequiredRoot,
         RecipeFormal, RecipeField, RecipeResult, RecipeBuiltin, RecipeNominal, RecipeTypeParameter, RecipeApplication, RawExtentField,
-        RecipeNullInitializer, RecipeWordInitializer, RecipeReturnNull, RecipeBodyLoanCall,
+        RecipeNullInitializer, RecipeWordInitializer, RecipeReturnNull, RecipeBodyLoanCall, RecipeBodyFamilyCall,
         RecipeBodyOperand, RecipeBodyOfferField, RecipeBodyRawTarget, RecipeBodyPointerLocal, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyRetain, RecipeBodyManagedArray, RecipeBodyManagedProduct, RecipeManagedClaim, RecipeBodyMake, RecipeBodyMakeOffer, RecipeBodyNominalField, RecipeBodyNominalStore, RecipeBodyInitialize, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyRefArm, RecipeBodyEnd, RecipeBodyFitCase, RecipeBodyExtentReturn, RecipeBodyCompare, RecipeBodyWord, RecipeBodyU64Assertion, RecipeBodyWordProjection, RecipeBodyWordLocal, RecipeBodyBoundsRaise, RecipeBodyRange, RecipeBodyIndexedWrite, RecipeBodyIndexedReturn, RecipeBodyIndex },
 };
 
@@ -1119,6 +1119,52 @@ func append_fit_case(source:const SourceBytes in S, nodes:const ExprNodes in N, 
 
 # Each arm is collected under its original bound declarations. Both arms
 # have an explicit end and no fallthrough into each other.
+# Bind the family in the definition's view. Method selection waits for the
+# caller's concrete type arguments.
+func append_body_family_call(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, work:const NameWork in L, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W,
+    expression:UInt64) -> bool
+    where {const owner S, const owner N, const owner B, const owner E, const owner L, owner I, owner W} {
+    val at <- ungrouped(nodes, writer.revision, writer.used, expression);
+    ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    if (inspect_invocation(nodes, writer.revision, writer.used, at, call) != OrdinaryInvocation ||
+        call.callee >= writer.used) return false;
+    val family <- names[call.callee].declaration;
+    if (family >= writer.used) return false;
+    val module <- writer.module;
+    val identity <- family;
+    if (names[call.callee].kind == ordinary_selection()) {
+        if (selected[family:AstRow].kind != callable_export() ||
+            !direct_source_using(nodes, selected[family:AstRow].selection_site, writer.used, writer.revision)) return false;
+        module <- selected[family:AstRow].origin_module;
+        (identity <- selected[family:AstRow].identity):void
+    } else { if (names[call.callee].kind != callable_binding()) return false };
+    ref argument = make UInt64 { no_node() };
+    if (!first_sequence_entry(nodes, writer.revision, writer.used, call.arguments, ArgumentSequence, argument))
+        return false;
+    val header <- writer.next;
+    if (!append_recipe(interfaces, writer, at, syntax_first(nodes, writer.used, at),
+        syntax_past(nodes, writer.used, at), make RecipeBodyFamilyCall {
+            module <- module; family <- identity; arity <- 0:UInt64
+        })) return false;
+    val arity <- 0:UInt64;
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    for (unused in 0:UInt64 .. writer.used) {
+        if (argument == no_node()) {
+            interfaces[header:InterfaceRow].payload <- make RecipeBodyFamilyCall {
+                module <- module; family <- identity; arity <- arity
+            };
+            return true
+        };
+        if (checked_ref_argument(nodes, argument) ||
+            inspect_sequence_entry(nodes, writer.revision, writer.used, argument, entry) != ArgumentSequence ||
+            !append_body_operand(source, nodes, names, work, interfaces, writer, entry.item)) return false;
+        arity <- arity + 1:UInt64;
+        (argument <- work[argument].next):void
+    };
+    return false
+}
+
 func append_body_case(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, work:const NameWork in L,
     imported:const ModuleInterfaces in G, spellings:const SourceBytes in G, interfaces:ModuleInterfaces in I, writer:RecipeWriter in W,
@@ -1150,7 +1196,8 @@ func append_body_case(source:const SourceBytes in S, nodes:const ExprNodes in N,
         binding.owner_name >= writer.used || names[binding.owner_name].kind != owner_binding()) return false;
     return append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyCase { concrete <- concrete }) &&
         (append_body_operand(source, nodes, names, work, interfaces, writer, choice.subject) ||
-         (!concrete && append_body_nominal_selection(source, nodes, names, work, interfaces, writer, choice.subject))) &&
+         (!concrete && (append_body_nominal_selection(source, nodes, names, work, interfaces, writer, choice.subject) ||
+            append_body_family_call(source, nodes, names, selected, work, interfaces, writer, choice.subject)))) &&
         append_body_block(source, nodes, names, selected, work, imported, spellings, interfaces, writer, unmatched_body, depth + 1:UInt64) &&
         append_recipe(interfaces, writer, reference_pattern, 0:UInt64, 0:UInt64, make RecipeBodyRefArm {
             binding <- reference_pattern; owner_role <- names[binding.owner_name].declaration; readonly <- binding.readonly

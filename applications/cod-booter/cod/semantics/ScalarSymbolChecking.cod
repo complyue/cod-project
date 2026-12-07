@@ -15,7 +15,7 @@ using "./../graph/ModuleExportStorage.cod" {
 using "./NameResolution.cod" { NameBindings, NameWork, enclosing_callable, shallow_spare_call };
 using "./OperandChecking.cod" { OperandFacts, CallOwners, scopes_may_share_owner };
 using "./NativeDeclarations.cod" {
-    SuppliedViews, SuppliedView { ScalarSymbolRead, ScalarSymbolInstallation, ImportedOrdinaryValueCall, ManagedClaimFamilies, PreparedFixedConstruction, PreparedArrayConstruction }, prepared_native_scalars_only,
+    SuppliedViews, SuppliedView { ScalarSymbolRead, ScalarSymbolInstallation, ImportedOrdinaryValueCall, BoundGenericCall, ManagedClaimFamilies, PreparedFixedConstruction, PreparedArrayConstruction }, prepared_native_scalars_only,
 };
 using "./CompletionChecking.cod" {
     CompletionSites, can_continue, checked_route, CheckedRoute { OpenCheckedRoute },
@@ -262,6 +262,7 @@ func imported_scalar_requirement_header(work:const NameWork in W, views:const Su
     if (at < views.size) {
         case views[at] of {
             ImportedOrdinaryValueCall { val family <-, } -> { return family };
+            BoundGenericCall { val header <-, } -> { return header };
             _ -> {}
         }
     };
@@ -558,7 +559,7 @@ func check_scalar_family(nodes:const ExprNodes in N, names:const NameBindings in
     val direct <- false;
     val caller <- no_node();
     for (at in 0:UInt64 .. root) {
-        if (sites[at].event != skipped_operand()) {
+        if (facts[at].scalar_recipe_call || sites[at].event != skipped_operand()) {
             direct <- case views[at] of {
                 ScalarSymbolRead { val contract <-, } ->
                     same_path_policy(policy_module, policy_symbol, home, contract.module, contract.identity);
@@ -566,13 +567,19 @@ func check_scalar_family(nodes:const ExprNodes in N, names:const NameBindings in
             };
             header <- scalar_call_header(work, facts, views, at);
             definition <- effect_call_definition(nodes, names, views, facts, scopes, roles, at, root, revision);
-            family <- no_node();
-            if ((definition < root || header < count) && invocation_reached(nodes, sites, at, used, revision)) {
+            family <- if (facts[at].scalar_family < root) { (facts[at].scalar_family) } else {
+                case views[at] of {
+                    BoundGenericCall { val local_definition <-, } -> local_definition;
+                    _ -> no_node()
+                }
+            };
+            if ((family < root || definition < root || header < count) &&
+                (facts[at].scalar_recipe_call || invocation_reached(nodes, sites, at, used, revision))) {
                 if (header < count && requires_scalar(interfaces, count, header, policy_module, policy_symbol)) {
                     (direct <- true):void
                 };
                 if (definition < root) { (family <- names[definition].declaration):void }
-            };
+            } else { (family <- no_node()):void };
             if (direct || family < root) {
                 caller <- enclosing_callable(nodes, names, names[at].scope);
                 uses[at].caller <- caller;
@@ -654,7 +661,7 @@ export func check_scalar_requirements(nodes:const ExprNodes in N, names:const Na
     val length <- 0:UInt64;
     val activated <- 0:UInt64;
     for (at in 0:UInt64 .. root) {
-        if (sites[at].event != skipped_operand()) {
+        if (facts[at].scalar_recipe_call || sites[at].event != skipped_operand()) {
             if (activated_manager(views, sites, at) != no_node()) {
                 (activated <- activated + 1:UInt64):void
             };
@@ -667,7 +674,7 @@ export func check_scalar_requirements(nodes:const ExprNodes in N, names:const Na
             };
             header <- scalar_call_header(work, facts, views, at);
             if (header < count && interfaces[header:InterfaceRow].scalar_needs_count != 0:UInt64 &&
-                invocation_reached(nodes, sites, at, used, revision)) {
+                (facts[at].scalar_recipe_call || invocation_reached(nodes, sites, at, used, revision))) {
                 first <- interfaces[header:InterfaceRow].scalar_needs_first;
                 length <- interfaces[header:InterfaceRow].scalar_needs_count;
                 if (first >= count || length > count - first) return at;

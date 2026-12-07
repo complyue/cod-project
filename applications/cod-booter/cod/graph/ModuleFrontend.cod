@@ -835,7 +835,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
 export proc analyze_bound_operands(source:const SourceBytes in S, nodes:const ExprNodes in N,
                                    selected:const SelectedExports in X, bindings:const NameBindings in Y,
                                    work:NameWork in W, interfaces:const ModuleInterfaces in I, interface_count:UInt64,
-                                   local:const ModuleInterfaces in J, local_count:UInt64,
+                                   local:ModuleInterfaces in J, local_count:UInt64,
                                    spellings:const SourceBytes in I, spelling_used:UInt64,
                                    module:UInt64, facts:OperandFacts in F,
                                    owners:CallOwners in O, views:const SuppliedViews in H,
@@ -847,7 +847,7 @@ export proc analyze_bound_operands(source:const SourceBytes in S, nodes:const Ex
                                    counts:GenericObjectCounts in P, method_base:UInt64,
                                    ref var omitted_void:OmittedVoidNeeds in U,
                                    result:ModuleBindingResult in R) -> bool
-    where {const owner S, const owner N, const owner X, const owner Y, owner W, const owner I, const owner J,
+    where {const owner S, const owner N, const owner X, const owner Y, owner W, const owner I, owner J,
            owner F, owner O, const owner H, const owner M, const owner G, owner P, owner U, owner R} {
     val declaration <- first_extended_declaration(nodes, work, result.frontend.tree, true);
     if (declaration != no_node()) {
