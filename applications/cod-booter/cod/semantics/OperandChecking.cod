@@ -14936,7 +14936,7 @@ func generic_call_signature(interfaces:const ModuleInterfaces in I, header:UInt6
     signature:GenericCallSignature in S) -> bool where {const owner I, owner S} {
     case interfaces[header:InterfaceRow].payload of {
         GenericCallable { val parameters <-, val constructor_of <-, val method_exit <-, val function_form <-, } -> {
-            if (parameters == 0:UInt64 || constructor_of != no_node()) return false;
+            if (constructor_of != no_node()) return false;
             signature.count <- parameters;
             signature.function_form <- function_form;
             (signature.exit <- method_exit):void
@@ -16370,7 +16370,7 @@ func prepare_object_generic_keys(published:UInt64,
             first <- requests[call].first;
             arity <- requests[call].arity;
             argument_first <- requests[call].argument_first;
-            if (first == 0:UInt64 || arity == 0:UInt64 || argument_first > arguments.size ||
+            if (first == 0:UInt64 || argument_first > arguments.size ||
                 arity > arguments.size - argument_first) return no_node();
             key.interface_row <- first - 1:UInt64 + (if (requests[call].local) { published } else { 0:UInt64 });
             # Build a candidate in the unused tail. A lookup hit leaves that tail
