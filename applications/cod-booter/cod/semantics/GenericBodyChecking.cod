@@ -1310,14 +1310,25 @@ export func recipe_argument_bit(formal:UInt64) -> UInt64 {
 }
 
 enum NestedCallResult:UInt8 {
-    VoidCallResult, WordCallResult, BooleanCallResult, NullableScalarCallResult, DiscardedCallResult,
+    VoidCallResult, WordCallResult, BooleanCallResult, NullableCallResult, DiscardedCallResult,
+}
+
+func read_closed_product_term(rows:const ModuleInterfaces in I, members:const ConcreteMembers in M,
+    past:UInt64, term:UInt64, scope:const ClosedTypeScope in S, target:TypeKey in T) -> bool
+    where {const owner I, const owner M, const owner S, owner T} {
+    ref matched_past = make UInt64 { no_node() };
+    val member <- selected_generic_member(rows, scope.parameters, past, term, members.products, members.arrays,
+        members.arguments, scope.arguments, scope.arity, scope.published, false, matched_past);
+    if (member == no_node()) return false;
+    store_type_key(target, ConcreteProductType, 0:UInt8, 0:UInt8, 0:UInt64, member);
+    return true
 }
 
 func read_nested_result(rows:const ModuleInterfaces in I, members:const ConcreteMembers in M,
     body:UInt64, scope:const ClosedTypeScope in S, expected:NestedCallResult, result:PromiseValue in R,
     promised_owner:UInt64 in P) -> bool where {const owner I, const owner M, const owner S, owner R, owner P} {
     if (scope.parameters >= body) return false;
-    val pointer <- expected == (NullableScalarCallResult:NestedCallResult);
+    val pointer <- expected == (NullableCallResult:NestedCallResult);
     val kind <- builtin_void();
     for (row in scope.parameters .. body - 1:UInt64) {
         case rows[row:InterfaceRow].payload of {
@@ -1341,7 +1352,8 @@ func read_nested_result(rows:const ModuleInterfaces in I, members:const Concrete
                 if (!pointer) return false;
                 result.target.type_kind <- builtin_bool();
                 return compare_closed_type(rows, body, members.products, members.arrays, members.arguments,
-                    result.target, row + 1:UInt64, 0:UInt64, scope) != no_node()
+                    result.target, row + 1:UInt64, 0:UInt64, scope) != no_node() ||
+                    read_closed_product_term(rows, members, body, row + 1:UInt64, scope, result.target)
             };
             _ -> {}
         }
@@ -1389,8 +1401,6 @@ func record_nested_arguments(rows:const ModuleInterfaces in I, signature:const M
     val owner <- no_node();
     val actual_owner <- no_node();
     val explicit_null <- false;
-    val null_member <- no_node();
-    ref matched_past = make UInt64 { no_node() };
     val bit <- 0:UInt64;
     val locator <- false;
     val receives_view <- false;
@@ -1405,12 +1415,9 @@ func record_nested_arguments(rows:const ModuleInterfaces in I, signature:const M
                     operands[formal].mode == PointerFormal && actuals[formal].role != no_node();
                 actual_owner <- actuals[formal].owner_formal;
                 if (explicit_null) {
-                    if (mode != PointerFormal || owner_role == no_node()) return false;
-                    null_member <- selected_generic_member(signature, scope.parameters, site.nested_body, row + 1:UInt64,
-                        members.products, members.arrays, members.arguments, scope.arguments, scope.arity,
-                        scope.published, false, matched_past);
-                    if (null_member == no_node()) return false;
-                    store_type_key(operands[formal].target, ConcreteProductType, 0:UInt8, 0:UInt8, 0:UInt64, null_member);
+                    if (mode != PointerFormal || owner_role == no_node() ||
+                        !read_closed_product_term(signature, members, site.nested_body, row + 1:UInt64,
+                            scope, operands[formal].target)) return false;
                     (actual_owner <- owner_formal(values, cursor.formals, actuals[formal].role)):void
                 } else {
                     if (compare_closed_type(signature, site.nested_body, members.products, members.arrays, members.arguments,
@@ -1471,8 +1478,11 @@ func record_nested_arguments(rows:const ModuleInterfaces in I, signature:const M
     if (formal != actuals.size || (promised_owner != no_node() && result_owner == no_node()) ||
         check_family_promises(signature, signature_count, signature[(site.nested_first - 1:UInt64):InterfaceRow].defining_module,
             site.first_promise, members, operands, result, true, false) != (PromiseSatisfied:PromiseCheck)) return false;
-    store_scalar_body_value(output, result.target.type_kind, result.mode, result.owner,
-        result_owner, result.readonly, cursor.values, cursor.values);
+    store_body_result_place(output, result.mode, result.owner, result_owner, result.readonly, cursor.values, cursor.values);
+    output.category <- result.target.category;
+    output.type_kind <- result.target.type_kind;
+    output.module <- result.target.module;
+    (output.identity <- result.target.identity):void;
     return true
 }
 
@@ -1597,7 +1607,7 @@ func finish_body_case(rows:const ModuleInterfaces in I, type_interfaces:const Mo
         if (concrete || !read_body_reference_element(rows, members, values, cursor, operations, subject)) return false
     } else { if (nested) {
         if (concrete || !read_nested_call(rows, type_interfaces, type_work, members, values, cursor, managed, operations,
-            NullableScalarCallResult:NestedCallResult, subject)) return false
+            NullableCallResult:NestedCallResult, subject)) return false
     } else { if (call) {
         if (concrete || !read_body_family_call(rows, type_interfaces, members, values, cursor, operations, subject)) return false
     } else { if (stored) {
@@ -1847,10 +1857,11 @@ func supported_array_element(value:const BodyValue in V) -> bool where {const ow
         (value.category == BitsNominal && kind == sum_type())
 }
 
-func register_pointer_local(rows:const ModuleInterfaces in I, imported:const ModuleInterfaces in J, members:const ConcreteMembers in M,
-    values:BodyValues in V, cursor:BodyCursor in C, operations:GenericBodyOperations in P,
+func register_pointer_local(rows:const ModuleInterfaces in I, imported:const ModuleInterfaces in J,
+    type_work:const NameWork in H, members:const ConcreteMembers in M, values:BodyValues in V, cursor:BodyCursor in C,
+    managed:const GenericRecipeSites in D, operations:GenericBodyOperations in P,
     input:BodyValue in B, binding:UInt64, role:UInt64, readonly:bool) -> bool
-    where {const owner I, const owner J, const owner M, owner V, owner C, owner P, owner B} {
+    where {const owner I, const owner J, const owner H, const owner M, owner V, owner C, const owner D, owner P, owner B} {
     val output <- cursor.values;
     val controller <- owner_formal(values, cursor.formals, role);
     if (output >= values.size || controller == no_node()) return false;
@@ -1874,8 +1885,15 @@ func register_pointer_local(rows:const ModuleInterfaces in I, imported:const Mod
     values[output].field_place <- false;
     values[output].raw_target <- (NotRaw:RawBodyTarget);
     cursor.next <- end;
-    if (!read_body_operand(rows, members.products, members.fields, values, cursor, true, false, input) ||
-        !can_bind_field(values[output], input)) return false;
+    if (end < cursor.past && (case rows[end:InterfaceRow].payload of { RecipeBodyNestedCall -> true; _ -> false })) {
+        # Keep the local's destination separate from the invocation temporaries.
+        cursor.values <- output + 1:UInt64;
+        if (!read_nested_call(rows, imported, type_work, members, values, cursor, managed, operations,
+            NullableCallResult:NestedCallResult, input)) return false
+    } else {
+        if (!read_body_operand(rows, members.products, members.fields, values, cursor, true, false, input)) return false
+    };
+    if (!can_bind_field(values[output], input)) return false;
     if (input.slot != no_node()) {
         if (!record_generic_store(members.fields, values[output], input, false, operations, cursor)) return false
     } else { if (cursor.emit_operations) {
@@ -3211,11 +3229,12 @@ func finish_body_call_return(rows:const ModuleInterfaces in I, imported:const Mo
     type_work:const NameWork in H, members:const ConcreteMembers in M, values:BodyValues in V, cursor:BodyCursor in C, managed:const GenericRecipeSites in D,
     operations:GenericBodyOperations in P, result:const BodyValue in R, input:BodyValue in B) -> bool
     where {const owner I, const owner J, const owner H, const owner M, owner V, owner C, const owner D, owner P, const owner R, owner B} {
-    if (result.raw_target != (NotRaw:RawBodyTarget) || result.category != ScalarType ||
-        (result.type_kind != builtin_u64() && result.type_kind != builtin_bool())) return false;
+    val scalar_result <- result.category == ScalarType && (result.type_kind == builtin_u64() || result.type_kind == builtin_bool());
+    if (result.raw_target != (NotRaw:RawBodyTarget) ||
+        (!scalar_result && (result.category != ConcreteProductType || result.mode != PointerFormal))) return false;
     val expected <- (WordCallResult:NestedCallResult);
     if (result.mode == PointerFormal) {
-        (expected <- (NullableScalarCallResult:NestedCallResult)):void
+        (expected <- (NullableCallResult:NestedCallResult)):void
     } else {
         if (result.mode != ValueFormal) return false;
         if (result.type_kind == builtin_bool()) { (expected <- (BooleanCallResult:NestedCallResult)):void }
@@ -3232,7 +3251,7 @@ func finish_body_call_return(rows:const ModuleInterfaces in I, imported:const Mo
     } else { if (!independent_nested_scalar(input)) { return false } };
     if (cursor.emit_operations) {
         if (cursor.operations >= operations.size) return false;
-        # A returned borrowed scalar already carries its checked owner's locator.
+        # A nested borrowed result already carries its checked owner's locator.
         operations[cursor.operations] <- make ReturnGenericWord {
             input <- make GenericWord { input <- input.slot; extent_part <- (NoExtentPart:RecipeExtentPart); literal <- 0:UInt64 }
         };
@@ -3334,8 +3353,8 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
     val retained_type_past <- no_node();
     val preceding_array <- no_node();
     val fresh <- no_node();
-    val word_loan <- result.category == ScalarType &&
-        (result.type_kind == builtin_u64() || result.type_kind == builtin_bool());
+    val word_loan <- (result.category == ScalarType && (result.type_kind == builtin_u64() || result.type_kind == builtin_bool())) ||
+        (result.mode == PointerFormal && result.category == ConcreteProductType);
     for (step in cursor.next .. cursor.past) {
         fresh <- preceding_array;
         preceding_array <- no_node();
@@ -3406,8 +3425,8 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
                 if (!register_raw_request(rows, type_interfaces, products, arrays, arguments, values, cursor, binding, role)) return false
             };
             RecipeBodyPointerLocal { val binding <-, val role <- owner_role, val readonly <-, } -> {
-                if (!register_pointer_local(rows, type_interfaces, members, values, cursor, operations, input, binding, role, readonly))
-                    return false
+                if (!register_pointer_local(rows, type_interfaces, type_work, members, values, cursor, managed, operations,
+                    input, binding, role, readonly)) return false
             };
             RecipeBodyLayoutReturn { val binding <-, val alignment <-, } -> {
                 if (!finish_layout_return(values, cursor, operations, result, binding, alignment)) return false

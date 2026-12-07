@@ -734,7 +734,8 @@ func append_body_pointer_local(source:const SourceBytes in S, nodes:const ExprNo
         return append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyPointerLocal {
             binding <- at; owner_role <- owner_role; readonly <- binding.readonly
         }) && append_type_recipe(nodes, names, selected, work, interfaces, writer, binding.target_type) &&
-            append_body_operand(source, nodes, names, work, interfaces, writer, initializer)
+            (append_body_operand(source, nodes, names, work, interfaces, writer, initializer) ||
+             append_body_family_call(source, nodes, names, selected, work, interfaces, writer, initializer))
     };
     ref null_role = make UInt64 { no_node() };
     if (!written_null_owner(nodes, names, writer, initializer, null_role) ||
