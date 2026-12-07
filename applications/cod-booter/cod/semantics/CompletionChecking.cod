@@ -10,7 +10,8 @@ using "./OperandChecking.cod" { array_bounds_checked, has_byte_place, has_local_
 using "./OperandChecking.cod" array_slot_loan;
 using "./OperandChecking.cod" bound_host_working_directory;
 using "./OperandChecking.cod" { selected_arithmetic_call, builtin_arithmetic_call };
-using "./OperandChecking.cod" requires_regional_owner;
+using "./OperandChecking.cod" { requires_regional_owner, text_placement_owner, string_kind,
+    OwnerRequirement { ManagedAllocator } };
 using "./../syntax/ParserStorage.cod" { AstRow, region_holder_access, region_placement_access, RegionHolderAccess { NotRegionHolder, WritableRegionHolder } };
 using "./../syntax/ParserStorage.cod" AssignmentSyntax { AugmentedPlaceTransfer };
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
@@ -1813,10 +1814,11 @@ func exception_initialization(constructions:const ExceptionConstructionFacts in 
         if (item == no_node()) return InitializedException:ExceptionInitialization;
         if (item >= construction) return InvalidExceptionInitializers:ExceptionInitialization;
         case constructions[item] of {
-            ExceptionFieldInitializer { val parent <- construction, val input <-, val next <-, } -> {
-                if (parent != construction || input >= item || (next != no_node() && next <= item))
+            ExceptionFieldInitializer { val parent <- construction, val assignment <-, val input <-, val next <-, } -> {
+                if (parent != construction || assignment >= item || input >= assignment ||
+                    (next != no_node() && next <= item))
                     return InvalidExceptionInitializers:ExceptionInitialization;
-                if (!can_continue(sites, input)) return AbruptExceptionInitializer:ExceptionInitialization;
+                if (!can_continue(sites, assignment)) return AbruptExceptionInitializer:ExceptionInitialization;
                 (item <- next):void
             };
             _ -> { return InvalidExceptionInitializers:ExceptionInitialization }
@@ -2331,7 +2333,9 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         };
         val regional <- managed || region_placement_access(nodes, owner_site) != NotRegionHolder ||
             inspect_region_construction(nodes, revision, used, owner_site, acquisition) ||
-            (generic && requires_regional_owner(facts, owner_site));
+            (generic && requires_regional_owner(facts, owner_site)) ||
+            (facts[at].kind == string_kind() && text_placement_owner(facts, owner_site) &&
+                facts[owner_site].owner_requirement == ManagedAllocator);
         val category <- if (regional) { region_capacity_identity() } else { out_of_memory_identity() };
         val allocation_diagnostic <- route_failure(nodes, names, links, facts, sites, at, used, revision,
             category, 0:UInt8, possible_failure());

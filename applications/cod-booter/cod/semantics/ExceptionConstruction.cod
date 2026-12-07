@@ -17,7 +17,7 @@ using "./ExceptionPayload.cod" { PayloadField, PayloadFields, PayloadSchema, fin
     read_payload_schema,
                                select_payload_field, unknown_exception_field };
 using "./OperandChecking.cod" {
-    OperandFacts, check_exception_scalar_initializer, unproved_operand, nullable_ptr, never_result,
+    OperandFacts, check_exception_scalar_initializer, check_exception_text_initializer, unproved_operand, nullable_ptr, never_result,
 };
 
 export data ExceptionConstructionResult { diagnostic:UInt8, node:UInt64, }
@@ -37,13 +37,13 @@ func reject(result:ExceptionConstructionResult in R, at:UInt64,
 
 func prepare_initializers(source:const SourceBytes in S, nodes:const ExprNodes in N,
     names:const NameBindings in B,
-                          work:const NameWork in W, arguments:const OperandFacts in A,
+                          work:const NameWork in W, arguments:OperandFacts in A,
                               field_names:const SourceBytes in P,
                           fields:const PayloadFields in F,
                               plans:ExceptionConstructionFacts in C,
-                          type:const ExceptionType in T, site:UInt64, requested:UInt64, tail:UInt64, revision:UInt64,
+                          type:const ExceptionType in T, site:UInt64, requested:UInt64, tail:UInt64, used:UInt64, revision:UInt64,
                               result:ExceptionConstructionResult in R)
-    -> bool where {const owner S, const owner N, const owner B, const owner W, const owner A,
+    -> bool where {const owner S, const owner N, const owner B, const owner W, owner A,
         const owner P,
                    const owner F, owner C, const owner T, owner R} {
     val item <- no_node();
@@ -75,8 +75,7 @@ func prepare_initializers(source:const SourceBytes in S, nodes:const ExprNodes i
         };
         if (inspect_sequence_entry(nodes, revision, site, item, entry) != BlockSequence ||
             inspect_assignment(nodes, revision, item, entry.item, assignment) != FieldTransfer ||
-            names[assignment.destination].kind != record_initializer_label() ||
-                names[entry.item].kind != 0:UInt8)
+            names[assignment.destination].kind != record_initializer_label())
             return reject(result, item, unsupported_constructed_exception());
         field <- select_payload_field(source, syntax_first(nodes, site, assignment.destination),
             syntax_past(nodes, site, assignment.destination),
@@ -88,17 +87,21 @@ func prepare_initializers(source:const SourceBytes in S, nodes:const ExprNodes i
                 repeated_const_exception_initialization());
         kind <- fields[field].value_type.kind;
         input <- assignment.input;
-        if (kind == builtin_string())
-            return reject(result, assignment.destination, unsupported_constructed_exception());
         if (arguments[input].kind == never_result()) {
             (abrupt <- true):void;
         } else {
             if (binds_local_storage(nodes, assignment.input))
                 return reject(result, assignment.input, unproved_operand());
-            diagnostic <- check_exception_scalar_initializer(arguments, input, fields[field].value_type);
-            if (diagnostic != 0:UInt8) return reject(result, assignment.input, diagnostic);
-            if (arguments[assignment.input].reception == nullable_ptr()) {
-                (plans[assignment.input] <- make ExceptionInitializerTargetRead {}):void
+            if (kind == builtin_string()) {
+                diagnostic <- check_exception_text_initializer(nodes, names, work, arguments, site,
+                    entry.item, assignment.destination, input, used, revision);
+                if (diagnostic != 0:UInt8) return reject(result, entry.item, diagnostic)
+            } else {
+                diagnostic <- check_exception_scalar_initializer(arguments, input, fields[field].value_type);
+                if (diagnostic != 0:UInt8) return reject(result, input, diagnostic);
+                if (arguments[input].reception == nullable_ptr()) {
+                    (plans[input] <- make ExceptionInitializerTargetRead {}):void
+                }
             };
         };
         if (!initialized[field]) {
@@ -109,7 +112,7 @@ func prepare_initializers(source:const SourceBytes in S, nodes:const ExprNodes i
         if (item != tail && (next <= item || next > tail))
             return reject(result, item, unsupported_constructed_exception());
         plans[item] <- make ExceptionFieldInitializer {
-            construction <- site; field <- field; input <- assignment.input; next <- next
+            construction <- site; field <- field; assignment <- entry.item; input <- input; next <- next
         };
         (item <- next):void;
     };
@@ -123,13 +126,13 @@ export proc check_exception_construction(source:const SourceBytes in S, nodes:co
                                                  aggregates:const AggregateFacts in G,
                                          spellings:const SourceBytes in P, spelling_used:UInt64,
                                          interfaces:const ModuleInterfaces in I, published:UInt64,
-                                         arguments:const OperandFacts in A,
+                                         arguments:OperandFacts in A,
                                              plans:ExceptionConstructionFacts in C, site:UInt64,
                                          module:UInt64, used:UInt64, revision:UInt64,
                                              result:ExceptionConstructionResult in R)
     -> bool where {const owner S, const owner N, const owner B, const owner W, const owner E,
         const owner G,
-                   const owner P, const owner I, const owner A, owner C, owner R} {
+                   const owner P, const owner I, owner A, owner C, owner R} {
     ref syntax = make NamedThrowSites { requested <- no_node(); fields <- no_node(); cause <-
         no_node(); };
     ref type = make ExceptionType { defining_module <- 0:UInt64; declaration <- no_node(); checked <-
@@ -158,8 +161,8 @@ export proc check_exception_construction(source:const SourceBytes in S, nodes:co
     if (schema.imported_header == no_node())
         return prepare_initializers(source, nodes, names, work, arguments, source, fields,
             plans,
-                                    type, site, syntax.requested, syntax.fields, revision, result);
+                                    type, site, syntax.requested, syntax.fields, used, revision, result);
     return prepare_initializers(source, nodes, names, work, arguments, spellings, fields,
         plans,
-                                type, site, syntax.requested, syntax.fields, revision, result)
+                                type, site, syntax.requested, syntax.fields, used, revision, result)
 }

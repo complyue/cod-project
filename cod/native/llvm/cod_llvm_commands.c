@@ -376,19 +376,24 @@ static bool cod_llvm_construct_exception(cod_llvm_construction *state, cod_llvm_
       cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, owner, state->word, ""));
       return true;
     }
+    case COD_LLVM_EXCEPTION_STORAGE:
     case COD_LLVM_EXCEPTION_ROOT: {
-      if (!state->owned_outcomes) return false;
-      if (b >= slots || !c || c > COD_LANG_EXCEPTION_REGION_DEFAULT || d) return false;
+      if (!state->owned_outcomes || b >= slots || d) return false;
+      const bool root_requested = command.opcode == COD_LLVM_EXCEPTION_ROOT;
+      if (root_requested ? (!c || c > COD_LANG_EXCEPTION_REGION_DEFAULT) : c != 0) return false;
       cod_llvm_supply_exception_site(state);
       LLVMTypeRef owner_types[] = {state->pointer};
       LLVMValueRef owner_args[] = {cod_llvm_read_address(state, b)};
       LLVMValueRef storage = cod_llvm_runtime_call(state, "cod_lang_exception_storage",
           state->pointer, owner_types, owner_args, 1);
-      LLVMTypeRef address_types[] = {state->pointer, state->word, state->word};
-      LLVMValueRef address_args[] = {storage, cod_llvm_word(state, 0), cod_llvm_word(state, c)};
-      LLVMValueRef root = cod_llvm_runtime_call(state, "cod_lang_region_address",
-          state->pointer, address_types, address_args, 3);
-      cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, root, state->word, ""));
+      LLVMValueRef address = storage;
+      if (root_requested) {
+        LLVMTypeRef address_types[] = {state->pointer, state->word, state->word};
+        LLVMValueRef address_args[] = {storage, cod_llvm_word(state, 0), cod_llvm_word(state, c)};
+        address = cod_llvm_runtime_call(state, "cod_lang_region_address",
+            state->pointer, address_types, address_args, 3);
+      }
+      cod_llvm_write_word(state, a, LLVMBuildPtrToInt(builder, address, state->word, ""));
       return true;
     }
     case COD_LLVM_EXCEPTION_STORE:
@@ -1845,6 +1850,7 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
     }
     case COD_LLVM_EXCEPTION_ACQUIRE:
     case COD_LLVM_EXCEPTION_ROOT:
+    case COD_LLVM_EXCEPTION_STORAGE:
     case COD_LLVM_EXCEPTION_LOAD:
     case COD_LLVM_EXCEPTION_STORE:
     case COD_LLVM_EXCEPTION_MOVE:
@@ -2365,7 +2371,7 @@ static bool cod_llvm_measure_units(const cod_llvm_command_unit *units, size_t co
         arguments = 0;
       }
       if (command.opcode == COD_LLVM_EXCEPTION_ACQUIRE || command.opcode == COD_LLVM_EXCEPTION_ROOT ||
-          command.opcode == COD_LLVM_DEFER_AGGREGATE)
+          command.opcode == COD_LLVM_EXCEPTION_STORAGE || command.opcode == COD_LLVM_DEFER_AGGREGATE)
         limits->owned_outcomes = true;
       if (command.opcode == COD_LLVM_EXCEPTION_NAME) {
         if (++limits->exception_names > PTRDIFF_MAX / sizeof(cod_llvm_exception_name)) return false;

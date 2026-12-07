@@ -521,6 +521,13 @@ func set_writable_text_place(facts:OperandFacts in F, at:UInt64, enabled:bool) -
     (facts[at].text_checks <- with_operand_flag(facts[at].text_checks, 65536:UInt64, enabled)):void
 }
 
+# A String destination formal can receive a lexical or fixed regional place.
+export func text_placement_owner(facts:const OperandFacts in F, at:UInt64) -> bool
+    where {const owner F} {
+    return facts[at].text_checks / 262144:UInt64 % 2:UInt64 != 0:UInt64
+}
+
+
 export func checks_text_assertion(facts:const OperandFacts in F, at:UInt64) -> bool where {const owner F} {
     return (facts[at].text_checks / 131072:UInt64) % 2:UInt64 != 0:UInt64
 }
@@ -1690,7 +1697,11 @@ func check_formal(nodes:const ExprNodes in N, names:const NameBindings in B, lin
         };
         if (reception == nullable_ptr()) { (facts[formal].selection <- formal):void; } else {};
         facts[formal].target_readonly <- if (place) { 1:UInt8 } else { readonly };
-        if (place) { set_writable_text_place(facts, formal, true); };
+        if (place) {
+            set_writable_text_place(facts, formal, true);
+            facts[owner_site].text_checks <- with_operand_flag(facts[owner_site].text_checks, 262144:UInt64, true);
+            require_owner(facts, owner_site, OwnerPlacement:OwnerRequirement)
+        };
         if (borrowed_kind == c_string_kind()) { set_operand_text_nul(facts, formal, (nul_absent():UInt64)); };
         return 0:UInt8;
     } else {};
@@ -3122,9 +3133,13 @@ func check_text_construction(nodes:const ExprNodes in N, names:const NameBinding
     if (owner_constraint_syntax(nodes, owner_site) == ReadonlyOwnerConstraint)
         return readonly_owner_argument();
     facts[at].allocation_owner <- owner_site;
-    if (!regional) { require_owner(facts, owner_site, (LexicalAllocator:OwnerRequirement)) };
+    val placed <- text_placement_owner(facts, owner_site) && facts[source].kind != source_builder_loan();
+    if (!regional) {
+        require_owner(facts, owner_site, if (placed) { ManagedAllocator:OwnerRequirement }
+            else { LexicalAllocator:OwnerRequirement })
+    };
     if (facts[source].kind == never_result()) { set_result(facts, at, never_result()); return 0:UInt8; };
-    if (regional) {
+    if (regional || placed) {
         if (!immutable_text_kind(facts[source].kind)) return string_operand_required();
         val diagnostic <- readable_text_piece(facts, source);
         if (diagnostic != 0:UInt8) return diagnostic
@@ -3434,25 +3449,36 @@ func check_transfer_signatures(nodes:const ExprNodes in N, links:const NameWork 
     return invalid_operand_tree();
 }
 
-func check_transfer_call(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
-                         facts:OperandFacts in F, owners:CallOwners in O, at:UInt64, destination:UInt64, input:UInt64, initializing:bool, used:UInt64, revision:UInt64) -> UInt8
-    where {const owner N, const owner B, const owner L, owner F, owner O} {
+func select_text_transfer(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    facts:const OperandFacts in F, at:UInt64, destination:UInt64, input:UInt64, initializing:bool,
+    definition:UInt64 in D, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner B, const owner L, const owner F, owner D} {
     if (names[at].kind != callable_binding()) return unproved_text_policy();
     if (facts[destination].kind == product_kind() &&
         (facts[destination].target_readonly != 0:UInt8 || facts[destination].reception != borrowed_ref()))
         return expected_writable_place();
     if (!immutable_text_kind(facts[input].kind)) return string_operand_required();
     val family <- names[at].declaration;
-    val definition <- no_node();
     val diagnostic <- select_transfer(nodes, links, facts, destination, input, family, definition, used, revision);
     if (diagnostic != 0:UInt8) return diagnostic;
     val place <- binary_formals(nodes, links, definition, revision, used);
-    val text <- links[place].next;
     ref place_contract = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal; };
     if (initializing && (inspect_formal(nodes, revision, used, place, place_contract) != OrdinaryFormal ||
         place_contract.mode != InitializingPlaceFormal)) return text_place_needs_initializer();
     if (!is_function(nodes, definition) && is_function(nodes, enclosing_callable(nodes, names, names[at].scope)))
         return procedure_call_in_function();
+    return 0:UInt8
+}
+
+func check_transfer_call(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+                         facts:OperandFacts in F, owners:CallOwners in O, at:UInt64, destination:UInt64, input:UInt64, initializing:bool, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner B, const owner L, owner F, owner O} {
+    val definition <- no_node();
+    val diagnostic <- select_text_transfer(nodes, names, links, facts, at, destination, input, initializing,
+        definition, used, revision);
+    if (diagnostic != 0:UInt8) return diagnostic;
+    val place <- binary_formals(nodes, links, definition, revision, used);
+    val text <- links[place].next;
     val place_owner <- facts[destination].owner;
     diagnostic <- record_owner_argument(nodes, facts, owners, place, place_owner, at, at);
     if (diagnostic != 0:UInt8) return diagnostic;
@@ -3461,6 +3487,36 @@ func check_transfer_call(nodes:const ExprNodes in N, names:const NameBindings in
     set_fact(facts, at, void_result(), 0:UInt8, place_owner, 0:UInt64, 0:UInt8);
     facts[at].call_definition <- definition;
     return 0:UInt8;
+}
+
+# The fresh exception storage belongs to the throw site, not to an enclosing
+# lexical owner. The late initializer check supplies this view explicitly.
+export func check_exception_text_initializer(nodes:const ExprNodes in N, names:const NameBindings in B,
+    links:const NameWork in L, facts:OperandFacts in F, construction:UInt64, at:UInt64,
+    destination:UInt64, input:UInt64, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner B, const owner L, owner F} {
+    val readable <- readable_text_piece(facts, input);
+    if (readable != 0:UInt8) return readable;
+    set_fact(facts, destination, string_kind(), borrowed_ref(), construction, 0:UInt64, 0:UInt8);
+    set_writable_text_place(facts, destination, true);
+    val definition <- no_node();
+    val diagnostic <- select_text_transfer(nodes, names, links, facts, at, destination, input, true,
+        definition, used, revision);
+    if (diagnostic != 0:UInt8) return diagnostic;
+    val place <- binary_formals(nodes, links, definition, revision, used);
+    val text <- links[place].next;
+    val placement <- facts[place].owner;
+    val source_owner <- facts[text].owner;
+    if (facts[place].passes_owner == 0:UInt8 || source_owner == placement ||
+        facts[placement].owner_requirement == (LexicalAllocator:OwnerRequirement) ||
+        facts[source_owner].owner_requirement != (NoOwnerRequirement:OwnerRequirement))
+        return unproved_transfer_owner();
+    diagnostic <- check_owner_access(nodes, facts[input].owner,
+        owner_constraint_syntax(nodes, source_owner) != ReadonlyOwnerConstraint);
+    if (diagnostic != 0:UInt8) return diagnostic;
+    set_fact(facts, at, void_result(), 0:UInt8, construction, 0:UInt64, 0:UInt8);
+    facts[at].call_definition <- definition;
+    return 0:UInt8
 }
 
 func record_field_binding(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
@@ -3630,7 +3686,11 @@ func check_caught_field(nodes:const ExprNodes in N, names:const NameBindings in 
             if (names[name].declaration != binding ||
                 facts[receiver].identity_module != nominal.defining_module ||
                 facts[receiver].identity != nominal.declaration) return unknown_exception_field();
-            if (value_type.kind == builtin_string()) return unknown_exception_field();
+            if (value_type.kind == builtin_string()) {
+                set_fact(facts, at, string_kind(), borrowed_ref(), binding, 0:UInt64, 0:UInt8);
+                facts[at].target_readonly <- 1:UInt8;
+                return 0:UInt8
+            };
             if (value_type.kind == builtin_u32() && !source_only) return unsupported_narrow_execution();
             if (value_type.kind == enum_type()) {
                 set_fact(facts, at, scalar_enum(), independent_value(), no_node(), value_type.identity, 0:UInt8);

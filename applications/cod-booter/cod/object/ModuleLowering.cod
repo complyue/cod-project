@@ -156,6 +156,7 @@ using "./ExceptionObjectLayout.cod" {
     ExceptionObjectLayout, describe_native_failure,
     ObjectExceptionOperation {
         NoObjectExceptionOperation, ObjectExceptionRaise, ObjectExceptionWrite, ObjectExceptionRead, ObjectExceptionPlace,
+        ObjectExceptionTextWrite, ObjectExceptionTextRead,
         ObjectExceptionReceiver, ObjectExceptionCatch
     },
 };
@@ -219,7 +220,7 @@ using "./NativeCommands.cod" {
     region_reserve, region_address, region_release, region_locator, region_extent_alignment,
     current_manager, install_manager, restore_manager,
     require_initialized_place, copy_completion, source_site, here_entry, invoke_here, pending_target, call_target,
-    acquire_exception, exception_root, store_exception_field, load_exception_field, move_exception, release_exception,
+    acquire_exception, exception_root, exception_storage, store_exception_field, load_exception_field, move_exception, release_exception,
     pending_exception_owner, call_exception_owner, exception_name, native_argument, native_call, invalid_native_category,
     native_construct, native_destroy, native_failure_payload, advance_bytes, load_byte, store_byte, native_here_call,
     native_entry, native_entry_parameter, unreachable_block, acquire_deferred_aggregate, retain_deferred_failure,
@@ -2412,8 +2413,18 @@ func lower_transfer_call(nodes:const ExprNodes in N, names:const NameBindings in
     val input_chain <- facts[input].owner_chain;
     if (place_chain != no_node()) { prepare_call_owner(nodes, facts, code, plan, state, at) };
     if (input_chain != no_node()) { prepare_call_owner(nodes, facts, code, plan, state, input) };
-    pass_prepared_operand(code, plan, place, place_chain);
-    pass_prepared_operand(code, plan, slot(input), input_chain);
+    invoke_text_transfer(facts, code, plan, state, at, place, input,
+        if (place_chain == no_node()) { no_node() } else { slot(place_chain) },
+        if (input_chain == no_node()) { no_node() } else { slot(input_chain) })
+}
+
+func invoke_text_transfer(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
+    state:LoweringState in R, at:UInt64, place:UInt64, input:UInt64, place_chain:UInt64, input_chain:UInt64)
+    -> void where {const owner F, owner C, owner P, owner R} {
+    emit(code, plan, pass_argument(), place, 0:UInt64);
+    if (place_chain != no_node()) { emit(code, plan, pass_argument(), place_chain, 0:UInt64) };
+    emit(code, plan, pass_argument(), slot(input), 0:UInt64);
+    if (input_chain != no_node()) { emit(code, plan, pass_argument(), input_chain, 0:UInt64) };
     command(code, plan, invoke_function(), plan.function_base + facts[at].call_definition, slot(at), call_category(), call_site());
     propagate_invocation_failure(code, plan, state, slot(at), no_node());
 }
@@ -2641,9 +2652,20 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
         lower_transfer_call(nodes, names, links, interfaces, facts, sites, code, plan, state, at, slot(place), input);
         return;
     };
+    val text_place <- has_writable_text_place(facts, place);
+    val place_owner <- facts[place].owner;
+    if (text_place) { retain_storage_address(facts, code, plan, state, place_owner, slot(place)) };
     lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
     if (!state.live || plan.diagnostic != 0:UInt8) return;
-    storage_operation(code, plan, store_target(), slot(place), slot(input), text_place_reservation(nodes, names, place, state.syntax_revision, state.syntax_used), place);
+    val stored <- slot(input);
+    if (text_place) {
+        resolve_storage_address(facts, code, plan, state, place_owner, slot(place), 8:UInt64);
+        stored <- new_slot(plan);
+        emit(code, plan, copy_word(), stored, slot(input));
+        retain_storage_address(facts, code, plan, state, place_owner, stored)
+    };
+    storage_operation(code, plan, store_target(), slot(place), stored,
+        text_place_reservation(nodes, names, place, state.syntax_revision, state.syntax_used), place);
     emit(code, plan, copy_word(), slot(at), slot(input));
 }
 
@@ -8190,19 +8212,37 @@ func lower_construction(nodes:const ExprNodes in N, names:const NameBindings in 
         val text_input <- argument.item;
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, text_input);
         if (!state.live || plan.diagnostic != 0:UInt8) return;
-        val controller <- region_controller(state, owner_site);
-        if (controller != no_node()) {
-            val origin <- record_controller(facts, code, plan, state, facts[text_input].owner);
-            val prepared <- copy_region_string(code, plan, state, controller, slot(text_input), origin, source_at);
-            emit(code, plan, copy_word(), slot(at), prepared);
-            return
+        val backing <- region_controller(state, owner_site);
+        val view <- if (backing == no_node()) { incoming_storage_view(facts, owner_site) } else { no_node() };
+        val lexical <- no_node();
+        val joined <- no_node();
+        if (view != no_node()) {
+            val regional <- new_block(plan);
+            lexical <- new_block(plan);
+            joined <- new_block(plan);
+            backing <- descriptor_load(code, plan, view, 0:UInt64);
+            command(code, plan, branch_equal(), backing, 0:UInt64, lexical, regional);
+            position(code, plan, state, regional)
         };
-        val chain_address <- new_slot(plan);
-        prepare_owner_address(nodes, facts, code, plan, state, owner_site, chain_address);
+        if (backing != no_node()) {
+            val origin <- record_controller(facts, code, plan, state, facts[text_input].owner);
+            val prepared <- copy_region_string(code, plan, state, backing, slot(text_input), origin, source_at);
+            emit(code, plan, copy_word(), slot(at), prepared);
+            if (joined == no_node()) return;
+            finish_block(code, plan, state, joined);
+            position(code, plan, state, lexical)
+        };
+        val chain_address <- if (view != no_node()) { descriptor_load(code, plan, view, 1:UInt64) }
+            else { new_slot(plan) };
+        if (view == no_node()) { prepare_owner_address(nodes, facts, code, plan, state, owner_site, chain_address) };
         val builder <- facts[text_input].kind == source_builder_loan();
         command(code, plan, text_allocate(), slot(at), slot(text_input), chain_address,
             if (builder) { 1:UInt64 } else { 0:UInt64 });
         guard_word(code, plan, state, slot(at), true, out_of_memory_identity(), source_at);
+        if (joined != no_node()) {
+            finish_block(code, plan, state, joined);
+            position(code, plan, state, joined)
+        };
         return
     };
     val body <- construction.contents;
@@ -8614,7 +8654,9 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
     if (has_writable_text_place(facts, at)) {
         lower_place_address(nodes, names, links, interfaces, facts, sites, code, plan, state, at);
         if (discarded_result_mode(facts, at) == 0:UInt64) {
-            storage_operation(code, plan, load_target(), slot(at), slot(at), text_place_reservation(nodes, names, at, state.syntax_revision, state.syntax_used), at);
+            storage_operation(code, plan, load_target(), slot(at), slot(at),
+                text_place_reservation(nodes, names, at, state.syntax_revision, state.syntax_used), at);
+            resolve_storage_address(facts, code, plan, state, facts[at].owner, slot(at), 8:UInt64)
         };
         return;
     };
@@ -8931,16 +8973,45 @@ func here_break_target(state:const LoweringState in R, at:UInt64) -> bool where 
     }
 }
 
+func lower_exception_text_read(code:NativeCommands in C, plan:NativePlan in P,
+    at:UInt64, binding:UInt64, size:UInt64, offset:UInt64) -> void where {owner C, owner P} {
+    val storage <- new_slot(plan);
+    val extent <- new_slot(plan);
+    command(code, plan, exception_root(), slot(at), slot(binding), size, 0:UInt64);
+    command(code, plan, load_exception_field(), slot(at), slot(at), offset, 8:UInt64);
+    emit(code, plan, exception_storage(), storage, slot(binding));
+    emit(code, plan, word_constant(), extent, 8:UInt64);
+    command(code, plan, region_address(), slot(at), storage, slot(at), extent)
+}
+
 func lower_exception_initializers(nodes:const ExprNodes in N, names:const NameBindings in B,
     links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F,
     sites:const CompletionSites in S, code:NativeCommands in C, plan:NativePlan in P,
-    state:LoweringState in R, at:UInt64, first:UInt64, root:UInt64) -> void
+    state:LoweringState in R, at:UInt64, first:UInt64, root:UInt64, owner_slot:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
         owner C, owner P, owner R} {
     val item <- first;
+    val place <- no_node();
+    val storage <- no_node();
+    val chain <- no_node();
+    val view <- no_node();
     for (unused in 0:UInt64 .. at) {
         if (item == no_node() || !state.live || plan.diagnostic != 0:UInt8) return;
         case state.exceptions[item] of {
+            ObjectExceptionTextWrite { val offset <-, val assignment <-, val input <-, val next <-, } -> {
+                lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
+                if (!state.live || plan.diagnostic != 0:UInt8) return;
+                place <- new_slot(plan);
+                storage <- new_slot(plan);
+                chain <- new_slot(plan);
+                view <- new_slot(plan);
+                command(code, plan, offset_address(), place, root, offset, 1:UInt64);
+                emit(code, plan, exception_storage(), storage, owner_slot);
+                emit(code, plan, word_constant(), chain, 0:UInt64);
+                write_storage_owner_view(code, plan, view, storage, chain);
+                invoke_text_transfer(facts, code, plan, state, assignment, place, input, view, no_node());
+                (item <- next):void
+            };
             ObjectExceptionWrite { val offset <-, val width <-, val input <-, val next <-, val checked_read <-, } -> {
                 if (checked_read) {
                     lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
@@ -8997,7 +9068,7 @@ func lower_constructing_throw(nodes:const ExprNodes in N, names:const NameBindin
         local_view <- no_node(); protected_view <- no_node()
     };
     protect_exception_owner(plan, state, departures);
-    lower_exception_initializers(nodes, names, links, interfaces, facts, sites, code, plan, state, at, first, root);
+    lower_exception_initializers(nodes, names, links, interfaces, facts, sites, code, plan, state, at, first, root, owner_slot);
     if (state.live) {
         source_failure(code, plan, tag, located);
         emit(code, plan, move_exception(), pending_exception_owner(), owner_slot);
@@ -9349,6 +9420,10 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 plan.exception_names <- plan.exception_names + 1:UInt64;
                 lower_constructing_throw(nodes, names, links, interfaces, facts, sites, code,
                     plan, state, at, size, alignment, tag, first);
+                return
+            };
+            ObjectExceptionTextRead { val binding <-, val size <-, val offset <-, } -> {
+                lower_exception_text_read(code, plan, at, binding, size, offset);
                 return
             };
             ObjectExceptionRead { val binding <-, val size <-, val offset <-, val width <-, } -> {
