@@ -1,3 +1,4 @@
+using "./NameResolution.cod" fresh_policy_binding;
 using "cod/lang" noreuse;
 using "./../Deque" { deque, push_back, pop_back };
 using "./../syntax/ParserStorage.cod" {
@@ -601,7 +602,7 @@ export func discover_declaration_demand(
                             problem <- site;
                             return false
                         };
-                        if (!checked_claim_family) {
+                        if (!checked_claim_family && names[reuser].kind != fresh_policy_binding()) {
                             checked_claim_family <- true;
                             fixed_claim <- case views[root] of {
                                 ManagedClaimFamilies { val fixed <-, } -> fixed;
@@ -624,7 +625,7 @@ export func discover_declaration_demand(
                                 problem <- site;
                                 return false
                             };
-                            if (!generic_claim) {
+                            if (!generic_claim && names[reuser].kind != fresh_policy_binding()) {
                                 if (!require_receipt_body(demand, claim, count, receipt_count, used)) {
                                     problem <- site;
                                     return false

@@ -1,3 +1,4 @@
+using "./../semantics/NameResolution.cod" fresh_policy_binding;
 using "./../semantics/GenericBodyChecking.cod" GenericCallArgument;
 using "./../semantics/OperandChecking.cod" placed_word_loan;
 using "./NativeCommands.cod" { checked_i64_add, checked_i64_subtract, checked_i64_multiply,
@@ -48,7 +49,7 @@ using "./AggregateObjectPlan.cod" {
     ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity,
     ObjectAggregateOperation {
         EraseBoundedPlace, EraseRegionalArray, RetireRegionalArray, InitializeStoredExtent, ProjectStoredExtent,
-        NoObjectAggregateOperation, MemberInitializer, MemberInitializerField, ConstructMember, ConstructCapturedMember, InitializeFittedMember, InitializeFittedArray, ConstructBits, ConstructRegionalScalar, AcquireRegion, WorkspaceRegionLimitValue,
+        NoObjectAggregateOperation, MemberInitializer, MemberInitializerField, ConstructMember, ConstructCapturedMember, CaptureFreshRegionalRoot, InitializeFittedMember, InitializeFittedArray, ConstructBits, ConstructRegionalScalar, AcquireRegion, WorkspaceRegionLimitValue,
         BindRegion, TransferRegion,
         ReceiveRegionParameter, BorrowConstructingRegion, ReturnRegionHolder, ReceiveProtectedRegion, ProjectRegionRoot, InitializeRegionRoot, InitializeRegionLocal,
         SumConstructorEntry, SumConstructorField, SumConstructorArgument, CallSumConstructor,
@@ -5102,6 +5103,28 @@ func close_manager_scope(code:NativeCommands in C, plan:NativePlan in P, state:L
     }
 }
 
+func install_construction_manager(facts:const OperandFacts in F,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    reuser:UInt64, fresh:bool, controller:UInt64, manager:UInt64, saved:UInt64) -> void
+    where {const owner F, owner C, owner P, owner R} {
+    val discriminator <- new_slot(plan);
+    if (fresh) {
+        val install <- new_block(plan);
+        val ready <- new_block(plan);
+        command(code, plan, branch_equal(), controller, 0:UInt64, ready, install);
+        position(code, plan, state, install);
+        emit(code, plan, word_constant(), manager, 0:UInt64);
+        emit(code, plan, word_constant(), discriminator, 0:UInt64);
+        command(code, plan, install_manager(), saved, controller, manager, discriminator);
+        finish_block(code, plan, state, ready);
+        position(code, plan, state, ready);
+        return
+    };
+    command(code, plan, region_locator(), manager, controller, slot(reuser), 0:UInt64);
+    command(code, plan, concrete_type_word(), discriminator, facts[reuser].identity_module, facts[reuser].identity, 0:UInt64);
+    command(code, plan, install_manager(), saved, controller, manager, discriminator)
+}
+
 func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
     code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64,
@@ -5109,23 +5132,23 @@ func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, link
     reuser:UInt64, claim:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
         owner C, owner P, owner R} {
-    if (reuser == no_node()) {
+    val fresh <- reuser != no_node() && names[reuser].kind == fresh_policy_binding();
+    if (reuser == no_node() || (fresh && facts[at].allocation_owner == names[at].scope)) {
         lower_array_storage(nodes, names, links, interfaces, facts, sites, code, plan, state, at,
             length, fill, words, layout, packed_byte, c_layout, no_node(), no_node(), no_node(), no_node());
         return
     };
-    lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, reuser);
-    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    if (!fresh) {
+        lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, reuser);
+        if (!state.live || plan.diagnostic != 0:UInt8) return
+    };
     val view <- new_slot(plan);
     prepare_storage_owner_view(nodes, facts, code, plan, state, facts[at].allocation_owner, view);
     if (plan.diagnostic != 0:UInt8) return;
     val controller <- descriptor_load(code, plan, view, 0:UInt64);
     val manager <- new_slot(plan);
-    val discriminator <- new_slot(plan);
     val saved <- new_slot(plan);
-    command(code, plan, region_locator(), manager, controller, slot(reuser), 0:UInt64);
-    command(code, plan, concrete_type_word(), discriminator, facts[reuser].identity_module, facts[reuser].identity, 0:UInt64);
-    command(code, plan, install_manager(), saved, controller, manager, discriminator);
+    install_construction_manager(facts, code, plan, state, reuser, fresh, controller, manager, saved);
     val outer_failure <- state.exception_target;
     val outer_actor <- state.actor_target;
     val abandoned <- new_block(plan);
@@ -5133,7 +5156,7 @@ func lower_array(nodes:const ExprNodes in N, names:const NameBindings in B, link
     state.actor_target <- abandoned;
     lower_array_storage(nodes, names, links, interfaces, facts, sites, code, plan, state, at,
         length, fill, words, layout, packed_byte, c_layout, claim, manager, controller, view);
-    close_manager_scope(code, plan, state, controller, saved, abandoned, outer_failure, outer_actor, false)
+    close_manager_scope(code, plan, state, controller, saved, abandoned, outer_failure, outer_actor, fresh)
 }
 
 func select_fixed_storage(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
@@ -5216,7 +5239,8 @@ func lower_fixed_construction(nodes:const ExprNodes in N, names:const NameBindin
     at:UInt64, initializer:UInt64, reuser:UInt64,
     size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64, scalar_bytes:UInt64)
     -> void where {const owner N, const owner B, const owner L, const owner I, const owner F, const owner S, owner C, owner P, owner R} {
-    if (reuser != no_node()) {
+    val fresh <- reuser != no_node() && names[reuser].kind == fresh_policy_binding();
+    if (reuser != no_node() && !fresh) {
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, reuser);
         if (!state.live || plan.diagnostic != 0:UInt8) return
     };
@@ -5230,11 +5254,8 @@ func lower_fixed_construction(nodes:const ExprNodes in N, names:const NameBindin
         return
     };
     val manager <- new_slot(plan);
-    val discriminator <- new_slot(plan);
     val saved <- new_slot(plan);
-    command(code, plan, region_locator(), manager, controller, slot(reuser), 0:UInt64);
-    command(code, plan, concrete_type_word(), discriminator, facts[reuser].identity_module, facts[reuser].identity, 0:UInt64);
-    command(code, plan, install_manager(), saved, controller, manager, discriminator);
+    install_construction_manager(facts, code, plan, state, reuser, fresh, controller, manager, saved);
     val outer_failure <- state.exception_target;
     val outer_actor <- state.actor_target;
     val abandoned <- new_block(plan);
@@ -5242,7 +5263,7 @@ func lower_fixed_construction(nodes:const ExprNodes in N, names:const NameBindin
     state.actor_target <- abandoned;
     lower_fixed_storage(nodes, names, links, interfaces, facts, sites, code, plan, state,
         at, initializer, controller, view, manager, size32, align32, size64, align64, scalar_bytes);
-    close_manager_scope(code, plan, state, controller, saved, abandoned, outer_failure, outer_actor, false)
+    close_manager_scope(code, plan, state, controller, saved, abandoned, outer_failure, outer_actor, fresh)
 }
 
 func lower_array_storage(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
@@ -7897,10 +7918,12 @@ func lower_captured_member(facts:const OperandFacts in F, code:NativeCommands in
     emit(code, plan, allocate_words(), destination, words);
     val field <- new_slot(plan);
     val tag <- new_slot(plan);
+    val selected <- if (root == no_node()) { tag } else { slot(root) };
+    if (root == no_node()) { emit(code, plan, word_constant(), tag, 0:UInt64) }
+    else { command(code, plan, concrete_type_word(), tag, facts[root].identity_module, facts[root].identity, 0:UInt64) };
     command(code, plan, offset_address(), field, destination, offset, 0:UInt64);
-    emit(code, plan, store_target(), field, slot(root));
+    emit(code, plan, store_target(), field, selected);
     command(code, plan, offset_address(), field, destination, offset + 1:UInt64, 0:UInt64);
-    command(code, plan, concrete_type_word(), tag, facts[root].identity_module, facts[root].identity, 0:UInt64);
     emit(code, plan, store_target(), field, tag);
     initialize_member_fields(code, plan, state, destination, member, false, false)
 }
@@ -8020,18 +8043,26 @@ func lower_reference_record(nodes:const ExprNodes in N, names:const NameBindings
     } };
     if (root != no_node()) {
         if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
-        lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, root);
-        if (!state.live || plan.diagnostic != 0:UInt8) return;
+        val fresh <- case state.aggregates[root] of { CaptureFreshRegionalRoot -> true; _ -> false };
+        if (!fresh) {
+            lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, root);
+            if (!state.live || plan.diagnostic != 0:UInt8) return
+        };
         current_initializer_target(code, plan, state, slot(at), controller, locator, extent, forwarded);
         val width <- new_slot(plan);
         command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
         val root_slot <- new_slot(plan);
         graph_field_address(code, plan, state, root_slot, slot(at), width, root_offset32, root_offset64);
-        if (abstract_root) {
+        if (fresh) {
+            val zero <- new_slot(plan);
+            emit(code, plan, word_constant(), zero, 0:UInt64);
+            access_graph_edge(code, plan, state, width, root_slot, zero, true);
+            emit(code, plan, store_target(), descriptor_word(code, plan, root_slot, 1:UInt64), zero)
+        } else { if (abstract_root) {
             copy_abstract_selection(code, plan, state, slot(root), root_slot, width)
         } else {
             access_graph_reference(code, plan, state, root_slot, slot(root), controller, width, 0:UInt64, 0:UInt64, false)
-        };
+        } };
         if (constructor_member != no_node()) {
             initialize_backed_member(code, plan, state, slot(at), controller, constructor_member)
         }
@@ -8543,6 +8574,7 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
     } else {};
     if (declaration < at && (immutable_text_kind(kind) || kind == source_array_loan() || kind == source_product_loan() ||
         kind == source_sum_target() || kind == generic_member_loan() || (scalar_kind(kind) && (region_controller(state, facts[declaration].owner) != no_node() ||
+            incoming_storage_view(facts, facts[declaration].owner) != no_node() ||
             selected_record_scalar(facts, state, declaration) != 0:UInt64)))) {
         ref binding = make LocalBindingSites {
             binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false

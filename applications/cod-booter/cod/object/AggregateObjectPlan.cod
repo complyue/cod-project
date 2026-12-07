@@ -1,3 +1,4 @@
+using "./../semantics/CaseSchemas.cod" ConstructorCaseFact { FreshRegionalRoot };
 using "./../semantics/NameResolution.cod" { numeric_brand_type, shallow_spare_call, indexed_binding_destination };
 using "./../semantics/DeclarationTypes.cod" brand_backing;
 using "./../semantics/OperandChecking.cod" {
@@ -68,6 +69,7 @@ export data ObjectAggregateOperation =
         next:UInt64, value:UInt64, word:UInt64, offset32:UInt64, bytes32:UInt64, offset64:UInt64, bytes64:UInt64,
     } |
     ConstructMember { member:UInt64, count:UInt64, } |
+    CaptureFreshRegionalRoot {} |
     ConstructCapturedMember { member:UInt64, words:UInt64, root:UInt64, offset:UInt64, } |
     InitializeFittedMember { member:UInt64, count:UInt64, } |
     InitializeFittedArray { stride:UInt64, words:UInt64, layout:UInt64, } |
@@ -725,6 +727,7 @@ func prepare_placed_product_fields(cases:const ConstructorCaseFacts in C, links:
                 owner_site <- owner_site; words <- words; first <- first; root <- root;
                 root_offset32 <- root_offset32; root_offset64 <- root_offset64;
                 abstract_root <- root != no_node() && (case cases[root] of {
+                    FreshRegionalRoot -> true;
                     RegionRootField { val value_type <-, } -> value_type.kind == abstract_type_binding();
                     _ -> false
                 });
@@ -1759,6 +1762,9 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                     _ -> { return at }
                 }
             };
+            FreshRegionalRoot -> {
+                (plans[at] <- make CaptureFreshRegionalRoot):void
+            };
             RegionRootField {
                 val owner_site <-, val field <-, val schema_module <-,
                 val stored <-, val scalar_bytes <-, val type <- value_type,
@@ -1803,7 +1809,7 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                 (plans[at] <- make ReceiveBackedProduct { size32 <- size32; size64 <- size64 }):void
             };
             LexicalProductRoot { val binding <-, val offset <-, val words <-, } -> {
-                if (binding >= at || words < 2:UInt64 || words > 1152921504606846975:UInt64 ||
+                if ((binding != no_node() && binding >= at) || words < 2:UInt64 || words > 1152921504606846975:UInt64 ||
                     offset > words - 2:UInt64) return at;
                 (plans[at] <- make ConstructCapturedMember {
                     member <- constructor_base + facts[at].identity; words <- words; root <- binding; offset <- offset
