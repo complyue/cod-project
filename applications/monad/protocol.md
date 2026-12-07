@@ -12,6 +12,19 @@ action name = receiver
 
 `throwing` belongs to the action invocation. `throws` on a procedure declaration belongs to calling that procedure. A factory can thus return an action that will throw when called, even though constructing the receiver never raises that checked exception. `from` lists the canonical dynamic symbols that the caller must supply at invocation, directly or through its calling context. Preparing operands and constructing composites have their own effects and departures. An implementation that reads the current tariff while binding the action would give the wrong result on the second invocation. [Exception contracts](../../design/ExceptionControl.md) · [Effect requirements](../../design/SymbolicDynamicScope.md#family-wide-effect-requirements-before-20)
 
+## What keeps a callable usable for its next invocation?
+
+**A `here` body is activation-bound. An `action … in O` view is receiver-bound.** Either can be invoked more than once.
+
+| | What the next call needs | What the shipping desk can do |
+| --- | --- | --- |
+| `here file(…) -> UInt64` | The original supplying call is still active. The body can use the supplier’s live bindings. Synchronous forwarding preserves the control destinations of the supplied brace form. | Forward the filing body to the archive policy and invoke it for two outcomes before returning to its supplier. |
+| `action job:[-> ReportId] … in O` | The caller can still borrow the selected receiver in its actual owner O and supply the declared effects for this invocation. | Return the composed workflow to the desk, install today’s tariff and reporting destination, then call the workflow. |
+
+The analogy with an ownerless `val` concerns one property of `here`: its signature needs no designated receiver owner. A body can still depend on storage owned by its supplier. Like a `ref … in O`, the action view selects a particular target in O. An owned graph can retain the receiver data so a later caller can form a fresh lexical action view. [Synchronous forwarding and escape](../../design/CallableStorageAndHereAccess.md#where-stored-values-differ-from-live-slots)
+
+In the proposed shipment source, `charge` obtains `job` from `shipment`. The factory has returned when `job()` uses the tariff and reporting destination installed by `charge` and the `@print` supplied by its caller. In the ordinary-CoD comparator, `quote_alternatives` lends its filing body to `review_filings`, which forwards it to `compare_filings`. With two alternatives the body reports twice while the original call is active. For the rejection case, try to retain that supplied body inside the workflow and invoke it after the supplying call returns. The compiler must diagnose the attempted escape even if the order book O and all data the body reads are still live. [Returned shipment](shipping.cod) · [Forwarded filing body](demo.cod)
+
 ## What is fixed by `in O`?
 
 **For the lifetime of each binding the compiler must establish one actual owner.** An owner parameter can denote a different region on each call. Within a call, every use of that binding must agree on the original owner. Different names proved to denote the same owner are sufficient. Equal pointer widths, a shared type or coincident offsets are insufficient. A branch can select different receivers in O; joining alternatives from unrelated O and P into a single view in O must fail. This rule concerns owner identity. The backing base may move and writable data may change.

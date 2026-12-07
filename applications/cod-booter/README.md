@@ -1,10 +1,12 @@
 # CoD booter: a compiler application written in CoD
 
-Roadmap revision: 67 · Recorded: 2026-12-07 · Phase: initial seed delivery through alternating booter and seed development.
+Roadmap revision: 68 · Recorded: 2026-12-07 · Phase: initial seed delivery through alternating booter and seed development.
 
 **Compiler design target.** On the command line, `cod` (Compile on Demand) compiles the entry for the host and executes it immediately, leaving no user-facing executable. The planned production command `cfe` (Compile for Ever) builds optimized executables for the host or a supported cross target and saves them for later use. The booter provides one practical code-generation mode. Both bootstrap compilers prioritize Go-like compile speed with moderate runtime performance. User-selectable performance options belong to `cfe`. **The seed’s default bootstrap build produces and keeps the `cod-booter` binary.** [Compiler modes and release milestones](docs/CompilerPipeline.md#default-execution-and-optimized-builds)
 
 ## Design authority
+
+R68 **continues** P-882 at r67 and the scoped `here` contract. The shipment acceptance distinguishes the lifetime of a supplying call from the lifetime of an action receiver. [User clarification](../../CHANGELOG.md#h-action-invocation-lifetimes-20261207)
 
 R67 places the production grammar in CoD source compiled with the frontend. R66 is **continued** for production action sidecars, lexical bootstrap linking and the driver’s choice of owners. [Parser delivery decision](../../CHANGELOG.md#h-compiled-parser-grammar-20261207) · [P-882](../../design/DesignAuthorityRegistry.md#p-882)
 
@@ -1174,6 +1176,8 @@ Link seed-emitted objects or bitcode with the same archive when building an exec
 ## Owner-bound actions and the production parser
 
 **Production target.** Plan the `action` syntax, type checking and generation of concrete receiver types and their call implementations for `e-wrks/cod`. For example, `action filed = filing_batch <$> report` should infer the argument and result, checked failures, required dynamic symbols and actual receiver owner. The compiler prepares the composed method in the selected module world. At invocation it uses the original receiver and the caller’s dynamic context. The [shipping source](../monad/shipping.cod) distinguishes a normal mapped result from a checked exit that skips the mapper. Its runnable ordinary-CoD counterpart is a behavioral comparator; the action surface is still a development target. [Invocation contract](../monad/protocol.md)
+
+**Callable lifetime acceptance.** Invoke the returned shipment after its factory has finished, with the required effects supplied at the call. Synchronously forward the filing body and invoke it twice during its supplying call. Diagnose an attempt to save that same body in the workflow for a later invocation even while the receiver owner remains live. [Shipment and filing cases](../monad/protocol.md#what-keeps-a-callable-usable-for-its-next-invocation)
 
 **Production sidecars.** `e-wrks/cod` must be able to emit the machine code for generated action receivers in a sidecar and dynamically load a compatible sidecar where the target permits it. Exercise this with a prebuilt executor and a mapper defined after that executor shipped. The producer emits the receiver data and companion code. On a supported deployment the executor loads the code, invokes the mapper on the original receiver under the current effects, and returns its result without rebuilding the executor. The release format, target matrix and loader ABI remain design work. [Independent-reader study](../../papers/EffectfulLambda.md#can-one-prebuilt-interpreter-execute-another-programs-composed-actions)
 
