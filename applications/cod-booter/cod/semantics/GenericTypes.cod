@@ -3,7 +3,7 @@ using "./../syntax/ParserStorage.cod" { no_node, FormalMode, FormalMode { ValueF
 using "./../graph/ModuleExportStorage.cod" {
     BackedLayout, InterfaceRow, ModuleInterfaces, find_interface, generic_recipe_arity, closed_member_term_interface,
     InterfaceCallableKind { CheckedFunction }, RecipeResultMode { ValueRecipe, ReferenceRecipe, PointerRecipe },
-    InterfacePayload { GenericArray, GenericProduct, RecipeApplication, RecipeParameter, RecipeTypeParameter, RecipeBuiltin, RecipeNominal, RecipeOwner, RecipeFormal, RecipeResult, RecipeUpperBound, CallablePromise },
+    InterfacePayload { GenericArray, GenericProduct, RecipeApplication, RecipeParameter, RecipeTypeParameter, RecipeBuiltin, RecipeNominal, RecipeOwner, RecipeFormal, RecipeHereFormal, RecipeHereOffer, RecipeResult, RecipeUpperBound, CallablePromise },
 };
 
 # Concrete product IDs index Products. Ordinary nominal IDs retain their defining declaration.
@@ -427,7 +427,7 @@ export func match_promise_term(rows:const ModuleInterfaces in I, first:UInt64, p
     };
 }
 
-export enum PromiseCheck:UInt8 { PromiseSatisfied, PromiseUnrepresented, PromiseWrongKind, PromiseWrongResult, PromiseWrongOwner }
+export enum PromiseCheck:UInt8 { PromiseSatisfied, PromiseUnrepresented, PromiseWrongKind, PromiseWrongResult, PromiseWrongOwner, PromiseWrongHere }
 export data PromiseValue {
     target:TypeKey, mode:FormalMode, owner:UInt64, readonly:bool, const_owner:bool,
     string_literal:bool, unsigned_rank:UInt8,
@@ -452,11 +452,43 @@ func promise_unsigned_rank(kind:UInt8) -> UInt8 {
     return 0:UInt8
 }
 
+# Read the selected supplier's completed offers under this declaration's
+# type and owner substitutions. The body is checked with the selected
+# signature, including any stronger access it provides.
+func check_promise_here_offers(rows:const ModuleInterfaces in I, first:UInt64, past:UInt64, here_formal:UInt64,
+    entries:UInt64, members:const ConcreteMembers in M, bindings:TypeKeys in B, owners:const PromiseOwners in O,
+    arguments:const PromiseValues in A, first_offer:UInt64)
+    -> PromiseCheck where {const owner I, const owner M, owner B, const owner O, const owner A} {
+    val offer <- first_offer;
+    val matched <- no_node();
+    val role <- no_node();
+    if (entries >= past - here_formal) return (PromiseUnrepresented:PromiseCheck);
+    for (row in here_formal + 1:UInt64 .. here_formal + 1:UInt64 + entries) {
+        case rows[row:InterfaceRow].payload of {
+            RecipeHereOffer { val mode <-, val owner_role <-, val readonly <-, } -> {
+                if (offer >= arguments.size || arguments[offer].target.category == (UnknownType:TypeCategory))
+                    return (PromiseUnrepresented:PromiseCheck);
+                matched <- match_promise_term(rows, first, past, row + 1:UInt64, members, arguments[offer].target,
+                    bindings, false, false, 0:UInt64);
+                if (matched == unrepresented_promise_term()) return (PromiseUnrepresented:PromiseCheck);
+                if (matched == no_node() || arguments[offer].mode != mode ||
+                    (!readonly && arguments[offer].readonly)) return (PromiseWrongHere:PromiseCheck);
+                role <- generic_owner_row(rows, first, past, owner_role);
+                if (role == no_node() || owners[role - first] == no_node()) return (PromiseUnrepresented:PromiseCheck);
+                if (owners[role - first] != arguments[offer].owner) return (PromiseWrongOwner:PromiseCheck);
+                (offer <- offer + 1:UInt64):void
+            };
+            _ -> {}
+        }
+    };
+    return if (offer == arguments.size) { (PromiseSatisfied:PromiseCheck) } else { (PromiseUnrepresented:PromiseCheck) }
+}
+
 # Each promise sees the same prepared actuals and the already selected method.
 # The declaration's own substitutions do not affect argument dispatch.
 func check_one_promise(rows:const ModuleInterfaces in I, published:UInt64, head:InterfaceRow, parameters:UInt64,
     members:const ConcreteMembers in M, arguments:const PromiseValues in A, result:const PromiseValue in R,
-    function_form:bool, throws_checked:bool) -> PromiseCheck
+    first_offer:UInt64, function_form:bool, throws_checked:bool) -> PromiseCheck
     where {const owner I, const owner M, const owner A, const owner R} {
     val first <- head:UInt64 + 1:UInt64;
     if (rows[head].entry_count > published - first) return (PromiseUnrepresented:PromiseCheck);
@@ -465,8 +497,11 @@ func check_one_promise(rows:const ModuleInterfaces in I, published:UInt64, head:
         category <- (UnknownType:TypeCategory); type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
     });
     ref owners = make PromiseOwners(past - first, no_node());
+    val ordinary_count <- if (first_offer == no_node()) { arguments.size } else { first_offer };
     val position <- 0:UInt64;
     val reception <- no_node();
+    val here_formal <- no_node();
+    val here_entries <- 0:UInt64;
     val role <- no_node();
     val owner <- no_node();
     val matched <- no_node();
@@ -476,7 +511,7 @@ func check_one_promise(rows:const ModuleInterfaces in I, published:UInt64, head:
     for (item in first .. past) {
         case rows[item:InterfaceRow].payload of {
             RecipeFormal { val mode <-, val owner_role <-, val readonly <-, val fixed <-, val raw_target <-, } -> {
-                if (position >= arguments.size) return (PromiseSatisfied:PromiseCheck);
+                if (position >= ordinary_count) return (PromiseSatisfied:PromiseCheck);
                 if (fixed || raw_target || arguments[position].target.category == (UnknownType:TypeCategory)) return (PromiseUnrepresented:PromiseCheck);
                 matched <- match_promise_term(rows, first, past, item + 1:UInt64, members,
                     arguments[position].target, bindings, true, true, 0:UInt64);
@@ -511,17 +546,31 @@ func check_one_promise(rows:const ModuleInterfaces in I, published:UInt64, head:
                 } else { if (mode != ValueFormal && mode != ExplicitValueFormal) { return (PromiseUnrepresented:PromiseCheck) } };
                 (position <- position + 1:UInt64):void
             };
+            RecipeHereFormal { val entries <-, val offers <-, } -> {
+                if (first_offer == no_node() || arguments.size - first_offer != offers)
+                    return (PromiseSatisfied:PromiseCheck);
+                if (here_formal != no_node() || position != 0:UInt64)
+                    return (PromiseUnrepresented:PromiseCheck);
+                here_formal <- item;
+                (here_entries <- entries):void
+            };
             RecipeResult -> { (reception <- item):void };
             RecipeUpperBound -> { return (PromiseUnrepresented:PromiseCheck) };
             _ -> {}
         }
     };
-    if (position != arguments.size) return (PromiseSatisfied:PromiseCheck);
+    if (position != ordinary_count || ((first_offer == no_node()) != (here_formal == no_node())))
+        return (PromiseSatisfied:PromiseCheck);
     if (reception == no_node()) return (PromiseUnrepresented:PromiseCheck);
     for (index in 0:UInt64 .. parameters) {
         if (bindings[index].category == (UnknownType:TypeCategory)) return (PromiseUnrepresented:PromiseCheck)
     };
     if ((!function_form && rows[head].callable_kind == CheckedFunction) || throws_checked) return (PromiseWrongKind:PromiseCheck);
+    if (here_formal != no_node()) {
+        val here_issue <- check_promise_here_offers(rows, first, past, here_formal, here_entries,
+            members, bindings, owners, arguments, first_offer);
+        if (here_issue != (PromiseSatisfied:PromiseCheck)) return here_issue
+    };
     if (result.target.category == (UnknownType:TypeCategory)) return (PromiseUnrepresented:PromiseCheck);
     matched <- match_promise_term(rows, first, past, reception + 1:UInt64, members, result.target, bindings, false, false, 0:UInt64);
     if (matched == unrepresented_promise_term()) return (PromiseUnrepresented:PromiseCheck);
@@ -547,6 +596,15 @@ export func check_family_promises(rows:const ModuleInterfaces in I, count:UInt64
     members:const ConcreteMembers in M, arguments:const PromiseValues in A, result:const PromiseValue in R,
     function_form:bool, throws_checked:bool) -> PromiseCheck
     where {const owner I, const owner M, const owner A, const owner R} {
+    return check_family_promise_call(rows, count, module, first, members, arguments, result,
+        no_node(), function_form, throws_checked)
+}
+
+export func check_family_promise_call(rows:const ModuleInterfaces in I, count:UInt64, module:UInt64, first:UInt64,
+    members:const ConcreteMembers in M, arguments:const PromiseValues in A, result:const PromiseValue in R,
+    first_offer:UInt64, function_form:bool, throws_checked:bool) -> PromiseCheck
+    where {const owner I, const owner M, const owner A, const owner R} {
+    if (first_offer != no_node() && first_offer > arguments.size) return (PromiseUnrepresented:PromiseCheck);
     val promise <- first;
     val header <- (no_node()):InterfaceRow;
     val issue <- (PromiseSatisfied:PromiseCheck);
@@ -556,7 +614,7 @@ export func check_family_promises(rows:const ModuleInterfaces in I, count:UInt64
         if (header == (no_node()):InterfaceRow) return (PromiseUnrepresented:PromiseCheck);
         case rows[header].payload of {
             CallablePromise { val parameters <-, val next_promise <-, } -> {
-                issue <- check_one_promise(rows, count, header, parameters, members, arguments, result, function_form, throws_checked);
+                issue <- check_one_promise(rows, count, header, parameters, members, arguments, result, first_offer, function_form, throws_checked);
                 if (issue != (PromiseSatisfied:PromiseCheck)) return issue;
                 (promise <- next_promise):void
             };

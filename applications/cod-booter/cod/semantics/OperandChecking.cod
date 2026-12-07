@@ -1,6 +1,6 @@
 using "./../graph/ModuleExportStorage.cod" { interface_u64_word, interface_bool_word, interface_string_loan, interface_independent_value, interface_reference_mode, interface_pointer_mode };
-using "./GenericTypes.cod" { ClosedTypeScope, compare_closed_type, closed_member_formal_term, closed_product_match, unrepresented_promise_term, generic_owner_row, PromiseValue, PromiseValues, check_family_promises, match_promise_term,
-    PromiseCheck { PromiseSatisfied, PromiseUnrepresented, PromiseWrongKind, PromiseWrongResult, PromiseWrongOwner } };
+using "./GenericTypes.cod" { ClosedTypeScope, compare_closed_type, closed_member_formal_term, closed_product_match, unrepresented_promise_term, generic_owner_row, PromiseValue, PromiseValues, check_family_promise_call, match_promise_term,
+    PromiseCheck { PromiseSatisfied, PromiseUnrepresented, PromiseWrongKind, PromiseWrongResult, PromiseWrongOwner, PromiseWrongHere } };
 using "./NameResolution.cod" { unsupported_callable_promise, unprovided_callable_promise };
 using "./CaseSchemas.cod" ConstructorCaseFact { LexicalProductRoot };
 using "reuse/vector" { vector };
@@ -1086,6 +1086,7 @@ func impossible_case_type() -> UInt8 { return 185:UInt8 }
 func impossible_membership_type() -> UInt8 { return 194:UInt8 }
 func unsupported_type_membership() -> UInt8 { return 195:UInt8 }
 func raw_place_use_required() -> UInt8 { return 196:UInt8 }
+func incompatible_here_offer() -> UInt8 { return 197:UInt8 }
 export func unproved_call_target() -> UInt8 { return 11:UInt8; }
 export func operand_storage_exhausted() -> UInt8 { return 12:UInt8; }
 export func invalid_operand_tree() -> UInt8 { return 13:UInt8; }
@@ -15596,9 +15597,11 @@ func check_generic_call(nodes:const ExprNodes in N, names:const NameBindings in 
     if (!read_promise_actual(facts, first_actual, work.module, type)) return wrong_operand_type();
     ref first_receiver = make UInt64 { no_node() };
     val offer_count <- no_node();
+    val here_count <- 0:UInt64;
     if (supplier != no_node()) {
         offer_count <- generic_supplier_receivers(nodes, links, supplier, used, revision, first_receiver);
         if (offer_count == no_node()) return invalid_operand_tree();
+        here_count <- offer_count;
         if (links[first_argument].next != no_node() ||
             (case interfaces[header:InterfaceRow].payload of {
                 GenericCallable { val next_method <-, } -> next_method == no_node();
@@ -15706,7 +15709,7 @@ func check_generic_call(nodes:const ExprNodes in N, names:const NameBindings in 
     return case interfaces[header:InterfaceRow].payload of {
         GenericCallable { val first_promise <-, } -> check_call_promises(nodes, links, facts, members, interfaces, published,
             interfaces[header:InterfaceRow].defining_module, first_promise, signature.function_form, false,
-            work.module, at, used, revision);
+            work.module, at, used, revision, supplier != no_node(), first_receiver, here_count);
         _ -> invalid_operand_tree()
     }
 }
@@ -20160,7 +20163,8 @@ func promise_argument_count(links:const NameWork in L, head:UInt64, site:UInt64)
 
 func check_call_promises(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
     members:const ConcreteMembers in M, rows:const ModuleInterfaces in I, published:UInt64, origin:UInt64,
-    first:UInt64, function_form:bool, throws_checked:bool, home:UInt64, site:UInt64, used:UInt64, revision:UInt64) -> UInt8
+    first:UInt64, function_form:bool, throws_checked:bool, home:UInt64, site:UInt64, used:UInt64, revision:UInt64,
+    has_here:bool, first_receiver:UInt64, here_count:UInt64) -> UInt8
     where {const owner N, const owner L, const owner F, const owner M, const owner I} {
     if (first == no_node()) return 0:UInt8;
     ref invocation = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
@@ -20175,7 +20179,7 @@ func check_call_promises(nodes:const ExprNodes in N, links:const NameWork in L, 
         mode <- PlaceFormal; owner <- no_node(); readonly <- false; const_owner <- false;
         string_literal <- false; unsigned_rank <- 0:UInt8
     };
-    ref actuals = make PromiseValues(count, result);
+    ref actuals = make PromiseValues(count + here_count, result);
     argument <- head;
     val value <- no_node();
     val known <- false;
@@ -20186,13 +20190,21 @@ func check_call_promises(nodes:const ExprNodes in N, links:const NameWork in L, 
         if (!known) { (actuals[position].target.category <- UnknownType):void };
         (argument <- links[argument].next):void
     };
+    val receiver <- first_receiver;
+    for (position in count .. count + here_count) {
+        if (receiver >= used || !read_promise_value(nodes, facts, receiver, home, actuals[position]))
+            return unsupported_callable_promise();
+        (receiver <- links[receiver].next):void
+    };
+    val first_offer <- if (has_here) { count } else { no_node() };
     if (!read_promise_value(nodes, facts, site, home, result)) { (result.target.category <- UnknownType):void };
-    return case check_family_promises(rows, published, origin, first, members, actuals, result, function_form, throws_checked) of {
+    return case check_family_promise_call(rows, published, origin, first, members, actuals, result, first_offer, function_form, throws_checked) of {
         PromiseSatisfied -> 0:UInt8;
         PromiseUnrepresented -> unsupported_callable_promise();
         PromiseWrongKind -> unproved_call_target();
         PromiseWrongResult -> wrong_return_type();
-        PromiseWrongOwner -> incompatible_owner()
+        PromiseWrongOwner -> incompatible_owner();
+        PromiseWrongHere -> incompatible_here_offer()
     }
 }
 
@@ -20219,13 +20231,13 @@ func check_selected_call_promises(nodes:const ExprNodes in N, names:const NameBi
             !find_signature_clause(nodes, revision, used, method.signature, ThrowsSignatureClause, failure)) return unsupported_callable_promise();
         val throws_checked <- failure != no_node() && facts[failure].checked_exception != 0:UInt8;
         val issue <- check_call_promises(nodes, links, facts, members, local, local_count, module, first,
-            method.function_form, throws_checked, module, at, used, revision);
+            method.function_form, throws_checked, module, at, used, revision, false, no_node(), 0:UInt64);
         if (issue != 0:UInt8 || predecessor == no_node()) return issue;
         if (predecessor >= published) return invalid_operand_tree();
         return case imported[predecessor:InterfaceRow].payload of {
             GenericCallable { val first_promise <-, } -> check_call_promises(nodes, links, facts, members, imported,
                 published, imported[predecessor:InterfaceRow].defining_module, first_promise,
-                method.function_form, throws_checked, module, at, used, revision);
+                method.function_form, throws_checked, module, at, used, revision, false, no_node(), 0:UInt64);
             _ -> invalid_operand_tree()
         }
     };
@@ -20238,7 +20250,7 @@ func check_selected_call_promises(nodes:const ExprNodes in N, names:const NameBi
         OrdinaryValueFamily { val first_promise <-, } | first_promise != no_node() ->
             check_call_promises(nodes, links, facts, members, imported, published, imported[family:InterfaceRow].defining_module,
                 first_promise, imported[chosen].callable_kind == CheckedFunction, imported[chosen].failure_checked != 0:UInt8,
-                module, at, used, revision);
+                module, at, used, revision, false, no_node(), 0:UInt64);
         _ -> 0:UInt8
     }
 }
