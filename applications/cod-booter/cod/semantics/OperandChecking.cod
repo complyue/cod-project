@@ -187,7 +187,8 @@ using "./../graph/ModuleExports.cod" {
 using "./../graph/ModuleExportStorage.cod" {
     enum_type, sum_type, constructor_type, ModuleExports, ModuleInterfaceRow, ModuleInterfaces, find_interface, write_interface_header,
     CallableUseProofs, matches_source_call, matches_object_call, checked_aggregate_storage, AggregateStorage { CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate, UnprovedAggregate },
-    FamilyMembership { FixedMethods, PromiseOnly }, ScopedRoutineContracts, InterfacePayload { CallablePromise, OrdinaryValueFamily, CheckedTextReceiver, CheckedLocalTextRoutine, CheckedSourceLoanSignature, CheckedNiladicProcedureSignature, CheckedObjectCallExit, CheckedTextWriter, CheckedReadonlyProductSignature, CheckedSelectorProjection },
+    FamilyMembership { FixedMethods, PromiseOnly }, ScopedRoutineContracts,
+    InterfacePayload { CallablePromise, OrdinaryValueFamily, CheckedTextReceiver, CheckedLocalTextRoutine, CheckedSourceLoanSignature, CheckedNiladicProcedureSignature, CheckedObjectCallExit, CheckedTextWriter, CheckedReadonlyProductSignature, CheckedSelectorProjection },
     InterfaceCallableKind { NoCallableKind, CheckedFunction, CheckedProcedure },
     ExceptionSchema { CheckedExceptionSchema, UncheckedExceptionSchema },
 };
@@ -6954,23 +6955,19 @@ func bind_caller_result_owner(nodes:const ExprNodes in N, names:const NameBindin
 }
 
 func matches_slice_field_type(facts:const OperandFacts in F, field:UInt64,
-    expected:const OperatorOperand in T) -> bool where {const owner F, const owner T} {
-    return facts[field].kind == expected.kind &&
-        (!brand_type(expected.kind) || (facts[field].identity == expected.identity &&
-            facts[field].identity_module == expected.module))
+    kind:UInt8, module:UInt64, identity:UInt64) -> bool where {const owner F} {
+    return facts[field].kind == kind &&
+        (!brand_type(kind) || (facts[field].identity == identity && facts[field].identity_module == module))
 }
 
-func check_imported_selector_projection(nodes:const ExprNodes in N, facts:const OperandFacts in F,
-    at:UInt64, used:UInt64, revision:UInt64, first:const OperatorOperand in T, second:const OperatorOperand in T)
-    -> UInt8 where {const owner N, const owner F, const owner T} {
+func imported_slice_start(nodes:const ExprNodes in N, facts:const OperandFacts in F,
+    at:UInt64, used:UInt64, revision:UInt64) -> UInt64 where {const owner N, const owner F} {
     val actual <- ungrouped(nodes, revision, used, at);
     ref shape = make SelectorSites { start <- no_node(); stop <- no_node(); step <- no_node(); stop_inclusive <- false };
     if (facts[actual].kind != slice_value() || !inspect_selector(nodes, revision, used, actual, shape) ||
         shape.start >= actual || shape.stop != no_node() || shape.step != no_node() || shape.stop_inclusive)
-        return unsupported_imported_call();
-    if (!matches_slice_field_type(facts, shape.start, first) && !matches_slice_field_type(facts, shape.start, second))
-        return wrong_operand_type();
-    return 0:UInt8
+        return no_node();
+    return shape.start
 }
 
 func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in B,
@@ -7032,6 +7029,7 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
     val witness <- no_node();
     val actual <- no_node();
     val value <- no_node();
+    val slice_start <- no_node();
     val expected <- 0:UInt8;
     val nominal <- false;
     val contextual_array <- false;
@@ -7118,9 +7116,16 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
         };
         expected <- links[argument].imported_kind;
         if (selector_abstraction(expected)) {
+            slice_start <- imported_slice_start(nodes, facts, value, used, revision);
+            if (slice_start == no_node()) return unsupported_imported_call();
             diagnostic <- case interfaces[parameter:InterfaceRow].payload of {
-                CheckedSelectorProjection { val first <-, val second <-, } ->
-                    check_imported_selector_projection(nodes, facts, value, used, revision, first, second);
+                CheckedSelectorProjection {
+                    val first_kind <-, val first_module <-, val first_identity <-,
+                    val second_kind <-, val second_module <-, val second_identity <-,
+                } -> if (matches_slice_field_type(facts, slice_start, first_kind, first_module, first_identity) ||
+                         matches_slice_field_type(facts, slice_start, second_kind, second_module, second_identity)) {
+                    0:UInt8
+                } else { wrong_operand_type() };
                 _ -> unsupported_imported_call()
             };
             if (diagnostic != 0:UInt8) return diagnostic
@@ -11027,6 +11032,10 @@ export func append_callable_interfaces(nodes:const ExprNodes in N, names:const N
                 for (row in count + 1:UInt64 .. count + 1:UInt64 + arity) {
                     publish_callable_parameter(nodes, links, facts, first, formal, arity, module_id, used, revision,
                         contracts[row:InterfaceRow]);
+                    if (facts[formal].selector_projection_call < used) {
+                        publish_selector_projection(nodes, facts, module_id,
+                            facts[formal].selector_projection_call, used, revision, contracts, row:InterfaceRow)
+                    };
                     if (source_only && (checked_loan || placed_loan_result(facts, at) || facts[formal].kind == erased_extent())) {
                         (contracts[row:InterfaceRow].native_passes_owner <- 0:UInt8):void
                     };
@@ -11095,6 +11104,30 @@ func publish_slice_field_type(facts:const OperandFacts in F, formal:UInt64, modu
     }
 }
 
+func publish_selector_projection(nodes:const ExprNodes in N, facts:const OperandFacts in F,
+    module:UInt64, projection:UInt64, used:UInt64, revision:UInt64,
+    contracts:ModuleInterfaces in I, row:InterfaceRow) -> void
+    where {const owner N, const owner F, owner I} {
+    ref concrete = make UInt64 { no_node() };
+    callable_formals(nodes, revision, used, facts[projection].call_definition, concrete);
+    ref primary = make OperatorOperand {
+        kind <- 0:UInt8; owner_role <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
+    };
+    publish_slice_field_type(facts, concrete, module, primary);
+    val other <- facts[projection].selector_slice_callee;
+    ref alternate = make OperatorOperand {
+        kind <- 0:UInt8; owner_role <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
+    };
+    if (other < used) {
+        callable_formals(nodes, revision, used, other, concrete);
+        publish_slice_field_type(facts, concrete, module, alternate)
+    };
+    (contracts[row].payload <- make CheckedSelectorProjection {
+        first_kind <- primary.kind; first_module <- primary.module; first_identity <- primary.identity;
+        second_kind <- alternate.kind; second_module <- alternate.module; second_identity <- alternate.identity;
+    }):void;
+}
+
 func publish_callable_parameter(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
                               first:UInt64, formal:UInt64, arity:UInt64, module_id:UInt64, used:UInt64, revision:UInt64, row:ModuleInterfaceRow in I) -> void
     where {const owner N, const owner L, const owner F, owner I} {
@@ -11102,25 +11135,6 @@ func publish_callable_parameter(nodes:const ExprNodes in N, links:const NameWork
     row.value_kind <- facts[formal].kind;
     row.native_reception <- facts[formal].reception;
     row.target_readonly <- facts[formal].target_readonly;
-    val projection <- facts[formal].selector_projection_call;
-    if (projection < used) {
-        ref concrete = make UInt64 { no_node() };
-        callable_formals(nodes, revision, used, facts[projection].call_definition, concrete);
-        ref primary = make OperatorOperand {
-            kind <- 0:UInt8; owner_role <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
-        };
-        publish_slice_field_type(facts, concrete, module_id, primary);
-        val other <- facts[projection].selector_slice_callee;
-        ref alternate = make OperatorOperand {
-            kind <- 0:UInt8; owner_role <- 0:UInt8; module <- 0:UInt64; identity <- no_node()
-        };
-        if (other < used) {
-            callable_formals(nodes, revision, used, other, concrete);
-            publish_slice_field_type(facts, concrete, module_id, alternate)
-        };
-        (row.payload <- make CheckedSelectorProjection { first <- primary; second <- alternate }):void;
-        return
-    };
     if (has_value_product(facts, formal)) {
         ref syntax = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal; };
         if (inspect_formal(nodes, revision, used, formal, syntax) == OrdinaryFormal) {
