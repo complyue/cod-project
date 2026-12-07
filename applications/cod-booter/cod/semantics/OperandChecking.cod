@@ -15679,7 +15679,7 @@ func stage_nested_recipe(rows:const ModuleInterfaces in I, count:UInt64, members
         result <- no_node(); null_return <- no_node(); body <- no_node(); exit <- UnprovedMethodBody; function_form <- false
     };
     if (!generic_call_signature(rows, method, past, signature) || signature.exit != FieldOperationsBody ||
-        signature.body == no_node() || !signature.function_form || signature.formal_count > 3:UInt64 ||
+        signature.body == no_node() || !signature.function_form || signature.formal_count > 4:UInt64 ||
         signature.body - first >= no_node() - capacity || !(case rows[header].payload of {
             GenericCallable { val first_promise <-, } -> first_promise == no_node();
             _ -> false
@@ -15695,7 +15695,7 @@ func stage_nested_recipe(rows:const ModuleInterfaces in I, count:UInt64, members
         recipe <- site; request <- used; member <- no_node(); type_past <- no_node();
         manager_module <- no_node(); manager_definition <- no_node(); ready <- false; ordinal <- no_node();
         nested_first <- first; nested_body <- signature.body;
-        arguments <- argument_first; arity <- signature.count; placements <- 0:UInt64; views <- 0:UInt64; layouts <- 0:UInt64
+        arguments <- argument_first; arity <- signature.count; placements <- 0:UInt64; views <- 0:UInt64; layouts <- 0:UInt64; allocation_role <- no_node()
     };
     next <- next + 1:UInt64;
     used <- used + 1:UInt64;
@@ -15781,7 +15781,7 @@ func collect_body_dependencies(rows:const ModuleInterfaces in I, published:UInt6
                     manager_module <- manager.defining_module;
                     manager_definition <- manager.identity; ready <- child == no_node(); ordinal <- no_node();
                     nested_first <- no_node(); nested_body <- no_node();
-                    arguments <- no_node(); arity <- 0:UInt64; placements <- 0:UInt64; views <- 0:UInt64; layouts <- 0:UInt64
+                    arguments <- no_node(); arity <- 0:UInt64; placements <- 0:UInt64; views <- 0:UInt64; layouts <- 0:UInt64; allocation_role <- no_node()
                 };
                 (next <- next + 1:UInt64):void
             }
@@ -15836,7 +15836,7 @@ proc reserve_recipe_storage(ref var requests:GenericBodyRequests in P, ref var d
             recipe <- no_node(); request <- no_node(); member <- no_node(); type_past <- no_node();
             manager_module <- no_node(); manager_definition <- no_node(); ready <- false; ordinal <- no_node();
             nested_first <- no_node(); nested_body <- no_node(); arguments <- no_node(); arity <- 0:UInt64;
-            placements <- 0:UInt64; views <- 0:UInt64; layouts <- 0:UInt64
+            placements <- 0:UInt64; views <- 0:UInt64; layouts <- 0:UInt64; allocation_role <- no_node()
         }) in P;
         for (at in 0:UInt64 .. edge_used) { (next_edges[at] <- previous_edges[at]):void };
         (dependencies = next_edges):void
@@ -15966,24 +15966,28 @@ func plan_requested_generic_body(rows:const ModuleInterfaces in I, published:UIn
         (!request.fitted || managed_generic_plan(plan))
 }
 
-# These bits describe the three admitted argument positions. Record the
-# callee's checked placement convention once, before completing a caller.
+# Record the callee's checked placement convention before completing a caller.
 func complete_nested_placements(fields:const GenericBodyOperations in F, first:UInt64, past:UInt64,
-    site:GenericRecipeSite in D) -> bool where {const owner F, owner D} {
+    allocation_role:UInt64, site:GenericRecipeSite in D) -> bool where {const owner F, owner D} {
     val bit <- 0:UInt64;
+    val allocator_view <- false;
     for (entry in first .. past) {
         case fields[entry] of {
             GenericFormalPlacement { val formal <-, val role <-, val receives_view <-, val checks_fields <-, val layout_owner <-, } -> {
-                if (formal >= 3:UInt64 || checks_fields) return false;
                 bit <- recipe_argument_bit(formal);
+                if (bit == 0:UInt64 || checks_fields) return false;
                 if (role != no_node()) { (site.placements <- site.placements + bit):void };
-                if (receives_view) { (site.views <- site.views + bit):void };
+                if (receives_view) {
+                    site.views <- site.views + bit;
+                    if (role == allocation_role) { (allocator_view <- true):void }
+                };
                 if (layout_owner) { (site.layouts <- site.layouts + bit):void }
             };
             _ -> { return false }
         }
     };
-    return true
+    site.allocation_role <- allocation_role;
+    return allocation_role == no_node() || allocator_view
 }
 
 func complete_generic_bodies(rows:const ModuleInterfaces in I, published:UInt64, local:const ModuleInterfaces in J, local_count:UInt64,
@@ -16007,9 +16011,8 @@ func complete_generic_bodies(rows:const ModuleInterfaces in I, published:UInt64,
                 choice <- requests[managed[edge].request].representative;
                 valid <- contracts[choice].valid;
                 if (valid && managed[edge].nested_first != no_node()) {
-                    valid <- contracts[choice].allocation_role == no_node() &&
-                        complete_nested_placements(operations, contracts[choice].fields_first,
-                            contracts[choice].fields_past, managed[edge])
+                    valid <- complete_nested_placements(operations, contracts[choice].fields_first,
+                        contracts[choice].fields_past, contracts[choice].allocation_role, managed[edge])
                 };
                 (managed[edge].ready <- valid):void
             }
@@ -16232,17 +16235,16 @@ func complete_object_generic_bodies(rows:const ModuleInterfaces in I, published:
                         choice <- selected[managed[site].request];
                         if (choice < method_count) {
                             ready <- managed[site].nested_first == no_node() ||
-                                (entries[choice].allocation == no_node() && complete_nested_placements(published_fields,
-                                    entries[choice].fields_first, entries[choice].fields_past, managed[site]));
+                                complete_nested_placements(published_fields, entries[choice].fields_first,
+                                    entries[choice].fields_past, entries[choice].allocation, managed[site]);
                             managed[site].ready <- ready;
                             (managed[site].ordinal <- entries[choice].ordinal):void
                         } else {
                             selected_group <- choice - method_count;
                             ready <- bodies[selected_group].valid;
                             if (ready && managed[site].nested_first != no_node()) {
-                                ready <- bodies[selected_group].method.allocation == no_node() &&
-                                    complete_nested_placements(operations, bodies[selected_group].method.fields_first,
-                                        bodies[selected_group].method.fields_past, managed[site])
+                                ready <- complete_nested_placements(operations, bodies[selected_group].method.fields_first,
+                                    bodies[selected_group].method.fields_past, bodies[selected_group].method.allocation, managed[site])
                             };
                             managed[site].ready <- ready;
                             (managed[site].ordinal <- bodies[selected_group].method.ordinal):void
@@ -21030,7 +21032,7 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         recipe <- no_node(); request <- no_node(); member <- no_node(); type_past <- no_node(); manager_module <- no_node();
         manager_definition <- no_node(); ready <- false; ordinal <- no_node();
         nested_first <- no_node(); nested_body <- no_node();
-        arguments <- no_node(); arity <- 0:UInt64; placements <- 0:UInt64; views <- 0:UInt64; layouts <- 0:UInt64
+        arguments <- no_node(); arity <- 0:UInt64; placements <- 0:UInt64; views <- 0:UInt64; layouts <- 0:UInt64; allocation_role <- no_node()
     });
     ref prepared = requests;
     ref request_count = make UInt64 { generic.calls };

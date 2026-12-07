@@ -7417,9 +7417,14 @@ func prepare_generic_call_argument(code:NativeCommands in C, plan:NativePlan in 
     prepared.view <- no_node();
     if (argument.pass_owner) {
         prepared.view <- new_slot(plan);
-        val unused_chain <- new_slot(plan);
-        emit(code, plan, word_constant(), unused_chain, 0:UInt64);
-        write_storage_owner_view(code, plan, prepared.view, controller, unused_chain)
+        val chain <- frame.allocator;
+        if (argument.pass_allocator) {
+            if (chain == no_node()) { plan.diagnostic <- invalid_native_module(); return }
+        } else {
+            chain <- new_slot(plan);
+            emit(code, plan, word_constant(), chain, 0:UInt64)
+        };
+        write_storage_owner_view(code, plan, prepared.view, controller, chain)
     };
     return
 }

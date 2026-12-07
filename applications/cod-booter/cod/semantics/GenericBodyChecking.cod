@@ -90,7 +90,7 @@ export data GenericManagedProduct {
 }
 
 export data GenericCallArgument {
-    place:GenericPlace, locator:bool, pass_owner:bool,
+    place:GenericPlace, locator:bool, pass_owner:bool, pass_allocator:bool,
 }
 
 export data GenericBodyOperation =
@@ -166,7 +166,7 @@ export data GenericRecipeSite {
     manager_module:UInt64, manager_definition:UInt64,
     ready:bool, ordinal:UInt64,
     nested_first:UInt64, nested_body:UInt64,
-    arguments:UInt64, arity:UInt64, placements:UInt64, views:UInt64, layouts:UInt64,
+    arguments:UInt64, arity:UInt64, placements:UInt64, views:UInt64, layouts:UInt64, allocation_role:UInt64,
 }
 export array GenericRecipeSites[UInt64]:GenericRecipeSite;
 
@@ -1100,7 +1100,7 @@ func append_body_call_arguments(rows:const ModuleInterfaces in I, first:UInt64, 
             operations[start + at] <- make GenericFamilyArgument {
                 argument <- make GenericCallArgument {
                     place <- place; locator <- rows[formal].storage_locator;
-                    pass_owner <- rows[formal].native_passes_owner != 0:UInt8
+                    pass_owner <- rows[formal].native_passes_owner != 0:UInt8; pass_allocator <- false
                 }
             }
         }
@@ -1216,11 +1216,12 @@ export func recipe_argument_bit(formal:UInt64) -> UInt64 {
         0:UInt64 -> 1:UInt64;
         1:UInt64 -> 2:UInt64;
         2:UInt64 -> 4:UInt64;
+        3:UInt64 -> 8:UInt64;
         _ -> 0:UInt64
     }
 }
 
-func nested_word_result(rows:const ModuleInterfaces in I, first:UInt64, past:UInt64) -> bool
+func nested_result_kind(rows:const ModuleInterfaces in I, first:UInt64, past:UInt64, expected:UInt8) -> bool
     where {const owner I} {
     if (first >= past) return false;
     for (row in first .. past - 1:UInt64) {
@@ -1228,7 +1229,7 @@ func nested_word_result(rows:const ModuleInterfaces in I, first:UInt64, past:UIn
             RecipeResult { val mode <-, val owner_role <-, } -> {
                 if (mode != ValueRecipe || owner_role != no_node()) return false;
                 return case rows[(row + 1:UInt64):InterfaceRow].payload of {
-                    RecipeBuiltin { val kind <-, } -> kind == builtin_u64();
+                    RecipeBuiltin { val kind <-, } -> kind == expected;
                     _ -> false
                 }
             };
@@ -1259,6 +1260,8 @@ func record_nested_arguments(rows:const ModuleInterfaces in I, members:const Con
     val owner <- no_node();
     val bit <- 0:UInt64;
     val locator <- false;
+    val receives_view <- false;
+    val pass_allocator <- false;
     for (row in site.nested_first .. site.nested_body) {
         case rows[row:InterfaceRow].payload of {
             RecipeFormal { val mode <-, val owner_role <-, val readonly <-, val raw_target <-, } -> {
@@ -1269,6 +1272,8 @@ func record_nested_arguments(rows:const ModuleInterfaces in I, members:const Con
                 bit <- recipe_argument_bit(formal);
                 if (bit == 0:UInt64) return false;
                 locator <- site.placements / bit % 2:UInt64 != 0:UInt64;
+                receives_view <- site.views / bit % 2:UInt64 != 0:UInt64;
+                pass_allocator <- receives_view && site.allocation_role != no_node() && owner_role == site.allocation_role;
                 if (owner_role == no_node()) {
                     if ((mode != ValueFormal && mode != ExplicitValueFormal) || !independent_u64(actuals[formal])) return false
                 } else {
@@ -1281,6 +1286,11 @@ func record_nested_arguments(rows:const ModuleInterfaces in I, members:const Con
                     owner <- owner - site.nested_first;
                     if (owners[owner] != no_node() && owners[owner] != realized.owner) return false;
                     owners[owner] <- realized.owner;
+                    if (pass_allocator) {
+                        if (realized.const_owner || (cursor.allocation != no_node() && cursor.allocation != realized.owner))
+                            return false;
+                        (cursor.allocation <- realized.owner):void
+                    };
                     if (locator || actuals[formal].field != no_node()) {
                         (values[actuals[formal].owner_formal].placement_owner <- true):void
                     };
@@ -1292,7 +1302,7 @@ func record_nested_arguments(rows:const ModuleInterfaces in I, members:const Con
                     if (!record_generic_place(members.fields, actuals[formal], place, false, false)) return false;
                     (operations[start + formal] <- make GenericFamilyArgument {
                         argument <- make GenericCallArgument {
-                            place <- place; locator <- locator; pass_owner <- site.views / bit % 2:UInt64 != 0:UInt64
+                            place <- place; locator <- locator; pass_owner <- receives_view; pass_allocator <- pass_allocator
                         }
                     }):void
                 };
@@ -1306,20 +1316,20 @@ func record_nested_arguments(rows:const ModuleInterfaces in I, members:const Con
 
 array BodyCallOwners[UInt64]:UInt64;
 
-func read_nested_word_call(rows:const ModuleInterfaces in I, imported:const ModuleInterfaces in J,
+func read_nested_call(rows:const ModuleInterfaces in I, imported:const ModuleInterfaces in J,
     members:const ConcreteMembers in M, values:BodyValues in V, cursor:BodyCursor in C, dependencies:const GenericRecipeSites in D,
-    operations:GenericBodyOperations in P, result:BodyValue in R) -> bool
+    operations:GenericBodyOperations in P, expected:UInt8, result:BodyValue in R) -> bool
     where {const owner I, const owner J, const owner M, owner V, owner C, const owner D, owner P, owner R} {
     val site <- cursor.next;
     val selected <- find_recipe_dependency(dependencies, cursor, site);
     if (selected == cursor.dependency_past || !dependencies[selected].ready) return false;
     const ref dependency = dependencies[selected];
-    if (dependency.nested_first == no_node() || !nested_word_result(rows, dependency.nested_first, dependency.nested_body)) return false;
+    if (dependency.nested_first == no_node() || !nested_result_kind(rows, dependency.nested_first, dependency.nested_body, expected)) return false;
     val arity <- case rows[site:InterfaceRow].payload of {
         RecipeBodyNestedCall { val arity <-, } -> arity;
         _ -> no_node()
     };
-    if (arity == 0:UInt64 || arity > 3:UInt64 || arity >= cursor.past - site) return false;
+    if (arity == 0:UInt64 || arity > 4:UInt64 || arity >= cursor.past - site) return false;
     cursor.next <- site + 1:UInt64;
     ref actuals = make BodyValues(arity, make BodyValue {
         binding <- no_node(); category <- UnknownType; type_kind <- 0:UInt8; element_mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node();
@@ -1349,12 +1359,13 @@ func read_nested_word_call(rows:const ModuleInterfaces in I, imported:const Modu
         (dependency.ordinal == no_node() || start >= operations.size || arity >= operations.size - start))) return false;
     if (!record_nested_arguments(rows, members, values, cursor, operations, dependency, actuals, start + 1:UInt64)) return false;
     result <- make BodyValue {
-        binding <- no_node(); category <- ScalarType; type_kind <- builtin_u64(); element_mode <- 0:UInt8;
+        binding <- no_node(); category <- ScalarType; type_kind <- expected; element_mode <- 0:UInt8;
         module <- 0:UInt64; identity <- 0:UInt64; mode <- ValueFormal; role <- no_node();
         owner_formal <- no_node(); readonly <- false; can_rebind <- false; field_place <- false;
         slot <- cursor.values; field <- no_node(); origin <- cursor.values; managed_formal <- no_node();
         lexical_fields <- false; raw_target <- (NotRaw:RawBodyTarget); layout_owner <- false; placement_owner <- false
     };
+    if (result.slot >= cursor.slots) { (cursor.slots <- result.slot + 1:UInt64):void };
     if (cursor.emit_operations) {
         operations[start] <- make InvokeGenericFamily { callee <- dependency.ordinal; arguments <- arity; result <- result.slot };
         (cursor.operations <- start + 1:UInt64 + arity):void
@@ -1376,7 +1387,7 @@ func read_body_word_call(rows:const ModuleInterfaces in I, imported:const Module
     operations:GenericBodyOperations in P, result:BodyValue in R) -> bool
     where {const owner I, const owner J, const owner M, owner V, owner C, const owner D, owner P, owner R} {
     return case rows[cursor.next:InterfaceRow].payload of {
-        RecipeBodyNestedCall -> read_nested_word_call(rows, imported, members, values, cursor, dependencies, operations, result);
+        RecipeBodyNestedCall -> read_nested_call(rows, imported, members, values, cursor, dependencies, operations, builtin_u64(), result);
         _ -> read_body_family_call(rows, imported, members, values, cursor, operations, result) && independent_u64(result)
     }
 }
@@ -2870,6 +2881,11 @@ func finish_body_block(rows:const ModuleInterfaces in I, type_interfaces:const M
         cursor.next <- row + 1:UInt64;
         case rows[row:InterfaceRow].payload of {
             RecipeBodyEnd -> { return true };
+            RecipeBodyNestedCall -> {
+                cursor.next <- row;
+                if (!read_nested_call(rows, type_interfaces, members, values, cursor, managed, operations, builtin_void(), input))
+                    return false
+            };
             RecipeBodyRetain { val binding <-, val source <-, val field <-, } -> {
                 if (!read_body_place(products, fields, values, cursor.values, source, field, true, true, input) ||
                     !retain_body_loan(products, fields, values, cursor, operations, binding, input)) return false

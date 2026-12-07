@@ -1644,8 +1644,8 @@ func append_body_block(source:const SourceBytes in S, nodes:const ExprNodes in N
                         return false
                 } else {
                     if (!append_body_loan_call(source, nodes, names, work, interfaces, writer, at) &&
-                        !append_body_store(source, nodes, names, selected, work, imported, spellings, interfaces, writer, at, work[item].next != no_node()))
-                        return false
+                        !append_body_store(source, nodes, names, selected, work, imported, spellings, interfaces, writer, at, work[item].next != no_node()) &&
+                        !append_body_family_call(source, nodes, names, selected, work, interfaces, writer, at)) return false
                 } } }
             };
         } };

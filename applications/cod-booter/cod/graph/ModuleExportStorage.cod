@@ -371,6 +371,7 @@ export func begins_generic_body(rows:const ModuleInterfaces in I, site:UInt64) -
         RecipeBodyCountedLayoutReturn -> true;
         RecipeBodyStore -> true;
         RecipeBodyLoanCall -> true;
+        RecipeBodyNestedCall -> true;
         RecipeBodyReturn -> true;
         RecipeBodyCase -> true;
         RecipeBodyRange -> true;
