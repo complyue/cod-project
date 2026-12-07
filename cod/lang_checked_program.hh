@@ -764,6 +764,7 @@ struct CheckedFamily {
 struct CheckedNativeOperation {
   CheckedMethod contract;
   std::vector<CheckedNativeInput> inputs;
+  bool returns_managed_array = false;
   bool has_here() const { return !contract.here.empty(); }
   const Type &here_handle() const { return inputs.front().type; }
   const auto &arrays() const { return contract.here.front().inputs; }

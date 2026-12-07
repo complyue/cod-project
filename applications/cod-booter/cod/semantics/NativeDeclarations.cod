@@ -132,7 +132,8 @@ using "./../graph/ModuleExportStorage.cod" {
     CallableObjectView { NoCallableObjectView },
     CallableUseProofs, checked_callable_context,
     ModuleInterfaceRow, ModuleInterfaces, find_interface, write_interface_header, enum_type, sum_type, checked_aggregate_storage,
-    array_length_family_interface, source_text_family_interface, text_writer_family_interface, ScopedRoutineContracts, native_here_offer_count,
+    array_length_family_interface, source_text_family_interface, text_writer_family_interface, ScopedRoutineContracts,
+    native_here_offer_count, native_here_managed_offer,
     InterfacePayload { NoInterfacePayload, ExtensibleTextFamily, CheckedTextReceiver, CheckedLocalTextRoutine, CheckedSourceLoanSignature, CheckedNiladicProcedureSignature, CheckedTextWriter, CheckedReadonlyProductSignature, CheckedSelectorProjection, NativeHereOffers }, constructor_type,
     AggregateStorage { UnprovedAggregate, CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate },
 };
@@ -674,6 +675,28 @@ func native_value_kind(names:const NameBindings in B, selected:const SelectedExp
     return names[annotation].kind;
 }
 
+func managed_here_source(nodes:const ExprNodes in N, names:const NameBindings in B, work:const NameWork in W,
+    selected:const SelectedExports in E, supplier:UInt64, offer:UInt64, role:UInt64,
+    marker:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner B, const owner W, const owner E} {
+    val source <- work[supplier].next;
+    if (source >= used || work[source].next != no_node() || work[offer].next != no_node()) return false;
+    ref formal = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal; };
+    ref binding = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false;
+    };
+    if (!typed_formal(nodes, revision, used, source, formal, binding) || formal.mode != ReferenceFormal ||
+        !binding.readonly || binding.owner_name == no_node() || names[binding.owner_name].declaration != role ||
+        type_identity(names, selected, binding.target_type) != type_identity(names, selected, marker) ||
+        type_module(names, selected, binding.target_type, 0:UInt64) != type_module(names, selected, marker, 0:UInt64))
+        return false;
+    val definition <- names[marker].declaration;
+    val shape <- if (names[marker].kind == array_type()) {
+        array_shape(nodes, names, selected, definition, used, revision)
+    } else { selected[definition:AstRow].shape };
+    return numeric_array_shape(shape)
+}
+
 func check_c_callback(nodes:const ExprNodes in N, names:const NameBindings in B, work:const NameWork in W,
                       selected:const SelectedExports in E, callback:UInt64, supplier:UInt64, result:UInt64,
                       used:UInt64, revision:UInt64, report:NativeDeclarationResult in R) -> void
@@ -727,14 +750,22 @@ func check_c_callback(nodes:const ExprNodes in N, names:const NameBindings in B,
         reject_declaration(report, callback, invalid_native_callback());
         return;
     };
+    val first_offer <- parameter;
+    val offer_role <- no_node();
     for (unused in 0:UInt64 .. used) {
         if (parameter == no_node()) return;
         if (!typed_formal(nodes, revision, used, parameter, formal, binding) ||
             formal.mode != ReferenceFormal || binding.owner_name == no_node() ||
-            names[binding.owner_name].declaration != role ||
             !native_array_view(nodes, names, selected, binding.target_type, binding.readonly, used, revision)) {
             reject_declaration(report, parameter, invalid_native_callback());
             return;
+        };
+        offer_role <- names[binding.owner_name].declaration;
+        if (offer_role != role && (parameter != first_offer || !binding.readonly ||
+            !managed_here_source(nodes, names, work, selected, supplier, parameter, offer_role,
+                binding.target_type, used, revision))) {
+            reject_declaration(report, parameter, invalid_native_callback());
+            return
         };
         if (!binding.readonly && owner_constraint_syntax(nodes, role) == ReadonlyOwnerConstraint) {
             reject_declaration(report, parameter, invalid_native_access());
@@ -1746,12 +1777,24 @@ func check_here_receiver(nodes:const ExprNodes in N, names:const NameBindings in
         reject_declaration(report, receiver, invalid_native_access());
         return false;
     };
-    if (binding.owner_name != no_node() && names[binding.owner_name].declaration != actual_owner) {
+    if (actual_owner != no_node() && binding.owner_name != no_node() && names[binding.owner_name].declaration != actual_owner) {
         reject_declaration(report, receiver, mismatched_actual_handle_owner());
         return false;
     };
     (readonly <- binding.readonly):void;
     return true;
+}
+
+func managed_receiver_owner(nodes:const ExprNodes in N, names:const NameBindings in B,
+    receiver:UInt64, used:UInt64, revision:UInt64) -> UInt64 where {const owner N, const owner B} {
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
+    ref binding = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    if (inspect_sequence_entry(nodes, revision, used, receiver, entry) == HereReceiverSequence &&
+        inspect_binding(nodes, revision, used, entry.item, binding) == TypedBinding &&
+        binding.owner_name != no_node()) return names[binding.owner_name].declaration;
+    return no_node()
 }
 
 export data ArraySlotType {
@@ -1819,6 +1862,7 @@ export data SuppliedView =
     OrdinaryHereBody { call:UInt64, result_kind:UInt8, result_module:UInt64, result_identity:UInt64, } |
     OrdinaryHereReceiver { kind:UInt8, } |
     OrdinaryHereArrayReceiver { offer:UInt64, call:UInt64, } |
+    ManagedHereArrayReceiver { argument:UInt64, required_owner:UInt64, } |
     ImportedHereArrayReceiver {
         call:UInt64, type_module:UInt64, type_identity:UInt64, element_kind:UInt8, readonly:bool,
         c_record_module:UInt64, c_record_identity:UInt64,
@@ -1842,9 +1886,11 @@ export data SuppliedView =
     PreparedSynchronousLoanHere {} |
     PreparedSynchronousHere { call:UInt64, full_scope:bool, supplier_owner:UInt64, } |
     NativeHereForward { formal:UInt64, supplier:UInt64, actual_owner:UInt64, } |
-    BoundNativeHere { supplier:UInt64, actual_owner:UInt64, offers:UInt64, first:UInt64, arity:UInt64, } |
+    BoundNativeHere { supplier:UInt64, actual_owner:UInt64, offers:UInt64,
+        first:UInt64, arity:UInt64, managed_receiver:UInt64, } |
     PreparedObjectNativeHere { header:UInt64, supplier:UInt64, actual_owner:UInt64,
-        formal:UInt64, offers:UInt64, width:UInt64, native_supplier_group:bool, first:UInt64, arity:UInt64, } |
+        formal:UInt64, offers:UInt64, width:UInt64, managed_receiver:UInt64, native_supplier_group:bool,
+        first:UInt64, arity:UInt64, } |
     ScalarSymbolRead { contract:ScalarSymbolContract, } |
     ScalarSymbolInstallation { contract:ScalarSymbolContract, input:UInt64, } |
     BoundHandleLoan { marker:UInt64, owner_site:UInt64, readonly:bool, } |
@@ -5470,6 +5516,7 @@ func check_local_here(nodes:const ExprNodes in N, names:const NameBindings in B,
         return;
     };
     if (!match_handle_parameter(nodes, names, selected, parameter, operand, loan, used, revision, report)) return;
+    val supplier_role <- parameter.owner_role;
     val mixed <- work[supplier].next != no_node();
     if (!mixed && work[first].next != no_node()) {
         reject_declaration(report, sites.call, invalid_native_callback());
@@ -5495,6 +5542,7 @@ func check_local_here(nodes:const ExprNodes in N, names:const NameBindings in B,
         result_identity <- 0:UInt64; ordinary <- false; owner_role <- no_node()
     };
     val offers <- 0:UInt64;
+    val managed_receiver <- no_node();
     ref readonly = make bool { false };
     ref index = make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8 };
     for (unused in 0:UInt64 .. nodes.size) {
@@ -5503,7 +5551,8 @@ func check_local_here(nodes:const ExprNodes in N, names:const NameBindings in B,
                 attach_here_body(work, at, sites);
                 if (emit_object || mixed) {
                     (views[sites.call] <- make BoundNativeHere {
-                        supplier <- operand; actual_owner <- loan.owner; offers <- offers; first <- first; arity <- arity
+                        supplier <- operand; actual_owner <- loan.owner; offers <- offers;
+                        first <- first; arity <- arity; managed_receiver <- managed_receiver
                     }):void
                 };
                 if (emit_object) {
@@ -5524,8 +5573,17 @@ func check_local_here(nodes:const ExprNodes in N, names:const NameBindings in B,
             reject_declaration(report, callback, invalid_native_callback());
             return;
         };
-        if (!check_here_receiver(nodes, names, selected, receiver, parameter, loan.owner, used, revision, readonly, report)) return;
-        if (emit_object) {
+        if (parameter.owner_role != supplier_role) {
+            if (!check_here_receiver(nodes, names, selected, receiver, parameter, no_node(), used, revision, readonly, report)) return;
+            managed_receiver <- receiver;
+            views[receiver] <- make ManagedHereArrayReceiver {
+                argument <- work[first].next;
+                required_owner <- managed_receiver_owner(nodes, names, receiver, used, revision)
+            };
+            (offers <- offers + 1:UInt64):void
+        } else { if (!check_here_receiver(nodes, names, selected, receiver, parameter, loan.owner, used, revision, readonly, report)) {
+            return
+        } else { if (emit_object) {
             if (!(case views[expected] of {
                 ArraySlotFormal { val element <-, } -> element == (ByteArrayElement:ArraySlotElement);
                 _ -> false
@@ -5548,7 +5606,7 @@ func check_local_here(nodes:const ExprNodes in N, names:const NameBindings in B,
                 _ -> {}
             };
             remember_supplied_view(views, receiver, parameter, index, loan.owner, sites.body, readonly, false)
-        };
+        } } };
         expected <- work[expected].next;
         receiver <- work[receiver].next;
     };
@@ -5594,6 +5652,7 @@ func check_selected_here(nodes:const ExprNodes in N, names:const NameBindings in
         reject_declaration(report, supplied, here_operation_required());
         return;
     } else {};
+    val managed <- native && native_here_managed_offer(contracts, head);
     if (emit_object && !check_callable_permissions(nodes, names, sites.call, contracts[head:InterfaceRow].callable_kind,
         report)) return;
     ref first = make UInt64 { no_node() };
@@ -5615,6 +5674,7 @@ func check_selected_here(nodes:const ExprNodes in N, names:const NameBindings in
         reject_declaration(report, supplied, invalid_native_callback());
         return;
     };
+    val managed_receiver <- if (managed) { (receiver) } else { no_node() };
     val module <- no_node();
     val identity <- no_node();
     val array <- no_node();
@@ -5624,11 +5684,12 @@ func check_selected_here(nodes:const ExprNodes in N, names:const NameBindings in
     for (row in head + 2:UInt64 .. head + 2:UInt64 + offers) {
         if (receiver == no_node()) { reject_declaration(report, supplied, mismatched_here_receivers()); return; } else {};
         if (contracts[row:InterfaceRow].value_kind != array_type() ||
-            contracts[row:InterfaceRow].owner_role != contracts[(head + 1:UInt64):InterfaceRow].owner_role) {
+            (!managed && contracts[row:InterfaceRow].owner_role != contracts[(head + 1:UInt64):InterfaceRow].owner_role)) {
             reject_declaration(report, supplied, unproved_imported_here_signature());
             return
         };
-        if (!check_here_receiver(nodes, names, selected, receiver, contracts[row:InterfaceRow], loan.owner, used, revision, readonly, report)) return;
+        if (!check_here_receiver(nodes, names, selected, receiver, contracts[row:InterfaceRow],
+            if (managed) { no_node() } else { loan.owner }, used, revision, readonly, report)) return;
         module <- contracts[row:InterfaceRow].type_module;
         identity <- contracts[row:InterfaceRow].type_identity;
         array <- (find_interface(contracts, published, module, identity)):UInt64;
@@ -5640,7 +5701,12 @@ func check_selected_here(nodes:const ExprNodes in N, names:const NameBindings in
             reject_declaration(report, supplied, unproved_imported_here_signature());
             return
         };
-        if (emit_object) {
+        if (managed) {
+            (views[receiver] <- make ManagedHereArrayReceiver {
+                argument <- work[first].next;
+                required_owner <- managed_receiver_owner(nodes, names, receiver, used, revision)
+            }):void
+        } else { if (emit_object) {
             if ((contracts[array:InterfaceRow].element_kind != builtin_u8() && contracts[array:InterfaceRow].element_kind != record_type()) ||
                 (!native && contracts[row:InterfaceRow].target_readonly == 0:UInt8) ||
                 (native && !object_native_here_offer(contracts, published, array))) {
@@ -5663,7 +5729,7 @@ func check_selected_here(nodes:const ExprNodes in N, names:const NameBindings in
         } else {
             remember_supplied_view(views, receiver, contracts[row:InterfaceRow], index, loan.owner, sites.body, readonly,
                 native && array < published && contracts[array:InterfaceRow].element_kind == builtin_u8())
-        };
+        } };
         receiver <- work[receiver].next;
     };
     if (receiver != no_node()) { reject_declaration(report, supplied, mismatched_here_receivers()); return; } else {};
@@ -5689,7 +5755,7 @@ func check_selected_here(nodes:const ExprNodes in N, names:const NameBindings in
             };
             (views[sites.call] <- make PreparedObjectNativeHere {
                 header <- head; supplier <- operand; actual_owner <- loan.owner;
-                formal <- no_node(); offers <- offers; width <- width;
+                formal <- no_node(); offers <- offers; width <- width; managed_receiver <- managed_receiver;
                 native_supplier_group <- !sites.full_scope && no_declared_failure; first <- first; arity <- arity
             }):void
         } else {
@@ -5709,7 +5775,8 @@ func check_selected_here(nodes:const ExprNodes in N, names:const NameBindings in
     if (native) {
         if (arity != 0:UInt64) {
             (views[sites.call] <- make BoundNativeHere {
-                supplier <- operand; actual_owner <- loan.owner; offers <- offers; first <- first; arity <- arity
+                supplier <- operand; actual_owner <- loan.owner; offers <- offers;
+                first <- first; arity <- arity; managed_receiver <- managed_receiver
             }):void
         };
         (views[at] <- make PreparedNativeSourceHere {
@@ -9301,6 +9368,7 @@ export func prepare_object_native_calls(nodes:const ExprNodes in N, names:const 
     val actual_owner <- no_node();
     val formal <- no_node();
     val offers <- 0:UInt64;
+    val managed_receiver <- no_node();
     val first <- no_node();
     val arity <- 0:UInt64;
     for (at in 0:UInt64 .. used) {
@@ -9326,13 +9394,15 @@ export func prepare_object_native_calls(nodes:const ExprNodes in N, names:const 
             supplier <- no_node();
             formal <- no_node();
             arity <- 0:UInt64;
+            managed_receiver <- no_node();
             case views[at] of {
                 BoundNativeHere { val input <- supplier, val owner_site <- actual_owner, val count <- offers,
-                    val start <- first, val length <- arity, } -> {
+                    val start <- first, val length <- arity, val receiver <- managed_receiver, } -> {
                     supplier <- input;
                     actual_owner <- owner_site;
                     first <- start;
                     arity <- length;
+                    managed_receiver <- receiver;
                     (offers <- count):void
                 };
                 NativeHereForward { val input <- supplier, val owner_site <- actual_owner, val received <- formal, } -> {
@@ -9373,7 +9443,8 @@ export func prepare_object_native_calls(nodes:const ExprNodes in N, names:const 
                 };
                 (views[at] <- make PreparedObjectNativeHere {
                     header <- prefix + head; supplier <- supplier; actual_owner <- actual_owner;
-                    formal <- formal; offers <- offers; width <- width; native_supplier_group <- false;
+                    formal <- formal; offers <- offers; width <- width;
+                    managed_receiver <- managed_receiver; native_supplier_group <- false;
                     first <- first; arity <- arity
                 }):void
             };

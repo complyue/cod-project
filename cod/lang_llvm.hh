@@ -2618,11 +2618,21 @@ class LLVMEmission {
     llvm::IRBuilder<> body(llvm::BasicBlock::Create(context_, "entry", bridge));
     auto *state = bridge->getArg(0);
     auto *views = bridge->getArg(1);
-    auto *arrays = llvm::StructType::get(context_, std::vector<llvm::Type *>(native.arrays().size(), native_array_view_));
+    auto *view_layout = native.returns_managed_array ? native_array_loan_ : native_array_view_;
+    auto *arrays = llvm::StructType::get(context_, std::vector<llvm::Type *>(native.arrays().size(), view_layout));
     auto *callback = body.CreateLoad(here_, body.CreateStructGEP(frame, state, 0));
     std::vector<llvm::Value *> arguments;
+    auto *owner = body.CreateLoad(pointer, body.CreateStructGEP(frame, state, 1));
     for (size_t i = 0; i < native.arrays().size(); ++i) {
       auto *native_view = body.CreateStructGEP(arrays, views, i);
+      if (native.returns_managed_array) {
+        const auto &array = program_->arrays.at(native.arrays()[i].type.identity);
+        const auto prefix = array_prefix(inline_layout(array.element));
+        owner = body.CreateLoad(pointer, body.CreateStructGEP(view_layout, native_view, native_array_owner));
+        auto *offset = body.CreateLoad(body.getInt64Ty(), body.CreateStructGEP(view_layout, native_view, native_array_offset));
+        arguments.push_back(body.CreateInsertValue(empty_scalar(), body.CreateSub(offset, integer(prefix)), 0));
+        continue;
+      }
       auto *external = body.CreateAlloca(borrowed_array_, nullptr, "native.array.header");
       auto *header = body.CreateStructGEP(borrowed_array_, external, 0);
       auto *data = body.CreateLoad(pointer, body.CreateStructGEP(native_array_view_, native_view, 0));
@@ -2633,7 +2643,7 @@ class LLVMEmission {
       auto *view = body.CreateInsertValue(empty_scalar(), body.CreatePtrToInt(external, body.getInt64Ty()), 0);
       arguments.push_back(body.CreateInsertValue(view, body.getInt32(tag(native.arrays()[i].type)), 1));
     }
-    arguments.push_back(body.CreateLoad(pointer, body.CreateStructGEP(frame, state, 1)));
+    arguments.push_back(owner);
     arguments.push_back(body.CreateExtractValue(callback, 1));
     std::vector<llvm::Type *> types(native.arrays().size(), scalar_);
     types.insert(types.end(), 2, pointer);

@@ -1777,9 +1777,18 @@ class ModuleBinder {
     if (here.result.type != result)
       fail(form.at, "C here feedback and provider result require the same scalar type");
     for (const auto &input : here.inputs) {
-      if (input.type.kind != Type::array || input.mode != ArgumentMode::borrowed_ref || input.owner != *handle.owner + 1)
-        implementation_gap(form.at, "C here array inputs must share the handle's owner");
-      if (role.read_only && !input.read_only)
+      if (input.type.kind != Type::array || input.mode != ArgumentMode::borrowed_ref)
+        implementation_gap(form.at, "C here offer without an ordinary array loan");
+      if (input.owner != *handle.owner + 1) {
+        const auto &array = program_.arrays.at(input.type.identity);
+        if (here.inputs.size() != 1 || native.inputs.size() != 2 || !native.inputs[1].owner ||
+            input.owner != *native.inputs[1].owner + 1 || native.inputs[1].type != input.type ||
+            !input.read_only || !native.inputs[1].read_only || array.storage != PlaceKind::value ||
+            (array.element != Type::uint8 && array.element != Type::uint64))
+          implementation_gap(form.at, "C here managed offer requires a compatible whole-array input");
+        native.returns_managed_array = true;
+      }
+      if (!native.returns_managed_array && role.read_only && !input.read_only)
         fail(form.at, "a readonly native owner cannot supply a writable array loan");
       check_native_array(input.type, input.read_only, form.at);
     }

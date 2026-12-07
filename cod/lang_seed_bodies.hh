@@ -1528,9 +1528,10 @@ class BodyExtraction {
     const auto supplier = owner_facts(bodies_.at(outline.supplier));
     for (size_t role = 0; role < reception.owner_sources.size(); ++role) {
       const auto actual = offer_owners[reception.owner_sources[role]];
-      if (outline.here->handoff == HereHandoff::native ||
-          (actual && supplier.native_owner(*actual)))
+      if (actual && supplier.native_owner(*actual))
         received_placements.emplace(input_owner(role), OwnerPlacement::native);
+      else if (actual && outline.here->handoff == HereHandoff::native)
+        received_placements.emplace(input_owner(role), supplier.owner_placement(*actual).value_or(OwnerPlacement::native));
     }
     add_outline(std::move(outline), std::move(result));
     bodies_.back().input_placements = std::move(received_placements);
@@ -1626,9 +1627,19 @@ class BodyExtraction {
     const auto known = std::ranges::find(outline.owners, std::optional{actual});
     const auto role = static_cast<size_t>(known - outline.owners.begin());
     const auto owner = input_owner(role);
-    if (known != outline.owners.end()) return owner;
-
     const auto &provider = bodies_.at(outline.supplier);
+    if (known != outline.owners.end()) {
+      // A lexical capture can supply a capability for the owner already
+      // associated with a readonly reception. Receiving the loan alone cannot.
+      const auto facts = owner_facts(provider);
+      if (outline.here && !native_loan && facts.owner_placement(actual) == OwnerPlacement::region)
+        if (const auto allocator = facts.allocator_for(actual)) {
+          outline.owner_parameters.at(role).read_only = false;
+          outline.allocators.try_emplace(role, *allocator);
+        }
+      return owner;
+    }
+
     const auto &supplier = provider.instance;
     expect(!supplier.frame.exception_backings.contains(actual), at,
            "seed cannot capture a named exception owner in an outlined body");
@@ -2634,8 +2645,11 @@ class BodyExtraction {
       const bool initializer_record = ordinary_borrow && method_->product_initializer && reference_product(declarations(), type);
       const bool nullable_record_loan = method_ && type.kind == Type::product && mode == ArgumentMode::borrowed_ptr &&
           !parameter.owner.empty() && !parameter.selects_caller_place() && transports_ordinary_loan(declarations(), *method_);
+      const bool managed_native_offer = body_.native_here_body() && type.kind == Type::array &&
+          body_.instance.frame.inputs.size() <= body_.outline->here->reception.selected.size();
       if ((initializer_record || nullable_record_loan ||
            ((ordinary_loan_transport || fitted_result_transport) && type.kind == Type::product) ||
+           managed_native_offer ||
            (ordinary_borrow && !slot && type.kind == Type::array && ordinary_loan_callable(*method_))) &&
           owner_placement(owner) == OwnerPlacement::region)
         body_.instance.frame.inputs.back().regional_loan_owner = owner;
@@ -3284,7 +3298,7 @@ class BodyExtraction {
     };
 
     NativeHereReception prepare_native_here_reception(const Expression &site, const CheckedHereContract &contract,
-                                                      const ResultContract &result) {
+                                                      const ResultContract &result, bool managed) {
       expect(!body_.outline || body_.outline->here || direct_scope_body(), site.at,
              "seed needs a synchronous supplier for a nested native here body");
       if (supplied_group() && site.definition->supplied_group) {
@@ -3297,7 +3311,10 @@ class BodyExtraction {
       auto reception = bind_here_reception(site, contract, 1, result,
           [&](const auto &type, const auto &at) { return resolve_annotation(type, at); },
           [&](const Parameter &parameter, size_t) {
-            written_owners.emplace_back(established_native_owner(parameter.owner, parameter.at).value(), &parameter.at);
+            const auto owner = managed ? named_owner(parameter.owner, parameter.at)
+                                       : established_native_owner(parameter.owner, parameter.at);
+            expect(owner.has_value(), parameter.at, "native here reception requires an actual owner");
+            written_owners.emplace_back(*owner, &parameter.at);
             return true;
           });
       return {outline(*site.definition), std::move(reception), std::move(written_owners)};
@@ -3324,7 +3341,8 @@ class BodyExtraction {
       for (size_t written = 0; written < native.inputs.size(); ++written) {
         if (site && written == operands_before) {
           if (site->kind == Kind::here_body)
-            prepared = prepare_native_here_reception(*site, native.contract.here.front(), native.contract.result);
+            prepared = prepare_native_here_reception(*site, native.contract.here.front(), native.contract.result,
+                                                     native.returns_managed_array);
           else
             forwarded = forwarded_here(*site);
         }
@@ -3355,6 +3373,8 @@ class BodyExtraction {
         const auto owner = owners.find(roles.front() - 1);
         expect(owner != owners.end(), expr.at, "native here loan needs the prepared actual owner");
         const std::optional actual_owner{owner->second};
+        if (native.returns_managed_array && owner_placement(*actual_owner) != OwnerPlacement::region)
+          implementation_gap(expr.at, "native here managed offer outside an ordinary region");
         if (site->kind != Kind::here_body) {
           if (!forwarded) forwarded = forwarded_here(*site);
           check_here_forwarding(*site, *forwarded, contract, std::span(&actual_owner, 1), {});
@@ -3366,7 +3386,8 @@ class BodyExtraction {
           body_.here_invocations.push_back({forwarded->slot, std::move(inputs), &expr});
           return op;
         }
-        if (!prepared) prepared = prepare_native_here_reception(*site, contract, native.contract.result);
+        if (!prepared) prepared = prepare_native_here_reception(*site, contract, native.contract.result,
+                                                               native.returns_managed_array);
         for (const auto &[written, at] : prepared->written_owners)
           if (written != *actual_owner) fail(*at, "here reception annotation names a different actual owner");
         const bool explicit_reception = site->receiving->shape != ReceivingHeader::Shape::ordered;

@@ -319,9 +319,11 @@ func stage_native_adapters(views:const SuppliedViews in V, links:const NameWork 
                 }
             };
             PreparedObjectNativeHere { val header <-, val supplier <-, val formal <-, val offers <-, val width <-,
-                val start <- first, val arity <-, } -> {
+                val start <- first, val arity <-, val managed_receiver <-, } -> {
                 native[at] <- make NativeHereAdapterCall {
-                    header <- header; supplier <- supplier; formal <- formal; shape <- 16:UInt64 * offers + width;
+                    header <- header; supplier <- supplier; formal <- formal;
+                    shape <- 16:UInt64 * offers + width +
+                        if (managed_receiver != no_node()) { 9223372036854775808:UInt64 } else { 0:UInt64 };
                     first <- start; arity <- arity
                 };
                 stage_native_operands(views, links, facts, native, start, arity, true)
@@ -8805,11 +8807,15 @@ func lower_bound_name(nodes:const ExprNodes in N, names:const NameBindings in B,
         resolve_storage_address(facts, code, plan, state, facts[declaration].owner, slot(at), 16:UInt64);
         return
     };
-    if (names[at].kind == here_receiver_binding() && declaration < at && storage_locator_operand(facts, declaration)) {
+    if (names[at].kind == here_receiver_binding() && declaration < at &&
+        (storage_locator_operand(facts, declaration) ||
+            (facts[at].kind == source_array_loan() && storage_locator_operand(facts, at)))) {
         if (captured == no_node()) { emit(code, plan, copy_word(), slot(at), slot(declaration)) }
         else { emit(code, plan, load_target(), slot(at), captured) };
-        val bytes <- if (immutable_text_kind(facts[at].kind)) { 8:UInt64 } else { region_scalar_bytes(facts, at) };
-        resolve_storage_address(facts, code, plan, state, facts[declaration].owner, slot(at), bytes);
+        val bytes <- if (facts[at].kind == source_array_loan()) { 16:UInt64 } else {
+            if (immutable_text_kind(facts[at].kind)) { 8:UInt64 } else { region_scalar_bytes(facts, at) }
+        };
+        resolve_storage_address(facts, code, plan, state, facts[at].owner, slot(at), bytes);
         return
     };
     if (captured != no_node()) {

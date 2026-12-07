@@ -178,7 +178,30 @@ The inner callback can also pass the captured regional array selection to a loca
 
 On the Linux span backend, a mixed callback can also lend a scalar array from the supplier's lexical span. The array and a later reservation through the helper's owner role share that span. The captured slot stays in the original activation. Both compilers give C the lexical owner witness with a byte offset, including for a present empty range. The two-frame lexical Sample test sees offsets 32 and 33 with counts two and one. After a real move or refused growth, each C frame resolves its original range. The supplier releases the span after both handles drain. The linked helper uses a checked private placement shared by its admitted entries.
 
-Callback offers of CoD-owned storage remain open.
+Both compilers also generate a whole-array round trip for one readonly named
+array of `UInt8` or `UInt64` backed by an ordinary region. Its callback formal
+and matching outbound operand name the same owner role. The native handle
+names a separate lender role. The provider can pass the outbound typed view
+back to the callback. The generated adapter matches the offered storage kind,
+actual owner, payload offset and count against the view prepared for this
+invocation, then applies the ordinary provider validation. A present empty
+array keeps its header and reports zero length. A partial view or a different
+owner fails at the adapter before entering the CoD body.
+
+The received borrow refers to the original array header under that region.
+For example, the outer callback can lend `returned[1]` to the inner C frame and
+read the original value 31 again after the inner callback moves the backing
+and rebinds the supplier's slot. The received borrow is readonly. Any
+allocation during reentry uses the supplier's independently checked owner
+capability. General CoD-backed callback offers, including other selections
+within the same owner and lexical-backed round trips, remain outside this
+bootstrap profile.
+
+The [round-trip workload](../workloads/native-region-roundtrip.cod) uses both
+pointer widths with the [Linux observer](../workloads/native-region-roundtrip-observer.c).
+Link the generated provider source and CoD object with the observer and runtime.
+The observer uses the linker wraps `--wrap=mremap`, `--wrap=cod_lang_region_acquire_growable`
+and `--wrap=cod_lang_region_release` to exercise relocation, refusal and cleanup.
 
 The instrumented one-callback comparator supplied the owner and locator in its test provider. C resolved original offset 24 and read 17 and 31 after a callback moved the backing and rebound the source slot. After a handled growth refusal it read the same bytes at the old base.
 
