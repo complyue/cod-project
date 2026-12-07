@@ -552,7 +552,7 @@ data NameState {
     module_names:UInt64,
     module_candidates:bool,
     source_only:bool,
-    bundled_host_path:bool,
+    bundled_path:BundledPathModule,
     local_sum_input:UInt64,
     inline_field_input:UInt64,
     region_actual:UInt64,
@@ -3175,19 +3175,24 @@ func resolve_construction(source:const SourceBytes in S, nodes:const ExprNodes i
     };
     if (!managed && resolve_sum_construction(source, nodes, bindings, work, state, at, construction, shape)) return;
     val requested <- construction.requested;
-    val inline_sum <- state.inline_field_input == at && state.local_sum_input != at;
-    if ((state.local_sum_input == at || inline_sum) &&
-        (shape == BracedConstruction || shape == StorageReservation) && construction.placement == no_node() &&
-        construction.queried_operand == no_node()) {
+    val placed_sum <- state.bundled_path == (BundledPathComponents:BundledPathModule) && state.lexical_reference_initializer == at &&
+        construction.placement != no_node();
+    val inline_sum <- placed_sum || (state.inline_field_input == at && state.local_sum_input != at);
+    if ((state.local_sum_input == at || placed_sum || (inline_sum && construction.placement == no_node())) &&
+        (shape == BracedConstruction || shape == StorageReservation) && construction.queried_operand == no_node()) {
         val found <- lookup(source, nodes, work, requested, 0:UInt64, state.used);
         if (found != no_node() && bindings[found].kind == constructor_type()) {
             remember(bindings, requested, bindings[found].declaration, constructor_type());
             work[at].inline_sum_initializer <- inline_sum;
             work[at].array_use <- with_repeated_indexed_initializer(work[at].array_use, state.repeated);
+            if (construction.placement != no_node()) {
+                resolve_owner(source, nodes, bindings, work, state, construction.placement, state.used, true);
+                if (state.diagnostic != 0:UInt8) return
+            };
             resolve_record_initializer(source, nodes, bindings, work, state, construction.contents, inline_sum, false);
             return
         }
-        if (found == no_node() && work[requested].selected_constructor) {
+        if (found == no_node() && construction.placement == no_node() && work[requested].selected_constructor) {
             remember(bindings, requested, no_node(), constructor_type());
             work[at].inline_sum_initializer <- true;
             work[at].array_use <- with_repeated_indexed_initializer(work[at].array_use, state.repeated);
@@ -6092,7 +6097,8 @@ func has_owner_input(nodes:const ExprNodes in N, bindings:const NameBindings in 
 }
 
 func bundled_path_type(source:const SourceBytes in S, nodes:const ExprNodes in N,
-    bindings:const NameBindings in B, target:UInt64, expected:const String in T, revision:UInt64, used:UInt64)
+    bindings:const NameBindings in B, target:UInt64, expected:const String in T, shape:DeclarationSyntax,
+    revision:UInt64, used:UInt64)
     -> bool where {const owner S, const owner N, const owner B, const owner T} {
     val record <- bindings[target].declaration;
     if (record >= used) return false;
@@ -6100,20 +6106,25 @@ func bundled_path_type(source:const SourceBytes in S, nodes:const ExprNodes in N
         name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
         index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false;
     };
-    return inspect_declaration(nodes, revision, used, record, schema) == NominalRecord &&
+    return inspect_declaration(nodes, revision, used, record, schema) == shape &&
         source_spelling_is(source, syntax_first(nodes, used, schema.name),
             syntax_past(nodes, used, schema.name), expected)
 }
 
+export enum BundledPathModule:UInt8 { OtherPathModule, BundledPathOperations, BundledPathComponents, }
+
 func bundled_path_result_owner(source:const SourceBytes in S, nodes:const ExprNodes in N,
     bindings:const NameBindings in B, work:const NameWork in W, callable:const CallableSites in C,
-    definition:UInt64, formals:UInt64, revision:UInt64, used:UInt64) -> UInt64
+    definition:UInt64, formals:UInt64, bundled_path:BundledPathModule, revision:UInt64, used:UInt64) -> UInt64
     where {const owner S, const owner N, const owner B, const owner W, const owner C} {
     val name <- definition_name(nodes, revision, used, definition);
     if (name == no_node()) return no_node();
     val join <- callable.function_form && arithmetic_name(source, nodes, name) == eager_arithmetic_code(47:UInt8);
-    if (!join && (callable.function_form || !source_spelling_is(source, syntax_first(nodes, used, name),
-        syntax_past(nodes, used, name), "canonicalize"))) return no_node();
+    val parse <- bundled_path == (BundledPathComponents:BundledPathModule) && callable.function_form && source_spelling_is(source, syntax_first(nodes, used, name),
+        syntax_past(nodes, used, name), "parse_component");
+    if (!parse && (bundled_path != (BundledPathOperations:BundledPathModule) ||
+        (!join && (callable.function_form || !source_spelling_is(source, syntax_first(nodes, used, name),
+            syntax_past(nodes, used, name), "canonicalize"))))) return no_node();
     ref clause = make UInt64 { no_node() };
     ref input = make UInt64 { no_node() };
     if (!find_signature_clause(nodes, revision, used, callable.signature, BorrowedResultClause, clause) ||
@@ -6139,22 +6150,28 @@ func bundled_path_result_owner(source:const SourceBytes in S, nodes:const ExprNo
         inspect_formal(nodes, revision, used, input, formal) != OrdinaryFormal ||
         inspect_binding(nodes, revision, used, formal.binding, actual) != TypedBinding ||
         !actual.readonly || actual.owner_name == no_node()) return no_node();
-    val full <- bundled_path_type(source, nodes, bindings, result.target_type, "FullPath", revision, used);
+    val full <- bundled_path_type(source, nodes, bindings, result.target_type, "FullPath", NominalRecord, revision, used);
     val owner <- bindings[result.owner_name].declaration;
     if (owner == no_node() || owner == bindings[actual.owner_name].declaration ||
         inspect_signature(nodes, revision, used, owner, signature) != OwnerSignatureClause ||
         signature.readonly) return no_node();
     val left <- actual.target_type;
+    if (parse) {
+        return if (bindings[left].kind == builtin_string() &&
+            bundled_path_type(source, nodes, bindings, result.target_type, "PathComponent", NominalSum, revision, used)) {
+            owner
+        } else { no_node() }
+    };
     val same_target <- bindings[left].declaration == bindings[result.target_type].declaration;
     if (!join) return if (full && same_target) { owner } else { no_node() };
     if (inspect_formal(nodes, revision, used, second, formal) != OrdinaryFormal ||
         inspect_binding(nodes, revision, used, formal.binding, actual) != TypedBinding ||
         !actual.readonly || actual.owner_name == no_node() || bindings[actual.owner_name].declaration == owner ||
-        !bundled_path_type(source, nodes, bindings, actual.target_type, "SubPath", revision, used)) return no_node();
+        !bundled_path_type(source, nodes, bindings, actual.target_type, "SubPath", NominalRecord, revision, used)) return no_node();
     if (full) {
-        if (!same_target && !bundled_path_type(source, nodes, bindings, left, "FsRoot", revision, used)) return no_node()
+        if (!same_target && !bundled_path_type(source, nodes, bindings, left, "FsRoot", NominalRecord, revision, used)) return no_node()
     } else {
-        if (!same_target || !bundled_path_type(source, nodes, bindings, result.target_type, "SubPath", revision, used))
+        if (!same_target || !bundled_path_type(source, nodes, bindings, result.target_type, "SubPath", NominalRecord, revision, used))
             return no_node()
     };
     return owner
@@ -6461,9 +6478,9 @@ func resolve_callable_body(source:const SourceBytes in S, nodes:const ExprNodes 
         resolve_expression(source, nodes, bindings, work, state, callable.body);
     };
     if (state.diagnostic == 0:UInt8 && !constructor && !sum_constructor && mode != CProvider && mode != CEntry) {
-        val bundled_destination <- if (state.bundled_host_path && mode == ModuleCallable) {
+        val bundled_destination <- if (state.bundled_path != (OtherPathModule:BundledPathModule) && mode == ModuleCallable) {
             bundled_path_result_owner(source, nodes, bindings, work, callable, definition, header.parameter_tail,
-                state.syntax_revision, state.syntax_used)
+                state.bundled_path, state.syntax_revision, state.syntax_used)
         } else { no_node() };
         val result_owner <- if (bundled_destination != no_node()) { bundled_destination } else {
             lexical_result_owner(nodes, bindings, work, callable, header.parameter_tail, state.syntax_revision, state.syntax_used)
@@ -6538,7 +6555,7 @@ func resolve_nested_callable(source:const SourceBytes in S, nodes:const ExprNode
         used <- state.used; first <- state.used; module_names <- state.module_names; scope_node <- definition;
         generic_method <- no_node(); type_default_before <- no_node(); inside_type_argument <- false; has_closed_application <- false;
         module_candidates <- state.module_candidates;
-        bundled_host_path <- false;
+        bundled_path <- OtherPathModule:BundledPathModule;
         source_only <- state.source_only; local_sum_input <- no_node(); inline_field_input <- no_node(); region_actual <- no_node();
         lexical_reference_initializer <- no_node(); field_reference_initializer <- no_node();
         runtime_floor <- if (is_function(nodes, definition)) { mark } else { (state.runtime_floor) };
@@ -7367,7 +7384,7 @@ func complete_object_body_scope(nodes:const ExprNodes in N, bindings:NameBinding
 export func resolve_module_names_recovering(source:const SourceBytes in S, nodes:const ExprNodes in N,
     tree:const ParseResult in T, selected:const SelectedExports in E, bindings:NameBindings in B, work:NameWork in W,
     interfaces:const ModuleInterfaces in I, published:UInt64, declarations_only:bool, allow_structural:bool, entry:bool,
-    bundled_host_path:bool,
+    bundled_path:BundledPathModule,
     selections:const CheckedSelections in C, selected_used:UInt64, report:NameResolutionResult in R,
     recovery:ProductTypeRecovery in P) -> bool
     where {const owner S, const owner N, const owner T, const owner E, const owner C, owner B, owner W,
@@ -7403,7 +7420,7 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
     };
     for (at in 0:UInt64 .. tree.used) {
         if (lookup_failure_export(selected[at:AstRow].kind) &&
-            (!bundled_host_path ||
+            (bundled_path != (BundledPathOperations:BundledPathModule) ||
              (inspect_module_selection(nodes, tree.revision, tree.used, at, selection) == SelectionReady &&
               selection.mode == ReexportResource))) {
             report.diagnostic <- unsupported_module_declaration();
@@ -7463,7 +7480,7 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         postpon_start <- no_node(); numeric_defaults <- no_node();
         generic_method <- no_node(); type_default_before <- no_node(); inside_type_argument <- false; has_closed_application <- false;
         module_candidates <- selected_used != 0:UInt64;
-        bundled_host_path <- bundled_host_path;
+        bundled_path <- bundled_path;
         source_only <- declarations_only; local_sum_input <- no_node(); inline_field_input <- no_node(); region_actual <- no_node();
         lexical_reference_initializer <- no_node(); field_reference_initializer <- no_node();
         transfer_binding <- no_node(); transfer_resolved <- false;

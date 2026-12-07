@@ -62,7 +62,7 @@ using "./ModuleExports.cod" {
 using "./../semantics/NameResolution.cod" {
     protected_symbol_name, unsupported_procedure_symbol, unsupported_scoped_procedure,
     builtin_void, builtin_bottom, native_scalar, expected_type_binding, procedure_symbol_binding,
-    NameBindings, NameWork, NameResolutionResult, unsupported_module_declaration,
+    NameBindings, NameWork, NameResolutionResult, BundledPathModule, unsupported_module_declaration,
     unsupported_ordinary_construction, unsupported_generic_type, unsupported_pointer_result,
     unsupported_returning_condition,
     unsupported_generic_constructor, unsupported_generic_export, generic_type_binding, generic_type_export,
@@ -635,7 +635,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
                                  selected:SelectedExports in X, bindings:NameBindings in Y,
                                  work:NameWork in W, interfaces:const ModuleInterfaces in I, interface_used:UInt64,
                                  facts:AggregateFacts in F, views:SuppliedViews in H,
-                                     emit_object:bool, allow_structural:bool, bundled_host_path:bool, result:ModuleBindingResult in R,
+                                     emit_object:bool, allow_structural:bool, bundled_path:BundledPathModule, result:ModuleBindingResult in R,
                                      recovery:ProductTypeRecovery in P) -> bool
     where {const owner S, const owner N, const owner C, owner X, owner Y, owner W, const owner I, owner F,
         owner H, owner R, owner P} {
@@ -644,7 +644,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
     };
     if (!resolve_module_names_recovering(source, nodes, result.frontend.tree, selected, bindings, work,
         interfaces, interface_used,
-        !emit_object, allow_structural, result.entry, bundled_host_path, selections, selected_used, names, recovery) ||
+        !emit_object, allow_structural, result.entry, bundled_path, selections, selected_used, names, recovery) ||
         !apply_module_name_uses(selections, selected_used, result.frontend.tree, work, bindings,
             selected, interfaces, interface_used, names)) {
         binding_diagnostic(nodes, result, module_binding_failed(), names.diagnostic, names.node);

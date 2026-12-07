@@ -123,7 +123,9 @@ export data ConstructorCaseFact =
         array_member:UInt64, element:DeclaredType, index_binds_storage:bool,
     } |
     LexicalSumReference { construction:UInt64, owner_site:UInt64, readonly:bool, } |
-    LexicalTextSumConstruction { value_type:DeclaredType, fields:UInt64, field_count:UInt64, words:UInt64, tag:UInt64, } |
+    LexicalTextSumConstruction {
+        value_type:DeclaredType, owner_site:UInt64, fields:UInt64, field_count:UInt64, words:UInt64, tag:UInt64,
+    } |
     ConstructedProductReference { construction:UInt64, owner_site:UInt64, readonly:bool, } |
     StoredArrayElementReference { input:UInt64, value_type:DeclaredType, readonly:bool, } |
     AssertedArrayElement { value_type:DeclaredType, } |
@@ -3810,6 +3812,30 @@ func prepare_bits_construction(nodes:const ExprNodes in N, names:const NameBindi
     return true
 }
 
+# The bundled result role denotes the caller's lexical scope even when
+# the constructor is in a nested branch of the defining body.
+func caller_lexical_sum_owner(nodes:const ExprNodes in N, names:const NameBindings in B,
+    lexical:UInt64, owner_site:UInt64, used:UInt64, revision:UInt64)
+    -> bool where {const owner N, const owner B} {
+    if (owner_constraint_syntax(nodes, owner_site) != WritableOwnerConstraint) return false;
+    val definition <- enclosing_callable(nodes, names, lexical);
+    if (definition >= used) return false;
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    val clause <- no_node();
+    if (inspect_callable(nodes, revision, used, definition, callable) != ModuleCallable ||
+        !find_signature_clause(nodes, revision, used, callable.signature, BorrowedResultClause, clause) ||
+        clause == no_node() || names[clause].declaration != caller_scope_result_owner()) return false;
+    ref signature = make SignatureSites {
+        previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
+    };
+    ref result = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    return inspect_signature(nodes, revision, used, clause, signature) == BorrowedResultClause &&
+        inspect_type_annotation(nodes, revision, used, signature.annotation, result) &&
+        result.owner_name < used && names[result.owner_name].declaration == owner_site
+}
+
 func prepare_lexical_sum_reference(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, work:const NameWork in W, interfaces:const ModuleInterfaces in G,
     published:UInt64, aggregate:const AggregateFacts in A, facts:ConstructorCaseFacts in F,
@@ -3822,8 +3848,12 @@ func prepare_lexical_sum_reference(nodes:const ExprNodes in N, names:const NameB
         requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
         initializer <- no_node(); contents <- no_node()
     };
+    val construction <- inspect_construction(nodes, revision, at, input, syntax);
     if (input >= at || lexical_owner >= used || names[input].scope != lexical_owner ||
-        !aggregate_initializer_syntax(nodes, names, input, at, revision, syntax))
+        (construction != BracedConstruction && construction != StorageReservation) || syntax.queried_operand != no_node())
+        return case_problem(report, input, unsupported_bits_construction());
+    val owner_site <- if (syntax.placement == no_node()) { lexical_owner } else { (names[syntax.placement].declaration) };
+    if (owner_site != lexical_owner && !caller_lexical_sum_owner(nodes, names, lexical_owner, owner_site, used, revision))
         return case_problem(report, input, unsupported_bits_construction());
     ref type = make DeclaredType {
         kind <- sum_type(); defining_module <- 0:UInt64; identity <- no_node();
@@ -3857,11 +3887,11 @@ func prepare_lexical_sum_reference(nodes:const ExprNodes in N, names:const NameB
         val count <- local_bits_field_count(nodes, work, fields, used, revision);
         if (count == no_node()) return case_problem(report, input, unsupported_bits_construction());
         (facts[input] <- make LexicalTextSumConstruction {
-            value_type <- type; fields <- fields; field_count <- count;
+            value_type <- type; owner_site <- owner_site; fields <- fields; field_count <- count;
             words <- aggregate[type.identity].words; tag <- tag
         }):void
     };
-    facts[at] <- make LexicalSumReference { construction <- input; owner_site <- lexical_owner; readonly <- binding.readonly; };
+    facts[at] <- make LexicalSumReference { construction <- input; owner_site <- owner_site; readonly <- binding.readonly; };
     return true
 }
 

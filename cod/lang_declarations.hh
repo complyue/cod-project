@@ -2299,7 +2299,8 @@ class ModuleBinder {
              (inline_aggregate_type(input) && program_.bits_payload(input)));
         if (!aggregate_value) signature_type(prepared, input, parameter.at, false, mode != ArgumentMode::value);
       }
-      if (program.bundled_os_path == module_ && !form->c_linkage && !form->symbolic &&
+      if ((program.bundled_os_path == module_ || program.bundled_path_components == module_) &&
+          !form->c_linkage && !form->symbolic &&
           !here && !constructor && form->body && form->type_parameters.empty() &&
           prepared.result.mode == ResultMode::borrowed_ref && prepared.result.read_only) {
         const auto named_product = [&](const Type &type, std::string_view name) {
@@ -2321,7 +2322,15 @@ class ModuleBinder {
             ((full_result && (named_product(prepared.parameters[0], "FsRoot") ||
                               named_product(prepared.parameters[0], "FullPath"))) ||
              (named_product(*prepared.result.type, "SubPath") && named_product(prepared.parameters[0], "SubPath")));
-        if ((canonicalization || join) && destination != roles.end() && !destination->read_only &&
+        const auto result = *prepared.result.type;
+        const bool component_parse = operation.empty() && form->name == "parse_component" &&
+            form->kind == Form::Kind::function && inputs.size() == 1 &&
+            prepared.parameters.front() == Type::string && result.kind == Type::sum &&
+            program_.sums.at(result.identity).module == module_ &&
+            program_.sums.at(result.identity).source->name == "PathComponent";
+        const bool caller_path_result = program.bundled_os_path == module_ && (canonicalization || join);
+        const bool caller_component_result = program.bundled_path_components == module_ && component_parse;
+        if ((caller_path_result || caller_component_result) && destination != roles.end() && !destination->read_only &&
             !destination->root && !destination->explicit_parameter &&
             std::ranges::all_of(inputs, [&](const auto &input) {
               return argument_mode(input) == ArgumentMode::borrowed_ref && input.read_only &&

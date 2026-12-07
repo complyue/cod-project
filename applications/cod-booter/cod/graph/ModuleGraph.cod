@@ -2,7 +2,7 @@ using "reuse/vector" vector;
 using "./../object/NativeCommands.cod" { dbmr_shape, dbmr_definition, dbmr_field, dbmr_member, concrete_type_word, word_constant };
 using "./ModuleExportStorage.cod" { BackedLayout, enum_type, generic_callable_interface, scalar_need_interface, shallow_array_spare_interface, ordinary_value_family_interface, InterfacePayload { ScalarIncomingNeed } };
 using "./ModuleExports.cod" index_out_of_bounds_identity;
-using "./../semantics/NameResolution.cod" named_value_export;
+using "./../semantics/NameResolution.cod" { named_value_export, BundledPathModule { OtherPathModule, BundledPathOperations, BundledPathComponents } };
 using "./../semantics/OperandChecking.cod" { ordinary_value_family_rows, append_ordinary_value_families, bind_recipe_family_uses };
 using "./../semantics/OperandChecking.cod" { operand_has_omitted_result };
 using "./ModuleExportStorage.cod" ExportRow;
@@ -38,7 +38,8 @@ using "./../packages/LoadPackageInputs.cod" load_package_inputs;
 using "./../packages/PackageModuleResolution.cod" prepare_relative_module;
 using "./../packages" {
     PackageInputs, PackageEdge, prepare_logical_dependency, report_package_issue, prepare_bundled_module_paths,
-    matches_host_module, matches_host_path_module, matches_runtime_module, matches_managed_vector_module, matches_reuse_module,
+    matches_host_module, matches_host_path_module, matches_path_component_module, matches_runtime_module,
+    matches_managed_vector_module, matches_reuse_module,
     package_issue, package_delivery_failure, dependency_diagnostics_incomplete,
 }
 using "./../NativeDiagnostics.cod" {
@@ -1139,7 +1140,7 @@ func bind_graph_names(source:const SourceBytes in S, nodes:const ExprNodes in V,
                       names:NameBindings in W, work:NameWork in W, facts:AggregateFacts in F,
                       views:SuppliedViews in H,
                       result:ModuleBindingResult in R, native:bool, allow_structural:bool,
-                      bundled_managed_vector:bool, reuse_module:UInt64, bundled_host_path:bool, recovery:ProductTypeRecovery in P) -> bool
+                      bundled_managed_vector:bool, reuse_module:UInt64, bundled_path:BundledPathModule, recovery:ProductTypeRecovery in P) -> bool
     where {const owner S, owner V, owner W, const owner G, const owner C, owner F, owner H, owner R, owner P} {
     ref members = make ExportResolutionResult { diagnostic <- 0:UInt8; node <- no_node(); };
     if (!resolve_enum_selections(source, nodes, result.frontend.tree.used, result.frontend.tree.revision,
@@ -1159,7 +1160,7 @@ func bind_graph_names(source:const SourceBytes in S, nodes:const ExprNodes in V,
     };
     val used <- result.frontend.tree.used;
     if (!bind_selected_module_recovering(source, nodes, checked_selections, checked_used, selected, names,
-        work, interfaces, interface_count, facts, views, native, allow_structural, bundled_host_path, result, recovery))
+        work, interfaces, interface_count, facts, views, native, allow_structural, bundled_path, result, recovery))
         return false;
     ref expressions = make DeclaredExpressionResult { diagnostic <- 0:UInt8; node <- no_node(); };
     if (!prepare_type_uses(source, nodes, names, selected, work, spellings, interfaces, interface_count,
@@ -2525,7 +2526,7 @@ data ModuleBindingWorkspace {
     interface_allowance:UInt64,
     bundled_managed_vector:bool,
     reuse_module:UInt64,
-    bundled_host_path:bool,
+    bundled_path:BundledPathModule,
     const ref facts:OperandFacts,
     const ref owners:CallOwners,
     const ref sites:CompletionSites,
@@ -2772,7 +2773,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     if (!bind_graph_names(source, nodes, spellings, spelling_size, checked_selections, checked_used,
                           published_interfaces, interface_count, selected, names, work,
                           aggregate_facts, views, result, native, structural, workspace.bundled_managed_vector,
-                          workspace.reuse_module, workspace.bundled_host_path, recovery)) {
+                          workspace.reuse_module, workspace.bundled_path, recovery)) {
         if (recovery.count != 0:UInt64) {
             val reported <- report_product_type_failures(source, lines, diagnostic, nodes, work,
                 recovery, used, keys, key_first, key_past, run);
@@ -2796,7 +2797,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         if (native && rejected_unsupported_declaration(result)) return FormUnsupported;
         return Rejected;
     } else {};
-    if (workspace.bundled_host_path) {
+    if (workspace.bundled_path == (BundledPathOperations:BundledPathModule)) {
         (result.path_default_site <- bundled_path_default_site(source, nodes, work, views, result.frontend.tree)):void
     };
     val interface_allowance <- workspace.interface_allowance;
@@ -4127,7 +4128,11 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             interface_allowance <- interface_allowance; facts = facts;
             bundled_managed_vector <- matches_managed_vector_module(packages, graph_bytes, key_first, key_past);
             reuse_module <- packages.reuse_module_id;
-            bundled_host_path <- matches_host_path_module(packages, graph_bytes, key_first, key_past);
+            bundled_path <- if (matches_host_path_module(packages, graph_bytes, key_first, key_past)) {
+                BundledPathOperations:BundledPathModule
+            } else { if (matches_path_component_module(packages, graph_bytes, key_first, key_past)) {
+                BundledPathComponents:BundledPathModule
+            } else { OtherPathModule:BundledPathModule } };
             owners = owners; sites = sites;
         };
         const ref checked_methods = objects.methods;
