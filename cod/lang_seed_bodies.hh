@@ -3982,10 +3982,12 @@ class BodyExtraction {
     size_t select_overload(const Expression &expr, const CheckedFamily &family,
                            std::vector<const CheckedOperation *> &operands,
                            const CheckedOperation *prepared_first, const CheckedOperation &binding,
-                           std::optional<SelectorOverload> &dispatch) {
+                           std::optional<SelectorOverload> &dispatch, bool &selected_nominal_receiver) {
       auto candidates = overload_candidates(extraction_.declarations_, expr, family, true);
-      if (uses_mode_receiver_matching(extraction_.declarations_, candidates))
+      if (uses_mode_receiver_matching(extraction_.declarations_, candidates)) {
+        selected_nominal_receiver = true;
         return select_mode_receiver(expr, candidates, operands, prepared_first);
+      }
       // Common preparation makes the same view/access checks apply to every
       // candidate. Select from the types of the ordered, already extracted operands.
       std::vector<Type> types;
@@ -4856,9 +4858,10 @@ class BodyExtraction {
         return explicit_text_transfer(expr, target, selected);
       }
       std::optional<SelectorOverload> selector_overload;
+      bool selected_nominal_receiver = false;
       auto method_id = operator_method ? *operator_method : selected->methods.size() == 1 ? selected->methods.front() :
           expr.has_here_body() ? select_supplied_overload(expr, *selected, operands) :
-          select_overload(expr, *selected, operands, prepared_first, op, selector_overload);
+          select_overload(expr, *selected, operands, prepared_first, op, selector_overload, selected_nominal_receiver);
       if (selector_overload && (deferred || region_receiver || expr.has_here_body()))
         implementation_gap(expr.at, "a non-immediate selector dispatch");
       const auto &definition = extraction_.method(method_id);
@@ -4931,7 +4934,8 @@ class BodyExtraction {
         } else {
           op.arguments[i] = bind_ordinary_argument(target, i, source, arg,
                                                    operator_method.has_value() || selected->methods.size() == 1 ||
-                                                   expr.has_here_body() || nominal_receiver_overload(declarations(), definition),
+                                                   expr.has_here_body() || selected_nominal_receiver ||
+                                                   nominal_receiver_overload(declarations(), definition),
                                                    region_receiver, deferred, loans);
         }
       }
@@ -4946,7 +4950,9 @@ class BodyExtraction {
       BoundCall edge{&expr, callee, {}};
       edge.deferred_to_supplier = deferred && supplied_group();
       edge.replay = replay_inputs(expr.at, deferred);
-      if (!selector_overload && selected->methods.size() != 1 &&
+      // The closed receiver path can call the chosen body without demanding
+      // unspecialized sibling bodies for seed replay.
+      if (!selector_overload && !selected_nominal_receiver && selected->methods.size() != 1 &&
           (definition.type_parameters.empty() || !nominal_receiver_overload(declarations(), definition)))
         edge.family = selected;
       edge.owners = call_allocators(target, loans);
