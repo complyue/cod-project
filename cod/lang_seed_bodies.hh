@@ -594,6 +594,7 @@ class BodyExtraction {
     std::vector<size_t> argument_order = {};
     bool complete_loans = false;
     CallNumerals numeric_actuals = {};
+    std::optional<size_t> caller_result_scope = {};
     size_t formal(size_t written) const { return argument_order.empty() ? written : argument_order[written]; }
     const Expression &argument(const Expression &call, size_t i) const {
       return argument_sources ? *argument_sources->at(i) : *call.children.at(i);
@@ -4657,6 +4658,15 @@ class BodyExtraction {
       if (result.mode == ResultMode::value && result.type) bind_bits_result(*result.type, operation);
     }
 
+    static void bind_caller_result_scope(const CheckedMethod &target, const OwnerFacts &facts,
+                                         size_t scope, bool deferred, const Location &at, OrdinaryLoans &loans) {
+      expect(!deferred && facts.owner_placement(scope) == OwnerPlacement::lexical && facts.allocator_for(scope),
+             at, "seed needs a live caller scope for the path result");
+      const auto destination = target.caller_result_owner.value();
+      loans.owners.emplace(destination, scope);
+      loans.placements.emplace(input_owner(destination), OwnerPlacement::lexical);
+    }
+
     static void bind_ordinary_result(const CheckedProgram &program, const CheckedMethod &target,
                                      const OrdinaryLoans &loans, const Location &at, CheckedOperation &op) {
       op.type = *target.result.type;
@@ -4945,13 +4955,8 @@ class BodyExtraction {
                                                    region_receiver, deferred, loans);
         }
       }
-      if (const auto destination = target.caller_result_owner) {
-        const auto actual = named_owner("", expr.at);
-        expect(!deferred && owner_placement(actual) == OwnerPlacement::lexical &&
-               allocator_for(actual), expr.at, "seed needs a live caller scope for the path result");
-        loans.owners.emplace(*destination, actual);
-        loans.placements.emplace(input_owner(*destination), OwnerPlacement::lexical);
-      }
+      if (target.caller_result_owner)
+        bind_caller_result_scope(target, extraction_.owner_facts(body_), named_owner("", expr.at), deferred, expr.at, loans);
       const auto callee = extraction_.demand_direct_body(method_id, expr.at, std::move(loans.placements));
       BoundCall edge{&expr, callee, {}};
       edge.deferred_to_supplier = deferred && supplied_group();
@@ -10727,6 +10732,11 @@ class BodyExtraction {
         argument = {ArgumentMode::value, formal};
       }
       if (abrupt) return {std::move(operation)};
+      if (selected.caller_result_owner) {
+        if (!completed_loans) completed_loans = prepared ? prepared->loans : OrdinaryLoans{};
+        bind_caller_result_scope(selected, facts, methods.caller_result_scope.value(), call.deferred, expr.at,
+                                 *completed_loans);
+      }
       const OrdinaryLoans no_loans;
       const auto &loans = completed_loans ? *completed_loans : prepared ? prepared->loans : no_loans;
       bind_ordinary_result(extraction.declarations_.declarations_, selected, loans, expr.at, operation);
@@ -10775,6 +10785,10 @@ class BodyExtraction {
           ? &declarations().native_operations.at(*operation->native_call) : nullptr;
       const auto here = fixed && fixed->here ? std::optional{invocation_type(*fixed->here)} : std::nullopt;
       auto *methods = std::get_if<OperandMethodFamily>(&call.target);
+      if (methods && std::ranges::any_of(methods->candidates, [&](size_t method) {
+            return extraction_.method(method).caller_result_owner.has_value();
+          }))
+        methods->caller_result_scope = named_owner("", expr.at);
       auto *prepared = methods && methods->prepared_loans ? &*methods->prepared_loans : nullptr;
       const auto *exemplar = methods && (prepared || methods->complete_loans)
           ? &extraction_.declarations_.method(methods->candidates.front()) : nullptr;

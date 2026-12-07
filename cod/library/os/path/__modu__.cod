@@ -1,6 +1,11 @@
 using "./PathComposition.cod" { invalid_path_length, measure_path_join, write_joined_path };
 using "std:exceptions" IOException;
-using "./PathComponents.cod" { InvalidPathComponentReason, PathComponent, parse_component };
+using "./PathComponents.cod" {
+    InvalidPathComponentReason, InvalidPathComponentException,
+    PathComponent { CurrentDir, ParentDir, PathName, InvalidPathComponent },
+    parse_component, reject_component,
+};
+using "std:text-storage" { utf8_byte, utf8_size };
 using "std:os-storage" { raise_lookup_io, raise_lookup_oom };
 using "./PathPrimitives.cod" {
     HostPathLookup, HostPathLookupFailure, PathBytes, host_path_realpath, host_path_size, host_path_copy,
@@ -10,6 +15,7 @@ using "./PathPrimitives.cod" {
 
 export PathBytes;
 export InvalidPathComponentReason;
+export InvalidPathComponentException;
 export PathComponent;
 export parse_component;
 export data FullPath {
@@ -148,6 +154,31 @@ export proc canonicalize(full:const FullPath in I) -> ref const FullPath in D th
 
 export data FsRoot { const ref bytes:PathBytes, }
 export data SubPath { const ref bytes:PathBytes, }
+
+export func subpath(ref component:const PathComponent in S) -> ref const SubPath in D
+    throws InvalidPathComponentException where {const owner S, owner D} {
+    val length <- case component of {
+        CurrentDir -> 1:UInt64;
+        ParentDir -> 2:UInt64;
+        PathName { const ref name = spelling, } -> utf8_size(name);
+        InvalidPathComponent { const ref text = spelling, val why <- reason, val offset <- byte_offset, } ->
+            reject_component(text, why, offset);
+    };
+    ref spelling_bytes = make PathBytes(length, 0:UInt8) in D;
+    case component of {
+        CurrentDir -> { (spelling_bytes[0:UInt64] <- parent_character()):void };
+        ParentDir -> {
+            spelling_bytes[0:UInt64] <- parent_character();
+            (spelling_bytes[1:UInt64] <- parent_character()):void
+        };
+        PathName { const ref valid_name = spelling, } -> {
+            for (at in 0:UInt64 .. length) { spelling_bytes[at] <- utf8_byte(valid_name, at) }
+        };
+        InvalidPathComponent -> { assert false };
+    };
+    const ref result = make SubPath in D { bytes = spelling_bytes };
+    return result
+}
 
 export func (/)(root:const FsRoot in R, suffix:const SubPath in S) -> ref const FullPath in D
     where {const owner R, const owner S, owner D} {

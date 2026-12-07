@@ -2328,7 +2328,12 @@ class ModuleBinder {
             prepared.parameters.front() == Type::string && result.kind == Type::sum &&
             program_.sums.at(result.identity).module == module_ &&
             program_.sums.at(result.identity).source->name == "PathComponent";
-        const bool caller_path_result = program.bundled_os_path == module_ && (canonicalization || join);
+        const bool component_path = operation.empty() && form->name == "subpath" &&
+            form->kind == Form::Kind::function && inputs.size() == 1 && named_product(result, "SubPath") &&
+            prepared.parameters.front().kind == Type::sum &&
+            program_.sums.at(prepared.parameters.front().identity).module == program.bundled_path_components &&
+            program_.sums.at(prepared.parameters.front().identity).source->name == "PathComponent";
+        const bool caller_path_result = program.bundled_os_path == module_ && (canonicalization || join || component_path);
         const bool caller_component_result = program.bundled_path_components == module_ && component_parse;
         if ((caller_path_result || caller_component_result) && destination != roles.end() && !destination->read_only &&
             !destination->root && !destination->explicit_parameter &&

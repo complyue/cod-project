@@ -1,3 +1,4 @@
+using "std:exceptions" Exception;
 using "std:text-storage" { utf8_byte, utf8_size };
 
 export enum InvalidPathComponentReason:UInt8 { EmptyComponent, ContainsSeparator, ContainsNul, }
@@ -8,10 +9,25 @@ export data PathComponent =
     PathName { spelling:String, } |
     InvalidPathComponent { spelling:String, reason:InvalidPathComponentReason, byte_offset:UInt64, };
 
+export data InvalidPathComponentException <: Exception {
+    spelling:String,
+    reason:InvalidPathComponentReason,
+    byte_offset:UInt64,
+}
+
 func (<-)(init val var out:String in D, input:const String in S) -> void
     where {owner D, const owner S} {
     out = make String(input) in D;
     return
+}
+
+export func reject_component(text:const String in S, reason:InvalidPathComponentReason, offset:UInt64)
+    -> ⊥ throws InvalidPathComponentException where {const owner S} {
+    throw InvalidPathComponentException {
+        spelling <- text;
+        reason <- reason;
+        byte_offset <- offset
+    }
 }
 
 # A valid component has no offending byte before its end.

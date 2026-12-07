@@ -7390,7 +7390,7 @@ func checked_fixed_loan_result(contracts:const ModuleInterfaces in I, published:
         !borrowed_reception(contracts[row].native_reception) || arity >= published - header) return false;
     if (role == static_text_owner()) return checked_static_result(contracts, row);
     if (role == caller_scope_result_owner())
-        return ((kind == record_type() && contracts[row].callable_kind == CheckedProcedure) ||
+        return (kind == record_type() ||
                 (kind == sum_type() && contracts[row].callable_kind == CheckedFunction)) &&
             contracts[row].native_reception == borrowed_ref() && contracts[row].target_readonly == 1:UInt8 &&
             has_nominal_identity(contracts[row]) &&

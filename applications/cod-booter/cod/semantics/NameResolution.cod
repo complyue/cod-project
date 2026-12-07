@@ -6122,7 +6122,9 @@ func bundled_path_result_owner(source:const SourceBytes in S, nodes:const ExprNo
     val join <- callable.function_form && arithmetic_name(source, nodes, name) == eager_arithmetic_code(47:UInt8);
     val parse <- bundled_path == (BundledPathComponents:BundledPathModule) && callable.function_form && source_spelling_is(source, syntax_first(nodes, used, name),
         syntax_past(nodes, used, name), "parse_component");
-    if (!parse && (bundled_path != (BundledPathOperations:BundledPathModule) ||
+    val step <- bundled_path == (BundledPathOperations:BundledPathModule) && callable.function_form &&
+        source_spelling_is(source, syntax_first(nodes, used, name), syntax_past(nodes, used, name), "subpath");
+    if (!parse && !step && (bundled_path != (BundledPathOperations:BundledPathModule) ||
         (!join && (callable.function_form || !source_spelling_is(source, syntax_first(nodes, used, name),
             syntax_past(nodes, used, name), "canonicalize"))))) return no_node();
     ref clause = make UInt64 { no_node() };
@@ -6159,6 +6161,15 @@ func bundled_path_result_owner(source:const SourceBytes in S, nodes:const ExprNo
     if (parse) {
         return if (bindings[left].kind == builtin_string() &&
             bundled_path_type(source, nodes, bindings, result.target_type, "PathComponent", NominalSum, revision, used)) {
+            owner
+        } else { no_node() }
+    };
+    if (step) {
+        val selected <- bindings[left].declaration;
+        return if (formal.mode == ReferenceFormal && bindings[left].kind == ordinary_selection() &&
+            selected < used && bindings[selected].imported_kind == sum_export() &&
+            source_spelling_is(source, syntax_first(nodes, used, left), syntax_past(nodes, used, left), "PathComponent") &&
+            bundled_path_type(source, nodes, bindings, result.target_type, "SubPath", NominalRecord, revision, used)) {
             owner
         } else { no_node() }
     };
