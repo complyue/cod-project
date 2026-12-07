@@ -131,7 +131,8 @@ inline void emit_c_here(const CheckedProgram &program, const CheckedNativeOperat
   std::vector<cod_provider_view> views;
   for (size_t i = 0; i < operation.arrays().size(); ++i) {
     const auto &input = operation.arrays()[i];
-    views.push_back(emit_c_view(program, input.type, input.read_only, name, i, layouts, header, stubs, false));
+    if (operation.returns_managed_array) views.push_back({});
+    else views.push_back(emit_c_view(program, input.type, input.read_only, name, i, layouts, header, stubs, false));
   }
   std::vector<cod_provider_view> outbound;
   for (size_t i = 1; i < operation.inputs.size(); ++i)
@@ -140,7 +141,7 @@ inline void emit_c_here(const CheckedProgram &program, const CheckedNativeOperat
   const auto &handle = operation.here_handle();
   const auto &result = *operation.contract.result.type;
   cod_provider_write_here(&header, &stubs, name.c_str(), handle.name.c_str(), views.data(), views.size(),
-                          outbound.data(), outbound.size(),
+                          outbound.data(), outbound.size(), operation.returns_managed_array,
                           result.kind == Type::enumeration ? provider_value_type(result, enums) : nullptr);
 }
 

@@ -420,6 +420,12 @@ export func native_here_offer_count(row:const ModuleInterfaceRow in R) -> UInt64
     }
 }
 
+export func native_here_managed_offer(rows:const ModuleInterfaces in R, head:UInt64) -> bool where {const owner R} {
+    return rows[head:InterfaceRow].entry_count == 3:UInt64 &&
+        native_here_offer_count(rows[head:InterfaceRow]) == 1:UInt64 &&
+        rows[(head + 2:UInt64):InterfaceRow].owner_role != rows[(head + 1:UInt64):InterfaceRow].owner_role
+}
+
 export func write_interface_header(row:ModuleInterfaceRow in R, defining_module:UInt64, declaration:UInt64,
                                    kind:UInt8, result:UInt8, entries:UInt64) -> void where {owner R} {
     row.defining_module <- defining_module;

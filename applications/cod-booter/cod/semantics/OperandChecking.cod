@@ -273,7 +273,7 @@ using "./NativeDeclarations.cod" SuppliedView {
     ObjectTextRelay, CheckedObjectTextRelay, CompletedFormattingMethod, BoundTextInvocation, ObjectTextInstallation,
     SuppliedArrayView, PreparedNativeLoanCall, PreparedNativeOperand, PreparedObjectAcquisition, BoundHandleLoan, NativeHereForward,
     OrdinaryHereBody, OrdinaryHereReceiver, OrdinaryHereCall, OrdinaryHereArgument, PreparedObjectNativeHere, BoundNativeHere,
-    OrdinaryHereArrayReceiver, ImportedHereCall, ImportedHereArrayReceiver,
+    OrdinaryHereArrayReceiver, ImportedHereCall, ImportedHereArrayReceiver, ManagedHereArrayReceiver,
     PreparedArgumentLabel, OrdinaryHereWrapper, OrdinaryHereInvocation,
     PreparedSumConstructor, PreparedSumField, PreparedSumFieldDestination, PreparedSumConstruction, PreparedSumArgument,
     ObjectScalarIndex, ReadonlyByteRead, PreparedArrayConstruction, PreparedGenericConstruction,
@@ -5465,6 +5465,7 @@ func check_prepared_native_view(nodes:const ExprNodes in N, names:const NameBind
     };
     if (names[value].kind != here_receiver_binding() || binding >= used) return unproved_owner();
     return case views[binding] of {
+        ManagedHereArrayReceiver -> 0:UInt8;
         SuppliedArrayView { val body <- body, } -> {
             if (body < used && syntax_first(nodes, used, body) <= syntax_first(nodes, used, call) &&
                 syntax_past(nodes, used, call) <= syntax_past(nodes, used, body) &&
@@ -5477,6 +5478,30 @@ func check_prepared_native_view(nodes:const ExprNodes in N, names:const NameBind
         };
         _ -> unproved_owner()
     }
+}
+
+func check_managed_here_receiver(facts:const OperandFacts in F, cases:const ConstructorCaseFacts in C,
+    views:const SuppliedViews in H, receiver:UInt64) -> bool where {const owner F, const owner C, const owner H} {
+    if (receiver >= views.size) return false;
+    val argument <- no_node();
+    val required <- no_node();
+    case views[receiver] of {
+        ManagedHereArrayReceiver { val input <- argument, val owner_site <- required_owner, } -> {
+            argument <- input;
+            (required <- owner_site):void
+        };
+        _ -> { return false }
+    };
+    if (argument >= facts.size || facts[argument].kind != source_array_loan() ||
+        (facts[argument].array_scalar != scalar_u8() && facts[argument].array_scalar != scalar_u64()))
+        return false;
+    val owner_site <- facts[argument].owner;
+    return owner_site < cases.size && (required == no_node() || required == owner_site) && (case cases[owner_site] of {
+        RegionLocalAcquisition -> true;
+        RegionLocalTransfer -> true;
+        RegionParameter -> true;
+        _ -> false
+    })
 }
 
 func first_native_role(links:const NameWork in L, views:const SuppliedViews in H,
@@ -6509,10 +6534,12 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
     val call_problem <- 0:UInt8;
     if (source_only && at < views.size) {
         case views[at] of {
-            BoundNativeHere { val first <-, val arity <-, } | arity != 0:UInt64 -> {
+            BoundNativeHere { val first <-, val arity <-, val managed_receiver <-, } | arity != 0:UInt64 -> {
                 call_problem <- check_prepared_native_arguments(nodes, names, links, facts, views, cases, report, at, first,
                     arity, used, revision);
                 if (call_problem != 0:UInt8 || facts[at].kind == never_result()) return call_problem;
+                if (managed_receiver != no_node() && !check_managed_here_receiver(facts, cases, views, managed_receiver))
+                    return unproved_owner();
                 return check_prepared_here_call(nodes, links, facts, at, used, revision)
             };
             _ -> {}
@@ -6520,7 +6547,8 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
     };
     if (!source_only && at < views.size) {
         case views[at] of {
-            PreparedObjectNativeHere { val supplier <-, val actual_owner <-, val formal <-, val first <-, val arity <-, } -> {
+            PreparedObjectNativeHere { val supplier <-, val actual_owner <-, val formal <-,
+                val first <-, val arity <-, val managed_receiver <-, } -> {
                 if (facts[supplier].kind == never_result()) {
                     set_result(facts, at, never_result());
                     return 0:UInt8
@@ -6532,6 +6560,8 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
                         arity, used, revision);
                     if (call_problem != 0:UInt8 || facts[at].kind == never_result()) return call_problem
                 };
+                if (managed_receiver != no_node() && !check_managed_here_receiver(facts, cases, views, managed_receiver))
+                    return unproved_owner();
                 if (formal != no_node()) {
                     return remember_native_result(facts, at, links[at].value_kind,
                         links[at].value_module, links[at].value_identity)
@@ -14180,6 +14210,14 @@ func check_bound_name(names:const NameBindings in B, links:const NameWork in L,
                 };
                 OrdinaryHereArrayReceiver { val offer <-, val call <-, } -> {
                     return check_ordinary_here_array_receiver(facts, views, at, offer, call, source_only)
+                };
+                ManagedHereArrayReceiver { val argument <-, } -> {
+                    if (argument >= at || facts[argument].kind != source_array_loan()) return unproved_owner();
+                    copy_fact(facts, at, argument);
+                    facts[at].target_readonly <- 1:UInt8;
+                    facts[at].selection <- at;
+                    mark_storage_locator_operand(facts, at);
+                    return 0:UInt8
                 };
                 ImportedHereArrayReceiver {
                     val call <-, val module <- type_module, val identity <- type_identity, val element_kind <-,

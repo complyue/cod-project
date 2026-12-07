@@ -2501,8 +2501,8 @@ func resolve_local(source:const SourceBytes in S, nodes:const ExprNodes in N, bi
     } else {};
 }
 
-func resolve_handle_owner(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
-                          work:const NameWork in W, state:NameState in R, name:UInt64, lexical:bool) -> void
+func resolve_loan_owner(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
+                        work:const NameWork in W, state:NameState in R, name:UInt64, lexical:bool, regional:bool) -> void
     where {const owner S, const owner N, owner B, const owner W, owner R} {
     if (handle_owner_spelling(source, nodes, name)) {
         if (lexical) { reject_name(state, name, native_owner_needs_nominal_parent()) }
@@ -2518,6 +2518,11 @@ func resolve_handle_owner(source:const SourceBytes in S, nodes:const ExprNodes i
     val kind <- bindings[found].kind;
     if (initialized_after_postpon(nodes, state, kind, declaration)) {
         reject_name(state, name, 206:UInt8);
+        return
+    };
+    if (regional && kind == owned_region_binding()) {
+        if (!live_region_holder(bindings, state, name, declaration)) return;
+        remember(bindings, name, region_identity(bindings, declaration), kind);
         return
     };
     if (kind == handle_binding() && !handle_available(nodes, bindings, declaration, name)) {
@@ -2549,7 +2554,7 @@ func resolve_handle_local(source:const SourceBytes in S, nodes:const ExprNodes i
     resolve_type_name(source, nodes, bindings, work, state, binding.target_type);
     if (state.diagnostic != 0:UInt8) return;
     if (binding.owner_name != no_node()) {
-        resolve_handle_owner(source, nodes, bindings, work, state, binding.owner_name, false);
+        resolve_loan_owner(source, nodes, bindings, work, state, binding.owner_name, false, false);
         if (state.diagnostic != 0:UInt8) return;
     };
     resolve_expression(source, nodes, bindings, work, state, handle_site.initializer);
@@ -2582,7 +2587,7 @@ func resolve_handle_construction(source:const SourceBytes in S, nodes:const Expr
     resolve_type_name(source, nodes, bindings, work, state, constructor.marker);
     if (state.diagnostic != 0:UInt8) return;
     if (mode == BorrowHandleMake) {
-        resolve_handle_owner(source, nodes, bindings, work, state, constructor.actual_owner, true);
+        resolve_loan_owner(source, nodes, bindings, work, state, constructor.actual_owner, true, false);
         if (state.diagnostic != 0:UInt8) return;
     };
     resolve_list(source, nodes, bindings, work, state, constructor.arguments, false, false, false);
@@ -3479,7 +3484,7 @@ func resolve_here_receivers(source:const SourceBytes in S, nodes:const ExprNodes
             resolve_type_name(source, nodes, bindings, work, state, binding.target_type);
             if (state.diagnostic != 0:UInt8) return;
             if (binding.owner_name != no_node()) {
-                resolve_handle_owner(source, nodes, bindings, work, state, binding.owner_name, false);
+                resolve_loan_owner(source, nodes, bindings, work, state, binding.owner_name, false, true);
                 if (state.diagnostic != 0:UInt8) return;
             };
         };

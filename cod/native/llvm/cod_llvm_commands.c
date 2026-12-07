@@ -1205,17 +1205,17 @@ static bool cod_llvm_invoke_native(cod_llvm_construction *state, cod_llvm_comman
   return true;
 }
 
-/* The generated adapter has already validated each provider view. Pass
-   a private bounded header over that original backing for this invocation. */
+/* The adapter has matched a regional view to the outbound selection.
+   Native offers use a private header; regional offers already have one. */
 static LLVMValueRef cod_llvm_native_here_bridge(cod_llvm_construction *state,
-    LLVMTypeRef frame, unsigned offers, LLVMTypeRef feedback, unsigned width) {
+    LLVMTypeRef frame, unsigned offers, LLVMTypeRef feedback, unsigned width, bool managed) {
   LLVMContextRef context = state->session->context;
   LLVMModuleRef module = state->session->module;
   LLVMBuilderRef builder = state->session->builder;
   LLVMTypeRef status_type = LLVMInt32TypeInContext(context);
   const LLVMTypeRef pointer = state->pointer;
   char name[64];
-  snprintf(name, sizeof(name), "cod.native.here.%u.%u", offers, width);
+  snprintf(name, sizeof(name), "cod.native.here.%u.%u%s", offers, width, managed ? ".regional" : "");
   LLVMValueRef shim = LLVMGetNamedFunction(module, name);
   if (shim) return shim;
   LLVMValueRef *arguments = calloc((size_t)offers + 1, sizeof(*arguments));
@@ -1234,24 +1234,32 @@ static LLVMValueRef cod_llvm_native_here_bridge(cod_llvm_construction *state,
       LLVMBuildStructGEP2(builder, frame, saved, 2, ""), "");
   LLVMValueRef entry = LLVMBuildLoad2(builder, state->word,
       LLVMBuildIntToPtr(builder, descriptor, pointer, ""), "");
-  LLVMTypeRef native_fields[] = {pointer, state->word};
-  LLVMTypeRef loan_fields[] = {state->word, state->word, pointer, state->word};
-  LLVMTypeRef native_view = LLVMStructTypeInContext(context, native_fields, 2, false);
-  LLVMTypeRef loan_view = LLVMStructTypeInContext(context, loan_fields, 4, false);
   arguments[0] = descriptor;
-  for (unsigned i = 0; i < offers; ++i) {
-    LLVMValueRef index = cod_llvm_word(state, i);
-    LLVMValueRef input = LLVMBuildGEP2(builder, native_view, views, &index, 1, "");
-    LLVMValueRef loan = LLVMBuildAlloca(builder, loan_view, "");
-    LLVMValueRef base = LLVMBuildLoad2(builder, pointer,
-        LLVMBuildStructGEP2(builder, native_view, input, 0, ""), "");
-    LLVMValueRef count = LLVMBuildLoad2(builder, state->word,
-        LLVMBuildStructGEP2(builder, native_view, input, 1, ""), "");
-    LLVMBuildStore(builder, count, LLVMBuildStructGEP2(builder, loan_view, loan, 0, ""));
-    LLVMBuildStore(builder, cod_llvm_word(state, 0), LLVMBuildStructGEP2(builder, loan_view, loan, 1, ""));
-    LLVMBuildStore(builder, base, LLVMBuildStructGEP2(builder, loan_view, loan, 2, ""));
-    LLVMBuildStore(builder, owner, LLVMBuildStructGEP2(builder, loan_view, loan, 3, ""));
-    arguments[i + 1] = LLVMBuildPtrToInt(builder, loan, state->word, "");
+  if (managed) {
+    LLVMTypeRef fields[] = {pointer, state->word, pointer, state->word, state->word};
+    LLVMTypeRef view = LLVMStructTypeInContext(context, fields, 5, false);
+    LLVMValueRef offset = LLVMBuildLoad2(builder, state->word,
+        LLVMBuildStructGEP2(builder, view, views, 3, ""), "");
+    arguments[1] = LLVMBuildSub(builder, offset, cod_llvm_word(state, 2 * sizeof(uint64_t)), "");
+  } else {
+    LLVMTypeRef native_fields[] = {pointer, state->word};
+    LLVMTypeRef loan_fields[] = {state->word, state->word, pointer, state->word};
+    LLVMTypeRef native_view = LLVMStructTypeInContext(context, native_fields, 2, false);
+    LLVMTypeRef loan_view = LLVMStructTypeInContext(context, loan_fields, 4, false);
+    for (unsigned i = 0; i < offers; ++i) {
+      LLVMValueRef index = cod_llvm_word(state, i);
+      LLVMValueRef input = LLVMBuildGEP2(builder, native_view, views, &index, 1, "");
+      LLVMValueRef loan = LLVMBuildAlloca(builder, loan_view, "");
+      LLVMValueRef base = LLVMBuildLoad2(builder, pointer,
+          LLVMBuildStructGEP2(builder, native_view, input, 0, ""), "");
+      LLVMValueRef count = LLVMBuildLoad2(builder, state->word,
+          LLVMBuildStructGEP2(builder, native_view, input, 1, ""), "");
+      LLVMBuildStore(builder, count, LLVMBuildStructGEP2(builder, loan_view, loan, 0, ""));
+      LLVMBuildStore(builder, cod_llvm_word(state, 0), LLVMBuildStructGEP2(builder, loan_view, loan, 1, ""));
+      LLVMBuildStore(builder, base, LLVMBuildStructGEP2(builder, loan_view, loan, 2, ""));
+      LLVMBuildStore(builder, owner, LLVMBuildStructGEP2(builder, loan_view, loan, 3, ""));
+      arguments[i + 1] = LLVMBuildPtrToInt(builder, loan, state->word, "");
+    }
   }
   LLVMTypeRef signature = LLVMFunctionType(state->result, state->word_parameters, offers + 1, false);
   LLVMValueRef result = LLVMBuildCall2(builder, signature, LLVMBuildIntToPtr(builder, entry, pointer, ""),
@@ -1276,16 +1284,20 @@ static LLVMValueRef cod_llvm_native_here_bridge(cod_llvm_construction *state,
 }
 
 enum { native_here_tail = 4 };
+static const uint64_t native_here_managed_flag = UINT64_C(1) << 63;
 
 static bool cod_llvm_invoke_native_here(cod_llvm_construction *state, cod_llvm_command command) {
   enum { call_category = 3, call_site = 4, step_protected = 1, step_invalid = 2 };
   const size_t slots = state->units[state->unit_index].slots;
-  const uint64_t offers = command.d / 16, width = command.d % 16;
+  const bool managed = (command.d & native_here_managed_flag) != 0;
+  const uint64_t shape = command.d & ~native_here_managed_flag;
+  const uint64_t offers = shape / 16, width = shape % 16;
   LLVMTypeRef feedback = cod_llvm_native_scalar(state, width);
   const unsigned inputs = state->argument_count;
   if (!feedback || !offers || offers >= state->argument_capacity || command.b >= slots ||
       command.c >= slots || !inputs || !state->native_arguments ||
-      state->argument_capacity - inputs < native_here_tail) return false;
+      state->argument_capacity - inputs < native_here_tail ||
+      (managed && (offers != 1 || inputs != 2))) return false;
   const unsigned count = inputs + native_here_tail;
   for (unsigned i = 0; i < inputs; ++i)
     if (state->native_parameters[i] != state->pointer) return false;
@@ -1298,7 +1310,7 @@ static bool cod_llvm_invoke_native_here(cod_llvm_construction *state, cod_llvm_c
   LLVMTypeRef fields[] = {state->word, state->result, state->word};
   LLVMTypeRef frame = LLVMStructTypeInContext(context, fields, 3, false);
   LLVMValueRef handle = state->arguments[0];
-  LLVMValueRef shim = cod_llvm_native_here_bridge(state, frame, (unsigned)offers, feedback, (unsigned)width);
+  LLVMValueRef shim = cod_llvm_native_here_bridge(state, frame, (unsigned)offers, feedback, (unsigned)width, managed);
   if (!shim) return false;
   LLVMValueRef saved = cod_llvm_allocate_words(state, 2 + cod_llvm_bounds_field(state) + state->bounds_words);
   LLVMBuildStore(builder, cod_llvm_read_word(state, command.c),
@@ -2370,7 +2382,7 @@ static bool cod_llvm_measure_units(const cod_llvm_command_unit *units, size_t co
           }
           if (arguments > limits->arity) limits->arity = arguments;
         } else if (command.opcode == COD_LLVM_NATIVE_HERE_CALL) {
-          const uint64_t offers = command.d / 16;
+          const uint64_t offers = (command.d & ~native_here_managed_flag) / 16;
           if (!arguments || arguments > UINT_MAX - native_here_tail ||
               !offers || offers >= UINT_MAX || offers > unit->count) return false;
           limits->native_calls = true;

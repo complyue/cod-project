@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07 — Return a regional array through a C callback
+
+<a id="k-cod-callback-roundtrip-20261207"></a>
+**K-COD-CALLBACK-ROUNDTRIP-20261207.** The seed and checked booter accept a generated C callback that offers back the original readonly named array of bytes or words from an ordinary region. With local and imported declarations at both pointer widths, the nested Sample workload lends byte 31 from the received array to inner C. After actual relocation and source-slot rebinding, CoD and both suspended C frames still read the original selections. The supplier reports 11 after growth, 17 after refusal and 41 after an outward return, with both handles released before the region. A present empty array reports length zero. A partial offer fails before callback entry. An explicit annotation naming a different region fails during checked compilation and preserves the previous object. The booter compiles and links its full source on an 8 MiB stack and repeats these controls. [Callback loan profile](applications/cod-booter/docs/LLVMInterop.md#regional-loans-across-callbacks)
+
 ## 2026-12-07 — Keep lexical array loans live through C callbacks
 
 <a id="k-lexical-array-callbacks-20261207"></a>
