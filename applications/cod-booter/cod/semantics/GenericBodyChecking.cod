@@ -302,6 +302,24 @@ func read_body_type(rows:const ModuleInterfaces in I, products:const Products in
     }
 }
 
+func read_body_nominal_type(rows:const ModuleInterfaces in I, types:const ModuleInterfaces in J,
+    cursor:const BodyCursor in C, term:UInt64, kind:UInt8, value:BodyValue in R) -> bool
+    where {const owner I, const owner J, const owner C, owner R} {
+    val header <- (no_node():InterfaceRow);
+    return case rows[term:InterfaceRow].payload of {
+        RecipeNominal { val defining_module <-, val declaration <-, } -> {
+            header <- find_interface(types, cursor.type_interfaces_count, defining_module, declaration);
+            if (header == (no_node():InterfaceRow) || types[header].interface_kind != kind) return false;
+            value.category <- NonBitsNominal;
+            value.type_kind <- kind;
+            value.module <- defining_module;
+            value.identity <- declaration;
+            true
+        };
+        _ -> false
+    }
+}
+
 func copy_body_value(source:const BodyValue in S, output:BodyValue in R) -> void where {const owner S, owner R} {
     output.binding <- source.binding;
     output.category <- source.category;
@@ -1502,7 +1520,11 @@ func finish_body_case(rows:const ModuleInterfaces in I, type_interfaces:const Mo
     if (binds_present) {
         val row <- cursor.next;
         if (row >= cursor.past || incoming >= values.size) return false;
-        val end <- read_body_type(rows, products, arrays, arguments, cursor, cursor.past, row + 1:UInt64, values[incoming]);
+        val term <- row + 1:UInt64;
+        val end <- if (concrete && term < cursor.past &&
+            read_body_nominal_type(rows, type_interfaces, cursor, term, record_type(), values[incoming])) {
+            term + 1:UInt64
+        } else { read_body_type(rows, products, arrays, arguments, cursor, cursor.past, term, values[incoming]) };
         if (end == no_node()) return false;
         if (concrete) {
             if (values[incoming].type_kind != record_type() ||
@@ -3383,7 +3405,10 @@ export func plan_generic_field_body(rows:const ModuleInterfaces in I, published:
                 }
             };
             RecipeFormal { val mode <-, val owner_role <-, val readonly <-, val raw_target <-, } -> {
-                if (read_body_type(rows, products, arrays, arguments, cursor, body, row + 1:UInt64, values[slot]) == no_node()) return false;
+                if (row + 1:UInt64 >= body) return false;
+                if (!((mode == ReferenceFormal || mode == ValueFormal) && owner_role != no_node() &&
+                    read_body_nominal_type(rows, type_interfaces, cursor, row + 1:UInt64, abstract_type_binding(), values[slot])) &&
+                    read_body_type(rows, products, arrays, arguments, cursor, body, row + 1:UInt64, values[slot]) == no_node()) return false;
                 if (raw_target) {
                     if (mode != PointerFormal || !readonly || owner_role == no_node() || values[slot].type_kind != builtin_void()) return false;
                     (values[slot].raw_target <- (ErasedOffer:RawBodyTarget)):void
@@ -3392,6 +3417,10 @@ export func plan_generic_field_body(rows:const ModuleInterfaces in I, published:
                 values[slot].binding <- rows[row:InterfaceRow].declaration;
                 values[slot].role <- owner_role;
                 values[slot].owner_formal <- owner_formal(values, slot + 1:UInt64, owner_role);
+                if (values[slot].type_kind == abstract_type_binding()) {
+                    if (values[slot].owner_formal == no_node()) return false;
+                    (values[values[slot].owner_formal].layout_owner <- true):void
+                };
                 values[slot].origin <- slot;
                 values[slot].managed_formal <- no_node();
                 values[slot].readonly <- readonly;

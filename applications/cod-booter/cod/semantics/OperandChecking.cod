@@ -15167,7 +15167,8 @@ func check_generic_actual(nodes:const ExprNodes in N, facts:const OperandFacts i
     } else { if (case interfaces[term:InterfaceRow].payload of { RecipeNominal -> true; _ -> false }) {
         if (by_value || !(case interfaces[term:InterfaceRow].payload of {
             RecipeNominal { val defining_module <-, val declaration <-, } ->
-                facts[operand].kind == source_product_loan() && facts[operand].reception == borrowed_ref() &&
+                (facts[operand].kind == source_product_loan() || facts[operand].kind == abstract_root_loan()) &&
+                facts[operand].reception == borrowed_ref() &&
                 facts[operand].identity_module == defining_module && facts[operand].identity == declaration;
             _ -> false
         })) return wrong_operand_type()
@@ -15200,6 +15201,10 @@ func check_generic_actual(nodes:const ExprNodes in N, facts:const OperandFacts i
 
 func prepare_generic_argument(facts:OperandFacts in F, interfaces:const ModuleInterfaces in I,
     argument:UInt64, operand:UInt64, formal:UInt64) -> UInt8 where {owner F, const owner I} {
+    if (facts[operand].kind == abstract_root_loan()) {
+        copy_fact(facts, argument, operand);
+        return 0:UInt8
+    };
     if (case interfaces[formal:InterfaceRow].payload of { RecipeFormal { val raw_target <-, } -> raw_target; _ -> false }) {
         copy_fact(facts, argument, operand);
         (facts[argument].target_readonly <- 1:UInt8):void;
@@ -15802,8 +15807,10 @@ func check_generic_field_actuals(nodes:const ExprNodes in N, links:const NameWor
         };
         if (role != no_node() && facts[request.site].generic_operand == (GenericStorageInvocation:GenericOperand)) {
             facts[actual].owner <- owner_site;
-            # An erased offer already carries its locator and bound.
-            if (facts[actual].kind != erased_extent()) { mark_storage_locator_operand(facts, actual) };
+            # These prepared descriptors already carry their selected locator.
+            if (facts[actual].kind != erased_extent() && facts[actual].kind != abstract_root_loan()) {
+                mark_storage_locator_operand(facts, actual)
+            };
             if (receives_view) {
                 require_owner(facts, actual, (OwnerPlacement:OwnerRequirement));
                 if (owner_site != static_text_owner()) {
