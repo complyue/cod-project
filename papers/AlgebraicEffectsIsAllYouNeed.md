@@ -13,8 +13,8 @@ domain-specific High Level Virtual Machine (HLVM) in CoD, choose its instruction
 effects, and offer business users a **Domain Specific Graphical Programming Language**
 for that machine. A planner can draw a warehouse fallback, ask an AI assistant to change
 one route, and inspect the resulting reservations. An editor can put an approval step
-before publication and preview which edition would be released. The parser combinator library `pcl.cod` is a parsing HLVM.
-The planned production CoD parser is one application of that machine.
+before publication and preview which edition would be released. The editor’s published
+workflow can change which approvals an already installed release service requests.
 
 The programs are typed directed graphs admitting cycles (DCGs), stored in relocatable
 regions. An instruction is a functor in the C++ sense: a data object with a call
@@ -139,6 +139,8 @@ reselected or invalidated when the execution changes to live inventory. Every pa
 the business program the same requests, in order, for the same inputs and replies.
 [Typed DBMR programs and native executors](../design/SymbolicDynamicScope.md#typed-dbmr-programs-and-domain-vocabularies)
 
+An independently compiled planner may generate CoD types while composing a route. The prebuilt executor still owes every valid warehouse graph its documented meaning. Two generated types with the same fields can visit C and B in opposite orders. The companion study works out how a reader could identify the selected definition, load its call method from a target-specific sidecar, or compile it from pinned package inputs. [Cross-build soundness](EffectfulLambda.md#can-one-prebuilt-interpreter-execute-another-programs-composed-actions) · [Native sidecars](EffectfulLambda.md#shipping-the-generated-code-alongside-the-dbmr) · [On-demand compilation](EffectfulLambda.md#reproducing-a-generated-call-method-on-demand)
+
 | Change requested by the business | What must be supplied again |
 | --- | --- |
 | Keep B in reserve for urgent orders | Edit one edge, check and publish the new graph. The vocabulary, generic executor and inventory handler can all be reused. |
@@ -162,6 +164,8 @@ continuations or multi-shot resumption would also need a representation and laws
 operations. Following a decline edge can be specified with a single reply. The operations
 and interpretations account follows the algebraic effects literature. The regional
 representation and its costs are additional hypotheses. [Plotkin and Pretnar, *Handling Algebraic Effects*](https://arxiv.org/abs/1312.1399)
+
+A policy that tries the remaining instructions twice needs access to those instructions and a return path for each answer. The filing example compares a domain interpreter that already owns the pending instructions with a compiler that would have to recover them across a library call. [Effectful Lambda](EffectfulLambda.md#what-can-the-library-do-on-its-own)
 
 <a id="2-one-executor-one-dsl"></a>
 <a id="making-invalid-states-unrepresentable-in-the-stored-program"></a>
@@ -256,6 +260,14 @@ case. A platform implementation that requires the two teams to coordinate a glob
 switch would fail the independence test. These teams can still agree on an ontology package
 and consult the same published facts when they serve one business.
 
+To test independent publication, install the release executor before the editor adds the
+legal step. Keep the original workflow open and publish the edited workflow under a new
+name. Give each a fresh preview of revision 17 with copy approval granted and legal
+approval pending. The first workflow requests publication once. The second asks for
+legal approval and stops there. Both use the executor’s existing instruction methods.
+This experiment changes the business decision by editing only the program. A workflow
+that introduces a newly compiled method would also exercise the [native sidecar design](EffectfulLambda.md#shipping-the-generated-code-alongside-the-dbmr).
+
 ## Shared ontology packages and DBMR databases
 
 Consider a publisher that issues facsimiles from a closed, national-scale collection
@@ -349,34 +361,6 @@ control. This example needs only instance-local state, branches and a typed outp
 Saving a running instance across a crash would additionally require an explicit account of
 the remaining computation, its state and the status of external effects.
 [Deferred BASIC application](../applications/README.md#deferred-application-hlvm-basic) · [Execution instances and persistent continuations](../design/RegionalSemanticPlatformCharter.md)
-
-<a id="the-production-cod-parser-as-an-hlvm"></a>
-
-## The CoD parser as an application of the parsing HLVM
-
-The parser combinator library `pcl.cod` is a software-defined HLVM for parsing. It
-defines the rule operations and how they execute. **The production CoD parser is one
-application of this HLVM.** Its grammar program, `cod.grammar`, is a disk-backed memory
-region distributed with `pcl.cod` in the planned `e-wrks/cod` toolchain. To parse a CoD
-source file, the application opens the grammar read-only and invokes its entry on
-`pcl.cod`. The image supplies CoD-specific rules, operands and regional edges. Another
-parser application could use the same `pcl.cod` with its own grammar.
-
-Consider an expression rule that tries an integer literal and then an identifier as an
-expression. On the source `total`, the literal rule can fail before consuming input.
-The ordered-choice operation in `pcl.cod` then tries the second rule at the same cursor.
-This CoD grammar rule builds an identifier expression in the current run’s AST. The
-choice node and its two child edges belong to `cod.grammar`.
-The cursor, success and failure callbacks, diagnostic state and writable AST arena come
-from this invocation. Another source file can enter the same grammar node with its own
-cursor and produce a tree under a different owner.
-
-A release demonstration would run the installed compiler on a procedure containing
-`((x))` with `x` bound, then on a procedure with two missing initializers and a valid
-`return`. The same distributed grammar should parse the nested expression, locate both
-errors in the second file and retain its return statement. Releasing the first tree
-must leave the second usable. These are proposed observations for the production parser.
-[Packaged parser and acceptance](../design/ParserCombinatorLibSupport.md#packaged-production-parser) · [Whole-file recovery](../applications/cod-booter/README.md#whole-file-parser-recovery)
 
 <a id="7-what-we-can-show-and-what-to-measure"></a>
 
