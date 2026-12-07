@@ -80,6 +80,7 @@ func imported_schema(interfaces:const ModuleInterfaces in I, head:UInt64, spelli
     -> bool where {const owner I, owner F} {
     val first <- head + 1:UInt64;
     val kind <- 0:UInt8;
+    ref value_type = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     for (row in first .. first + fields.size) {
         if ((interfaces[row:InterfaceRow].field_mode != ValueFormal &&
             interfaces[row:InterfaceRow].field_mode != ExplicitValueFormal) ||
@@ -88,12 +89,12 @@ func imported_schema(interfaces:const ModuleInterfaces in I, head:UInt64, spelli
             interfaces[row:InterfaceRow].name_past > spelling_used) return false;
         kind <- interfaces[row:InterfaceRow].value_kind;
         if (exception_payload_width(kind) == 0:UInt64) return false;
+        value_type.kind <- kind;
+        value_type.defining_module <- interfaces[row:InterfaceRow].type_module;
+        value_type.identity <- interfaces[row:InterfaceRow].type_identity;
         fields[row - first] <- make PayloadField {
             first <- interfaces[row:InterfaceRow].name_first; past <- interfaces[row:InterfaceRow].name_past;
-            value_type <- make DeclaredType {
-                kind <- kind; defining_module <- interfaces[row:InterfaceRow].type_module;
-                identity <- interfaces[row:InterfaceRow].type_identity
-            };
+            value_type <- value_type;
             readonly <- interfaces[row:InterfaceRow].target_readonly != 0:UInt8
         };
     };
