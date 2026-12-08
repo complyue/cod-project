@@ -328,6 +328,7 @@ data SymbolUse {
     next_call:UInt64,
     direct:bool,
     supplied:bool,
+    command_body:bool,
 }
 array SymbolUses[UInt64]:SymbolUse;
 
@@ -355,9 +356,13 @@ func scoped_symbol_supply(nodes:const ExprNodes in N, names:const NameBindings i
 
 func record_symbol_use(nodes:const ExprNodes in N, names:const NameBindings in B,
     uses:const SymbolUses in U, mode_families:SymbolFamilies in F,
-    queue:UInt64Rows in Q, count:UInt64 in C, at:UInt64, root:UInt64, revision:UInt64)
+    queue:UInt64Rows in Q, count:UInt64 in C, startup:UInt64 in C, at:UInt64, root:UInt64, revision:UInt64)
     -> bool where {const owner N, const owner B, const owner U, owner F, owner Q, owner C} {
     if (uses[at].supplied) return true;
+    if (uses[at].command_body) {
+        if (at < startup) { (startup <- at):void };
+        return true
+    };
     val caller <- uses[at].caller;
     ref definition = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
     if (caller >= root || inspect_callable(nodes, revision, root + 1:UInt64, caller, definition) != ModuleCallable)
@@ -376,12 +381,12 @@ array UInt64Rows[UInt64]:UInt64;
 
 func propagate_symbol_family(nodes:const ExprNodes in N, names:const NameBindings in B,
     uses:const SymbolUses in U, mode_families:SymbolFamilies in F,
-    queue:UInt64Rows in Q, count:UInt64 in C, first:UInt64, root:UInt64, revision:UInt64)
+    queue:UInt64Rows in Q, count:UInt64 in C, startup:UInt64 in C, first:UInt64, root:UInt64, revision:UInt64)
     -> UInt64 where {const owner N, const owner B, const owner U, owner F, owner Q, owner C} {
     val at <- first;
     for (step in 0:UInt64 .. root) {
         if (at == no_node()) return no_node();
-        if (!record_symbol_use(nodes, names, uses, mode_families, queue, count, at, root, revision)) return at;
+        if (!record_symbol_use(nodes, names, uses, mode_families, queue, count, startup, at, root, revision)) return at;
         (at <- uses[at].next_call):void
     };
     return at
@@ -548,9 +553,9 @@ func check_symbol_family(nodes:const ExprNodes in N, names:const NameBindings in
     count:UInt64, facts:const OperandFacts in D, sites:const CompletionSites in X,
     scopes:const ManagedScopes in S, roles:const ManagedOwnerUses in R,
     policy_module:UInt64, policy_symbol:UInt64, procedure_symbol:bool, mode_families:SymbolFamilies in F, home:UInt64,
-    root:UInt64, revision:UInt64, entry:bool, command_default:bool) -> UInt64
+    root:UInt64, revision:UInt64, entry:bool, command_default:bool, startup:UInt64 in O) -> UInt64
     where {const owner N, const owner B, const owner W, const owner V, const owner I, const owner D,
-        const owner X, const owner S, const owner R, owner F} {
+        const owner X, const owner S, const owner R, owner F, owner O} {
     if (policy_module == 0:UInt64) return no_node();
     val used <- root + 1:UInt64;
     ref need = make SymbolNeed {
@@ -559,7 +564,7 @@ func check_symbol_family(nodes:const ExprNodes in N, names:const NameBindings in
         identity <- policy_symbol; procedure_symbol <- procedure_symbol; point <- no_node()
     };
     ref uses = make SymbolUses(used, make SymbolUse {
-        caller <- no_node(); next_call <- no_node(); direct <- false; supplied <- false
+        caller <- no_node(); next_call <- no_node(); direct <- false; supplied <- false; command_body <- false
     });
     ref callers = make UInt64Rows(used, no_node());
     val header <- no_node();
@@ -595,6 +600,8 @@ func check_symbol_family(nodes:const ExprNodes in N, names:const NameBindings in
                 caller <- enclosing_callable(nodes, names, names[at].scope);
                 uses[at].caller <- caller;
                 uses[at].direct <- direct;
+                uses[at].command_body <- procedure_symbol && caller == root &&
+                    sites[at].registration == no_node() && sites[at].supplied_body == no_node();
                 uses[at].supplied <- scoped_symbol_supply(nodes, names, work, views, sites, need, at, caller, entry, command_default);
                 if (family < root) {
                     uses[at].next_call <- callers[family];
@@ -605,28 +612,35 @@ func check_symbol_family(nodes:const ExprNodes in N, names:const NameBindings in
     };
     ref queue = make UInt64Rows(used, no_node());
     ref pending = make UInt64 { 0:UInt64 };
+    # Keep the earliest unsupplied module-body use for command composition.
+    # Ordinary reusable callables still publish their own requirement.
+    ref module_use = make UInt64 { no_node() };
     for (at in 0:UInt64 .. root) {
-        if (uses[at].direct && !record_symbol_use(nodes, names, uses, mode_families, queue, pending, at, root, revision))
+        if (uses[at].direct && !record_symbol_use(nodes, names, uses, mode_families, queue, pending, module_use, at, root, revision))
             return at
     };
     val problem <- no_node();
     for (index in 0:UInt64 .. root) {
-        if (index == pending) return no_node();
-        problem <- propagate_symbol_family(nodes, names, uses, mode_families, queue, pending, callers[queue[index]],
+        if (index == pending) {
+            startup <- module_use;
+            return no_node()
+        };
+        problem <- propagate_symbol_family(nodes, names, uses, mode_families, queue, pending, module_use, callers[queue[index]],
             root, revision);
         if (problem != no_node()) return problem
     };
+    startup <- module_use;
     return no_node()
 }
 
 export data SymbolRequirement {
-    family:UInt64, module:UInt64, identity:UInt64, procedure_symbol:bool,
+    family:UInt64, module:UInt64, identity:UInt64, procedure_symbol:bool, startup_use:UInt64,
 }
 export type SymbolRequirementId =: UInt64
 export array SymbolRequirementRows[SymbolRequirementId]:SymbolRequirement;
 
 func push_requirement(ref var rows:SymbolRequirementRows in R, count:UInt64 in R,
-    family:UInt64, module:UInt64, identity:UInt64, procedure_symbol:bool) -> bool where {owner R} {
+    family:UInt64, module:UInt64, identity:UInt64, procedure_symbol:bool, startup_use:UInt64) -> bool where {owner R} {
     val used <- count;
     if (used == rows.size) {
         val next <- if (used == 0:UInt64) { 8:UInt64 } else {
@@ -635,13 +649,13 @@ func push_requirement(ref var rows:SymbolRequirementRows in R, count:UInt64 in R
         if (next == no_node()) return false;
         const ref previous = rows;
         ref replacement = make SymbolRequirementRows(next, make SymbolRequirement {
-            family <- no_node(); module <- 0:UInt64; identity <- no_node(); procedure_symbol <- false
+            family <- no_node(); module <- 0:UInt64; identity <- no_node(); procedure_symbol <- false; startup_use <- no_node()
         }) in R;
         for (i in 0:UInt64 .. used) { (replacement[i:SymbolRequirementId] <- previous[i:SymbolRequirementId]):void };
         (rows = replacement):void
     };
     rows[used:SymbolRequirementId] <- make SymbolRequirement {
-        family <- family; module <- module; identity <- identity; procedure_symbol <- procedure_symbol
+        family <- family; module <- module; identity <- identity; procedure_symbol <- procedure_symbol; startup_use <- startup_use
     };
     (count <- used + 1:UInt64):void;
     return true
@@ -653,7 +667,7 @@ func note_required_symbol(ref var symbols:SymbolRequirementRows in R, count:UInt
         if (symbols[i:SymbolRequirementId].module == module && symbols[i:SymbolRequirementId].identity == identity &&
             symbols[i:SymbolRequirementId].procedure_symbol == procedure_symbol) return true
     };
-    return push_requirement(symbols, count, no_node(), module, identity, procedure_symbol)
+    return push_requirement(symbols, count, no_node(), module, identity, procedure_symbol, no_node())
 }
 
 # Complete requirement sets before object emission. Each locally supplied
@@ -665,7 +679,7 @@ export func check_symbol_requirements(nodes:const ExprNodes in N, names:const Na
     missing_procedure:bool in P) -> UInt64
     where {const owner N, const owner B, const owner W, const owner V, const owner I, const owner D, const owner X, owner R, owner P} {
     ref symbols = make SymbolRequirementRows(0:UInt64, make SymbolRequirement {
-        family <- no_node(); module <- 0:UInt64; identity <- no_node(); procedure_symbol <- false
+        family <- no_node(); module <- 0:UInt64; identity <- no_node(); procedure_symbol <- false; startup_use <- no_node()
     });
     ref symbol_count = make UInt64 { 0:UInt64 };
     val used <- root + 1:UInt64;
@@ -721,21 +735,25 @@ export func check_symbol_requirements(nodes:const ExprNodes in N, names:const Na
     ref families = make SymbolFamilies(used, false);
     val problem <- no_node();
     val procedure_symbol <- false;
+    ref startup = make UInt64 { no_node() };
     for (i in 0:UInt64 .. symbol_count) {
         for (at in 0:UInt64 .. used) { (families[at] <- false):void };
         origin <- symbols[i:SymbolRequirementId].module;
         identity <- symbols[i:SymbolRequirementId].identity;
         procedure_symbol <- symbols[i:SymbolRequirementId].procedure_symbol;
+        startup <- no_node();
         problem <- check_symbol_family(nodes, names, work, views, interfaces, count, facts, sites, scopes, roles,
             origin, identity, procedure_symbol, families, home, root, revision, entry,
-            !procedure_symbol && origin == policy_module && identity == policy_symbol);
+            !procedure_symbol && origin == policy_module && identity == policy_symbol, startup);
         if (problem != no_node()) {
             missing_procedure <- procedure_symbol;
             return problem
         };
+        if (startup != no_node() &&
+            !push_requirement(requirements, requirement_count, root, origin, identity, true, startup)) return startup;
         for (family in 0:UInt64 .. root) {
             if (families[family] &&
-                !push_requirement(requirements, requirement_count, family, origin, identity, procedure_symbol)) return family
+                !push_requirement(requirements, requirement_count, family, origin, identity, procedure_symbol, no_node())) return family
         }
     };
     return no_node()

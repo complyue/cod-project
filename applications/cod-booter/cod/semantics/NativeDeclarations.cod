@@ -2077,7 +2077,6 @@ export data SuppliedView =
     PreparedArrayLengthMethod { type_module:UInt64, type_identity:UInt64, } |
     ImportedArrayLengthCall { first:UInt64, past:UInt64, argument:UInt64, input:UInt64, } |
     ImportedOrdinaryValueCall { family:UInt64, first:UInt64, past:UInt64, arguments:UInt64, } |
-    StartupProcedureCall { module:UInt64, identity:UInt64, shape:UInt8, name:UInt64, arguments:UInt64, } |
     IncomingProcedureCall { module:UInt64, identity:UInt64, shape:UInt8, name:UInt64, arguments:UInt64, replay:bool, } |
     NamedProcedureActivation { module:UInt64, identity:UInt64, family:UInt64, method:UInt64, shape:UInt8, } |
     NamedProcedureCall { activation:UInt64, family:UInt64, shape:UInt8, arguments:UInt64, replay:bool, } |

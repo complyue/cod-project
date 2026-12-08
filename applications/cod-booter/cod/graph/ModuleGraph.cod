@@ -4,15 +4,15 @@ using "./../object/NativeCommands.cod" { dbmr_shape, dbmr_definition, dbmr_field
 using "./ModuleExportStorage.cod" { BackedLayout, enum_type, generic_callable_interface, symbol_need_interface, shallow_array_spare_interface, ordinary_value_family_interface, InterfacePayload { IncomingSymbolNeed } };
 using "./ModuleExports.cod" index_out_of_bounds_identity;
 using "./ModuleExports.cod" { generic_callable_export, procedure_symbol_shape };
-using "./../object/NativeCommands.cod" { unresolved_startup_procedure, invoke_function, call_category, call_site };
+using "./../object/NativeCommands.cod" { EntryProcedureDefault, EntryProcedureDefaults };
 using "./../syntax/ParserStorage.cod" {
     inspect_scoped_procedure, ScopedProcedureSites, inspect_signature, SignatureSites, ResourceNature { ProcedureResource },
 };
 using "./ModuleExportStorage.cod" {
     startup_procedure_interface,
-    InterfacePayload { StartupProcedureUse, StartupProcedureDefault, StartupProcedureOverride, IncomingProcedureUse },
+    InterfacePayload { StartupProcedureUse, StartupProcedureDefault, LocalProcedureInstallation, IncomingProcedureUse },
 };
-using "./../semantics/NativeDeclarations.cod" SuppliedView { StartupProcedureCall, NamedProcedureActivation, IncomingProcedureCall };
+using "./../semantics/NativeDeclarations.cod" SuppliedView { IncomingProcedureCall };
 using "./../semantics/OperandChecking.cod" completed_procedure_method;
 using "./../semantics/NameResolution.cod" { generic_method_binding, procedure_symbol_binding };
 using "./../semantics/NameResolution.cod" { named_value_export, BundledPathModule { OtherPathModule, BundledPathOperations, BundledPathComponents } };
@@ -207,7 +207,7 @@ using "./../semantics/OperandChecking.cod" {
 using "./../semantics/CompletionChecking.cod" cleanup_invocation;
 using "./../semantics/CompletionChecking.cod" {
     CompletionSite, CompletionSites, CompletionCheckResult, CompletionRecovery, CompletionRecoverySite,
-    no_user_nominal_exit, array_slot_failure_flags,
+    no_user_nominal_exit, array_slot_failure_flags, retained_scalar_import,
     completed_numeric_fault, unproved_delayed_failure, skipped_operand, can_continue, invocation_reached,
     DrainPrefix, DrainPrefixes,
     CompletionRecoverySites, recovery_body_available,
@@ -884,8 +884,9 @@ proc append_symbol_needs(names:const NameBindings in N, requirements:const Symbo
             first <- past;
             for (i in 0:UInt64 .. requirement_count) {
                 requirement_family <- requirements[i:SymbolRequirementId].family;
-                if (requirement_family == family ||
-                    (procedure_family && value_family_includes_method(rows, header, requirement_family))) {
+                if (requirements[i:SymbolRequirementId].startup_use == no_node() &&
+                    (requirement_family == family ||
+                     (procedure_family && value_family_includes_method(rows, header, requirement_family)))) {
                     origin <- requirements[i:SymbolRequirementId].module;
                     symbol_identity <- requirements[i:SymbolRequirementId].identity;
                     procedure_symbol <- requirements[i:SymbolRequirementId].procedure_symbol;
@@ -1591,10 +1592,10 @@ func finish_graph_omitted_void(nodes:const ExprNodes in N, pending:const Omitted
     return true
 }
 
-func supported_startup_defer(nodes:const ExprNodes in N, names:const NameBindings in B,
+func supported_startup_defer(nodes:const ExprNodes in N, names:const NameBindings in B, work:const NameWork in W,
     facts:const OperandFacts in F, sites:const CompletionSites in C, views:const SuppliedViews in V,
     action:UInt64, root:UInt64, revision:UInt64)
-    -> bool where {const owner N, const owner B, const owner F, const owner C, const owner V} {
+    -> bool where {const owner N, const owner B, const owner W, const owner F, const owner C, const owner V} {
     ref deferred = make DeferSites { operand <- no_node(); invocation <- no_node(); clauses <- no_node() };
     ref tail = make UInt64 { no_node() };
     ref item = make SequenceEntry { previous <- no_node(); item <- no_node() };
@@ -1630,7 +1631,8 @@ func supported_startup_defer(nodes:const ExprNodes in N, names:const NameBinding
             };
             _ -> false
         };
-        if (case views[value] of { ScalarSymbolRead -> true; StartupProcedureCall -> true; _ -> false }) { (bits <- true):void };
+        if ((case views[value] of { ScalarSymbolRead -> true; IncomingProcedureCall -> true; _ -> false }) ||
+            retained_scalar_import(nodes, work, facts, value, root + 1:UInt64, revision)) { (bits <- true):void };
         if (!bits && (names[value].kind != local_binding() || facts[value].reception != local_place() ||
             names[value].declaration >= action || names[names[value].declaration].scope != root)) return false;
         (argument <- item.previous):void
@@ -1638,14 +1640,14 @@ func supported_startup_defer(nodes:const ExprNodes in N, names:const NameBinding
     return false
 }
 
-func startup_defer_problem(nodes:const ExprNodes in N, names:const NameBindings in B,
+func startup_defer_problem(nodes:const ExprNodes in N, names:const NameBindings in B, work:const NameWork in W,
     facts:const OperandFacts in F, sites:const CompletionSites in C, views:const SuppliedViews in V,
     root:UInt64, revision:UInt64) -> UInt64
-    where {const owner N, const owner B, const owner F, const owner C, const owner V} {
+    where {const owner N, const owner B, const owner W, const owner F, const owner C, const owner V} {
     val action <- sites[root].last_defer;
     for (unused in 0:UInt64 .. root) {
         if (action == no_node()) return no_node();
-        if (!supported_startup_defer(nodes, names, facts, sites, views, action, root, revision)) return action;
+        if (!supported_startup_defer(nodes, names, work, facts, sites, views, action, root, revision)) return action;
         (action <- sites[action].previous_defer):void
     };
     return action
@@ -1653,11 +1655,11 @@ func startup_defer_problem(nodes:const ExprNodes in N, names:const NameBindings 
 
 # A retained startup root supports fixed ordinary actions on its own bits.
 # Their only escaping failure channel is invalid native provider status.
-func retained_initializer_site(nodes:const ExprNodes in N, names:const NameBindings in B,
+func retained_initializer_site(nodes:const ExprNodes in N, names:const NameBindings in B, work:const NameWork in W,
     facts:const OperandFacts in F, sites:const CompletionSites in C, views:const SuppliedViews in V,
     root:UInt64, revision:UInt64) -> UInt64
-    where {const owner N, const owner B, const owner F, const owner C, const owner V} {
-    val action <- startup_defer_problem(nodes, names, facts, sites, views, root, revision);
+    where {const owner N, const owner B, const owner W, const owner F, const owner C, const owner V} {
+    val action <- startup_defer_problem(nodes, names, work, facts, sites, views, root, revision);
     if (action != no_node()) return action;
     for (at in 0:UInt64 .. root) {
         if (facts[at].allocation_owner == root) return at;
@@ -1698,7 +1700,7 @@ func fixed_startup_profile(nodes:const ExprNodes in N, tree:const ParseResult in
     } else {
         if (second >= root || work[second].next != no_node()) return false
     };
-    if (retained_initializer_site(nodes, names, facts, sites, views, root, revision) != no_node()) return false;
+    if (retained_initializer_site(nodes, names, work, facts, sites, views, root, revision) != no_node()) return false;
     val suffix_first <- if (prefix == no_node()) { 0:UInt64 } else { prefix + 1:UInt64 };
     ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
     ref local = make LocalBindingSites {
@@ -1742,7 +1744,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
                         sites:CompletionSites in W, ref var commands:NativeCommands in W, ordinary_capacity:UInt64,
                         views:const SuppliedViews in H, routines:ScopedRoutineContracts in H, text:ScopedTextOutcomes in H,
                         policy_module:UInt64, policy_symbol:UInt64, ref var symbol_needs:SymbolRequirementRows in H, symbol_need_count:UInt64 in H,
-                        ambient_handles:bool,
+                        ambient_handles:bool, procedure_defaults:const EntryProcedureDefaults in U, procedure_defaults_used:UInt64,
                         cases:const ConstructorCaseFacts in H, aggregate:const AggregateFacts in H,
                         constructions:const ExceptionConstructionFacts in H, fields:const CaughtFieldUses in H,
                         local_types:ModuleInterfaces in L, type_prefix:UInt64,
@@ -1751,7 +1753,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
                         generic_counts:GenericObjectCounts in W, ref var generic_units:NativeUnitRows in W, target:ABITypeLayouts in G,
                         result:ModuleBindingResult in R, keys:const SourceBytes in G,
                             key_first:UInt64, key_past:UInt64, run:DiagnosticRuns in G) -> CompilerStatus
-    where {const owner S, owner D, owner V, owner W, owner H, owner L, owner R, owner G} {
+    where {const owner S, owner D, owner V, owner W, owner H, owner L, owner R, owner G, const owner U} {
     val delivered <- Complete;
     val initializer <- first_library_initialization(nodes, work, result.frontend.tree);
     if (initializer == no_node()) {
@@ -1838,7 +1840,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
     };
     if (checked && startup) {
         val root <- result.frontend.tree.root;
-        val retained <- retained_initializer_site(nodes, names, facts, sites, views, root, revision);
+        val retained <- retained_initializer_site(nodes, names, work, facts, sites, views, root, revision);
         if (retained != no_node()) {
             delivered <- report_graph_rejection(source, lines, diagnostic, module_binding_failed(), 208:UInt8,
                 syntax_first(nodes, used, retained), syntax_past(nodes, used, retained), no_node(), keys, key_first, key_past, run);
@@ -1878,7 +1880,8 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         target, storage, progress[0:UInt64].identity, generic_bodies, generic_operations,
         generic_counts.count, generic_counts.used, generic_units, plan, result,
         progress[0:UInt64].function_base, program, startup, initializers,
-        if (program) { initializer_used } else { 0:UInt64 }, dbmr_schemas, dbmr_schema_used)) {
+        if (program) { initializer_used } else { 0:UInt64 }, dbmr_schemas, dbmr_schema_used,
+        procedure_defaults, if (program) { procedure_defaults_used } else { 0:UInt64 })) {
         if (result.stage != 0:UInt8) {
             delivered <- report_graph_rejection(source, lines, diagnostic, result.stage, result.diagnostic, result.frontend.diagnostic_first,
                              result.frontend.diagnostic_past, result.related_first, keys, key_first, key_past, run);
@@ -2737,6 +2740,7 @@ func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameB
 func startup_procedure_context() -> UInt8 { return 219:UInt8 }
 func missing_startup_procedure() -> UInt8 { return 220:UInt8 }
 func cross_module_local_body() -> UInt8 { return 221:UInt8 }
+func missing_call_startup_procedure() -> UInt8 { return 222:UInt8 }
 
 proc append_startup_procedure(ref var rows:ModuleInterfaces in W, used:UInt64 in C, home:UInt64)
     -> InterfaceRow where {owner W, owner C} {
@@ -2749,34 +2753,52 @@ proc append_startup_procedure(ref var rows:ModuleInterfaces in W, used:UInt64 in
     return row
 }
 
-# The command owns its reached module bodies, including their retained cleanup.
-# Other entries need their own checked incoming procedure contract.
+# Record module-body demands separately from reusable families. The final command
+# composition can supply them before any dependency or retained cleanup runs.
 proc stage_startup_procedure_uses(source:const SourceBytes in S, lines:const SourceLines in S,
     nodes:const ExprNodes in N, names:const NameBindings in B, views:const SuppliedViews in V,
     sites:const CompletionSites in X, tree:const ParseResult in T, module:UInt64,
-    ref var rows:ModuleInterfaces in W, used:UInt64 in C) -> UInt64
-    where {const owner S, const owner N, const owner B, const owner V, const owner X, const owner T, owner W, owner C} {
+    needs:const SymbolRequirementRows in H, need_count:UInt64,
+    ref var rows:ModuleInterfaces in W, used:UInt64 in C) -> void
+    where {const owner S, const owner N, const owner B, const owner V, const owner X, const owner T,
+        const owner H, owner W, owner C} {
     ref position = make SourcePosition { line <- 0:UInt64; column <- 0:UInt64 };
     ref handler = make ScopedProcedureSites { head <- no_node(); signature <- no_node(); body <- no_node() };
     ref header = make SignatureSites {
         previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
     };
+    ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
     val staged <- 0:InterfaceRow;
+    val use_site <- no_node();
+    val spelling <- no_node();
+    val via_call <- false;
+    for (i in 0:UInt64 .. need_count) {
+        use_site <- needs[i:SymbolRequirementId].startup_use;
+        if (use_site < tree.root) {
+            locate_source_position(source, lines, syntax_first(nodes, tree.used, use_site), position);
+            via_call <- false;
+            spelling <- use_site;
+            case views[use_site] of {
+                IncomingProcedureCall { val name <-, } -> { (spelling <- name):void };
+                _ -> {
+                    via_call <- true;
+                    if (inspect_invocation(nodes, tree.revision, tree.used, use_site, call) == OrdinaryInvocation)
+                        { (spelling <- call.callee):void }
+                }
+            };
+            staged <- append_startup_procedure(rows, used, module);
+            rows[staged].payload <- make StartupProcedureUse {
+                module <- needs[i:SymbolRequirementId].module; identity <- needs[i:SymbolRequirementId].identity;
+                line <- position.line; column <- position.column;
+                via_call <- via_call
+            };
+            rows[staged].name_first <- syntax_first(nodes, tree.used, spelling);
+            (rows[staged].name_past <- syntax_past(nodes, tree.used, spelling)):void
+        }
+    };
     for (at in 0:UInt64 .. tree.used) {
         if (sites[at].event != skipped_operand()) {
             case views[at] of {
-                StartupProcedureCall { val origin <- module, val identity <-, val name <-, } -> {
-                    if (enclosing_callable(nodes, names, names[at].scope) != tree.root ||
-                        sites[at].registration != no_node() || sites[at].supplied_body != no_node())
-                        return at;
-                    locate_source_position(source, lines, syntax_first(nodes, tree.used, at), position);
-                    staged <- append_startup_procedure(rows, used, module);
-                    rows[staged].payload <- make StartupProcedureUse {
-                        module <- origin; identity <- identity; line <- position.line; column <- position.column
-                    };
-                    rows[staged].name_first <- syntax_first(nodes, tree.used, name);
-                    (rows[staged].name_past <- syntax_past(nodes, tree.used, name)):void
-                };
                 IncomingProcedureCall { val origin <- module, val identity <-, val name <-, } -> {
                     locate_source_position(source, lines, syntax_first(nodes, tree.used, at), position);
                     staged <- append_startup_procedure(rows, used, module);
@@ -2786,33 +2808,34 @@ proc stage_startup_procedure_uses(source:const SourceBytes in S, lines:const Sou
                     rows[staged].name_first <- syntax_first(nodes, tree.used, name);
                     (rows[staged].name_past <- syntax_past(nodes, tree.used, name)):void
                 };
-                NamedProcedureActivation { val origin <- module, val identity <-, } -> {
-                    staged <- append_startup_procedure(rows, used, module);
-                    (rows[staged].payload <- make StartupProcedureOverride {
-                        module <- origin; identity <- identity; local_body <- false
-                    }):void
-                };
                 _ -> {}
             };
             if (inspect_scoped_procedure(nodes, tree.revision, tree.used, at, handler)) {
                 (inspect_signature(nodes, tree.revision, tree.used, handler.head, header)):void;
                 staged <- append_startup_procedure(rows, used, module);
-                (rows[staged].payload <- make StartupProcedureOverride {
-                    module <- module; identity <- names[header.name].declaration; local_body <- true
+                (rows[staged].payload <- make LocalProcedureInstallation {
+                    module <- module; identity <- names[header.name].declaration
                 }):void
             }
         }
     };
-    return no_node()
+    return
 }
 
-proc stage_entry_procedure_defaults(selections:const CheckedSelections in E, selected_used:UInt64,
-    imported:const ModuleInterfaces in I, interface_count:UInt64, home:UInt64,
-    ref var rows:ModuleInterfaces in W, used:UInt64 in C)
-    -> void where {const owner E, const owner I, owner W, owner C} {
+func has_entry_procedure(defaults:const EntryProcedureDefaults in D, used:UInt64,
+    module:UInt64, identity:UInt64) -> bool where {const owner D} {
+    for (at in 0:UInt64 .. used) {
+        if (defaults[at].module == module && defaults[at].identity == identity) return true
+    };
+    return false
+}
+
+func select_entry_procedure_defaults(selections:const CheckedSelections in E, selected_used:UInt64,
+    imported:const ModuleInterfaces in I, interface_count:UInt64, defaults:EntryProcedureDefaults in D)
+    -> UInt64 where {const owner E, const owner I, const owner D} {
     val family <- no_node();
     val method <- no_node();
-    val staged <- 0:InterfaceRow;
+    val used <- 0:UInt64;
     for (at in 0:UInt64 .. selected_used) {
         case selections[at] of {
             SelectedResource { val mode <-, val nature <-, val origin <- defining_module, val identity <-, val shape <-, } |
@@ -2822,16 +2845,28 @@ proc stage_entry_procedure_defaults(selections:const CheckedSelections in E, sel
                 method <- if (family < interface_count && imported[family:InterfaceRow].symbol_needs_count == 0:UInt64) {
                     completed_procedure_method(imported, interface_count, family, shape)
                 } else { no_node() };
-                if (method < interface_count) {
-                    staged <- append_startup_procedure(rows, used, home);
-                    (rows[staged].payload <- make StartupProcedureDefault {
-                        module <- origin; identity <- identity; ordinal <- imported[method:InterfaceRow].native_function
-                    }):void
+                if (method < interface_count && !has_entry_procedure(defaults, used, origin, identity)) {
+                    defaults[used] <- make EntryProcedureDefault {
+                        module <- origin; identity <- identity; method <- imported[method:InterfaceRow].native_function
+                    };
+                    (used <- used + 1:UInt64):void
                 }
             };
             _ -> {}
         }
-    }
+    };
+    return used
+}
+
+proc stage_entry_procedure_defaults(defaults:const EntryProcedureDefaults in T, count:UInt64, home:UInt64,
+    ref var rows:ModuleInterfaces in W, used:UInt64 in C) -> void where {const owner T, owner W, owner C} {
+    val staged <- 0:InterfaceRow;
+    for (at in 0:UInt64 .. count) {
+        staged <- append_startup_procedure(rows, used, home);
+        (rows[staged].payload <- make StartupProcedureDefault {
+            module <- defaults[at].module; identity <- defaults[at].identity
+        }):void
+    };
 }
 
 proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in S,
@@ -3200,7 +3235,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         return ScratchFailed;
     result.has_scalar_symbols <- has_symbol_needs;
     ref symbol_needs = make SymbolRequirementRows(0:UInt64, make SymbolRequirement {
-        family <- no_node(); module <- 0:UInt64; identity <- no_node(); procedure_symbol <- false
+        family <- no_node(); module <- 0:UInt64; identity <- no_node(); procedure_symbol <- false; startup_use <- no_node()
     });
     ref symbol_need_count = make UInt64 { 0:UInt64 };
     val needs_routine_contracts <- if (native) {
@@ -3292,12 +3327,18 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             return Rejected
         };
     };
+    ref procedure_defaults = make EntryProcedureDefaults(if (result.entry) { checked_used } else { 0:UInt64 },
+        make EntryProcedureDefault { module <- 0:UInt64; identity <- no_node(); method <- no_node() });
+    val procedure_defaults_used <- if (result.entry) {
+        select_entry_procedure_defaults(checked_selections, checked_used, published_interfaces, interface_count, procedure_defaults)
+    } else { 0:UInt64 };
     if (native) {
         val checked_unit <- compile_graph_unit(source, lines, diagnostic, nodes, selected, names,
             work, published_interfaces, interface_count, initializers, initializer_used, dbmr_schemas, dbmr_schema_used,
             spellings, spelling_size,
             progress, facts, owners, sites, commands, ordinary_capacity,
-            views, routines, text, policy_module, policy_symbol, symbol_needs, symbol_need_count, ambient_handles, cases, aggregate_facts,
+            views, routines, text, policy_module, policy_symbol, symbol_needs, symbol_need_count, ambient_handles,
+            procedure_defaults, procedure_defaults_used, cases, aggregate_facts,
             constructions, fields, staged_interfaces, native_prefix, members, entries, method_count, published_arguments, published_fields,
             generic_bodies, generic_operations, generic_arguments, generic_counts, generic_units, target, result, keys, key_first, key_past, run);
         if (checked_unit != Complete) return checked_unit;
@@ -3497,18 +3538,12 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
         publication.module_identity, policy_module, policy_symbol, used);
     if (interfaces == no_node()) return ScratchFailed;
     val startup_first <- interfaces;
-    if (result.first_scoped != no_node()) {
-        val issue <- stage_startup_procedure_uses(source, lines, nodes, names, views, sites, result.frontend.tree,
-            publication.module_identity, staged_interfaces, interfaces);
-        if (issue < used) {
-            return rejected_after(report_graph_rejection(source, lines, diagnostic, module_binding_failed(), startup_procedure_context(),
-                syntax_first(nodes, used, issue), syntax_past(nodes, used, issue), no_node(), keys, key_first, key_past, run))
-        }
+    if (result.first_scoped != no_node() || symbol_need_count != 0:UInt64) {
+        stage_startup_procedure_uses(source, lines, nodes, names, views, sites, result.frontend.tree,
+            publication.module_identity, symbol_needs, symbol_need_count, staged_interfaces, interfaces)
     };
-    if (result.entry && checked_used != 0:UInt64) {
-        stage_entry_procedure_defaults(checked_selections, checked_used, published_interfaces, interface_count,
-            publication.module_identity, staged_interfaces, interfaces)
-    };
+    stage_entry_procedure_defaults(procedure_defaults, procedure_defaults_used,
+        publication.module_identity, staged_interfaces, interfaces);
     if (interfaces > startup_first) { (progress[0:UInt64].startup_procedure_first <- startup_first):void };
     val default_count <- 0:UInt64;
     val default_problem <- no_node();
@@ -4759,27 +4794,16 @@ export proc read_command(handle opened:SourceRevision in S, handle canonical:Pat
     }
 }
 
-# The fixed-entry form applies when the selected default cannot be
-# shadowed by an admitted installation of this nominal procedure.
-func resolved_startup_procedure(rows:const ModuleInterfaces in I, first:UInt64, past:UInt64,
-    module:UInt64, identity:UInt64) -> UInt64 where {const owner I} {
-    val selected <- no_node();
+func has_startup_procedure(rows:const ModuleInterfaces in I, first:UInt64, past:UInt64,
+    module:UInt64, identity:UInt64) -> bool where {const owner I} {
     for (at in first .. past) {
-        case rows[at:InterfaceRow].payload of {
-            StartupProcedureOverride { val origin <- module, val target <- identity, } |
-                origin == module && target == identity -> { return no_node() };
-            StartupProcedureDefault { val origin <- module, val target <- identity, val ordinal <-, } |
-                origin == module && target == identity -> {
-                if (selected != no_node() && (case rows[selected:InterfaceRow].payload of {
-                    StartupProcedureDefault { val previous <- ordinal, } -> previous != ordinal;
-                    _ -> true
-                })) return no_node();
-                (selected <- at):void
-            };
-            _ -> {}
-        }
+        if (case rows[at:InterfaceRow].payload of {
+            StartupProcedureDefault { val origin <- module, val target <- identity, } ->
+                origin == module && target == identity;
+            _ -> false
+        }) return true
     };
-    return selected
+    return false
 }
 
 proc report_procedure_use_failure(handle diagnostic:DiagnosticDestination in D,
@@ -4806,36 +4830,12 @@ proc report_procedure_use_failure(handle diagnostic:DiagnosticDestination in D,
     return ScratchFailed
 }
 
-func bind_startup_calls(commands:NativeCommands in C, command_count:UInt64, function_count:UInt64,
-    rows:const ModuleInterfaces in I, first:UInt64, past:UInt64)
-    -> bool where {const owner C, const owner I} {
-    val selected <- no_node();
-    val entry <- no_node();
-    for (at in 0:UInt64 .. command_count) {
-        if (commands[at].opcode == unresolved_startup_procedure()) {
-            selected <- resolved_startup_procedure(rows, first, past, commands[at].a, commands[at].b);
-            if (selected >= past) return false;
-            entry <- case rows[selected:InterfaceRow].payload of {
-                StartupProcedureDefault { val ordinal <-, } -> ordinal;
-                _ -> no_node()
-            };
-            if (entry >= function_count) return false;
-            commands[at].a <- entry;
-            commands[at].b <- commands[at].c;
-            commands[at].c <- call_category();
-            commands[at].d <- call_site();
-            (commands[at].opcode <- invoke_function()):void
-        }
-    };
-    return true
-}
-
 func local_procedure_installation(rows:const ModuleInterfaces in I, first:UInt64, past:UInt64,
     module:UInt64, identity:UInt64) -> bool where {const owner I} {
     for (at in first .. past) {
         if (case rows[at:InterfaceRow].payload of {
-            StartupProcedureOverride { val origin <- module, val target <- identity, val local_body <-, } ->
-                local_body && origin == module && target == identity;
+            LocalProcedureInstallation { val origin <- module, val target <- identity, } ->
+                origin == module && target == identity;
             _ -> false
         }) return true
     };
@@ -4843,21 +4843,20 @@ func local_procedure_installation(rows:const ModuleInterfaces in I, first:UInt64
 }
 
 proc complete_startup_procedures(handle diagnostic:DiagnosticDestination in D,
-    published:const ModulePublications in G, objects:ObjectPublications in G,
+    published:const ModulePublications in G,
     strings:const StringTable in G, index:const ModuleIndex in G, run:DiagnosticRuns in G)
     -> CompilerStatus where {owner D, owner G} {
     val first <- published.first_startup_procedure;
     if (first == no_node()) return Complete;
     val past <- published.interface_used;
     const ref rows = published.interfaces;
-    val demanded <- false;
     for (at in first .. past) {
         case rows[at:InterfaceRow].payload of {
-            StartupProcedureUse { val module <-, val identity <-, val line <-, val column <-, } -> {
-                demanded <- true;
-                if (resolved_startup_procedure(rows, first, past, module, identity) == no_node()) {
+            StartupProcedureUse { val module <-, val identity <-, val line <-, val column <-, val via_call <-, } -> {
+                if (!has_startup_procedure(rows, first, past, module, identity)) {
                     return report_procedure_use_failure(diagnostic, published, strings, index,
-                        at:InterfaceRow, module, identity, line, column, missing_startup_procedure(), run)
+                        at:InterfaceRow, module, identity, line, column,
+                        if (via_call) { missing_call_startup_procedure() } else { missing_startup_procedure() }, run)
                 }
             };
             IncomingProcedureUse { val module <-, val identity <-, val line <-, val column <-, } -> {
@@ -4869,10 +4868,6 @@ proc complete_startup_procedures(handle diagnostic:DiagnosticDestination in D,
             _ -> {}
         }
     };
-    if (!demanded) return Complete;
-    const ref commands = objects.commands;
-    if (!bind_startup_calls(commands, objects.command_used, objects.function_used, rows, first, past))
-        return ScratchFailed;
     return Complete
 }
 
@@ -4903,7 +4898,7 @@ export proc compile_graph(handle opened:SourceRevision in S, handle canonical:Pa
             strings, index, packages, published, objects, nodes, result, ready, settings, workspaces,
             key.id, key.first, key.past, 0:UInt64, failure, target, run);
         if (checked != Complete) return checked;
-        val startup <- complete_startup_procedures(diagnostic, published, objects, strings, index, run);
+        val startup <- complete_startup_procedures(diagnostic, published, strings, index, run);
         if (startup != Complete) return startup;
         val coverage <- complete_managed_coverage(diagnostic, objects.method_fields, objects.method_fields_used,
             published, strings, index, run);

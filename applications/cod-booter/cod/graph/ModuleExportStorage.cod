@@ -210,9 +210,9 @@ export data InterfacePayload =
     ClosedMemberTerm { marker:UInt64, } |
     CallablePromise { parameters:UInt64, next_promise:UInt64, } |
     OrdinaryValueFamily { first_promise:UInt64, } |
-    StartupProcedureUse { module:UInt64, identity:UInt64, line:UInt64, column:UInt64, } |
-    StartupProcedureDefault { module:UInt64, identity:UInt64, ordinal:UInt64, } |
-    StartupProcedureOverride { module:UInt64, identity:UInt64, local_body:bool, } |
+    StartupProcedureUse { module:UInt64, identity:UInt64, line:UInt64, column:UInt64, via_call:bool, } |
+    StartupProcedureDefault { module:UInt64, identity:UInt64, } |
+    LocalProcedureInstallation { module:UInt64, identity:UInt64, } |
     IncomingProcedureUse { module:UInt64, identity:UInt64, line:UInt64, column:UInt64, } |
     GenericCallable {
         parameters:UInt64, constructor_of:UInt64, function_form:bool, field_initialization:bool,

@@ -51,7 +51,7 @@ using "./NativeDeclarations.cod" SuppliedView {
     OrdinaryHereArgument, OrdinaryHereInvocation, HereFormalContract,
     PreparedNativeSourceHere, PreparedSynchronousLoanHere, SourceLoanProcedureCall
 };
-using "./NativeDeclarations.cod" SuppliedView { OrdinaryHereCall, ScalarSymbolRead, NamedProcedureCall, NamedProcedureActivation, IncomingProcedureCall, StartupProcedureCall };
+using "./NativeDeclarations.cod" SuppliedView { OrdinaryHereCall, ScalarSymbolRead, NamedProcedureCall, NamedProcedureActivation, IncomingProcedureCall };
 using "./NativeDeclarations.cod" SuppliedView { PreparedArrayConstruction, PreparedFixedConstruction };
 using "./../syntax/ParserStorage.cod" inspect_managed_construction;
 using "./NativeDeclarations.cod" { has_prepared_native_loans, has_object_native_call, prepared_native_scalars_only,
@@ -1920,7 +1920,6 @@ func closed_primitive_nominal_origin(nodes:const ExprNodes in N, facts:const Ope
         NamedProcedureActivation -> true;
         NamedProcedureCall -> true;
         IncomingProcedureCall -> true;
-        StartupProcedureCall -> true;
         _ -> false
     })) return true;
     if (links[at].imported_interface != (no_node()):InterfaceRow)
@@ -2213,6 +2212,30 @@ func immediate_procedure_call(sites:const CompletionSites in X, at:UInt64) -> bo
         sites[at].supplied_body == no_node()
 }
 
+# Reached module-body cleanup executes before the command's procedure defaults
+# are restored. Admit the ordinary closed, niladic scalar signature there.
+func module_deferred_body(nodes:const ExprNodes in N, names:const NameBindings in B,
+    sites:const CompletionSites in X, at:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner B, const owner X} {
+    val action <- sites[at].delayed_action;
+    val root <- used - 1:UInt64;
+    if (sites[at].registration != no_node() || sites[at].supplied_body != no_node() ||
+        action >= root || names[action].scope != root || names[action].repeated_defer) return false;
+    ref deferred = make DeferSites { operand <- no_node(); invocation <- no_node(); clauses <- no_node() };
+    return inspect_defer(nodes, revision, used, action, deferred) == DeferBody
+}
+
+export func retained_scalar_import(nodes:const ExprNodes in N, links:const NameWork in L,
+    facts:const OperandFacts in F, at:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner L, const owner F} {
+    if (links[at].imported_interface == (no_node()):InterfaceRow ||
+        links[at].array_use / 1024:UInt64 % 2:UInt64 == 0:UInt64 ||
+        links[at].imported_failure != no_node() || links[at].imported_reception != 0:UInt8 ||
+        !scalar_kind(facts[at].kind) || facts[at].reception != independent_value()) return false;
+    ref call = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    return inspect_invocation(nodes, revision, used, at, call) == OrdinaryInvocation && call.arguments == no_node()
+}
+
 func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
                  facts:const OperandFacts in F, views:const SuppliedViews in H,
                  demand:const DeclarationDemands in D, constructions:const ExceptionConstructionFacts in E,
@@ -2232,7 +2255,8 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
                 if (!immediate_procedure_call(sites, at)) return unproved_deferred_error()
             };
             IncomingProcedureCall -> {
-                if (!immediate_procedure_call(sites, at)) return unproved_deferred_error()
+                if (!immediate_procedure_call(sites, at) && !module_deferred_body(nodes, names, sites, at, used, revision))
+                    return unproved_deferred_error()
             };
             PreparedSumConstructor { val first_field <-, } -> {
                 return check_sum_constructor_delivery(links, views, sites, first_field,
@@ -2489,9 +2513,9 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
                 links[at].imported_failure_module, links[at].imported_failure,
                                                     links[at].imported_failure_checked, used, revision);
             if (diagnostic != 0:UInt8) return diagnostic;
-            # The declaration alone cannot prove coverage of residual
-            # failures raised while draining an imported deferred call.
-            if (sites[at].registration != no_node() || sites[at].delayed_action != no_node())
+            if ((sites[at].registration != no_node() || sites[at].delayed_action != no_node()) &&
+                !(module_deferred_body(nodes, names, sites, at, used, revision) &&
+                    retained_scalar_import(nodes, links, facts, at, used, revision)))
                 return unproved_deferred_error();
             val native_supplier <- sites[at].supplied_body;
             if (native_supplier != no_node()) {
