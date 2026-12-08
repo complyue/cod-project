@@ -8,7 +8,7 @@ using "./Lexer.cod" {
     where_word, within_word, punctuation, bottom_token,
 };
 using "./ParserInput.cod" {
-    ParseResult, append_syntax_node, append_qualified_type, exception_binder_width,
+    ParseResult, append_syntax_node, append_qualified_type, exception_binder_width, parse_symbol,
     expected_name, expected_type, parse_binding_name,
     parse_identifier, parse_named_type, parse_module_name, parse_resource_name, punct_at, punct_pair_at,
     parse_structural_owner_constraint, read_element_modes,
@@ -235,17 +235,17 @@ func parse_parameters(source:const SourceBytes in S, tokens:const Tokens in T,
 }
 
 func start_parameter_list(source:const SourceBytes in S, tokens:const Tokens in T,
-                          nodes:ExprNodes in A, result:ParseResult in R, past:UInt64, lexical:bool, operators:bool) -> UInt64
+                          nodes:ExprNodes in A, result:ParseResult in R, past:UInt64, lexical:bool, operators:bool, symbolic:bool) -> UInt64
     where {const owner S, const owner T, owner A, owner R} {
     val at <- result.next;
     val reserved <- at < past && (if (lexical) { reserved_lexical_binder(source, tokens[at]) }
                                   else { reserved_module_name(source, tokens[at]) });
     if (reserved) { result.diagnostic <- expected_name(); return no_node(); } else {};
-    if (operators) {
-        if (!parse_resource_name(source, tokens, nodes, result, past)) return no_node();
-    } else {
-        if (!parse_identifier(source, tokens, nodes, result, past, expected_name())) return no_node();
+    val named <- if (symbolic) { parse_symbol(tokens, nodes, result, past) } else {
+        if (operators) { parse_resource_name(source, tokens, nodes, result, past) }
+        else { parse_identifier(source, tokens, nodes, result, past, expected_name()) }
     };
+    if (!named) return no_node();
     val name <- result.root;
     val open <- result.next;
     if (punct_at(source, tokens, open, past) != LEFT_PAREN) { # '('
@@ -445,7 +445,7 @@ func parse_here_parameter(source:const SourceBytes in S, tokens:const Tokens in 
     where {const owner S, const owner T, owner A, owner R} {
     val first <- tokens[result.next].first;
     result.next <- result.next + 1:UInt64;
-    val name <- start_parameter_list(source, tokens, nodes, result, past, true, false);
+    val name <- start_parameter_list(source, tokens, nodes, result, past, true, false, false);
     if (name == no_node()) return;
     val open <- tokens[result.next - 1:UInt64].first;
     val parameters <- parse_ordinary_parameters(source, tokens, nodes, result, past, no_node(), false);
@@ -473,9 +473,9 @@ func parse_here_parameter(source:const SourceBytes in S, tokens:const Tokens in 
 }
 
 func parse_callable_head(source:const SourceBytes in S, tokens:const Tokens in T,
-                         nodes:ExprNodes in A, result:ParseResult in R, past:UInt64, native:bool, operators:bool) -> void
+                         nodes:ExprNodes in A, result:ParseResult in R, past:UInt64, native:bool, operators:bool, symbolic:bool) -> void
     where {const owner S, const owner T, owner A, owner R} {
-    val name <- start_parameter_list(source, tokens, nodes, result, past, false, operators);
+    val name <- start_parameter_list(source, tokens, nodes, result, past, false, operators, symbolic);
     if (name == no_node()) return;
     val open <- tokens[result.next - 1:UInt64].first;
     val parameters <- parse_parameters(source, tokens, nodes, result, past, !native, !native);
@@ -587,9 +587,9 @@ func parse_signature_clauses(source:const SourceBytes in S, tokens:const Tokens 
 
 export func parse_callable_signature(source:const SourceBytes in S, tokens:const Tokens in T,
                                      nodes:ExprNodes in A, result:ParseResult in R, past:UInt64, native:bool,
-                                     operators:bool) -> void
+                                     operators:bool, symbolic:bool) -> void
     where {const owner S, const owner T, owner A, owner R} {
-    parse_callable_head(source, tokens, nodes, result, past, native, operators);
+    parse_callable_head(source, tokens, nodes, result, past, native, operators, symbolic);
     if (result.diagnostic != 0:UInt8) return;
     val has_result <- punct_pair_at(source, tokens, result.next, past, MINUS, GREATER_THAN);
     parse_signature_clauses(source, tokens, nodes, result, past, native);

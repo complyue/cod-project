@@ -58,7 +58,7 @@ using "./../semantics/DeclarationDemand.cod" { DeclarationDemand, DeclarationDem
 using "./../syntax" { FrontendResult, ParseResult };
 using "./ModuleExports.cod" {
     SelectedExports, exception_type_export, error_root_identity, CheckedSelections, symbol_export, sum_export,
-    niladic_void_procedure_symbol_shape, scalar_symbol_shape,
+    procedure_symbol_shape, scalar_symbol_shape,
 };
 using "./../semantics/NameResolution.cod" {
     protected_symbol_name, unsupported_procedure_symbol, unsupported_scoped_procedure,
@@ -76,7 +76,7 @@ using "./../semantics/NameResolution.cod" {
 using "./ModuleExports.cod" record_export;
 using "./../semantics/NativeDeclarations.cod" {
     NativeDeclarationResult, declared_exception_type, native_declaration_first, unsupported_owning_region_result,
-    SuppliedViews, niladic_void_procedure_symbol,
+    SuppliedViews, published_procedure_symbol_shape,
 };
 using "./../semantics/AggregateSchemas.cod" AggregateFacts;
 using "./ModuleExportStorage.cod" {
@@ -493,19 +493,19 @@ func check_procedure_symbol_signature(nodes:const ExprNodes in N, bindings:const
     return false
 }
 
-func selects_empty_procedure_symbol(bindings:const NameBindings in B, selected:const SelectedExports in E,
+func selects_published_procedure_symbol(bindings:const NameBindings in B, selected:const SelectedExports in E,
     name:UInt64, used:UInt64) -> bool where {const owner B, const owner E} {
     val target <- bindings[name].declaration;
     return bindings[name].kind == symbolic_selection() && target < used &&
         selected[target:AstRow].kind == symbol_export() && selected[target:AstRow].origin_module != 0:UInt64 &&
-        selected[target:AstRow].shape == niladic_void_procedure_symbol_shape()
+        procedure_symbol_shape(selected[target:AstRow].shape)
 }
 
-func empty_procedure_invocation(nodes:const ExprNodes in N, bindings:const NameBindings in B,
+func unproved_published_procedure_invocation(nodes:const ExprNodes in N, bindings:const NameBindings in B,
     selected:const SelectedExports in E, at:UInt64, used:UInt64, revision:UInt64, callee:NodeId) -> UInt8
     where {const owner N, const owner B, const owner E} {
     if (published_syntax_id(nodes, revision, at, callee) &&
-        selects_empty_procedure_symbol(bindings, selected, callee.index, used))
+        selects_published_procedure_symbol(bindings, selected, callee.index, used))
         return unproved_call_target();
     return 0:UInt8
 }
@@ -518,23 +518,20 @@ func procedure_symbol_profile(nodes:const ExprNodes in N, bindings:const NameBin
             case syntax.payload of {
                 (Publication { val name <- name, val nature <- nature, }) -> {
                     if (bindings[name.index].kind == procedure_symbol_binding()) {
-                        if (nature != ProcedureResource || !niladic_void_procedure_symbol(
-                            nodes, bindings, bindings[name.index].declaration, used, revision))
+                        if (nature != ProcedureResource || published_procedure_symbol_shape(
+                            nodes, bindings, bindings[name.index].declaration, used, revision) == 0:UInt8)
                             return unsupported_procedure_symbol()
                     } else {
-                        if (nature == ProcedureResource && !selects_empty_procedure_symbol(bindings, selected, name.index, used))
+                        if (nature == ProcedureResource && !selects_published_procedure_symbol(bindings, selected, name.index, used))
                             return unsupported_procedure_symbol()
                     };
                     0:UInt8
                 };
-                (SymbolicInvocation { val callee <-, }) -> {
-                    empty_procedure_invocation(nodes, bindings, selected, at, used, revision, callee)
-                };
                 (EmptyCall { val callee <-, }) -> {
-                    empty_procedure_invocation(nodes, bindings, selected, at, used, revision, callee)
+                    unproved_published_procedure_invocation(nodes, bindings, selected, at, used, revision, callee)
                 };
                 (Call { val callee <-, }) -> {
-                    empty_procedure_invocation(nodes, bindings, selected, at, used, revision, callee)
+                    unproved_published_procedure_invocation(nodes, bindings, selected, at, used, revision, callee)
                 };
                 (_) -> { 0:UInt8 }
             }
@@ -623,14 +620,18 @@ func check_scoped_signature(nodes:const ExprNodes in N, bindings:const NameBindi
     return false
 }
 
-func scoped_use_site(nodes:const ExprNodes in N, bindings:const NameBindings in B, revision:UInt64, at:UInt64)
-    -> UInt64 where {const owner N, const owner B} {
+func scoped_use_site(nodes:const ExprNodes in N, bindings:const NameBindings in B,
+    selected:const SelectedExports in E, revision:UInt64, used:UInt64, at:UInt64)
+    -> UInt64 where {const owner N, const owner B, const owner E} {
     return case nodes[at:AstRow] of {
         Occupied { val syntax <- node, } -> case syntax.payload of {
             ScopedProcedureDefinition -> at;
             SymbolicInvocation { val callee <-, } -> {
                 if (published_syntax_id(nodes, revision, at, callee) &&
-                    bindings[callee.index].kind == procedure_symbol_binding()) { (callee.index) } else { no_node() }
+                    (bindings[callee.index].kind == procedure_symbol_binding() ||
+                     selects_published_procedure_symbol(bindings, selected, callee.index, used))) {
+                    callee.index
+                } else { no_node() }
             };
             _ -> no_node()
         };
@@ -714,7 +715,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
                 procedure_diagnostic, at);
             return false
         };
-        scoped_site <- scoped_use_site(nodes, bindings, revision, at);
+        scoped_site <- scoped_use_site(nodes, bindings, selected, revision, used, at);
         if (scoped_site == at) {
             if (!inspect_scoped_procedure(nodes, revision, used, at, handler)) {
                 binding_diagnostic(nodes, result, module_binding_failed(), invalid_module_tree(), at);

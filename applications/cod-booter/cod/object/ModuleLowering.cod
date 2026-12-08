@@ -138,6 +138,7 @@ using "./../syntax/ParserStorage.cod" {
 using "./../syntax/ParserStorage.cod" SignatureSyntax { OwnerSignatureClause };
 using "./../syntax/ParserStorage.cod" InvocationSyntax { OrdinaryInvocation, EffectfulInvocation };
 using "./../syntax/ParserStorage.cod" DeferSyntax { DeferCall, DeferBody, DeferFallback, NotADefer };
+using "./NativeCommands.cod" unresolved_startup_procedure;
 using "./../syntax/ParserStorage.cod" LogicalSyntax { InvalidLogical, LogicalNot, LogicalAnd, LogicalOr };
 using "./../syntax/ParserStorage.cod" RhsEvaluation { ConditionalRhs, SkipsRhs };
 using "./../syntax/ParserStorage.cod" RhsEvaluation;
@@ -201,7 +202,7 @@ using "./../semantics/CompletionChecking.cod" {
 };
 using "./ScopedObjectPlan.cod" {
     ScopedObjectSites, ScopedCaptures, ScopedObjectSite, ScopedCapture,
-    ScopedObjectOperation { NoScopedOperation, GuardedScopedCaptureUse, ScopedHandler, ScopedBehave, LexicalProcedure },
+    ScopedObjectOperation { NoScopedOperation, GuardedScopedCaptureUse, ScopedHandler, ScopedBehave, StartupProcedureInvocation, LexicalProcedure },
     prepare_scoped_objects,
 };
 using "./../graph/ModuleExports.cod" {
@@ -9849,6 +9850,12 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 lower_scoped_behave(nodes, names, links, interfaces, facts, sites, code, plan, state, at, handler, first);
                 return
             };
+            StartupProcedureInvocation { val module <-, val identity <-, } -> {
+                emit(code, plan, source_site(), call_site(), syntax_first(nodes, state.syntax_used, at));
+                command(code, plan, unresolved_startup_procedure(), module, identity, slot(at), 0:UInt64);
+                propagate_invocation_failure(code, plan, state, slot(at), no_node());
+                return
+            };
             LexicalProcedure -> { return };
             _ -> {}
         }
@@ -12801,7 +12808,7 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         word <- 0:UInt64; binding <- no_node(); use <- no_node(); next <- no_node()
     });
     if (first_scoped != no_node()) {
-        val scoped_problem <- prepare_scoped_objects(nodes, tree, names, links, facts, sites, scoped, captures);
+        val scoped_problem <- prepare_scoped_objects(nodes, tree, names, links, facts, sites, views, scoped, captures);
         if (scoped_problem != no_node()) {
             plan.node <- scoped_problem;
             plan.diagnostic <- native_unsupported();

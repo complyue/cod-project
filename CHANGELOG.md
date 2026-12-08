@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-08 — Select the fixed tariff procedure before startup
+
+<a id="k-booter-tariff-startup-20261208"></a>
+**K-BOOTER-TARIFF-STARTUP-20261208.** The checked booter resolves the command’s fixed, empty-capture symbolic procedure family for dependency startup, entry `postpon`, and retained shutdown. The linked tariff reads 17, 27, 3, and 17 in that order. Renamed imports and source-preserving re-exports retain the symbol identity. An unavailable scalar capture in an unused overload blocks the default, even when the body later supplies it. Identity-only selection and independently entered C calls cannot supply the handler. Abrupt entry retains the original bounds error and runs the armed shutdown action. The missing-handler diagnostic shows the written and canonical names. Rejection preserves the previous object and both provider files. The booter compiles and links itself on an 8 MiB stack with matching C providers, then repeats the tariff and the 127-edge import control. [Workload](applications/cod-booter/workloads/startup-tariff/__main__.cod) · [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#entry-module-postpon-blocks) · [D-21 contract](design/AheadOfTimeExecutionPreparation.md#entry-procedure-family-defaults)
+
 ## 2026-12-08 — Start the booter from its CoD command
 
 <a id="k-cod-booter-command-entry-20261208"></a>

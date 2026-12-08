@@ -10,10 +10,11 @@ using "./Lexer.cod" {
         invalid_module_path_escape,
 };
 using "./ExpressionParser.cod" {
-    callable_local_head, parse_symbol, parse_callable, parse_next_expression, parse_enum_integer_literal, parse_block,
+    callable_local_head, parse_callable, parse_next_expression, parse_enum_integer_literal, parse_block,
     parse_catch_clause, catch_all_must_be_last,
 };
 using "./ParserInput.cod" {
+    parse_symbol,
     ParseResult, punct_at, punct_pair_at, append_syntax_node, append_module_item, append_module, parse_identifier,
     parse_module_name, parse_resource_name, reset_parse_result, expected_name, expected_type, expected_c_linkage,
     closing_token, recover_syntax, recover_syntax_until, seed_lexical_reports, parse_type_parameters, parse_product_parameters,

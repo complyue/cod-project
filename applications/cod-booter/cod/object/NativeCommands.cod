@@ -265,6 +265,9 @@ export func copy_bytes() -> UInt8 { return 142:UInt8 }
 export func exception_storage() -> UInt8 { return 143:UInt8 }
 export func lexical_span_width() -> UInt8 { return 144:UInt8 }
 
+# Graph composition replaces this internal command before native emission.
+export func unresolved_startup_procedure() -> UInt8 { return 145:UInt8 }
+
 # Marker for a canonical builtin name in a DBMR descriptor operand.
 export func dbmr_builtin_name_base() -> UInt64 { return 9223372036854775808:UInt64 }
 

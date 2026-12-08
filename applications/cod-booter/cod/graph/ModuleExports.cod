@@ -369,6 +369,10 @@ export func print_export_identity() -> UInt64 { return 0:UInt64; }
 export func niladic_void_procedure_symbol_shape() -> UInt8 { return 7:UInt8 }
 export func u64_symbol_shape() -> UInt8 { return 8:UInt8 }
 export func enum_symbol_shape() -> UInt8 { return 9:UInt8 }
+export func niladic_u64_procedure_symbol_shape() -> UInt8 { return 10:UInt8 }
+export func procedure_symbol_shape(shape:UInt8) -> bool {
+    return shape == niladic_void_procedure_symbol_shape() || shape == niladic_u64_procedure_symbol_shape()
+}
 export func scalar_symbol_shape(shape:UInt8) -> bool {
     return shape == u64_symbol_shape() || shape == enum_symbol_shape()
 }
@@ -381,7 +385,7 @@ func export_nature(exports:const ModuleExports in E, row:UInt64, nature:Resource
         return true
     };
     if ((exports[row:ExportRow].origin_module == 0:UInt64 && exports[row:ExportRow].identity == print_export_identity()) ||
-        (exports[row:ExportRow].origin_module != 0:UInt64 && exports[row:ExportRow].shape == niladic_void_procedure_symbol_shape())) {
+        (exports[row:ExportRow].origin_module != 0:UInt64 && procedure_symbol_shape(exports[row:ExportRow].shape))) {
         nature <- ProcedureResource;
         return true
     };
@@ -434,7 +438,7 @@ func selection_profile(mode:ModuleSelectionMode, kind:UInt8, shape:UInt8, member
     if (mode == ImportResource && kind != scalar_type_export() && kind != brand_export() &&
         kind != enum_export() && kind != sum_export() &&
         kind != nominal_exception_export() && kind != generic_callable_export() &&
-        !(named_procedure && kind == symbol_export() && shape == niladic_void_procedure_symbol_shape()) &&
+        !(named_procedure && kind == symbol_export() && procedure_symbol_shape(shape)) &&
         !(kind == callable_export() && (shape == arithmetic_family_shape() || shape == named_value_family_shape() ||
             shape == source_text_family_shape() ||
             (declarations_only && shape == ordinary_callable_shape()))))
