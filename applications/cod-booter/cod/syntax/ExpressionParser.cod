@@ -55,7 +55,7 @@ using "./ParserStorage.cod" ExprPayload {
     TextLiteral, ArithmeticExpression, ComparisonExpression, ReferenceIdentity, Concatenation, BindSymbolEffect, InstallSymbolEffect,
     BooleanCasePattern, IntegerCasePattern, NullCasePattern, MemberCasePattern, ReferenceCasePattern, RawExtentCasePattern,
     ConstructorCasePattern, ValueCasePattern, CaseFieldReceiver, CaseArm, CaseExpression, CaseFailure, CaseFallthrough,
-    MisplacedCaseItem, DeclaredPlaceAlias,
+    MisplacedCaseItem, DeclaredPlaceAlias, ValuePlaceAlias,
 };
 using "./ParserStorage.cod" { LocalMode, ReturningMode, ArithmeticOperation, ComparisonRelation, BinaryOperands, SourceSpan,
     capacity_hint_option, max_capacity_option, ptr_bits_option, publish_hint_option,
@@ -238,6 +238,51 @@ func starts_recoverable_block_item(source:const SourceBytes in S, token:const To
         for_word(source, token) || effect_word(source, token) || assert_word(source, token)
 }
 
+func starts_selected_assignment(source:const SourceBytes in S, tokens:const Tokens in T, first:UInt64, past:UInt64)
+    -> bool where {const owner S, const owner T} {
+    if (first >= past || tokens[first].kind != identifier()) return false;
+    val at <- first + 1:UInt64;
+    val close <- no_node();
+    for (unused in first .. past) {
+        if (punct_at(source, tokens, at, past) == PERIOD && at + 1:UInt64 < past &&
+            tokens[at + 1:UInt64].kind == identifier()) {
+            (at <- at + 2:UInt64):void
+        } else {
+            if (punct_at(source, tokens, at, past) != LEFT_BRACKET)
+                return punct_at(source, tokens, at, past) == EQUAL ||
+                    punct_pair_at(source, tokens, at, past, LESS_THAN, MINUS);
+            close <- closing_token(tokens, at, past);
+            if (close == no_node()) return false;
+            at <- close + 1:UInt64;
+        }
+    };
+    return false
+}
+
+# The expression reader has consumed all continuations. Allow the next
+# statement when its introducer or assignment target identifies it.
+func follows_completed_statement(source:const SourceBytes in S, tokens:const Tokens in T,
+    nodes:const ExprNodes in A, expression:UInt64, next:UInt64, past:UInt64) -> bool
+    where {const owner S, const owner T, const owner A} {
+    val complete <- case nodes[expression:AstRow] of {
+        Occupied { val syntax <- node } -> case syntax.payload of {
+            LocalBinding -> true;
+            LocalCallableSlot -> true;
+            OwningRegionBinding -> true;
+            ActionBinding -> true;
+            ValuePlaceAlias -> true;
+            BindSymbolEffect -> true;
+            InstallSymbolEffect -> true;
+            Rebind -> true;
+            Transfer -> true;
+            _ -> false
+        };
+        _ -> false
+    };
+    return complete && (starts_recoverable_block_item(source, tokens[next]) ||
+        starts_selected_assignment(source, tokens, next, past))
+}
+
 func parse_constructor_initializer_item(source:const SourceBytes in S, tokens:const Tokens in T,
     nodes:ExprNodes in A, result:ParseResult in R, past:UInt64) -> void
     where {const owner S, const owner T, owner A, owner R} {
@@ -337,21 +382,13 @@ func parse_block_item(source:const SourceBytes in S, tokens:const Tokens in T,
     if (separator < past) {
         val delimiter <- punct_at(source, tokens, separator, past);
         val next_arm <- mode == (DirectCaseArmItem:BlockItemMode) && starts_case_arm(source, tokens, separator, past);
-        val returning <- return_word(source, tokens[separator]);
-        val next_after_binding <- mode == (OrdinaryBlockItem:BlockItemMode) &&
-            (returning || effect_word(source, tokens[separator])) &&
-            (case nodes[expression:AstRow] of {
-                Occupied { val syntax <- node, } -> case syntax.payload of {
-                    LocalBinding -> returning;
-                    ActionBinding -> true;
-                    _ -> false
-                };
-                _ -> false
-            });
+        val next_statement <- delimiter != SEMICOLON && delimiter != RIGHT_BRACE &&
+            mode == (OrdinaryBlockItem:BlockItemMode) &&
+            follows_completed_statement(source, tokens, nodes, expression, separator, past);
         val next_action <- mode == (OrdinaryBlockItem:BlockItemMode) && action_local_head(source, tokens, separator, past);
         val next_field <- mode == (ConstructorInitializerItem:BlockItemMode) &&
             initializer_label(source, tokens, separator, past) != no_node();
-        if (delimiter != SEMICOLON && delimiter != RIGHT_BRACE && !next_arm && !next_after_binding &&
+        if (delimiter != SEMICOLON && delimiter != RIGHT_BRACE && !next_arm && !next_statement &&
             !next_action && !next_field && postpon_close == no_node() &&
             !braced_reference_group(nodes, result.revision, result.used, expression) &&
             !(mode == (OrdinaryBlockItem:BlockItemMode) &&
@@ -1278,6 +1315,27 @@ func parse_callable_local(source:const SourceBytes in S, tokens:const Tokens in 
         initializer <- make NodeId { revision <- result.revision; index <- initializer; };
         function_form <- function_mode; fixed <- fixed; operator_at <- tokens[assignment].first;
     });
+}
+
+func parse_value_place_alias(source:const SourceBytes in S, tokens:const Tokens in T,
+    nodes:ExprNodes in A, result:ParseResult in R, past:UInt64) -> void
+    where {const owner S, const owner T, owner A, owner R} {
+    val first <- tokens[result.next].first;
+    result.next <- result.next + 2:UInt64;
+    if (!parse_local_binding_name(source, tokens, nodes, result, past, false)) return;
+    val binding <- result.root;
+    if (!punct_pair_at(source, tokens, result.next, past, MINUS, GREATER_THAN)) {
+        result.diagnostic <- expected_binding_operator();
+        return
+    };
+    result.next <- result.next + 1:UInt64;
+    parse_expression_at(source, tokens, nodes, result, past, 1:UInt8);
+    if (result.diagnostic != 0:UInt8) return;
+    val target <- result.root;
+    append_syntax_node(nodes, result, first, syntax_past(nodes, result.used, target), make ValuePlaceAlias {
+        binding <- make NodeId { revision <- result.revision; index <- binding };
+        target <- make NodeId { revision <- result.revision; index <- target }
+    })
 }
 
 func action_local_head(source:const SourceBytes in S, tokens:const Tokens in T, at:UInt64, past:UInt64)
@@ -2490,6 +2548,10 @@ func parse_primary(source:const SourceBytes in S, tokens:const Tokens in T,
         return
     };
     if (callable_local_head(source, tokens, at, past)) { parse_callable_local(source, tokens, nodes, result, past); return; } else {};
+    if (at + 1:UInt64 < past && val_word(source, tokens[at]) && var_word(source, tokens[at + 1:UInt64])) {
+        parse_value_place_alias(source, tokens, nodes, result, past);
+        return
+    };
     if (at + 1:UInt64 < past && tokens[at + 1:UInt64].kind == identifier() &&
         (func_word(source, tokens[at]) || proc_word(source, tokens[at]))) {
         parse_callable(source, tokens, nodes, result, past, func_word(source, tokens[at]), true, no_node(), false, false);

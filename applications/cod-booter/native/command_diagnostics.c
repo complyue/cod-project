@@ -375,6 +375,12 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: case pattern type cannot match the subject type\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 186)
         fputs(": error: action signatures and receiver call methods are outside the supported checking profile\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 188)
+        fputs(": error: type-family specializations are outside the supported checking profile\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 189)
+        fputs(": error: bits constraints are outside the supported checking profile\n", stderr);
+    else if (diagnostic->stage == 3 && diagnostic->code == 190)
+        fputs(": error: declared value-place aliases are outside the supported checking profile\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 194)
         fputs(": error: membership test cannot match the operand type\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 195)

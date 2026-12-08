@@ -46,11 +46,12 @@ export data ExprPayload =
     | NameReference {}
     | AppliedType { name:NodeId, arguments:NodeId, }
     | TypeListItem { previous:NodeLink, item:NodeId, fallback:NodeLink, count:UInt64, required:UInt64,
-        modes:UInt8, fallback_mode:UInt8, }
+        modes:UInt8, fallback_mode:UInt8, specialized:bool, }
     | ParseReport { diagnostic:UInt8, }
     | ErrorReport { role:SyntaxRole, report:NodeId, }
     | MisplacedCaseItem { expression:NodeId, }
     | DeclaredPlaceAlias { name:NodeId, target:NodeId, }
+    | ValuePlaceAlias { binding:NodeId, target:NodeId, }
     | BooleanLiteral { truth:bool, }
     | Negation { operand:NodeId, }
     | Conjunction { left_operand:NodeId, right_operand:NodeId, }
@@ -193,7 +194,7 @@ export data ExprPayload =
     | HereFormal { previous:NodeLink, signature:NodeId, }
     | MirroredSliceFormal { previous:NodeLink, pattern:NodeId, binding:NodeLink, mode:FormalMode, }
     | OwnerConstraint { previous:NodeLink, declared_owner:NodeId, readonly:bool, }
-    | TypeConstraint { previous:NodeId, type_name:NodeId, modes:UInt8, upper_bound:NodeLink, }
+    | TypeConstraint { previous:NodeId, type_name:NodeId, modes:UInt8, upper_bound:NodeLink, bits_required:bool, }
     | ValueResult { previous:NodeId, type_name:NodeId, readonly:bool, explicit_value:bool, }
     | BorrowedResult { previous:NodeId, owner_qualified_type:NodeId, readonly:bool, }
     | PointerResult { previous:NodeId, owner_qualified_type:NodeId, readonly:bool, }

@@ -77,6 +77,11 @@ export func from_word(source:const SourceBytes in S, token:const Token in T) -> 
     return word_is(source, token, "from")
 }
 
+export func bits_word(source:const SourceBytes in S, token:const Token in T) -> bool
+    where {const owner S, const owner T} {
+    return word_is(source, token, "bits")
+}
+
 export func region_word(source:const SourceBytes in S, token:const Token in T) -> bool
     where {const owner S, const owner T} {
     return word_is(source, token, "region")

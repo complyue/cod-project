@@ -461,7 +461,7 @@ export func parse_action_binding(source:const SourceBytes in S, tokens:const Tok
 
 export func append_type_item(nodes:ExprNodes in A, result:ParseResult in R,
     previous:UInt64, item:UInt64, fallback:UInt64, count:UInt64, required:UInt64,
-    first:UInt64, modes:UInt8, fallback_mode:UInt8) -> void
+    first:UInt64, modes:UInt8, fallback_mode:UInt8, specialized:bool) -> void
     where {owner A, owner R} {
     ref link = make NoLink {};
     if (previous != no_node()) {
@@ -483,6 +483,7 @@ export func append_type_item(nodes:ExprNodes in A, result:ParseResult in R,
             required <- required;
             modes <- modes;
             fallback_mode <- fallback_mode;
+            specialized <- specialized;
         })
 }
 
@@ -584,6 +585,7 @@ func parse_type_list(source:const SourceBytes in S, tokens:const Tokens in T, no
     val fallback_mode <- 0:UInt8;
     val defaulted <- false;
     val required <- 0:UInt64;
+    val specialized <- false;
     for (ordinal in 0:UInt64 .. past - result.next) {
         at <- result.next;
         if (role == ProductParameters:TypeListRole && at + 1:UInt64 < past && owner_word(source, tokens[at]) &&
@@ -600,10 +602,16 @@ func parse_type_list(source:const SourceBytes in S, tokens:const Tokens in T, no
             return true
         };
         modes <- 0:UInt8;
+        specialized <- false;
         if (role != TypeArguments:TypeListRole) {
             if (punct_at(source, tokens, at, past) == LEFT_PAREN) {
                 modes <- read_element_modes(source, tokens, result, past);
                 if (result.diagnostic != 0:UInt8) return false
+            } else {
+                if (role == ProductParameters:TypeListRole) {
+                    modes <- take_element_mode(source, tokens, result, past);
+                    (specialized <- modes != 0:UInt8):void
+                }
             };
             if (!parse_module_name(source, tokens, nodes, result, past)) return false
         } else {
@@ -628,7 +636,7 @@ func parse_type_list(source:const SourceBytes in S, tokens:const Tokens in T, no
         };
         if (!defaulted) { (required <- ordinal + 1:UInt64):void };
         append_type_item(nodes, result, previous, item, fallback, ordinal + 1:UInt64, required,
-            tokens[at].first, modes, fallback_mode);
+            tokens[at].first, modes, fallback_mode, specialized);
         if (result.diagnostic != 0:UInt8) return false;
         delimiter <- punct_at(source, tokens, result.next, past);
         if (delimiter == RIGHT_BRACKET) {

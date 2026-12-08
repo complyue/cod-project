@@ -5,7 +5,7 @@ using "ASCII" ASCII {
 using "./Lexer.cod" {
     const_word, exception_word, func_word, handle_word, identifier, init_word, in_word, not_word, own_word, owner_word,
     ptr_word, raw_word, ref_word, region_word, reserved_lexical_binder, reserved_module_name, throws_word, val_word, var_word,
-    where_word, within_word, bottom_token, action_word, throwing_word,
+    where_word, within_word, bottom_token, action_word, throwing_word, bits_word, of_word,
 };
 using "./ParserInput.cod" {
     ParseResult, append_syntax_node, append_qualified_type, exception_binder_width, parse_symbol,
@@ -551,6 +551,13 @@ func parse_constraint(source:const SourceBytes in S, tokens:const Tokens in T,
         read_element_modes(source, tokens, result, past)
     } else { 0:UInt8 };
     if (result.diagnostic != 0:UInt8) return false;
+    val bits_at <- result.next;
+    val after_bits <- bits_at + 1:UInt64;
+    # A binder named bits can end an unbraced clause before an arm group.
+    val bits_required <- after_bits < past && bits_word(source, tokens[bits_at]) &&
+        tokens[after_bits].kind == identifier() &&
+        !(of_word(source, tokens[after_bits]) && punct_at(source, tokens, after_bits + 1:UInt64, past) == LEFT_BRACE);
+    if (bits_required) { (result.next <- after_bits):void };
     if (!parse_module_name(source, tokens, nodes, result, past)) return false;
     val name <- result.root;
     ref upper = make NoLink {};
@@ -562,12 +569,14 @@ func parse_constraint(source:const SourceBytes in S, tokens:const Tokens in T,
         upper = make LinkTo { node <- make NodeId { revision <- result.revision; index <- end } };
         {}
     };
-    append_syntax_node(nodes, result, syntax_first(nodes, result.used, name), syntax_past(nodes, result.used, end),
+    val first <- if (bits_required) { tokens[bits_at].first } else { syntax_first(nodes, result.used, name) };
+    append_syntax_node(nodes, result, first, syntax_past(nodes, result.used, end),
                        make TypeConstraint {
         previous <- make NodeId { revision <- result.revision; index <- previous; };
         type_name <- make NodeId { revision <- result.revision; index <- name; };
         modes <- modes;
         upper_bound <- upper;
+        bits_required <- bits_required;
     });
     return result.diagnostic == 0:UInt8;
 }
