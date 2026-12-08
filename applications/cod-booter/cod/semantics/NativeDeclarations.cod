@@ -7074,7 +7074,7 @@ func ordinary_native_inputs(nodes:const ExprNodes in N, names:const NameBindings
     return (UnsupportedNativeInputs:OrdinaryNativeInputs)
 }
 
-func imported_native_loan_profile(contracts:const ModuleInterfaces in C, published:UInt64, head:UInt64) -> bool
+func ordered_imported_native_signature(contracts:const ModuleInterfaces in C, published:UInt64, head:UInt64) -> bool
     where {const owner C} {
     if (published > contracts.size || head >= published) return false;
     val arity <- contracts[head:InterfaceRow].entry_count;
@@ -7084,12 +7084,14 @@ func imported_native_loan_profile(contracts:const ModuleInterfaces in C, publish
     if ((kind != CheckedFunction && kind != CheckedProcedure) || !native_loan_scalar_result(result))
         return false;
     if (kind == CheckedProcedure && result == builtin_bool()) return false;
+    val scalar_signature <- kind == CheckedFunction && contracts[head:InterfaceRow].owner_count == 0:UInt64 &&
+        contracts[head:InterfaceRow].failure_module == 0:UInt64 && contracts[head:InterfaceRow].failure_identity == 0:UInt64;
     for (row in head + 1:UInt64 .. head + 1:UInt64 + arity) {
         if (contracts[row:InterfaceRow].value_kind == array_type() || contracts[row:InterfaceRow].value_kind == record_type() ||
-            contracts[row:InterfaceRow].value_kind == c_handle_type())
-            return true
+            contracts[row:InterfaceRow].value_kind == c_handle_type()) return true;
+        (scalar_signature <- scalar_signature && checked_native_value_row(contracts[row:InterfaceRow])):void
     };
-    return false
+    return scalar_signature
 }
 
 func intrinsic_handle_loan(row:const ModuleInterfaceRow in R) -> bool where {const owner R} {
@@ -7749,15 +7751,11 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
     };
     val head <- selected_call_interface(names, selected, contracts, interface_count, callee);
     if (head == no_node() || contracts[head:InterfaceRow].interface_kind != c_operation() || contracts[head:InterfaceRow].has_here != 0:UInt8) return true;
-    if (imported_native_loan_profile(contracts, interface_count, head))
+    if (ordered_imported_native_signature(contracts, interface_count, head))
         return prepare_imported_native_loans(nodes, names, selected, contracts, work, views,
                                            interface_count, head, at, argument, used, revision, no_node(), 0:UInt64, no_node(), no_node(), report);
     val first <- argument;
     val checked <- contracts[head:InterfaceRow].callable_kind == CheckedFunction;
-    val may_prepare_values <- checked && contracts[head:InterfaceRow].owner_count == 0:UInt64 &&
-        native_loan_scalar_result(contracts[head:InterfaceRow].result_kind);
-    ref imported_operand = make SequenceEntry { previous <- no_node(); item <- no_node(); };
-    val actual <- no_node();
     for (row in head + 1:UInt64 .. head + 1:UInt64 + contracts[head:InterfaceRow].entry_count) {
         if (argument == no_node()) {
             if (!checked) return true;
@@ -7765,14 +7763,6 @@ func check_native_operation_call(nodes:const ExprNodes in N, names:const NameBin
             return false
         };
         if (checked) {
-            # A computed value can use the same ordered preparation as a loan.
-            if (may_prepare_values && checked_native_value_row(contracts[row:InterfaceRow]) &&
-                inspect_sequence_entry(nodes, revision, at, argument, imported_operand) == ArgumentSequence) {
-                actual <- ungrouped(nodes, revision, used, imported_operand.item);
-                if (actual < used && scalar_operand_kind(nodes, names, work, actual, used, revision) == 0:UInt8)
-                    return prepare_imported_native_loans(nodes, names, selected, contracts, work, views,
-                        interface_count, head, at, first, used, revision, no_node(), 0:UInt64, no_node(), no_node(), report)
-            };
             if (!check_native_operation_operand(nodes, names, selected, work, argument,
                 contracts[row:InterfaceRow], loan, used, revision, report))
                 return false;
