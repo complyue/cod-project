@@ -932,6 +932,7 @@ class BodyExtraction {
   std::map<std::pair<size_t, OwnerPlacement>, size_t> product_initializers_;
   std::map<std::pair<size_t, OwnerPlacement>, size_t> sum_initializers_;
   std::deque<BoundBody> bodies_;
+  std::vector<Expr> caller_default_operands_;
   std::vector<LocalDefinition> local_definitions_;
   struct AmbientCall {
     const Expression *site;
@@ -1840,6 +1841,7 @@ class BodyExtraction {
     const CheckedMethod *method_;
     const Form &form_;
     size_t module_;
+    bool preparing_caller_default_ = false;
     struct PendingReturnPattern {
       const Expression *conditional;
       LexicalScope visible;
@@ -4072,7 +4074,8 @@ class BodyExtraction {
     }
 
     static std::vector<size_t> overload_candidates(const Declarations &declarations, const Expression &expr,
-                                                   const CheckedFamily &family, bool admits_mode_patterns = false) {
+                                                   const CheckedFamily &family, bool admits_mode_patterns = false,
+                                                   std::optional<size_t> prepared_arity = {}) {
       for (const auto &operand : expr.children) {
         const auto &actual = written_argument(*operand);
         if (actual.kind == Kind::here_body)
@@ -4089,7 +4092,8 @@ class BodyExtraction {
       for (const auto id : family.methods) {
         const auto &method = definition(id);
         if (std::ranges::any_of(method.input_parameters(), &Parameter::variadic)) continue;
-        if (method.here.empty() && method.parameters.size() == expr.children.size()) candidates.push_back(id);
+        if (method.here.empty() && method.parameters.size() == prepared_arity.value_or(expr.children.size()))
+          candidates.push_back(id);
       }
       if (candidates.empty()) {
         if (has_variadic_tail(declarations, family, expr.children.size()))
@@ -4397,7 +4401,8 @@ class BodyExtraction {
                            const CheckedOperation *prepared_first, const CheckedOperation &binding,
                            std::optional<SelectorOverload> &dispatch, bool &selected_nominal_receiver,
                            std::vector<size_t> &mirrored) {
-      auto candidates = overload_candidates(extraction_.declarations_, expr, family, true);
+      const auto arity = binding.argument_count(expr);
+      auto candidates = overload_candidates(extraction_.declarations_, expr, family, true, arity);
       if (uses_mode_receiver_matching(extraction_.declarations_, candidates)) {
         selected_nominal_receiver = true;
         return select_mode_receiver(expr, candidates, operands, prepared_first);
@@ -4409,15 +4414,15 @@ class BodyExtraction {
       std::vector<Type> types;
       CallNumerals numerals;
       std::map<size_t, StaticArrayInputs> literal_arrays;
-      types.resize(expr.children.size());
-      operands.resize(expr.children.size());
+      types.resize(arity);
+      operands.resize(arity);
       if (prepared_first) {
         operands[0] = prepared_first;
         types[0] = prepared_first->type;
       }
-      for (size_t written = prepared_first ? 1 : 0; written < expr.children.size(); ++written) {
+      for (size_t written = prepared_first ? 1 : 0; written < arity; ++written) {
         const auto i = written_formal(&binding, written);
-        const auto &source = *expr.children[i];
+        const auto &source = binding.argument(expr, i);
         const auto &site = ungrouped_expression(source);
         const auto head = static_array_element_head(site);
         if (static_array_site(site, head)) {
@@ -4446,7 +4451,8 @@ class BodyExtraction {
         runtime_mirrored |= runtime;
         return false;
       });
-      const auto variadic_fallback = has_variadic_tail(extraction_.declarations_, family, expr.children.size())
+      const auto variadic_fallback = !binding.argument_sources &&
+          has_variadic_tail(extraction_.declarations_, family, expr.children.size())
           ? value_pack_method(family) : std::nullopt;
       if (candidates.empty() && !variadic_fallback)
         fail(expr.at, "no applicable method for " + overload_name(expr, extraction_.method(family.methods.front())));
@@ -4501,13 +4507,15 @@ class BodyExtraction {
       }
       const bool packs = variadic_method(method);
       if (packs && !literal_arrays.empty())
-        fail(expr.children[literal_arrays.begin()->first]->at, "an unexpanded array cannot supply a scalar pack operand");
+        fail(binding.argument(expr, literal_arrays.begin()->first).at,
+             "an unexpanded array cannot supply a scalar pack operand");
       for (const auto &[i, numeral] : numerals) {
         const auto ordinal = packs ? std::min(i, method.parameters.size() - 1) : i;
-        operands[i] = &remember(*expr.children[i], prepared_numeral(*expr.children[i], numeral, method.parameters[ordinal]));
+        const auto &source = binding.argument(expr, i);
+        operands[i] = &remember(source, prepared_numeral(source, numeral, method.parameters[ordinal]));
       }
       for (const auto &[i, input] : literal_arrays)
-        operands[i] = &remember_static_array(*expr.children[i], input, method.parameters[i]);
+        operands[i] = &remember_static_array(binding.argument(expr, i), input, method.parameters[i]);
       return selected;
     }
 
@@ -4638,6 +4646,59 @@ class BodyExtraction {
       expect(!expr.has_here_body() && method.input_parameters().size() == expr.children.size(),
              expr.at, "ordinary call arguments do not match the selected declaration");
       return {};
+    }
+
+    static Expr caller_slice_operand(const Expression &source, const Location &call) {
+      // These expressions need no activation-local storage or control destination.
+      // A separate operand occurrence lets each omission bind in its own caller.
+      const bool simple = source.kind == Kind::slice_value || source.kind == Kind::grouped ||
+          source.kind == Kind::integer || source.kind == Kind::name || source.kind == Kind::call ||
+          (source.kind == Kind::typed_expression && source.declaration_kind.empty() && source.owner_name.empty());
+      if (!simple || source.spread || source.checked_ref_argument || source.lexical_symbol_call ||
+          source.preceding_operator || source.collection_membership_syntax || source.indexed_write_syntax)
+        implementation_gap(call, "this operand in a caller-context parameter default");
+      auto operand = std::make_unique<Expression>();
+      operand->kind = source.kind;
+      operand->at = source.at;
+      operand->span = source.span;
+      operand->text = source.text;
+      operand->annotation = source.annotation;
+      operand->selector_fields = source.selector_fields;
+      for (const auto &child : source.children) operand->children.push_back(caller_slice_operand(*child, call));
+      return operand;
+    }
+
+    bool prepare_group_default(const Expression &call, const CheckedFamily &family, CheckedOperation &operation) {
+      const auto count = call.children.size();
+      const auto optional_header = std::ranges::find_if(family.methods, [&](size_t id) {
+        const auto &header = extraction_.method(id).source->group_parameters;
+        return header && count < header->size() &&
+            std::ranges::all_of(std::span(*header).subspan(count), [](const Parameter &parameter) {
+              return parameter.default_initializer.has_value();
+            });
+      });
+      if (optional_header == family.methods.end()) return false;
+      const auto &method = extraction_.method(*optional_header);
+      const auto &header = method.source->group_parameters;
+      if (preparing_caller_default_ || count != 0 || header->size() != 1 || !method.here.empty() ||
+          argument_mode(header->front()) != ArgumentMode::value ||
+          method.parameters.front().kind != Type::abstract_type ||
+          method.parameters.front().identity != declarations().selector_abstractions.slice ||
+          !std::ranges::all_of(family.methods, [&](size_t id) {
+            return extraction_.method(id).source->group_parameters == header;
+          })) implementation_gap(call.at, "this grouped call with an omitted parameter");
+      const auto &recipe = *header->front().default_initializer;
+      const auto &block = *recipe.syntax;
+      if (recipe.context != Parameter::Default::Context::caller || block.children.size() != 1 ||
+          block.children.front()->kind != Kind::return_value || block.children.front()->children.size() != 1)
+        implementation_gap(call.at, "this parameter default in a grouped call");
+      const auto &value = *block.children.front()->children.front();
+      if (ungrouped_expression(value).kind != Kind::slice_value)
+        implementation_gap(call.at, "a grouped default that does not directly return a Slice");
+      auto operand = caller_slice_operand(value, call.at);
+      operation.argument_sources.emplace(1, operand.get());
+      extraction_.caller_default_operands_.push_back(std::move(operand));
+      return true;
     }
 
     HereFormal forwarded_here(const Expression &actual) {
@@ -5370,7 +5431,20 @@ class BodyExtraction {
           return bind_selector_field_call(expr, *selected, *place);
         }
       }
-      if (!operator_method && !prepared_first) {
+      const bool has_group_default = prepare_group_default(expr, *selected, op);
+      if (has_group_default) {
+        if (prepared_first || operator_method || deferred || region_receiver)
+          implementation_gap(expr.at, "this call context for a grouped parameter default");
+        preparing_caller_default_ = true;
+        prepared_first = &ordinary_operand(op.argument(expr, 0), OperandUse::ordinary_argument);
+        preparing_caller_default_ = false;
+        if (prepared_first->type == Type::never) {
+          op.type = Type::never;
+          op.arguments.push_back({ArgumentMode::value, Type::never});
+          return op;
+        }
+      }
+      if (!has_group_default && !operator_method && !prepared_first) {
         if (const auto pack = direct_value_pack_method(expr, *selected))
           return bind_value_pack_call(expr, *pack, deferred || region_receiver);
       }
@@ -5402,7 +5476,8 @@ class BodyExtraction {
         fail(expr.at, "a function cannot invoke a procedure");
       const bool allow_omitted_void = (deferred || (intermediate_statement && result_contract().type)) &&
           !region_receiver && !expr.has_here_body();
-      const auto here_actuals = bind_ordinary_actuals(expr, definition, op);
+      const auto here_actuals = has_group_default ? std::vector<const Expression *>{}
+                                                  : bind_ordinary_actuals(expr, definition, op);
       if (!definition.type_parameters.empty() || std::ranges::any_of(definition.parameters, nominal_application) ||
           (definition.result.type && nominal_application(*definition.result.type))) {
         const auto parameters = definition.input_parameters();
@@ -16517,6 +16592,7 @@ public:
     const auto [graph, completions] = extraction.freeze_dependencies(executable, results);
     const auto dependencies = graph.complete();
     auto program = std::move(declarations.declarations_);
+    program.caller_default_operands = std::move(extraction.caller_default_operands_);
     program.range_failures = extraction.range_failures_;
     extraction.seal(program, executable, emitted_plans, results, cases, dependencies, graph.family_nodes, completions);
     return {std::move(declarations.source_), std::move(program)};

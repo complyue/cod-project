@@ -909,7 +909,7 @@ struct CheckedProgram {
   std::vector<CheckedSymbol> symbols;
   std::vector<ScopedHandlerPlan> handler_plans;
   std::deque<CheckedFamily> families;
-  std::vector<std::unique_ptr<Expression>> scope_operands;
+  std::vector<Expr> caller_default_operands;
   std::vector<Expr> generated_here_bodies;
   std::deque<CheckedMethod> methods;
   std::deque<CheckedInstance> instances;
