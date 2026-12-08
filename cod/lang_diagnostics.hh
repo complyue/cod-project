@@ -43,6 +43,7 @@ public:
   enum class Coverage { complete, capped, storage_exhausted };
 
 private:
+  friend class ModuleLoader;
   std::optional<size_t> limit_;
   std::vector<DiagnosticFinding> findings_;
   Coverage coverage_ = Coverage::complete;

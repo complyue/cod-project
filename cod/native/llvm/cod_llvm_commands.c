@@ -1531,6 +1531,15 @@ static bool cod_llvm_construct_region(cod_llvm_construction *state, cod_llvm_com
                             LLVMVoidTypeInContext(state->session->context), types, args, 2);
       return true;
     }
+    case COD_LLVM_LEXICAL_SPAN_WIDTH: {
+      if ((b != 32 && b != 64) || c || d) return false;
+      LLVMTypeRef byte = LLVMInt8TypeInContext(state->session->context);
+      LLVMValueRef offset = cod_llvm_word(state,
+          offsetof(cod_lang_lexical_span, storage) + offsetof(cod_region_storage, graph_ptr_bits));
+      LLVMValueRef field = LLVMBuildGEP2(builder, byte, cod_llvm_span(state, a), &offset, 1, "");
+      LLVMBuildStore(builder, LLVMConstInt(byte, b, false), field);
+      return true;
+    }
     case COD_LLVM_LEXICAL_SPAN_RELEASE: {
       if (b || c || d) return false;
       LLVMValueRef span = cod_llvm_span(state, a);
@@ -1906,6 +1915,7 @@ static inline bool cod_llvm_construct_command(cod_llvm_construction *state, cod_
     case COD_LLVM_LEXICAL_SPAN_RESERVE:
     case COD_LLVM_LEXICAL_SPAN_ADDRESS:
     case COD_LLVM_LEXICAL_SPAN_RELEASE:
+    case COD_LLVM_LEXICAL_SPAN_WIDTH:
       return cod_llvm_construct_region(state, command);
     case COD_LLVM_COPY_BYTES: {
       if (a >= slots || b >= slots || c >= slots || d) return false;

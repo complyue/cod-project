@@ -36,6 +36,7 @@ class ParsedCompilation {
 class Compiler {
   WarningOptions warnings_;
   bool bounds_checks_;
+  uint8_t lexical_ptr_bits_;
 
   bool promotes_warning(const CompilationDiagnostics &diagnostics) const {
     return std::ranges::any_of(diagnostics.findings(), [&](const auto &finding) {
@@ -55,7 +56,7 @@ class Compiler {
   void emit(Compilation &result, const CheckedProgram &program, const SourceProgram &source,
             bool emit_text, bool emit_bitcode, bool emit_providers) const {
     LLVMEmission emission;
-    auto [text, bitcode] = emission.emit(program, emit_text, emit_bitcode, bounds_checks_);
+    auto [text, bitcode] = emission.emit(program, emit_text, emit_bitcode);
     result.llvm_ir = std::move(text);
     result.bitcode = std::move(bitcode);
     if (emit_providers) result.providers = emit_native_providers(program, emission.provider_row_layouts(),
@@ -64,8 +65,8 @@ class Compiler {
   }
 
 public:
-  explicit Compiler(WarningOptions warnings = {}, bool bounds_checks = true)
-      : warnings_(std::move(warnings)), bounds_checks_(bounds_checks) {}
+  explicit Compiler(WarningOptions warnings = {}, bool bounds_checks = true, uint8_t lexical_ptr_bits = 32)
+      : warnings_(std::move(warnings)), bounds_checks_(bounds_checks), lexical_ptr_bits_(lexical_ptr_bits) {}
 
   ParsedCompilation parse(const std::filesystem::path &entry, ModuleSearchInputs inputs,
                           std::optional<size_t> diagnostic_limit = {}) const {
@@ -115,7 +116,7 @@ public:
       if (!diagnostics.complete()) return result;
       auto declarations = ModuleBinder::bind_module_declarations(std::move(parsed.source_), diagnostics);
       if (!declarations || promotes_warning(diagnostics)) return result;
-      const auto executable = seed::BodyExtraction::bind(std::move(*declarations), bounds_checks_);
+      const auto executable = seed::BodyExtraction::bind(std::move(*declarations), bounds_checks_, lexical_ptr_bits_);
       emit(result, executable.program(), executable.source(), emit_text, emit_bitcode, emit_providers);
     } catch (const LocatedFailure &failure) {
       retain_failure(diagnostics, failure);

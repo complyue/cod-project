@@ -67,7 +67,7 @@ using "./ParserStorage.cod" NodeLink { NoLink, LinkTo };
 using "./ParserStorage.cod" NameSyntax { OrdinaryName };
 using "./ParserStorage.cod" BindingSyntax { TypedBinding };
 using "./Lexer.cod" {
-    exception_word, own_word, handle_word, ref_word, make_word, typeof_word, from_word,
+    exception_word, own_word, owner_word, here_word, handle_word, ref_word, make_word, typeof_word, from_word,
     rethrow_word, reserved_value_name, reserved_lexical_binder, reserved_module_name, proc_word,
     func_word, region_word, capacity_word, capacity_hint_word, max_capacity_word, ptr_bits_word, publish_hint_word,
     identifier, integer_literal, real_literal, defer_word,
@@ -432,9 +432,54 @@ func parse_quoted_statements(source:const SourceBytes in S, tokens:const Tokens 
     return true
 }
 
+func starts_lexical_owner_option(source:const SourceBytes in S, tokens:const Tokens in T,
+    at:UInt64, past:UInt64) -> bool where {const owner S, const owner T} {
+    return at + 1:UInt64 < past && owner_word(source, tokens[at]) && here_word(source, tokens[at + 1:UInt64])
+}
+
+func parse_lexical_width(source:const SourceBytes in S, tokens:const Tokens in T,
+    nodes:ExprNodes in A, result:ParseResult in R, close:UInt64) -> UInt64
+    where {const owner S, const owner T, owner A, owner R} {
+    val value_start <- result.next;
+    parse_expression_at(source, tokens, nodes, result, close, 1:UInt8);
+    if (result.diagnostic != 0:UInt8) return 0:UInt64;
+    val value <- ungrouped(nodes, result.revision, result.used, result.root);
+    val arrow <- result.next;
+    if (arrow + 2:UInt64 != close ||
+        !punct_pair_at(source, tokens, arrow, close, MINUS, GREATER_THAN)) {
+        result.diagnostic <- 251:UInt8;
+        return 0:UInt64
+    };
+    result.next <- arrow + 1:UInt64;
+    if (!ptr_bits_word(source, tokens[result.next])) {
+        result.diagnostic <- 252:UInt8;
+        return 0:UInt64
+    };
+    result.next <- value_start;
+    if (value == no_node()) {
+        result.diagnostic <- 241:UInt8;
+        return 0:UInt64
+    };
+    val width <- case nodes[value:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            IntegerLiteral { val magnitude <-, } -> {
+                if (magnitude != 32:UInt64 && magnitude != 64:UInt64) {
+                    (result.diagnostic <- 245:UInt8):void
+                };
+                magnitude
+            };
+            _ -> { result.diagnostic <- 241:UInt8; 0:UInt64 }
+        };
+        Vacant -> { result.diagnostic <- 241:UInt8; 0:UInt64 }
+    };
+    if (result.diagnostic != 0:UInt8) return 0:UInt64;
+    result.next <- close + 1:UInt64;
+    return width
+}
+
 func finish_block(source:const SourceBytes in S, tokens:const Tokens in T,
                   nodes:ExprNodes in A, result:ParseResult in R,
-                  past:UInt64, first:UInt64, last:UInt64, scoped:bool) -> void
+                  past:UInt64, first:UInt64, last:UInt64, scoped:bool, ptr_bits:UInt64) -> void
     where {const owner S, const owner T, owner A, owner R} {
     val close <- result.next;
     if (scoped) {
@@ -443,17 +488,17 @@ func finish_block(source:const SourceBytes in S, tokens:const Tokens in T,
             val end <- tokens[result.next].past;
             result.next <- close;
             if (recover_block_separator(source, tokens, nodes, result, result.used, past, expected_block_close(), true)) {
-                append_block(nodes, result, first, end, last, scoped)
+                append_block(nodes, result, first, end, last, scoped, ptr_bits)
             };
             return
         } else {};
     } else {};
-    append_block(nodes, result, first, tokens[close].past, last, scoped);
+    append_block(nodes, result, first, tokens[close].past, last, scoped, ptr_bits);
     if (result.diagnostic == 0:UInt8) { (result.next <- close + 1:UInt64):void; } else {};
 }
 
 func parse_braced_items(source:const SourceBytes in S, tokens:const Tokens in T,
-                        nodes:ExprNodes in A, result:ParseResult in R, past:UInt64, mode:BlockItemMode) -> void
+                        nodes:ExprNodes in A, result:ParseResult in R, past:UInt64, mode:BlockItemMode, callable_body:bool) -> void
     where {const owner S, const owner T, owner A, owner R} {
     val open <- result.next;
     if (punct_at(source, tokens, open, past) != LEFT_BRACE) { # '{'
@@ -466,22 +511,59 @@ func parse_braced_items(source:const SourceBytes in S, tokens:const Tokens in T,
         tokens[following].first == tokens[open].past;
     if (scoped && mode == (ConstructorInitializerItem:BlockItemMode)) { result.diagnostic <- expected_block(); return; } else {};
     result.next <- if (scoped) { following + 1:UInt64 } else { following };
+    val body_start <- result.next;
     val last <- no_node();
-    for (unused in result.next .. past + 1:UInt64) {
+    val ptr_bits <- 0:UInt64;
+    for (unused in body_start .. past + 1:UInt64) {
         if (punct_at(source, tokens, result.next, past) == RIGHT_BRACE) { # '}'
-            finish_block(source, tokens, nodes, result, past, first, last, scoped);
+            finish_block(source, tokens, nodes, result, past, first, last, scoped, ptr_bits);
             return;
         } else {};
         if (result.next >= past) {
             if (recover_block_separator(source, tokens, nodes, result, result.used, past, expected_block_close(), true)) {
-                append_block(nodes, result, first, tokens[past].first, last, scoped)
+                append_block(nodes, result, first, tokens[past].first, last, scoped, ptr_bits)
             };
             return
         };
-        if (mode == (OrdinaryBlockItem:BlockItemMode) && punct_at(source, tokens, result.next, past) == APOSTROPHE) {
-            if (!parse_quoted_statements(source, tokens, nodes, result, past, last)) return
-        } else { if (!parse_block_item(source, tokens, nodes, result, past, last, mode)) return };
-        last <- result.root;
+        if (starts_lexical_owner_option(source, tokens, result.next, past)) {
+            {{
+                val start <- result.next;
+                val opening <- start + 2:UInt64;
+                val close <- closing_token(tokens, opening, past);
+                if (mode != (OrdinaryBlockItem:BlockItemMode) || (!scoped && !callable_body) || start != body_start) {
+                    (result.diagnostic <- 250:UInt8):void
+                } else { if (punct_at(source, tokens, opening, past) != LEFT_PAREN || close == no_node()) {
+                    (result.diagnostic <- 251:UInt8):void
+                } else {
+                    result.next <- opening + 1:UInt64;
+                    (ptr_bits <- parse_lexical_width(source, tokens, nodes, result, close)):void
+                } };
+                if (result.diagnostic != 0:UInt8) {
+                    if (close != no_node()) {
+                        if (!recover_syntax_until(tokens, nodes, result, start, close + 1:UInt64, past, BlockItemRole))
+                            return
+                    } else {
+                        if (!recover_syntax(source, tokens, nodes, result, start, past, BlockItemRole)) return
+                    };
+                    val broken <- result.root;
+                    append_block_item(nodes, result, syntax_first(nodes, result.used, broken),
+                        syntax_past(nodes, result.used, broken), last, broken);
+                    (last <- result.root):void
+                };
+                if (punct_at(source, tokens, result.next, past) == SEMICOLON) {
+                    (result.next <- result.next + 1:UInt64):void
+                }
+            }};
+            if (result.exhausted || result.diagnostic != 0:UInt8) return
+        } else {
+            if (mode == (OrdinaryBlockItem:BlockItemMode) &&
+                punct_at(source, tokens, result.next, past) == APOSTROPHE) {
+                if (!parse_quoted_statements(source, tokens, nodes, result, past, last)) return
+            } else {
+                if (!parse_block_item(source, tokens, nodes, result, past, last, mode)) return
+            };
+            last <- result.root
+        };
     };
     (result.diagnostic <- expected_block_close()):void;
 }
@@ -489,7 +571,7 @@ func parse_braced_items(source:const SourceBytes in S, tokens:const Tokens in T,
 export func parse_block(source:const SourceBytes in S, tokens:const Tokens in T,
                         nodes:ExprNodes in A, result:ParseResult in R, past:UInt64) -> void
     where {const owner S, const owner T, owner A, owner R} {
-    parse_braced_items(source, tokens, nodes, result, past, (OrdinaryBlockItem:BlockItemMode));
+    parse_braced_items(source, tokens, nodes, result, past, (OrdinaryBlockItem:BlockItemMode), false);
 }
 
 func parse_catch_binding(source:const SourceBytes in S, tokens:const Tokens in T,
@@ -1065,7 +1147,7 @@ func parse_conditional(source:const SourceBytes in S, tokens:const Tokens in T,
         };
     } else {
         val end <- syntax_past(nodes, result.used, yes);
-        append_block(nodes, result, end, end, no_node(), false);
+        append_block(nodes, result, end, end, no_node(), false, 0:UInt64);
     };
     if (result.diagnostic != 0:UInt8) return;
     val no <- result.root;
@@ -1546,7 +1628,7 @@ func parse_short_case_body(source:const SourceBytes in S, tokens:const Tokens in
     val end <- syntax_past(nodes, result.used, expression);
     append_block_item(nodes, result, first, end, no_node(), expression);
     if (result.diagnostic != 0:UInt8) return;
-    append_block(nodes, result, first, end, result.root, false)
+    append_block(nodes, result, first, end, result.root, false, 0:UInt64)
 }
 
 func at_braced_case_body(source:const SourceBytes in S, tokens:const Tokens in T,
@@ -1939,7 +2021,7 @@ func parse_callable_body(source:const SourceBytes in S, tokens:const Tokens in T
     };
     result.supplied_here <- false;
     result.case_control <- false;
-    parse_block(source, tokens, nodes, result, past);
+    parse_braced_items(source, tokens, nodes, result, past, (OrdinaryBlockItem:BlockItemMode), true);
     restore_controls(result, controls);
     return;
 }
@@ -2782,7 +2864,7 @@ func parse_region_construction(source:const SourceBytes in S, tokens:const Token
                 return
             }
         };
-        parse_braced_items(source, tokens, nodes, result, past, (ConstructorInitializerItem:BlockItemMode));
+        parse_braced_items(source, tokens, nodes, result, past, (ConstructorInitializerItem:BlockItemMode), false);
         if (result.diagnostic != 0:UInt8) return;
         initializers = make LinkTo { node <- make NodeId { revision <- result.revision; index <- result.root } };
         {}
@@ -2943,7 +3025,7 @@ func parse_construction(source:const SourceBytes in S, tokens:const Tokens in T,
             if (result.diagnostic != 0:UInt8) return;
             (result.next <- result.next + 1:UInt64):void;
         } else {
-            parse_braced_items(source, tokens, nodes, result, past, (ConstructorInitializerItem:BlockItemMode));
+            parse_braced_items(source, tokens, nodes, result, past, (ConstructorInitializerItem:BlockItemMode), false);
             (arguments <- result.root):void;
         };
         if (result.diagnostic != 0:UInt8) return;

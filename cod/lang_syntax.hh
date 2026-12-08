@@ -5,6 +5,7 @@
 
 #include "lang_text_literal.h"
 #include <algorithm>
+#include <charconv>
 #include <array>
 #include <cctype>
 #include <compare>
@@ -488,6 +489,7 @@ struct Expression {
   bool fixed_binding = false;
   bool read_only = false;
   bool scoped = false;
+  std::optional<uint8_t> lexical_ptr_bits;
   bool trailing_here_body = false;
   bool range_uses_selector = false;
   size_t range_body_index() const { return range_uses_selector ? 1 : 2; }
@@ -650,11 +652,35 @@ struct SumAlternative {
   SourceSpan span;
   bool positional;
 };
+inline const Expression &compiler_option_operand(const Expression &option) {
+  const auto *operand = option.children.front().get();
+  while (operand->kind == Expression::Kind::grouped) operand = operand->children.front().get();
+  return *operand;
+}
+
+inline uint64_t compiler_unsigned_option(const Expression &option) {
+  const auto &operand = compiler_option_operand(option);
+  if (operand.kind != Expression::Kind::integer)
+    fail(option.at, "this compiler option requires a completed unsigned constant");
+  uint64_t value = 0;
+  const auto end = operand.text.data() + operand.text.size();
+  const auto parsed = std::from_chars(operand.text.data(), end, value);
+  if (parsed.ec != std::errc{} || parsed.ptr != end)
+    fail(option.at, "compiler option value does not fit UInt64");
+  return value;
+}
+
+inline uint8_t compiler_ptr_bits(const Expression &option) {
+  const auto width = compiler_unsigned_option(option);
+  if (width != 32 && width != 64) fail(option.at, "ptr_bits requires 32 or 64");
+  return static_cast<uint8_t>(width);
+}
+
 struct Form {
   enum class Kind { symbol, symbol_from, function, procedure, data, sum_data, region_definition, array, unit, using_units, global,
                     using_resource, import_resource, mixin_resource, export_resource, export_from_resource, default_exports,
                     expression, abstract_type, type_synonym, conformance, enumeration, native_handle_type, syntax_error,
-                    numeric_brand, opaque_brand, numeric_defaults };
+                    numeric_brand, opaque_brand, numeric_defaults, compiler_default };
   enum class Selection { named, defaults, all_public };
   enum class ResourceNature { variable, procedure };
   struct DefaultMark {
@@ -1875,7 +1901,7 @@ class Parser {
     if (!declaration) {
       const auto previous = std::exchange(controls_.labelled_yield, !form.parameters.empty() && form.parameters.front().here &&
           form.parameters.front().name == "yield" && form.parameters.front().here->labelled);
-      form.body = block();
+      form.body = block(false, false, false, true);
       controls_.labelled_yield = previous;
       if (!inline_effect && !expression_form) take(";");
     }
@@ -3201,9 +3227,19 @@ class Parser {
       block.children.push_back(std::move(statement));
   }
 
-  Expr block(bool initializer = false, bool allow_positional = false, bool quoted = false) {
+  Expr compiler_option() {
+    expect("(");
+    auto value = expression(0, HereAttachment::immediate, false);
+    expect("->");
+    auto option = make(Expression::Kind::named_argument, name(TokenKind::identifier));
+    option->children.push_back(std::move(value));
+    expect(")");
+    return option;
+  }
+
+  Expr block(bool initializer = false, bool allow_positional = false, bool quoted = false, bool callable_body = false) {
     const ParseEntry entry(recursion_, peek().at, "a block");
-    return finish(block_impl(initializer, allow_positional, quoted));
+    return finish(block_impl(initializer, allow_positional, quoted, callable_body));
   }
   bool starts_block_item() const {
     switch (peek().kind) {
@@ -3220,7 +3256,7 @@ class Parser {
     return quoted && is("'") && is("}", 1);
   }
 
-  Expr block_impl(bool initializer, bool allow_positional, bool quoted) {
+  Expr block_impl(bool initializer, bool allow_positional, bool quoted, bool callable_body) {
     auto result = make(Expression::Kind::block, expect("{"));
     result->scoped = is("{") && peek().at.span.first == result->at.span.past;
     if (initializer && result->scoped) fail(result->at, "use an ordinary initializer block after make");
@@ -3246,6 +3282,18 @@ class Parser {
       const auto reports_before_item = reports_.size();
       const auto saved = controls_;
       try {
+        if (is("owner") && is("here", 1) && is("(", 2)) {
+          const auto at = expect("owner").at;
+          expect("here");
+          auto option = compiler_option();
+          if (initializer || quoted || (!result->scoped && !callable_body) ||
+              !result->children.empty() || result->lexical_ptr_bits)
+            fail(at, "owner here must appear once at the start of an owning full scope");
+          if (option->text != "ptr_bits") fail(option->at, "owner here accepts only ptr_bits");
+          result->lexical_ptr_bits = compiler_ptr_bits(*option);
+          take(";");
+          continue;
+        }
         if (!initializer && is("'")) {
           append_quoted_statements(*result);
           take(";");
@@ -3571,7 +3619,7 @@ private:
   }
 
   bool default_mark_head() const {
-    return numeric_default_head() || (is("default") && (is("{", 1) || is("export", 1)));
+    return numeric_default_head() || (is("default") && (is("(", 1) || is("{", 1) || is("export", 1)));
   }
 
   bool module_selection_boundary() const {
@@ -3671,6 +3719,14 @@ public:
       if (is("default") && is("export", 1)) {
         expect("default");
         form->default_exporting = true;
+      }
+      if (!form->default_exporting && is("default") && is("(", 1)) {
+        expect("default");
+        form->kind = Form::Kind::compiler_default;
+        form->body = compiler_option();
+        take(";");
+        append(std::move(form));
+        return;
       }
       if (!form->default_exporting && numeric_default_head()) {
         expect("default");

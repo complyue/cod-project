@@ -1,3 +1,8 @@
+using "./CompilerSettings.cod" CompilerSettings;
+using "./syntax" { FrontendResult, ScanResult };
+using "./syntax/ParserInput.cod" ParseResult;
+using "./syntax/ParserStorage.cod" AstSlot { Vacant };
+using "./syntax/ParserStorage.cod" ExprNodes;
 using "./graph/ModuleExportStorage.cod" BackedLayout;
 using "./NativeProviderLayout.cod" { ProviderLayout, ProviderLayoutException };
 using "./graph/ModuleExportStorage.cod" SourceWriter { NoSourceWriter };
@@ -8,7 +13,7 @@ using "std:compiler-workspace" workspace_limit;
 using "string" StringBuilder;
 using "./NativeSource.cod" { Path, HostLaunchCapture, stage_host_launch };
 using "./NativeDiagnostics.cod" {
-    DiagnosticRun, DiagnosticRuns, diagnostic_limit,
+    DiagnosticRun, DiagnosticRuns, diagnostic_limit, report_source_open_error,
     DiagnosticDestination, report_backend_error, report_scratch_error, report_provider_error
 };
 using "./SourceStorage.cod" SourceBytes;
@@ -35,6 +40,12 @@ using "./object/NativeCommands.cod" {
 using "./graph" {
     compile_graph, complete_graph_profile, ModulePublications, ObjectPublications, GraphPurpose { Declarations, NativeObject, HostedRun, ProviderDeclarations }
 };
+using "./graph/ModuleGraph.cod" {
+    first_source_revision, prepare_command_read, read_command, VisitWorkspacePlan, VisitWorkspacePlans,
+};
+using "./graph/ModuleWorkspace.cod" { ModuleWorkspacePlan, SourceScratchPlan };
+using "./NativeSource.cod" { PathOwner, SourceRevision, SourceOpenException, PathStorageException };
+using "./NativeSourceUse.cod" prepare_source_revision;
 using symbol "./NativeLLVM.cod" @llvmSession;
 using "./NativeLLVM.cod" {
     LLVMSession, LLVMOpenException, llvm_construct_units, llvm_verify, llvm_emit_object
@@ -45,7 +56,7 @@ using "./providers" {
 }
 using "./NativeProviderOutput.cod" publish_provider_pair;
 using "./CompilerStatus.cod" CompilerStatus {
-    Complete, Rejected, OpenFailed, LoweringFailed, FinishFailed, ScratchFailed, DiagnosticsIncomplete
+    Complete, Rejected, OpenFailed, LoweringFailed, FinishFailed, SourceOpenFailed, ScratchFailed, DiagnosticsIncomplete
 };
 using "./graph/ModuleExportStorage.cod" { DefaultExportRef, DefaultExportRefs, DefaultMemberRange, ExportRow };
 using "./syntax/ParserStorage.cod" ResourceNature { OrdinaryResource };
@@ -172,7 +183,7 @@ func fresh_graph(graph_budget:UInt64, string_limit:UInt64) -> own region :GraphR
                 extent = make SavedExtent { span = empty:raw ptr void in preparing };
                 length <- 0:UInt64
             };
-            next_revision <- 1:UInt64;
+            next_revision <- first_source_revision();
         };
         packages = make PackageInputs {
             roots = make PackageSourceRoots(0:UInt64, make PackageSourceRoot {
@@ -268,17 +279,20 @@ func fresh_graph(graph_budget:UInt64, string_limit:UInt64) -> own region :GraphR
     };
 }
 
-proc traverse_graph(handle input:Path in A, handle diagnostic:DiagnosticDestination in D,
-                    purpose:GraphPurpose, no_bounds_checks:bool, builtin_spellings:const SourceBytes in B,
-                    builtins:const ModuleExports in B, strings:StringTable in G, index:ModuleIndex in G,
-                    packages:PackageInputs in G, published:ModulePublications in G, objects:ObjectPublications in G)
-    -> CompilerStatus where {const owner A, owner D, const owner B, owner G} {
-    val limit <- diagnostic_limit(diagnostic);
+proc traverse_graph(handle opened:SourceRevision in S, handle canonical:PathOwner in A,
+    handle diagnostic:DiagnosticDestination in D, purpose:GraphPurpose,
+    no_bounds_checks:bool, lexical_ptr_bits:UInt64,
+    builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B, nodes:ExprNodes in F,
+    result:const FrontendResult in P, ready:bool, settings:const CompilerSettings in V,
+    workspaces:const VisitWorkspacePlans in W, strings:StringTable in G, index:ModuleIndex in G,
+    packages:PackageInputs in G, published:ModulePublications in G, objects:ObjectPublications in G)
+    -> CompilerStatus where {const owner S, const owner A, owner D, const owner B, owner F, const owner P, const owner V, const owner W, owner G} {
     ref run = make DiagnosticRuns(1:UInt64, make DiagnosticRun {
-        limit <- limit; retained <- 0:UInt64; package_input_failure <- no_node(); outstanding <- false
+        limit <- settings.max_diagnostics; retained <- 0:UInt64; package_input_failure <- no_node(); outstanding <- false
     }) in G;
-    val compiled <- compile_graph(input, diagnostic, purpose, no_bounds_checks, builtin_spellings, builtins,
-                                      strings, index, packages, published, objects, run);
+    val compiled <- compile_graph(opened, canonical, diagnostic, purpose, no_bounds_checks,
+        lexical_ptr_bits, builtin_spellings, builtins, nodes, result, ready, settings, workspaces,
+        strings, index, packages, published, objects, run);
     if (compiled != Complete) {
         if (compiled == Rejected && run[0:UInt64].outstanding) return DiagnosticsIncomplete;
         return compiled
@@ -289,21 +303,56 @@ proc traverse_graph(handle input:Path in A, handle diagnostic:DiagnosticDestinat
                                   published.interface_used, run)
 }
 
-proc check_graph(handle input:Path in A, handle diagnostic:DiagnosticDestination in D,
-                 graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool,
-                 builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B) -> CompilerStatus
-    where {const owner A, const owner B, owner D} {
-    own region graph:GraphRoot <- fresh_graph(graph_capacity, string_limit);
-    return traverse_graph(input, diagnostic, Declarations, no_bounds_checks, builtin_spellings, builtins,
-        graph.strings, graph.index, graph.packages, graph.published, graph.objects)
-}
-
 export proc check_declarations(handle input:Path in A, handle diagnostic:DiagnosticDestination in D,
-                                graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool,
+                                graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool, lexical_ptr_bits:UInt64,
                  builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B)
     -> CompilerStatus where {const owner A, const owner B, owner D} {
     try {
-        return check_graph(input, diagnostic, graph_capacity, string_limit, no_bounds_checks, builtin_spellings, builtins);
+        own handle opened:SourceRevision <- make own handle SourceRevision();
+        prepare_source_revision(opened, input);
+        own handle canonical:PathOwner <- make own handle PathOwner();
+        ref workspaces = make VisitWorkspacePlans(1:UInt64, make VisitWorkspacePlan {
+            plan <- make ModuleWorkspacePlan {
+                source <- make SourceScratchPlan {
+                    token_count <- 0:UInt64; node_capacity <- 0:UInt64; syntax_capacity <- 0:UInt64;
+                    dependency_capacity <- 0:UInt64
+                };
+                commands <- 0:UInt64;
+            };
+            source_size <- 0:UInt64;
+        });
+        val planned <- prepare_command_read(input, opened, canonical, diagnostic, Declarations, workspaces);
+        if (planned != Complete) return planned;
+        ref nodes = make ExprNodes(workspaces[0:UInt64].plan.source.syntax_capacity, make Vacant {});
+        ref result = make FrontendResult {
+            scan <- make ScanResult { used <- 0:UInt64; next <- 0:UInt64; complete <- false; invalid_source <- false; };
+            tree <- make ParseResult {
+                revision <- first_source_revision(); next <- 0:UInt64; used <- 0:UInt64; root <- no_node(); diagnostic <- 0:UInt8;
+                supplied_here <- false; case_control <- false;
+                reports <- 0:UInt64; lexical_reports <- 0:UInt64; exhausted <- false;
+            };
+            diagnostic_first <- no_node(); diagnostic_past <- no_node();
+        };
+        ref settings = make CompilerSettings {
+            graph_capacity <- graph_capacity; string_table_cap <- string_limit;
+            max_diagnostics <- diagnostic_limit(diagnostic);
+            lexical_ptr_bits <- lexical_ptr_bits; no_bounds_checks <- no_bounds_checks
+        };
+        val read <- read_command(opened, canonical, diagnostic, nodes, result,
+            workspaces[0:UInt64].plan.source.token_count, settings);
+        if (read == ScratchFailed) return read;
+
+        own region graph:GraphRoot <- fresh_graph(settings.graph_capacity, settings.string_table_cap);
+        val status <- traverse_graph(opened, canonical, diagnostic, Declarations, no_bounds_checks, lexical_ptr_bits,
+            builtin_spellings, builtins, nodes, result, read == Complete, settings, workspaces,
+            graph.strings, graph.index, graph.packages, graph.published, graph.objects);
+        return status
+    } catch (error:const SourceOpenException) {
+        report_source_open_error(diagnostic, error.os_error);
+        return SourceOpenFailed;
+    } catch (error:const PathStorageException) {
+        report_scratch_error(diagnostic, 3:UInt32);
+        return ScratchFailed;
     } catch (error:const RegionCapacityExceededError) {
         report_scratch_error(diagnostic, 3:UInt32);
         return ScratchFailed;
@@ -315,12 +364,47 @@ export proc check_declarations(handle input:Path in A, handle diagnostic:Diagnos
 
 export proc compile_object(handle input:Path in A, output:const String in A,
                            handle diagnostic:DiagnosticDestination in D,
-                           graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool,
+                           graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool, lexical_ptr_bits:UInt64,
                  builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B) -> CompilerStatus
     where {const owner A, const owner B, owner D} {
     try {
-        own region graph:GraphRoot <- fresh_graph(graph_capacity, string_limit);
-        val status <- traverse_graph(input, diagnostic, NativeObject, no_bounds_checks, builtin_spellings, builtins,
+        own handle opened:SourceRevision <- make own handle SourceRevision();
+        prepare_source_revision(opened, input);
+        own handle canonical:PathOwner <- make own handle PathOwner();
+        ref workspaces = make VisitWorkspacePlans(1:UInt64, make VisitWorkspacePlan {
+            plan <- make ModuleWorkspacePlan {
+                source <- make SourceScratchPlan {
+                    token_count <- 0:UInt64; node_capacity <- 0:UInt64; syntax_capacity <- 0:UInt64;
+                    dependency_capacity <- 0:UInt64
+                };
+                commands <- 0:UInt64;
+            };
+            source_size <- 0:UInt64;
+        });
+        val planned <- prepare_command_read(input, opened, canonical, diagnostic, NativeObject, workspaces);
+        if (planned != Complete) return planned;
+        ref nodes = make ExprNodes(workspaces[0:UInt64].plan.source.syntax_capacity, make Vacant {});
+        ref result = make FrontendResult {
+            scan <- make ScanResult { used <- 0:UInt64; next <- 0:UInt64; complete <- false; invalid_source <- false; };
+            tree <- make ParseResult {
+                revision <- first_source_revision(); next <- 0:UInt64; used <- 0:UInt64; root <- no_node(); diagnostic <- 0:UInt8;
+                supplied_here <- false; case_control <- false;
+                reports <- 0:UInt64; lexical_reports <- 0:UInt64; exhausted <- false;
+            };
+            diagnostic_first <- no_node(); diagnostic_past <- no_node();
+        };
+        ref settings = make CompilerSettings {
+            graph_capacity <- graph_capacity; string_table_cap <- string_limit;
+            max_diagnostics <- diagnostic_limit(diagnostic);
+            lexical_ptr_bits <- lexical_ptr_bits; no_bounds_checks <- no_bounds_checks
+        };
+        val read <- read_command(opened, canonical, diagnostic, nodes, result,
+            workspaces[0:UInt64].plan.source.token_count, settings);
+        if (read == ScratchFailed) return read;
+
+        own region graph:GraphRoot <- fresh_graph(settings.graph_capacity, settings.string_table_cap);
+        val status <- traverse_graph(opened, canonical, diagnostic, NativeObject, no_bounds_checks, lexical_ptr_bits,
+            builtin_spellings, builtins, nodes, result, read == Complete, settings, workspaces,
             graph.strings, graph.index, graph.packages, graph.published, graph.objects);
         if (status != Complete) return status;
         const ref objects = graph.objects;
@@ -329,6 +413,12 @@ export proc compile_object(handle input:Path in A, output:const String in A,
         return write_object(objects.commands, objects.units, objects.literals, keys, keys,
             objects.command_used, objects.unit_used, objects.literal_used, key_count, key_count,
             objects.function_used, output, diagnostic)
+    } catch (error:const SourceOpenException) {
+        report_source_open_error(diagnostic, error.os_error);
+        return SourceOpenFailed;
+    } catch (error:const PathStorageException) {
+        report_scratch_error(diagnostic, 3:UInt32);
+        return ScratchFailed;
     } catch (error:const RegionCapacityExceededError) {
         report_scratch_error(diagnostic, 3:UInt32);
         return ScratchFailed;
@@ -339,18 +429,59 @@ export proc compile_object(handle input:Path in A, output:const String in A,
 }
 
 export proc compile_providers(handle input:Path in A, handle directory:Path in P, handle diagnostic:DiagnosticDestination in D,
-                              graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool,
+                              graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool, lexical_ptr_bits:UInt64,
                  builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B)
     -> CompilerStatus where {const owner A, const owner P, const owner B, owner D} {
     try {
-        own region graph:GraphRoot <- fresh_graph(graph_capacity, string_limit);
-        val status <- traverse_graph(input, diagnostic, ProviderDeclarations, no_bounds_checks, builtin_spellings, builtins,
+        own handle opened:SourceRevision <- make own handle SourceRevision();
+        prepare_source_revision(opened, input);
+        own handle canonical:PathOwner <- make own handle PathOwner();
+        ref workspaces = make VisitWorkspacePlans(1:UInt64, make VisitWorkspacePlan {
+            plan <- make ModuleWorkspacePlan {
+                source <- make SourceScratchPlan {
+                    token_count <- 0:UInt64; node_capacity <- 0:UInt64; syntax_capacity <- 0:UInt64;
+                    dependency_capacity <- 0:UInt64
+                };
+                commands <- 0:UInt64;
+            };
+            source_size <- 0:UInt64;
+        });
+        val planned <- prepare_command_read(input, opened, canonical, diagnostic, ProviderDeclarations, workspaces);
+        if (planned != Complete) return planned;
+        ref nodes = make ExprNodes(workspaces[0:UInt64].plan.source.syntax_capacity, make Vacant {});
+        ref result = make FrontendResult {
+            scan <- make ScanResult { used <- 0:UInt64; next <- 0:UInt64; complete <- false; invalid_source <- false; };
+            tree <- make ParseResult {
+                revision <- first_source_revision(); next <- 0:UInt64; used <- 0:UInt64; root <- no_node(); diagnostic <- 0:UInt8;
+                supplied_here <- false; case_control <- false;
+                reports <- 0:UInt64; lexical_reports <- 0:UInt64; exhausted <- false;
+            };
+            diagnostic_first <- no_node(); diagnostic_past <- no_node();
+        };
+        ref settings = make CompilerSettings {
+            graph_capacity <- graph_capacity; string_table_cap <- string_limit;
+            max_diagnostics <- diagnostic_limit(diagnostic);
+            lexical_ptr_bits <- lexical_ptr_bits; no_bounds_checks <- no_bounds_checks
+        };
+        val read <- read_command(opened, canonical, diagnostic, nodes, result,
+            workspaces[0:UInt64].plan.source.token_count, settings);
+        if (read == ScratchFailed) return read;
+
+        own region graph:GraphRoot <- fresh_graph(settings.graph_capacity, settings.string_table_cap);
+        val status <- traverse_graph(opened, canonical, diagnostic, ProviderDeclarations, no_bounds_checks, lexical_ptr_bits,
+            builtin_spellings, builtins, nodes, result, read == Complete, settings, workspaces,
             graph.strings, graph.index, graph.packages, graph.published, graph.objects);
         if (status != Complete) return status;
         const ref keys = graph.strings.bytes;
         val key_count <- graph.strings.used;
         return write_providers(graph.index.visits, keys, keys, graph.published.interfaces,
             graph.index.visits.length, key_count, key_count, graph.published.interface_used, directory, diagnostic)
+    } catch (error:const SourceOpenException) {
+        report_source_open_error(diagnostic, error.os_error);
+        return SourceOpenFailed;
+    } catch (error:const PathStorageException) {
+        report_scratch_error(diagnostic, 3:UInt32);
+        return ScratchFailed;
     } catch (error:const RegionCapacityExceededError) {
         report_scratch_error(diagnostic, 3:UInt32);
         return ScratchFailed;
@@ -388,12 +519,47 @@ proc write_hosted(commands:const NativeCommands in G, units:const NativeUnitRows
 export proc compile_hosted(handle input:Path in A, output:const String in A,
                            handle directory:Path in P, handle capture:HostLaunchCapture in L,
                            handle diagnostic:DiagnosticDestination in D,
-                           graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool,
+                           graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool, lexical_ptr_bits:UInt64,
                            builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B) -> CompilerStatus
     where {const owner A, const owner P, const owner B, owner L, owner D} {
     try {
-        own region graph:GraphRoot <- fresh_graph(graph_capacity, string_limit);
-        val status <- traverse_graph(input, diagnostic, HostedRun, no_bounds_checks, builtin_spellings, builtins,
+        own handle opened:SourceRevision <- make own handle SourceRevision();
+        prepare_source_revision(opened, input);
+        own handle canonical:PathOwner <- make own handle PathOwner();
+        ref workspaces = make VisitWorkspacePlans(1:UInt64, make VisitWorkspacePlan {
+            plan <- make ModuleWorkspacePlan {
+                source <- make SourceScratchPlan {
+                    token_count <- 0:UInt64; node_capacity <- 0:UInt64; syntax_capacity <- 0:UInt64;
+                    dependency_capacity <- 0:UInt64
+                };
+                commands <- 0:UInt64;
+            };
+            source_size <- 0:UInt64;
+        });
+        val planned <- prepare_command_read(input, opened, canonical, diagnostic, HostedRun, workspaces);
+        if (planned != Complete) return planned;
+        ref nodes = make ExprNodes(workspaces[0:UInt64].plan.source.syntax_capacity, make Vacant {});
+        ref result = make FrontendResult {
+            scan <- make ScanResult { used <- 0:UInt64; next <- 0:UInt64; complete <- false; invalid_source <- false; };
+            tree <- make ParseResult {
+                revision <- first_source_revision(); next <- 0:UInt64; used <- 0:UInt64; root <- no_node(); diagnostic <- 0:UInt8;
+                supplied_here <- false; case_control <- false;
+                reports <- 0:UInt64; lexical_reports <- 0:UInt64; exhausted <- false;
+            };
+            diagnostic_first <- no_node(); diagnostic_past <- no_node();
+        };
+        ref settings = make CompilerSettings {
+            graph_capacity <- graph_capacity; string_table_cap <- string_limit;
+            max_diagnostics <- diagnostic_limit(diagnostic);
+            lexical_ptr_bits <- lexical_ptr_bits; no_bounds_checks <- no_bounds_checks
+        };
+        val read <- read_command(opened, canonical, diagnostic, nodes, result,
+            workspaces[0:UInt64].plan.source.token_count, settings);
+        if (read == ScratchFailed) return read;
+
+        own region graph:GraphRoot <- fresh_graph(settings.graph_capacity, settings.string_table_cap);
+        val status <- traverse_graph(opened, canonical, diagnostic, HostedRun, no_bounds_checks, lexical_ptr_bits,
+            builtin_spellings, builtins, nodes, result, read == Complete, settings, workspaces,
             graph.strings, graph.index, graph.packages, graph.published, graph.objects);
         if (status != Complete) return status;
         const ref objects = graph.objects;
@@ -404,6 +570,12 @@ export proc compile_hosted(handle input:Path in A, output:const String in A,
             objects.literal_used, key_count, key_count, objects.function_used, graph.index.visits.length,
             graph.published.interface_used, output, directory, capture, diagnostic, objects.host_launch_paths,
             objects.hosted_project_first, objects.hosted_project_past)
+    } catch (error:const SourceOpenException) {
+        report_source_open_error(diagnostic, error.os_error);
+        return SourceOpenFailed;
+    } catch (error:const PathStorageException) {
+        report_scratch_error(diagnostic, 3:UInt32);
+        return ScratchFailed;
     } catch (error:const RegionCapacityExceededError) {
         report_scratch_error(diagnostic, 3:UInt32);
         return ScratchFailed;

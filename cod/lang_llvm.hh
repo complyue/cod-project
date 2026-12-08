@@ -128,6 +128,7 @@ class LLVMEmission {
   };
   std::vector<CallLayout> call_layouts_;
   bool bounds_checks_ = true;
+  uint8_t lexical_ptr_bits_ = 32;
   std::vector<Type> callable_types_;
   std::map<size_t, llvm::StructType *> product_layouts_;
   std::map<std::pair<size_t, bool>, llvm::StructType *> regional_product_layouts_;
@@ -369,13 +370,13 @@ class LLVMEmission {
     return lexical_span(owner_identity(*owners.begin(), operand.at));
   }
   bool lexical_graph_record(const CheckedOperation &fact) const {
-    return lexical_span_frame_ && lexical_span_frame_->owns_span && fact.type.kind == Type::product &&
-        fact.view && fact.owners.size() == 1 && *fact.owners.begin() == 0 &&
-        lexical_span_frame_->record_types.contains(fact.type.identity);
+    return lexical_span_frame_ && fact.type.kind == Type::product && fact.view && fact.owners.size() == 1 &&
+        lexical_span_frame_->backs_record(*fact.owners.begin(), fact.type.identity);
   }
   llvm::Value *lexical_graph_owner(const Expression &expr) {
-    if (!lexical_graph_record(checked_.at(&expr))) return nullptr;
-    return lexical_span(lexical_allocation_owner());
+    const auto &fact = checked_.at(&expr);
+    if (!lexical_graph_record(fact)) return nullptr;
+    return lexical_span(owner_identity(*fact.owners.begin(), expr.at));
   }
   llvm::Value *convert_value(llvm::Value *value, const Type &from, const Type &to) {
     return to.kind == Type::procedure ? value : pack(convert(value, from, to), to);
@@ -2361,6 +2362,12 @@ class LLVMEmission {
       lexical_allocations_ = slot(layout, "owner.allocations");
       llvm::IRBuilder<> entry(lexical_allocations_->getParent(), std::next(lexical_allocations_->getIterator()));
       entry.CreateStore(llvm::Constant::getNullValue(layout), lexical_allocations_);
+      if (movable && lexical_ptr_bits_ != 32) {
+        auto *span = entry.CreateStructGEP(lexical_owner_layout_, lexical_allocations_, 1);
+        auto *field = entry.CreateConstGEP1_64(entry.getInt8Ty(), span,
+            offsetof(cod_lang_lexical_span, storage) + offsetof(cod_region_storage, graph_ptr_bits));
+        entry.CreateStore(entry.getInt8(lexical_ptr_bits_), field);
+      }
     }
     return lexical_allocations_;
   }
@@ -2778,11 +2785,14 @@ class LLVMEmission {
       const auto &inputs = instance.frame.inputs;
       const auto regional = std::ranges::find(inputs, std::optional{owner}, &CheckedInput::regional_loan_owner);
       const auto array = std::ranges::find(inputs, std::optional{owner}, &CheckedInput::adaptive_array_owner);
+      const auto record = std::ranges::find(inputs, std::optional{owner}, &CheckedInput::lexical_record_owner);
       if (regional != inputs.end()) {
         const auto operand = static_cast<size_t>(regional - inputs.begin());
         if (current_owners.empty() || !current_owners[operand])
           throw std::logic_error("regional loan input lacks its prepared controller");
         prepared.push_back(current_owners[operand]);
+      } else if (record != inputs.end() && !current_owners.empty() && current_owners[record - inputs.begin()]) {
+        prepared.push_back(current_owners[record - inputs.begin()]);
       } else if (array != inputs.end() && !current_owners.empty() && current_owners[array - inputs.begin()]) {
         prepared.push_back(current_owners[array - inputs.begin()]);
       } else if (constructor_region && definition.product_initializer && role == 0) {
@@ -5385,15 +5395,31 @@ class LLVMEmission {
       auto *extent = emit_erased_place(child, operand.type, child.at);
       return reachable() ? pack_view(extent, argument.type) : nullptr;
     }
-    if ((call.callee || call.native_call) && lexical_graph_record(operand))
-      implementation_gap(child.at, "passing a lexical graph record to a callable");
+    const auto *formal = call.callee ? &program_->instances.at(*call.callee).frame.inputs.at(index) : nullptr;
     if (span_header(child)) return b_.CreateInsertValue(empty_scalar(), load(span_header(child)), 0);
     using Preparation = CheckedArgument::ReferencePreparation;
     const auto check_selected_target = [&](llvm::Value *target) {
       return argument.reference == Preparation::checked
           ? checked_address(target, true, child.checked_ref_argument.value()) : target;
     };
-    const auto *formal = call.callee ? &program_->instances.at(*call.callee).frame.inputs.at(index) : nullptr;
+    if (formal && formal->lexical_record_owner) {
+      const auto &target = program_->instances.at(*call.callee);
+      const auto *span = lexical_span_layouts_.frame(target.method);
+      const bool relative = span && span->backs_record(*formal->lexical_record_owner, argument.type.identity);
+      if (relative != lexical_graph_record(operand))
+        implementation_gap(child.at, "ordinary record loan without a proved lexical backing");
+      if (relative) {
+        if (!current_owners) throw std::logic_error("lexical record loan lacks owner preparation");
+        const auto selected = prepare_reference(child);
+        if (!reachable()) return nullptr;
+        if (current_owners->empty()) current_owners->resize(call.argument_count(expr));
+        (*current_owners)[index] = owner_identity(*operand.owners.begin(), child.at);
+        auto *address = check_selected_target(selected.address);
+        return b_.CreateInsertValue(empty_scalar(), regional_locator(selected.owner, address), 0);
+      }
+    }
+    if ((call.callee || call.native_call) && lexical_graph_record(operand))
+      implementation_gap(child.at, "passing a lexical graph record to a callable");
     if (formal && !formal->lexical_array_view && argument.type.kind == Type::array && operand.owners.size() == 1 &&
         callback_span_owner(*operand.owners.begin())) {
       const auto &target = program_->instances.at(*call.callee);
@@ -7507,8 +7533,9 @@ class LLVMEmission {
     else if (lexical) {
       if (fact.callee) implementation_gap(expr.at, "a lexical graph record constructed by an initializer call");
       const auto &data = module_.getDataLayout();
-      auto *bytes = integer(data.getTypeAllocSize(graph.narrow).getFixedValue());
-      auto *offset = reserve_span(lexical, bytes, data.getABITypeAlign(graph.narrow).value(), expr.at);
+      auto *shape = lexical_ptr_bits_ == 32 ? graph.narrow : graph.wide;
+      auto *bytes = integer(data.getTypeAllocSize(shape).getFixedValue());
+      auto *offset = reserve_span(lexical, bytes, data.getABITypeAlign(shape).value(), expr.at);
       address = region_address(lexical, offset, bytes);
     } else address = owner ? reserve_graph_row(owner, graph, expr.at) : allocate_aggregate(expr, layout);
     // A field initializer can grow the backing before the product is published.
@@ -7978,6 +8005,8 @@ class LLVMEmission {
     const size_t delayed_inputs = !delayed ? 0 : delayed->binding == "fallback" ? 4 : 1;
     if (function->arg_size() != call.parameter_count() + delayed_inputs)
       throw std::logic_error("native body disagrees with its parameter roles");
+    bounds_checks_ = layout.bounds_checks;
+    lexical_ptr_bits_ = layout.lexical_ptr_bits;
     begin(function, layout.storage, layout.bindings, layout.frame, lexical_span_layouts_.frame(layout.method));
     frame_ = &layout.frame;
     current_group_entry_ = call.here_group ? &here_entries_.at(*method.instance) : nullptr;
@@ -8233,8 +8262,8 @@ class LLVMEmission {
     b_.CreateRetVoid();
   }
 public:
-  std::pair<std::string, std::string> emit(const CheckedProgram &program, bool emit_text, bool emit_bitcode, bool bounds_checks = true) {
-    program_ = &program; bounds_checks_ = bounds_checks;
+  std::pair<std::string, std::string> emit(const CheckedProgram &program, bool emit_text, bool emit_bitcode) {
+    program_ = &program;
     const auto allocates_lexically = [](const auto &operations) {
       return std::ranges::any_of(operations, [](const auto &operation) {
         const auto &fact = operation.second;

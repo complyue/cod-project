@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-08 — Use source compiler settings in the mixed-width catalog
+
+<a id="k-lexical-catalog-settings-20261208"></a>
+**K-LEXICAL-CATALOG-SETTINGS-20261208.** The seed and checked booter run the [same nested catalog command](applications/cod-booter/workloads/lexical-catalog-settings/__main__.cod). Under `--ptr-bits 64`, the report module defaults to 32 and a nested full scope selects 64. One imported reader follows the original self-link, shared target and null field at both widths after forced movement. Refusal and stationary backing preserve the original selections. The checked command applies its shared graph and string-table budgets before traversal and uses the effective diagnostic cap for recovered findings. A library’s builtin bounds policy remains local. The focused runs check invalid settings and the independent bare-region width. The booter compiles its full object on an 8 MiB stack and links with its checked, seed-identical C providers. The self-built compiler produces and runs the 127-edge program on the same stack, returning 128. It rejects the fresh child at depth 128 with the existing diagnostic and preserves the previous object and both C provider files. The bootstrap accepts literal settings and parenthesized literals. [Compiler options](applications/cod-booter/docs/CompilerPipeline.md#command-line-and-module-defaults) · [P-884](design/DesignAuthorityRegistry.md#p-884)
+
 ## 2026-12-07 — Keep copied manifest titles in their records
 
 <a id="k-manifest-title-string-fields-20261207"></a>

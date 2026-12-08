@@ -282,6 +282,30 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: expected a region option named 'capacity_hint', 'ptr_bits', 'max_backing_size', or 'publish_hint'\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 235)
         fputs(": error: duplicate region construction option\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 238)
+        fputs(": error: write a compiler setting as 'default (value -> option_name)'\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 239)
+        fputs(": error: unknown compiler option\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 240)
+        fputs(": error: duplicate compiler option\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 241)
+        fputs(": error: this compiler option requires a supported compile-time value of its declared type\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 242)
+        fputs(": error: set graph_capacity in the command's __main__.cod or use --graph-capacity\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 243)
+        fputs(": error: set string_table_cap in the command's __main__.cod or use --string-table-cap\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 244)
+        fputs(": error: set max_diagnostics in the command's __main__.cod or use --max-diagnostics\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 245)
+        fputs(": error: ptr_bits requires 32 or 64\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 249)
+        fputs(": error: invalid value for the compiler option\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 250)
+        fputs(": error: owner here must appear once at the start of an owning full scope\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 251)
+        fputs(": error: expected 'owner here(width -> ptr_bits)'\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 252)
+        fputs(": error: owner here accepts only ptr_bits\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 246)
         fputs(": error: put intrinsic region options directly after 'region', before any explicit schema\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 247)
@@ -800,6 +824,7 @@ typedef struct {
     uint64_t graph_capacity;
     uint64_t string_limit;
     bool no_bounds_checks;
+    uint64_t lexical_ptr_bits;
 } graph_limits;
 
 static cod_native_status check_declarations(const char *source, cod_booter_diagnostic_sink *diagnostic,
@@ -809,7 +834,7 @@ static cod_native_status check_declarations(const char *source, cod_booter_diagn
     cod_native_loan destination;
     const cod_native_Path_borrow input = {(uint64_t)(uintptr_t)source, argument_owner.owner};
     const cod_native_DiagnosticDestination_borrow record = diagnostic_record(diagnostic, &destination);
-    return cod_native_check_cli_entry(&input, &record, limits.graph_capacity, limits.string_limit, limits.no_bounds_checks, &argument_owner, &destination, status);
+    return cod_native_check_cli_entry(&input, &record, limits.graph_capacity, limits.string_limit, limits.no_bounds_checks, limits.lexical_ptr_bits, &argument_owner, &destination, status);
 }
 
 static cod_native_status generate_providers(const char *source, const char *directory, cod_booter_diagnostic_sink *diagnostic,
@@ -822,7 +847,7 @@ static cod_native_status generate_providers(const char *source, const char *dire
     const cod_native_Path_borrow input = {(uint64_t)(uintptr_t)source, input_owner.owner};
     const cod_native_Path_borrow target = {(uint64_t)(uintptr_t)directory, output_owner.owner};
     const cod_native_DiagnosticDestination_borrow record = diagnostic_record(diagnostic, &destination);
-    return cod_native_providers_cli_entry(&input, &target, &record, limits.graph_capacity, limits.string_limit, limits.no_bounds_checks,
+    return cod_native_providers_cli_entry(&input, &target, &record, limits.graph_capacity, limits.string_limit, limits.no_bounds_checks, limits.lexical_ptr_bits,
                                           &input_owner, &output_owner, &destination, status);
 }
 
@@ -835,7 +860,7 @@ static cod_native_status compile(const char *source, const char *object, cod_boo
     const size_t output_size = strlen(object);
     const cod_native_text output = {(const uint8_t *)object, output_size, output_size + 1};
     const cod_native_DiagnosticDestination_borrow record = diagnostic_record(diagnostic, &destination);
-    return cod_native_compile_cli_entry(&input, &output, &record, limits.graph_capacity, limits.string_limit, limits.no_bounds_checks,
+    return cod_native_compile_cli_entry(&input, &output, &record, limits.graph_capacity, limits.string_limit, limits.no_bounds_checks, limits.lexical_ptr_bits,
                                         &argument_owner, &destination, status);
 }
 
@@ -921,7 +946,7 @@ static cod_native_status compile_hosted(const char *source, const char *object, 
     const size_t output_size = strlen(object);
     const cod_native_text output = {(const uint8_t *)object, output_size, output_size + 1};
     const cod_native_DiagnosticDestination_borrow record = diagnostic_record(diagnostic, &destination);
-    return cod_native_hosted_cli_entry(&input, &output, &target, &capture, &record, limits.graph_capacity, limits.string_limit, limits.no_bounds_checks,
+    return cod_native_hosted_cli_entry(&input, &output, &target, &capture, &record, limits.graph_capacity, limits.string_limit, limits.no_bounds_checks, limits.lexical_ptr_bits,
                                        &input_owner, &staging_owner, &capture_owner, &destination, status);
 }
 
@@ -1230,6 +1255,16 @@ int main(int argc, char **argv) {
                 fputs("cod-booter: --string-table-cap requires one positive entry count with optional K, M or B\n", stderr);
                 return 64;
             }
+        } else if (strncmp(argv[index], "--ptr-bits=", 11) == 0) {
+            fputs("cod-booter: write --ptr-bits followed by 32 or 64 as a separate argument\n", stderr);
+            return 64;
+        } else if (strcmp(argv[index], "--ptr-bits") == 0) {
+            if (limits.lexical_ptr_bits || ++index >= argc ||
+                !parse_limit(argv[index], exact, 64, &limits.lexical_ptr_bits) ||
+                (limits.lexical_ptr_bits != 32 && limits.lexical_ptr_bits != 64)) {
+                fputs("cod-booter: --ptr-bits requires one width of 32 or 64\n", stderr);
+                return 64;
+            }
         } else if (strcmp(argv[index], "--no-bounds-checks") == 0) {
             limits.no_bounds_checks = true;
         } else {
@@ -1247,11 +1282,12 @@ int main(int argc, char **argv) {
               "       cod-booter [OPTIONS] --check-declarations SOURCE\n"
               "       cod-booter [OPTIONS] --emit-c-provider SOURCE DIRECTORY\n"
               "       cod-booter [OPTIONS] --run SOURCE [NATIVE_INPUT] [-- ARGUMENTS...]\n"
-              "options: --max-diagnostics N, --graph-capacity N, --string-table-cap N, --no-bounds-checks\n", stderr);
+              "options: --max-diagnostics N, --graph-capacity N, --string-table-cap N, --ptr-bits 32|64, --no-bounds-checks\n", stderr);
         return 64;
     }
     if (!limits.graph_capacity) limits.graph_capacity = UINT64_C(2147483648);
     if (!limits.string_limit) limits.string_limit = UINT64_C(1000000);
+    if (!limits.lexical_ptr_bits) limits.lexical_ptr_bits = 32;
     cod_booter_diagnostic_sink diagnostic = {.finding_limit = limit};
     compiler_status status = 0;
     if (providers) {

@@ -111,16 +111,16 @@ export func append_block_item(nodes:ExprNodes in A, result:ParseResult in R, fir
 }
 
 export func append_block(nodes:ExprNodes in A, result:ParseResult in R, first:UInt64, past:UInt64,
-                         tail:UInt64, scoped:bool) -> void where {owner A, owner R} {
+                         tail:UInt64, scoped:bool, ptr_bits:UInt64) -> void where {owner A, owner R} {
     ref items = make NoLink {};
     if (tail != no_node()) {
         items = make LinkTo { node <- make NodeId { revision <- result.revision; index <- tail; }; };
         {};
     };
     if (scoped) {
-        append_syntax_node(nodes, result, first, past, make ScopeSyntax { items <- items; });
+        append_syntax_node(nodes, result, first, past, make ScopeSyntax { items <- items; ptr_bits <- ptr_bits; });
     } else {
-        append_syntax_node(nodes, result, first, past, make BlockSyntax { items <- items; });
+        append_syntax_node(nodes, result, first, past, make BlockSyntax { items <- items; ptr_bits <- ptr_bits; });
     };
 }
 
@@ -533,6 +533,17 @@ func append_parse_report(nodes:ExprNodes in A, result:ParseResult in R, first:UI
     if (result.exhausted) return no_node();
     result.reports <- result.reports + 1:UInt64;
     return result.root
+}
+
+# Record a finding on an already-read module without changing its root.
+export func append_module_finding(nodes:ExprNodes in A, result:ParseResult in R,
+    first:UInt64, past:UInt64, code:UInt8) -> bool where {owner A, owner R} {
+    val root <- result.root;
+    val diagnostic <- result.diagnostic;
+    val added <- append_parse_report(nodes, result, first, past, code) != no_node();
+    result.root <- root;
+    if (added) { (result.diagnostic <- diagnostic):void };
+    return added
 }
 
 export func seed_lexical_reports(tokens:const Tokens in T, nodes:ExprNodes in A,

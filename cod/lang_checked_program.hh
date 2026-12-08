@@ -578,6 +578,8 @@ struct CheckedInput {
   std::optional<size_t> adaptive_address_owner = {};
   // An array loan can carry a direct address or a locator in its actual backing.
   std::optional<size_t> adaptive_array_owner = {};
+  // The selected lexical record loan needs a locator in the caller's span.
+  std::optional<size_t> lexical_record_owner = {};
   bool lexical_array_view = false;
   bool operator==(const CheckedInput &) const = default;
 };
@@ -600,6 +602,8 @@ struct CheckedInstance {
   std::map<const Expression *, CheckedOperation> operations;
   std::set<size_t> exception_comparison_contexts;
   bool complete = false;
+  bool bounds_checks = true;
+  uint8_t lexical_ptr_bits = 32;
   bool has_deferred_actions = false;
   bool registers_supplier_defer = false;
   bool receives_group_defers = false;
@@ -860,6 +864,22 @@ struct CheckedProgram {
   bool builder_type(const Type &type) const {
     return type.kind == Type::product && schemas.at(type.identity).lexical_builder;
   }
+  bool lexical_self_record(const Type &type) const {
+    if (type.kind != Type::product) return false;
+    const auto &schema = schemas.at(type.identity);
+    if (schema.bits || schema.owner_root_schema || schema.application) return false;
+    bool self_link = false;
+    for (const auto &field : schema.fields) {
+      if (field.stores_target()) {
+        if (field.type != type) return false;
+        self_link = true;
+      } else if (!scalar_type(field.type)) {
+        return false;
+      }
+    }
+    return self_link;
+  }
+
   bool bits_payload(const Type &type) const {
     return scalar_type(type) ||
         (type.kind == Type::sum && !sums.at(type.identity).placement_sensitive()) ||

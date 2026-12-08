@@ -8,6 +8,7 @@ using "./NativeCommands.cod" {
     compact_bounds_failure, range_bounds_failure, copy_bounds_failure, store_bounds_failure, load_bounds_failure,
     bounds_words, pending_bounds, call_bounds, negate_word, sign_extend_i32, wrap_add, wrap_subtract, word_and,
 };
+using "./../syntax/ParserStorage.cod" scope_pointer_width;
 using "./../syntax/ParserStorage.cod" { SelectorSites, inspect_selector, ExprPayload { BoundedRangeExpression, SliceExpression } };
 using "./../semantics/OperandChecking.cod" {
     selector_value, bounded_range_value, slice_value, matched_slice_field, local_slice_product,
@@ -92,7 +93,7 @@ using "./../semantics/GenericBodyChecking.cod" {
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFacts;
 using "./../syntax/ParserStorage.cod" ExprPayload {
     IntegerLiteral, TypedIntegerLiteral, DecimalLiteral, EnumInteger, NameReference, Call, EmptyCall, ReturnValue, ReturnVoid, RangeLoop, Parenthesized, BooleanLiteral,
-    ModuleSelection, BulkModuleSelection, DefaultPublicSet, NumericDefaults, CallableDefinition, CallablePromise, CEntryDefinition, CProviderDeclaration,
+    ModuleSelection, BulkModuleSelection, DefaultPublicSet, NumericDefaults, CompilerDefault, CallableDefinition, CallablePromise, CEntryDefinition, CProviderDeclaration,
     HandleType, EnumDefinition, TypeSynonym,
     OwningHandleBinding, BorrowedHandleBinding,
     RecordDefinition, GenericRecordDefinition, GenericAbstractType, SumDefinition, ArrayDefinition, GenericArrayDefinition,
@@ -222,7 +223,7 @@ using "./NativeCommands.cod" {
     text_literal, text_size, text_byte, text_slice, text_contains_nul, text_allocate, text_release, region_text_create,
     create_builder, append_builder_piece,
     lexical_extent, advance_words, reference_symbol_address, borrow_word_slot, array_data,
-    lexical_span_reserve, lexical_span_address, lexical_span_release, lexical_span_anchor_words,
+    lexical_span_reserve, lexical_span_address, lexical_span_release, lexical_span_width, lexical_span_anchor_words,
     graph_acquire, graph_root, graph_width, load_u32, store_u32,
     region_reserve, region_address, region_release, region_locator, region_extent_alignment,
     current_manager, install_manager, restore_manager,
@@ -1248,8 +1249,16 @@ func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
     if (facts[argument].reception != independent_value() &&
         (lexical_record_place(state, actual) || lexical_record_projection(facts, state, actual))) {
-        plan.node <- actual;
-        plan.diagnostic <- native_unsupported();
+        if (!facts[argument].lexical_record_argument || facts[argument].owner_chain == no_node()) {
+            plan.node <- actual;
+            plan.diagnostic <- native_unsupported();
+            return
+        };
+        lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, actual);
+        if (!state.live || plan.diagnostic != 0:UInt8) return;
+        val loan_backing <- lexical_record_controller(facts, code, plan, state, actual);
+        command(code, plan, region_locator(), slot(argument), loan_backing, slot(actual), 0:UInt64);
+        prepare_call_owner(nodes, facts, code, plan, state, argument);
         return
     };
     val slice_argument <- facts[argument].kind == prepared_slice_product_argument();
@@ -1345,6 +1354,21 @@ func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
     };
 }
 
+func borrowed_backing_from_view(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
+    state:LoweringState in R, owner_site:UInt64, view:UInt64) -> UInt64
+    where {const owner F, owner C, owner P, owner R} {
+    val controller <- descriptor_load(code, plan, view, 0:UInt64);
+    if (!facts[owner_site].lexical_record_view) return controller;
+    val lexical <- new_block(plan);
+    val ready <- new_block(plan);
+    command(code, plan, branch_equal(), controller, 0:UInt64, lexical, ready);
+    position(code, plan, state, lexical);
+    emit(code, plan, copy_word(), controller, descriptor_load(code, plan, view, 2:UInt64));
+    finish_block(code, plan, state, ready);
+    position(code, plan, state, ready);
+    return controller
+}
+
 func retain_storage_address_from(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
     state:LoweringState in R, owner_site:UInt64, controller:UInt64, address:UInt64) -> void
     where {const owner F, owner C, owner P, owner R} {
@@ -1354,7 +1378,7 @@ func retain_storage_address_from(facts:const OperandFacts in F, code:NativeComma
     };
     val view <- incoming_storage_view(facts, owner_site);
     if (view == no_node()) return;
-    val selected <- descriptor_load(code, plan, view, 0:UInt64);
+    val selected <- borrowed_backing_from_view(facts, code, plan, state, owner_site, view);
     val regional <- new_block(plan);
     val ready <- new_block(plan);
     command(code, plan, branch_equal(), selected, 0:UInt64, ready, regional);
@@ -1379,7 +1403,7 @@ func resolve_storage_extent(facts:const OperandFacts in F, code:NativeCommands i
     };
     val view <- incoming_storage_view(facts, owner_site);
     if (view == no_node()) return;
-    val selected <- descriptor_load(code, plan, view, 0:UInt64);
+    val selected <- borrowed_backing_from_view(facts, code, plan, state, owner_site, view);
     val regional <- new_block(plan);
     val ready <- new_block(plan);
     command(code, plan, branch_equal(), selected, 0:UInt64, ready, regional);
@@ -1397,7 +1421,7 @@ func resolve_storage_range_from(facts:const OperandFacts in F, code:NativeComman
     val selected <- controller;
     val ready <- no_node();
     if (controller == no_node()) {
-        selected <- descriptor_load(code, plan, view, 0:UInt64);
+        selected <- borrowed_backing_from_view(facts, code, plan, state, owner_site, view);
         val regional <- new_block(plan);
         ready <- new_block(plan);
         command(code, plan, branch_equal(), selected, 0:UInt64, ready, regional);
@@ -5037,11 +5061,16 @@ func direct_record_controller(facts:const OperandFacts in F, code:NativeCommands
 }
 
 func record_place_controller(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
-    state:const LoweringState in R, at:UInt64) -> UInt64
-    where {const owner F, owner C, owner P, const owner R} {
+    state:LoweringState in R, at:UInt64) -> UInt64
+    where {const owner F, owner C, owner P, owner R} {
     val span <- lexical_record_controller(facts, code, plan, state, at);
     if (span != no_node()) return span;
-    return record_controller(facts, code, plan, state, facts[at].owner)
+    val owner_site <- facts[at].owner;
+    val view <- incoming_storage_view(facts, owner_site);
+    if (view != no_node() && facts[owner_site].lexical_record_view) {
+        return borrowed_backing_from_view(facts, code, plan, state, owner_site, view)
+    };
+    return record_controller(facts, code, plan, state, owner_site)
 }
 
 func graph_field_address(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
@@ -8351,6 +8380,13 @@ func lower_member(code:NativeCommands in C, plan:NativePlan in P, state:Lowering
     };
 }
 
+func lexical_scope_width(nodes:const ExprNodes in N, plan:const NativePlan in P, scope:UInt64)
+    -> UInt64 where {const owner N, const owner P} {
+    val width <- scope_pointer_width(nodes, scope);
+    if (width == 0:UInt64) return plan.lexical_ptr_bits;
+    return width
+}
+
 func lower_reference_record(nodes:const ExprNodes in N, names:const NameBindings in B,
     links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F,
     sites:const CompletionSites in S, code:NativeCommands in C, plan:NativePlan in P,
@@ -8373,9 +8409,11 @@ func lower_reference_record(nodes:const ExprNodes in N, names:const NameBindings
         if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
         locator <- new_slot(plan);
         extent <- new_slot(plan);
-        emit(code, plan, word_constant(), extent, size32);
+        val narrow <- lexical_scope_width(nodes, plan, owner_site) == 32:UInt64;
+        emit(code, plan, word_constant(), extent, if (narrow) { size32 } else { size64 });
         val anchor <- span_anchor(code, plan, state, facts, owner_site);
-        reserve_span_extent(code, plan, state, locator, anchor, extent, align32, syntax_first(nodes, state.syntax_used, at));
+        val alignment <- if (narrow) { align32 } else { align64 };
+        reserve_span_extent(code, plan, state, locator, anchor, extent, alignment, syntax_first(nodes, state.syntax_used, at));
         command(code, plan, region_address(), slot(at), controller, locator, extent)
     } else { if (controller == no_node()) {
         emit(code, plan, allocate_words(), slot(at), words)
@@ -10143,6 +10181,7 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 (ModuleSelection) -> { return; };
                 DefaultPublicSet -> { return; };
                 NumericDefaults -> { return; };
+                CompilerDefault -> { return; };
                 BulkModuleSelection -> { return; };
                 (CallableDefinition) -> { return; };
                 CallablePromise -> { return };
@@ -11303,8 +11342,8 @@ func drain_scope(nodes:const ExprNodes in N, names:const NameBindings in B, link
     }
 }
 
-func begin_lexical_owner(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
-    state:const LoweringState in R, scope:UInt64) -> void where {const owner F, owner C, owner P, const owner R} {
+func begin_lexical_owner(nodes:const ExprNodes in N, facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
+    state:const LoweringState in R, scope:UInt64) -> void where {const owner N, const owner F, owner C, owner P, const owner R} {
     val chain <- facts[scope].owner_chain;
     if (chain != no_node() &&
         (facts[scope].owner_requirement == ManagedAllocator || facts[scope].owner_requirement == LexicalAllocator)) {
@@ -11315,6 +11354,10 @@ func begin_lexical_owner(facts:const OperandFacts in F, code:NativeCommands in C
             emit(code, plan, word_constant(), zero, 0:UInt64);
             for (word in 0:UInt64 .. lexical_span_anchor_words()) {
                 emit(code, plan, store_target(), descriptor_word(code, plan, slot(chain), word), zero)
+            };
+            val width <- lexical_scope_width(nodes, plan, scope);
+            if (width != 32:UInt64) {
+                emit(code, plan, lexical_span_width(), slot(chain), width)
             }
         } else { emit(code, plan, word_constant(), slot(chain), 0:UInt64) }
     };
@@ -11392,7 +11435,7 @@ func lower_full_scope(nodes:const ExprNodes in N, names:const NameBindings in B,
     open_effect_scope(code, plan, state, scope);
     initialize_defer_scope(names, sites, code, plan, state, scope);
     initialize_guarded_locals(names, code, plan, scope);
-    begin_lexical_owner(facts, code, plan, state, scope);
+    begin_lexical_owner(nodes, facts, code, plan, state, scope);
     lower_list(nodes, names, links, interfaces, facts, sites, code, plan, state, scope, BlockSequence, destination, false);
     if (plan.diagnostic != 0:UInt8) return;
     val normal <- state.live || state.local_return;
@@ -12123,7 +12166,7 @@ func lower_activation(nodes:const ExprNodes in N, tree:const ParseResult in T, n
     open_effect_scope(code, plan, state, scope);
     initialize_defer_scope(names, sites, code, plan, state, scope);
     initialize_guarded_locals(names, code, plan, scope);
-    begin_lexical_owner(facts, code, plan, state, scope);
+    begin_lexical_owner(nodes, facts, code, plan, state, scope);
     if (module_scope) {
         if (program && initializer_used != 0:UInt64) {
             val outcome <- new_slot(plan);
@@ -12839,6 +12882,7 @@ func lower_generic_units(bodies:const GenericObjectBodies in G, operations:const
     where {owner G, owner C, owner P, owner R} {
     ref plan = make NativePlan {
         no_bounds_checks <- ordinary.no_bounds_checks;
+        lexical_ptr_bits <- ordinary.lexical_ptr_bits;
         split_startup <- false; startup_frame_words <- 0:UInt64;
         retains_startup <- false; startup_functions <- 0:UInt64;
         here_outcomes <- false; actor_outcomes <- false; exception_names <- 0:UInt64; used <- ordinary.used; functions <- 1:UInt64; function_base <- 0:UInt64;
