@@ -3789,6 +3789,14 @@ proc plan_opened_workspace(source:const SourceBytes in S,
     return result;
 }
 
+proc plan_visit_workspace(handle opened:SourceRevision in S, handle diagnostic:DiagnosticDestination in D,
+    workspaces:VisitWorkspacePlans in F, purpose:GraphPurpose) -> CompilerStatus
+    where {const owner S, owner D, owner F} {
+    return with_source(opened) (source, lines) => {
+        continue plan_opened_workspace(source, diagnostic, workspaces, purpose)
+    }
+}
+
 symbol @followDependency:proc(UInt64) -> UInt8;
 
 # A private edge result. It blocks selection without consuming a diagnostic slot.
@@ -4226,9 +4234,7 @@ proc visit_open_revision(handle opened:SourceRevision in S,
         };
         source_size <- 0:UInt64;
     });
-    val planned <- with_source(opened) (source, lines) => {
-        continue plan_opened_workspace(source, diagnostic, workspaces, purpose);
-    };
+    val planned <- plan_visit_workspace(opened, diagnostic, workspaces, purpose);
     if (planned != Complete) return planned;
 
     val allocating <- true;
@@ -4540,9 +4546,7 @@ export proc prepare_command_read(handle input:Path in A, handle opened:SourceRev
         report_source_open_error(diagnostic, prepared);
         return SourceOpenFailed
     };
-    return with_source(opened) (source, lines) => {
-        continue plan_opened_workspace(source, diagnostic, workspaces, purpose)
-    }
+    return plan_visit_workspace(opened, diagnostic, workspaces, purpose)
 }
 
 func classify_command_entry(key:const SourceBytes in K) -> CompilerStatus where {const owner K} {
@@ -4612,6 +4616,46 @@ export proc compile_graph(handle opened:SourceRevision in S, handle canonical:Pa
     }
 }
 
+# Release path preparation's temporaries before descending into the child.
+proc prepare_child_path(handle entry:PathOwner in A, handle importing:SourceRevision in S,
+    handle diagnostic:DiagnosticDestination in D, handle owner_path:PathOwner in H, kind:ModulePathKind,
+    edges:DependencyEdges in F, decoded:const SourceBytes in F, edge:UInt64, first:UInt64, past:UInt64,
+    import_first:UInt64, import_past:UInt64, strings:StringTable in G, packages:PackageInputs in G,
+    run:DiagnosticRuns in G) -> UInt8
+    where {const owner A, const owner S, owner D, owner H, owner F, owner G} {
+    if (kind == SourceRelative) {
+        if (!prepare_relative_module(owner_path, strings.bytes, import_first, import_past,
+            decoded, first, past)) return 1:UInt8
+    } else {
+        ref request = make PackageEdge {
+            first <- edges[edge].first; past <- edges[edge].past;
+            spelling_first <- first; spelling_past <- past;
+            importer_first <- import_first; importer_past <- import_past;
+        };
+        const val previous_input_failure <- run[0:UInt64].package_input_failure;
+        val prepared <- if (kind == InvalidPath) {
+            report_package_issue(importing, diagnostic, InvalidModulePath, 0:UInt64, strings.bytes, decoded, request, run)
+        } else {
+            prepare_logical_dependency(entry, importing, diagnostic, owner_path, decoded, request,
+                strings, packages, run)
+        };
+        if (prepared != 0:UInt8) {
+            if (prepared == package_issue()) {
+                if (kind != InvalidPath && previous_input_failure != no_node()) {
+                    if (previous_input_failure >= run[0:UInt64].retained) return package_delivery_failure();
+                    (edges[edge].finding <- previous_input_failure):void
+                } else {
+                    if (run[0:UInt64].retained == 0:UInt64) return package_delivery_failure();
+                    edges[edge].finding <- run[0:UInt64].retained - 1:UInt64;
+                    (edges[edge].owns_finding <- true):void
+                }
+            };
+            return prepared
+        }
+    };
+    return 0:UInt8
+}
+
 proc visit_child(handle entry:PathOwner in A,
                  handle importing:SourceRevision in S,
                  handle diagnostic:DiagnosticDestination in D, purpose:GraphPurpose, no_bounds_checks:bool, lexical_ptr_bits:UInt64,
@@ -4631,36 +4675,9 @@ proc visit_child(handle entry:PathOwner in A,
         own handle owner_path:PathOwner <- make own handle PathOwner();
         val kind <- classify_module_path(decoded, first, past);
         if (kind != InvalidPath && entry_target(decoded, first, past)) return 22:UInt8;
-        if (kind == SourceRelative) {
-            if (!prepare_relative_module(owner_path, strings.bytes, import_first, import_past,
-                decoded, first, past)) return 1:UInt8
-        } else {
-            ref request = make PackageEdge {
-                first <- edges[edge].first; past <- edges[edge].past;
-                spelling_first <- first; spelling_past <- past;
-                importer_first <- import_first; importer_past <- import_past;
-            };
-            const val previous_input_failure <- run[0:UInt64].package_input_failure;
-            val prepared <- if (kind == InvalidPath) {
-                report_package_issue(importing, diagnostic, InvalidModulePath, 0:UInt64, strings.bytes, decoded, request, run)
-            } else {
-                prepare_logical_dependency(entry, importing, diagnostic, owner_path, decoded, request,
-                    strings, packages, run)
-            };
-            if (prepared != 0:UInt8) {
-                if (prepared == package_issue()) {
-                    if (kind != InvalidPath && previous_input_failure != no_node()) {
-                        if (previous_input_failure >= run[0:UInt64].retained) return package_delivery_failure();
-                        (edges[edge].finding <- previous_input_failure):void
-                    } else {
-                        if (run[0:UInt64].retained == 0:UInt64) return package_delivery_failure();
-                        edges[edge].finding <- run[0:UInt64].retained - 1:UInt64;
-                        (edges[edge].owns_finding <- true):void
-                    }
-                };
-                return prepared
-            }
-        };
+        val prepared <- prepare_child_path(entry, importing, diagnostic, owner_path, kind, edges, decoded,
+            edge, first, past, import_first, import_past, strings, packages, run);
+        if (prepared != 0:UInt8) return prepared;
         ref match_key = make KeyLookup {
             id <- no_visit(); canonical <- no_string(); first <- 0:UInt64; past <- 0:UInt64;
             miss_hash <- 0:UInt64; miss_bucket <- 0:UInt64
