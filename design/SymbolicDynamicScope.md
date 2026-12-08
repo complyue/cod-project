@@ -1,10 +1,12 @@
 # CoD symbols, dynamic scope and callable kinds
 
-Design revision: 316 · Recorded: 2026-12-06 · Phase: language/application co-design.
+Design revision: 317 · Recorded: 2026-12-08 · Phase: language/application co-design.
 
 ## Design authority
 
-R316 adds the middle dot to [symbolic operator tokens](#symbolic-operator-tokens) for [typed function composition](#function-composition). P-700/P-701 **continue** for source spans and maximal runs. The archive’s report lookup and reporting action exercise the same compiler-generated mapper. [User decision](../CHANGELOG.md#h-functional-composition-20261207)
+R317 **continues** [P-883](DesignAuthorityRegistry.md#p-883) for the archive’s middle-dot spelling, operand order, intermediate type and callable lifetime. A shared call entry may use the two selected functions. [Revised implementation scope](../CHANGELOG.md#h-library-actions-and-external-grammar-20261208)
+
+R316 adds the middle dot to [symbolic operator tokens](#symbolic-operator-tokens) for [typed function composition](#function-composition). P-700/P-701 **continue** for source spans and maximal runs. The archive’s report lookup and reporting action exercise the same typed mapper. [User decision](../CHANGELOG.md#h-functional-composition-20261207)
 
 R315 **continues** r314/[P-880](DesignAuthorityRegistry.md#p-880) and P-738/P-739. [Call-path binding checks](#call-path-binding-checks) distinguish requirements carried by an intermediate function or procedure from the binding evidence checked at each entry. [Clarification](../CHANGELOG.md#k-effect-propagation-at-entry-20261206)
 
@@ -2387,7 +2389,7 @@ Write `n <- -1` to store negative one, `! !flag` or `not not flag` to negate twi
 
 The `cod/lang` vocabulary supplies `(·)` for functional composition. For selected unary functions `f : A → B` and `g : B → C`, `g · f` produces a callable from A to C. Prepare the operand selections once in written order. Applying the composition calls f once with the actual argument, then calls g once with its normal result. If preparing an operand or calling f exits abruptly, the subsequent work follows ordinary abrupt-completion rules. Keep ordinary argument and result types, effects, checked departures, borrowing and access at each call. A same-width representation cannot satisfy a different branded intermediate type. Parentheses in the archive example make the composition’s extent explicit. Operator grouping belongs to the [selected vocabulary](JuliaPackagePortability.md#operator-grouping-belongs-to-the-selected-vocabulary).
 
-The compiler derives the concrete composition type and its call implementation from the two checked selections. The UTF-8 spelling `·` occupies one operator position and two source bytes. Both `g·f` and `g · f` select the same operator. The archive writes `(shelf_for_batch · filing_batch)(id)` to locate an issued report. The same expression for the mapper can be bound as a function or supplied to `<$>` to compute the shelf when a new report is issued. With statically selected capture-free functions the generated implementation can call both directly and needs no receiver allocation. A use that retains a receiver remains subject to that receiver’s callable kind and actual-owner lifetime. The archive’s two named functions are sufficient to establish the capture-free case. [Function and functor values](CallableStorageAndHereAccess.md#function-value-and-functor-value) · [Archive source](../applications/monad/shipping.cod)
+The result’s callable type follows from the two checked selections. A static description of the selected functions and their order can drive a shared call entry. The UTF-8 spelling `·` occupies one operator position and two source bytes. Both `g·f` and `g · f` select the same operator. The archive writes `(shelf_for_batch · filing_batch)(id)` to locate an issued report. The same expression for the mapper can be bound as a function or supplied to `<$>` to compute the shelf when a new report is issued. With statically selected capture-free functions the implementation can call both directly and needs no receiver allocation. A use that retains a receiver remains subject to that receiver’s callable kind and actual-owner lifetime. The archive’s two named functions are sufficient to establish the capture-free case. [Function and functor values](CallableStorageAndHereAccess.md#function-value-and-functor-value) · [Archive source](../applications/monad/shipping.cod)
 
 ### Augmented transfer
 
