@@ -670,6 +670,7 @@ struct MirroredSliceConstraint {
   unsigned supplied;
   bool stop_inclusive;
   std::array<std::optional<Type>, 3> fields{};
+  bool operator==(const MirroredSliceConstraint &) const = default;
 
   bool refines(const MirroredSliceConstraint &other) const {
     if (supplied != other.supplied || stop_inclusive != other.stop_inclusive) return false;
