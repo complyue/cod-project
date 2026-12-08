@@ -4,6 +4,12 @@
 
 # Memory Management at the Right Granularity — Coarse-Grained Ownership Tracking
 
+## Abstract
+
+How can a type system permit a computation to use several lifetimes while allowing an entire object graph to be reclaimed at once? CoD ties each regional reference to its actual owner. A callable can borrow from several owners, update an existing target, and specify which owner supports its returned reference. An owner can then retire all its storage at one release point. We examine two consequences that need different evidence. The lifetime rule determines which references remain valid after growth, transfer or replacement. The physical allocation policy determines whether grouping by retirement time leaves usable contiguous space. A worked allocation trace demonstrates a possible gain, and retaining a large region for a small surviving result demonstrates its cost.
+
+## Start with the events that end a lifetime
+
 A railway service runs through many timetable revisions. The engineer importing a revision knows when the decoded records can go away. The routing engineer knows when a search frontier can go away. The client decides how long to keep an itinerary. Those are three useful answers to “when can we reclaim this memory?” Each answer can cover thousands of allocations.
 
 CoD lets an operation work across several such lifetimes. A region groups objects under one release responsibility. Every regional `ref` is bounded by its actual owner. The compiler must reject an escape or use that would let a `ref` outlive that owner. Holding a `ref` grants access during the owner's lifetime and gives its holder no authority to extend that lifetime. A call can read one owner's data, write another's and return a view of the result. This gives the application a choice about where to construct data that will survive. An allocator that places by owner can keep persistent catalog entries out of the span the importer will soon need back. The acquisition order alone says little about when the program will release each owner.
@@ -11,8 +17,6 @@ CoD lets an operation work across several such lifetimes. A region groups object
 This paper makes two claims with different evidence. The ownership rules let a program retire a graph without scheduling a separate release for each node. The resulting placement **can** make a large contiguous buffer available to a long-running process. We give an exact allocation trace for the second claim, a case where grouping wastes space, and an experiment for finding out which outcome a real service gets.
 
 In the production language design, a swarm gives this model another level. The main process owns the swarm. A child go process borrows it and may receive a region declared within it. The same live swarm releases that region, including all the storage for its graph. Handing the region binding to the child changes who can use it while preserving the identity responsible for its release. [Swarm ownership and region release](../design/ActorChannels.md#swarm-ownership-and-region-release)
-
-## Start with the events that end a lifetime
 
 Consider one import followed by many searches with overlapping lifetimes. Each search reads a specific timetable revision. Its caller wants an itinerary after the frontier has been discarded. The application can give the following groups distinct actual owners.
 
@@ -115,6 +119,12 @@ Two route edges in revision A can point at the same station. Both views stay val
 
 These distinctions allow a library to hide its graph layout while its caller can still tell which result survives. [Local same-region transfer](../design/RegionalOwnership.md#local-view-validity-after-ownership-transfer) · [Consuming replacement](../design/RegionalAndLexicalStorageRefactor.md#explicit-resize-consumes-and-replaces-the-region)
 
+### What a saved fare action must retain
+
+Run the fare helper as the last step of a saved search. It returns a reference to the caller’s result cell. At that point both the frontier cell and the result cell contain 80. Retiring the frontier distinguishes a receiver that kept the selected result from one that kept the candidate. A correct composition preserves the result owner and its original selection through forwarding. The receiver may live in a separate plan owner and take all three live roles as invocation arguments. Storing a cross-owner edge in the plan would violate the graph contract.
+
+If the result region grows, its base can change while its original byte offset still identifies the same cell. If the caller replaces and releases the region, equal offsets in the replacement confer no right to that cell. An image-local type entry can tell a reader how to interpret an abstract action field. The liveness of the actual result owner comes from the invocation. Returning an independent fare value is a different service contract, observable by changing the result cell after the search. [Action receiver and image-local types](../applications/monad/protocol.md#image-local-type-references-across-two-cfe-executables)
+
 ## What a future checker and editor should explain
 
 When replacement occurs on one branch, a later use of the old view needs its owner to survive on every path reaching that use. A deferred action needs the same evidence when it actually runs. An editor can explain a rejection by showing the binding that selected the owner, the operation that ended it and the subsequent attempt to read. A developer can then decide whether the action requires the old revision, an independent copy, or a fresh lookup in the current revision.
@@ -126,3 +136,9 @@ Replay the same sequence of imports, searches, overlapping readers and buffer re
 Record total reusable bytes **and** the largest aligned span usable by the requesting allocator just before each large request. Count failed requests and successful fallbacks. Also measure capacity held by explicitly live regions after the application stops using part of their contents, peak reserved and committed memory, resident set size and allocation/retirement latency over repeated revisions. At the application level, count the independent release decisions a feature actually requires. Thousands of graph nodes may add allocation work while adding only one decision about when their workspace retires.
 
 The two layouts in the table can be reproduced by marking one cell per MB, assigning each cell its actual region, releasing the specified workspace owners as whole units, and counting adjacent free cells. That calculation checks the example's geometry. Evidence for a production CoD benefit must also show that the backing allocator honors the grouping, that the domain's retention events recur in real traces, and that fragmentation relief is worth any extra space held by long-lived owners.
+
+## Conclusion
+
+The useful unit of reclamation is a set of objects whose users can identify a common retirement event. Expressing that event through an owner lets the checker follow a reference across calls and backing growth and reject its use after the actual owner ends. Selecting the destination owner of a result gives the caller control over how much data must survive the operation.
+
+The storage benefit depends on how closely allocation groups follow those lifetimes and how the allocator reuses the released extents. Grouping can produce a large usable span, or keep mostly unused storage alive. A performance evaluation must therefore report both the capacity retained by live owners and the largest span the next request can use.

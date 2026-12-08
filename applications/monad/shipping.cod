@@ -1,5 +1,6 @@
 # Proposed CoD source. The ordinary CoD executable starts at __main__.cod.
-using "cod/lang" { (·), (>>=), (<$>), (<&>), (<|>) };
+using "cod/lang" { (·), (<$>) };
+using "./surface/monad.cod" { (>>=), (<&>), (<|>), pure, join };
 using symbol "std:io" @print;
 using "./shipping_types.cod" { Quote, BookingOutcome, ReportId, FilingBatch, ArchiveShelf };
 using "./freight.cod" { QuoteUnavailable, var @tariff, var @stock, var @approval };
@@ -13,6 +14,32 @@ proc shipment(request:const QuoteRequest in O, limit:const BookingLimit in O, re
     action book:[Quote -> BookingOutcome] from (@print) in O = limit
     action workflow = request >>= book >>= report
     return workflow
+}
+
+# A low quote can use the already issued report. A higher quote needs a new filing.
+data FilingForQuote[owner O] {
+    ceiling:Quote,
+    action issued:[-> ReportId] in O,
+    action issue:[-> ReportId] from (@report_base, @print) in O,
+}
+
+proc const FilingForQuote.(())(quote:Quote)
+    -> action[-> ReportId] from (@report_base, @print) in O {
+    if (quote:UInt64 <= self.ceiling:UInt64) { return self.issued }
+    return self.issue
+}
+
+proc filing_for_quote(request:const QuoteRequest in O, price_limit:Quote, issued_id:ReportId,
+                      action new_filing:[-> ReportId] from (@report_base, @print) in O)
+    -> action[-> ReportId] throwing QuoteUnavailable from (@tariff, @print, @report_base) in O
+    where {owner O} {
+    ref policy = make FilingForQuote in O {
+        ceiling <- price_limit
+        issued = pure(issued_id)
+        issue = new_filing
+    }
+    action select = request >>= policy
+    return join(select)
 }
 
 proc revise_limit(limit:BookingLimit in O, amount:UInt64) where {const owner O} {

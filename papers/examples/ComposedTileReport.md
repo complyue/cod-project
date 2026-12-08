@@ -448,6 +448,8 @@ label without changing the operation interface.
 
 <a id="haskell-with-mtl"></a>
 
+For the action-library comparison, keep the application's scope order fixed across a translation. Two stages with the same incoming camera, gain and reporting requirements can commit different batches at the same final camera state. Checking both ordered journals detects the difference. [Two publication scopes](../MarginalCostOfComposition.md#compose-the-inspection-retry-and-publication)
+
 ## Three StateT layers and five WriterT layers
 
 Read the concrete stack from outside in. The five strict writers are defects, samples,

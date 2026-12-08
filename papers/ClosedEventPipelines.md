@@ -4,16 +4,7 @@
 
 ## Abstract
 
-A booking service reaches the first affordable seat while its route and seat cursors are open. A normal reply of `false` ends this route's seat traversal and lets the next route open. A nonlocal `return` from the receiving body exits the booking procedure through both cursor cleanups.
-What should a higher-kinded transformer signature tell a library author who wants to reuse that
-search with a different inventory source? We compare two choices. One abstracts over the family
-that carries the offered items. The other makes the source's normal feedback visible in that
-family. Both can type the composition of route expansion and price filtering. Only the second
-exposes the difference between a route that expects void feedback and a seat source that expects a
-Boolean. Even a correctly typed filter can answer the seat source incorrectly or open a cursor it
-never needs. We derive the missing behavioral obligations from explicit CoD loops and trace which
-ones a future type language could check at an adapter boundary. An open fare policy then lets
-the application change both the route source and the terminal without rewriting either stage. Building on the [retention paper](ComposingAcrossLifetimes.md#what-agreement-during-a-drive-means), we use a delayed audit to locate the boundary of a closed event pipeline. This is the closed-pipeline contribution to [Event Processing Systems](../design/EventProcessingSystems.md).
+Which parts of a synchronous traversal belong in the type of a pipeline stage? We compare two higher-kinded signatures. One abstracts over the family that carries the items. The other also exposes the reply expected by the producer for each offer. The latter lets a checker distinguish a traversal that requires Boolean feedback from one that expects none. Both signatures leave behavioral choices to the stage implementation, including what reply to give for a filtered item. We compare factored stages with explicit loops, observing each offer, its reply, nonlocal return and cleanup. The comparison identifies the guarantees a caller needs to substitute one implementation for another, and the point at which asynchronous delivery ends the synchronous protocol.
 
 ## Two ways to type a transformer
 
@@ -319,6 +310,12 @@ false for the rejected 120 makes the service miss A's affordable seat. A differe
 can cache the first 80, enumerate B and eventually return the cached fare. A caller comparing
 only the final number will accept that implementation even though it made an extra inventory call.
 
+### What action sequencing preserves in the seat search
+
+The shared action operator can pass a normally returned Boolean to its next receiver. Who consumes that Boolean matters. On route A the filter rejects 120 and replies true to obtain the first 80. If the terminal replies false there, the seat source for A stops and the outer route traversal still opens B. If the terminal returns outward at the same 80, the seat source receives no Boolean, both active cursors close in order and B never opens. Those executions can declare exactly the same incoming effects.
+
+A plan may store the fare predicate and reuse it across searches. Each drive supplies the live terminal and its return destination. To prove the regional plan equivalent on this fixture, pair the successive offers, the recipient of each reply and each cursor close. A step that merely runs the next action on a false value fails at the first 80 if it continues A. Saving the drive’s terminal for the next search would outlive the supplying activation. The booking author can reuse the library’s sequencing and still rely on the traversal implementation for these two obligations. [Shared action operator](../applications/monad/protocol.md#composition) · [Three continuation traces](#three-continuations-at-the-first-acceptable-seat)
+
 ## Where a closed event pipeline ends
 
 Here *closed* describes a drive in which source, stages and terminal participate in one live chain of calls. The definition applies once the application supplies the endpoints. Earlier, an author could prepare `fares_for() |> affordable(100u64)` with both ends open. A region-owned version could survive its builder and serve several drives. Each drive still gets its own cursors, callbacks and control destinations. The choice to quote a ceiling, retain a particular tariff, or read the current caller's tariff is an independent part of the policy. This application uses a quoted ceiling of 100. [Three binding contracts](ComposingAcrossLifetimes.md#one-mutation-three-answers)
@@ -411,3 +408,9 @@ family admitted as `F`. Candidate B moves the normal reply obligation into the t
 connection and leaves the stage's interpretation of that reply to the library. A proposal for
 more expressive types can be judged by which pair of filters, caps or merges it can distinguish
 and what the caller can consequently rely on.
+
+## Conclusion
+
+A reply type belongs in the stage interface when a producer uses the reply to decide whether to offer another item. Making that type explicit lets an adapter reject an incompatible connection. Two well-typed filters can still send different Boolean replies for a rejected item. Equivalence therefore requires agreement on the reply reaching each active offer, the destination of any outward exit and the order of cleanup. Equal output sequences alone do not establish it.
+
+The synchronous interface has a precise endpoint. Once an offer is admitted for later processing and its supplier returns, the later consumer needs a new delivery protocol. A higher-kinded signature can describe both endpoints while keeping their distinct control obligations visible.

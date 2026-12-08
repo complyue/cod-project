@@ -1,11 +1,12 @@
 using "./../shipping_types.cod" { BookingOutcome, ReportId };
-using "./../audit.cod" { record_booking, consult_supervisor };
+using symbol "std:io" @print;
+using "./../audit.cod" { record_booking, consult_supervisor, var @report_base, var @on_duty };
 
 export data ReportRequest { order_id:UInt64 }
 export data Supervisor { team:UInt64 }
 
-proc const ReportRequest.(())(outcome:BookingOutcome) -> ReportId {
+proc const ReportRequest.(())(outcome:BookingOutcome) -> ReportId from (@report_base, @print) {
     return record_booking(self.order_id, outcome)
 }
 
-proc const Supervisor.(())() -> bool { return consult_supervisor(self.team) }
+proc const Supervisor.(())() -> bool from (@on_duty, @print) { return consult_supervisor(self.team) }

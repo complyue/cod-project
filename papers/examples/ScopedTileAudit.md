@@ -293,7 +293,7 @@ might value the built-in modes even when its complete audit harness is longer.
 
 ## Where is the saving?
 
-Compare the same decisions in each program, including the integration and observer.
+Compare the same decisions in each program, including the integration and observer. A reusable action that calls the audit operation can declare the same incoming symbol in both runs. The code that installs and invokes the operation still determines whether the write reaches the saved or the current destination. An observer at the two destinations distinguishes those rules even when both calls return the same value. [Action invocation contract](../../applications/monad/protocol.md#the-invocation-contract)
 
 | Responsibility | CoD | mtl | effectful, dynamic `Flag` |
 | --- | --- | --- | --- |

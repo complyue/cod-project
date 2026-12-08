@@ -1,8 +1,10 @@
 # Function values, here callables and declared place aliases
 
-Design revision: 137 · Recorded: 2026-11-25 · Status: scoped callable contract; implementation boundaries recorded separately.
+Design revision: 138 · Recorded: 2026-12-08 · Status: scoped callable contract; implementation boundaries recorded separately.
 
 ## Design authority
+
+R138 adds the [typed action field](#typed-action-fields) under [P-882](DesignAuthorityRegistry.md#p-882). R137 is **continued** for lexical callable views, synchronous `here` and the lifetime of the original receiver. The shipment retains its receivers across its factory return. [User decision](../CHANGELOG.md#h-library-actions-and-external-grammar-20261208)
 
 At r137 [D-18](DesignAuthorityRegistry.md#d-18) adopts [D-10’s family replay rule](SymbolicDynamicScope.md#family-wide-effect-requirements-before-20) for symbolic handler activation. The [project user’s decision](../CHANGELOG.md#h-perform-family-capture-20261125) sets the capture and restoration scope. Function and functor values, synchronous here calls and the restriction on ordinary proc storage continue.
 
@@ -39,6 +41,14 @@ A regional aggregate or array cannot evade this boundary by embedding a callable
 A definition-installed symbolic procedure has an internal scoped replay record. Its lifetime is checked through restoration. Module scope is a full lexical scope. A regional semantic graph may describe a definition without storing a callable value.
 
 Acceptance rejects regional storage through nested and generic carriers as well as direct fields. Lexical function holders can receive independent selections. A here value can only be invoked or forwarded synchronously.
+
+### Typed action fields
+
+`action[-> A] throwing X from F in O` denotes a computation in the role of Haskell’s `m a`. A lexical action view borrows the selected receiver in O. A typed action field in a backed product stores a same-owner edge to that receiver and enough evidence to interpret its declared call. Initializing the field selects the original target once. Reading it creates a fresh lexical view. The receiver survives a backing move through its owner-relative edge. Each invocation uses the current bindings for F and the declared checked ceiling X. Ordinary function views, functor views and live `here` activations retain their lexical storage rules. [Shipment protocol](../applications/monad/protocol.md#what-is-fixed-by-in-o)
+
+The library checks the two action fields of `data (>>=)` against their declared views. Its ordinary call method has the checked ceiling `throwing X1 | X2` and the incoming requirement `from F1 | F2`. The two sets have distinct kinds. The union preserves checked subtype coverage and canonical symbol identity through aliases. A wider declared view keeps its promise, and the existing handler and local-supply rules apply. The factory’s own construction effects and failures occur when it prepares the composite. Invoking it later runs its methods in the caller’s current context. [Shared operator and independent authors](../applications/monad/protocol.md#one-library-for-independently-authored-actions)
+
+At the shipment field initializer, `issued = pure(issued_id)` means `issued = make pure[ReportId](issued_id) in O`. The field supplies O and construction requires allocation authority there. Select the ordinary one-argument constructor, reserve the fixed receiver, evaluate the argument once, and bind the field when the receiver is ready. A reservation failure skips argument evaluation. An escaping initializer failure leaves the enclosing construction unpublished. Calling the field later uses the receiver’s niladic call method. This library type coexists with the named pure-function declaration. The saved report ID is an independent scalar under ordinary transfer rules. [Library and field construction](../applications/monad/protocol.md#a-quote-selects-its-continuation)
 
 ## Copying, moving and graph transfer
 
