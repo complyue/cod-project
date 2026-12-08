@@ -4266,10 +4266,10 @@ proc visit_read_revision(handle opened:SourceRevision in S, handle entry:PathOwn
     const val no_bounds_checks:bool, const val lexical_ptr_bits:UInt64, builtin_spellings:const SourceBytes in B,
     builtins:const ModuleExports in B, strings:StringTable in G, index:ModuleIndex in G, packages:PackageInputs in G,
     published:ModulePublications in G, objects:ObjectPublications in G, nodes:ExprNodes in N,
-    result:const FrontendResult in N, const val source_ready:bool, settings:const CompilerSettings in N,
-    workspaces:const VisitWorkspacePlans in N, id:VisitId, const val key_first:UInt64, const val key_past:UInt64,
+    result:const FrontendResult in P, const val source_ready:bool, settings:const CompilerSettings in V,
+    workspaces:const VisitWorkspacePlans in W, id:VisitId, const val key_first:UInt64, const val key_past:UInt64,
     depth:UInt64, failure:VisitFailure in R, target:ABITypeLayouts in G, run:DiagnosticRuns in G)
-    -> CompilerStatus where {const owner S, const owner A, owner D, const owner B, owner N, owner G, owner R} {
+    -> CompilerStatus where {const owner S, const owner A, owner D, const owner B, owner N, const owner P, const owner V, const owner W, owner G, owner R} {
     val allocating <- true;
     try {
         ref edges = make DependencyEdges(workspaces[0:UInt64].plan.source.dependency_capacity, make DependencyEdge {
@@ -4569,11 +4569,11 @@ export proc read_command(handle opened:SourceRevision in S, handle canonical:Pat
 export proc compile_graph(handle opened:SourceRevision in S, handle canonical:PathOwner in A,
     handle diagnostic:DiagnosticDestination in D, purpose:GraphPurpose,
     no_bounds_checks:bool, lexical_ptr_bits:UInt64, builtin_spellings:const SourceBytes in B,
-    builtins:const ModuleExports in B, nodes:ExprNodes in F, result:const FrontendResult in F, ready:bool,
-    settings:const CompilerSettings in F, workspaces:const VisitWorkspacePlans in F, strings:StringTable in G,
+    builtins:const ModuleExports in B, nodes:ExprNodes in F, result:const FrontendResult in P, ready:bool,
+    settings:const CompilerSettings in V, workspaces:const VisitWorkspacePlans in W, strings:StringTable in G,
     index:ModuleIndex in G, packages:PackageInputs in G, published:ModulePublications in G, objects:ObjectPublications in G,
     run:DiagnosticRuns in G)
-    -> CompilerStatus where {const owner S, const owner A, owner D, const owner B, owner F, owner G} {
+    -> CompilerStatus where {const owner S, const owner A, owner D, const owner B, owner F, const owner P, const owner V, const owner W, owner G} {
     ref key = make KeyLookup {
         id <- no_visit(); canonical <- no_string(); first <- 0:UInt64; past <- 0:UInt64;
         miss_hash <- 0:UInt64; miss_bucket <- 0:UInt64

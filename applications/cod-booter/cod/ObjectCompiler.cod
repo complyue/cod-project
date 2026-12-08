@@ -283,10 +283,10 @@ proc traverse_graph(handle opened:SourceRevision in S, handle canonical:PathOwne
     handle diagnostic:DiagnosticDestination in D, purpose:GraphPurpose,
     no_bounds_checks:bool, lexical_ptr_bits:UInt64,
     builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B, nodes:ExprNodes in F,
-    result:const FrontendResult in F, ready:bool, settings:const CompilerSettings in F,
-    workspaces:const VisitWorkspacePlans in F, strings:StringTable in G, index:ModuleIndex in G,
+    result:const FrontendResult in P, ready:bool, settings:const CompilerSettings in V,
+    workspaces:const VisitWorkspacePlans in W, strings:StringTable in G, index:ModuleIndex in G,
     packages:PackageInputs in G, published:ModulePublications in G, objects:ObjectPublications in G)
-    -> CompilerStatus where {const owner S, const owner A, owner D, const owner B, owner F, owner G} {
+    -> CompilerStatus where {const owner S, const owner A, owner D, const owner B, owner F, const owner P, const owner V, const owner W, owner G} {
     ref run = make DiagnosticRuns(1:UInt64, make DiagnosticRun {
         limit <- settings.max_diagnostics; retained <- 0:UInt64; package_input_failure <- no_node(); outstanding <- false
     }) in G;
