@@ -300,6 +300,12 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: ptr_bits requires 32 or 64\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 249)
         fputs(": error: invalid value for the compiler option\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 250)
+        fputs(": error: owner here must appear once at the start of an owning full scope\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 251)
+        fputs(": error: expected 'owner here(width -> ptr_bits)'\n", stderr);
+    else if (diagnostic->stage == 1 && diagnostic->code == 252)
+        fputs(": error: owner here accepts only ptr_bits\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 246)
         fputs(": error: put intrinsic region options directly after 'region', before any explicit schema\n", stderr);
     else if (diagnostic->stage == 1 && diagnostic->code == 247)

@@ -172,8 +172,8 @@ export data ExprPayload =
     | CaseFallthrough {}
     | ModuleSyntax { items:NodeLink, postpon:NodeLink, startup_catches:NodeLink, }
     | ModuleItem { previous:NodeLink, form:NodeId, published:bool, defaulted:bool, }
-    | BlockSyntax { items:NodeLink, }
-    | ScopeSyntax { items:NodeLink, }
+    | BlockSyntax { items:NodeLink, ptr_bits:UInt64, }
+    | ScopeSyntax { items:NodeLink, ptr_bits:UInt64, }
     | BlockItem { previous:NodeLink, expression:NodeId, }
     | CallableHeader { name:NodeId, parameters:NodeLink, opening:UInt64, }
     | ScopedProcedureHeader { name:NodeId, parameters:NodeLink, opening:UInt64, }
@@ -761,6 +761,18 @@ export func block_tail(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
             }
         };
     };
+}
+
+export func scope_pointer_width(nodes:const ExprNodes in N, scope:UInt64) -> UInt64 where {const owner N} {
+    if (scope >= nodes.size) return 0:UInt64;
+    return case nodes[scope:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            BlockSyntax { val ptr_bits <-, } -> ptr_bits;
+            ScopeSyntax { val ptr_bits <-, } -> ptr_bits;
+            _ -> 0:UInt64
+        };
+        Vacant -> 0:UInt64
+    }
 }
 
 # A linear void body is empty, returns without a value, or performs one

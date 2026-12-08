@@ -8,6 +8,7 @@ using "./NativeCommands.cod" {
     compact_bounds_failure, range_bounds_failure, copy_bounds_failure, store_bounds_failure, load_bounds_failure,
     bounds_words, pending_bounds, call_bounds, negate_word, sign_extend_i32, wrap_add, wrap_subtract, word_and,
 };
+using "./../syntax/ParserStorage.cod" scope_pointer_width;
 using "./../syntax/ParserStorage.cod" { SelectorSites, inspect_selector, ExprPayload { BoundedRangeExpression, SliceExpression } };
 using "./../semantics/OperandChecking.cod" {
     selector_value, bounded_range_value, slice_value, matched_slice_field, local_slice_product,
@@ -8351,6 +8352,13 @@ func lower_member(code:NativeCommands in C, plan:NativePlan in P, state:Lowering
     };
 }
 
+func lexical_scope_width(nodes:const ExprNodes in N, plan:const NativePlan in P, scope:UInt64)
+    -> UInt64 where {const owner N, const owner P} {
+    val width <- scope_pointer_width(nodes, scope);
+    if (width == 0:UInt64) return plan.lexical_ptr_bits;
+    return width
+}
+
 func lower_reference_record(nodes:const ExprNodes in N, names:const NameBindings in B,
     links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F,
     sites:const CompletionSites in S, code:NativeCommands in C, plan:NativePlan in P,
@@ -8373,7 +8381,7 @@ func lower_reference_record(nodes:const ExprNodes in N, names:const NameBindings
         if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
         locator <- new_slot(plan);
         extent <- new_slot(plan);
-        val narrow <- plan.lexical_ptr_bits == 32:UInt64;
+        val narrow <- lexical_scope_width(nodes, plan, owner_site) == 32:UInt64;
         emit(code, plan, word_constant(), extent, if (narrow) { size32 } else { size64 });
         val anchor <- span_anchor(code, plan, state, facts, owner_site);
         val alignment <- if (narrow) { align32 } else { align64 };
@@ -11306,8 +11314,8 @@ func drain_scope(nodes:const ExprNodes in N, names:const NameBindings in B, link
     }
 }
 
-func begin_lexical_owner(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
-    state:const LoweringState in R, scope:UInt64) -> void where {const owner F, owner C, owner P, const owner R} {
+func begin_lexical_owner(nodes:const ExprNodes in N, facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
+    state:const LoweringState in R, scope:UInt64) -> void where {const owner N, const owner F, owner C, owner P, const owner R} {
     val chain <- facts[scope].owner_chain;
     if (chain != no_node() &&
         (facts[scope].owner_requirement == ManagedAllocator || facts[scope].owner_requirement == LexicalAllocator)) {
@@ -11319,8 +11327,9 @@ func begin_lexical_owner(facts:const OperandFacts in F, code:NativeCommands in C
             for (word in 0:UInt64 .. lexical_span_anchor_words()) {
                 emit(code, plan, store_target(), descriptor_word(code, plan, slot(chain), word), zero)
             };
-            if (plan.lexical_ptr_bits != 32:UInt64) {
-                emit(code, plan, lexical_span_width(), slot(chain), plan.lexical_ptr_bits)
+            val width <- lexical_scope_width(nodes, plan, scope);
+            if (width != 32:UInt64) {
+                emit(code, plan, lexical_span_width(), slot(chain), width)
             }
         } else { emit(code, plan, word_constant(), slot(chain), 0:UInt64) }
     };
@@ -11398,7 +11407,7 @@ func lower_full_scope(nodes:const ExprNodes in N, names:const NameBindings in B,
     open_effect_scope(code, plan, state, scope);
     initialize_defer_scope(names, sites, code, plan, state, scope);
     initialize_guarded_locals(names, code, plan, scope);
-    begin_lexical_owner(facts, code, plan, state, scope);
+    begin_lexical_owner(nodes, facts, code, plan, state, scope);
     lower_list(nodes, names, links, interfaces, facts, sites, code, plan, state, scope, BlockSequence, destination, false);
     if (plan.diagnostic != 0:UInt8) return;
     val normal <- state.live || state.local_return;
@@ -12129,7 +12138,7 @@ func lower_activation(nodes:const ExprNodes in N, tree:const ParseResult in T, n
     open_effect_scope(code, plan, state, scope);
     initialize_defer_scope(names, sites, code, plan, state, scope);
     initialize_guarded_locals(names, code, plan, scope);
-    begin_lexical_owner(facts, code, plan, state, scope);
+    begin_lexical_owner(nodes, facts, code, plan, state, scope);
     if (module_scope) {
         if (program && initializer_used != 0:UInt64) {
             val outcome <- new_slot(plan);
