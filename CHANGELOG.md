@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-08 — Keep mutable manifest references live through regional growth
+
+<a id="k-regional-record-slots-20261208"></a>
+**K-REGIONAL-RECORD-SLOTS-20261208.** The seed’s immediate full scopes share the enclosing lexical offset slot and receive the actual region owner separately. The checked booter applies the ordinary binding checks to a constructed regional record and updates the retained offset on rebinding. In the [manifest report](applications/cod-booter/workloads/manifest-regional-slots/Report.cod), both compilers copy the short title after a forced move and see the new record after the inner scope rebinds the slot. Earlier title selections remain readable. Both widths cover movement and refusal, including a rebind that completes before a later refused allocation. The checked compiler preserves the previous object and both C files on cross-owner and fixed-slot rejection. The booter rebuilt on an 8 MiB stack with seed-identical generated C files and repeated the manifest, mixed-width catalog and linked import-depth checks. [Full scopes](design/ExceptionControl.md#full-scopes-as-immediate-ordinary-calls)
+
 ## 2026-12-08 — Use source compiler settings in the mixed-width catalog
 
 <a id="k-lexical-catalog-settings-20261208"></a>

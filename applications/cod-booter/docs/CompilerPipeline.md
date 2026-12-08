@@ -216,6 +216,8 @@ A prepared regional element or field selection survives movement during evaluati
 
 A typed reference case over a stored regional record retains the selected owner and locator through the guard and arm. If a guard grows the owner and clears the original field, later arms still match the original selection. Rebinding the case receiver changes its branch-local binding. The linked catalog exercises movement, handled refusal and stationary backing at each pointer width.
 
+An immediate full scope can update and rebind a local reference to a record constructed in a named region. The lexical binding retains an offset under the actual owner. Each field access resolves the current selection against that owner’s live backing. The seed supplies the enclosing offset slot and its owner separately to the outlined scope. The [manifest report](../workloads/manifest-regional-slots/Report.cod) copies a short title after a forced move, rebinds the entry, and reads the earlier title selections. The caller can observe a rebind that completed before a later allocation failed. Rebinding still checks target type, owner, access and binding mutability. [Full scopes](../../../design/ExceptionControl.md#full-scopes-as-immediate-ordinary-calls)
+
 The linked catalog fixture has two adjacent byte fields, a UInt64 and a UInt32. Its three 24-byte elements fit at a total backing limit of 112 bytes. At 111 bytes, allocation takes the capacity handler. Both widths exercise this boundary. The imported sum control copies between different actual owners in both width orders, then receives the nested product from the selected alternative. [Backed graph layout](../../../design/RegionalAndLexicalStorageRefactor.md#backed-graph-pointer-layout)
 
 ### Self-linked records in a lexical span
