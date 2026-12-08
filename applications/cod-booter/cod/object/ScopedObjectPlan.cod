@@ -20,7 +20,7 @@ using "./../semantics/OperandChecking.cod" {
 };
 using "./../semantics/CompletionChecking.cod" { CompletionSites, skipped_operand };
 using "./NativeCommands.cod" slot;
-using "./../semantics/NativeDeclarations.cod" { SuppliedViews, SuppliedView { StartupProcedureCall, IncomingProcedureCall, NamedProcedureActivation, NamedProcedureCall } };
+using "./../semantics/NativeDeclarations.cod" { SuppliedViews, SuppliedView { IncomingProcedureCall, NamedProcedureActivation, NamedProcedureCall } };
 
 export data ScopedObjectOperation
     = NoScopedOperation {}
@@ -30,7 +30,6 @@ export data ScopedObjectOperation
         arity:UInt64, result:UInt8, installed:UInt64,
       }
     | ScopedBehave { handler:UInt64, first_argument:UInt64, }
-    | StartupProcedureInvocation { module:UInt64, identity:UInt64, }
     | IncomingProcedureInvocation { module:UInt64, identity:UInt64, replay:bool, }
     | NamedProcedureCapture { module:UInt64, identity:UInt64, family:UInt64, method:UInt64, }
     | NamedProcedureInvocation { activation:UInt64, replay:bool, }
@@ -190,10 +189,6 @@ export func prepare_scoped_objects(nodes:const ExprNodes in N, tree:const ParseR
     for (site in 0:UInt64 .. used) {
         if (sites[site].event != skipped_operand() && site < views.size) {
             case views[site] of {
-                StartupProcedureCall { val module <-, val identity <-, } -> {
-                    if (sites[site].registration != no_node()) return site;
-                    (rows[site].operation <- make StartupProcedureInvocation { module <- module; identity <- identity }):void
-                };
                 IncomingProcedureCall { val module <-, val identity <-, val replay <-, } -> {
                     (rows[site].operation <- make IncomingProcedureInvocation {
                         module <- module; identity <- identity; replay <- replay

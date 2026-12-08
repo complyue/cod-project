@@ -703,22 +703,25 @@ static void report_symbol(const cod_booter_symbol_diagnostic *diagnostic) {
     const unsigned char *definition = module + diagnostic->module_size;
     const bool missing_claim = diagnostic->location.code == 152;
     const bool missing_startup_procedure = diagnostic->location.code == 220;
+    const bool missing_call_startup_procedure = diagnostic->location.code == 222;
     write_path_bytes(importer, diagnostic->importer_size);
     fprintf(stderr, ":%" PRIu64 ":%" PRIu64 ": error: ",
             diagnostic->location.first.line, diagnostic->location.first.column);
     if (missing_startup_procedure)
         fputs("no proved active startup procedure for '", stderr);
+    else if (missing_call_startup_procedure)
+        fputs("call '", stderr);
     else if (diagnostic->location.code == 221)
         fputs("cross-module invocation of an installed local body is outside the supported profile for '", stderr);
     else
         fputs(missing_claim ? "no linked managed acquisition for manager '" :
                              "declaration conflicts with a protected symbol name '", stderr);
     write_path_bytes(spelling, diagnostic->spelling_size);
-    fputs("' (canonical '", stderr);
+    fputs(missing_call_startup_procedure ? "' needs the startup procedure '" : "' (canonical '", stderr);
     write_path_bytes(module, diagnostic->module_size);
     fputs(missing_claim ? "::" : "::@", stderr);
     write_path_bytes(definition, diagnostic->definition_size);
-    fputs("')\n", stderr);
+    fputs(missing_call_startup_procedure ? "'\n" : "')\n", stderr);
 }
 
 typedef cod_enum_CompilerStatusx2ecod_14_CompilerStatus compiler_status;

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-08 — Use the command’s tariff in imported startup reports
+
+<a id="k-booter-default-tariff-report-20261208"></a>
+**K-BOOTER-DEFAULT-TARIFF-REPORT-20261208.** The host installs an eligible named tariff before running dependency initialization and keeps it live through shutdown. The imported report reads the saved quote during initialization and the current quote during shutdown through its ordinary checked interface. The linked command reports 17, 27, 3, and 17. If postpon throws, the armed report still reads 17 during shutdown and the original bounds error reaches the caller. An identity-only entry selection or an unavailable capture in an unused overload prevents the default. Rejection preserves the previous object and both provider files. An independently entered C procedure still needs its own installation. The compiler rebuilds itself on an 8 MiB stack with seed-identical C providers. The linked successor repeats the tariff workloads and reads 128 through the 127-edge import graph. [Linked report](applications/cod-booter/workloads/startup-tariff/__main__.cod) · [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#entry-module-postpon-blocks)
+
 ## 2026-12-08 — Let imported reports use the caller's tariff
 
 <a id="k-booter-imported-tariff-20261208"></a>

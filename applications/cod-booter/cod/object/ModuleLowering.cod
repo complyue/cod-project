@@ -138,7 +138,7 @@ using "./../syntax/ParserStorage.cod" {
 using "./../syntax/ParserStorage.cod" SignatureSyntax { OwnerSignatureClause };
 using "./../syntax/ParserStorage.cod" InvocationSyntax { OrdinaryInvocation, EffectfulInvocation };
 using "./../syntax/ParserStorage.cod" DeferSyntax { DeferCall, DeferBody, DeferFallback, NotADefer };
-using "./NativeCommands.cod" unresolved_startup_procedure;
+using "./NativeCommands.cod" { EntryProcedureDefault, EntryProcedureDefaults };
 using "./../syntax/ParserStorage.cod" LogicalSyntax { InvalidLogical, LogicalNot, LogicalAnd, LogicalOr };
 using "./../syntax/ParserStorage.cod" RhsEvaluation { ConditionalRhs, SkipsRhs };
 using "./../syntax/ParserStorage.cod" RhsEvaluation;
@@ -203,7 +203,7 @@ using "./../semantics/CompletionChecking.cod" {
 };
 using "./ScopedObjectPlan.cod" {
     ScopedObjectSites, ScopedCaptures, ScopedObjectSite, ScopedCapture,
-    ScopedObjectOperation { NoScopedOperation, GuardedScopedCaptureUse, ScopedHandler, ScopedBehave, StartupProcedureInvocation, IncomingProcedureInvocation, NamedProcedureCapture, NamedProcedureInvocation, LexicalProcedure },
+    ScopedObjectOperation { NoScopedOperation, GuardedScopedCaptureUse, ScopedHandler, ScopedBehave, IncomingProcedureInvocation, NamedProcedureCapture, NamedProcedureInvocation, LexicalProcedure },
     prepare_scoped_objects,
 };
 using "./../graph/ModuleExports.cod" {
@@ -389,6 +389,11 @@ data LoweringState {
     inherited_claims_base:UInt64,
     module:UInt64,
     module_entry:bool,
+    const ref procedure_defaults:const EntryProcedureDefaults,
+    procedure_defaults_used:UInt64,
+    procedure_defaults_base:UInt64,
+    procedure_defaults_frame:UInt64,
+    program_ordinal:UInt64,
     return_identity:UInt64,
     supplier_return:UInt64,
     supplier_call:UInt64,
@@ -9984,12 +9989,6 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
                 invoke_incoming_procedure(code, plan, state, at, module, identity, replay);
                 return
             };
-            StartupProcedureInvocation { val module <-, val identity <-, } -> {
-                emit(code, plan, source_site(), call_site(), syntax_first(nodes, state.syntax_used, at));
-                command(code, plan, unresolved_startup_procedure(), module, identity, slot(at), 0:UInt64);
-                propagate_invocation_failure(code, plan, state, slot(at), no_node());
-                return
-            };
             LexicalProcedure -> { return };
             _ -> {}
         }
@@ -11711,6 +11710,42 @@ func reset_activation(state:LoweringState in R, scope:UInt64, cleanup:UInt64,
     state.pending_scan <- false;
     return;
 }
+# The hosted activation owns these descriptors through dependency startup and
+# drain. Ordinary named installations can shadow them using the same cells.
+func install_entry_procedures(code:NativeCommands in C, plan:NativePlan in P, state:const LoweringState in R)
+    -> void where {owner C, owner P, const owner R} {
+    if (state.procedure_defaults_used == 0:UInt64 ||
+        plan.function_base + state.active_function != state.program_ordinal) return;
+    val frame <- state.procedure_defaults_frame;
+    emit(code, plan, allocate_words(), frame, state.procedure_defaults_used * 2:UInt64);
+    val descriptor <- no_node();
+    val cell <- no_node();
+    val entry <- no_node();
+    val previous <- no_node();
+    for (at in 0:UInt64 .. state.procedure_defaults_used) {
+        descriptor <- descriptor_word(code, plan, frame, at * 2:UInt64);
+        cell <- symbol_cell(code, plan, state.procedure_defaults[at].module, state.procedure_defaults[at].identity);
+        entry <- new_slot(plan);
+        previous <- new_slot(plan);
+        emit(code, plan, here_entry(), entry, state.procedure_defaults_base + at);
+        emit(code, plan, store_target(), descriptor, entry);
+        emit(code, plan, load_target(), previous, cell);
+        emit(code, plan, store_target(), descriptor_word(code, plan, frame, at * 2:UInt64 + 1:UInt64), previous);
+        emit(code, plan, store_target(), cell, descriptor)
+    };
+}
+
+func restore_entry_procedures(code:NativeCommands in C, plan:NativePlan in P, state:const LoweringState in R)
+    -> void where {owner C, owner P, const owner R} {
+    val cell <- no_node();
+    val previous <- no_node();
+    for (at in 0:UInt64 .. state.procedure_defaults_used) {
+        cell <- symbol_cell(code, plan, state.procedure_defaults[at].module, state.procedure_defaults[at].identity);
+        previous <- descriptor_load(code, plan, state.procedure_defaults_frame, at * 2:UInt64 + 1:UInt64);
+        emit(code, plan, store_target(), cell, previous)
+    };
+}
+
 func start_activation(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
     entry:UInt64) -> void where {owner C, owner P, owner R} {
     emit(code, plan, begin_function(), plan.function_base + state.active_function, entry);
@@ -11722,6 +11757,7 @@ func start_activation(code:NativeCommands in C, plan:NativePlan in P, state:Lowe
         clear_pending_target(code, plan);
         (state.return_identity <- new_destination(code, plan)):void;
     };
+    install_entry_procedures(code, plan, state)
 }
 
 func lower_generic_method(operations:const GenericBodyOperations in O,
@@ -11946,6 +11982,7 @@ func lower_startup_segment(initializers:const NativeInitializers in I, first:UIn
         code, plan, state);
     position(code, plan, state, finished);
     if (program) {
+        restore_entry_procedures(code, plan, state);
         command(code, plan, finish_program(), fatal, pending_category(), pending_site(), 1:UInt64)
     } else {
         command(code, plan, return_outcome(), fatal, pending_category(), pending_site(),
@@ -12196,6 +12233,7 @@ func lower_fixed_startup_driver(code:NativeCommands in C, plan:NativePlan in P, 
     };
     position(code, plan, state, done);
     if (entry) {
+        restore_entry_procedures(code, plan, state);
         command(code, plan, finish_program(), fatal, pending_category(), pending_site(), 1:UInt64)
     } else {
         command(code, plan, return_outcome(), fatal, pending_category(), pending_site(), 0:UInt64)
@@ -12418,7 +12456,10 @@ func lower_activation(nodes:const ExprNodes in N, tree:const ParseResult in T, n
         finish_block(code, plan, state, delivery_done);
         position(code, plan, state, delivery_done)
     };
-    val finish <- if (program) { finish_program() } else { return_outcome() };
+    val finish <- if (program) {
+        restore_entry_procedures(code, plan, state);
+        finish_program()
+    } else { return_outcome() };
     if (!module_scope) {
         check_initialized_formals(nodes, links, code, plan, state, first);
     };
@@ -12705,6 +12746,24 @@ func object_has_c_entry(types:const ModuleInterfaces in I, used:UInt64) -> bool 
 
 # Consume one successful checked revision. The caller may publish commands
 # to LLVM only when this operation succeeds.
+func lower_entry_procedure(code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R,
+    ordinal:UInt64, method:UInt64) -> void where {owner C, owner P, owner R} {
+    if (method >= plan.function_base) { plan.diagnostic <- invalid_native_module(); return };
+    command(code, plan, declare_function(), ordinal, 2:UInt64, 0:UInt64, 1:UInt64);
+    val entry <- new_block(plan);
+    val done <- new_block(plan);
+    reset_activation(state, ordinal - plan.function_base, done, done, returned_word(), no_node());
+    start_activation(code, plan, state, entry);
+    # The admitted defaults have an empty capture. Both invocation modes call
+    # the same niladic method under the active binding.
+    command(code, plan, invoke_function(), method, returned_word(), call_category(), call_site());
+    propagate_invocation_failure(code, plan, state, returned_word(), no_node());
+    finish_block(code, plan, state, done);
+    position(code, plan, state, done);
+    command(code, plan, return_outcome(), returned_word(), pending_category(), pending_site(),
+        if (plan.here_outcomes) { pending_target() } else { 0:UInt64 })
+}
+
 export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResult in T, names:const NameBindings in B,
                                 links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
                                 views:const SuppliedViews in V, cases:const ConstructorCaseFacts in V,
@@ -12717,9 +12776,10 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
                                 ref var units:NativeUnitRows in G,
                                 ref var code:NativeCommands in C, ordinary_capacity:UInt64, plan:NativePlan in P, base:UInt64, entry:bool,
                                 startup:bool, initializers:const NativeInitializers in EC, initializer_used:UInt64,
-                                dbmr_schemas:const DbmrSchemaIds in EC, dbmr_schema_used:UInt64) -> bool
+                                dbmr_schemas:const DbmrSchemaIds in EC, dbmr_schema_used:UInt64,
+                                procedure_defaults:const EntryProcedureDefaults in U, procedure_defaults_used:UInt64) -> bool
     where {const owner N, const owner T, const owner B, const owner L, const owner EC, const owner F, const owner S,
-        const owner V, const owner E, const owner K, const owner Q, owner G, owner C, owner P} {
+        const owner V, const owner E, const owner K, const owner Q, owner G, owner C, owner P, const owner U} {
     plan.used <- 0:UInt64;
     plan.literal_count <- 0:UInt64;
     plan.initialization_notes <- false;
@@ -12734,7 +12794,8 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
     if (tree.diagnostic != 0:UInt8 || tree.used == 0:UInt64 || tree.used > syntax_len(nodes) || tree.root != tree.used - 1:UInt64 ||
         !first_module_item(nodes, tree.revision, tree.used, tree.root, first)) return false;
     if (names.size < tree.used || links.size < tree.used ||
-        facts.size < tree.used || sites.size < tree.used || initializer_used > initializers.size) return false;
+        facts.size < tree.used || sites.size < tree.used || initializer_used > initializers.size ||
+        procedure_defaults_used > procedure_defaults.size || (!entry && procedure_defaults_used != 0:UInt64)) return false;
     val retained <- 0:UInt64;
     for (at in 0:UInt64 .. initializer_used) {
         if (initializers[at].retained) { (retained <- retained + 1:UInt64):void };
@@ -12746,7 +12807,13 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         if (entry) { 2:UInt64 } else { 3:UInt64 }
     } else { if (retained != 0:UInt64) { retained + 1:UInt64 } else { 0:UInt64 } };
     if (tree.used >= no_node() - base || generic_count >= no_node() - base - tree.used ||
-        plan.startup_functions >= no_node() - base - tree.used - generic_count) return false;
+        plan.startup_functions >= no_node() - base - tree.used - generic_count ||
+        procedure_defaults_used >= no_node() - base - tree.used - generic_count - plan.startup_functions) return false;
+    val startup_base <- base + tree.used + generic_count;
+    val procedure_defaults_base <- startup_base + plan.startup_functions;
+    val program_ordinal <- if (plan.split_startup || plan.startup_functions == 0:UInt64) {
+        base + tree.root
+    } else { startup_base };
     plan.diagnostic <- 0:UInt8;
     plan.slots <- slot(tree.used);
     val here_capacity <- if (plan.here_outcomes) { (tree.used) } else { 0:UInt64 };
@@ -12888,8 +12955,12 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         plan.diagnostic <- native_command_capacity();
         return false
     };
-    val capacity_sum <- generic_command_capacity(bodies, generic_count,
-        command_capacity + root_commands + span_commands + initializer_used * startup_commands);
+    val with_startup <- command_capacity + root_commands + span_commands + initializer_used * startup_commands;
+    if (procedure_defaults_used > (no_node() - with_startup) / 64:UInt64) {
+        plan.diagnostic <- native_command_capacity();
+        return false
+    };
+    val capacity_sum <- generic_command_capacity(bodies, generic_count, with_startup + procedure_defaults_used * 64:UInt64);
     if (!reserve_command_stage(code, capacity_sum)) {
         plan.diagnostic <- command_workspace_unavailable();
         return false
@@ -12952,6 +13023,9 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
     val inherited_base <- inherited_claim_suffix(operations, operation_count);
     ref inherited_choices = make GenericBodyOperations(operation_count - inherited_base, make NoGenericOperation {});
     copy_inherited_choices(operations, inherited_base, inherited_choices);
+    ref default_specs = make EntryProcedureDefaults(procedure_defaults_used,
+        make EntryProcedureDefault { module <- 0:UInt64; identity <- no_node(); method <- no_node() });
+    for (at in 0:UInt64 .. procedure_defaults_used) { (default_specs[at] <- procedure_defaults[at]):void };
     const ref state = make LoweringState {
         lexical_spans = lexical_spans;
         adapters = adapters;
@@ -12968,6 +13042,11 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
         inherited_claims_base <- inherited_base;
         module <- module;
         module_entry <- entry;
+        procedure_defaults = default_specs;
+        procedure_defaults_used <- procedure_defaults_used;
+        procedure_defaults_base <- procedure_defaults_base;
+        procedure_defaults_frame <- if (procedure_defaults_used == 0:UInt64) { no_node() } else { new_slot(plan) };
+        program_ordinal <- program_ordinal;
         return_identity <- no_node(); supplier_return <- no_node();
         supplier_call <- no_node(); descriptor <- no_node();
         syntax_revision <- tree.revision; syntax_used <- tree.used;
@@ -12992,7 +13071,6 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
     if (!write_checked_activations(nodes, tree, names, links, interfaces, facts, sites, code,
         local_types, published, type_prefix, plan, state, base, startup, initializers, initializer_used)) return false;
     val next_initializer <- 0:UInt64;
-    val startup_base <- base + tree.used + generic_count;
     if (plan.split_startup) {
         plan.node <- tree.root;
         lower_fixed_startup(nodes, tree, names, links, interfaces, facts, sites, code, plan, state, initializers, startup_base);
@@ -13005,6 +13083,12 @@ export proc lower_native_module(nodes:const ExprNodes in N, tree:const ParseResu
             if (plan.diagnostic != 0:UInt8) return false
         }
     };
+    plan.node <- tree.root;
+    for (at in 0:UInt64 .. procedure_defaults_used) {
+        lower_entry_procedure(code, plan, state, procedure_defaults_base + at, procedure_defaults[at].method);
+        if (plan.diagnostic != 0:UInt8) return false
+    };
+    (plan.startup_functions <- plan.startup_functions + procedure_defaults_used):void;
     plan.node <- no_node();
     return write_generic_activations(bodies, operations, generic_count, generic_first, units, code, plan, state)
 }
