@@ -116,7 +116,8 @@ using "./../syntax/ParserStorage.cod" {
     unequal_words, at_most_words, greater_words, at_least_words,
     inspect_protected, ProtectedSites, inspect_guard_clause, GuardClauseSites, inspect_handler, HandlerSites,
     inspect_case, CaseSites, case_pattern, is_scope_block, completion_operand,
-    reserves_storage, ungrouped, checked_ref_argument, region_holder_access, RegionHolderAccess { NotRegionHolder },
+    reserves_storage, ungrouped, checked_ref_argument, region_holder_access, region_placement_access,
+    RegionHolderAccess { NotRegionHolder },
     completion_syntax, CompletionSyntax { ReturnCompletion, ContinueCompletion },
     RangeSites, RangeBounds, inspect_range_loop, inspect_range_header, less_words, signed_less_words, signed_at_most_words,
     inspect_logical, LogicalSites, equal_words,
@@ -2740,16 +2741,18 @@ func lower_assignment(nodes:const ExprNodes in N, names:const NameBindings in B,
     val declaration <- names[place].declaration;
     val regional_text <- rebind && immutable_text_kind(facts[place].kind) &&
         region_controller(state, facts[place].owner) != no_node();
-    val retained_sum <- false;
-    if (rebind && facts[place].kind == source_sum_target() && declaration < place) {
-        ref sum_binding = make LocalBindingSites {
+    val retained_local <- false;
+    if (rebind && declaration < place && (facts[place].kind == source_sum_target() ||
+        (facts[place].kind == source_product_loan() &&
+         region_placement_access(nodes, facts[declaration].owner) != NotRegionHolder))) {
+        ref retained_binding = make LocalBindingSites {
             binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false
         };
-        retained_sum <- inspect_local_binding(nodes, state.syntax_revision, state.syntax_used, declaration, sum_binding) &&
-            retained_region_extent(nodes, facts, state, declaration, sum_binding) != 0:UInt64
+        retained_local <- inspect_local_binding(nodes, state.syntax_revision, state.syntax_used, declaration, retained_binding) &&
+            retained_region_extent(nodes, facts, state, declaration, retained_binding) != 0:UInt64
     };
     val regional_pointer <- declaration < place && retained_regional_record_pointer(facts, declaration);
-    if (rebind && (regional_pointer || retained_record_loan(state, declaration) || regional_text || retained_sum ||
+    if (rebind && (regional_pointer || retained_record_loan(state, declaration) || regional_text || retained_local ||
         (declaration < place && placed_word_loan(facts, declaration)))) {
         val captured_record <- captured_place(code, plan, state, place);
         lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, input);
