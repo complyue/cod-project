@@ -2652,9 +2652,11 @@ class BodyExtraction {
 
     void bind_input(const Parameter &parameter, const Type &type) {
       if (parameter.variadic) {
-        expect(method_ && supports_value_pack(*method_), parameter.at, "seed needs an independent UInt64 pack");
+        expect(method_ && supports_value_pack(*method_), parameter.at, "seed needs an independent UInt64 or Slice pack");
         require_local_name(method_->input_owners(), parameter.at, parameter.name);
-        const auto input = add_input(declarations(), body_, parameter, Type::arguments, ArgumentMode::value, 0);
+        Type pack{Type::arguments};
+        pack.target = std::make_shared<Type>(type);
+        const auto input = add_input(declarations(), body_, parameter, pack, ArgumentMode::value, 0);
         publish_local(parameter.at, parameter.name, input);
         return;
       }
@@ -3948,12 +3950,16 @@ class BodyExtraction {
       return !parameters.empty() && parameters.back().variadic;
     }
 
-    static bool supports_value_pack(const CheckedMethod &method) {
-      return variadic_method(method) && !method.source->c_linkage && !method.scope_inputs && method.here.empty() &&
-          method.input_owners().empty() && method.type_parameters.empty() && method.parameters.back() == Type::uint64 &&
+    bool supports_value_pack(const CheckedMethod &method) const {
+      if (!variadic_method(method) || method.parameters.empty()) return false;
+      const auto &element = method.parameters.back();
+      const bool slice = element.kind == Type::abstract_type && element.identity == declarations().selector_abstractions.slice;
+      return (element == Type::uint64 || slice) &&
+          !method.source->c_linkage && !method.scope_inputs && method.here.empty() &&
+          method.input_owners().empty() && method.type_parameters.empty() &&
           method.result.type && method.result.mode == ResultMode::value &&
           (*method.result.type == Type::void_type || scalar_type(*method.result.type)) &&
-          std::ranges::all_of(method.parameters, scalar_type) &&
+          std::ranges::all_of(std::span(method.parameters).first(method.parameters.size() - 1), scalar_type) &&
           std::ranges::all_of(method.input_parameters(), [](const auto &formal) {
             return argument_mode(formal) == ArgumentMode::value && !formal.automatic_conversion &&
                 !formal.selects_caller_place() && !formal.not_init_ref;
@@ -3970,6 +3976,7 @@ class BodyExtraction {
       CheckedOperation op;
       auto plan = std::make_shared<CheckedOperation::ValuePackCall>();
       plan->fixed_count = target.parameters.size() - 1;
+      plan->element = target.parameters.back();
       op.value_pack_call = plan;
       if (expr.children.size() < plan->fixed_count)
         fail(expr.at, "variadic call is missing a fixed argument");
@@ -3994,8 +4001,10 @@ class BodyExtraction {
             return abrupt_place(std::move(op));
           }
           if (actual.type.kind == Type::arguments) {
+            expect(*actual.type.target == type, source.at, "a forwarded pack needs the selected element type");
             plan->tail.push_back(Operand::forwarded);
           } else {
+            expect(type == Type::uint64, source.at, "seed needs a forwarded pack for this expanded Slice operand");
             expect(actual.type.kind == Type::array && actual.view && !actual.mixed_view && !actual.nullable_view,
                    source.at, "an expanded value-pack operand needs a readable UInt64 array or pack");
             const auto &shape = declarations().arrays.at(actual.type.identity);
@@ -4012,7 +4021,10 @@ class BodyExtraction {
         op.arguments.push_back({ArgumentMode::value, actual.type == Type::never ? actual.type : type});
         if (i >= plan->fixed_count) plan->tail.push_back(Operand::value);
         if (actual.type == Type::never) return abrupt_place(std::move(op));
-        takes_value(actual, type, source.at);
+        if (declarations().selector_abstraction(type)) {
+          expect(actual.type == type || declarations().slice_value(actual.type), source.at,
+                 "the selected Slice pack needs a builtin slice or an ordinary Slice value");
+        } else takes_value(actual, type, source.at);
         if (i >= plan->fixed_count && dynamic_count)
           record_exception_departure(ExceptionCategory::invalid_capacity);
       }
@@ -7626,9 +7638,13 @@ class BodyExtraction {
       if (array.type == Type::never) return {abrupt_place(std::move(op)), {}};
       const bool pack = array.type.kind == Type::arguments;
       expect(array.view && (array.type.kind == Type::array || pack), expr.at, "indexing requires an array or pack");
-      if (pack) expect(!rebind, expr.at, "a value-pack element has no reference slot");
-      static const CheckedArray scalar_pack{nullptr, Type::uint64, Type::uint64};
-      const auto &shape = pack ? scalar_pack : declarations().arrays.at(array.type.identity);
+      if (pack) {
+        expect(!rebind, expr.at, "a value-pack element has no reference slot");
+        if (writing && *array.type.target != Type::uint64)
+          implementation_gap(expr.at, "indexed replacement in a Slice pack");
+      }
+      const CheckedArray pack_layout{nullptr, Type::uint64, pack ? *array.type.target : Type{Type::void_type}};
+      const auto &shape = pack ? pack_layout : declarations().arrays.at(array.type.identity);
       op.type = shape.element;
       op.operand_type = array.type;
       op.view = !pack;

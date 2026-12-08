@@ -304,6 +304,7 @@ struct CheckedOperation {
   struct ValuePackCall {
     enum class TailOperand { value, array, forwarded, empty, abrupt };
     size_t fixed_count;
+    Type element;
     std::vector<TailOperand> tail;
   };
   std::shared_ptr<const ValuePackCall> value_pack_call;

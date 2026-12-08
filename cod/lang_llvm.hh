@@ -5389,6 +5389,17 @@ class LLVMEmission {
     return llvm::StructType::get(b_.getInt1Ty(), inline_layout(type));
   }
 
+  llvm::Value *prepare_selector_value(const Expression &operand, const CheckedOperation &facts) {
+    if (program_->selector_abstraction(facts.type)) return emit_expression(operand);
+    auto *source = emit_aggregate_source(operand);
+    if (!reachable()) return nullptr;
+    auto *layout = selector_snapshot_layout(facts.type);
+    auto *snapshot = slot(layout, "selector.argument");
+    b_.CreateStore(b_.getInt1(program_->slice_conformer(facts.type)), b_.CreateStructGEP(layout, snapshot, 0));
+    b_.CreateCall(bits_transfer(facts.type), {b_.CreateStructGEP(layout, snapshot, 1), source});
+    return pack_view(snapshot, facts.type);
+  }
+
   llvm::Value *prepare_argument(const Expression &expr, size_t index,
                                 std::vector<llvm::Value *> *current_owners = nullptr, bool save_selection = false,
                                 llvm::AllocaInst *temporary_owner = nullptr) {
@@ -5495,16 +5506,8 @@ class LLVMEmission {
       (*current_owners)[index] = b_.CreateExtractValue(selected, 1, "effect.argument.owner");
       return b_.CreateExtractValue(selected, 0, "effect.argument.selection");
     }
-    if (argument.mode == ArgumentMode::value && program_->selector_abstraction(argument.type)) {
-      if (program_->selector_abstraction(operand.type)) return emit_expression(child);
-      auto *source = emit_aggregate_source(child);
-      if (!reachable()) return nullptr;
-      auto *layout = selector_snapshot_layout(operand.type);
-      auto *snapshot = slot(layout, "selector.argument");
-      b_.CreateStore(b_.getInt1(program_->slice_conformer(operand.type)), b_.CreateStructGEP(layout, snapshot, 0));
-      b_.CreateCall(bits_transfer(operand.type), {b_.CreateStructGEP(layout, snapshot, 1), source});
-      return pack_view(snapshot, operand.type);
-    }
+    if (argument.mode == ArgumentMode::value && program_->selector_abstraction(argument.type))
+      return prepare_selector_value(child, operand);
     if (argument.aggregate_value()) {
       auto *source = emit_aggregate_source(child);
       if (!reachable()) return nullptr;
@@ -5720,6 +5723,19 @@ class LLVMEmission {
     return propagate(b_.CreateCall(default_entry->getFunctionType(), target, arguments));
   }
 
+  struct ValuePackLayout {
+    llvm::Type *element;
+    llvm::Align alignment;
+    uint64_t stride;
+  };
+  ValuePackLayout value_pack_layout(const Type &element) {
+    // Forwarded selectors keep the immutable snapshot in the live supplying
+    // activation. The pack owns an independent slot for each selected value.
+    llvm::Type *storage = program_->selector_abstraction(element)
+        ? static_cast<llvm::Type *>(scalar_) : b_.getInt64Ty();
+    const auto &layout = module_.getDataLayout();
+    return {storage, layout.getABITypeAlign(storage), layout.getTypeAllocSize(storage).getFixedValue()};
+  }
   llvm::StructType *value_pack_segment() {
     return llvm::StructType::get(context_, {b_.getPtrTy(), b_.getInt64Ty()});
   }
@@ -5735,15 +5751,16 @@ class LLVMEmission {
   llvm::Value *pack_field(llvm::Value *segment, unsigned field) {
     return b_.CreateStructGEP(value_pack_segment(), segment, field);
   }
-  void copy_pack_segment(llvm::Value *target, llvm::Value *source, llvm::Value *count) {
+  void copy_pack_segment(const ValuePackLayout &layout, llvm::Value *target, llvm::Value *source,
+                         llvm::Value *count) {
     auto *copy = block("pack.copy"), *done = block("pack.copy.done");
     b_.CreateCondBr(b_.CreateIsNull(count), done, copy);
     b_.SetInsertPoint(copy);
-    b_.CreateMemCpy(target, llvm::Align(8), source, llvm::Align(8), b_.CreateMul(count, integer(8)));
+    b_.CreateMemCpy(target, layout.alignment, source, layout.alignment, b_.CreateMul(count, integer(layout.stride)));
     b_.CreateBr(done);
     b_.SetInsertPoint(done);
   }
-  void copy_forwarded_pack(llvm::Value *destination, llvm::Value *source) {
+  void copy_forwarded_pack(const ValuePackLayout &layout, llvm::Value *destination, llvm::Value *source) {
     auto *segments = b_.CreateLoad(b_.getPtrTy(), b_.CreateStructGEP(value_pack_descriptor(), source, 0));
     auto *limit = b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(value_pack_descriptor(), source, 1));
     auto *start = b_.GetInsertBlock();
@@ -5759,7 +5776,7 @@ class LLVMEmission {
     auto *segment = pack_segment(segments, ordinal);
     auto *data = b_.CreateLoad(b_.getPtrTy(), pack_field(segment, 0));
     auto *count = b_.CreateLoad(b_.getInt64Ty(), pack_field(segment, 1));
-    copy_pack_segment(b_.CreateGEP(b_.getInt64Ty(), destination, offset), data, count);
+    copy_pack_segment(layout, b_.CreateGEP(layout.element, destination, offset), data, count);
     ordinal->addIncoming(b_.CreateAdd(ordinal, integer(1)), b_.GetInsertBlock());
     offset->addIncoming(b_.CreateAdd(offset, count), b_.GetInsertBlock());
     b_.CreateBr(loop);
@@ -5772,23 +5789,24 @@ class LLVMEmission {
     fail_path(ExceptionCategory::invalid_capacity, at);
     b_.SetInsertPoint(accepted);
   }
-  llvm::Value *extend_pack(llvm::Value *total, llvm::Value *count, const Location &at) {
+  llvm::Value *extend_pack(const ValuePackLayout &layout, llvm::Value *total, llvm::Value *count, const Location &at) {
     auto *next = b_.CreateAdd(total, count);
     constexpr auto byte_limit = std::uint64_t{std::numeric_limits<std::ptrdiff_t>::max()};
     // The whole pack must fit in one extent when it is forwarded.
     check_pack_capacity(b_.CreateAnd(b_.CreateICmpUGE(next, total),
-        b_.CreateICmpULE(next, integer(byte_limit / sizeof(std::uint64_t)))), at);
+        b_.CreateICmpULE(next, integer(byte_limit / layout.stride))), at);
     return next;
   }
-  llvm::Value *snapshot_pack(llvm::Value *source, bool forwarding, llvm::Value *count,
-                             llvm::Value *allocations, const Location &at) {
+  llvm::Value *snapshot_pack(const ValuePackLayout &layout, llvm::Value *source, bool forwarding,
+                             llvm::Value *count, llvm::Value *allocations, const Location &at) {
     auto *empty = b_.GetInsertBlock();
     auto *allocate = block("pack.snapshot"), *done = block("pack.snapshot.done");
     b_.CreateCondBr(b_.CreateIsNull(count), done, allocate);
     b_.SetInsertPoint(allocate);
-    auto *storage = allocate_lexical_extent(allocations, b_.CreateMul(count, integer(8)), 8, at);
-    if (forwarding) copy_forwarded_pack(storage, source);
-    else copy_pack_segment(storage, array_data(source), count);
+    auto *storage = allocate_lexical_extent(allocations, b_.CreateMul(count, integer(layout.stride)),
+                                            layout.alignment.value(), at);
+    if (forwarding) copy_forwarded_pack(layout, storage, source);
+    else copy_pack_segment(layout, storage, array_data(source), count);
     auto *copied = b_.GetInsertBlock();
     b_.CreateBr(done);
     b_.SetInsertPoint(done);
@@ -5800,6 +5818,8 @@ class LLVMEmission {
   llvm::Value *emit_value_pack_call(const Expression &expr, const CheckedOperation &call) {
     using Operand = CheckedOperation::ValuePackCall::TailOperand;
     const auto &plan = *call.value_pack_call;
+    const auto layout = value_pack_layout(plan.element);
+    const bool selector = program_->selector_abstraction(plan.element);
     auto *allocations = slot(b_.getPtrTy(), "pack.extents");
     auto *descriptor = slot(value_pack_descriptor(), "pack.descriptor");
     auto *segments = slot(llvm::ArrayType::get(value_pack_segment(), std::max(size_t{1}, plan.tail.size())),
@@ -5817,19 +5837,21 @@ class LLVMEmission {
       const auto mode = plan.tail[i];
       llvm::Value *address = null_pointer(), *count = integer(0);
       if (mode == Operand::value) {
-        auto *value = emit_expression(operand);
+        const auto &actual = checked_.at(&operand);
+        auto *value = selector ? prepare_selector_value(operand, actual) : emit_expression(operand);
         if (!reachable()) break;
         count = integer(1);
-        total = extend_pack(total, count, operand.at);
-        address = slot(b_.getInt64Ty(), "pack.scalar");
-        b_.CreateStore(convert(value, checked_.at(&operand).type, Type::uint64), address);
+        total = extend_pack(layout, total, count, operand.at);
+        address = slot(layout.element, "pack.element");
+        auto *bits = selector ? value : convert(value, actual.type, plan.element);
+        b_.CreateStore(bits, address);
       } else if (mode != Operand::empty) {
         auto *source = emit_expression(operand, Projection::target);
         if (!reachable()) break;
         const bool forwarding = mode == Operand::forwarded;
         count = forwarding ? pack_total(source) : array_length(source);
-        total = extend_pack(total, count, operand.at);
-        address = snapshot_pack(source, forwarding, count, allocations, operand.at);
+        total = extend_pack(layout, total, count, operand.at);
+        address = snapshot_pack(layout, source, forwarding, count, allocations, operand.at);
       }
       auto *segment = pack_segment(segments, integer(i));
       b_.CreateStore(address, pack_field(segment, 0));
@@ -6674,7 +6696,8 @@ class LLVMEmission {
     b_.CreateBr(loop);
     b_.SetInsertPoint(found);
     auto *data = b_.CreateLoad(b_.getPtrTy(), pack_field(segment, 0));
-    return {b_.CreateGEP(b_.getInt64Ty(), data, remaining)};
+    const auto layout = value_pack_layout(*checked_.at(&pack).type.target);
+    return {b_.CreateGEP(layout.element, data, remaining)};
   }
   IndexedSelection select_indexed_place(const Expression &expr, llvm::Value **early_reference = nullptr) {
     const auto &array = *expr.children[0];
@@ -7319,6 +7342,8 @@ class LLVMEmission {
         return read ? load_place(checked_address(target, fact.nullable_view, expr.at), expr) : target;
       }
       if (text_type(fact.type)) return discard ? empty_scalar() : b_.CreateLoad(b_.getPtrTy(), address);
+      if (fact.operand_type.kind == Type::arguments && program_->selector_abstraction(fact.type))
+        return discard ? empty_scalar() : b_.CreateLoad(scalar_, address);
       return !read ? address : discard ? empty_scalar() : load_place(address, expr);
     }
     case K::field: {
