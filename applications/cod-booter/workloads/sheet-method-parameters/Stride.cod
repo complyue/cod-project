@@ -1,0 +1,1 @@
+export func stride((.. by val step:Int64)) -> Int64 { step }

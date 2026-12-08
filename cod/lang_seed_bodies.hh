@@ -8038,7 +8038,7 @@ class BodyExtraction {
       const auto local = declare(expr.at, expr.text, type, value,
                                  value ? fixed : expr.read_only || initial->read_only, fixed, owner);
       auto &binding = body_.instance.bindings.at(local.binding);
-      if (value && fixed) binding.selector_inclusive = initial->selector_inclusive;
+      if (value && fixed && initial) binding.selector_inclusive = initial->selector_inclusive;
       binding.nullable = nullable;
       binding.retained_abstract_target = abstract_loan;
       const bool inline_regional_array = !receiving && initial && type.kind == Type::array &&
