@@ -1047,6 +1047,10 @@ The same source route can pass a readonly inline record field and can prepare a 
 
 When a defining body has established its exits, publish those facts with the checked source interface. The C type-name writer uses the bounds exit from its selected module lookup, while the named-array helpers carry the memory and capacity failures their operations can raise. A closed named member formal retains the defining type term so its caller can check the actual member and owner.
 
+A locally owned native handle can lend its resource through an ordinary imported call. The source reader uses its writable revision loan with the same nominal handle and actual owner checked in the object route. The call carries the checked open failure, and the local owner retains release responsibility.
+
+A checked ordinary procedure can carry its loan contract on the same interface that describes placement. The launcher's catalog callback forwards two readonly arrays under their shared live owner. Argument preparation checks both original selections and their owner roles before the existing synchronous completion check uses the defining procedure's contract.
+
 ### Checking a constructing throw in the path wrapper
 
 The production provider input imports `NativeSource.cod`. Its ordinary `path_key` procedure declares `throws PathNotReadyException`. An unready path executes `throw PathNotReadyException { status <- 1u64; };` before the native loan or its callback. Check this ordinary body even when the command only requests provider declarations. [Constructing throw](../../../design/ExceptionControl.md#exception-construction-throw-and-rethrow) · [Owning catch bindings](../../../design/ExceptionControl.md#exception-declarations-and-catch-bindings)
@@ -1470,11 +1474,13 @@ A linked client exercises the real path and source providers with two live path 
 
 ### Standalone build cutover
 
-The tracked [booter Makefile](../Makefile) builds the generated `compile_cli`, `check_cli` and `providers_cli` entries. [ModuleGraph.cod](../cod/graph/ModuleGraph.cod) owns visits and typed workspace. [ProviderRenderer.cod](../cod/providers/ProviderRenderer.cod) renders the generated C pair. The application links native path, source, catalog, file publication, target layout, diagnostic and LLVM adapters. The launcher reads the private diagnostic values in [compile_diagnostic.h](../native/compile_diagnostic.h).
+The tracked [booter Makefile](../Makefile) builds the generated `compile_cli`, `check_cli`, `providers_cli` and `hosted_cli` entries. [ModuleGraph.cod](../cod/graph/ModuleGraph.cod) owns visits and typed workspace. [ProviderRenderer.cod](../cod/providers/ProviderRenderer.cod) renders the generated C pair. The application links native path, source, catalog, file publication, target layout, diagnostic and LLVM adapters. The launcher reads the private diagnostic values in [compile_diagnostic.h](../native/compile_diagnostic.h).
 
 The Makefile records the CoD and C source sets in its input stamps and links the objects for the current C sources. When comparing seed modes, use separate output directories with the same prepared inputs. Repeating a build with identical inputs preserves the generated files, compiled objects and executable timestamps.
 
 The declaration and provider commands complete on the unchanged `__main__.cod`. The CoD renderer generates both production provider files byte for byte with the default seed. The generated C entry adapter passes the runtime's validated private text snapshots to the compiled body and releases them after use. The relinked booter uses the CoD-generated stubs and the seed-translated body. Its checked cross-module program prints `0`, `11`, `0`, and its deferred-release program prints `1`, `1`, `1`. A rejected structural dependency preserves the previous object. [Provider publication](#generating-and-publishing-the-provider-pair) · [Current native object coverage](#scalar-native-provider-calls-in-object-output)
+
+The current self-build also compiles the full checked object on an 8 MiB stack and links it with the production pair emitted by the booter. The resulting executable checks the compiler’s complete declaration graph and regenerates the catalog reader’s matching pair. Its hosted startup and shutdown print `29` and `17`. A catalog argument from a different owner fails before either provider file is replaced. [Self-build evidence](../../../CHANGELOG.md#k-booter-self-provider-build-20261207)
 
 ### Prepared library inputs to standalone generation
 
