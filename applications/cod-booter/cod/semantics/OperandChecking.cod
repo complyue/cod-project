@@ -7209,8 +7209,8 @@ func check_imported_call(nodes:const ExprNodes in N, names:const NameBindings in
             (facts[argument].target_readonly <- links[argument].imported_target_readonly):void
         } else { if (expected == source_handle_loan() || source_aggregate_loan) {
             if (checked_ref_argument(nodes, argument)) return wrong_operand_type();
-            if (source_only && expected == source_handle_loan() && facts[value].kind == 0:UInt8 &&
-                (slot_call || links[argument].imported_owner_readonly != 0:UInt8)) {
+            # Prepare the local handle's live owner before checking the formal's access.
+            if (source_only && expected == source_handle_loan() && facts[value].kind == 0:UInt8) {
                 if (!prepare_local_handle_argument(nodes, names, selected, views, facts, value,
                     argument, at, used, revision)) return unproved_owner();
                 loans_local_handle <- true;
