@@ -538,9 +538,10 @@ Build the isolated executable with the current generated stubs, indexed-source, 
 A child can provide a checked method list even when the booter cannot execute its variadic
 body. Give that completed visit a distinct alternative in the graph's visit type. During the
 source and frame loan, validate the family, defining identities, interpretation and membership
-ranges. Preserve the fixed members and the optional single variadic member of the same family, as well as a promise with zero methods. The bootstrap singleton check predates mixed-family admission. Keep the canonical key and original diagnostic coordinates
-in graph-owned storage. Commit the complete checked ranges and pending profile diagnostic
-together. This visit contributes no executable ordinal or unit.
+ranges. A family can contain fixed methods and one distinct variadic method. A promise can
+have zero methods. Keep the canonical key and original diagnostic coordinates in graph-owned
+storage. Commit the checked facts and pending profile diagnostic together. This visit
+contributes no executable ordinal or unit.
 
 A repeated dependency may reuse its structural facts through the existing canonical lookup.
 An active visit still takes the cycle path. A facade may forward proved membership to the

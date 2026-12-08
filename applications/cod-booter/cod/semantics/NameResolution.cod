@@ -43,7 +43,7 @@ using "./../syntax/ParserStorage.cod" {
     inspect_case_receiver, direct_case_receiver, inspect_integer_case, IntegerCaseSites,
     CasePatternSyntax { NamedCaseMember, ConstructorCaseTarget, ReferenceCaseTarget, ValueCaseTarget, IntegerCaseTarget }
 };
-using "./../syntax/ParserStorage.cod" { ReadinessAssertionSites, inspect_ref_readiness_assertion, checked_ref_argument };
+using "./../syntax/ParserStorage.cod" { ReadinessAssertionSites, inspect_ref_readiness_assertion, checked_ref_argument, argument_expansion_at };
 using "./../syntax/ParserStorage.cod" DeclarationSyntax {
     OtherDeclaration, InvalidDeclaration, NominalRecord, NativeRecord, HandleTypeDeclaration, ArrayTypeDeclaration,
     EnumTypeDeclaration, AbstractTypeDeclaration, TypeSynonymDeclaration, NumericBrandDeclaration,
@@ -2193,6 +2193,10 @@ func resolve_list_items(source:const SourceBytes in S, nodes:const ExprNodes in 
             return;
         };
         bindings[item].scope <- state.scope_node;
+        if (kind == ArgumentSequence && argument_expansion_at(nodes, item) != no_node()) {
+            reject_name(state, item, unsupported_variadic_body());
+            return
+        };
         if (defer_numerals) {
             mark_integer_context(nodes, work, entry.item, state.syntax_used, state.syntax_revision,
                 NumericChoiceContext:IntegerContext)
@@ -5766,18 +5770,15 @@ func register_callables(source:const SourceBytes in S, nodes:const ExprNodes in 
                             checked_selection_membership(selections, selected_used, work[found].module_selection,
                                 state.syntax_revision, interfaces, published)
                         } else { selected_family_membership(selected, family, interfaces, published) };
-                        if (inherited == (VariadicMethod:FamilyMembership) ||
-                            (variadic && inherited == (FixedMethods:FamilyMembership))) {
+                        if (variadic && inherited == (VariadicMethod:FamilyMembership)) {
                             reject_name(state, form, conflicting_variadic_family());
                             return
                         }
                     };
                     if (found != no_node() && bindings[found].kind == callable_binding()) {
                         family <- bindings[found].declaration;
-                        if (variadic_method_formal(nodes, state.syntax_revision, state.syntax_used,
-                            form) != no_node() ||
-                            variadic_method_formal(nodes, state.syntax_revision, state.syntax_used,
-                                family) != no_node()) {
+                        if (variadic && family_variadic_formal(nodes, work, family,
+                            state.syntax_revision, state.syntax_used) != no_node()) {
                             reject_name(state, form, conflicting_variadic_family());
                             return
                         }
@@ -5791,8 +5792,7 @@ func register_callables(source:const SourceBytes in S, nodes:const ExprNodes in 
                         };
                         inherited <- checked_selection_membership(selections, selected_used, candidate,
                             state.syntax_revision, interfaces, published);
-                        if (inherited == (VariadicMethod:FamilyMembership) ||
-                            (variadic && inherited == (FixedMethods:FamilyMembership))) {
+                        if (variadic && inherited == (VariadicMethod:FamilyMembership)) {
                             reject_name(state, form, conflicting_variadic_family());
                             return
                         };
@@ -7494,6 +7494,19 @@ func resolve_module_bodies(source:const SourceBytes in S, nodes:const ExprNodes 
         };
         if (state.diagnostic != 0:UInt8) return
     };
+}
+
+export func family_variadic_formal(nodes:const ExprNodes in N, work:const NameWork in W,
+    head:UInt64, revision:UInt64, used:UInt64) -> UInt64 where {const owner N, const owner W} {
+    val method <- head;
+    val suffix <- no_node();
+    for (unused in 0:UInt64 .. used) {
+        if (method >= used) return no_node();
+        suffix <- variadic_method_formal(nodes, revision, used, method);
+        if (suffix != no_node()) return suffix;
+        method <- work[method].next_method
+    };
+    return no_node()
 }
 
 export func first_module_variadic_formal(nodes:const ExprNodes in N, revision:UInt64, used:UInt64) -> UInt64

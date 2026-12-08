@@ -3936,6 +3936,15 @@ class BodyExtraction {
       return std::ranges::find(method.type_parameters, type.name) - method.type_parameters.begin();
     }
 
+    static bool has_variadic_tail(const Declarations &declarations, const CheckedFamily &family, size_t written) {
+      return std::ranges::any_of(family.methods, [&](size_t id) {
+        const auto &method = declarations.method(id);
+        const auto inputs = method.input_parameters();
+        return method.here.empty() && !inputs.empty() && inputs.back().variadic &&
+            written >= inputs.size() - 1;
+      });
+    }
+
     static std::vector<size_t> overload_candidates(const Declarations &declarations, const Expression &expr,
                                                    const CheckedFamily &family, bool admits_mode_patterns = false) {
       for (const auto &operand : expr.children) {
@@ -3943,19 +3952,24 @@ class BodyExtraction {
         if (actual.kind == Kind::here_body)
           fail(actual.at, "seed needs a single selected declaration for this here literal");
       }
+      if (std::ranges::any_of(expr.children, [](const auto &operand) {
+            return written_argument(*operand).spread;
+          })) implementation_gap(expr.at, "runtime argument expansion in an ordinary call");
       expect(!expr.has_here_body() && std::ranges::none_of(expr.children, [](const auto &operand) {
-        return operand->spread || operand->kind == Kind::named_argument;
+        return operand->kind == Kind::named_argument;
       }), expr.at, "seed needs positional operands for an ordinary overload");
       const auto definition = [&](size_t id) -> const CheckedMethod & { return declarations.method(id); };
       std::vector<size_t> candidates;
       for (const auto id : family.methods) {
         const auto &method = definition(id);
-        expect(std::ranges::none_of(method.input_parameters(), &Parameter::variadic),
-               expr.at, "seed needs fixed ordinary overload inputs");
+        if (std::ranges::any_of(method.input_parameters(), &Parameter::variadic)) continue;
         if (method.here.empty() && method.parameters.size() == expr.children.size()) candidates.push_back(id);
       }
-      if (candidates.empty())
+      if (candidates.empty()) {
+        if (has_variadic_tail(declarations, family, expr.children.size()))
+          implementation_gap(expr.at, "binding an ordinary variadic call");
         fail(expr.at, "no method with the written arity for " + overload_name(expr, definition(family.methods.front())));
+      }
       if (!(admits_mode_patterns &&
             (uses_mode_receiver_matching(declarations, candidates) ||
              std::ranges::all_of(candidates, [&](size_t id) { return scalar_generic_overload(definition(id)); }))))
@@ -4306,8 +4320,11 @@ class BodyExtraction {
         runtime_mirrored |= runtime;
         return false;
       });
-      if (candidates.empty())
+      const bool variadic_fallback = has_variadic_tail(extraction_.declarations_, family, expr.children.size());
+      if (candidates.empty()) {
+        if (variadic_fallback) implementation_gap(expr.at, "binding an ordinary variadic call");
         fail(expr.at, "no applicable method for " + overload_name(expr, extraction_.method(family.methods.front())));
+      }
       if (runtime_mirrored) {
         if (!numerals.empty() || !literal_arrays.empty())
           implementation_gap(expr.at, "unresolved operands alongside a forwarded mirrored selector");
@@ -4328,7 +4345,7 @@ class BodyExtraction {
       const auto rank = [&] {
         return rank_overload(extraction_.declarations_, expr, family.methods.front(), candidates, types,
                              numerals.empty() ? nullptr : &numerals,
-                             literal_arrays.empty() ? nullptr : &literal_arrays);
+                             literal_arrays.empty() ? nullptr : &literal_arrays, variadic_fallback);
       };
       if (axis) types[*axis] = {Type::abstract_type, "Range", selectors.range};
       const auto selected = rank();
@@ -4365,7 +4382,8 @@ class BodyExtraction {
     static size_t rank_overload(const Declarations &declarations, const Expression &expr, size_t first_in_family,
                                 std::vector<size_t> candidates, std::span<const Type> types,
                                 const CallNumerals *numerals = nullptr,
-                                const std::map<size_t, StaticArrayInputs> *arrays = nullptr) {
+                                const std::map<size_t, StaticArrayInputs> *arrays = nullptr,
+                                bool variadic_fallback = false) {
       const auto definition = [&](size_t id) -> const CheckedMethod & { return declarations.method(id); };
       const auto call_name = [&] { return overload_name(expr, definition(first_in_family)); };
       const auto &program = declarations.declarations_;
@@ -4382,7 +4400,10 @@ class BodyExtraction {
       std::erase_if(candidates, [&](size_t id) {
         return !matches_fixed_inputs(program, definition(id), types, true, &expr, numerals, arrays);
       });
-      if (candidates.empty()) fail(expr.at, "no applicable method for " + call_name());
+      if (candidates.empty()) {
+        if (variadic_fallback) implementation_gap(expr.at, "binding an ordinary variadic call");
+        fail(expr.at, "no applicable method for " + call_name());
+      }
       const auto &first = definition(candidates.front());
       // A scalar sum constructor's owner comes from the make destination,
       // independently of the explicit operands used to select the overload.
@@ -4470,6 +4491,11 @@ class BodyExtraction {
 
     static std::vector<const Expression *> bind_ordinary_actuals(const Expression &expr, const CheckedMethod &method,
                                                                   CheckedOperation &operation) {
+      if (std::ranges::any_of(expr.children, [](const auto &actual) {
+            return written_argument(*actual).spread;
+          })) implementation_gap(expr.at, "runtime argument expansion in an ordinary call");
+      if (!method.input_parameters().empty() && method.input_parameters().back().variadic)
+        implementation_gap(expr.at, "binding an ordinary variadic call");
       if (!method.here.empty() || std::ranges::any_of(expr.children, [](const auto &actual) {
             return actual->kind == Kind::named_argument;
           })) return bind_named_actuals(expr, method, operation);

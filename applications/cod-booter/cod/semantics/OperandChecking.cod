@@ -172,7 +172,8 @@ using "./../syntax/ParserStorage.cod" LiteralRange { EmptyLiteralRange, Nonempty
 using "./../syntax/ParserInput.cod" ParseResult;
 using "./NameResolution.cod" { c_operation, c_handle_type, handle_binding };
 using "./NameResolution.cod" {
-    NameBindings, NameWork, enclosing_callable, host_argument_projection, bound_host_path, builtin_u64, builtin_u32, builtin_i64, builtin_i32,
+    NameBindings, NameWork, family_variadic_formal, enclosing_callable, host_argument_projection, bound_host_path,
+    builtin_u64, builtin_u32, builtin_i64, builtin_i32,
     IntegerContext { NoIntegerContext, PeerIntegerContext, DeclaredIntegerResult, Int32FormalContext, AnnotatedIntegerContext,
         NumericChoiceContext },
     mark_integer_context,
@@ -11405,17 +11406,19 @@ func publishes_fixed_value_methods(links:const NameWork in L, views:const Suppli
     return method == no_node()
 }
 
-func published_value_methods(names:const NameBindings in B, links:const NameWork in L,
+func published_value_methods(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
     views:const SuppliedViews in V, routines:const ScopedRoutineContracts in R,
-    exports:const ModuleExports in E, export_count:UInt64, module:UInt64, head:UInt64, used:UInt64) -> UInt64
-    where {const owner B, const owner L, const owner V, const owner R, const owner E} {
+    exports:const ModuleExports in E, export_count:UInt64, module:UInt64, head:UInt64, used:UInt64, revision:UInt64) -> UInt64
+    where {const owner N, const owner B, const owner L, const owner V, const owner R, const owner E} {
     if (names[head].kind != procedure_symbol_binding()) {
-        return if (publishes_ordinary_value_family(names, links, views, routines,
-            exports, export_count, module, head, used)) { head } else { no_node() }
+        if (!publishes_ordinary_value_family(names, links, views, routines,
+            exports, export_count, module, head, used)) return no_node();
+        return if (family_variadic_formal(nodes, links, head, revision, used) == no_node()) { head } else { no_node() }
     };
     if (names[head].declaration != head) return no_node();
     val first <- links[head].next_method;
-    if (first >= used || !publishes_fixed_value_methods(links, views, routines, first, used)) return no_node();
+    if (first >= used || !publishes_fixed_value_methods(links, views, routines, first, used) ||
+        family_variadic_formal(nodes, links, first, revision, used) != no_node()) return no_node();
     for (row in 0:UInt64 .. export_count) {
         if (exports[row:ExportRow].origin_module == module && exports[row:ExportRow].identity == head &&
             exports[row:ExportRow].kind == symbol_export() && procedure_symbol_shape(exports[row:ExportRow].shape))
@@ -11450,7 +11453,7 @@ export func ordinary_value_family_rows(nodes:const ExprNodes in N, names:const N
     val rows <- 0:UInt64;
     val method <- no_node();
     for (head in 0:UInt64 .. used) {
-        method <- published_value_methods(names, links, views, routines, exports, export_count, module, head, used);
+        method <- published_value_methods(nodes, names, links, views, routines, exports, export_count, module, head, used, revision);
         if (method < used && facts[method].kind != 0:UInt8) {
             (rows <- rows + ordinary_value_family_width(nodes, links, facts, method, used, revision)):void
         }
@@ -11590,7 +11593,7 @@ export func append_ordinary_value_families(nodes:const ExprNodes in N, names:con
     val count <- start;
     val method <- no_node();
     for (head in 0:UInt64 .. used) {
-        method <- published_value_methods(names, links, views, routines, exports, export_count, module, head, used);
+        method <- published_value_methods(nodes, names, links, views, routines, exports, export_count, module, head, used, revision);
         if (method < used && facts[method].kind != 0:UInt8 &&
             find_interface(rows, count, module, head) == (no_node()):InterfaceRow) {
             (count <- stage_ordinary_value_family(nodes, links, facts, module, base, head, method, used, revision, rows, count)):void
