@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07 — Carry checked compiler calls into provider generation
+
+<a id="k-booter-provider-call-completion-20261207"></a>
+**K-BOOTER-PROVIDER-CALL-COMPLETION-20261207.** Declaration and C-provider checking retain the selected call's nominal result, checked exits and prepared loans. The compiler's type-name writer checks the bounds exit from its module lookup. Named-array helpers retain their memory and capacity exits. The compiler's numeric conversions accept computed scalars of the declared type, and case analysis retains the enum or sum returned by the selected method. The module graph can lend a readonly alias of a stored workspace record. Local calls can use a checked indexed record alongside a generic vector loan. The parser provider pair remains byte-identical. The indexed-record controls reject a readonly target and an owner mismatch with both previous files intact. [Provider checking](applications/cod-booter/docs/ModuleGraph.md#checking-declarations-and-publishing-generated-providers)
+
 ## 2026-12-07 — Check parser and diagnostic arguments for C providers
 
 <a id="k-booter-provider-parser-arguments-20261207"></a>
