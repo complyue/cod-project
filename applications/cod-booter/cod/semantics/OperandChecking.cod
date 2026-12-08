@@ -53,11 +53,12 @@ using "./../graph/ModuleExportStorage.cod" {
     RecipeResultMode { ValueRecipe, ReferenceRecipe, PointerRecipe },
     begins_generic_body, shallow_array_spare_interface,
     InterfacePayload { GenericCallable, GenericProduct, GenericArray, RecipeApplication, RecipeParameter, RecipeUpperBound, RecipeTypeParameter, RecipeBuiltin, RecipeNominal,
-        RecipeOwner, RecipeFormal, RecipeHereFormal, RecipeHereOffer, RecipeResult, RecipeReturnNull, RecipeBodyLoanCall, RecipeBodyFamilyCall, RecipeBodyNestedCall, RecipeBodyOperand, RecipeBodyRefArm, RecipeBodyRetain, ShallowArraySpare,
+        RecipeOwner, RecipeFormal, RecipeHereFormal, RecipeHereOffer, RecipeResult, RecipeArgumentInitializer, RecipeNullInitializer, RecipeWordInitializer,
+        RecipeReturnNull, RecipeBodyLoanCall, RecipeBodyFamilyCall, RecipeBodyNestedCall, RecipeBodyOperand, RecipeBodyRefArm, RecipeBodyRetain, ShallowArraySpare,
         RecipeBodyManagedArray, RecipeBodyManagedProduct, RecipeManagedClaim, RecipeBodyMake, RecipeBodyOfferField, RecipeBodyRawTarget, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyCompare, RecipeBodyFitCase, RecipeBodyExtentReturn, RecipeBodyEnd },
 };
 using "./../graph/ModuleExportStorage.cod" ReceiverImportCheck { TextPredecessorReady };
-using "./GenericTypes.cod" { ConcreteMembers, Products, ArrayMembers, TypeKeys, TypeKey, MemberFields, find_member_field, satisfies_member_bound, append_specialization_term,
+using "./GenericTypes.cod" { ConcreteMembers, Products, ArrayMembers, TypeKeys, TypeKey, MemberFields, find_member_field, satisfies_member_bound, append_specialization_term, type_key_has_bits,
     TypeCategory { UnknownType, BitsNominal, NonBitsNominal, ScalarType, ConcreteArrayType, ConcreteProductType }, matches_member_application };
 using "./GenericTypes.cod" { retain_type_arguments, retain_intrinsic_array_member };
 using "./NativeDeclarations.cod" completed_array_index;
@@ -404,6 +405,8 @@ export data OperandFact {
     inherited_claims_first:UInt64,
     inherited_claims_past:UInt64,
     allocation_owner:UInt64,
+    product_constructor:UInt64,
+    constructor_field:UInt64,
     here_owner:UInt64,
     owner_chain:UInt64,
     owner_use_next:UInt64,
@@ -16939,6 +16942,159 @@ func generic_prepared_type(facts:const OperandFacts in F, operand:UInt64, key:co
     return key.type_kind == record_type() && (kind == source_product_loan() || kind == independent_product_bits())
 }
 
+func product_constructor_field(nodes:const ExprNodes in N, facts:const OperandFacts in F,
+    rows:const ModuleInterfaces in I, published:UInt64, members:const ConcreteMembers in M,
+    head:UInt64, member:UInt64, current_module:UInt64, owner_site:UInt64, operand:UInt64, chosen:UInt64 in C)
+    -> UInt8 where {const owner N, const owner F, const owner I, const owner M, owner C} {
+    const ref product = members.products[member];
+    val first <- head + 1:UInt64;
+    val past <- first + rows[head:InterfaceRow].entry_count;
+    val result <- no_node();
+    val owner_role <- no_node();
+    val formal <- no_node();
+    val initializer <- no_node();
+    val formal_count <- 0:UInt64;
+    val ordinal <- 0:UInt64;
+    val bad_bound <- false;
+    val additional_initializers <- false;
+    for (row in first .. past) {
+        case rows[row:InterfaceRow].payload of {
+            RecipeParameter { val bits_required <-, } -> {
+                if (ordinal >= product.arity) return unsupported_generic_type();
+                bad_bound <- bad_bound ||
+                    (bits_required && !type_key_has_bits(members, members.arguments[product.arguments + ordinal]));
+                (ordinal <- ordinal + 1:UInt64):void
+            };
+            RecipeUpperBound -> { return unsupported_generic_type() };
+            RecipeHereFormal -> { return unsupported_generic_type() };
+            RecipeResult { val mode <-, val owner <- owner_role, val readonly <-, } -> {
+                if (result != no_node() || mode != ReferenceRecipe || readonly || owner == no_node())
+                    return unsupported_generic_type();
+                result <- row + 1:UInt64;
+                (owner_role <- owner):void
+            };
+            RecipeFormal -> {
+                formal <- row;
+                (formal_count <- formal_count + 1:UInt64):void
+            };
+            RecipeArgumentInitializer -> {
+                additional_initializers <- additional_initializers || initializer != no_node();
+                (initializer <- row):void
+            };
+            RecipeNullInitializer -> { (additional_initializers <- true):void };
+            RecipeWordInitializer -> { (additional_initializers <- true):void };
+            _ -> {}
+        }
+    };
+    if (formal_count != 1:UInt64 || bad_bound) return wrong_operand_type();
+    if (ordinal != product.arity || result == no_node() || formal + 1:UInt64 >= past)
+        return unsupported_generic_type();
+    ref key = make TypeKey {
+        category <- ConcreteProductType; type_kind <- closed_product_binding(); mode <- 0:UInt8;
+        module <- product.module; identity <- member
+    };
+    const ref scope = make ClosedTypeScope {
+        published <- published; parameters <- first; arguments <- product.arguments; arity <- product.arity
+    };
+    if (compare_closed_type(rows, past, members.products, members.arrays, members.arguments,
+        key, result, 0:UInt64, scope) == no_node()) return wrong_operand_type();
+    if (!scalar_generic_term(rows, first, past, formal + 1:UInt64, members.arguments,
+            product.arguments, product.arity, key)) return unsupported_generic_type();
+    val binds_target <- false;
+    val readonly <- false;
+    case rows[formal:InterfaceRow].payload of {
+        RecipeFormal { val mode <-, val owner <- owner_role, val access <- readonly, val raw_target <-, } -> {
+            binds_target <- mode == ReferenceFormal;
+            readonly <- access;
+            if (raw_target || (if (binds_target) { owner != owner_role } else {
+                owner != no_node() || (mode != ValueFormal && mode != ExplicitValueFormal)
+            })) return unsupported_generic_type()
+        };
+        _ -> { return invalid_operand_tree() }
+    };
+    if (facts[operand].kind != never_result()) {
+        if (binds_target) {
+            if (key.type_kind != record_type() ||
+                (key.category != BitsNominal && key.category != NonBitsNominal)) return unsupported_generic_type();
+            const ref target = make DeclaredType {
+                kind <- key.type_kind; identity <- key.identity;
+                defining_module <- if (key.module == current_module) { 0:UInt64 } else { key.module }
+            };
+            val issue <- check_required_record_target(nodes, facts, operand, owner_site, target, readonly);
+            if (issue != 0:UInt8) return issue
+        } else {
+            if (!scalar_kind(declared_scalar(key.type_kind)) ||
+                !generic_prepared_type(facts, operand, key, current_module)) return wrong_operand_type()
+        }
+    };
+    if (initializer == no_node() || additional_initializers || product.field_count != 1:UInt64)
+        return unsupported_generic_type();
+    val field <- case rows[initializer:InterfaceRow].payload of {
+        RecipeArgumentInitializer { val field <-, val argument <-, val binds <- binds_target, }
+            | argument == rows[formal:InterfaceRow].declaration && binds == binds_target ->
+                find_member_field(members.fields, product.first_field, field);
+        _ -> no_node()
+    };
+    if (field == no_node() || !same_underlying_type(members.fields[field].target, key) ||
+        members.fields[field].raw_target) return unsupported_generic_type();
+    if (binds_target) {
+        if (members.fields[field].mode != ReferenceFormal || (readonly && !members.fields[field].readonly))
+            return expected_writable_place()
+    } else {
+        if (members.fields[field].mode != ValueFormal && members.fields[field].mode != ExplicitValueFormal)
+            return unsupported_generic_type()
+    };
+    chosen <- field;
+    return 0:UInt8
+}
+
+func check_product_constructor(nodes:const ExprNodes in N, facts:OperandFacts in F,
+    rows:const ModuleInterfaces in I, published:UInt64, members:const ConcreteMembers in M,
+    current_module:UInt64, at:UInt64, member:UInt64, owner_site:UInt64, operand:UInt64)
+    -> UInt8 where {const owner N, owner F, const owner I, const owner M} {
+    const ref product = members.products[member];
+    val definition <- product.constructor;
+    val chosen <- no_node();
+    val chosen_field <- no_node();
+    val failure <- wrong_operand_type();
+    val head <- no_node();
+    val issue <- 0:UInt8;
+    ref selected = make UInt64 { no_node() };
+    for (unused in 0:UInt64 .. published) {
+        if (definition == no_node()) {
+            if (chosen == no_node()) return failure;
+            if (members.fields[chosen_field].mode != ReferenceFormal && facts[operand].kind != never_result()) {
+                issue <- require_typed_bits(nodes, facts, operand, facts[operand].kind);
+                if (issue != 0:UInt8) return issue
+            };
+            facts[at].product_constructor <- chosen;
+            (facts[at].constructor_field <- chosen_field):void;
+            return 0:UInt8
+        };
+        head <- (find_interface(rows, published, product.module, definition)):UInt64;
+        if (head >= published || rows[head:InterfaceRow].entry_count >= published - head)
+            return unsupported_generic_type();
+        case rows[head:InterfaceRow].payload of {
+            GenericCallable { val constructor_of <-, val function_form <-, val next_method <-, } -> {
+                if (!function_form || constructor_of != product.declaration) return unsupported_generic_type();
+                (definition <- next_method):void
+            };
+            _ -> { return unsupported_generic_type() }
+        };
+        issue <- product_constructor_field(nodes, facts, rows, published, members, head, member,
+            current_module, owner_site, operand, selected);
+        if (issue == 0:UInt8) {
+            if (chosen != no_node()) return ambiguous_value_call();
+            chosen <- rows[head:InterfaceRow].declaration;
+            (chosen_field <- selected):void
+        } else {
+            if (issue == unsupported_generic_type()) return issue;
+            if (issue != wrong_operand_type()) { (failure <- issue):void }
+        }
+    };
+    return unsupported_generic_type()
+}
+
 func prepare_generic_here_receivers(nodes:const ExprNodes in N, links:const NameWork in L, facts:OperandFacts in F,
     interfaces:const ModuleInterfaces in I, arguments:const TypeKeys in M, owners:const PreparedGenericOwners in O,
     signature:const GenericCallSignature in H, first:UInt64, past:UInt64, argument_first:UInt64, arity:UInt64,
@@ -21229,6 +21385,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
         return check_function_value_entry(nodes, names, links, facts, at, used, revision);
     val record_reuser <- no_node();
     val array_problem <- 0:UInt8;
+    val constructor_problem <- 0:UInt8;
     val contextual <- no_node();
     val actual_owner <- no_node();
     val writer_piece <- no_node();
@@ -21444,7 +21601,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 };
                 return array_problem
             };
-            PreparedGenericConstruction { val owner_site <-, val member <-, val capture_root <-, } -> {
+            PreparedGenericConstruction { val owner_site <-, val member <-, val capture_root <-, val argument <-, } -> {
                 if (owner_site >= used) return unproved_owner();
                 if (capture_root) {
                     if (at >= cases.size || !(case cases[at] of {
@@ -21462,6 +21619,21 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                         return readonly_owner_argument();
                     facts[at].allocation_owner <- owner_site;
                     (mark_allocation_before_initializers(facts, at)):void
+                };
+                if (argument != no_node()) {
+                    if (capture_root || owner_site == names[at].scope || argument >= at) return unsupported_generic_type();
+                    constructor_problem <- if (members.products[member].module == generic.module) {
+                        check_product_constructor(nodes, facts, local_interfaces, local_count, members, generic.module,
+                            at, member, owner_site, argument)
+                    } else {
+                        check_product_constructor(nodes, facts, interfaces, published, members, generic.module,
+                            at, member, owner_site, argument)
+                    };
+                    if (constructor_problem != 0:UInt8) return constructor_problem;
+                    if (facts[argument].kind == never_result()) {
+                        set_result(facts, at, never_result());
+                        return 0:UInt8
+                    }
                 };
                 set_fact(facts, at, generic_member_loan(), borrowed_ref(), owner_site, member, 0:UInt8);
                 facts[at].selection <- at;
@@ -24093,6 +24265,8 @@ export proc check_module_operands(source:const SourceBytes in S, nodes:const Exp
         facts[at].inherited_claims_first <- no_node();
         facts[at].inherited_claims_past <- no_node();
         facts[at].allocation_owner <- no_node();
+        facts[at].product_constructor <- no_node();
+        facts[at].constructor_field <- no_node();
         facts[at].generic_operand <- (NoGenericOperand:GenericOperand);
         facts[at].may_use_incoming_policy <- true;
         facts[at].generic_array_read <- NoArrayRead;

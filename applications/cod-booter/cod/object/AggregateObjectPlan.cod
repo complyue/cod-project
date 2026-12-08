@@ -1,4 +1,5 @@
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFact { FreshRegionalRoot };
+using "./../syntax/ParserStorage.cod" FormalMode { ReferenceFormal };
 using "./../semantics/NameResolution.cod" {
     numeric_brand_type, shallow_spare_call, indexed_binding_destination, prepared_parameter_default
 };
@@ -73,6 +74,10 @@ export data ObjectAggregateOperation =
         next:UInt64, value:UInt64, word:UInt64, offset32:UInt64, bytes32:UInt64, offset64:UInt64, bytes64:UInt64,
     } |
     ConstructMember { member:UInt64, count:UInt64, } |
+    ConstructMemberFromArgument {
+        operand:UInt64, offset:UInt64, offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64,
+        size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64,
+    } |
     CaptureFreshRegionalRoot {} |
     ConstructFreshLexicalMember { member:UInt64, words:UInt64, offset:UInt64, } |
     InitializeFittedMember { member:UInt64, count:UInt64, } |
@@ -467,6 +472,7 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
             SumConstructorField -> { (commands <- add_commands(commands, 1:UInt64)):void };
             ConstructMember { val count <-, } ->
                 (commands <- add_commands(commands, count * 7:UInt64 + 96:UInt64)):void;
+            ConstructMemberFromArgument -> { (commands <- add_commands(commands, 96:UInt64)):void };
             ConstructFreshLexicalMember { val words <-, } ->
                 (commands <- add_commands(commands, words * 3:UInt64 + 12:UInt64)):void;
             InitializeFittedMember { val count <-, } ->
@@ -1462,6 +1468,26 @@ func prepare_member_initializer(members:const ConcreteMembers in M, plans:Object
     return true
 }
 
+func prepare_member_argument(facts:const OperandFacts in F, members:const ConcreteMembers in M,
+    plans:ObjectAggregateSites in P, at:UInt64, member:UInt64, argument:UInt64) -> bool
+    where {const owner F, const owner M, owner P} {
+    val field <- facts[at].constructor_field;
+    if (facts[at].product_constructor == no_node() || field >= members.fields.size) return false;
+    const ref slot = members.fields[field];
+    const ref product = members.products[member];
+    if (product.backed.size32 == 0:UInt64 || product.backed.size64 == 0:UInt64 ||
+        product.backed.align32 == 0:UInt64 || product.backed.align64 == 0:UInt64 ||
+        slot.object_offset == no_node() || slot.backed.size32 == 0:UInt64) return false;
+    (plans[at] <- make ConstructMemberFromArgument {
+        operand <- argument; offset <- slot.object_offset;
+        offset32 <- slot.backed.offset32; offset64 <- slot.backed.offset64;
+        scalar_bytes <- if (slot.mode == ReferenceFormal) { 0:UInt64 } else { slot.backed.size32 };
+        size32 <- product.backed.size32; align32 <- product.backed.align32;
+        size64 <- product.backed.size64; align64 <- product.backed.align64
+    }):void;
+    return true
+}
+
 export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt64,
     cases:const ConstructorCaseFacts in C, links:const NameWork in N,
     facts:const OperandFacts in F, layouts:const AggregateFacts in L, views:const SuppliedViews in L, members:const ConcreteMembers in L,
@@ -1549,11 +1575,15 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
             (plans[at] <- make BindReferenceArraySlot { destination <- facts[at].reference_index; source <- assignment.input }):void
         } };
         case views[at] of {
-            PreparedGenericConstruction { val member <-, } -> {
-                if (!prepare_member_initializer(members, plans, member, constructor_base, constructor_fields)) return at;
-                (plans[at] <- make ConstructMember {
-                    member <- constructor_base + member; count <- products[member].initializer_past - products[member].initializer_first
-                }):void
+            PreparedGenericConstruction { val member <-, val argument <-, } -> {
+                if (argument != no_node()) {
+                    if (!prepare_member_argument(facts, members, plans, at, member, argument)) return at
+                } else {
+                    if (!prepare_member_initializer(members, plans, member, constructor_base, constructor_fields)) return at;
+                    (plans[at] <- make ConstructMember {
+                        member <- constructor_base + member; count <- products[member].initializer_past - products[member].initializer_first
+                    }):void
+                }
             };
             PreparedFixedConstruction { val target <-, val initializer <-, val reuser <-, } |
                 target != record_type() && facts[at].allocation_owner != no_node() -> {

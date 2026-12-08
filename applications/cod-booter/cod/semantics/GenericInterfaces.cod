@@ -12,7 +12,7 @@ using "./../syntax/ParserStorage.cod" {
     AstRow, ExprNodes, no_node, block_tail, ungrouped, published_syntax_id, completion_operand, completion_syntax,
     CompletionSyntax { ReturnCompletion }, syntax_first, syntax_past, SequenceEntry, inspect_sequence_entry, first_sequence_entry,
     GenericProductSites, inspect_generic_product, TypeApplicationSites, inspect_type_application, type_list_count,
-    type_parameter_default, type_parameter_bound, required_type_argument_count, type_item_modes,
+    type_parameter_default, type_parameter_bound, type_parameter_requires_bits, required_type_argument_count, type_item_modes,
     DeclarationSites, inspect_declaration, DeclarationSyntax { GenericArrayDeclaration, GenericAbstractTypeDeclaration, NamedRegion, NominalRecord },
     StructuralOwnerSites, inspect_product_owner,
     BindingSites, inspect_binding, inspect_type_annotation, FormalSites, inspect_formal, formal_binding_is_fixed, formal_raw_target,
@@ -64,7 +64,8 @@ using "./../graph/ModuleExportStorage.cod" {
     InterfacePayload { NoInterfacePayload, GenericProduct, ProductSpecialization, GenericArray, GenericAbstract, GenericCallable, CallablePromise, ClosedMemberTerm, RecipeParameter, RecipeOwner, RecipeUpperBound,
         RecipeRequiredRoot,
         RecipeFormal, RecipeHereFormal, RecipeHereOffer, RecipeField, RecipeResult, RecipeBuiltin, RecipeNominal, RecipeTypeParameter, RecipeApplication, RawExtentField,
-        RecipeNullInitializer, RecipeWordInitializer, RecipeReturnNull, RecipeBodyLoanCall, RecipeBodyHereCall, RecipeBodyFamilyCall, RecipeBodyNestedCall,
+        RecipeNullInitializer, RecipeWordInitializer, RecipeArgumentInitializer, RecipeReturnNull,
+        RecipeBodyLoanCall, RecipeBodyHereCall, RecipeBodyFamilyCall, RecipeBodyNestedCall,
         RecipeBodyOperand, RecipeBodyOfferField, RecipeBodyRawTarget, RecipeBodyPointerLocal, RecipeBodyLayoutReturn, RecipeBodyCountedLayoutReturn, RecipeBodyRetain, RecipeBodyManagedArray, RecipeBodyManagedProduct, RecipeManagedClaim, RecipeBodyMake, RecipeBodyCopyString, RecipeBodyMakeOffer, RecipeBodyBoolean, RecipeBodyNominalField, RecipeBodyNominalStore, RecipeBodyInitialize, RecipeBodyStore, RecipeBodyReturn, RecipeBodyCase, RecipeBodyRefArm, RecipeBodyEnd, RecipeBodyFitCase, RecipeBodyExtentReturn, RecipeBodyCompare, RecipeBodyPredicate, RecipeBodyRelation, RecipeBodyShortCircuit, RecipeBodyNot, RecipeBodyConditionalWord, RecipeBodyWord, RecipeBodyEnum, RecipeBodyU64Assertion, RecipeBodyWordProjection, RecipeBodyArithmetic, RecipeBodyWordLocal, RecipeBodyWordStore, RecipeBodyBoundsRaise, RecipeBodyRange, RecipeBodyIndexedWrite, RecipeBodyIndexedReturn, RecipeBodyIndex },
 };
 
@@ -92,7 +93,8 @@ func append_parameter(nodes:const ExprNodes in N, interfaces:ModuleInterfaces in
     site:UInt64, name:UInt64) -> bool where {const owner N, owner I, owner W} {
     return append_recipe(interfaces, writer, site, syntax_first(nodes, writer.used, name),
         syntax_past(nodes, writer.used, name), make RecipeParameter {
-            default_terms <- 0:UInt64; modes <- type_item_modes(nodes, site, false)
+            default_terms <- 0:UInt64; modes <- type_item_modes(nodes, site, false);
+            bits_required <- type_parameter_requires_bits(nodes, site)
         })
 }
 
@@ -278,7 +280,8 @@ func append_type_parameters(nodes:const ExprNodes in N, names:const NameBindings
             if (!append_type_term(nodes, names, selected, work, interfaces, writer, fallback,
                 type_item_modes(nodes, parameter, true))) return false;
             (interfaces[(rows + ordinal):InterfaceRow].payload <- make RecipeParameter {
-                default_terms <- writer.next - start; modes <- type_item_modes(nodes, parameter, false)
+                default_terms <- writer.next - start; modes <- type_item_modes(nodes, parameter, false);
+                bits_required <- false
             }):void
         };
         (parameter <- work[parameter].next):void
@@ -599,6 +602,11 @@ func append_field_initializer(source:const SourceBytes in S, nodes:const ExprNod
         nested <- recipe_product_field(source, nodes, names, selected, work, writer, imported, spellings,
             body_receiver_marker(nodes, writer, field), selection.field);
         if (nested == no_node()) return false
+    };
+    if (!projected && input < writer.used && names[input].kind == formal_binding()) {
+        return append_recipe(interfaces, writer, expression, 0:UInt64, 0:UInt64, make RecipeArgumentInitializer {
+            field <- field; argument <- names[input].declaration; binds_target <- operation == PlaceRebind
+        })
     };
     if (operation == PlaceRebind) {
         ref owner_role = make UInt64 { no_node() };

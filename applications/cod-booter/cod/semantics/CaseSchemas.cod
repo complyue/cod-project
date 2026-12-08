@@ -2710,6 +2710,20 @@ func prepare_product_member_field(source:const SourceBytes in S, nodes:const Exp
         };
         _ -> {}
     };
+    if (member == no_node()) {
+        val prepared <- case facts[origin] of {
+            ProductMemberLocal { val construction <-, } -> construction;
+            _ -> origin
+        };
+        case views[prepared] of {
+            PreparedGenericConstruction { val product <- member, val owner <- owner_site, val argument <-, }
+                | argument != no_node() -> {
+                member <- product;
+                (owner_site <- owner):void
+            };
+            _ -> {}
+        }
+    };
     if (member == no_node()) return true;
     if (member >= products.size || !products[member].complete)
         return case_problem(report, selection.field, unsupported_bits_construction());
@@ -4700,6 +4714,13 @@ func prepare_product_reference(source:const SourceBytes in S, nodes:const ExprNo
     };
     val shape <- inspect_binding(nodes, revision, at, local.binding, binding);
     if (input < at) {
+        case views[input] of {
+            PreparedGenericConstruction { val owner_site <-, val argument <-, } | argument != no_node() -> {
+                facts[at] <- make ProductMemberLocal { construction <- input; owner_site <- owner_site };
+                return true
+            };
+            _ -> {}
+        };
         case facts[input] of {
             PlacedProductMember { val owner_site <-, } -> {
                 facts[at] <- make ProductMemberLocal { construction <- input; owner_site <- owner_site };

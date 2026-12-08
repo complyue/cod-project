@@ -296,7 +296,8 @@ export data InterfacePayload =
     RecipeReturnNull { owner_role:UInt64, } |
     RecipeNullInitializer { field:UInt64, nested:UInt64, owner_role:UInt64, } |
     RecipeWordInitializer { field:UInt64, nested:UInt64, value:UInt64, } |
-    RecipeParameter { default_terms:UInt64, modes:UInt8, } |
+    RecipeArgumentInitializer { field:UInt64, argument:UInt64, binds_target:bool, } |
+    RecipeParameter { default_terms:UInt64, modes:UInt8, bits_required:bool, } |
     RecipeUpperBound { terms:UInt64, } |
     RecipeOwner { readonly:bool, } |
     RecipeRequiredRoot {

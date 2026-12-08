@@ -2746,13 +2746,14 @@ func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameB
     where {const owner N, const owner B, const owner E, const owner W, const owner A, owner I, const owner G, owner M, owner V, owner R} {
     ref requests = make GenericConstructionRequests(used, make GenericConstructionRequest {
         first <- no_node(); past <- no_node(); site <- no_node(); owner_site <- no_node();
-        form <- NoConstruction; has_arguments <- false; fitted_target <- false
+        form <- NoConstruction; has_arguments <- false; fitted_target <- false; argument <- no_node()
     });
     ref construction = make ConstructionSites {
         requested <- no_node(); queried_operand <- no_node(); placement <- no_node();
         initializer <- no_node(); contents <- no_node()
     };
     ref assertion = make AssertionSites { operand <- no_node(); annotation <- no_node() };
+    ref argument = make SequenceEntry { previous <- no_node(); item <- no_node() };
     val shape <- PositionalConstruction;
     val requested <- no_node();
     val owner_site <- no_node();
@@ -2769,6 +2770,11 @@ func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameB
                 requests[requested].site <- at;
                 requests[requested].form <- if (shape == PositionalConstruction) { ByConstructor } else { ByInitializer };
                 requests[requested].has_arguments <- construction.contents != no_node();
+                if (shape == PositionalConstruction && construction.contents != no_node() &&
+                    inspect_sequence_entry(nodes, revision, at, construction.contents, argument) == ArgumentSequence &&
+                    argument.previous == no_node()) {
+                    (requests[requested].argument <- argument.item):void
+                };
                 if (shape == BracedConstruction) {
                     if (adapted_owner_view(nodes, construction.placement)) {
                         (requests[requested].form <- ByAdaptedInitializer):void
@@ -4388,7 +4394,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             imported_arithmetic <- (no_node()):InterfaceRow;
             arithmetic_left_kind <- 0:UInt8; arithmetic_right_kind <- 0:UInt8; arithmetic_argument_kind <- 0:UInt8;
             generic_operand <- NoGenericOperand; may_use_incoming_policy <- true; generic_array_read <- NoArrayRead;
-            allocation_owner <- no_node(); here_owner <- no_node();
+            allocation_owner <- no_node(); product_constructor <- no_node(); constructor_field <- no_node(); here_owner <- no_node();
             owner_requirement <- NoOwnerRequirement; owner_chain <- no_node(); owner_use_next <- no_node();
             passes_owner <- 0:UInt8; lexical_record_view <- false; lexical_record_argument <- false;
             operation_checks <- 0:UInt64;

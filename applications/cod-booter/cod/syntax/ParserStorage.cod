@@ -1745,6 +1745,18 @@ export func formal_binding_is_fixed(nodes:const ExprNodes in N, revision:UInt64,
     };
 }
 
+export func formal_is_field(nodes:const ExprNodes in N, at:UInt64) -> bool
+    where {const owner N} {
+    if (at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            Formal { val field <-, } -> field;
+            _ -> false
+        };
+        Vacant -> false
+    }
+}
+
 export func formal_raw_target(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64) -> bool
     where {const owner N} {
     if (at >= used || at >= nodes.size) return false;
@@ -2202,6 +2214,18 @@ export func type_parameter_bound(nodes:const ExprNodes in N, revision:UInt64, at
             _ -> no_node()
         };
         Vacant -> no_node()
+    }
+}
+
+export func type_parameter_requires_bits(nodes:const ExprNodes in N, at:UInt64) -> bool
+    where {const owner N} {
+    if (at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            TypeConstraint { val bits_required <-, } -> bits_required;
+            _ -> false
+        };
+        Vacant -> false
     }
 }
 

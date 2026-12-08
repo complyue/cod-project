@@ -61,7 +61,8 @@ using "./AggregateObjectPlan.cod" {
     ObjectAggregateSites, prepare_object_aggregates, aggregate_copy_needs_snapshot, object_command_capacity,
     ObjectAggregateOperation {
         EraseBoundedPlace, EraseRegionalArray, RetireRegionalArray, InitializeStoredExtent, ProjectStoredExtent,
-        NoObjectAggregateOperation, MemberInitializer, MemberInitializerField, ConstructMember, ConstructFreshLexicalMember, CaptureFreshRegionalRoot, InitializeFittedMember, InitializeFittedArray, ConstructBits, ConstructRegionalScalar, AcquireRegion, WorkspaceRegionLimitValue,
+        NoObjectAggregateOperation, MemberInitializer, MemberInitializerField, ConstructMember, ConstructMemberFromArgument,
+        ConstructFreshLexicalMember, CaptureFreshRegionalRoot, InitializeFittedMember, InitializeFittedArray, ConstructBits, ConstructRegionalScalar, AcquireRegion, WorkspaceRegionLimitValue,
         BindRegion, TransferRegion,
         ReceiveRegionParameter, BorrowConstructingRegion, ReturnRegionHolder, ReceiveProtectedRegion, ProjectRegionRoot, InitializeRegionRoot, InitializeRegionLocal,
         SumConstructorEntry, SumConstructorField, SumConstructorArgument, CallSumConstructor,
@@ -8801,6 +8802,38 @@ func lexical_scope_width(nodes:const ExprNodes in N, plan:const NativePlan in P,
     return width
 }
 
+func lower_member_argument(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F, sites:const CompletionSites in S,
+    code:NativeCommands in C, plan:NativePlan in P, state:LoweringState in R, at:UInt64, operand:UInt64,
+    offset:UInt64, offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64,
+    size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64) -> void
+    where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
+        owner C, owner P, owner R} {
+    val controller <- region_controller(state, facts[at].allocation_owner);
+    if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+    val width <- new_slot(plan);
+    val extent <- new_slot(plan);
+    command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);
+    choose_graph_word(code, plan, state, extent, width, size32, size64);
+    val locator <- reserve_backed_locator(code, plan, state, controller, extent, width, align32, align64,
+        syntax_first(nodes, state.syntax_used, at));
+    if (scalar_bytes == 0:UInt64) {
+        lower_node(nodes, names, links, interfaces, facts, sites, code, plan, state, operand)
+    } else {
+        lower_bits(nodes, names, links, interfaces, facts, sites, code, plan, state, operand)
+    };
+    if (!state.live || plan.diagnostic != 0:UInt8) return;
+    command(code, plan, region_address(), slot(at), controller, locator, extent);
+    val field <- new_slot(plan);
+    if (scalar_bytes == 0:UInt64) {
+        access_record_reference(code, plan, state, slot(at), field, slot(operand), controller,
+            offset, offset32, offset64, 0:UInt64, 0:UInt64, 0:UInt64, false)
+    } else {
+        record_field_address(code, plan, state, field, slot(at), controller, offset, offset32, offset64);
+        transfer_record_scalar(code, plan, state, field, slot(operand), controller, scalar_bytes, true)
+    }
+}
+
 func lower_reference_record(nodes:const ExprNodes in N, names:const NameBindings in B,
     links:const NameWork in L, interfaces:const ModuleInterfaces in EC, facts:const OperandFacts in F,
     sites:const CompletionSites in S, code:NativeCommands in C, plan:NativePlan in P,
@@ -10470,6 +10503,12 @@ func lower_expression(nodes:const ExprNodes in N, names:const NameBindings in B,
             ConstructMember { val member <-, } -> {
                 lower_member(code, plan, state, slot(at), member, facts[at].allocation_owner,
                     syntax_first(nodes, state.syntax_used, at));
+                return
+            };
+            ConstructMemberFromArgument { val operand <-, val offset <-, val offset32 <-, val offset64 <-,
+                val scalar_bytes <-, val size32 <-, val align32 <-, val size64 <-, val align64 <-, } -> {
+                lower_member_argument(nodes, names, links, interfaces, facts, sites, code, plan, state,
+                    at, operand, offset, offset32, offset64, scalar_bytes, size32, align32, size64, align64);
                 return
             };
             ConstructFreshLexicalMember { val member <-, val words <-, val offset <-, } -> {

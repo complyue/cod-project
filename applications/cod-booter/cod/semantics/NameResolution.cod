@@ -104,7 +104,7 @@ using "./../syntax/ParserStorage.cod" {
     SignatureSites, inspect_signature, find_signature_clause, signature_formals, explicit_value_result_type, ModuleSelectionSites,
         inspect_module_selection,
     DeclarationSyntax, formal_variadic_at,
-    BindingSites, inspect_binding, inspect_type_annotation, FormalSites, inspect_formal, formal_binding_is_fixed, formal_raw_target, is_scope_block,
+    BindingSites, inspect_binding, inspect_type_annotation, FormalSites, inspect_formal, formal_binding_is_fixed, formal_is_field, formal_raw_target, is_scope_block,
     DeferSites, inspect_defer,
     LocalBindingSites, inspect_local_binding, fixed_reference_local,
     DirectCallSites, direct_invocation, inspect_index_call, indexed_read_name_syntax, indexed_transfer_name_syntax, CaseSites, CaseArmSites, inspect_case, inspect_case_arm,
@@ -128,7 +128,7 @@ using "./../syntax/ParserStorage.cod" {
     local_resource_name, inspect_default_set, BulkSelectionSites, inspect_bulk_selection,
     TypeApplicationSites, GenericProductSites, inspect_type_application, inspect_generic_product, type_list_count,
     type_parameter_default, type_parameter_bound, required_type_argument_count, type_item_modes,
-    written_specialization_mode,
+    written_specialization_mode, type_parameter_requires_bits,
     numeric_default_types, is_compiler_default,
 };
 using "./../syntax/ParserInput.cod" ParseResult;
@@ -3858,8 +3858,10 @@ func resolve_assignment(source:const SourceBytes in S, nodes:const ExprNodes in 
         };
         if (name < state.syntax_used && bindings[name].kind == formal_binding()) {
             val parameter <- bindings[name].declaration;
+            val initializes_field <- state.generic_method != no_node() &&
+                bindings[state.generic_method].kind == generic_constructor_binding() && formal_is_field(nodes, parameter);
             ref formal = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal };
-            if (formal_binding_is_fixed(nodes, state.syntax_revision, state.syntax_used, parameter) &&
+            if (!initializes_field && formal_binding_is_fixed(nodes, state.syntax_revision, state.syntax_used, parameter) &&
                 inspect_formal(nodes, state.syntax_revision, state.syntax_used, parameter, formal) == OrdinaryFormal &&
                 formal.mode == ReferenceFormal) {
                 reject_name(state, assignment.destination, fixed_reference_rebind());
@@ -6003,11 +6005,8 @@ func register_callables(source:const SourceBytes in S, nodes:const ExprNodes in 
                         })
                 } else { if (found != no_node() && bindings[found].kind == generic_product_binding()) {
                     product <- bindings[found].declaration;
-                    if (work[product].next_method != no_node()) {
-                        reject_name(state, form, unsupported_generic_constructor());
-                        return
-                    };
                     # The product is the root of its constructor family.
+                    work[form].next_method <- work[product].next_method;
                     work[product].next_method <- form;
                     remember(bindings, form, product, generic_constructor_binding());
                 } else { if (found != no_node() && bindings[found].kind == constructor_type()) {
@@ -6289,6 +6288,11 @@ func resolve_header_types(source:const SourceBytes in S, nodes:const ExprNodes i
         if (clause == no_node()) return;
         shape <- inspect_signature(nodes, state.syntax_revision, state.syntax_used, clause, signature);
         if (shape == TypeSignatureClause) {
+            if (type_parameter_requires_bits(nodes, clause) &&
+                (state.generic_method == no_node() || bindings[state.generic_method].kind != generic_constructor_binding())) {
+                reject_name(state, clause, 189:UInt8);
+                return
+            };
             upper <- type_parameter_bound(nodes, state.syntax_revision, clause);
             if (upper != no_node()) {
                 if (state.generic_method == no_node()) { reject_name(state, upper, unsupported_generic_type()); return };
@@ -6732,7 +6736,7 @@ func bind_generic_constructor(source:const SourceBytes in S, nodes:const ExprNod
     val revision <- state.syntax_revision;
     val used <- state.syntax_used;
     ref result = make UInt64 { no_node() };
-    if (state.generic_method != definition || !callable.function_form || formals != no_node() ||
+    if (state.generic_method != definition || !callable.function_form ||
         !find_signature_clause(nodes, revision, used, callable.signature, BorrowedResultClause, result) ||
         result == no_node()) {
         reject_name(state, definition, unsupported_generic_constructor());
@@ -6765,7 +6769,28 @@ func bind_generic_constructor(source:const SourceBytes in S, nodes:const ExprNod
             reject_name(state, product, invalid_module_tree());
             return
         };
-        bind_constructor_fields(source, nodes, bindings, work, state, product, fields.fields)
+        bind_constructor_fields(source, nodes, bindings, work, state, product, fields.fields);
+        if (state.diagnostic != 0:UInt8 || work[product].next_specialization == no_node()) return;
+        ref application = make TypeApplicationSites { name <- no_node(); arguments <- no_node() };
+        if (!bound_type_application(nodes, bindings, revision, used, type.target_type, application)) {
+            reject_name(state, type.target_type, unsupported_generic_constructor());
+            return
+        };
+        val variant <- work[product].next_specialization;
+        for (unused in 0:UInt64 .. used) {
+            if (variant == no_node()) return;
+            if (!inspect_generic_product(nodes, revision, used, variant, fields)) {
+                reject_name(state, variant, invalid_module_tree());
+                return
+            };
+            if (product_head_matches(nodes, fields.parameters, application.arguments, revision, used,
+                ContainsProductModes:ProductModeComparison)) {
+                bind_constructor_fields(source, nodes, bindings, work, state, variant, fields.fields);
+                return
+            };
+            (variant <- work[variant].next_specialization):void
+        };
+        reject_name(state, type.target_type, invalid_module_tree())
     }
 }
 

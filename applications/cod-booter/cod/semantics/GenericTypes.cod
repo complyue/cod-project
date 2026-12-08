@@ -159,6 +159,13 @@ export data ConcreteMembers {
     const ref imported_fields:ImportedProductFields,
 }
 
+export func type_key_has_bits(members:const ConcreteMembers in M, key:const TypeKey in T) -> bool
+    where {const owner M, const owner T} {
+    if (key.category == (ScalarType:TypeCategory) || key.category == (BitsNominal:TypeCategory)) return true;
+    return key.category == (ConcreteProductType:TypeCategory) && key.identity < members.products.size &&
+        members.products[key.identity].complete && members.products[key.identity].bits
+}
+
 export func retain_type_arguments(members:ConcreteMembers in M, types:const TypeKeys in T) -> UInt64
     where {owner M, const owner T} {
     val first <- members.argument_count;
