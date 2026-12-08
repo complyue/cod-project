@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-08 — Run the written shipment before settling the stored parser rule
+
+<a id="h-action-delivery-before-stored-rule-review-20261208"></a>
+**H-ACTION-DELIVERY-BEFORE-STORED-RULE-REVIEW-20261208.** The project user placed the remaining stored-rule design after booter implementation of the agreed action syntax and semantics. The next milestone for this package is the booter compiling the library and running the returned and joined shipment with typed action fields, separate checked-exception and incoming-symbol unions, and current invocation effects. Then use the same `pcl.cod` rule in readonly G with fresh continuations and independent output owners N1 and N2 to examine forwarding, recovery and abrupt completion. A demonstrated conflict with an existing action guarantee warrants immediate review. The external grammar and installed parser stay scheduled. Roadmap r70→71, parser WIP r9→10 and registry r1537→1538 continue P-882/P-883. [User direction](codex://threads/01a2548d-a566-7213-a871-5221518fa9f2) · [Baseline and shipment contract](https://github.com/complyue/cod-project/blob/45e0cf6964d82537386d2a5f023b621bf1dbfdeb/applications/cod-booter/README.md#owner-bound-actions-and-the-production-parser)
+
 ## 2026-12-08 — Compose library actions and ship the grammar as data
 
 <a id="h-library-actions-and-external-grammar-20261208"></a>
