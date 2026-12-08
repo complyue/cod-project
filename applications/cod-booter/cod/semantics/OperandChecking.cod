@@ -11137,7 +11137,11 @@ export func append_callable_interfaces(nodes:const ExprNodes in N, names:const N
                         publish_selector_projection(nodes, facts, module_id,
                             facts[formal].selector_projection_call, used, revision, contracts, row:InterfaceRow)
                     };
-                    if (source_only && (checked_loan || placed_loan_result(facts, at) || facts[formal].kind == erased_extent())) {
+                    # A text loan's semantic owner role is already recorded.
+                    # Its hidden placement argument belongs to object preparation.
+                    if (source_only && (checked_loan || placed_loan_result(facts, at) || facts[formal].kind == erased_extent() ||
+                        (immutable_text_kind(facts[formal].kind) &&
+                            contracts[row:InterfaceRow].native_passes_owner == owner_requirement_code(OwnerPlacement:OwnerRequirement)))) {
                         (contracts[row:InterfaceRow].native_passes_owner <- 0:UInt8):void
                     };
                     (formal <- links[formal].next):void;
