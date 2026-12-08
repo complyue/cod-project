@@ -83,7 +83,7 @@ class LLVMEmission {
   llvm::StructType *native_array_loan_ = llvm::StructType::create(context_,
       {b_.getPtrTy(), b_.getInt64Ty(), b_.getPtrTy(), b_.getInt64Ty(), b_.getInt64Ty()}, "cod.native.array.selection");
   llvm::StructType *allocation_capability_ =
-      llvm::StructType::create(context_, {b_.getInt1Ty(), b_.getPtrTy()}, "cod.owner.allocation");
+      llvm::StructType::create(context_, {b_.getInt1Ty(), b_.getPtrTy(), b_.getPtrTy()}, "cod.owner.allocation");
   llvm::ArrayType *lexical_span_layout_ = llvm::ArrayType::get(b_.getInt64Ty(), COD_RUNTIME_LEXICAL_SPAN_WORDS);
   llvm::StructType *lexical_owner_layout_ =
       llvm::StructType::get(context_, {b_.getPtrTy(), lexical_span_layout_});
@@ -688,7 +688,7 @@ class LLVMEmission {
     data->addIncoming(external, loan);
     return data;
   }
-  llvm::Value *native_region_owner(const Expression &operand) {
+  llvm::Value *native_region_owner(const Expression &operand, bool include_incoming_span = false) {
     if (const auto *loan = bound_array_loan(operand)) return loan_controller(*loan);
     if (auto *span = callback_span(operand)) return span;
     const auto &owners = checked_.at(&operand).owners;
@@ -700,7 +700,8 @@ class LLVMEmission {
     if (incoming == allocation_capabilities_.end()) return null_pointer();
     auto *regional = b_.CreateExtractValue(incoming->second, 0);
     auto *backing = b_.CreateExtractValue(incoming->second, 1);
-    return b_.CreateSelect(regional, backing, null_pointer());
+    auto *lexical = include_incoming_span ? b_.CreateExtractValue(incoming->second, 2) : null_pointer();
+    return b_.CreateSelect(regional, backing, lexical);
   }
   llvm::Value *native_array_selection(llvm::Value *data, llvm::Value *count, llvm::Value *owner,
                                       llvm::Value *offset, llvm::Value *storage) {
@@ -749,16 +750,18 @@ class LLVMEmission {
     auto *array = span_address(span, position, prefix);
     return native_array_selection(null_pointer(), array_length(array), span, b_.CreateAdd(position, prefix), integer(2));
   }
-  llvm::Value *pack_allocation_capability(bool regional, llvm::Value *backing) {
+  llvm::Value *pack_allocation_capability(bool regional, llvm::Value *backing, llvm::Value *span = nullptr) {
     auto *capability = b_.CreateInsertValue(llvm::PoisonValue::get(allocation_capability_), b_.getInt1(regional), 0);
-    return b_.CreateInsertValue(capability, backing, 1);
+    capability = b_.CreateInsertValue(capability, backing, 1);
+    return b_.CreateInsertValue(capability, span ? span : null_pointer(), 2);
   }
   llvm::Value *allocation_capability(const CheckedOperation::OwnerAllocator &allocator) {
     using Allocation = CheckedOperation::OwnerAllocator;
     if (allocator.kind == Allocation::input) return allocation_capabilities_.at(allocator.place);
     const bool region = allocator.kind == Allocation::region;
     auto *backing = region ? load(storage_.at(allocator.place)) : lexical_allocation_owner();
-    return pack_allocation_capability(region, backing);
+    auto *span = !region && lexical_span_frame_ && lexical_span_frame_->owns_span ? lexical_span(backing) : nullptr;
+    return pack_allocation_capability(region, backing, span);
   }
   void check_region_reservation(llvm::Value *backing, llvm::Value *bytes, llvm::Value *status,
                                 const Location &at) {
@@ -855,6 +858,26 @@ class LLVMEmission {
     auto *storage = b_.CreatePHI(b_.getPtrTy(), 2);
     storage->addIncoming(regional_storage, regional_predecessor);
     storage->addIncoming(lexical_storage, lexical_predecessor);
+    return storage;
+  }
+  llvm::Value *allocate_array_extent(llvm::Value *capability, llvm::Value *bytes, uint64_t alignment,
+                                      const Location &at) {
+    auto *span = b_.CreateExtractValue(capability, 2);
+    if (llvm::isa<llvm::ConstantPointerNull>(span)) return allocate_extent(capability, bytes, alignment, at);
+    auto *direct = block("array.extent.ordinary"), *movable = block("array.extent.span"), *ready = block("array.extent.ready");
+    b_.CreateCondBr(b_.CreateIsNull(span), direct, movable);
+    b_.SetInsertPoint(movable);
+    auto *backed = span_address(span, reserve_span(span, bytes, alignment, at), bytes);
+    auto *backed_exit = b_.GetInsertBlock();
+    b_.CreateBr(ready);
+    b_.SetInsertPoint(direct);
+    auto *ordinary = allocate_extent(capability, bytes, alignment, at);
+    auto *ordinary_exit = b_.GetInsertBlock();
+    b_.CreateBr(ready);
+    b_.SetInsertPoint(ready);
+    auto *storage = b_.CreatePHI(b_.getPtrTy(), 2);
+    storage->addIncoming(backed, backed_exit);
+    storage->addIncoming(ordinary, ordinary_exit);
     return storage;
   }
   struct ArrayStorageLayout {
@@ -1056,11 +1079,8 @@ class LLVMEmission {
       selection = emit_selected_claim(expr, manager, manager_owner, manager_tag, count);
       if (!reachable()) return nullptr;
     } else if (current) selection = emit_inherited_claim(expr, current, manager_owner, count);
-    auto *capability = static_cast<llvm::Value *>(nullptr);
-    if (regional_owner) {
-      capability = b_.CreateInsertValue(llvm::PoisonValue::get(allocation_capability_), b_.getTrue(), 0);
-      capability = b_.CreateInsertValue(capability, regional_owner, 1);
-    } else capability = allocation_capability(fact.extent_allocator.value());
+    auto *capability = regional_owner ? pack_allocation_capability(true, regional_owner)
+                                     : allocation_capability(fact.extent_allocator.value());
     auto *reference_owner = array.storage == PlaceKind::value ? nullptr : b_.CreateExtractValue(capability, 1);
     llvm::Value *fill_value = nullptr;
     if (fact.readiness != PayloadReadiness::raw_elements) {
@@ -1094,6 +1114,8 @@ class LLVMEmission {
         implementation_gap(expr.at, "this array layout in a lexical C loan's backing");
       auto *position = reserve_span(span, bytes, layout.alignment, expr.at);
       storage = span_address(span, position, bytes);
+    } else if (array.storage == PlaceKind::value && scalar_type(element)) {
+      storage = allocate_array_extent(capability, bytes, layout.alignment, expr.at);
     } else storage = allocate_extent(capability, bytes, layout.alignment, expr.at);
     initialize_array_storage(storage, count, layout, element, fill, fill_value);
     return discard ? empty_scalar() : offset ? offset : storage;
@@ -5273,6 +5295,12 @@ class LLVMEmission {
   ArrayPlace capture_array_place(const Expression &source, bool known_regional = false) {
     if (const auto *loan = bound_array_loan(source))
       return {loan_position(*loan), loan_controller(*loan), loan->may_be_direct, selected_owner(source)};
+    const auto &operation = ungrouped_expression(source);
+    if (checked_.at(&operation).lexical_array_result) {
+      std::vector<llvm::Value *> owners;
+      auto *value = emit_ordinary_call(operation, owners);
+      return reachable() ? receive_lexical_array(operation, value) : ArrayPlace{};
+    }
     const auto selected = prepare_reference(source);
     if (!reachable()) return {};
     return retain_array_place(source, selected, known_regional);
@@ -5281,7 +5309,7 @@ class LLVMEmission {
     const auto &fact = checked_.at(&source);
     if (known_regional || fact.regional_storage || fact.regional_borrowed_result)
       return {regional_locator(selected.owner, selected.address), selected.owner, false, selected.owner};
-    auto *owner = native_region_owner(source);
+    auto *owner = native_region_owner(source, true);
     auto *direct = b_.CreatePtrToInt(selected.address, b_.getInt64Ty());
     if (llvm::isa<llvm::ConstantPointerNull>(owner)) return {direct, nullptr, false, selected.owner};
     // The incoming allocator distinguishes stable lexical acquisition from
@@ -5313,6 +5341,12 @@ class LLVMEmission {
     if (!place.may_be_direct) return word;
     auto *kind = b_.CreateSelect(b_.CreateIsNull(place.region), direct, b_.getInt32(0));
     return b_.CreateInsertValue(word, kind, 1);
+  }
+  ArrayPlace receive_lexical_array(const Expression &source, llvm::Value *value) {
+    auto *anchor = owner_identity(*checked_.at(&source).owners.begin(), source.at);
+    auto *relative = b_.CreateIsNull(b_.CreateExtractValue(value, 1));
+    auto *span = b_.CreateSelect(relative, lexical_span(anchor), null_pointer());
+    return {b_.CreateExtractValue(value, 0), span, true, anchor};
   }
   llvm::Value *pack_adaptive_loan(llvm::Value *address, const Expression &source) {
     const auto &fact = checked_.at(&source);
@@ -5360,7 +5394,7 @@ class LLVMEmission {
           ? checked_address(target, true, child.checked_ref_argument.value()) : target;
     };
     const auto *formal = call.callee ? &program_->instances.at(*call.callee).frame.inputs.at(index) : nullptr;
-    if (formal && argument.type.kind == Type::array && operand.owners.size() == 1 &&
+    if (formal && !formal->lexical_array_view && argument.type.kind == Type::array && operand.owners.size() == 1 &&
         callback_span_owner(*operand.owners.begin())) {
       const auto &target = program_->instances.at(*call.callee);
       const auto *span = lexical_span_layouts_.frame(target.method);
@@ -5394,7 +5428,8 @@ class LLVMEmission {
       }
       if (current_owners) {
         if (current_owners->empty()) current_owners->resize(call.argument_count(expr));
-        (*current_owners)[index] = place.owner;
+        (*current_owners)[index] = formal->lexical_array_view
+            ? owner_identity(*operand.owners.begin(), child.at) : place.owner;
       }
       return pack_array_place(place, argument.type);
     }
@@ -5570,6 +5605,10 @@ class LLVMEmission {
     if (!fact.view && inline_aggregate_type(fact.type)) return view_address(value);
     if (!fact.borrowed_result) return value;
     auto *address = [&]() -> llvm::Value * {
+      if (fact.lexical_array_result) {
+        const auto place = receive_lexical_array(expr, value);
+        return resolve_array_place(place, module_.getDataLayout().getTypeAllocSize(array_header_).getFixedValue());
+      }
       if (!fact.regional_borrowed_result) return view_address(value);
       auto *owner = selected_owner(expr);
       auto *bytes = fact.type.kind == Type::array
@@ -6924,6 +6963,10 @@ class LLVMEmission {
         if (fact.here_exit)
           b_.CreateCall(bits_transfer(fact.operand_type), {here_bits(here_destination_), input});
         else value = snapshot_return_bits(fact.operand_type, input);
+      } else if (fact.lexical_array_result) {
+        const auto place = capture_array_place(*expr.children.front());
+        if (!reachable()) return nullptr;
+        value = pack_array_place(place, fact.operand_type);
       } else if (!expr.children.empty()) {
         value = emit_expression(*expr.children.front(), fact.borrowed_result ? Projection::target : Projection::value);
         if (!reachable()) return nullptr;
@@ -7798,7 +7841,7 @@ class LLVMEmission {
         binding.regional_loan = array_slot_loan(place.type, view_address(arguments_[i]));
         continue;
       }
-      if (span_frame && span_frame->callback_bindings.contains(place.binding)) {
+      if (!input.lexical_array_view && span_frame && span_frame->callback_bindings.contains(place.binding)) {
         const auto owner = span_frame->callback_bindings.at(place.binding);
         auto loan = make_regional_loan(declaration, true);
         b_.CreateStore(lexical_span(owner_identities_.at(owner)), loan.controller);
@@ -7817,6 +7860,7 @@ class LLVMEmission {
         // A zero tag identifies an owner-base locator in this private loan.
         auto *locator = b_.CreateIsNull(b_.CreateExtractValue(arguments_[i], 1));
         auto *owner = owner_identities_.at(*owner_role);
+        if (input.lexical_array_view) owner = lexical_span(owner);
         b_.CreateStore(b_.CreateSelect(locator, owner, null_pointer()), loan.controller);
         b_.CreateStore(b_.CreateExtractValue(arguments_[i], 0), loan.offset);
         binding.regional_loan = loan;

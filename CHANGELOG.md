@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07 — Keep borrowed sheet rows through lexical cleanup
+
+<a id="k-lexical-borrowed-array-results-20261207"></a>
+**K-LEXICAL-BORROWED-ARRAY-RESULTS-20261207.** The seed and checked booter preserve the original whole-array selection when a renamed imported helper returns a `SheetRow` array through allocating cleanup. The helper can serve stable lexical storage, a moving lexical span and regions at both pointer widths. A handled refusal keeps the prepared return. A deferred catch can replace it, and an escaping cleanup failure cancels it. The linked report checks both selections after a real move, refused growth and a later caller move. The two compilers emit matching C providers. [Borrowed array results](applications/cod-booter/docs/ModuleGraph.md#returning-a-borrowed-intrinsic-array)
+
 ## 2026-12-07 — Pass the original lexical array back through C
 
 <a id="k-lexical-callback-roundtrip-20261207"></a>

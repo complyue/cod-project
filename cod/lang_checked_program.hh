@@ -286,8 +286,10 @@ struct CheckedOperation {
   bool mixed_view = false;
   bool scalar_value_join = false;
   bool borrowed_result = false;
-  // This private return word is an owner-base locator for a whole array.
+  // A regional return word carries the selection's owner-base locator.
   bool regional_borrowed_result = false;
+  // An ordinary lexical array uses a direct address or a span locator.
+  bool lexical_array_result = false;
   // The selected result contract supplies this layout even if preparation exits.
   bool independent_bits_result = false;
   bool aggregate_value() const { return independent_bits_result && inline_aggregate_type(operand_type); }
@@ -574,8 +576,9 @@ struct CheckedInput {
   std::optional<size_t> regional_loan_owner = {};
   // This view may be direct or may carry a locator for its owner role.
   std::optional<size_t> adaptive_address_owner = {};
-  // Named array loans use one body across stable and regional backing.
+  // An array loan can carry a direct address or a locator in its actual backing.
   std::optional<size_t> adaptive_array_owner = {};
+  bool lexical_array_view = false;
   bool operator==(const CheckedInput &) const = default;
 };
 struct CheckedFrame {
