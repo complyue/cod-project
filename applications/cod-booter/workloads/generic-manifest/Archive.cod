@@ -1,0 +1,2 @@
+using "./Manifest.cod" adjustments as for_shipment;
+export for_shipment;

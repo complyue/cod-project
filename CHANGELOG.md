@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-08 — Preserve static array identity in the generic manifest
+
+<a id="k-generic-manifest-arrays-20261208"></a>
+**K-GENERIC-MANIFEST-ARRAYS-20261208.** The checked booter uses typed arguments to resolve the concrete result of a generic manifest function. The [linked manifest](applications/cod-booter/workloads/generic-manifest/Report.cod) distinguishes empty arrays by their branded axes and element types. A renamed import shares a signed adjustment array with the original method even when an unrelated shipment argument changes type. The same program reads `-2` at `1:SheetRow` and passes the result through a generic array reader. The seed and checked provider interfaces agree. An out-of-range element is rejected before replacing the previous object or either generated C file. The compiler builds itself on an 8 MiB stack with seed-identical C providers. Its self-built successor repeats both manifests, the mixed-width catalog and the linked import-depth controls. This checked return profile covers fixed-width integer elements. [Generic manifest arrays](applications/cod-booter/docs/ModuleGraph.md#returning-generic-manifest-arrays)
+
 ## 2026-12-08 — Keep mutable manifest references live through regional growth
 
 <a id="k-regional-record-slots-20261208"></a>

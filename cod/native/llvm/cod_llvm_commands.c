@@ -203,12 +203,27 @@ static bool cod_llvm_array_literal(cod_llvm_construction *state, const cod_llvm_
   LLVMBasicBlockRef block = LLVMGetInsertBlock(state->session->builder);
   if (!block || LLVMGetBasicBlockTerminator(block) || literal.a >= unit->slots ||
       count > unit->count - first_element || count > SIZE_MAX / sizeof(LLVMValueRef)) return false;
-  char *name = cod_llvm_literal_name(unit, "cod.array.", literal.b, literal.c);
+  char specialization[sizeof("cod.generic.array") + 6 * 21];
+  char *site_name = NULL;
+  const char *name;
+  if (literal.opcode == COD_LLVM_GENERIC_ARRAY_LITERAL) {
+    if (first_element >= unit->count || count >= unit->count - first_element) return false;
+    const cod_llvm_command member = cod_llvm_word_record(unit->records, first_element++);
+    if (member.opcode != COD_LLVM_ARRAY_LITERAL_MEMBER) return false;
+    const int length = snprintf(specialization, sizeof(specialization),
+        "cod.generic.array.%" PRIu64 ".%" PRIu64 ".%" PRIu64 ".%" PRIu64 ".%" PRIu64 ".%" PRIu64,
+        literal.b, literal.c, member.a, member.b, member.c, member.d);
+    if (length < 0 || (size_t)length >= sizeof(specialization)) return false;
+    name = specialization;
+  } else {
+    site_name = cod_llvm_literal_name(unit, "cod.array.", literal.b, literal.c);
+    name = site_name;
+  }
   if (!name) return false;
   LLVMValueRef global = LLVMGetNamedGlobal(state->session->module, name);
   LLVMValueRef *elements = !global && count ? malloc((size_t)count * sizeof(*elements)) : NULL;
   if (!global && count && !elements) {
-    free(name);
+    free(site_name);
     return false;
   }
   LLVMTypeRef element = packed ? LLVMInt8TypeInContext(state->session->context) : state->word;
@@ -227,7 +242,7 @@ static bool cod_llvm_array_literal(cod_llvm_construction *state, const cod_llvm_
       }
     }
     free(elements);
-    free(name);
+    free(site_name);
     return false;
   }
   if (!global) {
@@ -240,7 +255,7 @@ static bool cod_llvm_array_literal(cod_llvm_construction *state, const cod_llvm_
     LLVMSetLinkage(global, LLVMPrivateLinkage);
   }
   free(elements);
-  free(name);
+  free(site_name);
   cod_llvm_write_word(state, literal.a, LLVMConstPtrToInt(global, state->word));
   return true;
 }
@@ -2699,9 +2714,9 @@ static bool cod_llvm_build_unit(cod_llvm_construction *state) {
     if (command.opcode == COD_LLVM_DBMR_SCHEMA) {
       if (!cod_llvm_dbmr_schema_records(state, unit, i + 1, command)) return false;
       i += (size_t)command.c;
-    } else if (command.opcode == COD_LLVM_ARRAY_LITERAL) {
+    } else if (command.opcode == COD_LLVM_ARRAY_LITERAL || command.opcode == COD_LLVM_GENERIC_ARRAY_LITERAL) {
       if (!cod_llvm_array_literal(state, unit, i + 1, command)) return false;
-      i += (size_t)(command.d / 2);
+      i += (size_t)(command.d / 2) + (command.opcode == COD_LLVM_GENERIC_ARRAY_LITERAL);
     } else if (!cod_llvm_construct_command(state, command)) return false;
   }
   return state->argument_count == 0;
