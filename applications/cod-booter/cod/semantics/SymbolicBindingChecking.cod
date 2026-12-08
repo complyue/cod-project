@@ -1,3 +1,4 @@
+using "./NameResolution.cod" DefaultArgumentBinding { DefaultCallTarget };
 using "./../syntax/ParserStorage.cod" {
     ExprNodes, no_node, syntax_first, syntax_past, first_module_item, first_module_postpon,
     module_tail, module_startup_catches, block_tail, ungrouped, first_sequence_entry,
@@ -326,6 +327,7 @@ export func discover_path_policy(work:const NameWork in W, views:const SuppliedV
 data SymbolUse {
     caller:UInt64,
     next_call:UInt64,
+    next_preparation:UInt64,
     direct:bool,
     supplied:bool,
     command_body:bool,
@@ -383,13 +385,16 @@ func propagate_symbol_family(nodes:const ExprNodes in N, names:const NameBinding
     uses:const SymbolUses in U, mode_families:SymbolFamilies in F,
     queue:UInt64Rows in Q, count:UInt64 in C, startup:UInt64 in C, first:UInt64, root:UInt64, revision:UInt64)
     -> UInt64 where {const owner N, const owner B, const owner U, owner F, owner Q, owner C} {
-    val at <- first;
-    for (step in 0:UInt64 .. root) {
-        if (at == no_node()) return no_node();
-        if (!record_symbol_use(nodes, names, uses, mode_families, queue, count, startup, at, root, revision)) return at;
-        (at <- uses[at].next_call):void
+    val edge <- first;
+    val site <- no_node();
+    val used <- uses.size;
+    for (step in 0:UInt64 .. used * 2:UInt64) {
+        if (edge == no_node()) return no_node();
+        site <- if (edge < used) { edge } else { edge - used };
+        if (!record_symbol_use(nodes, names, uses, mode_families, queue, count, startup, site, root, revision)) return site;
+        (edge <- if (edge < used) { (uses[site].next_call) } else { (uses[site].next_preparation) }):void
     };
-    return at
+    return if (edge < used || edge == no_node()) { edge } else { edge - used }
 }
 
 func symbol_call_header(work:const NameWork in W, facts:const OperandFacts in F, views:const SuppliedViews in V,
@@ -564,12 +569,14 @@ func check_symbol_family(nodes:const ExprNodes in N, names:const NameBindings in
         identity <- policy_symbol; procedure_symbol <- procedure_symbol; point <- no_node()
     };
     ref uses = make SymbolUses(used, make SymbolUse {
-        caller <- no_node(); next_call <- no_node(); direct <- false; supplied <- false; command_body <- false
+        caller <- no_node(); next_call <- no_node(); next_preparation <- no_node();
+        direct <- false; supplied <- false; command_body <- false
     });
     ref callers = make UInt64Rows(used, no_node());
     val header <- no_node();
     val definition <- no_node();
     val family <- no_node();
+    val preparation <- no_node();
     val direct <- false;
     val caller <- no_node();
     for (at in 0:UInt64 .. root) {
@@ -596,7 +603,15 @@ func check_symbol_family(nodes:const ExprNodes in N, names:const NameBindings in
                 };
                 if (definition < root) { (family <- names[definition].declaration):void }
             } else { (family <- no_node()):void };
-            if (direct || family < root) {
+            preparation <- no_node();
+            if (facts[at].first_call_target < facts[at].past_call_target &&
+                invocation_reached(nodes, sites, at, used, revision)) {
+                case work[at].default_argument of {
+                    DefaultCallTarget { val callee <-, } | callee < root -> (preparation <- names[callee].declaration):void;
+                    _ -> {}
+                };
+            };
+            if (direct || family < root || preparation < root) {
                 caller <- enclosing_callable(nodes, names, names[at].scope);
                 uses[at].caller <- caller;
                 uses[at].direct <- direct;
@@ -606,7 +621,11 @@ func check_symbol_family(nodes:const ExprNodes in N, names:const NameBindings in
                 if (family < root) {
                     uses[at].next_call <- callers[family];
                     (callers[family] <- at):void
-                }
+                };
+                if (preparation < root && preparation != family) {
+                    uses[at].next_preparation <- callers[preparation];
+                    (callers[preparation] <- used + at):void
+                };
             }
         }
     };

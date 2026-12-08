@@ -3,9 +3,11 @@ using "./../semantics/GenericTypes.cod" { ConcreteMembers, GenericMethodEntries,
 using "./../semantics/GenericBodyChecking.cod" { GenericObjectBodies, GenericBodyOperations, GenericObjectCounts };
 using "./../syntax/ParserStorage.cod" NodeLink { NoLink };
 using "./../semantics/NameResolution.cod" {
-    unsupported_reference_slot_formal, unsupported_fixed_formal, unsupported_named_region, unsupported_structural_owner
+    unsupported_reference_slot_formal, unsupported_fixed_formal, unsupported_named_region, unsupported_structural_owner,
+    dormant_parameter_default
 };
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
+using "./../syntax/ParserStorage.cod" parameter_default_first;
 using "./../syntax/ParserStorage.cod" ExprPayload {
     NameReference, IntegerLiteral, TypedIntegerLiteral, CheckedTypeAssertion, BooleanLiteral, NamedThrow, LocalBinding, Formal, ExceptionResult,
     DeferredClauses, LocalCallableSlot, CallableDefinition, RaiseWithCause,
@@ -389,12 +391,24 @@ func check_source_profile(nodes:const ExprNodes in N, used:UInt64, emit_object:b
     val first <- no_node();
     val cause <- 0:UInt8;
     val next <- 0:UInt8;
-    for (at in 0:UInt64 .. used) {
-        next <- unsupported_source_form(nodes, result.frontend.tree.revision, used, at, emit_object, result);
-        if (next != 0:UInt8 && (first == no_node() || syntax_first(nodes, used, at) < syntax_first(nodes, used, first))) {
-            cause <- next;
-            (first <- at):void;
-        } else {};
+    val before <- used;
+    val at <- no_node();
+    val default_start <- no_node();
+    for (offset in 0:UInt64 .. used) {
+        at <- used - 1:UInt64 - offset;
+        if (at < before) {
+            default_start <- parameter_default_first(nodes, at);
+            if (default_start < at) {
+                (before <- default_start):void
+            } else {
+                next <- unsupported_source_form(nodes, result.frontend.tree.revision, used, at, emit_object, result);
+                if (next != 0:UInt8 &&
+                    (first == no_node() || syntax_first(nodes, used, at) <= syntax_first(nodes, used, first))) {
+                    cause <- next;
+                    (first <- at):void;
+                };
+            };
+        };
     };
     if (first != no_node()) {
         binding_diagnostic(nodes, result, module_binding_failed(), cause, first);
@@ -647,7 +661,7 @@ func scoped_use_site(nodes:const ExprNodes in N, bindings:const NameBindings in 
 export func bind_selected_module_recovering(source:const SourceBytes in S, nodes:const ExprNodes in N,
                                  selections:const CheckedSelections in C, selected_used:UInt64,
                                  selected:SelectedExports in X, bindings:NameBindings in Y,
-                                 work:NameWork in W, interfaces:const ModuleInterfaces in I, interface_used:UInt64,
+                                 work:NameWork in W, spellings:const SourceBytes in I, interfaces:const ModuleInterfaces in I, interface_used:UInt64,
                                  facts:AggregateFacts in F, views:SuppliedViews in H,
                                      emit_object:bool, provider_layout:bool, allow_structural:bool, bundled_path:BundledPathModule, result:ModuleBindingResult in R,
                                      recovery:ProductTypeRecovery in P) -> bool
@@ -657,7 +671,7 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
         diagnostic <- 0:UInt8; node <- no_node(); enclosing_defer <- no_node(); has_closed_application <- false
     };
     if (!resolve_module_names_recovering(source, nodes, result.frontend.tree, selected, bindings, work,
-        interfaces, interface_used,
+        spellings, interfaces, interface_used,
         !emit_object, allow_structural, result.entry, bundled_path, selections, selected_used, names, recovery) ||
         !apply_module_name_uses(selections, selected_used, result.frontend.tree, work, bindings,
             selected, interfaces, interface_used, names)) {
@@ -701,128 +715,130 @@ export func bind_selected_module_recovering(source:const SourceBytes in S, nodes
     val procedure_diagnostic <- 0:UInt8;
     val scope <- no_node();
     for (at in 0:UInt64 .. used) {
-        if (!result.has_scalar_symbols && selected[at:AstRow].kind == symbol_export() &&
-            scalar_symbol_shape(selected[at:AstRow].shape)) {
-            result.has_scalar_symbols <- true;
-            (result.requires_operand_checks <- true):void
-        };
-        if (!emit_object && !result.has_source_bodies &&
-            bound_source_body(nodes, bindings, revision, used, at, local_callable)) {
-            (result.has_source_bodies <- true):void
-        };
-        if (inspect_procedure_symbol(nodes, revision, used, at, procedure_contract) &&
-            !check_procedure_symbol_signature(nodes, bindings, work, procedure_contract, revision, used, result))
-            return false;
-        procedure_diagnostic <- procedure_symbol_profile(nodes, bindings, selected, at, used, revision);
-        if (procedure_diagnostic != 0:UInt8) {
-            binding_diagnostic(nodes, result,
-                if (procedure_diagnostic == unproved_call_target()) { module_operands_failed() } else { module_binding_failed() },
-                procedure_diagnostic, at);
-            return false
-        };
-        scoped_site <- scoped_use_site(nodes, bindings, selected, revision, used, at);
-        if (scoped_site == at) {
-            if (!inspect_scoped_procedure(nodes, revision, used, at, handler)) {
-                binding_diagnostic(nodes, result, module_binding_failed(), invalid_module_tree(), at);
-                return false
-            };
-            if (!check_scoped_signature(nodes, bindings, work, handler, revision, used, result)) return false;
-        };
-        if (emit_object && scoped_site == no_node() &&
-            inspect_callable(nodes, revision, used, at, local_callable) == LexicalCallable) {
-            (scoped_site <- at):void
-        };
-        if (scoped_site != no_node() && (first_scoped == no_node() ||
-            syntax_first(nodes, used, scoped_site) < syntax_first(nodes, used, first_scoped))) {
-            (first_scoped <- scoped_site):void
-        };
-        if (type_application_binding(bindings[at].kind)) {
-            generic_diagnostic <- generic_application_diagnostic(nodes, bindings, selected, interfaces, interface_used,
-                revision, used, at);
-            if (generic_diagnostic != 0:UInt8) {
-                binding_diagnostic(nodes, result, module_binding_failed(), generic_diagnostic, at);
-                return false
-            }
-        };
-        if (!result.requires_operand_checks &&
-            (bindings[at].kind == static_array_literal_binding() || host_argument_projection(work, at) ||
-             bound_host_path(bindings, work, at, used) != 0:UInt64 ||
-             case_requires_operand_check(case_pattern(nodes, used, at)))) {
-            scope <- enclosing_callable(nodes, bindings, bindings[at].scope);
-            if (scope >= used || !uninstantiated_method(bindings[scope].kind)) {
-                (result.requires_operand_checks <- true):void
-            }
-        };
-        if (!result.has_host_callables && host_argument_projection(work, at)) {
-            scope <- enclosing_callable(nodes, bindings, bindings[at].scope);
-            if (scope < result.frontend.tree.root && !bindings[scope].template_body &&
-                !uninstantiated_method(bindings[scope].kind)) {
-                (result.has_host_callables <- true):void
-            }
-        };
-        if (!type_application_binding(bindings[at].kind) &&
-            bindings[at].kind != bounded_range_member() && bindings[at].kind != bounded_slice_member() &&
-            (case nodes[at:AstRow] of {
-            Occupied { val syntax <- node, } -> case syntax.payload of {
-                AppliedType -> true; _ -> false
-            };
-            Vacant -> false
-        })) {
-            binding_diagnostic(nodes, result, module_binding_failed(), unsupported_generic_type(), at);
-            return false
-        };
-        shape <- inspect_signature(nodes, revision, used, at, signature);
-        pointer <- shape == PointerResultClause;
-        if ((shape == BorrowedResultClause || pointer) && bindings[at].kind != generic_method_binding()) {
-            if (!inspect_type_annotation(nodes, revision, used, signature.annotation, target) || target.owner_name == no_node()) {
-                binding_diagnostic(nodes, result, module_binding_failed(), 101:UInt8, at);
-                return false;
-            };
-            marker <- target.target_type;
-            if (pointer && !source_place_scalar(bindings[marker].kind)) {
-                binding_diagnostic(nodes, result, module_binding_failed(), unsupported_pointer_result(), at);
-                return false
-            };
-            text <- text_type(bindings[marker].kind);
-            array <- intrinsic_array_application(bindings, marker);
-            selection <- bindings[marker].declaration;
-            product <- bindings[marker].kind == record_type() || product_application_binding(bindings[marker].kind) ||
-                (bindings[marker].kind == ordinary_selection() && selection < used &&
-                 selected[selection:AstRow].kind == record_export());
-            sum <- bindings[marker].kind == sum_type() ||
-                (bindings[marker].kind == ordinary_selection() && selection < used &&
-                 selected[selection:AstRow].kind == sum_export());
-            static_result <- (text || array) &&
-                bindings[target.owner_name].kind == static_owner_binding();
-            if (!bindings[at].object_body_deferred &&
-                ((!text && !product && !array && !sum && !source_place_scalar(bindings[marker].kind) &&
-                  (emit_object || bindings[at].declaration == no_node() ||
-                  !is_lexical_builder(nodes, bindings, marker, revision, used))) ||
-                 (emit_object && bindings[at].declaration != no_node() &&
-                  bindings[at].declaration != caller_scope_result_owner()))) {
-                binding_diagnostic(nodes, result, module_binding_failed(), 35:UInt8, at);
-                return false;
-            } else {};
-            if (((text || static_result) && !signature.readonly) ||
-                (!static_result && bindings[target.owner_name].kind != owner_binding())) {
-                binding_diagnostic(nodes, result, module_binding_failed(), 101:UInt8, at);
-                return false;
-            } else {};
-            if (static_result || array || sum || bindings[at].declaration == caller_scope_result_owner()) {
+        if (!dormant_parameter_default(nodes, bindings, at)) {
+            if (!result.has_scalar_symbols && selected[at:AstRow].kind == symbol_export() &&
+                scalar_symbol_shape(selected[at:AstRow].shape)) {
+                result.has_scalar_symbols <- true;
                 (result.requires_operand_checks <- true):void
             };
-        } else {};
-        if (inspect_catch_binding(nodes, revision, used, at, caught) && caught.annotation != no_node()) {
-            annotation <- caught.annotation;
-            if (!declared_exception_type(nodes, bindings, selected, annotation, used, revision)) {
-                binding_diagnostic(nodes, result, module_binding_failed(), invalid_catch_annotation(), annotation);
-                return false;
+            if (!emit_object && !result.has_source_bodies &&
+                bound_source_body(nodes, bindings, revision, used, at, local_callable)) {
+                (result.has_source_bodies <- true):void
             };
-            if (emit_object && bindings[annotation].kind == ordinary_selection()) {
-                selection <- bindings[annotation].declaration;
-                if (selected[selection:AstRow].kind == exception_type_export() && selected[selection:AstRow].identity == error_root_identity()) {
-                    binding_diagnostic(nodes, result, module_binding_failed(), unsupported_module_declaration(), annotation);
+            if (inspect_procedure_symbol(nodes, revision, used, at, procedure_contract) &&
+                !check_procedure_symbol_signature(nodes, bindings, work, procedure_contract, revision, used, result))
+                return false;
+            procedure_diagnostic <- procedure_symbol_profile(nodes, bindings, selected, at, used, revision);
+            if (procedure_diagnostic != 0:UInt8) {
+                binding_diagnostic(nodes, result,
+                    if (procedure_diagnostic == unproved_call_target()) { module_operands_failed() } else { module_binding_failed() },
+                    procedure_diagnostic, at);
+                return false
+            };
+            scoped_site <- scoped_use_site(nodes, bindings, selected, revision, used, at);
+            if (scoped_site == at) {
+                if (!inspect_scoped_procedure(nodes, revision, used, at, handler)) {
+                    binding_diagnostic(nodes, result, module_binding_failed(), invalid_module_tree(), at);
+                    return false
+                };
+                if (!check_scoped_signature(nodes, bindings, work, handler, revision, used, result)) return false;
+            };
+            if (emit_object && scoped_site == no_node() &&
+                inspect_callable(nodes, revision, used, at, local_callable) == LexicalCallable) {
+                (scoped_site <- at):void
+            };
+            if (scoped_site != no_node() && (first_scoped == no_node() ||
+                syntax_first(nodes, used, scoped_site) < syntax_first(nodes, used, first_scoped))) {
+                (first_scoped <- scoped_site):void
+            };
+            if (type_application_binding(bindings[at].kind)) {
+                generic_diagnostic <- generic_application_diagnostic(nodes, bindings, selected, interfaces, interface_used,
+                    revision, used, at);
+                if (generic_diagnostic != 0:UInt8) {
+                    binding_diagnostic(nodes, result, module_binding_failed(), generic_diagnostic, at);
+                    return false
+                }
+            };
+            if (!result.requires_operand_checks &&
+                (bindings[at].kind == static_array_literal_binding() || host_argument_projection(work, at) ||
+                 bound_host_path(bindings, work, at, used) != 0:UInt64 ||
+                 case_requires_operand_check(case_pattern(nodes, used, at)))) {
+                scope <- enclosing_callable(nodes, bindings, bindings[at].scope);
+                if (scope >= used || !uninstantiated_method(bindings[scope].kind)) {
+                    (result.requires_operand_checks <- true):void
+                }
+            };
+            if (!result.has_host_callables && host_argument_projection(work, at)) {
+                scope <- enclosing_callable(nodes, bindings, bindings[at].scope);
+                if (scope < result.frontend.tree.root && !bindings[scope].template_body &&
+                    !uninstantiated_method(bindings[scope].kind)) {
+                    (result.has_host_callables <- true):void
+                }
+            };
+            if (!type_application_binding(bindings[at].kind) &&
+                bindings[at].kind != bounded_range_member() && bindings[at].kind != bounded_slice_member() &&
+                (case nodes[at:AstRow] of {
+                Occupied { val syntax <- node, } -> case syntax.payload of {
+                    AppliedType -> true; _ -> false
+                };
+                Vacant -> false
+            })) {
+                binding_diagnostic(nodes, result, module_binding_failed(), unsupported_generic_type(), at);
+                return false
+            };
+            shape <- inspect_signature(nodes, revision, used, at, signature);
+            pointer <- shape == PointerResultClause;
+            if ((shape == BorrowedResultClause || pointer) && bindings[at].kind != generic_method_binding()) {
+                if (!inspect_type_annotation(nodes, revision, used, signature.annotation, target) || target.owner_name == no_node()) {
+                    binding_diagnostic(nodes, result, module_binding_failed(), 101:UInt8, at);
                     return false;
+                };
+                marker <- target.target_type;
+                if (pointer && !source_place_scalar(bindings[marker].kind)) {
+                    binding_diagnostic(nodes, result, module_binding_failed(), unsupported_pointer_result(), at);
+                    return false
+                };
+                text <- text_type(bindings[marker].kind);
+                array <- intrinsic_array_application(bindings, marker);
+                selection <- bindings[marker].declaration;
+                product <- bindings[marker].kind == record_type() || product_application_binding(bindings[marker].kind) ||
+                    (bindings[marker].kind == ordinary_selection() && selection < used &&
+                     selected[selection:AstRow].kind == record_export());
+                sum <- bindings[marker].kind == sum_type() ||
+                    (bindings[marker].kind == ordinary_selection() && selection < used &&
+                     selected[selection:AstRow].kind == sum_export());
+                static_result <- (text || array) &&
+                    bindings[target.owner_name].kind == static_owner_binding();
+                if (!bindings[at].object_body_deferred &&
+                    ((!text && !product && !array && !sum && !source_place_scalar(bindings[marker].kind) &&
+                      (emit_object || bindings[at].declaration == no_node() ||
+                      !is_lexical_builder(nodes, bindings, marker, revision, used))) ||
+                     (emit_object && bindings[at].declaration != no_node() &&
+                      bindings[at].declaration != caller_scope_result_owner()))) {
+                    binding_diagnostic(nodes, result, module_binding_failed(), 35:UInt8, at);
+                    return false;
+                } else {};
+                if (((text || static_result) && !signature.readonly) ||
+                    (!static_result && bindings[target.owner_name].kind != owner_binding())) {
+                    binding_diagnostic(nodes, result, module_binding_failed(), 101:UInt8, at);
+                    return false;
+                } else {};
+                if (static_result || array || sum || bindings[at].declaration == caller_scope_result_owner()) {
+                    (result.requires_operand_checks <- true):void
+                };
+            } else {};
+            if (inspect_catch_binding(nodes, revision, used, at, caught) && caught.annotation != no_node()) {
+                annotation <- caught.annotation;
+                if (!declared_exception_type(nodes, bindings, selected, annotation, used, revision)) {
+                    binding_diagnostic(nodes, result, module_binding_failed(), invalid_catch_annotation(), annotation);
+                    return false;
+                };
+                if (emit_object && bindings[annotation].kind == ordinary_selection()) {
+                    selection <- bindings[annotation].declaration;
+                    if (selected[selection:AstRow].kind == exception_type_export() && selected[selection:AstRow].identity == error_root_identity()) {
+                        binding_diagnostic(nodes, result, module_binding_failed(), unsupported_module_declaration(), annotation);
+                        return false;
+                    };
                 };
             };
         };

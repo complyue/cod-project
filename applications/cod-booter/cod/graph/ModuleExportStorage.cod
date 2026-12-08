@@ -1,4 +1,4 @@
-using "./../syntax/ParserStorage.cod" { AstRow, no_node, ResourceNature, ArithmeticOperation, ComparisonRelation, FormalMode { ValueFormal } };
+using "./../syntax/ParserStorage.cod" { AstRow, no_node, ResourceNature, ArithmeticOperation, ComparisonRelation, FormalMode { ValueFormal }, ParameterDefaultRecipe };
 
 # Codes shared by checked operands and their published callable rows.
 export func interface_u64_word() -> UInt8 { return 2:UInt8 }
@@ -212,7 +212,7 @@ export data InterfacePayload =
     GenericAbstract { parameters:UInt64, required:UInt64, defaults:UInt64, } |
     ClosedMemberTerm { marker:UInt64, } |
     CallablePromise { parameters:UInt64, next_promise:UInt64, } |
-    OrdinaryValueFamily { first_promise:UInt64, } |
+    OrdinaryValueFamily { first_promise:UInt64, first_default_site:UInt64, default_recipe:ParameterDefaultRecipe, } |
     StartupProcedureUse { module:UInt64, identity:UInt64, line:UInt64, column:UInt64, via_call:bool, } |
     StartupProcedureDefault { module:UInt64, identity:UInt64, } |
     LocalProcedureInstallation { module:UInt64, identity:UInt64, } |

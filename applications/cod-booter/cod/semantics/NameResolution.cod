@@ -13,6 +13,12 @@ using "ASCII" ASCII {
     DIGIT_2, DIGIT_3, DIGIT_4, DIGIT_6, DIGIT_8
 };
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
+using "./../syntax/ParserStorage.cod" { parameter_default_first, callable_group_header, first_parameter_default };
+using "./../syntax/ParserStorage.cod" {
+    collect_default_recipe, ParameterDefaultRecipe { UnrepresentedDefault, CallerSliceLiteral, CallerSliceInvocation }
+};
+using "./../graph/ModuleExportStorage.cod" InterfacePayload { OrdinaryValueFamily };
+using "./../graph/ModuleExportStorage.cod" ModuleInterfaceRow;
 using "./../syntax/ParserStorage.cod" ArithmeticOperation { Addition };
 using "./../graph/ModuleExportStorage.cod" { arithmetic_family_interface, named_value_family_interface, ordinary_value_family_interface };
 using "./../graph/ModuleExports.cod" { arithmetic_family_shape, named_value_family_shape, source_text_family_shape };
@@ -192,6 +198,12 @@ export data NameBinding {
 }
 export array NameBindings[UInt64]:NameBinding;
 
+export func dormant_parameter_default(nodes:const ExprNodes in N, names:const NameBindings in B, at:UInt64) -> bool
+    where {const owner N, const owner B} {
+    val scope <- names[at].scope;
+    return names[at].object_body_deferred && scope < nodes.size && parameter_default_first(nodes, scope) < scope
+}
+
 export data ProductTypeRecovery {
     maximum:UInt64,
     count:UInt64,
@@ -211,12 +223,27 @@ export enum TypeAssertionSelection:UInt8 {
     FixedAggregateFit,
 }
 
+export data DefaultArgumentBinding =
+    NoDefaultArgument {} |
+    DefaultLiteral { magnitude:UInt64, } |
+    DefaultCallNames { callee:UInt64, input:UInt64, } |
+    DefaultCallTarget { callee:UInt64, input:UInt64, };
+
+export func prepared_parameter_default(work:const NameWork in W, at:UInt64) -> bool where {const owner W} {
+    return case work[at].default_argument of {
+        DefaultLiteral -> true;
+        DefaultCallTarget -> true;
+        _ -> false
+    }
+}
+
 export enum IntegerContext:UInt8 {
     NoIntegerContext, PeerIntegerContext, DeclaredIntegerResult, Int32FormalContext, AnnotatedIntegerContext,
     NumericChoiceContext,
 }
 
 export data NameWorkSlot {
+    default_argument:DefaultArgumentBinding,
     receiver_import:ReceiverImportCheck,
     module_kind:UInt8,
     module_scalar:UInt8,
@@ -853,6 +880,7 @@ func missing_case_arm() -> UInt8 { return 92:UInt8; }
 func unsupported_constructor_initializer() -> UInt8 { return 118:UInt8; }
 func conflicting_variadic_family() -> UInt8 { return 129:UInt8 }
 func unsupported_variadic_body() -> UInt8 { return 130:UInt8 }
+export func unsupported_parameter_default() -> UInt8 { return 125:UInt8 }
 export func unsupported_callable_promise() -> UInt8 { return 131:UInt8 }
 export func unprovided_callable_promise() -> UInt8 { return 132:UInt8 }
 func unsupported_handle_rebind() -> UInt8 { return 133:UInt8 }
@@ -4323,6 +4351,102 @@ func resolve_call_head(source:const SourceBytes in S, nodes:const ExprNodes in N
     remember(bindings, callee, first, callable_binding())
 }
 
+func bind_caller_default(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:const NameBindings in B,
+    work:NameWork in W, state:NameState in R, at:UInt64, callee:UInt64) -> void
+    where {const owner S, const owner N, const owner B, owner W, owner R} {
+    val definition <- bindings[callee].declaration;
+    if (definition >= state.syntax_used || state.generic_method != no_node()) return;
+    if (bindings[callee].kind == ordinary_selection()) {
+        case work[definition].default_argument of {
+            DefaultLiteral { val magnitude <-, } -> {
+                (work[at].default_argument <- make DefaultLiteral { magnitude <- magnitude }):void
+            };
+            DefaultCallNames { val function_name <- callee, val input_name <- input, } -> {
+                bind_default_call(source, nodes, bindings, work, state, at, function_name, input_name)
+            };
+            _ -> {}
+        };
+        return
+    };
+    if (bindings[callee].kind != callable_binding() ||
+        !group_accepts_single_default(nodes, state.syntax_revision, state.syntax_used, definition)) return;
+    val group <- callable_group_header(nodes, state.syntax_revision, definition);
+    ref recipe = make UnrepresentedDefault {};
+    collect_default_recipe(nodes, state.syntax_revision, state.syntax_used,
+        first_parameter_default(nodes, state.syntax_revision, state.syntax_used, group), recipe);
+    bind_local_default_recipe(source, nodes, bindings, work, state, at, recipe)
+}
+
+func bind_local_default_recipe(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    bindings:const NameBindings in B, work:NameWork in W, state:NameState in R, at:UInt64,
+    recipe:const ParameterDefaultRecipe in D) -> void
+    where {const owner S, const owner N, const owner B, owner W, owner R, const owner D} {
+    case recipe of {
+        CallerSliceLiteral { val magnitude <-, val type_first <-, val type_past <-, } |
+            source_spelling_is(source, type_first, type_past, "UInt64") -> {
+                (work[at].default_argument <- make DefaultLiteral { magnitude <- magnitude }):void
+            };
+        CallerSliceInvocation { val callee_first <-, val callee_past <-, val input_first <-, val input_past <-, } -> {
+            bind_default_call(source, nodes, bindings, work, state, at,
+                default_name_spelling(source, nodes, source, callee_first, callee_past, state.syntax_used),
+                default_name_spelling(source, nodes, source, input_first, input_past, state.syntax_used))
+        };
+        _ -> {}
+    };
+}
+
+func group_accepts_single_default(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, definition:UInt64)
+    -> bool where {const owner N} {
+    val group <- callable_group_header(nodes, revision, definition);
+    if (group == no_node()) return false;
+    ref item = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    ref header = make UInt64 { no_node() };
+    ref signature = make SignatureSites {
+        previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false
+    };
+    return find_signature_clause(nodes, revision, used, group, SignatureHead, header) &&
+        inspect_signature(nodes, revision, used, header, signature) == SignatureHead &&
+        inspect_sequence_entry(nodes, revision, used, signature.parameter_tail, item) == FormalSequence && item.previous == no_node()
+}
+
+# These rows are spelling witnesses only. Binding still uses the live
+# declaration stack at the omission, where shadows and local lifetimes apply.
+func default_name_spelling(source:const SourceBytes in S, nodes:const ExprNodes in N, spellings:const SourceBytes in I,
+    first:UInt64, past:UInt64, used:UInt64) -> UInt64 where {const owner S, const owner N, const owner I} {
+    if (first >= past || past > len(spellings)) return no_node();
+    for (at in 0:UInt64 .. used) {
+        if (name_syntax(nodes, used, at) == OrdinaryName &&
+            same_resource_name(source, spelling_start(nodes, at), spelling_end(source, nodes, at), spellings, first, past))
+            return at
+    };
+    return no_node()
+}
+
+func bind_default_call(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:const NameBindings in B,
+    work:NameWork in W, state:NameState in R, at:UInt64, callee_name:UInt64, input_name:UInt64) -> void
+    where {const owner S, const owner N, const owner B, owner W, owner R} {
+    if (callee_name == no_node() || input_name == no_node()) { reject_name(state, at, unresolved_name()); return; };
+    val function_name <- lookup(source, nodes, work, callee_name, 0:UInt64, state.used);
+    val argument_name <- lookup(source, nodes, work, input_name, 0:UInt64, state.used);
+    if (function_name == no_node() || argument_name == no_node() ||
+        !visible_runtime_name(source, nodes, work, state, callee_name, function_name) ||
+        !visible_runtime_name(source, nodes, work, state, input_name, argument_name)) {
+        reject_name(state, at, unresolved_name());
+        return
+    };
+    val target <- bindings[function_name].declaration;
+    val actual <- bindings[argument_name].declaration;
+    if (bindings[function_name].kind != callable_binding() || target >= state.syntax_used ||
+        work[target].next_method != no_node() || !is_function(nodes, target) ||
+        bindings[argument_name].kind != local_binding() || actual >= at ||
+        initialized_after_postpon(nodes, state, local_binding(), actual) ||
+        bindings[actual].guard_site != no_node()) {
+        reject_name(state, at, unsupported_parameter_default());
+        return
+    };
+    (work[at].default_argument <- make DefaultCallTarget { callee <- target; input <- actual }):void
+}
+
 func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
                          work:NameWork in W, state:NameState in R, at:UInt64) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
@@ -4849,6 +4973,8 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     resolve_call_head(source, nodes, bindings, work, state, callee.index);
                     reject_noncallable_shadow(nodes, bindings, work, state, callee.index);
                     if (state.diagnostic != 0:UInt8) return;
+                    bind_caller_default(source, nodes, bindings, work, state, at, callee.index);
+                    if (state.diagnostic != 0:UInt8) return;
                     mark_shallow_spare_selector(source, nodes, work, at, callee.index, no_node(),
                         state.syntax_used, state.syntax_revision);
                     if (bindings[callee.index].kind == dbmr_publish_binding()) {
@@ -5339,10 +5465,11 @@ export func readonly_sum_loan_parameter(interfaces:const ModuleInterfaces in I, 
 
 # Binding records the candidate signature. The argument plan checks each
 # construction against the corresponding formal after lexical binding.
-func selected_sum_argument_header(nodes:const ExprNodes in N, interfaces:const ModuleInterfaces in I,
+func selected_sum_argument_header(source:const SourceBytes in S, nodes:const ExprNodes in N,
+    spellings:const SourceBytes in I, interfaces:const ModuleInterfaces in I,
     published:UInt64, selected:const SelectedExport in E, used:UInt64, revision:UInt64, source_only:bool,
     binding:NameWorkSlot in W) -> UInt64
-    where {const owner N, const owner I, const owner E, owner W} {
+    where {const owner S, const owner N, const owner I, const owner E, owner W} {
     val module <- selected.origin_module;
     val generic <- selected.kind == generic_callable_export();
     if ((!generic && (selected.kind != callable_export() || selected.shape != ordinary_callable_shape())) ||
@@ -5351,6 +5478,10 @@ func selected_sum_argument_header(nodes:const ExprNodes in N, interfaces:const M
     val head <- (find_interface(interfaces, published, module, selected.identity)):UInt64;
     if (head == no_node()) return no_node();
     if (!generic && interfaces[head:InterfaceRow].interface_kind == ordinary_value_family_interface()) {
+        if (interfaces[head:InterfaceRow].entry_count != 0:UInt64 && head + 1:UInt64 < published &&
+            interfaces[(head + 1:UInt64):InterfaceRow].entry_count == 1:UInt64) {
+            collect_imported_default(source, nodes, spellings, interfaces[head:InterfaceRow], binding.default_argument, used)
+        };
         (binding.selected_value_pack <- interfaces[head:InterfaceRow].membership == (VariadicMethod:FamilyMembership)):void;
         return no_node()
     };
@@ -5415,6 +5546,27 @@ func selected_sum_argument_header(nodes:const ExprNodes in N, interfaces:const M
             !source_aggregate_formal(interfaces, row, interfaces[row:InterfaceRow].value_kind, no_node(), 0:UInt8)) return no_node()
     };
     return head
+}
+
+func collect_imported_default(source:const SourceBytes in S, nodes:const ExprNodes in N, spellings:const SourceBytes in I,
+    family:const ModuleInterfaceRow in I, binding:DefaultArgumentBinding in W, used:UInt64) -> void
+    where {const owner S, const owner N, const owner I, owner W} {
+    case family.payload of {
+        OrdinaryValueFamily { val recipe <- default_recipe, } -> case recipe of {
+            CallerSliceLiteral { val magnitude <-, val type_first <-, val type_past <-, } |
+                source_spelling_is(spellings, type_first, type_past, "UInt64") -> {
+                    (binding <- make DefaultLiteral { magnitude <- magnitude }):void
+                };
+            CallerSliceInvocation { val callee_first <-, val callee_past <-, val input_first <-, val input_past <-, } -> {
+                (binding <- make DefaultCallNames {
+                    callee <- default_name_spelling(source, nodes, spellings, callee_first, callee_past, used);
+                    input <- default_name_spelling(source, nodes, spellings, input_first, input_past, used)
+                }):void
+            };
+            _ -> {}
+        };
+        _ -> {}
+    };
 }
 
 func published_family_membership(interfaces:const ModuleInterfaces in I, published:UInt64,
@@ -7534,19 +7686,53 @@ export func first_module_variadic_formal(nodes:const ExprNodes in N, revision:UI
     return no_node()
 }
 
-func check_callable_profile(nodes:const ExprNodes in N, state:NameState in R, allow_structural:bool)
-    -> void where {const owner N, owner R} {
+func shared_default_family(nodes:const ExprNodes in N, bindings:const NameBindings in B, work:const NameWork in W,
+    family:UInt64, group:UInt64, used:UInt64, revision:UInt64) -> bool
+    where {const owner N, const owner B, const owner W} {
+    if (family >= used || bindings[family].kind != callable_binding() ||
+        work[family].imported_interface != (no_node()):InterfaceRow) return false;
+    val method <- family;
+    for (unused in 0:UInt64 .. used) {
+        if (method == no_node()) return true;
+        if (method >= used || callable_group_header(nodes, revision, method) != group) return false;
+        (method <- work[method].next_method):void
+    };
+    return false
+}
+
+func check_callable_profile(nodes:const ExprNodes in N, bindings:const NameBindings in B, work:const NameWork in W,
+    state:NameState in R, allow_structural:bool)
+    -> void where {const owner N, const owner B, const owner W, owner R} {
     ref declaration = make CallableSites { signature <- no_node(); body <- no_node(); function_form
         <- false; };
     val unsupported <- no_node();
     val form <- OtherCallableSyntax;
+    val group <- no_node();
+    val family <- no_node();
+    val default_site <- no_node();
     for (at in 0:UInt64 .. state.syntax_used) {
-        form <- inspect_callable(nodes, state.syntax_revision, state.syntax_used, at, declaration);
-        unsupported <- variadic_method_formal(nodes, state.syntax_revision, state.syntax_used, at);
-        if (unsupported != no_node() && (!allow_structural || form != ModuleCallable)) {
-            reject_name(state, unsupported, unsupported_variadic_body());
-            return
-        }
+        if (!dormant_parameter_default(nodes, bindings, at)) {
+            form <- inspect_callable(nodes, state.syntax_revision, state.syntax_used, at, declaration);
+            if (form == ModuleCallable || form == ModuleCallablePromise) {
+                group <- callable_group_header(nodes, state.syntax_revision, at);
+                family <- bindings[at].declaration;
+                if (at == family || group == no_node() || family >= state.syntax_used ||
+                    group != callable_group_header(nodes, state.syntax_revision, family)) {
+                    default_site <- first_parameter_default(nodes, state.syntax_revision, state.syntax_used,
+                        if (group == no_node()) { (declaration.signature) } else { group });
+                    if (default_site != no_node() && (group == no_node() ||
+                        !shared_default_family(nodes, bindings, work, family, group, state.syntax_used, state.syntax_revision))) {
+                        reject_name(state, default_site, unsupported_parameter_default());
+                        return
+                    }
+                }
+            };
+            unsupported <- variadic_method_formal(nodes, state.syntax_revision, state.syntax_used, at);
+            if (unsupported != no_node() && (!allow_structural || form != ModuleCallable)) {
+                reject_name(state, unsupported, unsupported_variadic_body());
+                return
+            }
+        };
     }
 }
 
@@ -7572,7 +7758,7 @@ func complete_object_body_scope(nodes:const ExprNodes in N, bindings:NameBinding
 
 export func resolve_module_names_recovering(source:const SourceBytes in S, nodes:const ExprNodes in N,
     tree:const ParseResult in T, selected:const SelectedExports in E, bindings:NameBindings in B, work:NameWork in W,
-    interfaces:const ModuleInterfaces in I, published:UInt64, declarations_only:bool, allow_structural:bool, entry:bool,
+    spellings:const SourceBytes in I, interfaces:const ModuleInterfaces in I, published:UInt64, declarations_only:bool, allow_structural:bool, entry:bool,
     bundled_path:BundledPathModule,
     selections:const CheckedSelections in C, selected_used:UInt64, report:NameResolutionResult in R,
     recovery:ProductTypeRecovery in P) -> bool
@@ -7607,6 +7793,7 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         enum_head <- no_node(); enum_code <- 0:UInt64; sum_head <- no_node();
         constructor_selection <- no_node(); constructor_row <- no_node(); constructor_ordinal <- no_node();
     };
+    val default_start <- no_node();
     for (at in 0:UInt64 .. tree.used) {
         if (lookup_failure_export(selected[at:AstRow].kind) &&
             (bundled_path != (BundledPathOperations:BundledPathModule) ||
@@ -7624,10 +7811,20 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
             selection.mode != ReexportResource) { (selected[at:AstRow].kind) } else { 0:UInt8 };
         bindings[at].runtime_state <- NoLocalRuntimeState:LocalRuntimeState;
         bindings[at].object_body_deferred <- false;
+        bindings[at].scope <- no_node();
+        # As with a generic recipe, ordinary operand and object walks leave
+        # default contents to the demand that will supply their environment.
+        default_start <- parameter_default_first(nodes, at);
+        if (default_start < at) {
+            for (node in default_start .. at) {
+                bindings[node].scope <- at;
+                bindings[node].object_body_deferred <- true;
+            };
+            (bindings[at].object_body_deferred <- true):void
+        };
         bindings[at].template_body <- false;
         bindings[at].repeated_defer <- false;
         bindings[at].mixed_defer <- false;
-        bindings[at].scope <- no_node();
         bindings[at].finalizer <- no_node();
         bindings[at].guarded_local_link <- no_node();
         bindings[at].guard_site <- no_node();
@@ -7644,9 +7841,10 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         work[at].selected_arithmetic <- selected[at:AstRow].kind == callable_export() &&
             selected[at:AstRow].shape == arithmetic_family_shape();
         work[at].selected_value_pack <- false;
+        work[at].default_argument <- make NoDefaultArgument {};
         work[at].selected_sum_argument_call <- no_node();
         if (selected[at:AstRow].kind == callable_export() || selected[at:AstRow].kind == generic_callable_export()) {
-            (work[at].selected_sum_argument_call <- selected_sum_argument_header(nodes, interfaces,
+            (work[at].selected_sum_argument_call <- selected_sum_argument_header(source, nodes, spellings, interfaces,
                 published, selected[at:AstRow], tree.used, tree.revision, declarations_only, work[at])):void
         } else {
             if ((work[at].module_kind == callable_export() || work[at].module_kind == generic_callable_export()) &&
@@ -7654,7 +7852,7 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
                     tree.revision, tree.used, true, candidate)) {
                 work[at].selected_arithmetic <- candidate.kind == callable_export() &&
                     candidate.shape == arithmetic_family_shape();
-                (work[at].selected_sum_argument_call <- selected_sum_argument_header(nodes, interfaces,
+                (work[at].selected_sum_argument_call <- selected_sum_argument_header(source, nodes, spellings, interfaces,
                     published, candidate, tree.used, tree.revision, declarations_only, work[at])):void
             }
         };
@@ -7694,7 +7892,7 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         register_callable_promises(source, nodes, bindings, work, state)
     };
     if (state.diagnostic == 0:UInt8) {
-        check_callable_profile(nodes, state, allow_structural)
+        check_callable_profile(nodes, bindings, work, state, allow_structural)
     };
     if (state.diagnostic == 0:UInt8) { register_native_callables(source, nodes, bindings, work, state,
         first); } else {};

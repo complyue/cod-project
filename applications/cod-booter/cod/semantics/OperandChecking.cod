@@ -13,6 +13,10 @@ using "./../graph/ModuleExportStorage.cod" {
 using "./GenericTypes.cod" { ClosedTypeScope, compare_closed_type, closed_member_formal_term, closed_product_match, unrepresented_promise_term, generic_owner_row, PromiseValue, PromiseValues, check_family_promise_call, match_promise_term,
     PromiseCheck { PromiseSatisfied, PromiseUnrepresented, PromiseWrongKind, PromiseWrongResult, PromiseWrongOwner, PromiseWrongHere } };
 using "./NameResolution.cod" { unsupported_callable_promise, unprovided_callable_promise };
+using "./NameResolution.cod" { unsupported_parameter_default, prepared_parameter_default,
+    DefaultArgumentBinding { DefaultLiteral, DefaultCallTarget } };
+using "./../syntax/ParserStorage.cod" { callable_group_header, first_parameter_default };
+using "./../syntax/ParserStorage.cod" { collect_default_recipe, ParameterDefaultRecipe { UnrepresentedDefault } };
 using "./CaseSchemas.cod" published_lexical_self_record;
 using "./CaseSchemas.cod" { bundled_reuse_type, ConstructorCaseFact { LexicalProductRoot, FreshRegionalRoot } };
 using "reuse/vector" { vector };
@@ -7373,6 +7377,11 @@ func check_direct_call(source:const SourceBytes in S, nodes:const ExprNodes in N
     val selector_argument <- no_node();
     val slice_method <- no_node();
     if (!callable_formals(nodes, revision, used, definition, formal)) return invalid_operand_tree();
+    if (argument == no_node() && formal < used && links[formal].next == no_node()) {
+        val group <- callable_group_header(nodes, revision, definition);
+        if (group != no_node() && first_parameter_default(nodes, revision, used, group) != no_node())
+            return check_local_default_call(nodes, names, links, facts, call_targets, report, at, definition, used, revision);
+    };
     val multiple_methods <- links[definition].next_method != no_node();
     if (multiple_methods || links[definition].mirrored_formals) {
         if (transfer_name(source, nodes, definition_name(nodes, revision, used, definition)))
@@ -10052,6 +10061,12 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         if (family_method != family_past || (obligation && !declares_failure) ||
             (pack_method != no_node()) != (contracts[header].membership == VariadicMethod))
             return operand_problem(report, at, unproved_call_target());
+        if (call.arguments == no_node() && !prepared_parameter_default(links, at) &&
+            contracts[family_first:InterfaceRow].entry_count == 1:UInt64 &&
+            (case contracts[header].payload of {
+                OrdinaryValueFamily { val first_default_site <-, } -> first_default_site != no_node();
+                _ -> false
+            })) return operand_problem(report, at, unsupported_parameter_default());
         if (!prepare_imported_value_actuals(nodes, links, call.arguments, used, revision))
             return operand_problem(report, at, invalid_operand_tree());
         supplied[at] <- make ImportedOrdinaryValueCall {
@@ -11634,6 +11649,17 @@ export func ordinary_value_family_rows(nodes:const ExprNodes in N, names:const N
     return rows
 }
 
+func write_value_family_payload(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
+    first_promise:UInt64, first_default:UInt64, payload:InterfacePayload in I) -> void
+    where {const owner N, owner I} {
+    ref recipe = make UnrepresentedDefault {};
+    collect_default_recipe(nodes, revision, used, first_default, recipe);
+    payload <- make OrdinaryValueFamily {
+        first_promise <- first_promise; first_default_site <- first_default; default_recipe <- recipe
+    };
+    return
+}
+
 # A profile limit on any member leaves the family unpublished. The caller
 # then uses an existing specialized route or reports a located call limit.
 func stage_ordinary_value_family(nodes:const ExprNodes in N, links:const NameWork in L,
@@ -11652,12 +11678,16 @@ func stage_ordinary_value_family(nodes:const ExprNodes in N, links:const NameWor
     val header <- (no_node()):InterfaceRow;
     val has_pack <- false;
     val pack <- no_node();
+    val group <- callable_group_header(nodes, revision, first_method);
+    val first_default <- if (group == no_node()) { no_node() }
+                         else { first_parameter_default(nodes, revision, used, group) };
     for (unused in 0:UInt64 .. used) {
         if (method == no_node()) {
             write_interface_header(rows[start:InterfaceRow], module, head, ordinary_value_family_interface(),
                 0:UInt8, next - start - 1:UInt64);
             rows[start:InterfaceRow].membership <- if (has_pack) { VariadicMethod } else { FixedMethods };
-            (rows[start:InterfaceRow].payload <- make OrdinaryValueFamily { first_promise <- links[head].first_promise }):void;
+            write_value_family_payload(nodes, revision, used, links[head].first_promise, first_default,
+                rows[start:InterfaceRow].payload);
             return next
         };
         if (inspect_callable(nodes, revision, used, method, callable) != ModuleCallable ||
@@ -20919,6 +20949,151 @@ func check_imported_pack_call(nodes:const ExprNodes in N, names:const NameBindin
     return check_value_pack_tail(nodes, links, facts, at, argument, rows[pack:InterfaceRow].element_kind, enters, used, revision)
 }
 
+# The ordinary selector matcher reads the concrete prepared operand. While
+# choosing the arm, the call's row holds that value's evidence. On success it
+# is replaced by the selected call result.
+func prepare_default_selector(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    facts:OperandFacts in F, ref var targets:CallTargets in F, report:OperandCheckResult in R,
+    at:UInt64, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner B, const owner L, owner F, owner R} {
+    ref formal = make UInt64 { no_node() };
+    ref throws_clause = make UInt64 { no_node() };
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    val point <- report.call_targets_used;
+    val result <- case links[at].default_argument of {
+        DefaultLiteral -> 0:UInt8;
+        DefaultCallTarget { val callee <-, val input <-, } -> {
+            if (input >= at || !inspect_value_default_input(nodes, input, revision, used) ||
+                enclosing_callable(nodes, names, names[input].scope) != enclosing_callable(nodes, names, names[at].scope) ||
+                facts[input].kind != scalar_u64() || callee >= used || facts[callee].kind != scalar_u64() ||
+                inspect_callable(nodes, revision, used, callee, callable) != ModuleCallable || !callable.function_form ||
+                !find_signature_clause(nodes, revision, used, callable.signature, ThrowsSignatureClause, throws_clause) ||
+                throws_clause != no_node() || !callable_formals(nodes, revision, used, callee, formal) ||
+                formal >= used || links[formal].next != no_node() || facts[formal].kind != scalar_u64() ||
+                facts[formal].reception != local_place()) return unsupported_parameter_default();
+            if (!reserve_call_targets(targets, point, 1:UInt64)) return operand_storage_exhausted();
+            targets[point] <- make CallTarget {
+                site <- at; method <- callee; imported <- (no_node()):InterfaceRow; formals <- formal; specificity <- 0:UInt64
+            };
+            facts[at].first_call_target <- point;
+            facts[at].past_call_target <- point + 1:UInt64;
+            (report.call_targets_used <- point + 1:UInt64):void;
+            0:UInt8
+        };
+        _ -> unsupported_parameter_default()
+    };
+    if (result != 0:UInt8) return result;
+    set_fact(facts, at, slice_value(), independent_value(), no_node(), 0:UInt64, 0:UInt8);
+    facts[at].selector_advance <- scalar_u64();
+    facts[at].selector_inclusion <- 1:UInt8;
+    return 0:UInt8
+}
+
+func inspect_value_default_input(nodes:const ExprNodes in N, input:UInt64, revision:UInt64, used:UInt64) -> bool
+    where {const owner N} {
+    ref local = make LocalBindingSites { binding <- no_node(); initializer <- no_node(); mode <- ValueLocal; declaration_const <- false };
+    return inspect_local_binding(nodes, revision, used, input, local) && local.mode == ValueLocal
+}
+
+func check_local_default_call(nodes:const ExprNodes in N, names:const NameBindings in B, links:const NameWork in L,
+    facts:OperandFacts in F, ref var targets:CallTargets in F, report:OperandCheckResult in R,
+    at:UInt64, family:UInt64, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner B, const owner L, owner F, owner R} {
+    val problem <- prepare_default_selector(nodes, names, links, facts, targets, report, at, used, revision);
+    if (problem != 0:UInt8) return problem;
+    ref formal = make UInt64 { no_node() };
+    ref callable = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    ref failure = make UInt64 { no_node() };
+    val method <- family;
+    val best <- no_node();
+    val best_formal <- no_node();
+    val pattern <- no_node();
+    val applicability <- (ApplicableValue:ValueApplicability);
+    val ambiguous <- false;
+    for (unused in 0:UInt64 .. used) {
+        if (method == no_node()) {
+            if (best == no_node()) return wrong_operand_type();
+            if (ambiguous) return ambiguous_value_call();
+            if (!is_function(nodes, best) && is_function(nodes, enclosing_callable(nodes, names, names[at].scope)))
+                return procedure_call_in_function();
+            if (!scalar_kind(facts[best].kind) || facts[best].reception != independent_value() ||
+                inspect_callable(nodes, revision, used, best, callable) != ModuleCallable ||
+                !find_signature_clause(nodes, revision, used, callable.signature, ThrowsSignatureClause, failure) ||
+                failure != no_node())
+                return unsupported_parameter_default();
+            set_bits_result(facts, at, best);
+            facts[at].call_definition <- best;
+            facts[at].scalar_family <- family;
+            return 0:UInt8
+        };
+        if (!callable_formals(nodes, revision, used, method, formal) || formal >= used ||
+            links[formal].next != no_node() || facts[formal].kind != slice_selector_type() ||
+            facts[formal].reception != local_place()) return unsupported_parameter_default();
+        pattern <- facts[formal].mirrored_slice;
+        applicability <- if (pattern == no_node()) { (ApplicableValue:ValueApplicability) }
+            else { mirrored_applicability(nodes, facts, at, pattern, used, revision) };
+        if (applicability == (UnrepresentedValue:ValueApplicability)) return unsupported_parameter_default();
+        if (applicability == (ApplicableValue:ValueApplicability)) {
+            if (best_formal == no_node() || (refines_mirrored_formal(nodes, facts, formal, best_formal, used, revision) &&
+                !refines_mirrored_formal(nodes, facts, best_formal, formal, used, revision))) {
+                best <- method;
+                best_formal <- formal;
+                (ambiguous <- false):void
+            } else { if (refines_mirrored_formal(nodes, facts, formal, best_formal, used, revision)) {
+                (ambiguous <- true):void
+            } }
+        };
+        (method <- links[method].next_method):void
+    };
+    return invalid_operand_tree()
+}
+
+func check_imported_default_call(nodes:const ExprNodes in N, names:const NameBindings in B, links:NameWork in L,
+    facts:OperandFacts in F, rows:const ModuleInterfaces in I, ref var targets:CallTargets in F, report:OperandCheckResult in R,
+    at:UInt64, first:UInt64, past:UInt64, used:UInt64, revision:UInt64) -> UInt8
+    where {const owner N, const owner B, owner L, owner F, const owner I, owner R} {
+    val problem <- prepare_default_selector(nodes, names, links, facts, targets, report, at, used, revision);
+    if (problem != 0:UInt8) return problem;
+    val best <- (no_node()):InterfaceRow;
+    val formal <- (no_node()):InterfaceRow;
+    val best_formal <- (no_node()):InterfaceRow;
+    val next <- first;
+    val ambiguous <- false;
+    val applicability <- (InapplicableImport:ImportedValueRank);
+    for (row in first .. past) {
+        if (row == next) {
+            formal <- (row + 1:UInt64):InterfaceRow;
+            if (row + 1:UInt64 >= past || rows[row:InterfaceRow].entry_count != 1:UInt64 ||
+                rows[formal].value_kind != slice_selector_type() || rows[formal].native_reception != local_place())
+                return unsupported_parameter_default();
+            applicability <- imported_selector_rank(nodes, facts, at, rows[formal], used, revision);
+            if (applicability == (UnrepresentedImport:ImportedValueRank) ||
+                applicability == (VaryingImport:ImportedValueRank)) return unsupported_parameter_default();
+            if (applicability == (ExactImport:ImportedValueRank)) {
+                if (best_formal == (no_node()):InterfaceRow ||
+                    (refines_imported_selector(rows[formal], rows[best_formal]) &&
+                     !refines_imported_selector(rows[best_formal], rows[formal]))) {
+                    best <- row:InterfaceRow;
+                    best_formal <- formal;
+                    (ambiguous <- false):void
+                } else { if (refines_imported_selector(rows[formal], rows[best_formal])) { (ambiguous <- true):void } }
+            };
+            (next <- row + 2:UInt64):void
+        }
+    };
+    if (best == (no_node()):InterfaceRow) return wrong_operand_type();
+    if (ambiguous) return ambiguous_value_call();
+    if (!scalar_kind(rows[best].result_kind) || rows[best].owner_role != no_node() ||
+        rows[best].failure_identity != no_node()) return unsupported_parameter_default();
+    if (rows[best].callable_kind != CheckedFunction && is_function(nodes, enclosing_callable(nodes, names, names[at].scope)))
+        return procedure_call_in_function();
+    remember_imported_call(links, rows, at, best, false);
+    set_result(facts, at, rows[best].result_kind);
+    facts[at].identity <- rows[best].type_identity;
+    facts[at].identity_module <- rows[best].type_module;
+    return 0:UInt8
+}
+
 func check_imported_value_call(nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, links:NameWork in L, facts:OperandFacts in F,
     cases:const ConstructorCaseFacts in C, views:const SuppliedViews in H,
@@ -20930,6 +21105,8 @@ func check_imported_value_call(nodes:const ExprNodes in N, names:const NameBindi
         const owner I, const owner M, owner R} {
     ref argument = make UInt64 { no_node() };
     if (!first_sequence_entry(nodes, revision, used, arguments, ArgumentSequence, argument)) return invalid_operand_tree();
+    if (argument == no_node() && prepared_parameter_default(links, at))
+        return check_imported_default_call(nodes, names, links, facts, rows, call_targets, report, at, first, past, used, revision);
     if (written_argument_expansion(nodes, links, argument, used) ||
         (pack_method == first && first + 1:UInt64 + rows[first:InterfaceRow].entry_count == past))
         return check_imported_pack_call(nodes, names, links, facts, rows, at, pack_method, argument, used, revision);

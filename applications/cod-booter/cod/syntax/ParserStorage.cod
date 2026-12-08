@@ -181,7 +181,10 @@ export data ExprPayload =
     | OwnerQualifiedType { target:NodeId, declared_owner:NodeId, anchor:UInt64, }
     | Formal {
         previous:NodeLink, binding:NodeId, mode:FormalMode, binding_const:bool, field:bool, raw_target:bool, variadic_at:UInt64,
+        default_initializer:NodeLink,
       }
+    | DefinitionParameterDefault { operand:NodeId, first_node:UInt64, }
+    | CallerParameterDefault { body:NodeId, first_node:UInt64, }
     | HereFormal { previous:NodeLink, signature:NodeId, }
     | MirroredSliceFormal { previous:NodeLink, pattern:NodeId, binding:NodeLink, mode:FormalMode, }
     | OwnerConstraint { previous:NodeLink, declared_owner:NodeId, readonly:bool, }
@@ -192,7 +195,7 @@ export data ExprPayload =
     | ExceptionResult { previous:NodeId, type_name:NodeId, readonly:bool, }
     | OwningRegionResult { previous:NodeId, schema:NodeLink, readonly:bool, }
     | ThrowsClause { previous:NodeId, exception_type:NodeId, }
-    | CallableDefinition { header:NodeId, body:NodeId, function_form:bool, lexical:bool, }
+    | CallableDefinition { header:NodeId, body:NodeId, function_form:bool, lexical:bool, group_header:NodeLink, }
     | CallablePromise { header:NodeId, function_form:bool, }
     | GroupedModuleMethods { tail:NodeId, }
     | CProviderDeclaration { header:NodeId, function_form:bool, }
@@ -232,6 +235,49 @@ export data ExprPayload =
 export data ExprNode { span:SourceSpan, payload:ExprPayload, }
 export data AstSlot = Vacant {} | Occupied { node:ExprNode, };
 export array ExprNodes[AstRow]:AstSlot;
+
+# A default's syntax is kept for the selected call. Its nodes are consecutive,
+# with the wrapping default node immediately after them.
+export func parameter_default_first(nodes:const ExprNodes in N, at:UInt64) -> UInt64 where {const owner N} {
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            DefinitionParameterDefault { val first <- first_node, } -> first;
+            CallerParameterDefault { val first <- first_node, } -> first;
+            _ -> no_node()
+        };
+        Vacant -> no_node()
+    }
+}
+
+export data ParameterDefaultRecipe =
+    UnrepresentedDefault {} |
+    CallerSliceLiteral { magnitude:UInt64, type_first:UInt64, type_past:UInt64, } |
+    CallerSliceInvocation { callee_first:UInt64, callee_past:UInt64, input_first:UInt64, input_past:UInt64, };
+
+# This profile can prepare a single return directly in the caller. Any
+# enclosing cleanup or other statement requires an actual scoped recipe.
+export func caller_default_return(nodes:const ExprNodes in N, revision:UInt64, at:UInt64) -> UInt64
+    where {const owner N} {
+    ref tail = make UInt64 { no_node() };
+    ref item = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    val body <- case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            CallerParameterDefault { val body <-, } | published_syntax_id(nodes, revision, at, body) -> body.index;
+            _ -> no_node()
+        };
+        Vacant -> no_node()
+    };
+    if (body == no_node() || !block_tail(nodes, revision, at, body, tail) ||
+        inspect_sequence_entry(nodes, revision, body, tail, item) != (BlockSequence:SequenceSyntax) ||
+        item.previous != no_node()) return no_node();
+    return case nodes[item.item:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            ReturnValue { val value <-, } | published_syntax_id(nodes, revision, item.item, value) -> value.index;
+            _ -> no_node()
+        };
+        Vacant -> no_node()
+    }
+}
 
 export func published_syntax_id(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
                                 id:const NodeId in I) -> bool where {const owner N, const owner I} {
@@ -1996,6 +2042,52 @@ export func is_lexical_callable_definition(nodes:const ExprNodes in N, at:UInt64
     }
 }
 
+export func callable_group_header(nodes:const ExprNodes in N, revision:UInt64, at:UInt64) -> UInt64
+    where {const owner N} {
+    if (at >= nodes.size) return no_node();
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            CallableDefinition { val group_header <-, } -> case group_header of {
+                LinkTo { val header <- node, } | published_syntax_id(nodes, revision, at, header) -> header.index;
+                _ -> no_node()
+            };
+            _ -> no_node()
+        };
+        Vacant -> no_node()
+    }
+}
+
+export func first_parameter_default(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, signature:UInt64) -> UInt64
+    where {const owner N} {
+    ref head = make UInt64 { no_node() };
+    ref sites = make SignatureSites {
+        previous <- no_node(); name <- no_node(); annotation <- no_node(); parameter_tail <- no_node(); readonly <- false;
+    };
+    if (!find_signature_clause(nodes, revision, used, signature, SignatureHead:SignatureSyntax, head) ||
+        inspect_signature(nodes, revision, used, head, sites) != (SignatureHead:SignatureSyntax)) return no_node();
+    val formal <- sites.parameter_tail;
+    val result <- no_node();
+    val default_site <- no_node();
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node(); };
+    for (unused in 0:UInt64 .. used) {
+        if (formal == no_node()) return result;
+        if (inspect_sequence_entry(nodes, revision, used, formal, entry) != (FormalSequence:SequenceSyntax)) return no_node();
+        default_site <- case nodes[formal:AstRow] of {
+            Occupied { val syntax <- node, } -> case syntax.payload of {
+                Formal { val default_initializer <-, } -> case default_initializer of {
+                    LinkTo { val initializer <- node, } | published_syntax_id(nodes, revision, formal, initializer) -> initializer.index;
+                    _ -> no_node()
+                };
+                _ -> no_node()
+            };
+            Vacant -> no_node()
+        };
+        if (default_site != no_node()) { (result <- default_site):void };
+        (formal <- entry.previous):void
+    };
+    return no_node()
+}
+
 export enum DeclarationSyntax:UInt8 {
     OtherDeclaration,
     InvalidDeclaration,
@@ -3521,6 +3613,36 @@ export func inspect_typed_integer(nodes:const ExprNodes in N, revision:UInt64, u
 export data AssertionSites { operand:UInt64, annotation:UInt64, }
 
 export data MembershipSites { operand:UInt64, target:UInt64, }
+
+export func collect_default_recipe(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, default_site:UInt64,
+    recipe:ParameterDefaultRecipe in R) -> void where {const owner N, owner R} {
+    if (default_site >= used) return;
+    val returned <- caller_default_return(nodes, revision, default_site);
+    ref slice = make SelectorSites { start <- no_node(); stop <- no_node(); step <- no_node(); stop_inclusive <- false };
+    if (!inspect_selector(nodes, revision, default_site, returned, slice) ||
+        slice.start != no_node() || slice.stop != no_node() || slice.step == no_node() || slice.stop_inclusive) return;
+    ref literal = make TypedIntegerSites { magnitude <- 0:UInt64; annotation <- no_node() };
+    if (inspect_typed_integer(nodes, revision, used, slice.step, literal)) {
+        val first <- integer_type_first(nodes, slice.step);
+        val past <- integer_type_past(nodes, slice.step);
+        if (first < past) { (recipe <- make CallerSliceLiteral {
+            magnitude <- literal.magnitude; type_first <- first; type_past <- past
+        }):void };
+        return
+    };
+    ref invocation = make DirectCallSites { callee <- no_node(); arguments <- no_node() };
+    ref argument = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    if (inspect_invocation(nodes, revision, used, slice.step, invocation) != (OrdinaryInvocation:InvocationSyntax) ||
+        inspect_sequence_entry(nodes, revision, used, invocation.arguments, argument) != (ArgumentSequence:SequenceSyntax) ||
+        argument.previous != no_node() || checked_ref_argument(nodes, invocation.arguments) ||
+        argument_expansion_at(nodes, invocation.arguments) != no_node() ||
+        name_syntax(nodes, used, invocation.callee) != (OrdinaryName:NameSyntax) ||
+        name_syntax(nodes, used, argument.item) != (OrdinaryName:NameSyntax)) return;
+    (recipe <- make CallerSliceInvocation {
+        callee_first <- syntax_first(nodes, used, invocation.callee); callee_past <- syntax_past(nodes, used, invocation.callee);
+        input_first <- syntax_first(nodes, used, argument.item); input_past <- syntax_past(nodes, used, argument.item)
+    }):void
+}
 
 export func inspect_type_membership(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
     sites:MembershipSites in R) -> bool where {const owner N, owner R} {

@@ -1,4 +1,7 @@
 using "./ModuleExportStorage.cod" InterfacePayload { CheckedSelectorProjection };
+using "./ModuleExportStorage.cod" InterfacePayload { OrdinaryValueFamily };
+using "./../syntax/ParserStorage.cod" ParameterDefaultRecipe { CallerSliceLiteral, CallerSliceInvocation };
+using "./../semantics/NameResolution.cod" DefaultArgumentBinding { NoDefaultArgument };
 using "./../CompilerSettings.cod" { CompilerSettings, resolve_compiler_settings };
 using "reuse/vector" vector;
 using "./../object/NativeCommands.cod" { dbmr_shape, dbmr_definition, dbmr_field, dbmr_member, concrete_type_word, word_constant };
@@ -915,6 +918,43 @@ proc append_symbol_needs(names:const NameBindings in N, requirements:const Symbo
     return past
 }
 
+proc retain_parameter_default(strings:StringTable in G, source:const SourceBytes in S,
+    staged:const ModuleInterfaces in F, row:InterfaceRow, published:ModuleInterfaces in G, destination:InterfaceRow) -> bool
+    where {const owner S, const owner F, owner G} {
+    ref callee = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
+    ref actual = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
+    return case staged[row].payload of {
+        OrdinaryValueFamily { val first_promise <-, val first_default_site <-, val recipe <- default_recipe, } -> {
+            case recipe of {
+                CallerSliceLiteral { val magnitude <-, val type_first <-, val type_past <-, } -> {
+                    if (!retain_spelling(strings, source, type_first, type_past, callee)) return false;
+                    published[destination].payload <- make OrdinaryValueFamily {
+                        first_promise <- first_promise; first_default_site <- first_default_site;
+                        default_recipe <- make CallerSliceLiteral {
+                            magnitude <- magnitude; type_first <- callee.first; type_past <- callee.past
+                        }
+                    };
+                    true
+                };
+                CallerSliceInvocation { val callee_first <-, val callee_past <-, val input_first <-, val input_past <-, } -> {
+                    if (!retain_spelling(strings, source, callee_first, callee_past, callee) ||
+                        !retain_spelling(strings, source, input_first, input_past, actual)) return false;
+                    published[destination].payload <- make OrdinaryValueFamily {
+                        first_promise <- first_promise; first_default_site <- first_default_site;
+                        default_recipe <- make CallerSliceInvocation {
+                            callee_first <- callee.first; callee_past <- callee.past;
+                            input_first <- actual.first; input_past <- actual.past
+                        }
+                    };
+                    true
+                };
+                _ -> true
+            }
+        };
+        _ -> true
+    }
+}
+
 proc publish_names(strings:StringTable in G, source:const SourceBytes in S, exports:const ModuleExports in F,
     names:const StagedExportNames in F, interfaces:const ModuleInterfaces in F,
     published:ModuleExports in G, published_interfaces:ModuleInterfaces in G,
@@ -951,7 +991,9 @@ proc publish_names(strings:StringTable in G, source:const SourceBytes in S, expo
             published_interfaces[(interface_first + i):InterfaceRow].name_first <- 0:UInt64;
             (published_interfaces[(interface_first + i):InterfaceRow].name_past <- 0:UInt64):void
         };
-        if (!publish_conformance(strings.bytes, published_interfaces, interface_first + i, key_first, key_past))
+        if (!retain_parameter_default(strings, source, interfaces, i:InterfaceRow,
+                published_interfaces, (interface_first + i):InterfaceRow) ||
+            !publish_conformance(strings.bytes, published_interfaces, interface_first + i, key_first, key_past))
             return false
     };
     return true
@@ -1222,7 +1264,7 @@ func bind_graph_names(source:const SourceBytes in S, nodes:const ExprNodes in V,
     };
     val used <- result.frontend.tree.used;
     if (!bind_selected_module_recovering(source, nodes, checked_selections, checked_used, selected, names,
-        work, interfaces, interface_count, facts, views, native, provider_layout, allow_structural, bundled_path, result, recovery))
+        work, spellings, interfaces, interface_count, facts, views, native, provider_layout, allow_structural, bundled_path, result, recovery))
         return false;
     ref expressions = make DeclaredExpressionResult { diagnostic <- 0:UInt8; node <- no_node(); };
     if (!prepare_type_uses(source, nodes, names, selected, work, spellings, interfaces, interface_count,
@@ -2072,7 +2114,7 @@ func enter_required_calls(calls:HostCallSites in C, facts:const OperandFacts in 
             }
         } else {
             callee <- facts[edge].call_definition;
-            if (!calls[callee].entered && calls[callee].requirement != no_node()) {
+            if (callee < used && !calls[callee].entered && calls[callee].requirement != no_node()) {
                 calls[callee].entered <- true;
                 push_back(pending, callee)
             };
@@ -2083,7 +2125,7 @@ func enter_required_calls(calls:HostCallSites in C, facts:const OperandFacts in 
             };
             for (choice in facts[edge].first_call_target .. facts[edge].past_call_target) {
                 callee <- call_targets[choice].method;
-                if (!calls[callee].entered && calls[callee].requirement != no_node()) {
+                if (callee < used && !calls[callee].entered && calls[callee].requirement != no_node()) {
                     calls[callee].entered <- true;
                     push_back(pending, callee)
                 }
@@ -2138,7 +2180,8 @@ proc check_host_invocations(nodes:const ExprNodes in N, tree:const ParseResult i
         projection <- observes_host_argument_count(facts, at) || observes_host_argument_item(facts, at) || actor;
         callee <- facts[at].call_definition;
         if ((projection && sites[at].event != skipped_operand()) ||
-            (callee < used && invocation_reached(nodes, sites, at, used, revision))) {
+            ((callee < used || facts[at].first_call_target < facts[at].past_call_target) &&
+                invocation_reached(nodes, sites, at, used, revision))) {
             caller <- enclosing_callable(nodes, names, names[at].scope);
             if (caller >= used) return at;
             if (at <= calls[caller].unentered_after) {
@@ -2150,8 +2193,10 @@ proc check_host_invocations(nodes:const ExprNodes in N, tree:const ParseResult i
                     calls[at].caller <- caller;
                     calls[at].next_call <- calls[caller].first_call;
                     calls[caller].first_call <- at;
-                    calls[at].next_caller <- calls[callee].first_caller;
-                    calls[callee].first_caller <- at;
+                    if (callee < used) {
+                        calls[at].next_caller <- calls[callee].first_caller;
+                        (calls[callee].first_caller <- at):void
+                    };
                     alternate <- facts[at].selector_slice_callee;
                     if (alternate < used) {
                         calls[at].next_selector_caller <- calls[alternate].first_caller;
@@ -2159,9 +2204,11 @@ proc check_host_invocations(nodes:const ExprNodes in N, tree:const ParseResult i
                     };
                     for (choice in facts[at].first_call_target .. facts[at].past_call_target) {
                         alternate <- call_targets[choice].method;
-                        calls[used + choice].invocation <- call_targets[choice].site;
-                        calls[used + choice].next_caller <- calls[alternate].first_caller;
-                        (calls[alternate].first_caller <- 2:UInt64 * used + choice):void
+                        if (alternate < used) {
+                            calls[used + choice].invocation <- call_targets[choice].site;
+                            calls[used + choice].next_caller <- calls[alternate].first_caller;
+                            (calls[alternate].first_caller <- 2:UInt64 * used + choice):void
+                        }
                     }
                 }
             }
@@ -2194,9 +2241,11 @@ proc check_host_invocations(nodes:const ExprNodes in N, tree:const ParseResult i
         alternate <- facts[at].selector_slice_callee;
         if (caller < used && calls[caller].entered &&
             (sites[at].supplied_body < used || cleanup_invocation(sites, at))) {
-            if (calls[facts[at].call_definition].actor || (alternate < used && calls[alternate].actor)) return at;
+            callee <- facts[at].call_definition;
+            if ((callee < used && calls[callee].actor) || (alternate < used && calls[alternate].actor)) return at;
             for (choice in facts[at].first_call_target .. facts[at].past_call_target) {
-                if (calls[call_targets[choice].method].actor) return at
+                callee <- call_targets[choice].method;
+                if (callee < used && calls[callee].actor) return at
             }
         };
         if (calls[at].requirement != no_node() && !calls[at].entered) {
@@ -4279,6 +4328,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             scope <- no_node(); finalizer <- no_node(); guarded_local_link <- no_node(); guard_site <- no_node();
         });
         ref work = make NameWork(parsed_tree.used, make NameWorkSlot {
+            default_argument <- make NoDefaultArgument {};
             receiver_import <- NoReceiverCallables;
             effect_prefix <- no_node();
             case_schema_prepared <- false; declaring_sum <- no_node();

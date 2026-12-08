@@ -1,5 +1,7 @@
 using "./../semantics/CaseSchemas.cod" ConstructorCaseFact { FreshRegionalRoot };
-using "./../semantics/NameResolution.cod" { numeric_brand_type, shallow_spare_call, indexed_binding_destination };
+using "./../semantics/NameResolution.cod" {
+    numeric_brand_type, shallow_spare_call, indexed_binding_destination, prepared_parameter_default
+};
 using "./../semantics/DeclarationTypes.cod" brand_backing;
 using "./../semantics/OperandChecking.cod" source_value_pack;
 using "./../semantics/OperandChecking.cod" {
@@ -439,7 +441,8 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
     val arity <- 0:UInt64;
     for (choice in 0:UInt64 .. call_targets.size) {
         site <- call_targets[choice].site;
-        if (site < facts.size && choice >= facts[site].first_call_target && choice < facts[site].past_call_target) {
+        if (site < facts.size && choice >= facts[site].first_call_target && choice < facts[site].past_call_target &&
+            !prepared_parameter_default(links, site)) {
             imported <- call_targets[choice].imported;
             if (imported == (no_node()):InterfaceRow) {
                 (commands <- add_commands(commands, mirrored_arm_commands(facts, links, call_targets[choice].formals))):void
@@ -452,6 +455,10 @@ export func object_command_capacity(plans:const ObjectAggregateSites in P, facts
     };
     val copy <- 0:UInt64;
     for (at in 0:UInt64 .. sites) {
+        if (prepared_parameter_default(links, at) &&
+            (facts[at].call_definition < sites || links[at].imported_interface != (no_node()):InterfaceRow)) {
+            (commands <- add_commands(commands, 48:UInt64)):void
+        };
         if (facts[at].kind == abstract_root_loan()) { (commands <- add_commands(commands, 32:UInt64)):void };
         case plans[at] of {
             CallSumConstructor -> { (commands <- add_commands(commands, 48:UInt64)):void };
