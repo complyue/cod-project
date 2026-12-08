@@ -8,7 +8,7 @@ using "./../semantics/NameResolution.cod" {
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./../syntax/ParserStorage.cod" ExprPayload {
     NameReference, IntegerLiteral, TypedIntegerLiteral, CheckedTypeAssertion, BooleanLiteral, NamedThrow, LocalBinding, Formal, ExceptionResult,
-    DeferredClauses, LocalCallableSlot, CallableDefinition, RaiseWithCause,
+    DeferredClauses, LocalCallableSlot, CallableDefinition, RaiseWithCause, DefinitionParameterDefault, CallerParameterDefault,
     RethrowWithCause, NamedArgument, OwningHandleBinding, BorrowedHandleBinding, OwnHandleConstruction,
     BorrowHandleConstruction, HereFormal, HereInvocation, HereSupply, RegionDefinition, OwningRegionBinding, RegionConstruction, OwningRegionResult,
     ProcedureSymbol, ScopedProcedureDefinition, ProcedureActivation, SymbolicInvocation, ValueSymbol,
@@ -137,6 +137,7 @@ func unsupported_reference_group() -> UInt8 { return 134:UInt8; }
 func unsupported_identity_reference() -> UInt8 { return 135:UInt8; }
 func unsupported_reserved_initializer() -> UInt8 { return 136:UInt8; }
 func unsupported_assertion_message() -> UInt8 { return 137:UInt8; }
+func unsupported_parameter_default() -> UInt8 { return 125:UInt8; }
 
 func constructing_throw_profile(nodes:const ExprNodes in N, revision:UInt64, used:UInt64,
     at:UInt64) -> UInt8 where {const owner N} {
@@ -354,6 +355,8 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
                 };
                 ReferenceIdentity -> { (result.requires_operand_checks <- true):void; 0:UInt8 };
                 ReturningCondition -> { (result.requires_operand_checks <- true):void; 0:UInt8 };
+                DefinitionParameterDefault -> unsupported_parameter_default();
+                CallerParameterDefault -> unsupported_parameter_default();
                 (Formal { val mode <- mode, val fixed <- binding_const, val field <-, val binding <-, val raw_target <-, }) -> {
                     if (mode == IdentityOnlyRefFormal) return unsupported_identity_reference();
                     if (fixed) {

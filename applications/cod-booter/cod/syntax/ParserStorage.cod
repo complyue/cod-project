@@ -181,7 +181,10 @@ export data ExprPayload =
     | OwnerQualifiedType { target:NodeId, declared_owner:NodeId, anchor:UInt64, }
     | Formal {
         previous:NodeLink, binding:NodeId, mode:FormalMode, binding_const:bool, field:bool, raw_target:bool, variadic_at:UInt64,
+        default_initializer:NodeLink,
       }
+    | DefinitionParameterDefault { operand:NodeId, }
+    | CallerParameterDefault { body:NodeId, }
     | HereFormal { previous:NodeLink, signature:NodeId, }
     | MirroredSliceFormal { previous:NodeLink, pattern:NodeId, binding:NodeLink, mode:FormalMode, }
     | OwnerConstraint { previous:NodeLink, declared_owner:NodeId, readonly:bool, }
@@ -192,7 +195,7 @@ export data ExprPayload =
     | ExceptionResult { previous:NodeId, type_name:NodeId, readonly:bool, }
     | OwningRegionResult { previous:NodeId, schema:NodeLink, readonly:bool, }
     | ThrowsClause { previous:NodeId, exception_type:NodeId, }
-    | CallableDefinition { header:NodeId, body:NodeId, function_form:bool, lexical:bool, }
+    | CallableDefinition { header:NodeId, body:NodeId, function_form:bool, lexical:bool, group_header:NodeLink, }
     | CallablePromise { header:NodeId, function_form:bool, }
     | GroupedModuleMethods { tail:NodeId, }
     | CProviderDeclaration { header:NodeId, function_form:bool, }

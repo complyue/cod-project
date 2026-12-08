@@ -2273,6 +2273,10 @@ class ModuleBinder {
       std::map<std::string, size_t> native_owners;
       for (size_t i = 0; i < prepared.here.size(); ++i)
         if (!names.insert(form->parameters[i].name).second) fail(form->parameters[i].at, "duplicate parameter name");
+      const auto &public_parameters = form->group_parameters ? *form->group_parameters : form->parameters;
+      for (const auto &parameter : public_parameters)
+        if (parameter.default_initializer)
+          implementation_gap(parameter.default_initializer->syntax->at, "call preparation for a parameter default");
       for (const auto &parameter : prepared.input_parameters()) {
         if (!parameter.name.empty() && !names.insert(parameter.name).second)
           fail(parameter.at, "duplicate parameter name");

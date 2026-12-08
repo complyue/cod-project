@@ -573,6 +573,11 @@ inline const Expression &ungrouped_expression(const Expression &expr) {
 
 struct Parameter {
   enum class CallerPlace { none, writable, initializing, reference_slot };
+  struct Default {
+    enum class Context { definition, caller };
+    Context context;
+    std::shared_ptr<const Expression> syntax;
+  };
   std::string name;
   Type type;
   Location at;
@@ -588,6 +593,7 @@ struct Parameter {
   std::optional<Location> not_init_ref = {};
   bool raw_target = false;
   std::shared_ptr<const Expression> mirrored_slice = {};
+  std::optional<Default> default_initializer = {};
   bool selects_caller_place() const { return caller_place != CallerPlace::none; }
   bool selects_caller_ref_slot() const { return caller_place == CallerPlace::reference_slot; }
   bool initializes_caller_place() const { return caller_place == CallerPlace::initializing; }
@@ -719,6 +725,7 @@ struct Form {
   std::vector<Token> numeric_default_names;
   std::optional<std::vector<Token>> selected_members; // An empty list selects every member spelling.
   std::vector<Parameter> parameters;
+  std::shared_ptr<const std::vector<Parameter>> group_parameters;
   std::vector<Capture> captures;
   bool explicit_captures = false;
   bool implicit_scope = false;
@@ -1807,6 +1814,7 @@ class Parser {
   void read_grouped_methods(Form &header) {
     expect("{");
     if (is("}")) fail(peek().at, "a method group needs a method");
+    const auto public_parameters = std::make_shared<const std::vector<Parameter>>(std::move(header.parameters));
     while (!take("}")) {
       const auto open = expect("(");
       auto method = std::make_unique<Form>();
@@ -1815,7 +1823,8 @@ class Parser {
       method->name = header.name;
       method->exporting = header.exporting;
       method->default_exporting = header.default_exporting;
-      method->parameters = header.parameters;
+      method->group_parameters = public_parameters;
+      method->parameters = *public_parameters;
       method->type_parameters = header.type_parameters;
       method->owner_parameters = header.owner_parameters;
       method->throws_types = header.throws_types;
@@ -1827,6 +1836,7 @@ class Parser {
       for (size_t i = 0; i < method->parameters.size(); ++i) {
         if (i != 0) expect(",");
         auto &slot = method->parameters[i];
+        slot.default_initializer.reset();
         if (take("_")) continue;
         if (slot.variadic || slot.here || slot.mirrored_slice ||
             !is("(") || !starts_slice_case_pattern(0))
@@ -1851,6 +1861,21 @@ class Parser {
       method->span = {open.at.span.first, tokens_[cursor_ - 1].at.span.past};
       header.grouped_methods.push_back(std::move(method));
     }
+  }
+
+  void read_parameter_default(Parameter &parameter, bool named_source_callable) {
+    if (!is("{")) return;
+    if (!named_source_callable || parameter.variadic)
+      fail(peek().at, "this parameter cannot declare a default");
+    using Context = Parameter::Default::Context;
+    if (is("{", 1) && tokens_[cursor_ + 1].at.span.first == peek().at.span.past) {
+      parameter.default_initializer = Parameter::Default{Context::caller, block()};
+      return;
+    }
+    expect("{");
+    auto initializer = expression(0, HereAttachment::initializer_operand);
+    expect("}");
+    parameter.default_initializer = Parameter::Default{Context::definition, std::move(initializer)};
   }
 
   void callable(Form &form, bool inline_effect = false, bool expression_form = false) {
@@ -1896,7 +1921,11 @@ class Parser {
             Parameter parameter{{}, Type::void_type, pattern->at, false, {}};
             parameter.mirrored_slice = std::move(pattern);
             form.parameters.push_back(std::move(parameter));
-          } else form.parameters.push_back(parameter_declaration(true, true));
+          } else {
+            auto parameter = parameter_declaration(true, true);
+            read_parameter_default(parameter, !form.c_linkage && !inline_effect && !expression_form);
+            form.parameters.push_back(std::move(parameter));
+          }
         } while (take(","));
         expect(")");
       }
