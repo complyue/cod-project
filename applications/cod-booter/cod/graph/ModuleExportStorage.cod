@@ -230,6 +230,11 @@ export data InterfacePayload =
         parameters:UInt64, readonly:bool, field:UInt64, next_method:UInt64,
     } |
     RecipeReceiver { owner_role:UInt64, } |
+    RecipeActionType { entries:UInt64, inputs:UInt64, receiver_role:UInt64, } |
+    RecipeActionSlot { mode:FormalMode, readonly:bool, owner_role:UInt64, } |
+    RecipeActionException { defining_module:UInt64, identity:UInt64, checked:bool, } |
+    RecipeActionSymbol { defining_module:UInt64, identity:UInt64, } |
+    RecipeActionEffectParameter { binder:UInt64, incoming:bool, } |
     RecipeBodyOperand { binding:UInt64, field:UInt64, owner_role:UInt64, } |
     RecipeBodyHereCall { formal:UInt64, arguments:UInt64, } |
     RecipeBodyOfferField {

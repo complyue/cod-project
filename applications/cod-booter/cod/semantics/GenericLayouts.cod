@@ -1,3 +1,5 @@
+using "./NameResolution.cod" action_signature_type;
+using "./../graph/ModuleExportStorage.cod" InterfacePayload { RecipeActionType };
 using "./../syntax/ParserStorage.cod" { no_node, FormalMode { ValueFormal, ExplicitValueFormal, ReferenceFormal, PointerFormal } };
 using "./NameResolution.cod" { NameBindings, NameWork, native_scalar, record_type, array_type, abstract_type_binding, numeric_brand_type, builtin_u32, builtin_u64, builtin_string };
 using "./AggregateSchemas.cod" { AggregateFacts, graph_scalar_size, align_graph_size };
@@ -127,7 +129,7 @@ func append_field(members:ConcreteMembers in M, layouts:Layouts in W, product:UI
 func field_words(schemas:const AggregateFacts in A, imported:const ModuleInterfaces in I, ranges:const RecipeRanges in C,
     members:const ConcreteMembers in M, target:const TypeKey in T, mode:FormalMode) -> UInt64
     where {const owner A, const owner I, const owner C, const owner M, const owner T} {
-    if (target.type_kind == abstract_type_binding()) return 2:UInt64;
+    if (target.type_kind == abstract_type_binding() || target.type_kind == action_signature_type()) return 2:UInt64;
     if (mode == ReferenceFormal || mode == PointerFormal || target.category == ScalarType ||
         (target.category == BitsNominal &&
          (target.type_kind == enum_type() || target.type_kind == numeric_brand_type()))) return 1:UInt64;
@@ -151,6 +153,14 @@ func measure_backed_field(schemas:const AggregateFacts in A, work:const NameWork
     val module <- members.fields[field].target.module;
     val identity <- members.fields[field].target.identity;
     val mode <- members.fields[field].mode;
+    if (kind == action_signature_type()) {
+        # An unsigned owner-format offset followed by one UInt32 method discriminator.
+        members.fields[field].backed.size32 <- 8:UInt64;
+        members.fields[field].backed.align32 <- 4:UInt64;
+        members.fields[field].backed.size64 <- 16:UInt64;
+        (members.fields[field].backed.align64 <- 8:UInt64):void;
+        return
+    };
     if (kind == abstract_type_binding()) {
         members.fields[field].backed.size32 <- 16:UInt64;
         members.fields[field].backed.align32 <- 8:UInt64;
@@ -446,7 +456,10 @@ func fill_product_fields(names:const NameBindings in B, work:const NameWork in J
                     same_type(field_type, members.fields[root].target) && (readonly || !members.fields[root].readonly);
                 if (field_type.type_kind == abstract_type_binding() && !captures_root) return false;
                 if (mode == ValueFormal || mode == ExplicitValueFormal) {
-                    if (field_type.category == NonBitsNominal) return false;
+                    if (field_type.category == NonBitsNominal && field_type.type_kind != action_signature_type()) return false;
+                    if (field_type.type_kind == action_signature_type()) {
+                        (members.products[product].bits <- false):void
+                    };
                     if (field_type.category == ConcreteProductType) {
                         if (!members.products[field_type.identity].complete ||
                             members.products[field_type.identity].root_schema != no_node()) return false;
@@ -721,6 +734,16 @@ func read_type(names:const NameBindings in B, work:const NameWork in J, schemas:
         RecipeNominal { val defining_module <-, val declaration <-, val mode <-, } -> {
             if (!read_nominal(names, schemas, imported, ranges, defining_module, declaration, result)) return false;
             (result.mode <- mode):void;
+            return true
+        };
+        RecipeActionType { val entries <-, } -> {
+            if (entries == 0:UInt64 || entries > cursor.past - cursor.next) return false;
+            result.category <- NonBitsNominal:TypeCategory;
+            result.type_kind <- action_signature_type();
+            result.mode <- 0:UInt8;
+            result.module <- rows[row:InterfaceRow].defining_module;
+            result.identity <- rows[row:InterfaceRow].declaration;
+            (cursor.next <- cursor.next + entries):void;
             return true
         };
         RecipeTypeParameter { val binder <-, val mode <-, } -> {

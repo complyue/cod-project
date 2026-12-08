@@ -151,6 +151,7 @@ export data ExprPayload =
     | InstallSymbolEffect { name:NodeId, acquisition:NodeId, operator_at:UInt64, }
     | ProcedureSymbol { name:NodeId, input_types:NodeLink, result_type:NodeId, arrow:UInt64, }
     | ProcedureTypeInput { previous:NodeLink, annotation:NodeId, }
+    | ActionTypeInput { previous:NodeLink, annotation:NodeId, }
     | ProcedureTypeAnnotation { type_name:NodeId, mode:FormalMode, readonly:bool, }
     | FunctionValueType { input_types:NodeLink, result_type:NodeId, }
     | ActionType { input_types:NodeLink, result_type:NodeId, throwing:NodeLink, incoming:NodeLink, receiver_owner:NodeId, }
@@ -463,7 +464,7 @@ export enum SequenceSyntax:UInt8 {
     ClauseSequence,
     MemberSequence,
     SumSequence,
-    ProcedureTypeSequence,
+    ProcedureTypeSequence, ActionInputSequence, ActionEffectSequence,
     ReferenceGroupSequence,
     CaseReceiverSequence,
     TypeSequence,
@@ -602,6 +603,16 @@ export func inspect_sequence_entry(nodes:const ExprNodes in N, revision:UInt64, 
                 };
                 (ProcedureTypeInput { val previous <- previous, val annotation <- annotation, }) -> {
                     read_procedure_input(nodes, revision, at, previous, annotation, entry)
+                };
+                ActionTypeInput { val previous <-, val annotation <-, } -> {
+                    if (!read_sequence_links(nodes, revision, at, previous, annotation, entry))
+                        return InvalidSequence:SequenceSyntax;
+                    ActionInputSequence:SequenceSyntax
+                };
+                ActionEffectTerm { val previous <-, val term <-, } -> {
+                    if (!read_sequence_links(nodes, revision, at, previous, term, entry))
+                        return InvalidSequence:SequenceSyntax;
+                    ActionEffectSequence:SequenceSyntax
                 };
                 (EnumMember { val previous <- previous, val name <- name, }) -> {
                     return if (read_sequence_links(nodes, revision, at, previous, name, entry)) {
@@ -1590,6 +1601,15 @@ export func inspect_action_local(nodes:const ExprNodes in N, revision:UInt64, us
     }
 }
 
+export func syntax_is_action_type(nodes:const ExprNodes in N, used:UInt64, at:UInt64) -> bool
+    where {const owner N} {
+    if (at >= used || at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of { ActionType -> true; _ -> false };
+        Vacant -> false
+    }
+}
+
 export data ActionSignatureSites {
     owner_name:UInt64, input_tail:UInt64, result_type:UInt64, result_owner:UInt64, result_mode:FormalMode, readonly:bool,
     throwing:UInt64, incoming:UInt64,
@@ -1619,6 +1639,22 @@ export func inspect_action_signature(nodes:const ExprNodes in N, revision:UInt64
 
 func read_action_result(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
     sites:ActionSignatureSites in S) -> bool where {const owner N, owner S} {
+    ref slot = make ActionSlotSites {
+        target_type <- no_node(); owner_name <- no_node(); mode <- (ValueFormal:FormalMode); readonly <- false
+    };
+    if (!inspect_action_slot(nodes, revision, used, at, slot)) return false;
+    sites.result_type <- slot.target_type;
+    sites.result_owner <- slot.owner_name;
+    sites.result_mode <- slot.mode;
+    sites.readonly <- slot.readonly;
+    return true
+}
+
+export data ActionSlotSites { target_type:UInt64, owner_name:UInt64, mode:FormalMode, readonly:bool, }
+
+export func inspect_action_slot(nodes:const ExprNodes in N, revision:UInt64, used:UInt64, at:UInt64,
+    sites:ActionSlotSites in S) -> bool where {const owner N, owner S} {
+    if (at >= used || at >= nodes.size) return false;
     ref type = make BindingSites {
         name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
     };
@@ -1627,9 +1663,9 @@ func read_action_result(nodes:const ExprNodes in N, revision:UInt64, used:UInt64
             ProcedureTypeAnnotation { val type_name <-, val mode <-, val readonly <-, } -> {
                 if (!published_syntax_id(nodes, revision, at, type_name) ||
                     !inspect_type_annotation(nodes, revision, used, type_name.index, type)) return false;
-                sites.result_type <- type.target_type;
-                sites.result_owner <- type.owner_name;
-                sites.result_mode <- mode;
+                sites.target_type <- type.target_type;
+                sites.owner_name <- type.owner_name;
+                sites.mode <- mode;
                 sites.readonly <- readonly;
                 true
             };
