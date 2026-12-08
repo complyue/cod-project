@@ -20452,11 +20452,19 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             StoredRecordCaseReceiver -> true;
             _ -> false
         });
+        val regional_record <- declaration < cases.size && facts[destination].kind == source_product_loan() &&
+            (case cases[declaration] of {
+                ConstructedProductReference { val owner_site <-, } ->
+                    owner_site == facts[destination].owner &&
+                    region_placement_access(nodes, owner_site) != NotRegionHolder;
+                _ -> false
+            });
         val borrowed_sum <- declaration < cases.size && (case cases[declaration] of {
             BorrowedSumType -> facts[destination].kind == source_sum_target();
             _ -> false
         });
-        if (case_record || borrowed_sum || scalar_kind(facts[destination].kind) || facts[destination].kind == product_kind() ||
+        if (case_record || regional_record || borrowed_sum ||
+            scalar_kind(facts[destination].kind) || facts[destination].kind == product_kind() ||
             (immutable_text_kind(facts[destination].kind) &&
                 region_placement_access(nodes, facts[destination].owner) != NotRegionHolder) ||
             (names[destination].kind == formal_binding() && names[destination].declaration < used &&

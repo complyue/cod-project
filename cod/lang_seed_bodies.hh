@@ -1771,20 +1771,31 @@ class BodyExtraction {
     // mutability when the receiving outline has ordinary lexical access.
     const bool live_aggregate_slot = direct_aggregate && !source.fixed;
     const bool live_handle_slot = native_lexical_loan && !source.fixed;
+    const bool regional_record_slot = direct && source.type.kind == Type::product &&
+        source.retained_regional_target && !source.value_binding &&
+        (local_region || (placement != supplier_body.input_placements.end() && placement->second == OwnerPlacement::region));
     if (live_handle_slot || ((live_view || delayed_ref || live_aggregate_slot) && !source.value_binding)) {
       parameter.caller_place = Parameter::CallerPlace::reference_slot;
-      expose_reference_slot(declarations_.declarations_, source);
+      if (regional_record_slot) source.regional_record_slot = true;
+      else expose_reference_slot(declarations_.declarations_, source);
       if (live_handle_slot || outlined.delayed_defer || outlined.handler || feedback_loan || receiving_loan || direct ||
           (outlined.here && source.type.kind == Type::array))
         parameter.fixed_binding = source.fixed;
     }
     if (captured_aggregate) body.input_placements.emplace(input_owner(role), *captured_aggregate);
+    if (regional_record_slot) body.input_placements.emplace(input_owner(role), OwnerPlacement::region);
     const auto mode = argument_mode(parameter);
     expect(handle || captured_aggregate || ordinary_loan(declarations_.declarations_, parameter, mode, parameter.type),
            expr.at, "seed needs an admitted lexical capture input");
     auto received = add_input(declarations_.declarations_, body, parameter, parameter.type, mode, input_owner(role));
     if (retained_regional_record)
       body.instance.frame.inputs.back().regional_loan_owner = input_owner(role);
+    if (regional_record_slot && parameter.selects_caller_ref_slot()) {
+      body.instance.frame.inputs.back().regional_slot_owner = input_owner(role);
+      auto &captured = body.instance.bindings.at(received.binding);
+      captured.retained_regional_target = true;
+      captured.regional_record_slot = true;
+    }
     received.native_attachment_owner = native_attachment_owner;
     outlined.captures.push_back({&expr, original, std::move(parameter), received});
     return received;

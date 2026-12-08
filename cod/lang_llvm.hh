@@ -5396,6 +5396,12 @@ class LLVMEmission {
       return reachable() ? pack_view(extent, argument.type) : nullptr;
     }
     const auto *formal = call.callee ? &program_->instances.at(*call.callee).frame.inputs.at(index) : nullptr;
+    if (formal && formal->regional_slot_owner) {
+      if (!operand.binding) throw std::logic_error("regional record capture lacks its binding");
+      const auto &loan = bindings_.at(*operand.binding).regional_loan;
+      if (!loan || !loan->shared_slot) throw std::logic_error("regional record capture lacks its offset slot");
+      return pack_address(loan->shared_slot);
+    }
     if (span_header(child)) return b_.CreateInsertValue(empty_scalar(), load(span_header(child)), 0);
     using Preparation = CheckedArgument::ReferencePreparation;
     const auto check_selected_target = [&](llvm::Value *target) {
@@ -6750,7 +6756,7 @@ class LLVMEmission {
       }
       if (projection == Projection::slot) {
         const auto &loan = bindings_.at(*fact.binding).regional_loan;
-        if (loan && !loan->shared_slot)
+        if (loan && (!loan->shared_slot || loan->type.kind != Type::array))
           implementation_gap(expr.at, "a caller binding slot for a retained regional loan");
         return fact.type.kind == Type::native_handle ? binding_address(*fact.binding, fact.place) : binding_slot(*fact.binding);
       }
@@ -7891,6 +7897,13 @@ class LLVMEmission {
         binding.regional_loan = array_slot_loan(place.type, view_address(arguments_[i]));
         continue;
       }
+      if (input.regional_slot_owner) {
+        auto *controller = slot(b_.getPtrTy(), "region.loan.owner");
+        auto *offset = view_address(arguments_[i]);
+        b_.CreateStore(owner_identities_.at(*input.regional_slot_owner), controller);
+        binding.regional_loan = RegionalLoan{controller, offset, place.type, false, offset};
+        continue;
+      }
       if (!input.lexical_array_view && span_frame && span_frame->callback_bindings.contains(place.binding)) {
         const auto owner = span_frame->callback_bindings.at(place.binding);
         auto loan = make_regional_loan(declaration, true);
@@ -7933,6 +7946,12 @@ class LLVMEmission {
       if (declaration.retained_abstract_target) {
         if (!binding.abstract_selection)
           binding.abstract_selection = slot(abstract_edge_layout(false), "abstract.selection");
+        continue;
+      }
+      if (declaration.regional_record_slot) {
+        auto loan = make_regional_loan(declaration);
+        loan.shared_slot = loan.offset;
+        binding.regional_loan = loan;
         continue;
       }
       if (declaration.array_selection_slot || (declaration.adaptive_array_target && !declaration.native_reference_slot)) {
