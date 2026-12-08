@@ -982,7 +982,7 @@ func check_c_procedure(nodes:const ExprNodes in N, names:const NameBindings in B
     } else {
         val valid <- if (direction == c_operation()) {
             result_kind == builtin_bool() || result_kind == builtin_u8() ||
-                result_kind == builtin_u64() ||
+                result_kind == builtin_u64() || result_kind == builtin_i32() ||
                 result_kind == builtin_void() || result_kind == enum_type()
         } else { result != no_node() && (native_scalar(result_kind) || result_kind == builtin_void() || result_kind == enum_type()) };
         if (failure != no_node()) {
@@ -7107,7 +7107,6 @@ func ordered_imported_native_signature(contracts:const ModuleInterfaces in C, pu
     val result <- contracts[head:InterfaceRow].result_kind;
     if ((kind != CheckedFunction && kind != CheckedProcedure) || !native_loan_scalar_result(result))
         return false;
-    if (kind == CheckedProcedure && result == builtin_bool()) return false;
     val scalar_signature <- kind == CheckedFunction && contracts[head:InterfaceRow].owner_count == 0:UInt64 &&
         contracts[head:InterfaceRow].failure_module == 0:UInt64 && contracts[head:InterfaceRow].failure_identity == 0:UInt64;
     for (row in head + 1:UInt64 .. head + 1:UInt64 + arity) {
@@ -7159,8 +7158,8 @@ func checked_native_value_row(row:const ModuleInterfaceRow in R) -> bool where {
 
 func checked_native_loan_result(contracts:const ModuleInterfaces in C, published:UInt64,
     head:UInt64) -> bool where {const owner C} {
-    if (contracts[head:InterfaceRow].result_kind == builtin_bool() || contracts[head:InterfaceRow].result_kind == builtin_u8() ||
-        contracts[head:InterfaceRow].result_kind == builtin_u64())
+    val kind <- contracts[head:InterfaceRow].result_kind;
+    if (kind == builtin_bool() || kind == builtin_u8() || kind == builtin_u64() || kind == builtin_i32())
         return contracts[head:InterfaceRow].type_module == 0:UInt64 && contracts[head:InterfaceRow].type_identity == 0:UInt64;
     if (contracts[head:InterfaceRow].type_module == 0:UInt64 || contracts[head:InterfaceRow].type_identity == no_node())
         return false;
@@ -7427,7 +7426,8 @@ func has_readonly_native_view_formal(nodes:const ExprNodes in N, names:const Nam
 }
 
 func native_loan_scalar_result(kind:UInt8) -> bool {
-    return kind == builtin_u8() || kind == builtin_u64() || kind == builtin_bool() || kind == enum_type()
+    return kind == builtin_u8() || kind == builtin_u64() || kind == builtin_i32() ||
+        kind == builtin_bool() || kind == enum_type()
 }
 
 func prepare_local_native_loans(nodes:const ExprNodes in N, names:const NameBindings in B,

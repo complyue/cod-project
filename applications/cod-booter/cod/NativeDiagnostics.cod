@@ -1,12 +1,20 @@
 using "./SourceStorage.cod" { SourceBytes, SourceLines, SourcePosition };
 using "./SourceAccess.cod" locate_source_position;
+using "./NativeSource.cod" Path;
+using "./NativeCommand.cod" CommandPreparationException;
 using "./syntax/ParserStorage.cod" { ExprNodes, parse_report_code, syntax_first, syntax_past, no_node };
 using "./syntax" FrontendResult;
 using "std:exceptions" OutOfMemoryError;
 using "./CompilerStatus.cod" CompilerStatus { Complete, ScratchFailed, DiagnosticsIncomplete };
 
-handle type LauncherDiagnostics;
+export handle type LauncherDiagnostics;
 export handle type DiagnosticDestination in LauncherDiagnostics;
+
+proc "C" LauncherDiagnostics(limit:UInt64) throws CommandPreparationException;
+func "C" DiagnosticDestination();
+export proc "C" finish_command(handle input:Path in S, handle destination:DiagnosticDestination in D,
+    status:CompilerStatus) -> Int32 where {const owner S, owner D};
+
 export func "C" diagnostic_limit(handle destination:const DiagnosticDestination in D)
     -> UInt64 where {const owner D};
 

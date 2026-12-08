@@ -4555,6 +4555,7 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                     if (state.diagnostic != 0:UInt8) return;
                     mark_integer_context(nodes, work, index.index, at, state.syntax_revision, (PeerIntegerContext:IntegerContext));
                     if (selects_host_arguments(bindings, work, target.index, state.syntax_used)) {
+                        work[at].value_kind <- builtin_c_string();
                         (work[at].array_use <- with_host_argument_projection(work[at].array_use, true)):void
                     };
                     return;

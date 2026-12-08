@@ -1,4 +1,5 @@
 #include "cod_providers.h"
+#include "path_owner.h"
 
 #include "compile_diagnostic.h"
 #include "lang_llvm_commands_c.h"
@@ -221,15 +222,15 @@ cod_native_status cod_native_llvm_verify_impl(cod_native_LLVMSession_borrow reso
   return COD_NATIVE_OK;
 }
 
-/* The launcher registers the native target and its assembly printer. */
-cod_native_status cod_native_llvm_emit_object_impl(cod_native_LLVMSession_borrow resource, const char *path,
-                                                  uint8_t *status) {
+cod_native_status cod_native_llvm_emit_object_impl(cod_native_LLVMSession_borrow resource,
+                                                  cod_native_Path_borrow output, uint8_t *status) {
   cod_llvm_session *session = llvm_session(resource);
+  const cod_booter_path_owner *path = cod_booter_path_selected(output);
   if (!session || !path) return COD_NATIVE_BOUNDARY_ERROR;
   cod_llvm_object_result result = cod_llvm_emit_object(session->module);
   *status = llvm_emission_failed;
   if (result.status == COD_LLVM_OBJECT_OK)
-    *status = cod_llvm_publish_object(result.object, path) ? llvm_ok : llvm_publication_failed;
+    *status = cod_llvm_publish_object(result.object, path->bytes) ? llvm_ok : llvm_publication_failed;
   cod_llvm_object_release(&result);
   return COD_NATIVE_OK;
 }
