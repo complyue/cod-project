@@ -225,7 +225,7 @@ export data ConstructorCaseFact =
         readonly:bool, raw_target:bool, nullable:bool, named_array:bool,
     } |
     ProductMemberField {
-        receiver:UInt64, member:UInt64, owner_site:UInt64, offset:UInt64, kind:UInt8, array_member:UInt64,
+        receiver:UInt64, member:UInt64, owner_site:UInt64, offset:UInt64, value_type:DeclaredType, array_member:UInt64,
         array_module:UInt64, array_identity:UInt64, index:ArrayIndexDomain, element:DeclaredType,
         offset32:UInt64, offset64:UInt64, scalar_bytes:UInt64,
         readonly:bool, fixed:bool, formal_owner:bool, raw_target:bool,
@@ -2588,6 +2588,7 @@ func member_field_kind(arrays:const ArrayMembers in M, member_fields:const Membe
     if (mode == ValueFormal || mode == ExplicitValueFormal) {
         if (category == ScalarType && (kind == builtin_u64() || kind == builtin_u8() || kind == builtin_bool()))
             return kind;
+        if (category == BitsNominal && kind == numeric_brand_type()) return kind;
         return 0:UInt8
     };
     if (mode != ReferenceFormal) return 0:UInt8;
@@ -2768,7 +2769,12 @@ func prepare_product_member_field(source:const SourceBytes in S, nodes:const Exp
             return case_problem(report, selection.field, unsupported_bits_construction())
     } };
     facts[site] <- make ProductMemberField {
-        receiver <- receiver; member <- member; owner_site <- owner_site; kind <- kind;
+        receiver <- receiver; member <- member; owner_site <- owner_site;
+        value_type <- make DeclaredType {
+            kind <- kind;
+            defining_module <- if (target_module == module) { 0:UInt64 } else { target_module };
+            identity <- member_fields[field].target.identity
+        };
         offset <- member_fields[field].object_offset;
         offset32 <- member_fields[field].backed.offset32; offset64 <- member_fields[field].backed.offset64;
         scalar_bytes <- member_fields[field].backed.size32;

@@ -1920,10 +1920,10 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                     if (by_constructor) { constructor_base + facts[at].identity } else { no_node() });
                 if (problem != no_node()) return problem
             };
-            ProductMemberField { val receiver <-, val owner_site <-, val offset <-, val kind <-,
+            ProductMemberField { val receiver <-, val owner_site <-, val offset <-, val value_type <-,
                 val offset32 <-, val offset64 <-, val scalar_bytes <-, } -> {
                 if (offset == no_node()) return at;
-                if (kind == array_type()) {
+                if (value_type.kind == array_type()) {
                     (plans[at] <- make ProjectStoredReference {
                         receiver <- receiver; owner_site <- owner_site; offset <- offset; extent <- 16:UInt64; nullable <- false;
                         offset32 <- offset32; offset64 <- offset64; extent32 <- 16:UInt64; extent64 <- 16:UInt64

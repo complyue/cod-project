@@ -2805,7 +2805,7 @@ func prepare_generic_constructions(nodes:const ExprNodes in N, names:const NameB
             (requests[at].past <- next):void
         }
     };
-    return complete_generic_constructions(names, schemas, staged, prefix, next, imported, imported_count, module,
+    return complete_generic_constructions(names, work, schemas, staged, prefix, next, imported, imported_count, module,
         requests, members, object_layout, views, report)
 }
 

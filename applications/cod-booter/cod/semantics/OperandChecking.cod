@@ -4032,7 +4032,7 @@ func inline_scalar_offer(nodes:const ExprNodes in N, facts:const OperandFacts in
     if (base >= cases.size) return false;
     return case cases[base] of {
         InlineProductField -> true;
-        ProductMemberField { val kind <-, } -> graph_scalar_size(kind) != 0:UInt64;
+        ProductMemberField { val value_type <-, } -> graph_scalar_size(value_type.kind) != 0:UInt64;
         _ -> false
     }
 }
@@ -4057,7 +4057,7 @@ func check_extent_erasure(nodes:const ExprNodes in N, names:const NameBindings i
     if (owner_site != actual_owner) return owner_conflict(nodes, actual_owner, owner_site);
     val base <- ungrouped(nodes, revision, used, operand);
     val stored_array <- base < cases.size && (case cases[base] of {
-        ProductMemberField { val kind <-, val array_member <-, } -> kind == array_type() && array_member == no_node();
+        ProductMemberField { val value_type <-, val array_member <-, } -> value_type.kind == array_type() && array_member == no_node();
         _ -> false
     });
     val region_access <- region_placement_access(nodes, owner_site);
@@ -16260,7 +16260,7 @@ func check_placed_product_member(nodes:const ExprNodes in N, facts:OperandFacts 
                             if (kind == record_type() || kind == closed_product_binding()) {
                                 check_required_record_target(nodes, facts, operand, owner_site, target, readonly)
                             } else {
-                                require_typed_bits(nodes, facts, operand, declared_scalar(kind))
+                                check_bits_field_value(facts, operand, target, binds_local_storage(nodes, operand))
                             }
                         };
                         if (issue != 0:UInt8) return issue
@@ -21704,7 +21704,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 copy_fact(facts, at, formal);
                 return 0:UInt8
             };
-            ProductMemberField { val receiver <-, val member <-, val owner_site <-, val kind <-, val array_member <-,
+            ProductMemberField { val receiver <-, val member <-, val owner_site <-, val value_type <-, val array_member <-,
                 val array_module <-, val array_identity <-, val index <-,
                 val element <-, val readonly <-, val fixed <-, val formal_owner <-, val raw_target <-, } -> {
                 if (receiver >= at) return unsupported_product_layout();
@@ -21712,8 +21712,10 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                 if (facts[receiver].kind != generic_member_loan() || facts[receiver].reception != borrowed_ref() ||
                     facts[receiver].identity != member || facts[receiver].owner != owner_site ||
                     facts[receiver].target_presence != present_target()) return unproved_owner();
-                if (kind != array_type()) {
-                    set_fact(facts, at, declared_scalar(kind), borrowed_ref(), owner_site, 0:UInt64, 0:UInt8);
+                if (value_type.kind != array_type()) {
+                    set_fact(facts, at, declared_scalar(value_type.kind), borrowed_ref(), owner_site,
+                        if (brand_type(value_type.kind)) { value_type.identity } else { 0:UInt64 }, 0:UInt8);
+                    facts[at].identity_module <- value_type.defining_module;
                     (facts[at].target_readonly <- if (readonly || fixed) { 1:UInt8 }
                         else { (facts[receiver].target_readonly) }):void;
                     return 0:UInt8
@@ -22178,7 +22180,7 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     copy_fact(facts, at, destination);
                     return 0:UInt8
                 };
-                ProductMemberField { val receiver <-, val kind <-, val fixed <-, val readonly <-, } | kind == array_type() -> {
+                ProductMemberField { val receiver <-, val value_type <-, val fixed <-, val readonly <-, } | value_type.kind == array_type() -> {
                     if (facts[destination].kind == never_result()) {
                         copy_fact(facts, at, destination);
                         return 0:UInt8
