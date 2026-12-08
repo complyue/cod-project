@@ -2569,6 +2569,11 @@ func locate_local_product_member_field(source:const SourceBytes in S, nodes:cons
     if (!inspect_generic_product(nodes, revision, used, definition, schema)) return no_node();
     ref ordinal = make UInt64 { no_node() };
     val declaration <- locate_named_field(source, nodes, work, schema.fields, name, revision, used, ordinal);
+    val specialization <- products[member].specialization;
+    if (declaration == no_node() && specialization != no_node()) {
+        if (!inspect_generic_product(nodes, revision, used, specialization, schema)) return no_node();
+        (declaration <- locate_named_field(source, nodes, work, schema.fields, name, revision, used, ordinal)):void
+    };
     if (declaration == no_node()) return no_node();
     return find_member_field(member_fields, products[member].first_field, declaration)
 }
@@ -4388,6 +4393,12 @@ func published_product_member_field(source:const SourceBytes in S, nodes:const E
     where {const owner S, const owner N, const owner G, const owner M} {
     val row <- published_recipe_field(source, nodes, spellings, spelling_used, interfaces, published,
         header, selector, used);
+    val specialization <- products[member].specialization;
+    if (row == no_node() && specialization != no_node()) {
+        val selected <- (find_interface(interfaces, published, products[member].module, specialization)):UInt64;
+        (row <- published_recipe_field(source, nodes, spellings, spelling_used, interfaces, published,
+            selected, selector, used)):void
+    };
     if (row == no_node() || interfaces[row:InterfaceRow].defining_module != products[member].module)
         return no_node();
     return find_member_field(fields, products[member].first_field, interfaces[row:InterfaceRow].declaration)

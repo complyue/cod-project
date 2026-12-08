@@ -86,6 +86,7 @@ export func find_generic_method(entries:const GenericMethodEntries in E, publish
 export data Product {
     module:UInt64,
     declaration:UInt64,
+    specialization:UInt64,
     arguments:UInt64,
     arity:UInt64,
     complete:bool,

@@ -5,7 +5,7 @@ using "./../graph/ModuleExportStorage.cod" {
     BackedLayout, InterfaceRow,
     ModuleInterfaces, find_interface, generic_product_interface, generic_array_interface, generic_abstract_interface, generic_callable_interface,
     generic_recipe_arity, enum_type, sum_type,
-    InterfacePayload { GenericProduct, GenericArray, GenericAbstract, GenericCallable, RecipeParameter, RecipeField, RecipeBuiltin, RecipeNominal,
+    InterfacePayload { GenericProduct, ProductSpecialization, GenericArray, GenericAbstract, GenericCallable, RecipeParameter, RecipeField, RecipeBuiltin, RecipeNominal,
         RecipeTypeParameter, RecipeApplication, RecipeFormal, RecipeOwner, RecipeRequiredRoot, RecipeResult, RecipeNullInitializer, RecipeWordInitializer },
     RecipeResultMode { ReferenceRecipe },
     AggregateStorage { UnprovedAggregate, CoDBitsAggregate, CLayoutBitsRecord, NonBitsAggregate },
@@ -287,6 +287,44 @@ func complete_required_root(members:ConcreteMembers in M, layouts:Layouts in W, 
     return true
 }
 
+func select_product_specialization(rows:const ModuleInterfaces in I, published:UInt64,
+    module:UInt64, first:UInt64, arguments:const TypeKeys in A, start:UInt64, arity:UInt64,
+    selected:UInt64 in S) -> bool where {const owner I, const owner A, owner S} {
+    val site <- first;
+    val header <- no_node();
+    val modes <- 0:UInt8;
+    val mode <- 0:UInt8;
+    val matches <- false;
+    for (unused in 0:UInt64 .. published) {
+        if (site == no_node()) return true;
+        header <- (find_interface(rows, published, module, site)):UInt64;
+        if (header >= published || rows[header:InterfaceRow].entry_count >= published - header ||
+            rows[header:InterfaceRow].entry_count < arity) return false;
+        case rows[header:InterfaceRow].payload of {
+            ProductSpecialization { val parameters <-, val next <- } -> {
+                if (parameters != arity) return false;
+                (site <- next):void
+            };
+            _ -> { return false }
+        };
+        matches <- true;
+        for (ordinal in 0:UInt64 .. arity) {
+            modes <- case rows[(header + 1:UInt64 + ordinal):InterfaceRow].payload of {
+                RecipeParameter { val mode_mask <- modes } -> mode_mask;
+                _ -> { return false }
+            };
+            mode <- arguments[start + ordinal].mode;
+            if (mode == 0:UInt8) { (mode <- 1:UInt8):void };
+            matches <- matches && (modes == 0:UInt8 || (modes / mode) % 2:UInt8 != 0:UInt8)
+        };
+        if (matches) {
+            selected <- header;
+            return true
+        }
+    };
+    return site == no_node()
+}
+
 func fill_product(names:const NameBindings in B, schemas:const AggregateFacts in A,
     rows:const ModuleInterfaces in I, published:UInt64, local:const ModuleInterfaces in L,
     imported:const ModuleInterfaces in G, ranges:const RecipeRanges in C, members:ConcreteMembers in M,
@@ -301,14 +339,17 @@ func fill_product(names:const NameBindings in B, schemas:const AggregateFacts in
     val root_member <- no_node();
     val defaults_past <- no_node();
     val field_past <- past;
+    val first_specialization <- no_node();
     case rows[header:InterfaceRow].payload of {
-        GenericProduct { val parameters <-, val defaults <-, val constructor <-, val placement_member <-, val parent_terms <-, } -> {
+        GenericProduct { val parameters <-, val defaults <-, val constructor <-, val placement_member <-, val parent_terms <-,
+            val specialization <- first_specialization, } -> {
             if (parameters != arity || parameters > rows[header:InterfaceRow].entry_count ||
                 defaults > rows[header:InterfaceRow].entry_count - arity) return false;
             root_member <- placement_member;
             defaults_past <- header + 1:UInt64 + arity + defaults;
             if (parent_terms > past - defaults_past) return false;
             field_past <- past - parent_terms;
+            first_specialization <- specialization;
             (members.products[product].constructor <- constructor):void
         };
         _ -> { return false }
@@ -335,6 +376,10 @@ func fill_product(names:const NameBindings in B, schemas:const AggregateFacts in
         cursor.next <- defaults_past;
         (cursor.past <- field_past):void
     };
+    ref selected = make UInt64 { no_node() };
+    if (first_specialization != no_node() &&
+        !select_product_specialization(rows, published, module, first_specialization, members.arguments,
+            cursor.arguments, arity, selected)) return false;
     ref field_type = make TypeKey { category <- (UnknownType:TypeCategory); type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
     if (cursor.next < field_past) {
         case rows[cursor.next:InterfaceRow].payload of {
@@ -348,14 +393,35 @@ func fill_product(names:const NameBindings in B, schemas:const AggregateFacts in
             _ -> {}
         }
     };
+    ref last_field = make UInt64 { no_node() };
+    if (!fill_product_fields(names, schemas, rows, local, imported, ranges, members, layouts, active_defaults,
+        cursor, product, root_member, last_field, depth)) return false;
+    if (selected != no_node()) {
+        cursor.parameters <- selected + 1:UInt64;
+        cursor.next <- cursor.parameters + arity;
+        cursor.past <- selected + 1:UInt64 + rows[selected:InterfaceRow].entry_count;
+        if (!fill_product_fields(names, schemas, rows, local, imported, ranges, members, layouts, active_defaults,
+            cursor, product, root_member, last_field, depth)) return false;
+        (members.products[product].specialization <- rows[selected:InterfaceRow].declaration):void
+    };
+    return finish_product(members, product)
+}
+
+func fill_product_fields(names:const NameBindings in B, schemas:const AggregateFacts in A,
+    rows:const ModuleInterfaces in I, local:const ModuleInterfaces in L,
+    imported:const ModuleInterfaces in G, ranges:const RecipeRanges in C, members:ConcreteMembers in M,
+    layouts:Layouts in W, active_defaults:ActiveDefaults in W, cursor:TypeCursor in U,
+    product:UInt64, root_member:UInt64, last_field:UInt64 in F, depth:UInt64) -> bool
+    where {const owner B, const owner A, const owner I, const owner L, const owner G, const owner C,
+        owner M, owner W, owner U, owner F} {
+    ref field_type = make TypeKey { category <- (UnknownType:TypeCategory); type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- no_node() };
     val recipe <- no_node();
     val words <- no_node();
     val mode <- ValueFormal;
     val root <- members.products[product].root_field;
     val captures_root <- false;
-    ref last_field = make UInt64 { no_node() };
-    for (remaining in cursor.next .. field_past) {
-        if (cursor.next == field_past) return finish_product(members, product);
+    for (remaining in cursor.next .. cursor.past) {
+        if (cursor.next == cursor.past) return true;
         recipe <- cursor.next;
         cursor.next <- recipe + 1:UInt64;
         case rows[recipe:InterfaceRow].payload of {
@@ -401,8 +467,7 @@ func fill_product(names:const NameBindings in B, schemas:const AggregateFacts in
             _ -> { return false }
         }
     };
-    if (cursor.next != field_past) return false;
-    return finish_product(members, product)
+    return cursor.next == cursor.past
 }
 
 func complete_application(names:const NameBindings in B, schemas:const AggregateFacts in A,

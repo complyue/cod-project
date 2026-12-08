@@ -128,6 +128,7 @@ using "./../syntax/ParserStorage.cod" {
     local_resource_name, inspect_default_set, BulkSelectionSites, inspect_bulk_selection,
     TypeApplicationSites, GenericProductSites, inspect_type_application, inspect_generic_product, type_list_count,
     type_parameter_default, type_parameter_bound, required_type_argument_count, type_item_modes,
+    written_specialization_mode,
     numeric_default_types, is_compiler_default,
 };
 using "./../syntax/ParserInput.cod" ParseResult;
@@ -301,6 +302,7 @@ export data NameWorkSlot {
     effect_prefix:UInt64,
     next:UInt64,
     next_method:UInt64,
+    next_specialization:UInt64,
     first_promise:UInt64,
     recipe_callee:bool,
     next_promise:UInt64,
@@ -1712,7 +1714,7 @@ func resolve_template_application(source:const SourceBytes in S, nodes:const Exp
             reject_name(state, at, invalid_module_tree());
             return
         };
-        if (state.generic_method != no_node() && !array_family && type_item_modes(nodes, argument, false) != 0:UInt8) {
+        if (state.generic_method != no_node() && abstract_family && type_item_modes(nodes, argument, false) != 0:UInt8) {
             reject_name(state, argument, unsupported_generic_type());
             return
         };
@@ -5113,6 +5115,104 @@ func register_constructors(source:const SourceBytes in S, nodes:const ExprNodes 
     reject_name(state, tail, invalid_module_tree());
 }
 
+func explicit_product_modes(nodes:const ExprNodes in N, tail:UInt64, revision:UInt64, used:UInt64) -> bool
+    where {const owner N} {
+    val item <- tail;
+    ref entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    for (unused in 0:UInt64 .. type_list_count(nodes, tail)) {
+        if (written_specialization_mode(nodes, item)) return true;
+        if (inspect_sequence_entry(nodes, revision, used, item, entry) != TypeSequence) return false;
+        item <- entry.previous
+    };
+    return false
+}
+
+func product_mode_present(modes:UInt8, mode:UInt8) -> bool {
+    return (modes / mode) % 2:UInt8 != 0:UInt8
+}
+
+func product_modes_match(left:UInt8, right:UInt8, overlap:bool) -> bool {
+    if (overlap) {
+        if (left == 0:UInt8 || right == 0:UInt8) return true;
+        return (product_mode_present(left, 1:UInt8) && product_mode_present(right, 1:UInt8)) ||
+            (product_mode_present(left, 2:UInt8) && product_mode_present(right, 2:UInt8)) ||
+            (product_mode_present(left, 4:UInt8) && product_mode_present(right, 4:UInt8))
+    };
+    if (right == 0:UInt8) return true;
+    if (left == 0:UInt8) return false;
+    return (!product_mode_present(right, 1:UInt8) || product_mode_present(left, 1:UInt8)) &&
+        (!product_mode_present(right, 2:UInt8) || product_mode_present(left, 2:UInt8)) &&
+        (!product_mode_present(right, 4:UInt8) || product_mode_present(left, 4:UInt8))
+}
+
+enum ProductModeComparison:UInt8 { ContainsProductModes, NarrowsProductModes, OverlapsProductModes }
+
+func product_head_matches(nodes:const ExprNodes in N, left:UInt64, right:UInt64, revision:UInt64,
+    used:UInt64, comparison:ProductModeComparison) -> bool where {const owner N} {
+    val arity <- type_list_count(nodes, left);
+    if (arity == 0:UInt64 || arity != type_list_count(nodes, right)) return false;
+    val l <- left;
+    val r <- right;
+    val left_modes <- 0:UInt8;
+    val right_modes <- 0:UInt8;
+    val narrows <- false;
+    ref left_entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    ref right_entry = make SequenceEntry { previous <- no_node(); item <- no_node() };
+    for (unused in 0:UInt64 .. arity) {
+        left_modes <- type_item_modes(nodes, l, false);
+        right_modes <- type_item_modes(nodes, r, false);
+        if (!product_modes_match(left_modes, right_modes, comparison == OverlapsProductModes:ProductModeComparison) ||
+            inspect_sequence_entry(nodes, revision, used, l, left_entry) != TypeSequence ||
+            inspect_sequence_entry(nodes, revision, used, r, right_entry) != TypeSequence) return false;
+        narrows <- narrows || (right_modes != 0:UInt8 && right_modes != left_modes);
+        l <- left_entry.previous;
+        r <- right_entry.previous
+    };
+    return comparison != NarrowsProductModes:ProductModeComparison || narrows
+}
+
+func register_product_head(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
+    work:NameWork in W, state:NameState in R, name:UInt64, form:UInt64) -> void
+    where {const owner S, const owner N, owner B, owner W, owner R} {
+    val found <- lookup(source, nodes, work, name, state.first, state.used);
+    if (found == no_node() || bindings[found].kind != generic_product_binding() ||
+        (state.module_candidates && work[name].module_selection != no_node())) {
+        declare_module_name(source, nodes, bindings, work, state, name, form, generic_product_binding());
+        remember(bindings, form, form, generic_product_binding());
+        return
+    };
+    val family <- bindings[found].declaration;
+    val revision <- state.syntax_revision;
+    val used <- state.syntax_used;
+    ref previous = make GenericProductSites {
+        name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node(); parent_type <- no_node()
+    };
+    ref current = make GenericProductSites {
+        name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node(); parent_type <- no_node()
+    };
+    if (!inspect_generic_product(nodes, revision, used, family, previous) ||
+        !inspect_generic_product(nodes, revision, used, form, current)) {
+        reject_name(state, form, invalid_module_tree());
+        return
+    };
+    val wider <- !explicit_product_modes(nodes, current.parameters, revision, used) &&
+        (explicit_product_modes(nodes, previous.parameters, revision, used) ||
+         (product_head_matches(nodes, current.parameters, previous.parameters, revision, used, ContainsProductModes:ProductModeComparison) &&
+          !product_head_matches(nodes, previous.parameters, current.parameters, revision, used, ContainsProductModes:ProductModeComparison)));
+    if (wider) {
+        work[form].next_specialization <- family;
+        remember(bindings, found, form, generic_product_binding());
+        remember(bindings, name, form, generic_product_binding());
+        remember(bindings, form, form, generic_product_binding());
+        remember(bindings, family, form, generic_product_binding())
+    } else {
+        work[form].next_specialization <- work[family].next_specialization;
+        work[family].next_specialization <- form;
+        remember(bindings, name, family, generic_product_binding());
+        remember(bindings, form, family, generic_product_binding())
+    }
+}
+
 func register_module(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
                      selected:const SelectedExports in E, work:NameWork in W, state:NameState in R,
                      first:UInt64) -> void
@@ -5151,10 +5251,14 @@ func register_module(source:const SourceBytes in S, nodes:const ExprNodes in N, 
                 reject_name(state, form, unsupported_procedure_symbol());
                 return
             };
-            declare_module_name(source, nodes, bindings, work, state, declaration.name, form, kind);
-            if (generic_type_binding(kind) || kind == record_type() || kind == sum_type() ||
-                kind == array_type() || kind == enum_type() || kind == numeric_brand_type()) {
-                remember(bindings, form, form, kind)
+            if (kind == generic_product_binding()) {
+                register_product_head(source, nodes, bindings, work, state, declaration.name, form)
+            } else {
+                declare_module_name(source, nodes, bindings, work, state, declaration.name, form, kind);
+                if (generic_type_binding(kind) || kind == record_type() || kind == sum_type() ||
+                    kind == array_type() || kind == enum_type() || kind == numeric_brand_type()) {
+                    remember(bindings, form, form, kind)
+                }
             }
         };
         if (declaration_shape == NominalSum && state.diagnostic == 0:UInt8) {
@@ -7187,6 +7291,88 @@ func bind_generic_parameters(source:const SourceBytes in S, nodes:const ExprNode
 }
 
 
+func disjoint_product_head(nodes:const ExprNodes in N, work:const NameWork in W,
+    state:NameState in R, head:UInt64, parameters:UInt64) -> bool
+    where {const owner N, const owner W, owner R} {
+    val revision <- state.syntax_revision;
+    val used <- state.syntax_used;
+    val before <- work[head].next_specialization;
+    ref other = make GenericProductSites {
+        name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node(); parent_type <- no_node()
+    };
+    for (unused in 0:UInt64 .. used) {
+        if (before == no_node()) return true;
+        if (!inspect_generic_product(nodes, revision, used, before, other)) {
+            reject_name(state, before, invalid_module_tree());
+            return false
+        };
+        if (product_head_matches(nodes, parameters, other.parameters, revision, used, OverlapsProductModes:ProductModeComparison)) {
+            reject_name(state, if (head > before) { head } else { before }, 191:UInt8);
+            return false
+        };
+        (before <- work[before].next_specialization):void
+    };
+    reject_name(state, head, invalid_module_tree());
+    return false
+}
+
+func validate_product_specializations(nodes:const ExprNodes in N, work:const NameWork in W,
+    state:NameState in R, family:UInt64, parameters:UInt64) -> bool
+    where {const owner N, const owner W, owner R} {
+    val revision <- state.syntax_revision;
+    val used <- state.syntax_used;
+    if (explicit_product_modes(nodes, parameters, revision, used)) {
+        reject_name(state, family, 188:UInt8);
+        return false
+    };
+    val head <- work[family].next_specialization;
+    ref variant = make GenericProductSites {
+        name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node(); parent_type <- no_node()
+    };
+    for (unused in 0:UInt64 .. used) {
+        if (head == no_node()) return true;
+        if (!inspect_generic_product(nodes, revision, used, head, variant) ||
+            !product_head_matches(nodes, parameters, variant.parameters, revision, used, NarrowsProductModes:ProductModeComparison)) {
+            reject_name(state, head, 188:UInt8);
+            return false
+        };
+        if (!disjoint_product_head(nodes, work, state, head, variant.parameters)) return false;
+        head <- work[head].next_specialization
+    };
+    reject_name(state, family, invalid_module_tree());
+    return false
+}
+
+func distinct_specialization_fields(source:const SourceBytes in S, nodes:const ExprNodes in N, work:const NameWork in W,
+    state:NameState in R, family:UInt64, variant_tail:UInt64) -> bool
+    where {const owner S, const owner N, const owner W, owner R} {
+    val revision <- state.syntax_revision;
+    val used <- state.syntax_used;
+    ref common = make GenericProductSites {
+        name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node(); parent_type <- no_node()
+    };
+    if (!inspect_generic_product(nodes, revision, used, family, common)) return false;
+    if (common.fields == no_node() || variant_tail == no_node()) return true;
+    ref ordinal = make UInt64 { no_node() };
+    val field <- no_node();
+    if (!first_sequence_entry(nodes, revision, used, variant_tail, FormalSequence, field)) return false;
+    ref formal = make FormalSites { binding <- no_node(); signature <- no_node(); mode <- ValueFormal };
+    ref binding = make BindingSites {
+        name <- no_node(); annotation <- no_node(); target_type <- no_node(); owner_name <- no_node(); readonly <- false
+    };
+    for (unused in 0:UInt64 .. used) {
+        if (field == no_node()) return true;
+        if (inspect_formal(nodes, revision, used, field, formal) == OrdinaryFormal &&
+            inspect_binding(nodes, revision, used, formal.binding, binding) == TypedBinding &&
+            locate_named_field(source, nodes, work, common.fields, binding.name, revision, used, ordinal) != no_node()) {
+            reject_name(state, binding.name, duplicate_binding());
+            return false
+        };
+        (field <- work[field].next):void
+    };
+    return false
+}
+
 func bind_generic_product_fields(source:const SourceBytes in S, nodes:const ExprNodes in N,
     bindings:NameBindings in B, work:NameWork in W, state:NameState in R, form:UInt64) -> void
     where {const owner S, const owner N, owner B, owner W, owner R} {
@@ -7194,6 +7380,23 @@ func bind_generic_product_fields(source:const SourceBytes in S, nodes:const Expr
     if (!inspect_generic_product(nodes, state.syntax_revision, state.syntax_used, form, product)) {
         reject_name(state, form, invalid_module_tree());
         return
+    };
+    val defining <- bindings[form].declaration == form;
+    if (defining) {
+        if (!validate_product_specializations(nodes, work, state, form, product.parameters)) return
+    } else {
+        val name <- lookup(source, nodes, work, product.name, 0:UInt64, state.module_names);
+        if (name == no_node() || bindings[name].kind != generic_product_binding()) {
+            reject_name(state, product.name, expected_generic_product());
+            return
+        };
+        val family <- bindings[name].declaration;
+        remember(bindings, form, family, generic_product_binding());
+        remember(bindings, product.name, family, generic_product_binding());
+        if (!distinct_specialization_fields(source, nodes, work, state, family, product.fields)) {
+            if (state.diagnostic == 0:UInt8) { reject_name(state, form, invalid_module_tree()) };
+            return
+        }
     };
     ref owner_requirement = make StructuralOwnerSites {
         parameters <- no_node(); name <- no_node(); schema <- no_node(); readonly <- false

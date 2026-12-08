@@ -2179,6 +2179,17 @@ export func type_item_modes(nodes:const ExprNodes in N, at:UInt64, fallback:bool
     }
 }
 
+export func written_specialization_mode(nodes:const ExprNodes in N, at:UInt64) -> bool where {const owner N} {
+    if (at >= nodes.size) return false;
+    return case nodes[at:AstRow] of {
+        Occupied { val syntax <- node } -> case syntax.payload of {
+            TypeListItem { val specialized <- } -> specialized;
+            _ -> false
+        };
+        Vacant -> false
+    }
+}
+
 export func type_parameter_bound(nodes:const ExprNodes in N, revision:UInt64, at:UInt64) -> UInt64
     where {const owner N} {
     if (at >= nodes.size) return no_node();

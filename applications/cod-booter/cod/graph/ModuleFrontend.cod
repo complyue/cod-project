@@ -17,7 +17,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload {
     Publication, Call, EmptyCall,
     BareReferenceBinding, ReferenceBindingGroup, InitializeReservation, BoundedErasure, PredicateAssertion, ReferenceIdentity,
     ReturningCondition, AppliedType, ActionType, ActionBinding, InvocationEffects,
-    TypeListItem, TypeConstraint, ValuePlaceAlias,
+    TypeConstraint, ValuePlaceAlias,
 };
 using "./../syntax/ParserStorage.cod" ConstructionSyntax {
     OtherConstruction, InvalidConstruction, ExceptionConstructionSyntax, PositionalConstruction,
@@ -379,7 +379,6 @@ func unsupported_source_form(nodes:const ExprNodes in N, revision:UInt64, used:U
                 ActionBinding -> unsupported_action_signature();
                 InvocationEffects -> unsupported_action_signature();
                 ReceiverCallableHeader -> unsupported_action_signature();
-                TypeListItem { val specialized <- } | specialized -> 188:UInt8;
                 TypeConstraint { val bits_required <- } | bits_required -> 189:UInt8;
                 ValuePlaceAlias -> 190:UInt8;
                 (RaiseWithCause) -> { 42:UInt8 };

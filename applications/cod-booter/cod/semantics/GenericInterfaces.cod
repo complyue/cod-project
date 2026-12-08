@@ -61,7 +61,7 @@ using "./../graph/ModuleExportStorage.cod" {
     RecipeResultMode { ValueRecipe, ReferenceRecipe, PointerRecipe, FittedRecipe },
     GenericMethodExit { UnprovedMethodBody, EmptyMethodBody, NullMethodResult, FieldOperationsBody },
     FamilyMembership { PromiseOnly }, InterfaceCallableKind { CheckedFunction, CheckedProcedure },
-    InterfacePayload { NoInterfacePayload, GenericProduct, GenericArray, GenericAbstract, GenericCallable, CallablePromise, ClosedMemberTerm, RecipeParameter, RecipeOwner, RecipeUpperBound,
+    InterfacePayload { NoInterfacePayload, GenericProduct, ProductSpecialization, GenericArray, GenericAbstract, GenericCallable, CallablePromise, ClosedMemberTerm, RecipeParameter, RecipeOwner, RecipeUpperBound,
         RecipeRequiredRoot,
         RecipeFormal, RecipeHereFormal, RecipeHereOffer, RecipeField, RecipeResult, RecipeBuiltin, RecipeNominal, RecipeTypeParameter, RecipeApplication, RawExtentField,
         RecipeNullInitializer, RecipeWordInitializer, RecipeReturnNull, RecipeBodyLoanCall, RecipeBodyHereCall, RecipeBodyFamilyCall, RecipeBodyNestedCall,
@@ -400,7 +400,30 @@ func stage_product_recipe(source:const SourceBytes in S, nodes:const ExprNodes i
         syntax_first(nodes, site, product.name), syntax_past(nodes, site, product.name),
         make GenericProduct { parameters <- count; required <- required; defaults <- defaults;
             constructor <- work[site].next_method; placement_member <- placement_member;
-            parent_terms <- writer.next - parent_first });
+            parent_terms <- writer.next - parent_first; first_specialization <- work[site].next_specialization });
+    return true
+}
+
+func stage_product_specialization(nodes:const ExprNodes in N, names:const NameBindings in B,
+    selected:const SelectedExports in E, work:const NameWork in L, interfaces:ModuleInterfaces in I,
+    writer:RecipeWriter in W, site:UInt64, product:const GenericProductSites in P) -> bool
+    where {const owner N, const owner B, const owner E, const owner L, const owner P, owner I, owner W} {
+    val arity <- type_list_count(nodes, product.parameters);
+    if (product.parent_type != no_node() || required_type_argument_count(nodes, product.parameters) != arity) return false;
+    if (product.owner_constraint != no_node()) {
+        ref owner_site = make StructuralOwnerSites {
+            parameters <- no_node(); name <- no_node(); schema <- no_node(); readonly <- false
+        };
+        if (!inspect_product_owner(nodes, writer.revision, writer.used, product.owner_constraint, owner_site) ||
+            owner_site.schema != no_node()) return false
+    };
+    val start <- writer.next;
+    if (!append_recipe(interfaces, writer, site, 0:UInt64, 0:UInt64, make NoInterfacePayload {}) ||
+        !append_type_parameters(nodes, names, selected, work, interfaces, writer, site, product.parameters, arity, arity) ||
+        !append_members(nodes, names, selected, work, interfaces, writer, product.fields, true)) return false;
+    write_payload_row(interfaces, start, writer.module, site, generic_product_interface(), writer.next - start - 1:UInt64,
+        syntax_first(nodes, site, product.name), syntax_past(nodes, site, product.name),
+        make ProductSpecialization { parameters <- arity; next <- work[site].next_specialization });
     return true
 }
 
@@ -2325,12 +2348,19 @@ export func stage_generic_interfaces(source:const SourceBytes in S, nodes:const 
     val ready <- false;
     val first <- no_node();
     ref declaration = make CallableSites { signature <- no_node(); body <- no_node(); function_form <- false };
+    ref product = make GenericProductSites {
+        name <- no_node(); parameters <- no_node(); fields <- no_node(); owner_constraint <- no_node(); parent_type <- no_node()
+    };
     for (site in 0:UInt64 .. used) {
         kind <- names[site].kind;
         family <- names[site].declaration;
         first <- writer.next;
-        ready <- if (kind == generic_product_binding() && names[site].declaration == site) {
-            stage_product_recipe(source, nodes, names, selected, work, interfaces, imported, spellings, published, writer, site)
+        ready <- if (kind == generic_product_binding() && inspect_generic_product(nodes, revision, used, site, product)) {
+            if (family == site) {
+                stage_product_recipe(source, nodes, names, selected, work, interfaces, imported, spellings, published, writer, site)
+            } else {
+                stage_product_specialization(nodes, names, selected, work, interfaces, writer, site, product)
+            }
         } else { if (kind == generic_array_binding() && names[site].declaration == site) {
             stage_array_recipe(nodes, names, selected, work, interfaces, writer, site)
         } else { if (kind == generic_abstract_binding() && names[site].declaration == site) {
