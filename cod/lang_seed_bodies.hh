@@ -3966,7 +3966,8 @@ class BodyExtraction {
           });
     }
 
-    CheckedOperation bind_value_pack_call(const Expression &expr, size_t method, bool deferred) {
+    CheckedOperation bind_value_pack_call(const Expression &expr, size_t method, bool deferred,
+                                          std::span<const CheckedOperation *const> prepared = {}) {
       const auto &target = extraction_.method(method);
       if (deferred || expr.has_here_body() || !supports_value_pack(target))
         implementation_gap(expr.at, "this variadic call profile");
@@ -4017,7 +4018,8 @@ class BodyExtraction {
           dynamic_count = true;
           continue;
         }
-        const auto &actual = ordinary_operand(source, OperandUse::ordinary_argument, &type);
+        const auto &actual = prepared.empty() ? ordinary_operand(source, OperandUse::ordinary_argument, &type)
+                                              : *prepared[i];
         op.arguments.push_back({ArgumentMode::value, actual.type == Type::never ? actual.type : type});
         if (i >= plan->fixed_count) plan->tail.push_back(Operand::value);
         if (actual.type == Type::never) return abrupt_place(std::move(op));
@@ -4038,21 +4040,26 @@ class BodyExtraction {
       return op;
     }
 
-    std::optional<size_t> direct_value_pack_method(const Expression &expr, const CheckedFamily &family) const {
+    std::optional<size_t> value_pack_method(const CheckedFamily &family) const {
       const auto selected = std::ranges::find_if(family.methods, [&](size_t id) {
         return variadic_method(extraction_.method(id));
       });
+      return selected == family.methods.end() ? std::nullopt : std::optional{*selected};
+    }
+
+    std::optional<size_t> direct_value_pack_method(const Expression &expr, const CheckedFamily &family) const {
+      const auto selected = value_pack_method(family);
       const bool expanded = std::ranges::any_of(expr.children, [](const auto &operand) {
         return written_argument(*operand).spread;
       });
-      if (expanded && selected == family.methods.end())
+      if (expanded && !selected)
         fail(expr.at, "runtime argument expansion requires a variadic method");
-      if (selected == family.methods.end()) return {};
+      if (!selected) return {};
       const bool fixed_arity = std::ranges::any_of(family.methods, [&](size_t id) {
         const auto &method = extraction_.method(id);
         return !variadic_method(method) && method.parameters.size() == expr.children.size();
       });
-      return expanded || !fixed_arity ? std::optional{*selected} : std::nullopt;
+      return expanded || !fixed_arity ? selected : std::nullopt;
     }
 
     static bool has_variadic_tail(const Declarations &declarations, const CheckedFamily &family, size_t written) {
@@ -4439,11 +4446,10 @@ class BodyExtraction {
         runtime_mirrored |= runtime;
         return false;
       });
-      const bool variadic_fallback = has_variadic_tail(extraction_.declarations_, family, expr.children.size());
-      if (candidates.empty()) {
-        if (variadic_fallback) implementation_gap(expr.at, "binding an ordinary variadic call");
+      const auto variadic_fallback = has_variadic_tail(extraction_.declarations_, family, expr.children.size())
+          ? value_pack_method(family) : std::nullopt;
+      if (candidates.empty() && !variadic_fallback)
         fail(expr.at, "no applicable method for " + overload_name(expr, extraction_.method(family.methods.front())));
-      }
       if (runtime_mirrored) {
         if (!numerals.empty() || !literal_arrays.empty())
           implementation_gap(expr.at, "unresolved operands alongside a forwarded mirrored selector");
@@ -4474,6 +4480,8 @@ class BodyExtraction {
         const auto slice = rank();
         if (slice != selected) {
           const auto &alternative = extraction_.method(slice);
+          if (variadic_method(method) || variadic_method(alternative))
+            implementation_gap(expr.at, "dispatch between fixed and variadic methods from a forwarded selector");
           const auto independent = [&](const CheckedMethod &target) {
             return !target.source->c_linkage && target.here.empty() && target.input_owners().empty() &&
                 target.type_parameters.empty() && target.result.type && target.result.mode == ResultMode::value &&
@@ -4491,8 +4499,13 @@ class BodyExtraction {
           dispatch = SelectorOverload{*axis, slice};
         }
       }
-      for (const auto &[i, numeral] : numerals)
-        operands[i] = &remember(*expr.children[i], prepared_numeral(*expr.children[i], numeral, method.parameters[i]));
+      const bool packs = variadic_method(method);
+      if (packs && !literal_arrays.empty())
+        fail(expr.children[literal_arrays.begin()->first]->at, "an unexpanded array cannot supply a scalar pack operand");
+      for (const auto &[i, numeral] : numerals) {
+        const auto ordinal = packs ? std::min(i, method.parameters.size() - 1) : i;
+        operands[i] = &remember(*expr.children[i], prepared_numeral(*expr.children[i], numeral, method.parameters[ordinal]));
+      }
       for (const auto &[i, input] : literal_arrays)
         operands[i] = &remember_static_array(*expr.children[i], input, method.parameters[i]);
       return selected;
@@ -4502,7 +4515,7 @@ class BodyExtraction {
                                 std::vector<size_t> candidates, std::span<const Type> types,
                                 const CallNumerals *numerals = nullptr,
                                 const std::map<size_t, StaticArrayInputs> *arrays = nullptr,
-                                bool variadic_fallback = false) {
+                                std::optional<size_t> variadic_fallback = {}) {
       const auto definition = [&](size_t id) -> const CheckedMethod & { return declarations.method(id); };
       const auto call_name = [&] { return overload_name(expr, definition(first_in_family)); };
       const auto &program = declarations.declarations_;
@@ -4520,7 +4533,7 @@ class BodyExtraction {
         return !matches_fixed_inputs(program, definition(id), types, true, &expr, numerals, arrays);
       });
       if (candidates.empty()) {
-        if (variadic_fallback) implementation_gap(expr.at, "binding an ordinary variadic call");
+        if (variadic_fallback) return *variadic_fallback;
         fail(expr.at, "no applicable method for " + call_name());
       }
       const auto &first = definition(candidates.front());
@@ -5373,6 +5386,8 @@ class BodyExtraction {
           selected->methods.size() == 1 && !has_mirrored_inputs ? selected->methods.front() :
           expr.has_here_body() ? select_supplied_overload(expr, *selected, operands) :
           select_overload(expr, *selected, operands, prepared_first, op, selector_overload, selected_nominal_receiver, mirrored_entries);
+      if (variadic_method(extraction_.method(method_id)) && !operands.empty())
+        return bind_value_pack_call(expr, method_id, deferred || region_receiver || prepared_first, operands);
       if (selector_overload && (deferred || region_receiver || expr.has_here_body()))
         implementation_gap(expr.at, "a non-immediate selector dispatch");
       const auto &definition = extraction_.method(method_id);
