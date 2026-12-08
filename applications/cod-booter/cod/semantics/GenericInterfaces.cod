@@ -1,8 +1,9 @@
 using "./NameResolution.cod" bound_type_application;
-using "./NameResolution.cod" TypeAssertionSelection { ConstantEnumAssertion };
-using "./NameResolution.cod" static_array_literal_binding;
-using "./../syntax/ParserStorage.cod" { ArrayLiteralSites, inspect_array_brackets, ExprPayload { IntegerLiteral, EnumInteger } };
-using "./../graph/ModuleExportStorage.cod" InterfacePayload { RecipeBodyStaticArray, RecipeStaticArrayInteger };
+using "./NameResolution.cod" TypeAssertionSelection { ConstantEnumAssertion, ConstantNumericAssertion };
+using "./NameResolution.cod" { static_array_literal_binding, builtin_bool };
+using "./../NativeLLVM.cod" llvm_decimal_bits;
+using "./../syntax/ParserStorage.cod" { ArrayLiteralSites, inspect_array_brackets, ExprPayload { IntegerLiteral, EnumInteger, DecimalLiteral, BooleanLiteral, TextLiteral } };
+using "./../graph/ModuleExportStorage.cod" InterfacePayload { RecipeBodyStaticArray, RecipeStaticArrayInteger, RecipeStaticArrayDecimal, RecipeStaticArrayScalar, RecipeStaticArrayText };
 using "./CaseSchemas.cod" { published_named_field, published_recipe_field, published_erased_offer_field };
 using "./../SourceStorage.cod" SourceBytes;
 using "./../SourceAccess.cod" same_bytes;
@@ -1898,7 +1899,7 @@ func append_body_return_value(source:const SourceBytes in S, nodes:const ExprNod
     if (depth >= 128:UInt64) return false;
     val result <- ungrouped(nodes, writer.revision, writer.used, returned);
     if (names[result].kind == static_array_literal_binding())
-        return append_body_static_array(nodes, names, selected, work, interfaces, writer, result);
+        return append_body_static_array(source, nodes, names, selected, work, interfaces, writer, result);
     val boolean <- boolean_literal(nodes, writer.used, result);
     if (boolean != OtherBooleanSyntax) {
         return append_recipe(interfaces, writer, at, 0:UInt64, 0:UInt64, make RecipeBodyReturn { has_value <- true }) &&
@@ -1962,66 +1963,67 @@ func append_body_return_value(source:const SourceBytes in S, nodes:const ExprNod
          append_body_family_call(source, nodes, names, selected, work, interfaces, writer, returned))
 }
 
-func append_static_array_integer(nodes:const ExprNodes in N, names:const NameBindings in B,
+func append_static_array_element(source:const SourceBytes in S, nodes:const ExprNodes in N, work:const NameWork in L,
     interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, expression:UInt64) -> bool
-    where {const owner N, const owner B, owner I, owner W} {
+    where {const owner S, const owner N, const owner L, owner I, owner W} {
     val element <- ungrouped(nodes, writer.revision, writer.used, expression);
-    ref number = make TypedIntegerSites { magnitude <- 0:UInt64; annotation <- no_node() };
-    val magnitude <- 0:UInt64;
-    val negative <- false;
-    val annotation <- 0:UInt8;
-    if (inspect_typed_integer(nodes, writer.revision, writer.used, element, number)) {
-        annotation <- names[number.annotation].kind;
-        if (!builtin_type_kind(annotation)) return false;
-        (magnitude <- number.magnitude):void
-    } else {
-        val known <- case nodes[element:AstRow] of {
-            Occupied { val syntax <- node, } -> case syntax.payload of {
-                IntegerLiteral { val value <- magnitude, } -> { magnitude <- value; true };
-                EnumInteger { val value <- magnitude, val minus <- negative, } -> {
-                    magnitude <- value; negative <- minus; true
-                };
-                _ -> false
-            };
-            Vacant -> false
-        };
-        if (!known) return false
-    };
-    return append_recipe(interfaces, writer, element, syntax_first(nodes, writer.used, element),
-        syntax_past(nodes, writer.used, element), make RecipeStaticArrayInteger {
-            magnitude <- magnitude; negative <- negative; annotation <- annotation
+    if (element >= writer.used) return false;
+    if (work[element].type_selection == ConstantNumericAssertion) {
+        if (!builtin_type_kind(work[element].value_kind)) return false;
+        return append_recipe(interfaces, writer, element, 0:UInt64, 0:UInt64, make RecipeStaticArrayScalar {
+            kind <- work[element].value_kind; bits <- work[element].enum_code
         })
+    };
+    val first <- syntax_first(nodes, writer.used, element);
+    val past <- syntax_past(nodes, writer.used, element);
+    return case nodes[element:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            IntegerLiteral { val magnitude <-, } -> append_recipe(interfaces, writer, element, 0:UInt64, 0:UInt64,
+                make RecipeStaticArrayInteger { magnitude <- magnitude; negative <- false });
+            EnumInteger { val magnitude <-, val negative <-, } -> append_recipe(interfaces, writer, element, 0:UInt64, 0:UInt64,
+                make RecipeStaticArrayInteger { magnitude <- magnitude; negative <- negative });
+            BooleanLiteral { val truth <-, } -> append_recipe(interfaces, writer, element, 0:UInt64, 0:UInt64,
+                make RecipeStaticArrayScalar { kind <- builtin_bool(); bits <- if (truth) { 1:UInt64 } else { 0:UInt64 } });
+            DecimalLiteral -> append_recipe(interfaces, writer, element, 0:UInt64, 0:UInt64, make RecipeStaticArrayDecimal {
+                narrow <- llvm_decimal_bits(source, first, past, 32:UInt8); wide <- llvm_decimal_bits(source, first, past, 64:UInt8)
+            });
+            TextLiteral -> append_recipe(interfaces, writer, element, first, past,
+                make RecipeStaticArrayText { first <- first; past <- past });
+            _ -> false
+        };
+        Vacant -> false
+    }
 }
 
-func append_static_array_elements(nodes:const ExprNodes in N, names:const NameBindings in B, work:const NameWork in L,
-    interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, syntax:const ArrayLiteralSites in S, site:UInt64) -> bool
-    where {const owner N, const owner B, const owner L, owner I, owner W, const owner S} {
-    if (syntax.single != no_node()) return append_static_array_integer(nodes, names, interfaces, writer, syntax.single);
+func append_static_array_elements(source:const SourceBytes in S, nodes:const ExprNodes in N, work:const NameWork in L,
+    interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, syntax:const ArrayLiteralSites in A, site:UInt64) -> bool
+    where {const owner S, const owner N, const owner L, owner I, owner W, const owner A} {
+    if (syntax.single != no_node()) return append_static_array_element(source, nodes, work, interfaces, writer, syntax.single);
     if (syntax.tail == no_node()) return true;
     ref item = make SequenceEntry { previous <- no_node(); item <- no_node() };
     val element <- syntax.first;
     for (unused in 0:UInt64 .. site) {
         if (inspect_sequence_entry(nodes, writer.revision, site, element, item) != ArgumentSequence ||
-            !append_static_array_integer(nodes, names, interfaces, writer, item.item)) return false;
+            !append_static_array_element(source, nodes, work, interfaces, writer, item.item)) return false;
         if (element == syntax.tail) return true;
         (element <- work[element].next):void
     };
     return false
 }
 
-func append_body_static_array(nodes:const ExprNodes in N, names:const NameBindings in B,
+func append_body_static_array(source:const SourceBytes in S, nodes:const ExprNodes in N, names:const NameBindings in B,
     selected:const SelectedExports in E, work:const NameWork in L,
     interfaces:ModuleInterfaces in I, writer:RecipeWriter in W, site:UInt64) -> bool
-    where {const owner N, const owner B, const owner E, const owner L, owner I, owner W} {
+    where {const owner S, const owner N, const owner B, const owner E, const owner L, owner I, owner W} {
     ref syntax = make ArrayLiteralSites { head <- no_node(); single <- no_node(); first <- no_node(); tail <- no_node() };
     if (!inspect_array_brackets(nodes, writer.revision, writer.used, site, syntax)) return false;
     val explicit_element <- syntax.head != no_node();
     val header <- writer.next;
-    if (!append_recipe(interfaces, writer, site, syntax_first(nodes, writer.used, site), syntax_past(nodes, writer.used, site),
+    if (!append_recipe(interfaces, writer, site, 0:UInt64, 0:UInt64,
         make RecipeBodyStaticArray { count <- 0:UInt64; explicit_element <- explicit_element }) ||
         (explicit_element && !append_type_recipe(nodes, names, selected, work, interfaces, writer, syntax.head))) return false;
     val first <- writer.next;
-    if (!append_static_array_elements(nodes, names, work, interfaces, writer, syntax, site)) return false;
+    if (!append_static_array_elements(source, nodes, work, interfaces, writer, syntax, site)) return false;
     (interfaces[header:InterfaceRow].payload <- make RecipeBodyStaticArray {
         count <- writer.next - first; explicit_element <- explicit_element
     }):void;

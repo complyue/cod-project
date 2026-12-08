@@ -1027,7 +1027,14 @@ proc publish_unit_material(strings:StringTable in G, source:const SourceBytes in
             (literal_index <- literal_index + 1:UInt64):void;
             commands[command_first + i].c <- staged[i].d;
             (commands[command_first + i].d <- 0:UInt64):void
-        };
+        } else { if (staged[i].opcode == array_literal_text()) {
+            # The defining recipe has already published the spelling.
+            if (literal_index >= literals.size || staged[i].d == 0:UInt64 ||
+                !publish_interface_spelling(interfaces, interface_past, literals, staged[i].a, literal_index))
+                return false;
+            literal_index <- literal_index + 1:UInt64;
+            (commands[command_first + i].a <- 0:UInt64):void
+        } };
     };
     return true
 }
@@ -1717,7 +1724,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         lexical_ptr_bits <- progress[0:UInt64].lexical_ptr_bits;
         retains_startup <- false; startup_functions <- 0:UInt64;
         split_startup <- false; startup_frame_words <- 0:UInt64;
-        here_outcomes <- false; actor_outcomes <- progress[0:UInt64].actor_outcomes; exception_names <- 0:UInt64;
+        here_outcomes <- false; actor_outcomes <- progress[0:UInt64].actor_outcomes; literal_count <- 0:UInt64;
         used <- 0:UInt64; functions <- 0:UInt64; function_base <- 0:UInt64; labels <- 0:UInt64; slots <- 0:UInt64; diagnostic <- 0:UInt8; node <- no_node();
         initialization_notes <- false; initialization_obligations <- false;
     };
@@ -1841,7 +1848,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         return LoweringFailed;
     };
     progress[0:UInt64].command_count <- plan.used;
-    progress[0:UInt64].exception_names <- plan.exception_names;
+    progress[0:UInt64].exception_names <- plan.literal_count;
     progress[0:UInt64].functions <- plan.functions;
     progress[0:UInt64].startup_functions <- plan.startup_functions;
     if (startup) {

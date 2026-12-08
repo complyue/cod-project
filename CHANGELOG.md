@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-08 — Retain status labels, flags and measurements in the generic manifest
+
+<a id="k-generic-manifest-values-20261208"></a>
+**K-GENERIC-MANIFEST-VALUES-20261208.** The checked booter links the [generic manifest](applications/cod-booter/workloads/generic-manifest/Report.cod) with its original status labels, Boolean flags and signed adjustment. A label keeps its identity through the archive and through distinct array members. The report distinguishes two equal spellings at separate sites and reads past an embedded NUL. Both compilers preserve binary32 signed zero and a subnormal. An asserted `Float32` value widens from 16777216, while a bare decimal at the same written magnitude reads 16777217 in `Float64`. Out-of-range, inexact and incompatible typed elements preserve the previous object and C providers. [Generic manifest arrays](applications/cod-booter/docs/ModuleGraph.md#returning-generic-manifest-arrays)
+
 ## 2026-12-08 — Preserve static array identity in the generic manifest
 
 <a id="k-generic-manifest-arrays-20261208"></a>

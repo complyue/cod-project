@@ -13,7 +13,7 @@ using "./CaseSchemas.cod" published_lexical_self_record;
 using "./CaseSchemas.cod" { bundled_reuse_type, ConstructorCaseFact { LexicalProductRoot, FreshRegionalRoot } };
 using "reuse/vector" { vector };
 using "./NameResolution.cod" { layout_nbytes_spelling, layout_alignment_spelling, shallow_spare_selector };
-using "./../NativeLLVM.cod" { llvm_decimal_bits, llvm_exact_integer_float, llvm_widen_binary32 };
+using "./../NativeLLVM.cod" { llvm_decimal_bits, llvm_exact_integer_float };
 using "./NameResolution.cod" { builtin_f32, builtin_f64 };
 using "./../syntax/ParserStorage.cod" earlier_region_option;
 using "ASCII" ASCII { LOWER_A, LOWER_B, LOWER_G, LOWER_M, LOWER_E, LOWER_F, LOWER_I, LOWER_L, LOWER_N, LOWER_O, LOWER_P, LOWER_R, LOWER_S, LOWER_T, LOWER_V, LOWER_X, LOWER_Y };
@@ -235,7 +235,7 @@ using "./AggregateSchemas.cod" { AggregateFacts, graph_scalar_size };
 using "./DeclarationTypes.cod" { type_module, type_identity, DeclaredType, describe_type, describe_record_member, lexical_builder_conforms, direct_record_conformance, abstract_type_marker,
     local_sum_constructor, SumConstructorPosition,
     selected_brand_kind, brand_backing, positive_integer_fits, numeric_literal_code, floating_literal_range,
-    integer_literal_fits, integer_literal_bits };
+    integer_literal_fits, integer_literal_bits, integer_fits_binary, static_literal_accepts, static_literal_widen_bits };
 using "./CaseSchemas.cod" {
     ConstructorCaseFacts, prepare_imported_indexed_loan, StoredReferenceType, read_published_array_field,
     ConstructorCaseFact { IndexedCaseSubject, DirectCaseSubject, ValueCaseSubject, FieldLoanCaseSubject, ReceiptCaseSubject, CaseSumFormal, ConstructedSumLoan, GuardedSumField, ValueProductFormal,
@@ -18703,17 +18703,6 @@ func check_sum_constructor_use(nodes:const ExprNodes in N, names:const NameBindi
     return invalid_operand_tree()
 }
 
-func integer_fits_binary(magnitude:UInt64, width:UInt8) -> bool {
-    val exact_limit <- if (width == 32:UInt8) { 16777216:UInt64 } else { 9007199254740992:UInt64 };
-    val significant <- magnitude;
-    for (unused in 0:UInt64 .. 64:UInt64) {
-        if (significant <= exact_limit) return true;
-        if (significant % 2:UInt64 != 0:UInt64) return false;
-        (significant <- significant / 2:UInt64):void
-    };
-    return false
-}
-
 func floating_width(kind:UInt8) -> UInt8 {
     return if (kind == scalar_f32()) { 32:UInt8 } else { 64:UInt8 }
 }
@@ -18855,10 +18844,10 @@ func static_array_element_kind(kind:UInt8) -> bool {
 }
 
 func accepts_numeric_widening(actual:UInt8, expected:UInt8) -> bool {
-    return actual == expected || widens_unsigned(actual, expected) ||
-        (actual == scalar_u8() && (expected == scalar_i64() || floating_scalar(expected))) ||
-        (actual == scalar_u32() && (expected == scalar_i64() || expected == scalar_f64())) ||
-        (actual == scalar_f32() && expected == scalar_f64())
+    if (actual == expected) return true;
+    val source <- interface_scalar(actual);
+    val destination <- interface_scalar(expected);
+    return source != 0:UInt8 && destination != 0:UInt8 && static_literal_accepts(source, destination)
 }
 
 func common_numeric_kind(left:UInt8, right:UInt8) -> UInt8 {
@@ -19010,8 +18999,7 @@ func finish_array_element(nodes:const ExprNodes in N, facts:OperandFacts in F, a
             else { integer_literal_bits(bits, negative, interface_scalar(kind)) }):void
     } else {
         if (!floating_scalar(kind) || kind == input) return;
-        (bits <- if (input == scalar_f32()) { llvm_widen_binary32(bits:UInt32) }
-            else { llvm_exact_integer_float(bits, false, floating_width(kind)) }):void
+        (bits <- static_literal_widen_bits(interface_scalar(input), interface_scalar(kind), bits)):void
     } };
     set_result(facts, at, kind);
     facts[at].value_bits <- bits;

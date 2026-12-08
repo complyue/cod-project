@@ -1,5 +1,7 @@
-using "./Manifest.cod" {SheetRow, EditionRow, empty_for_axis, empty_for_element, adjustments};
-using "./Archive.cod" for_shipment;
+using "std:text-storage" {utf8_size, utf8_byte};
+using "./Manifest.cod" {SheetRow, EditionRow, empty_for_axis, empty_for_element, adjustments, statuses,
+    review_flags, compact_measurements, precise_measurements};
+using "./Archive.cod" {for_shipment, archived_statuses};
 
 func row_count(rows:const array[E, I] in O) -> UInt64 where {E, I, const owner O} {
     return rows.size
@@ -20,4 +22,44 @@ export func "C" manifest_report() -> UInt64 {
     if (original is archived && original is not other_axis && row_count(archived) == 3:UInt64 &&
         original[1:SheetRow] == -2:Int64 && other_axis[2:EditionRow] == 2147483648:Int64) { return 1:UInt64 }
     return 0:UInt64
+}
+
+export func "C" manifest_status() -> UInt64 {
+    const ref selected = statuses(0:SheetRow, 3:UInt32);
+    const ref archived = archived_statuses();
+    const ref edition = statuses(0:EditionRow, 3:UInt32);
+    const ref flags = review_flags(0:SheetRow);
+    const ref first = selected[0:SheetRow];
+    const ref posted = selected[1:SheetRow];
+    const ref duplicate = selected[2:SheetRow];
+    const ref marked = selected[4:SheetRow];
+    if (selected is archived && selected is not edition &&
+        posted is archived[1:SheetRow] && posted is edition[1:EditionRow] &&
+        first is selected[0:SheetRow] && first is not duplicate &&
+        utf8_size(posted) == 6:UInt64 && utf8_size(selected[3:SheetRow]) == 0:UInt64 &&
+        utf8_size(marked) == 7:UInt64 && utf8_byte(marked, 4:UInt64) == 0:UInt8 &&
+        utf8_byte(marked, 6:UInt64) == 100:UInt8 && flags[0:SheetRow] && !flags[1:SheetRow]) {
+        return 1:UInt64
+    }
+    return 0:UInt64
+}
+
+export func "C" signed_zero() -> Float32 {
+    const ref rows = compact_measurements(0:SheetRow);
+    return rows[0:SheetRow]
+}
+
+export func "C" subnormal() -> Float32 {
+    const ref rows = compact_measurements(0:SheetRow);
+    return rows[1:SheetRow]
+}
+
+export func "C" widened_measurement() -> Float64 {
+    const ref rows = precise_measurements(0:SheetRow);
+    return rows[1:SheetRow]
+}
+
+export func "C" direct_measurement() -> Float64 {
+    const ref rows = precise_measurements(0:SheetRow);
+    return rows[2:SheetRow]
 }

@@ -1,2 +1,6 @@
-using "./Manifest.cod" adjustments as for_shipment;
+using "./Manifest.cod" {SheetRow, adjustments as for_shipment, statuses};
 export for_shipment;
+
+export func archived_statuses() -> const array[String, SheetRow] in static {
+    return statuses(1:SheetRow, 5:UInt64)
+}

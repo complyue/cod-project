@@ -251,7 +251,10 @@ export data InterfacePayload =
     } |
     RecipeBodyReturn { has_value:bool, } |
     RecipeBodyStaticArray { count:UInt64, explicit_element:bool, } |
-    RecipeStaticArrayInteger { magnitude:UInt64, negative:bool, annotation:UInt8, } |
+    RecipeStaticArrayInteger { magnitude:UInt64, negative:bool, } |
+    RecipeStaticArrayDecimal { narrow:UInt64, wide:UInt64, } |
+    RecipeStaticArrayScalar { kind:UInt8, bits:UInt64, } |
+    RecipeStaticArrayText { first:UInt64, past:UInt64, } |
     RecipeBodyCase { concrete:bool, binds_present:bool, } |
     RecipeBodyRange { binding:UInt64, } |
     RecipeBodyIndexedWrite { binds_target:bool, } |
