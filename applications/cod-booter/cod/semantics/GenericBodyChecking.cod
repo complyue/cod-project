@@ -3636,9 +3636,9 @@ func static_array_scalar_bits(rows:const ModuleInterfaces in I, arguments:const 
             bits <- widen_static_array_bits(selected, kind, element);
             true
         };
-        RecipeStaticArrayScalar { val scalar <- kind, val value <- bits, } -> {
-            if (!static_literal_accepts(scalar, element)) return false;
-            bits <- widen_static_array_bits(value, scalar, element);
+        RecipeStaticArrayScalar { val source_kind <- kind, val value <- bits, } -> {
+            if (!static_literal_accepts(source_kind, element)) return false;
+            bits <- widen_static_array_bits(value, source_kind, element);
             true
         };
         _ -> false
