@@ -56,6 +56,7 @@ typedef struct cod_booter_dependency_note {
     uint64_t finding;
     cod_booter_position first;
     cod_booter_position past;
+    bool dependent_call;
     char path[];
 } cod_booter_dependency_note;
 

@@ -292,7 +292,8 @@ static cod_booter_diagnostic_event *retained_finding(cod_booter_diagnostic_sink 
 
 cod_native_status cod_native_append_dependency_note_impl(cod_native_DiagnosticDestination_borrow destination,
     uint64_t finding, cod_native_append_dependency_note_view2 path, uint64_t first, uint64_t past,
-    uint64_t first_line, uint64_t first_column, uint64_t past_line, uint64_t past_column, uint8_t *status) {
+    uint64_t first_line, uint64_t first_column, uint64_t past_line, uint64_t past_column, uint8_t dependent_call,
+    uint8_t *status) {
     cod_booter_diagnostic_sink *sink = snapshot_destination(destination);
     if (!sink || !first_line || !first_column || !past_line || !past_column || past_line < first_line ||
         (past_line == first_line && past_column < first_column)) return COD_NATIVE_BOUNDARY_ERROR;
@@ -316,6 +317,7 @@ cod_native_status cod_native_append_dependency_note_impl(cod_native_DiagnosticDe
         .finding = finding,
         .first = {first_line, first_column},
         .past = {past_line, past_column},
+        .dependent_call = dependent_call != 0,
     };
     memcpy(note->path, importer.bytes, importer.size);
     note->path[importer.size] = 0;

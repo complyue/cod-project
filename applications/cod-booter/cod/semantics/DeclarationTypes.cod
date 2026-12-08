@@ -1,3 +1,5 @@
+using "./NameResolution.cod" slice_selector_type;
+using "./../graph/ModuleExportStorage.cod" InterfacePayload { SliceConformance };
 using "./../graph/ModuleExports.cod" { generic_product_export, placement_only_product_shape };
 using "./NameResolution.cod" { type_parameter_binding, applied_product_binding };
 using "./../NativeLLVM.cod" llvm_decimal_bits;
@@ -1220,6 +1222,11 @@ func stage_record(nodes:const ExprNodes in N, names:const NameBindings in B, sel
             interfaces[count:InterfaceRow].exception_schema <- classification;
             if (object_exception_fields) {
                 (interfaces[count:InterfaceRow].payload <- make CheckedExceptionFields {}):void
+            };
+            if (shape == NominalRecord && abstract_parent < used && names[abstract_parent].kind == slice_selector_type() &&
+                (storage == CoDBitsAggregate || storage == CLayoutBitsRecord)) {
+                interfaces[count:InterfaceRow].payload <- make SliceConformance {};
+                return next
             };
             if (shape == NominalRecord && abstract_parent < used && abstract_type_marker(names, selected, abstract_parent)) {
                 interfaces[count:InterfaceRow].payload <- make RecordConformance {

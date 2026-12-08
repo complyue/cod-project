@@ -184,9 +184,11 @@ export data InterfacePayload =
         out_of_memory:bool, invalid_slice:bool, numeric_fault:bool, bounds:bool,
     } |
     CheckedSourceLoanSignature {} |
+    SliceConformance {} |
     CheckedSelectorProjection {
-        first_kind:UInt8, first_module:UInt64, first_identity:UInt64,
-        second_kind:UInt8, second_module:UInt64, second_identity:UInt64,
+        supplied:UInt8, stop_inclusive:bool, projects_step:bool,
+        coordinate:OperatorOperand, step_kind:UInt8, first_type:OperatorOperand, second_type:OperatorOperand,
+        line:UInt64, column:UInt64,
     } |
     CheckedNiladicProcedureSignature {} |
     HostProcessExit {} |
@@ -598,6 +600,16 @@ export func find_interface(interfaces:const ModuleInterfaces in I, published:UIn
         row <- row + width + 1:UInt64;
     };
     return absent;
+}
+
+# Only a declared Slice product with a completed ordinary bits layout
+# publishes this relation. Geometry alone cannot make another type a Slice.
+export func published_slice_product(interfaces:const ModuleInterfaces in I, published:UInt64,
+    module:UInt64, declaration:UInt64) -> bool where {const owner I} {
+    if (module == 0:UInt64) return false;
+    val row <- find_interface(interfaces, published, module, declaration);
+    if (row == (no_node()):InterfaceRow) return false;
+    return case interfaces[row].payload of { SliceConformance -> true; _ -> false }
 }
 
 export func published_region_schema(interfaces:const ModuleInterfaces in I, published:UInt64,

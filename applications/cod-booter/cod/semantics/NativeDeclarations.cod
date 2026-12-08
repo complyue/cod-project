@@ -7956,6 +7956,7 @@ export func prepare_module_calls(nodes:const ExprNodes in N, names:const NameBin
     ref reuser = make UInt64 { no_node() };
     val profile <- (NoSourceHandle:SourceHandleProfile);
     val returned <- 0:UInt8;
+    val selector_call <- false;
     for (at in 0:UInt64 .. used) {
         prepare_niladic_scalar_source(nodes, names, work, views, at, used, revision);
         if (is_array_construction(work, at)) {
@@ -8082,8 +8083,15 @@ export func prepare_module_calls(nodes:const ExprNodes in N, names:const NameBin
                     (views[at] <- make ImportedScalarPredicateCandidate {}):void
                 };
                 returned <- contracts[head:InterfaceRow].result_kind;
-                # The pattern checker consumes the declared type of the result.
-                work[at].value_kind <- if (returned == interface_enum_word()) { enum_type() } else { returned };
+                # A checked selector call completes its scalar result in the
+                # ordinary operand route. The callable row uses checked kinds.
+                selector_call <- contracts[head:InterfaceRow].entry_count == 1:UInt64 &&
+                    head + 1:UInt64 < interface_count && (case contracts[(head + 1:UInt64):InterfaceRow].payload of {
+                        CheckedSelectorProjection -> true; _ -> false
+                    });
+                work[at].value_kind <- if (selector_call) { 0:UInt8 } else {
+                    if (returned == interface_enum_word()) { enum_type() } else { returned }
+                };
                 work[at].value_module <- contracts[head:InterfaceRow].type_module;
                 work[at].value_identity <- contracts[head:InterfaceRow].type_identity;
                 (work[at].expects_here <- contracts[head:InterfaceRow].has_here):void;

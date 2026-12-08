@@ -1,3 +1,4 @@
+using "./../graph/ModuleExportStorage.cod" published_slice_product;
 using "./NameResolution.cod" fresh_policy_binding;
 using "./NameResolution.cod" LocalRuntimeState { NoLocalRuntimeState };
 using "./NativeDeclarations.cod" SuppliedView { PreparedFixedConstruction };
@@ -326,7 +327,7 @@ export func needs_object_aggregate_plan(nodes:const ExprNodes in N, names:const 
     ref case_product = make DeclaredType { kind <- 0:UInt8; defining_module <- 0:UInt64; identity <- no_node() };
     val requested <- no_node();
     for (at in 0:UInt64 .. used) {
-        if (describe_case_value_product(nodes, names, selected, at, used, revision, case_product)) return true;
+        if (describe_case_value_product(nodes, names, selected, interfaces, published, at, used, revision, case_product)) return true;
         if (inspect_local_binding(nodes, revision, used, at, local) &&
             (local.mode == ValueLocal || local.mode == ReferenceLocal)) {
             requested <- value_product_initializer(nodes, names, selected, local.initializer, used, revision);
@@ -3024,8 +3025,8 @@ func prepare_stored_reference_field(source:const SourceBytes in S, nodes:const E
 }
 
 func describe_case_value_product(nodes:const ExprNodes in N, names:const NameBindings in B,
-    selected:const SelectedExports in E, pattern:UInt64, used:UInt64, revision:UInt64,
-    type:DeclaredType in T) -> bool where {const owner N, const owner B, const owner E, owner T} {
+    selected:const SelectedExports in E, interfaces:const ModuleInterfaces in I, published:UInt64, pattern:UInt64, used:UInt64, revision:UInt64,
+    type:DeclaredType in T) -> bool where {const owner N, const owner B, const owner E, const owner I, owner T} {
     if (case_pattern(nodes, used, pattern) != ValueCaseTarget) return false;
     ref binding = make UInt64 { no_node() };
     ref receiver = make BindingSites {
@@ -3035,7 +3036,9 @@ func describe_case_value_product(nodes:const ExprNodes in N, names:const NameBin
         inspect_binding(nodes, revision, used, binding, receiver) != TypedBinding ||
         receiver.owner_name != no_node() ||
         !describe_type(nodes, names, selected, receiver.annotation, 0:UInt64, revision, used, type) ||
-        type.kind != record_type() || type.defining_module != 0:UInt64) return false;
+        type.kind != record_type()) return false;
+    if (type.defining_module != 0:UInt64)
+        return published_slice_product(interfaces, published, type.defining_module, type.identity);
     ref shape = make DeclarationSites {
         name <- no_node(); parent_type <- no_node(); entries <- no_node(); value_type <- no_node();
         index_type <- no_node(); owner_name <- no_node(); readonly <- false; nullable <- false
@@ -3113,7 +3116,7 @@ func prepare_received_fields(source:const SourceBytes in S, nodes:const ExprNode
                 }
             } else {};
             if (origin < site && (describe_received_product(facts, origin, type) ||
-                describe_case_value_product(nodes, names, selected, origin, used, revision, type))) {
+                describe_case_value_product(nodes, names, selected, interfaces, published, origin, used, revision, type))) {
                 if (type.kind != record_type()) return case_problem(report, selection.field, unproved_case_field());
                 record.kind <- type.kind;
                 record.defining_module <- type.defining_module;

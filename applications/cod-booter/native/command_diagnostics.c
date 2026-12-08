@@ -558,6 +558,8 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
         fputs(": error: region construction is missing a root initializer\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 248)
         fputs(": error: region root is read before initialization\n", stderr);
+    else if (diagnostic->stage == 4 && diagnostic->code == 223)
+        fputs(": error: no prepared method for the imported selector's field type\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 249)
         fputs(": error: resolve an open Slice before using it as index bounds\n", stderr);
     else if (diagnostic->stage == 4 && diagnostic->code == 250)
@@ -729,8 +731,9 @@ typedef cod_enum_CompilerStatusx2ecod_14_CompilerStatus compiler_status;
 static void report_dependency_notes(const cod_booter_diagnostic_event *event, size_t index) {
     for (const cod_booter_dependency_note *note = event->first_note; note; note = note->next) {
         if (note->finding - event->first_finding == index)
-            fprintf(stderr, "%s:%" PRIu64 ":%" PRIu64 ": note: selected source dependency here\n",
-                note->path, note->first.line, note->first.column);
+            fprintf(stderr, "%s:%" PRIu64 ":%" PRIu64 ": note: %s\n",
+                note->path, note->first.line, note->first.column,
+                note->dependent_call ? "selector field used in this call" : "selected source dependency here");
     }
 }
 

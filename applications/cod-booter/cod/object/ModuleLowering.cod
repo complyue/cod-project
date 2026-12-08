@@ -11,7 +11,7 @@ using "./NativeCommands.cod" {
 using "./../syntax/ParserStorage.cod" scope_pointer_width;
 using "./../syntax/ParserStorage.cod" { SelectorSites, inspect_selector, ExprPayload { BoundedRangeExpression, SliceExpression } };
 using "./../semantics/OperandChecking.cod" {
-    selector_value, bounded_range_value, slice_value, matched_slice_field, local_slice_product,
+    selector_value, bounded_range_value, slice_value, matched_slice_field, slice_product,
     prepared_slice_product_argument, signed_integer_kind, scalar_i32, declared_scalar,
 };
 using "./../semantics/NameResolution.cod" { brand_type, selector_abstraction, slice_selector_type };
@@ -1281,7 +1281,7 @@ func prepare_argument(nodes:const ExprNodes in N, names:const NameBindings in B,
                     emit(code, plan, allocate_words(), payload, words);
                     copy_bits_from_place(facts, code, plan, state, payload, actual, layout);
                     if (slice_argument) {
-                        snapshot_slice_product_argument(facts, code, plan, argument, payload)
+                        snapshot_slice_product_argument(facts, code, plan, argument, payload, state.module)
                     }
                 };
                 return
@@ -3452,8 +3452,12 @@ func test_slice_product(facts:const OperandFacts in F, code:NativeCommands in C,
     state:LoweringState in R, descriptor:UInt64, pattern:UInt64, matched:UInt64, next:UInt64) -> void
     where {const owner F, owner C, owner P, owner R} {
     val shape <- descriptor_load(code, plan, descriptor, 4:UInt64);
+    val defining <- new_block(plan);
     val nominal <- new_block(plan);
-    command(code, plan, branch_equal(), shape, slice_selector_type():UInt64, nominal, next);
+    command(code, plan, branch_equal(), shape, slice_selector_type():UInt64, defining, next);
+    position(code, plan, state, defining);
+    command(code, plan, branch_equal(), descriptor_load(code, plan, descriptor, 5:UInt64),
+        selector_defining_module(facts, pattern, state.module), nominal, next);
     position(code, plan, state, nominal);
     command(code, plan, branch_equal(), descriptor_load(code, plan, descriptor, 6:UInt64),
         facts[pattern].identity, matched, next)
@@ -3483,7 +3487,7 @@ func lower_case_arm(nodes:const ExprNodes in N, names:const NameBindings in B, l
     val concrete <- abstract && pattern_kind == ReferenceCaseTarget;
     val selector <- selector_abstraction(facts[subject].kind) && pattern < state.syntax_used && selector_value(facts[pattern].kind);
     val slice_product <- selector_abstraction(facts[subject].kind) && pattern_kind == ValueCaseTarget &&
-        pattern < state.syntax_used && local_slice_product(facts, pattern);
+        pattern < state.syntax_used && slice_product(facts, pattern);
     ref slice = make SliceCaseSites {
         start <- no_node(); stop <- no_node(); step <- no_node(); supplied <- 0:UInt8; stop_inclusive <- false
     };
@@ -6473,14 +6477,14 @@ func snapshot_selector_argument(facts:const OperandFacts in F, code:NativeComman
 }
 
 func snapshot_slice_product_argument(facts:const OperandFacts in F, code:NativeCommands in C, plan:NativePlan in P,
-    argument:UInt64, payload:UInt64) -> void where {const owner F, owner C, owner P} {
+    argument:UInt64, payload:UInt64, module:UInt64) -> void where {const owner F, owner C, owner P} {
     val descriptor <- slot(argument);
     val scratch <- new_slot(plan);
     emit(code, plan, allocate_words(), descriptor, 7:UInt64);
     emit(code, plan, store_target(), descriptor, payload);
     emit(code, plan, word_constant(), scratch, slice_selector_type():UInt64);
     emit(code, plan, store_target(), descriptor_word(code, plan, descriptor, 4:UInt64), scratch);
-    emit(code, plan, word_constant(), scratch, 0:UInt64);
+    emit(code, plan, word_constant(), scratch, selector_defining_module(facts, argument, module));
     emit(code, plan, store_target(), descriptor_word(code, plan, descriptor, 5:UInt64), scratch);
     emit(code, plan, word_constant(), scratch, facts[argument].identity);
     emit(code, plan, store_target(), descriptor_word(code, plan, descriptor, 6:UInt64), scratch)
