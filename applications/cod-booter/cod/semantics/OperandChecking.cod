@@ -16165,20 +16165,22 @@ func apply_static_array_result(links:const NameWork in L, facts:OperandFacts in 
             defining_module == 0:UInt64 && declaration == intrinsic_array_declaration() && count == 2:UInt64 && mode == 0:UInt8;
         _ -> false
     })) return unsupported_generic_type();
-    ref types = make TypeKeys(2:UInt64, make TypeKey {
+    ref element = make TypeKey {
         category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64
-    });
-    if (!scalar_generic_term(interfaces, first, past, term + 1:UInt64, members.arguments, argument_first, arity, types[0:UInt64]))
+    };
+    if (!scalar_generic_term(interfaces, first, past, term + 1:UInt64, members.arguments, argument_first, arity, element))
         return unsupported_generic_type();
-    const ref element = types[0:UInt64];
     if (element.mode != 0:UInt8 || (element.category != ScalarType && element.type_kind != builtin_string()))
         return unsupported_generic_type();
     val kind <- if (element.type_kind == builtin_string()) { string_kind() } else { declared_scalar(element.type_kind) };
     if (!static_array_element_kind(kind)) return unsupported_generic_type();
+    ref axis = make TypeKey {
+        category <- UnknownType; type_kind <- 0:UInt8; mode <- 0:UInt8; module <- 0:UInt64; identity <- 0:UInt64
+    };
     ref index = make ArrayIndexDomain { defining_module <- 0:UInt64; identity <- no_node(); backing <- 0:UInt8 };
-    if (!scalar_generic_term(interfaces, first, past, term + 2:UInt64, members.arguments, argument_first, arity, types[1:UInt64]) ||
-        !completed_array_index(types[1:UInt64], links, contracts, published, module, index)) return unsupported_generic_type();
-    val member <- retain_intrinsic_array_member(members, types);
+    if (!scalar_generic_term(interfaces, first, past, term + 2:UInt64, members.arguments, argument_first, arity, axis) ||
+        !completed_array_index(axis, links, contracts, published, module, index)) return unsupported_generic_type();
+    val member <- retain_intrinsic_array_member(members, element, axis);
     if (member == no_node()) return operand_storage_exhausted();
     set_fact(facts, at, source_array_loan(), borrowed_ref(), static_text_owner(), no_node(), 0:UInt8);
     facts[at].array_member <- member;

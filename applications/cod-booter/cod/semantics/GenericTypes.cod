@@ -198,16 +198,19 @@ export func write_intrinsic_array_member(members:ConcreteMembers in M, member:UI
     (members.arrays[member].complete <- true):void
 }
 
-export func retain_intrinsic_array_member(members:ConcreteMembers in M, types:const TypeKeys in T) -> UInt64
-    where {owner M, const owner T} {
-    if (types.size != 2:UInt64 || types[0:UInt64].mode != 0:UInt8 || types[1:UInt64].mode != 0:UInt8) return no_node();
-    val retained <- find_intrinsic_array_member(members, members.array_count, types[0:UInt64], types[1:UInt64]);
+export func retain_intrinsic_array_member(members:ConcreteMembers in M, element:const TypeKey in E, index:const TypeKey in I) -> UInt64
+    where {owner M, const owner E, const owner I} {
+    if (element.mode != 0:UInt8 || index.mode != 0:UInt8) return no_node();
+    val retained <- find_intrinsic_array_member(members, members.array_count, element, index);
     if (retained != no_node()) return retained;
     val member <- members.array_count;
     if (member >= members.arrays.size) return no_node();
-    val arguments <- retain_type_arguments(members, types);
-    if (arguments == no_node()) return no_node();
+    val arguments <- members.argument_count;
+    if (arguments > members.arguments.size || members.arguments.size - arguments < 2:UInt64) return no_node();
+    store_type_key(members.arguments[arguments], element.category, element.type_kind, element.mode, element.module, element.identity);
+    store_type_key(members.arguments[arguments + 1:UInt64], index.category, index.type_kind, index.mode, index.module, index.identity);
     write_intrinsic_array_member(members, member, arguments);
+    members.argument_count <- arguments + 2:UInt64;
     members.array_count <- member + 1:UInt64;
     return member
 }
