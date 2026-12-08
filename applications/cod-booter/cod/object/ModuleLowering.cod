@@ -222,7 +222,7 @@ using "./NativeCommands.cod" {
     text_literal, text_size, text_byte, text_slice, text_contains_nul, text_allocate, text_release, region_text_create,
     create_builder, append_builder_piece,
     lexical_extent, advance_words, reference_symbol_address, borrow_word_slot, array_data,
-    lexical_span_reserve, lexical_span_address, lexical_span_release, lexical_span_anchor_words,
+    lexical_span_reserve, lexical_span_address, lexical_span_release, lexical_span_width, lexical_span_anchor_words,
     graph_acquire, graph_root, graph_width, load_u32, store_u32,
     region_reserve, region_address, region_release, region_locator, region_extent_alignment,
     current_manager, install_manager, restore_manager,
@@ -8373,9 +8373,11 @@ func lower_reference_record(nodes:const ExprNodes in N, names:const NameBindings
         if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
         locator <- new_slot(plan);
         extent <- new_slot(plan);
-        emit(code, plan, word_constant(), extent, size32);
+        val narrow <- plan.lexical_ptr_bits == 32:UInt64;
+        emit(code, plan, word_constant(), extent, if (narrow) { size32 } else { size64 });
         val anchor <- span_anchor(code, plan, state, facts, owner_site);
-        reserve_span_extent(code, plan, state, locator, anchor, extent, align32, syntax_first(nodes, state.syntax_used, at));
+        val alignment <- if (narrow) { align32 } else { align64 };
+        reserve_span_extent(code, plan, state, locator, anchor, extent, alignment, syntax_first(nodes, state.syntax_used, at));
         command(code, plan, region_address(), slot(at), controller, locator, extent)
     } else { if (controller == no_node()) {
         emit(code, plan, allocate_words(), slot(at), words)
@@ -11315,6 +11317,9 @@ func begin_lexical_owner(facts:const OperandFacts in F, code:NativeCommands in C
             emit(code, plan, word_constant(), zero, 0:UInt64);
             for (word in 0:UInt64 .. lexical_span_anchor_words()) {
                 emit(code, plan, store_target(), descriptor_word(code, plan, slot(chain), word), zero)
+            };
+            if (plan.lexical_ptr_bits != 32:UInt64) {
+                emit(code, plan, lexical_span_width(), slot(chain), plan.lexical_ptr_bits)
             }
         } else { emit(code, plan, word_constant(), slot(chain), 0:UInt64) }
     };
@@ -12839,6 +12844,7 @@ func lower_generic_units(bodies:const GenericObjectBodies in G, operations:const
     where {owner G, owner C, owner P, owner R} {
     ref plan = make NativePlan {
         no_bounds_checks <- ordinary.no_bounds_checks;
+        lexical_ptr_bits <- ordinary.lexical_ptr_bits;
         split_startup <- false; startup_frame_words <- 0:UInt64;
         retains_startup <- false; startup_functions <- 0:UInt64;
         here_outcomes <- false; actor_outcomes <- false; exception_names <- 0:UInt64; used <- ordinary.used; functions <- 1:UInt64; function_base <- 0:UInt64;

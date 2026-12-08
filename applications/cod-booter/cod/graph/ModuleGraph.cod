@@ -1042,6 +1042,7 @@ data ModuleProgress {
     interface_count:UInt64,
     purpose:GraphPurpose,
     no_bounds_checks:bool,
+    lexical_ptr_bits:UInt64,
     entry:UInt8,
     function_base:UInt64,
     functions:UInt64,
@@ -1712,6 +1713,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
     };
     ref plan = make NativePlan {
         no_bounds_checks <- progress[0:UInt64].no_bounds_checks;
+        lexical_ptr_bits <- progress[0:UInt64].lexical_ptr_bits;
         retains_startup <- false; startup_functions <- 0:UInt64;
         split_startup <- false; startup_frame_words <- 0:UInt64;
         here_outcomes <- false; actor_outcomes <- progress[0:UInt64].actor_outcomes; exception_names <- 0:UInt64;
@@ -4204,7 +4206,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
 
 proc visit_open_revision(handle opened:SourceRevision in S,
                          handle entry:PathOwner in A,
-                         handle diagnostic:DiagnosticDestination in D, const val purpose:GraphPurpose, const val no_bounds_checks:bool,
+                         handle diagnostic:DiagnosticDestination in D, const val purpose:GraphPurpose, const val no_bounds_checks:bool, const val lexical_ptr_bits:UInt64,
                          builtin_spellings:const SourceBytes in B,
                          builtins:const ModuleExports in B,
                          strings:StringTable in G, index:ModuleIndex in G, packages:PackageInputs in G,
@@ -4243,7 +4245,7 @@ proc visit_open_revision(handle opened:SourceRevision in S,
             identity <- (id:UInt64) + 1:UInt64; used <- 0:UInt64; root <- no_node(); revision <- revision; dependencies <- 0:UInt64;
             read_rejected <- false;
             count <- 0:UInt64; named_count <- 0:UInt64; default_count <- 0:UInt64; interface_count <- 0:UInt64;
-            purpose <- purpose; no_bounds_checks <- no_bounds_checks; entry <- if (depth == 0:UInt64) { 1:UInt8 } else { 0:UInt8 };
+            purpose <- purpose; no_bounds_checks <- no_bounds_checks; lexical_ptr_bits <- lexical_ptr_bits; entry <- if (depth == 0:UInt64) { 1:UInt8 } else { 0:UInt8 };
             function_base <- 0:UInt64; functions <- 0:UInt64; initializer <- no_node();
             initializer_retained <- false; command_only_initializer <- false; actor_outcomes <- false;
             initializer_frame_words <- 0:UInt64; startup_functions <- 0:UInt64;
@@ -4280,7 +4282,7 @@ proc visit_open_revision(handle opened:SourceRevision in S,
         const ref dependency_objects = objects;
         const ref dependency_target = target;
         effect @followDependency(edge:UInt64) -> UInt8 {
-            return visit_child(entry, opened, diagnostic, purpose, no_bounds_checks, builtin_spellings, builtins,
+            return visit_child(entry, opened, diagnostic, purpose, no_bounds_checks, lexical_ptr_bits, builtin_spellings, builtins,
                 edges, decoded, selected, edge, child_depth, dependency_strings, dependency_index,
                 dependency_packages, dependency_publications, dependency_objects,
                 key_first, key_past, dependency_target, run)
@@ -4487,7 +4489,7 @@ proc complete_managed_coverage(handle diagnostic:DiagnosticDestination in D, cov
     return Complete
 }
 
-export proc compile_graph(handle input:Path in A, handle diagnostic:DiagnosticDestination in D, purpose:GraphPurpose, no_bounds_checks:bool,
+export proc compile_graph(handle input:Path in A, handle diagnostic:DiagnosticDestination in D, purpose:GraphPurpose, no_bounds_checks:bool, lexical_ptr_bits:UInt64,
                           builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B,
                           strings:StringTable in G, index:ModuleIndex in G, packages:PackageInputs in G,
                           published:ModulePublications in G, objects:ObjectPublications in G, run:DiagnosticRuns in G)
@@ -4516,7 +4518,7 @@ export proc compile_graph(handle input:Path in A, handle diagnostic:DiagnosticDe
         ref failure = make VisitFailure { rejection <- 0:UInt8; finding <- no_node() };
         ref target = make ABITypeLayouts(if (builds_object(purpose)) { host_layout_entries() } else { 0:UInt64 },
             make ABITypeLayout { size <- 0:UInt64; alignment <- 0:UInt64 }) in G;
-        val checked <- visit_open_revision(opened, canonical, diagnostic, purpose, no_bounds_checks, builtin_spellings, builtins,
+        val checked <- visit_open_revision(opened, canonical, diagnostic, purpose, no_bounds_checks, lexical_ptr_bits, builtin_spellings, builtins,
             strings, index, packages, published, objects,
             revision, key.id, key.first, key.past, 0:UInt64, failure, target, run);
         if (checked != Complete) return checked;
@@ -4539,7 +4541,7 @@ export proc compile_graph(handle input:Path in A, handle diagnostic:DiagnosticDe
 
 proc visit_child(handle entry:PathOwner in A,
                  handle importing:SourceRevision in S,
-                 handle diagnostic:DiagnosticDestination in D, purpose:GraphPurpose, no_bounds_checks:bool,
+                 handle diagnostic:DiagnosticDestination in D, purpose:GraphPurpose, no_bounds_checks:bool, lexical_ptr_bits:UInt64,
                  builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B,
                  edges:DependencyEdges in F, decoded:const SourceBytes in F, selected:SelectedExports in F,
                  edge:UInt64, depth:UInt64,
@@ -4613,7 +4615,7 @@ proc visit_child(handle entry:PathOwner in A,
             if (inserted != Complete) return 8:UInt8;
             child_id <- match_key.id;
             val compiled <- visit_open_revision(child_source, entry, diagnostic,
-                purpose, no_bounds_checks, builtin_spellings, builtins, strings, index, packages, published, objects,
+                purpose, no_bounds_checks, lexical_ptr_bits, builtin_spellings, builtins, strings, index, packages, published, objects,
                 revision, child_id, match_key.first, match_key.past, depth, child_failure, target, run);
             if (compiled != Complete) {
                 if (compiled == ScratchFailed) return 8:UInt8;

@@ -61,6 +61,7 @@ export array NativeInitializers[UInt64]:NativeInitializer;
 
 export data NativePlan {
     no_bounds_checks:bool,
+    lexical_ptr_bits:UInt64,
     retains_startup:bool,
     split_startup:bool,
     startup_frame_words:UInt64,
@@ -262,6 +263,7 @@ export func install_manager() -> UInt8 { return 140:UInt8 }
 export func restore_manager() -> UInt8 { return 141:UInt8 }
 export func copy_bytes() -> UInt8 { return 142:UInt8 }
 export func exception_storage() -> UInt8 { return 143:UInt8 }
+export func lexical_span_width() -> UInt8 { return 144:UInt8 }
 
 # Marker for a canonical builtin name in a DBMR descriptor operand.
 export func dbmr_builtin_name_base() -> UInt64 { return 9223372036854775808:UInt64 }

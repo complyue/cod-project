@@ -269,7 +269,7 @@ func fresh_graph(graph_budget:UInt64, string_limit:UInt64) -> own region :GraphR
 }
 
 proc traverse_graph(handle input:Path in A, handle diagnostic:DiagnosticDestination in D,
-                    purpose:GraphPurpose, no_bounds_checks:bool, builtin_spellings:const SourceBytes in B,
+                    purpose:GraphPurpose, no_bounds_checks:bool, lexical_ptr_bits:UInt64, builtin_spellings:const SourceBytes in B,
                     builtins:const ModuleExports in B, strings:StringTable in G, index:ModuleIndex in G,
                     packages:PackageInputs in G, published:ModulePublications in G, objects:ObjectPublications in G)
     -> CompilerStatus where {const owner A, owner D, const owner B, owner G} {
@@ -277,7 +277,7 @@ proc traverse_graph(handle input:Path in A, handle diagnostic:DiagnosticDestinat
     ref run = make DiagnosticRuns(1:UInt64, make DiagnosticRun {
         limit <- limit; retained <- 0:UInt64; package_input_failure <- no_node(); outstanding <- false
     }) in G;
-    val compiled <- compile_graph(input, diagnostic, purpose, no_bounds_checks, builtin_spellings, builtins,
+    val compiled <- compile_graph(input, diagnostic, purpose, no_bounds_checks, lexical_ptr_bits, builtin_spellings, builtins,
                                       strings, index, packages, published, objects, run);
     if (compiled != Complete) {
         if (compiled == Rejected && run[0:UInt64].outstanding) return DiagnosticsIncomplete;
@@ -290,20 +290,20 @@ proc traverse_graph(handle input:Path in A, handle diagnostic:DiagnosticDestinat
 }
 
 proc check_graph(handle input:Path in A, handle diagnostic:DiagnosticDestination in D,
-                 graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool,
+                 graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool, lexical_ptr_bits:UInt64,
                  builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B) -> CompilerStatus
     where {const owner A, const owner B, owner D} {
     own region graph:GraphRoot <- fresh_graph(graph_capacity, string_limit);
-    return traverse_graph(input, diagnostic, Declarations, no_bounds_checks, builtin_spellings, builtins,
+    return traverse_graph(input, diagnostic, Declarations, no_bounds_checks, lexical_ptr_bits, builtin_spellings, builtins,
         graph.strings, graph.index, graph.packages, graph.published, graph.objects)
 }
 
 export proc check_declarations(handle input:Path in A, handle diagnostic:DiagnosticDestination in D,
-                                graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool,
+                                graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool, lexical_ptr_bits:UInt64,
                  builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B)
     -> CompilerStatus where {const owner A, const owner B, owner D} {
     try {
-        return check_graph(input, diagnostic, graph_capacity, string_limit, no_bounds_checks, builtin_spellings, builtins);
+        return check_graph(input, diagnostic, graph_capacity, string_limit, no_bounds_checks, lexical_ptr_bits, builtin_spellings, builtins);
     } catch (error:const RegionCapacityExceededError) {
         report_scratch_error(diagnostic, 3:UInt32);
         return ScratchFailed;
@@ -315,12 +315,12 @@ export proc check_declarations(handle input:Path in A, handle diagnostic:Diagnos
 
 export proc compile_object(handle input:Path in A, output:const String in A,
                            handle diagnostic:DiagnosticDestination in D,
-                           graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool,
+                           graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool, lexical_ptr_bits:UInt64,
                  builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B) -> CompilerStatus
     where {const owner A, const owner B, owner D} {
     try {
         own region graph:GraphRoot <- fresh_graph(graph_capacity, string_limit);
-        val status <- traverse_graph(input, diagnostic, NativeObject, no_bounds_checks, builtin_spellings, builtins,
+        val status <- traverse_graph(input, diagnostic, NativeObject, no_bounds_checks, lexical_ptr_bits, builtin_spellings, builtins,
             graph.strings, graph.index, graph.packages, graph.published, graph.objects);
         if (status != Complete) return status;
         const ref objects = graph.objects;
@@ -339,12 +339,12 @@ export proc compile_object(handle input:Path in A, output:const String in A,
 }
 
 export proc compile_providers(handle input:Path in A, handle directory:Path in P, handle diagnostic:DiagnosticDestination in D,
-                              graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool,
+                              graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool, lexical_ptr_bits:UInt64,
                  builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B)
     -> CompilerStatus where {const owner A, const owner P, const owner B, owner D} {
     try {
         own region graph:GraphRoot <- fresh_graph(graph_capacity, string_limit);
-        val status <- traverse_graph(input, diagnostic, ProviderDeclarations, no_bounds_checks, builtin_spellings, builtins,
+        val status <- traverse_graph(input, diagnostic, ProviderDeclarations, no_bounds_checks, lexical_ptr_bits, builtin_spellings, builtins,
             graph.strings, graph.index, graph.packages, graph.published, graph.objects);
         if (status != Complete) return status;
         const ref keys = graph.strings.bytes;
@@ -388,12 +388,12 @@ proc write_hosted(commands:const NativeCommands in G, units:const NativeUnitRows
 export proc compile_hosted(handle input:Path in A, output:const String in A,
                            handle directory:Path in P, handle capture:HostLaunchCapture in L,
                            handle diagnostic:DiagnosticDestination in D,
-                           graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool,
+                           graph_capacity:UInt64, string_limit:UInt64, no_bounds_checks:bool, lexical_ptr_bits:UInt64,
                            builtin_spellings:const SourceBytes in B, builtins:const ModuleExports in B) -> CompilerStatus
     where {const owner A, const owner P, const owner B, owner L, owner D} {
     try {
         own region graph:GraphRoot <- fresh_graph(graph_capacity, string_limit);
-        val status <- traverse_graph(input, diagnostic, HostedRun, no_bounds_checks, builtin_spellings, builtins,
+        val status <- traverse_graph(input, diagnostic, HostedRun, no_bounds_checks, lexical_ptr_bits, builtin_spellings, builtins,
             graph.strings, graph.index, graph.packages, graph.published, graph.objects);
         if (status != Complete) return status;
         const ref objects = graph.objects;
