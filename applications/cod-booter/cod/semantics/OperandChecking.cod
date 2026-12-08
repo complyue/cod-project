@@ -8328,6 +8328,12 @@ func published_brand_backing(contracts:const ModuleInterfaces in I, published:UI
     } else { 0:UInt8 }
 }
 
+func checked_source_brand(contracts:const ModuleInterfaces in I, published:UInt64,
+    row:InterfaceRow, kind:UInt8, staged_brand_checked:bool) -> bool where {const owner I} {
+    return has_nominal_identity(contracts[row]) &&
+        (staged_brand_checked || published_brand_backing(contracts, published, row, kind) != 0:UInt8)
+}
+
 # The ordinary call ABI copies one scalar word. A nominal value also carries
 # its canonical domain. A ref/ptr word has a different contract.
 func valid_ordinary_nominal_rows(contracts:const ModuleInterfaces in I, published:UInt64,
@@ -8373,7 +8379,7 @@ func readonly_extent_parameter(row:const ModuleInterfaceRow in R) -> bool where 
 }
 
 func checked_source_parameter(contracts:const ModuleInterfaces in I, published:UInt64, first:UInt64,
-    position:UInt64, product_types_checked:bool) -> bool where {const owner I} {
+    position:UInt64, product_types_checked:bool, staged_brands_checked:bool) -> bool where {const owner I} {
     val row <- first + position;
     val role <- contracts[row:InterfaceRow].owner_role;
     val reception <- contracts[row:InterfaceRow].native_reception;
@@ -8383,6 +8389,11 @@ func checked_source_parameter(contracts:const ModuleInterfaces in I, published:U
         constraint > 1:UInt8 || contracts[row:InterfaceRow].native_passes_owner != 0:UInt8 || contracts[row:InterfaceRow].source_allocates) return false;
     if (extent_parameter_mode(contracts[row:InterfaceRow])) return readonly_extent_parameter(contracts[row:InterfaceRow]);
     if (kind == prepared_product_argument()) return checked_product_parameter(contracts, published, row, product_types_checked);
+    if (brand_type(kind)) {
+        return reception == local_place() && role == no_node() && constraint == 0:UInt8 &&
+            contracts[row:InterfaceRow].entry_count == 0:UInt64 &&
+            checked_source_brand(contracts, published, row:InterfaceRow, kind, staged_brands_checked)
+    };
     if (kind == exception_type() && (constraint != 1:UInt8 || contracts[row:InterfaceRow].target_readonly != 1:UInt8))
         return false;
     if (immutable_text_kind(kind)) {
@@ -8461,7 +8472,7 @@ func checked_fixed_loan_result(contracts:const ModuleInterfaces in I, published:
 }
 
 func checked_source_call(contracts:const ModuleInterfaces in I, published:UInt64,
-    header:UInt64, aggregate_types_checked:bool) -> bool where {const owner I} {
+    header:UInt64, aggregate_types_checked:bool, staged_brands_checked:bool) -> bool where {const owner I} {
     if (header >= published || published > contracts.size) return false;
     val arity <- contracts[header:InterfaceRow].entry_count;
     val declared_result <- contracts[header:InterfaceRow].scalar_source_body ||
@@ -8482,7 +8493,7 @@ func checked_source_call(contracts:const ModuleInterfaces in I, published:UInt64
          (result != scalar_enum() || !has_nominal_identity(contracts[header:InterfaceRow])) &&
          (result != independent_product_bits() || !has_nominal_identity(contracts[header:InterfaceRow]) ||
           !(aggregate_types_checked || published_value_product(contracts, published, header))) &&
-         (!brand_type(result) || published_brand_backing(contracts, published, header:InterfaceRow, result) == 0:UInt8)) ||
+         (!brand_type(result) || !checked_source_brand(contracts, published, header:InterfaceRow, result, staged_brands_checked))) ||
         contracts[header:InterfaceRow].owner_count != 0:UInt64 || contracts[header:InterfaceRow].has_here != 0:UInt8 ||
         contracts[header:InterfaceRow].callable_kind == NoCallableKind) return false;
     if (contracts[header:InterfaceRow].native_reception != 0:UInt8) {
@@ -8496,7 +8507,8 @@ func checked_source_call(contracts:const ModuleInterfaces in I, published:UInt64
         contracts[header:InterfaceRow].native_reception == borrowed_ref() &&
         contracts[header:InterfaceRow].owner_role != static_text_owner()) return true;
     for (position in 0:UInt64 .. arity) {
-        if (!checked_source_parameter(contracts, published, first, position, aggregate_types_checked)) return false
+        if (!checked_source_parameter(contracts, published, first, position, aggregate_types_checked, staged_brands_checked))
+            return false
     };
     return true
 }
@@ -9948,7 +9960,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
             contracts[header].failure_identity != no_node() ||
             contracts[header].native_reception != 0:UInt8 || contracts[header].owner_role != no_node() ||
             contracts[header].has_here != 0:UInt8 || !readonly_extent_parameter(contracts[header + 1:UInt64]) ||
-            (source_only && !checked_source_call(contracts, interface_count, header_index, false)))
+            (source_only && !checked_source_call(contracts, interface_count, header_index, false, false)))
             return operand_problem(report, at, unsupported_imported_call());
         if (!bind_imported_call(nodes, links, contracts, interface_count, products, arrays, type_keys,
             at, header_index, call.arguments, used, revision, false, false))
@@ -10182,7 +10194,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
             !matches_source_call(views, selected[site:AstRow].checked_resource, revision, selection,
                 selected[site:AstRow].selection_row, publisher, origin_module, selected[site:AstRow].identity) ||
             !contains_checked_interface(visits, visit_count, origin_module, header_index, interface_count) ||
-            !checked_source_call(contracts, interface_count, header_index, false) ||
+            !checked_source_call(contracts, interface_count, header_index, false, false) ||
             contracts[header].membership != FixedMethods || contracts[header].callable_kind != CheckedProcedure ||
             contracts[header].entry_count != 0:UInt64 ||
             (contracts[header].result_kind != builtin_u64() && contracts[header].result_kind != builtin_void()) ||
@@ -10229,7 +10241,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
     if (source_only && header != (no_node()):InterfaceRow && contracts[header].scalar_source_body) {
         if (obligation || handles || array_read) return operand_problem(report, at, unsupported_imported_call());
         # Preparation precedes body demand. An unmatched header_index leaves no call evidence.
-        if (!checked_source_call(contracts, interface_count, header_index, false) ||
+        if (!checked_source_call(contracts, interface_count, header_index, false, false) ||
             !contains_checked_interface(visits, visit_count, origin_module, header_index, interface_count) ||
             !defining_view ||
             !direct_source_using(nodes, selected[site:AstRow].selection_site, used, revision) ||
@@ -10514,7 +10526,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         return operand_problem(report, at, unsupported_imported_call());
     if (source_only && (bottom || borrowed_result || aggregate_values)) {
         if (!defining_view || !direct_source_using(nodes, selection, used, revision) ||
-            !checked_source_call(contracts, interface_count, header_index, false) ||
+            !checked_source_call(contracts, interface_count, header_index, false, false) ||
             contracts[header].membership != FixedMethods ||
             !contains_checked_interface(visits, visit_count, origin_module, header_index, interface_count) ||
             !contains_checked_interface(visits, visit_count, origin_module,
@@ -10553,7 +10565,7 @@ func prepare_imported_call(nodes:const ExprNodes in N, names:const NameBindings 
         if (links[at].expects_here != 1:UInt8 || links[at].active == no_node())
             return operand_problem(report, at, unsupported_imported_call())
     } else {
-        if (source_only && !handles && !array_read && !checked_source_call(contracts, interface_count, header_index, false))
+        if (source_only && !handles && !array_read && !checked_source_call(contracts, interface_count, header_index, false, false))
             return operand_problem(report, at, unsupported_imported_call());
         if (!handles && !array_read && !valid_ordinary_nominal_rows(contracts, interface_count, header_index))
             return operand_problem(report, at, unsupported_imported_call());
@@ -10870,6 +10882,11 @@ func first_owner_parameter(links:const NameWork in L, facts:const OperandFacts i
     return no_node();
 }
 
+func checked_unsigned_brand(facts:const OperandFacts in F, at:UInt64) -> bool where {const owner F} {
+    return brand_type(facts[at].kind) && facts[at].identity != no_node() &&
+        unsigned_rank(scalar_representation(facts, at)) != 0:UInt8
+}
+
 func callable_interface_arity(nodes:const ExprNodes in N, links:const NameWork in L,
     facts:const OperandFacts in F, definition:UInt64, first:UInt64, used:UInt64, revision:UInt64, source_only:bool, allow_closed_member:bool) -> UInt64
     where {const owner N, const owner L, const owner F} {
@@ -10882,7 +10899,7 @@ func callable_interface_arity(nodes:const ExprNodes in N, links:const NameWork i
                                   facts[definition].owner, used) == no_node()) return no_node();
     } else {
         val nominal_value <- facts[definition].reception == independent_value() &&
-            (kind == scalar_enum() || (brand_type(kind) && unsigned_rank(scalar_representation(facts, definition)) != 0:UInt8) ||
+            (kind == scalar_enum() || checked_unsigned_brand(facts, definition) ||
              kind == independent_product_bits() || kind == independent_sum_bits());
         if (!native_scalar(kind) && kind != void_result() && kind != never_result() && !nominal_value) return no_node()
     };
@@ -10927,6 +10944,7 @@ func interface_parameter(nodes:const ExprNodes in N, facts:const OperandFacts in
     };
     if (mode == local_place())
         return (scalar_kind(kind) || (selector_abstraction(kind) && facts[formal].selector_projection_call < used)) &&
+            (!source_only || !brand_type(kind) || checked_unsigned_brand(facts, formal)) &&
             (syntax.mode == ValueFormal || syntax.mode == ExplicitValueFormal);
     if (has_writable_text_place(facts, formal)) return false;
     if (kind == exception_type()) return mode == borrowed_ref() && syntax.mode == ReferenceFormal;
@@ -12091,8 +12109,10 @@ export func append_callable_interfaces(source:const SourceBytes in S, lines:cons
                     };
                     (contracts[count:InterfaceRow].payload <- make CheckedReadonlyProductSignature {}):void
                 };
+                # Arity checking already verified the branded value slots from
+                # their bound type facts. This staged range holds the call rows.
                 if (source_only && (!checked_loan || sum_value) &&
-                    !checked_source_call(contracts, past, count, links[at].value_product_signature || sum_value)) {
+                    !checked_source_call(contracts, past, count, links[at].value_product_signature || sum_value, true)) {
                     operand_problem(report, at, unsupported_imported_call());
                     return no_node()
                 };
