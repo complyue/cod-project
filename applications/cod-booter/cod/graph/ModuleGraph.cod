@@ -919,16 +919,16 @@ proc append_symbol_needs(names:const NameBindings in N, requirements:const Symbo
 }
 
 proc retain_parameter_default(strings:StringTable in G, source:const SourceBytes in S,
-    staged:const ModuleInterfaceRow in F, payload:InterfacePayload in G) -> bool
+    staged:const ModuleInterfaces in F, row:InterfaceRow, published:ModuleInterfaces in G, destination:InterfaceRow) -> bool
     where {const owner S, const owner F, owner G} {
     ref callee = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
     ref actual = make StringSpan { first <- 0:UInt64; past <- 0:UInt64 };
-    return case staged.payload of {
+    return case staged[row].payload of {
         OrdinaryValueFamily { val first_promise <-, val first_default_site <-, val recipe <- default_recipe, } -> {
             case recipe of {
                 CallerSliceLiteral { val magnitude <-, val type_first <-, val type_past <-, } -> {
                     if (!retain_spelling(strings, source, type_first, type_past, callee)) return false;
-                    payload <- make OrdinaryValueFamily {
+                    published[destination].payload <- make OrdinaryValueFamily {
                         first_promise <- first_promise; first_default_site <- first_default_site;
                         default_recipe <- make CallerSliceLiteral {
                             magnitude <- magnitude; type_first <- callee.first; type_past <- callee.past
@@ -939,7 +939,7 @@ proc retain_parameter_default(strings:StringTable in G, source:const SourceBytes
                 CallerSliceInvocation { val callee_first <-, val callee_past <-, val input_first <-, val input_past <-, } -> {
                     if (!retain_spelling(strings, source, callee_first, callee_past, callee) ||
                         !retain_spelling(strings, source, input_first, input_past, actual)) return false;
-                    payload <- make OrdinaryValueFamily {
+                    published[destination].payload <- make OrdinaryValueFamily {
                         first_promise <- first_promise; first_default_site <- first_default_site;
                         default_recipe <- make CallerSliceInvocation {
                             callee_first <- callee.first; callee_past <- callee.past;
@@ -991,8 +991,8 @@ proc publish_names(strings:StringTable in G, source:const SourceBytes in S, expo
             published_interfaces[(interface_first + i):InterfaceRow].name_first <- 0:UInt64;
             (published_interfaces[(interface_first + i):InterfaceRow].name_past <- 0:UInt64):void
         };
-        if (!retain_parameter_default(strings, source, interfaces[i:InterfaceRow],
-                published_interfaces[(interface_first + i):InterfaceRow].payload) ||
+        if (!retain_parameter_default(strings, source, interfaces, i:InterfaceRow,
+                published_interfaces, (interface_first + i):InterfaceRow) ||
             !publish_conformance(strings.bytes, published_interfaces, interface_first + i, key_first, key_past))
             return false
     };
