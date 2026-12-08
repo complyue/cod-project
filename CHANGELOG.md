@@ -5,6 +5,11 @@
 <a id="k-typed-manifest-overloads-20261208"></a>
 **K-TYPED-MANIFEST-OVERLOADS-20261208.** The seed and checked booter link the [shipment report](applications/cod-booter/workloads/generic-manifest/Report.cod). Written `UInt32` and `UInt64` arguments choose the exact methods, and `UInt8` chooses the narrower applicable method. The archive alias preserves the selected static array and a different branded axis selects a different member. Crossed scalar signatures diagnose ambiguity and a Boolean shipment has no applicable method. Both failures preserve the previous outputs. The compiler builds itself on an 8 MiB stack with seed-identical C providers. The linked successor replays the shipment and its rejections, the mixed-width catalog, import depth and regional manifest. The checked profile uses typed positional inputs and shared type-parameter relationships. [Generic manifest arrays](applications/cod-booter/docs/ModuleGraph.md#returning-generic-manifest-arrays)
 
+## 2026-12-08 — Retain the selected report in a `pure` action
+
+<a id="h-pure-reference-result-20261208"></a>
+**H-PURE-REFERENCE-RESULT-20261208.** The project user asked for the “pure identity” of a slot in O and authorized publishing the value/reference design from the primary worktree. `pure(issued_id)` keeps its independent bits. An explicit `make pure[ref IssuedReport](desk.current) in desk` selects one report in the same owner. Calling it or forwarding its result through `>>=` preserves the original target and access across source rebinding and backing movement. The shipment distinguishes the snapshot, the corrected original and the replacement. D-18r138→139, roadmap r71→72 and registry r1538→1539 extend P-882. An explicit-call probe on the e05dd9d8 booter returned 171080, 171081 and 180000 at both widths. That booter still stops at the operator declaration in the written library. [User decision](codex://threads/01a1d9b7-6ec6-7331-b986-bbc05a8feb50) · [Previous value-only definition](https://github.com/complyue/cod-project/blob/e05dd9d86dbf3d1c3369d091dcc0efb0b989897c/applications/monad/surface/monad.cod#L22-L29) · [Contract](design/CallableViewsAndCaptures.md#selecting-a-report-by-reference)
+
 ## 2026-12-08 — Retain status labels, flags and measurements in the generic manifest
 
 <a id="k-generic-manifest-values-20261208"></a>

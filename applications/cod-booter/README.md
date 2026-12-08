@@ -1,10 +1,12 @@
 # CoD booter: a compiler application written in CoD
 
-Roadmap revision: 71 · Recorded: 2026-12-08 · Phase: initial seed delivery through alternating booter and seed development.
+Roadmap revision: 72 · Recorded: 2026-12-08 · Phase: initial seed delivery through alternating booter and seed development.
 
 **Compiler design target.** On the command line, `cod` (Compile on Demand) compiles the entry for the host and executes it immediately, leaving no user-facing executable. The planned production command `cfe` (Compile for Ever) builds optimized executables for the host or a supported cross target and saves them for later use. The booter provides one practical code-generation mode. Both bootstrap compilers prioritize Go-like compile speed with moderate runtime performance. User-selectable performance options belong to `cfe`. **The seed’s default bootstrap build produces and keeps the `cod-booter` binary.** [Compiler modes and release milestones](docs/CompilerPipeline.md#default-execution-and-optimized-builds)
 
 ## Design authority
+
+R72 adds the shipment’s borrowed report to the [action milestone](#owner-bound-actions-and-the-production-parser) under [P-882](../../design/DesignAuthorityRegistry.md#p-882). R71 is **continued** for the returned and joined workflows and the stored-rule review that follows executable delivery. [User decision](../../CHANGELOG.md#h-pure-reference-result-20261208)
 
 R71 orders the existing [P-882/P-883 delivery](#owner-bound-actions-and-the-production-parser). R70 is **continued** for the written shipment, independent executables and installed parser. Running the shipment through the booter triggers the next stored-rule design review. [User decision](../../CHANGELOG.md#h-action-delivery-before-stored-rule-review-20261208)
 
@@ -1184,6 +1186,8 @@ Link seed-emitted objects or bitcode with the same archive when building an exec
 **What the library author writes.** `action[-> A] throwing X from F in O` plays the role of Haskell’s `m a` for a computation. A call borrows the selected receiver in O, can raise the checked exceptions covered by X and needs the caller’s current bindings for F. Freight supplies quotation and booking. Audit supplies reporting. The shared library defines the operator receiver types, typed action fields and ordinary call methods once. Each composition constructs an instance. Both compilers must check and compile these definitions and their uses. The concrete type and call implementation can be shared across compatible uses. [Library source](../monad/surface/monad.cod) · [Shipment](../monad/shipping.cod)
 
 **Next action milestone.** Use the normal booter command to compile the written library receiver types and call methods, store and invoke their typed same-owner action fields, and run the shipment returned by its factory. `request >>= book` invokes the unary booking action with the normal quote. When a policy instead returns a niladic action, `join(request >>= policy)` invokes the selected action as well. Compose the declared checked-exception sets and incoming-symbol sets separately. Check missing supply, quote failure before booking, and two invocations under different supplies. A `here` reporting body can run twice when forwarded synchronously. Saving it for use after its supplying call must diagnose even while O remains live. Use the capture-free `shelf_for_batch · filing_batch` both on an issued report and as the mapper of the reporting action. The seed translates the source needed to build the booter. [Callable lifetimes](../monad/protocol.md#what-keeps-a-callable-usable-for-its-next-invocation) · [Typed composition](../../design/SymbolicDynamicScope.md#function-composition)
+
+Run the [report correction](../monad/protocol.md#remembering-a-number-or-a-report) in the same shipment package. Compile the two `pure` members and the shared `>>=` call body. After source rebinding, correction and backing movement, check the saved number, the borrowed report’s identity and the number read by the next stage at both widths.
 
 Once the booter runs the returned and joined shipment with the specified owner, effects and failure behavior, resume the [stored-rule review](../../design/ParserCombinatorLibSupport.md#when-to-resume-the-stored-rule-review) with a real `pcl.cod` caller. Parser acceptance of the syntax and the handwritten comparator are intermediate evidence. Bring a demonstrated obstacle to an agreed action guarantee to design as soon as it appears.
 

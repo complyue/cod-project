@@ -1,8 +1,10 @@
 # Function values, here callables and declared place aliases
 
-Design revision: 138 · Recorded: 2026-12-08 · Status: scoped callable contract; implementation boundaries recorded separately.
+Design revision: 139 · Recorded: 2026-12-08 · Status: scoped callable contract; implementation boundaries recorded separately.
 
 ## Design authority
+
+R139 extends [P-882](DesignAuthorityRegistry.md#p-882) to the [reference result of `pure`](#selecting-a-report-by-reference). R138 is **continued** for the independent issued ID, receiver lifetime and typed action field. The new member uses the existing same-owner reference binding and ordinary borrowed result so a desk can correct a selected report after constructing a workflow. [User decision](../CHANGELOG.md#h-pure-reference-result-20261208)
 
 R138 adds the [typed action field](#typed-action-fields) under [P-882](DesignAuthorityRegistry.md#p-882). R137 is **continued** for lexical callable views, synchronous `here` and the lifetime of the original receiver. The shipment retains its receivers across its factory return. [User decision](../CHANGELOG.md#h-library-actions-and-external-grammar-20261208)
 
@@ -49,6 +51,14 @@ Acceptance rejects regional storage through nested and generic carriers as well 
 The library checks the two action fields of `data (>>=)` against their declared views. Its ordinary call method has the checked ceiling `throwing X1 | X2` and the incoming requirement `from F1 | F2`. The two sets have distinct kinds. The union preserves checked subtype coverage and canonical symbol identity through aliases. A wider declared view keeps its promise, and the existing handler and local-supply rules apply. The factory’s own construction effects and failures occur when it prepares the composite. Invoking it later runs its methods in the caller’s current context. [Shared operator and independent authors](../applications/monad/protocol.md#one-library-for-independently-authored-actions)
 
 At the shipment field initializer, `issued = pure(issued_id)` means `issued = make pure[ReportId](issued_id) in O`. The field supplies O and construction requires allocation authority there. Select the ordinary one-argument constructor, reserve the fixed receiver, evaluate the argument once, and bind the field when the receiver is ready. A reservation failure skips argument evaluation. An escaping initializer failure leaves the enclosing construction unpublished. Calling the field later uses the receiver’s niladic call method. This library type coexists with the named pure-function declaration. The saved report ID is an independent scalar under ordinary transfer rules. [Library and field construction](../applications/monad/protocol.md#a-quote-selects-its-continuation)
+
+#### Selecting a report by reference
+
+The library’s [mode-aware family](DomainLanguageDesign.md#element-modes-and-placement-in-a-family-head) admits `pure[val A]` and `pure[ref A]`. The usual `pure(issued_id)` selects the value member and snapshots the bits, including when its operand names a mutable field. To retain the report selected by the desk, write `make pure[ref IssuedReport](desk.current) in desk`. After receiver reservation the constructor selects the initialized target once and binds a fixed reference field to it. The target must already be eligible for a stored edge in the receiver’s actual owner. A foreign target, an expired loan or a null selection cannot supply that edge.
+
+Each niladic call returns a borrow of the original target. Its access follows the stored target and receiver view. The `>>=` call passes that borrow to its next stage with the same target, owner and permitted access. A readonly path can observe corrections through another writable alias. The ordinary target lifetime still bounds every use. Selecting a report allocates only the receiver. Rebinding the source field leaves that selection intact, and moving the owner backing preserves it through the stored offset.
+
+In the [shipment](../applications/monad/shipping.cod), report A starts at 171080. Save its number and its reference, switch the desk to report B (180000), and correct A to 171081. The value action still returns 171080. The reference action returns A on each call, and its composed reporting step reads 171081. Exercise both pointer widths and a backing move between construction and invocation. [Library and acceptance](../applications/monad/protocol.md#remembering-a-number-or-a-report)
 
 ## Copying, moving and graph transfer
 

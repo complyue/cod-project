@@ -42,6 +42,37 @@ proc filing_for_quote(request:const QuoteRequest in O, price_limit:Quote, issued
     return join(select)
 }
 
+# A correction applies to the report originally selected by the desk.
+data IssuedReport { number:ReportId }
+array CorrectionNotes[UInt64]:UInt8
+region ReportDesk { ref current:IssuedReport, ptr notes:CorrectionNotes }
+data ReadReportNumber {}
+
+func const ReadReportNumber.(())(ref report:const IssuedReport in O) -> ReportId
+    where {const owner O} {
+    return report.number
+}
+
+export proc check_report_correction(width:UInt64, note_bytes:UInt64) -> bool {
+    own region desk:ReportDesk <- make region(width -> ptr_bits, 4096:UInt64 -> capacity_hint) {
+        current = make IssuedReport { number <- 171080:ReportId }
+        notes = null
+    }
+    ref original = desk.current
+    action snapshot = make pure[ReportId](original.number) in desk
+    const ref holder:const pure[ref IssuedReport] in desk = make pure[ref IssuedReport](desk.current) in desk
+    action selected:[-> ref const IssuedReport in desk] in desk = holder
+    action read_number:[ref const IssuedReport in desk -> ReportId] in desk = make ReadReportNumber in desk {}
+    action follow_up = selected >>= read_number
+
+    desk.notes = make CorrectionNotes(note_bytes, 0:UInt8) in desk
+    desk.current = make IssuedReport in desk { number <- 180000:ReportId }
+    original.number <- 171081:ReportId
+    const ref retained:const IssuedReport in desk = selected()
+    return (retained is original) && snapshot() == 171080:ReportId &&
+           follow_up() == 171081:ReportId && desk.current.number == 180000:ReportId
+}
+
 proc revise_limit(limit:BookingLimit in O, amount:UInt64) where {const owner O} {
     val var ceiling:UInt64 in O -> limit.ceiling
     ceiling <- amount
