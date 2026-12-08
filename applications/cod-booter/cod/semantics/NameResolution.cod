@@ -14,7 +14,7 @@ using "ASCII" ASCII {
 };
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./../syntax/ParserStorage.cod" ArithmeticOperation { Addition };
-using "./../graph/ModuleExportStorage.cod" { arithmetic_family_interface, named_value_family_interface };
+using "./../graph/ModuleExportStorage.cod" { arithmetic_family_interface, named_value_family_interface, ordinary_value_family_interface };
 using "./../graph/ModuleExports.cod" { arithmetic_family_shape, named_value_family_shape, source_text_family_shape };
 using "./../graph/ModuleExports.cod" { lookup_failure_export, find_selected_literal_name };
 using "./../syntax/ParserStorage.cod" ExprPayload {
@@ -228,6 +228,7 @@ export data NameWorkSlot {
     arithmetic_method:UInt8,
     arithmetic_use:bool,
     selected_arithmetic:bool,
+    selected_value_pack:bool,
     integer_context:IntegerContext,
     numeric_defaults:UInt64,
     static_array_context:UInt64,
@@ -4834,7 +4835,9 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                                 (bindings[callee.index].kind == ordinary_selection() &&
                                  work[bindings[callee.index].declaration].selected_sum_argument_call != no_node()),
                             selected_arithmetic || numeric_pair,
-                            bindings[callee.index].kind == callable_binding())
+                            bindings[callee.index].kind == callable_binding() ||
+                                (bindings[callee.index].kind == ordinary_selection() && definition < state.syntax_used &&
+                                 work[definition].selected_value_pack))
                     }};
                     return;
                 };
@@ -5337,15 +5340,22 @@ export func readonly_sum_loan_parameter(interfaces:const ModuleInterfaces in I, 
 # Binding records the candidate signature. The argument plan checks each
 # construction against the corresponding formal after lexical binding.
 func selected_sum_argument_header(nodes:const ExprNodes in N, interfaces:const ModuleInterfaces in I,
-    published:UInt64, selected:const SelectedExport in E, used:UInt64, revision:UInt64, source_only:bool) -> UInt64
-    where {const owner N, const owner I, const owner E} {
+    published:UInt64, selected:const SelectedExport in E, used:UInt64, revision:UInt64, source_only:bool,
+    binding:NameWorkSlot in W) -> UInt64
+    where {const owner N, const owner I, const owner E, owner W} {
     val module <- selected.origin_module;
     val generic <- selected.kind == generic_callable_export();
     if ((!generic && (selected.kind != callable_export() || selected.shape != ordinary_callable_shape())) ||
-        selected.checked != 0:UInt8 || module == 0:UInt64 || module != selected.dependency_module)
+        module == 0:UInt64)
         return no_node();
     val head <- (find_interface(interfaces, published, module, selected.identity)):UInt64;
-    if (head == no_node() || !direct_source_using(nodes, selected.selection_site, used, revision)) return no_node();
+    if (head == no_node()) return no_node();
+    if (!generic && interfaces[head:InterfaceRow].interface_kind == ordinary_value_family_interface()) {
+        (binding.selected_value_pack <- interfaces[head:InterfaceRow].membership == (VariadicMethod:FamilyMembership)):void;
+        return no_node()
+    };
+    if (selected.checked != 0:UInt8 || module != selected.dependency_module ||
+        !direct_source_using(nodes, selected.selection_site, used, revision)) return no_node();
     if (generic) {
         return if (interfaces[head:InterfaceRow].interface_kind == generic_callable_interface()) { head } else { no_node() }
     };
@@ -5414,7 +5424,8 @@ func published_family_membership(interfaces:const ModuleInterfaces in I, publish
     val row <- (find_interface(interfaces, published, module, declaration)):UInt64;
     if (row == no_node()) return (UnprovedMembership:FamilyMembership);
     val interface_kind <- interfaces[row:InterfaceRow].interface_kind;
-    if (interface_kind != callable_binding() && interface_kind != array_length_family_interface())
+    if (interface_kind != callable_binding() && interface_kind != array_length_family_interface() &&
+        interface_kind != ordinary_value_family_interface())
         return (UnprovedMembership:FamilyMembership);
     if (interfaces[row:InterfaceRow].membership == (VariadicMethod:FamilyMembership) &&
         interfaces[row:InterfaceRow].native_function != no_node()) return (UnprovedMembership:FamilyMembership);
@@ -7632,10 +7643,11 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         work[at].selected_constructor <- selected[at:AstRow].constructor_selection != no_node();
         work[at].selected_arithmetic <- selected[at:AstRow].kind == callable_export() &&
             selected[at:AstRow].shape == arithmetic_family_shape();
+        work[at].selected_value_pack <- false;
         work[at].selected_sum_argument_call <- no_node();
         if (selected[at:AstRow].kind == callable_export() || selected[at:AstRow].kind == generic_callable_export()) {
             (work[at].selected_sum_argument_call <- selected_sum_argument_header(nodes, interfaces,
-                published, selected[at:AstRow], tree.used, tree.revision, declarations_only)):void
+                published, selected[at:AstRow], tree.used, tree.revision, declarations_only, work[at])):void
         } else {
             if ((work[at].module_kind == callable_export() || work[at].module_kind == generic_callable_export()) &&
                 project_checked_resource(selections, selected_used, work[at].module_selection,
@@ -7643,7 +7655,7 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
                 work[at].selected_arithmetic <- candidate.kind == callable_export() &&
                     candidate.shape == arithmetic_family_shape();
                 (work[at].selected_sum_argument_call <- selected_sum_argument_header(nodes, interfaces,
-                    published, candidate, tree.used, tree.revision, declarations_only)):void
+                    published, candidate, tree.used, tree.revision, declarations_only, work[at])):void
             }
         };
         work[at].type_selection <- (NoTypeSelection:TypeAssertionSelection);

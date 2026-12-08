@@ -1,6 +1,7 @@
 using "./Index.cod" {
     sheet_stride as read_stride,
     cell_code as classify_cell,
+    packed_cell_code as classify_packed_cell,
     step_code as classify_step,
 };
 
@@ -44,3 +45,5 @@ try {
 } catch (failure:const NullPointerException) {
     report_sheet(7:UInt64)
 };
+
+report_sheet(classify_packed_cell(..= 17:SheetRow, stride));

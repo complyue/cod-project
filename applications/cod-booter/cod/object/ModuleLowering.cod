@@ -1833,6 +1833,14 @@ func pass_lexical_handles(code:NativeCommands in C, plan:NativePlan in P, state:
     }
 }
 
+func ordinary_call_entry(links:const NameWork in L, facts:const OperandFacts in F, call:UInt64,
+    function_base:UInt64) -> UInt64 where {const owner L, const owner F} {
+    val selected <- facts[call].object_callee;
+    if (selected != no_node()) return selected;
+    val imported <- links[call].imported_function;
+    return if (imported == no_node()) { function_base + facts[call].call_definition } else { imported }
+}
+
 func invoke(nodes:const ExprNodes in N, links:const NameWork in L, facts:const OperandFacts in F,
     code:NativeCommands in C, plan:NativePlan in P, state:const LoweringState in R, call:UInt64, first:UInt64,
     symbolic:bool, allocator:UInt64, result_words:UInt64) -> UInt64
@@ -1861,12 +1869,7 @@ func invoke(nodes:const ExprNodes in N, links:const NameWork in L, facts:const O
     val target <- no_node();
     for (unused in 0:UInt64 .. syntax_len(nodes)) {
         if (argument == no_node()) {
-            target <- facts[call].object_callee;
-            if (target == no_node()) {
-                target <- if (links[call].imported_function == no_node()) {
-                    plan.function_base + facts[call].call_definition
-                } else { (links[call].imported_function) }
-            };
+            target <- ordinary_call_entry(links, facts, call, plan.function_base);
             if (allocator != no_node()) { emit(code, plan, pass_argument(), allocator, 0:UInt64) };
             if (caller_owner != no_node()) { emit(code, plan, pass_argument(), caller_owner, 0:UInt64) };
             if (destination != no_node()) { emit(code, plan, pass_argument(), destination, 0:UInt64) };
@@ -2548,7 +2551,7 @@ func lower_value_pack_call(nodes:const ExprNodes in N, names:const NameBindings 
         emit(code, plan, store_target(), descriptor_word(code, plan, pack, 1:UInt64), segments);
         pass_value_pack_prefix(links, code, plan, first, first_tail, state.syntax_used);
         emit(code, plan, pass_argument(), pack, 0:UInt64);
-        command(code, plan, invoke_function(), plan.function_base + facts[call].call_definition,
+        command(code, plan, invoke_function(), ordinary_call_entry(links, facts, call, plan.function_base),
             slot(call), call_category(), call_site());
         emit(code, plan, text_release(), allocations, 0:UInt64);
         propagate_invocation_failure(code, plan, state, slot(call), no_node())

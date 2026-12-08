@@ -2958,7 +2958,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     val used <- result.frontend.tree.used;
     val revision <- result.frontend.tree.revision;
     val formal <- first_module_variadic_formal(nodes, revision, used);
-    val structural <- (formal != no_node() && !result.entry) || progress[0:UInt64].structural_dependency;
+    val structural <- progress[0:UInt64].structural_dependency;
     val native <- !structural && builds_object(progress[0:UInt64].purpose);
     if (!check_parsed_module_profile(nodes, native, result)) {
         delivered <- report_graph_rejection(source, lines, diagnostic, result.stage, result.diagnostic,
@@ -4284,7 +4284,7 @@ proc complete_opened_visit(handle opened:SourceRevision in S, handle diagnostic:
             case_schema_prepared <- false; declaring_sum <- no_node();
             enclosing_case_arm <- no_node(); membership_guard <- no_node(); arm_case <- no_node();
             sum_loan_formals <- false; value_product_signature <- false; published_extent_function <- false;
-            arithmetic_method <- 0:UInt8; arithmetic_use <- false; selected_arithmetic <- false;
+            arithmetic_method <- 0:UInt8; arithmetic_use <- false; selected_arithmetic <- false; selected_value_pack <- false;
             preceding_arithmetic <- (no_node()):InterfaceRow;
             array_use <- 0:UInt64; integer_context <- NoIntegerContext; branded_formals <- false; mirrored_formals <- false;
             numeric_defaults <- no_node(); static_array_context <- no_node(); static_array_argument <- false;
