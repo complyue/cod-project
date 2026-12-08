@@ -2611,8 +2611,8 @@ func resolve_action_effects(source:const SourceBytes in S, nodes:const ExprNodes
 }
 
 func resolve_action_slot_type(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
-    work:NameWork in W, state:NameState in R, target:UInt64, owner_name:UInt64, owner_past:UInt64) -> void
-    where {const owner S, const owner N, owner B, owner W, owner R} {
+    work:const NameWork in W, state:NameState in R, target:UInt64, owner_name:UInt64, owner_past:UInt64) -> void
+    where {const owner S, const owner N, owner B, const owner W, owner R} {
     if (syntax_is_action_type(nodes, state.syntax_used, target)) {
         resolve_action_type(source, nodes, bindings, work, state, target, owner_past)
     } else { resolve_type_name(source, nodes, bindings, work, state, target) };
@@ -2622,8 +2622,8 @@ func resolve_action_slot_type(source:const SourceBytes in S, nodes:const ExprNod
 }
 
 func resolve_action_type(source:const SourceBytes in S, nodes:const ExprNodes in N, bindings:NameBindings in B,
-    work:NameWork in W, state:NameState in R, annotation:UInt64, owner_past:UInt64) -> void
-    where {const owner S, const owner N, owner B, owner W, owner R} {
+    work:const NameWork in W, state:NameState in R, annotation:UInt64, owner_past:UInt64) -> void
+    where {const owner S, const owner N, owner B, const owner W, owner R} {
     ref signature = make ActionSignatureSites {
         owner_name <- no_node(); input_tail <- no_node(); result_type <- no_node(); result_owner <- no_node();
         result_mode <- ValueFormal; readonly <- false; throwing <- no_node(); incoming <- no_node()
@@ -2678,15 +2678,21 @@ func resolve_action_local(source:const SourceBytes in S, nodes:const ExprNodes i
         owner_name <- no_node(); input_tail <- no_node(); result_type <- no_node(); result_owner <- no_node();
         result_mode <- ValueFormal; readonly <- false; throwing <- no_node(); incoming <- no_node()
     };
-    if (inspect_binding(nodes, state.syntax_revision, state.syntax_used, written, binding) != TypedBinding ||
-        !inspect_action_signature(nodes, state.syntax_revision, state.syntax_used, binding.annotation, signature) ||
-        signature.input_tail != no_node() || signature.throwing != no_node() || signature.incoming != no_node() ||
-        (signature.result_mode != ValueFormal && signature.result_mode != ReferenceFormal)) {
+    val shape <- inspect_binding(nodes, state.syntax_revision, state.syntax_used, written, binding);
+    if (shape != BareBinding && shape != TypedBinding) {
         reject_name(state, at, 186:UInt8);
         return
     };
-    resolve_action_type(source, nodes, bindings, work, state, binding.annotation, state.used);
-    if (state.diagnostic != 0:UInt8) return;
+    if (shape == TypedBinding) {
+        if (!inspect_action_signature(nodes, state.syntax_revision, state.syntax_used, binding.annotation, signature) ||
+            signature.input_tail != no_node() || signature.throwing != no_node() || signature.incoming != no_node() ||
+            (signature.result_mode != ValueFormal && signature.result_mode != ReferenceFormal)) {
+            reject_name(state, at, 186:UInt8);
+            return
+        };
+        resolve_action_type(source, nodes, bindings, work, state, binding.annotation, state.used);
+        if (state.diagnostic != 0:UInt8) return
+    };
     resolve_expression(source, nodes, bindings, work, state, input);
     if (state.diagnostic != 0:UInt8) return;
     declare_name(source, nodes, bindings, work, state, binding.name, at, action_local_binding(), duplicate_binding());
@@ -6558,7 +6564,10 @@ func resolve_header_types(source:const SourceBytes in S, nodes:const ExprNodes i
             bind_private_region_result(source, nodes, bindings, work, state, clause, signature);
             return
         };
-        if (shape == ValueResultClause && inspect_function_value_type(nodes, state.syntax_revision,
+        if (shape == ValueResultClause && syntax_is_action_type(nodes, state.syntax_used, signature.annotation)) {
+            resolve_action_type(source, nodes, bindings, work, state, signature.annotation, state.used);
+            if (state.diagnostic != 0:UInt8) return
+        } else { if (shape == ValueResultClause && inspect_function_value_type(nodes, state.syntax_revision,
             state.syntax_used, signature.annotation, function_type)) {
             resolve_procedure_type_name(source, nodes, bindings, work, state, function_type.result_type, output);
             if (state.diagnostic != 0:UInt8) return;
@@ -6579,7 +6588,7 @@ func resolve_header_types(source:const SourceBytes in S, nodes:const ExprNodes i
                     return
                 }
             }
-        };
+        } };
         clause <- work[clause].next;
     };
 }
