@@ -47,6 +47,7 @@ using "./../semantics/OperandChecking.cod" {
     prepared_product_argument, prepared_slice_product_argument, CallTargets, selected_arithmetic_call, erased_extent, fitted_extent, absent_target,
     source_array_loan, source_product_loan, source_sum_target, generic_member_loan, fixed_scalar_storage_type,
     raw_layout_use, raw_layout_alignment, raw_layout_counted, has_raw_array_layout, void_result, immutable_text_kind,
+    requires_regional_owner,
 };
 using "./../semantics/CaseSchemas.cod" {
     ConstructorCaseFacts, ConstructorCaseFact {
@@ -777,7 +778,7 @@ func stored_extent_offset(layouts:const AggregateFacts in L, interfaces:const Mo
 
 func prepare_placed_product_fields(cases:const ConstructorCaseFacts in C, links:const NameWork in N,
     plans:ObjectAggregateSites in P, at:UInt64, owner_site:UInt64, words:UInt64, first:UInt64, last:UInt64,
-    root:UInt64, root_offset32:UInt64, root_offset64:UInt64, abstract_root:bool,
+    root:UInt64, root_offset32:UInt64, root_offset64:UInt64, abstract_root:bool, formal_region:bool,
     size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64, constructor_member:UInt64)
     -> UInt64 where {const owner C, const owner N, owner P} {
     if (words == 0:UInt64 || words == no_node() || size32 == 0:UInt64 || size64 == 0:UInt64 ||
@@ -791,7 +792,7 @@ func prepare_placed_product_fields(cases:const ConstructorCaseFacts in C, links:
                 owner_site <- owner_site; words <- words; first <- first; root <- root;
                 root_offset32 <- root_offset32; root_offset64 <- root_offset64;
                 abstract_root <- abstract_root;
-                formal_region <- false; reuser <- no_node();
+                formal_region <- formal_region; reuser <- no_node();
                 size32 <- size32; align32 <- align32; size64 <- size64; align64 <- align64; lexical_graph <- false; constructor_member <- constructor_member
             };
             return no_node()
@@ -2013,7 +2014,8 @@ export func prepare_object_aggregates(nodes:const ExprNodes in S, revision:UInt6
                 val last <- last_initializer, val root <-, val root_offset32 <-, val root_offset64 <-,
                 val size32 <-, val align32 <-, val size64 <-, val align64 <-, val by_constructor <-, val abstract_root <-, } -> {
                 problem <- prepare_placed_product_fields(cases, links, plans, at, owner_site, words, first, last, root,
-                    root_offset32, root_offset64, abstract_root, size32, align32, size64, align64,
+                    root_offset32, root_offset64, abstract_root, requires_regional_owner(facts, owner_site),
+                    size32, align32, size64, align64,
                     if (by_constructor) { constructor_base + facts[at].identity } else { no_node() });
                 if (problem != no_node()) return problem
             };

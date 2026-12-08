@@ -16224,6 +16224,25 @@ func check_required_record_rebind(nodes:const ExprNodes in N, facts:OperandFacts
 
 array InitializedProductFields[UInt64]:bool;
 
+func prepare_regional_member_allocation(nodes:const ExprNodes in N, facts:OperandFacts in F,
+    report:OperandCheckResult in R, at:UInt64, owner_site:UInt64) -> UInt8 where {const owner N, owner F, owner R} {
+    if (owner_site >= at) return unproved_owner();
+    if (owner_parameter(nodes, owner_site)) {
+        if (owner_constraint_syntax(nodes, owner_site) != WritableOwnerConstraint)
+            return readonly_owner_argument();
+        require_owner(facts, owner_site, ManagedAllocator:OwnerRequirement);
+        require_regional_owner(facts, owner_site);
+        (report.regional_roles <- true):void
+    } else {
+        val access <- region_placement_access(nodes, owner_site);
+        if (access == ReadonlyRegionHolder) return readonly_owner_argument();
+        if (access != WritableRegionHolder) return unproved_owner()
+    };
+    facts[at].allocation_owner <- owner_site;
+    mark_allocation_before_initializers(facts, at);
+    return 0:UInt8
+}
+
 func action_receiver_scalar_projection(rows:const ModuleInterfaces in I, published:UInt64,
     members:const ConcreteMembers in M, member:UInt64, receiver_readonly:bool, output:UInt64 in R) -> UInt8
     where {const owner I, const owner M, owner R} {
@@ -21920,12 +21939,8 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
                     })) return unproved_owner()
                 };
                 if (owner_site != names[at].scope) {
-                    if (owner_site >= at || region_placement_access(nodes, owner_site) == NotRegionHolder)
-                        return unproved_owner();
-                    if (region_placement_access(nodes, owner_site) == ReadonlyRegionHolder)
-                        return readonly_owner_argument();
-                    facts[at].allocation_owner <- owner_site;
-                    (mark_allocation_before_initializers(facts, at)):void
+                    constructor_problem <- prepare_regional_member_allocation(nodes, facts, report, at, owner_site);
+                    if (constructor_problem != 0:UInt8) return constructor_problem
                 };
                 if (argument != no_node()) {
                     if (capture_root || owner_site == names[at].scope || argument >= at) return unsupported_generic_type();
@@ -22166,8 +22181,8 @@ func check_operand(source:const SourceBytes in S, nodes:const ExprNodes in N, na
             };
             PlacedProductMember { val member <-, val owner_site <-, val fields <-, val first <- first_initializer,
                 val last <- last_initializer, val root_ordinal <-, val by_constructor <-, } -> {
-                facts[at].allocation_owner <- owner_site;
-                mark_allocation_before_initializers(facts, at);
+                constructor_problem <- prepare_regional_member_allocation(nodes, facts, report, at, owner_site);
+                if (constructor_problem != 0:UInt8) return constructor_problem;
                 if (by_constructor) {
                     if (first != no_node() || last != no_node() || root_ordinal >= fields) return invalid_operand_tree();
                     set_fact(facts, at, generic_member_loan(), borrowed_ref(), owner_site, member, 0:UInt8);

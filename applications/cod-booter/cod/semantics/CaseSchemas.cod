@@ -4582,8 +4582,12 @@ func prepare_placed_product_member(source:const SourceBytes in S, nodes:const Ex
     revision:UInt64, niladic:bool, report:DeclaredExpressionResult in R) -> bool
     where {const owner S, const owner N, const owner B, const owner E, const owner W, const owner M, const owner G,
         const owner A, const owner V, owner F, owner R} {
-    if (member >= products.size || owner_site >= at ||
-        region_placement_access(nodes, owner_site) != WritableRegionHolder || !local_region_owner(facts, owner_site))
+    if (member >= products.size || owner_site >= at)
+        return case_problem(report, at, unsupported_bits_construction());
+    val forwarded <- owner_constraint_syntax(nodes, owner_site) != NotOwnerConstraint &&
+        products[member].root_schema == no_node() && !niladic;
+    if (!forwarded &&
+        (region_placement_access(nodes, owner_site) != WritableRegionHolder || !local_region_owner(facts, owner_site)))
         return case_problem(report, at, unsupported_bits_construction());
     ref syntax = make ConstructionSites {
         requested <- no_node(); queried_operand <- no_node(); placement <- no_node();

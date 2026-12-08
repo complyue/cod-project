@@ -8842,8 +8842,8 @@ func lower_member_argument(nodes:const ExprNodes in N, names:const NameBindings 
     size32:UInt64, align32:UInt64, size64:UInt64, align64:UInt64) -> void
     where {const owner N, const owner B, const owner L, const owner EC, const owner F, const owner S,
         owner C, owner P, owner R} {
-    val controller <- region_controller(state, facts[at].allocation_owner);
-    if (controller == no_node()) { plan.diagnostic <- invalid_native_module(); return };
+    val controller <- extent_region_controller(facts, code, plan, state, facts[at].allocation_owner);
+    if (plan.diagnostic != 0:UInt8) return;
     val width <- new_slot(plan);
     val extent <- new_slot(plan);
     command(code, plan, graph_width(), width, controller, 0:UInt64, 0:UInt64);

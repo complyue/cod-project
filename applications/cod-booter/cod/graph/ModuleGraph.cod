@@ -194,7 +194,7 @@ using "./../semantics/GenericLayouts.cod" {
     complete_generic_constructions, GenericConstructionRequests, GenericConstructionRequest,
     GenericConstructionForm { NoConstruction, ByInitializer, ByConstructor, ByAdaptedInitializer, ByConstructionOwner },
 };
-using "./../semantics/NameResolution.cod" { closed_product_binding, closed_array_binding, lexical_owner, owned_region_binding, construction_region_binding };
+using "./../semantics/NameResolution.cod" { closed_product_binding, closed_array_binding, lexical_owner, owner_binding, owned_region_binding, construction_region_binding };
 using "./../semantics/NameResolution.cod" TypeAssertionSelection { FixedAggregateFit };
 using "./../syntax/ParserStorage.cod" { ConstructionSites, inspect_construction, adapted_owner_view,
     ConstructionSyntax { PositionalConstruction, BracedConstruction },
@@ -2872,7 +2872,9 @@ func prepare_generic_constructions(source:const SourceBytes in S, nodes:const Ex
                     };
                 };
                 if (construction.queried_operand == no_node() && construction.placement < at &&
-                    names[construction.placement].kind == owned_region_binding()) {
+                    (names[construction.placement].kind == owned_region_binding() ||
+                     (names[construction.placement].kind == owner_binding() &&
+                      (shape == BracedConstruction || requests[requested].argument != no_node())))) {
                     owner_site <- names[construction.placement].declaration;
                     requests[requested].owner_site <- owner_site;
                     if (requests[requested].form == (ByInitializer:GenericConstructionForm) &&

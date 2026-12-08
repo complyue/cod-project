@@ -2392,7 +2392,7 @@ func check_event(nodes:const ExprNodes in N, names:const NameBindings in B, link
         };
         val regional <- managed || region_placement_access(nodes, owner_site) != NotRegionHolder ||
             inspect_region_construction(nodes, revision, used, owner_site, acquisition) ||
-            (generic && requires_regional_owner(facts, owner_site)) ||
+            requires_regional_owner(facts, owner_site) ||
             (facts[at].kind == string_kind() && text_placement_owner(facts, owner_site) &&
                 facts[owner_site].owner_requirement == ManagedAllocator);
         val category <- if (regional) { region_capacity_identity() } else { out_of_memory_identity() };
