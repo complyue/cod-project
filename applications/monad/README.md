@@ -8,6 +8,8 @@ The [shared library](surface/monad.cod) declares `data (>>=)` with two `action` 
 
 The library defines `join` for a computation that selects another action. When the desk already has an issued report ID, `issued = pure(issued_id)` constructs a `pure[ReportId]` receiver in the field’s owner. Its one-argument constructor saves the ID and its niladic call operator returns it. In [`filing_for_quote`](shipping.cod), a low quote selects an issued report ID and a high quote selects a fresh filing. Calling `request >>= policy` obtains the quote and returns that selection. Calling `join(request >>= policy)` also invokes the selection. Only the fresh filing issues a report. The [engineering analysis](protocol.md#implementing-the-library) traces these declarations through separate compilation, receiver storage and invocation.
 
+The desk can also keep the selected report with `make pure[ref IssuedReport](desk.current) in desk`. If the desk switches to another report, the saved action still returns the original. Correcting that report changes the number seen by a later reader. An ID already saved with `pure(issued_id)` keeps its original number. [Report correction example](protocol.md#remembering-a-number-or-a-report)
+
 These files serve two different experiments. The proposed library and its client are source examples for compiler delivery. The [runnable shipment](__main__.cod) uses ordinary products and explicit calls, with both pointer widths and a finite owner budget. Its observed traces are below.
 
 ## Mapping an issued report

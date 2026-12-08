@@ -1,14 +1,30 @@
 # Proposed library source. Binary operators construct receivers in the operands'
 # owner. The destination of pure(item) supplies the owner for its saved value.
-export data (>>=)[A, B, X1, X2, F1, F2, owner O] {
+export data (>>=)[(val | ref) A, B, X1, X2, F1, F2, owner O] {}
+
+data (>>=)[val A, B, X1, X2, F1, F2, owner O] {
     action first:[-> A] throwing X1 from F1 in O,
     action next:[A -> B] throwing X2 from F2 in O,
 }
 
+data (>>=)[ref A, B, X1, X2, F1, F2, owner O] {
+    action first:[-> ref A in O] throwing X1 from F1 in O,
+    action next:[ref A in O -> B] throwing X2 from F2 in O,
+}
+
 export proc (>>=)(action p:[-> A] throwing X1 from F1 in O,
                   action k:[A -> B] throwing X2 from F2 in O)
-    -> ref (>>=)[A, B, X1, X2, F1, F2] in O where {A, B, X1, X2, F1, F2, owner O} {
-    return make (>>=)[A, B, X1, X2, F1, F2] in O {
+    -> ref (>>=)[val A, B, X1, X2, F1, F2] in O where {A, B, X1, X2, F1, F2, owner O} {
+    return make (>>=)[val A, B, X1, X2, F1, F2] in O {
+        first = p
+        next = k
+    }
+}
+
+export proc (>>=)(action p:[-> ref A in O] throwing X1 from F1 in O,
+                  action k:[ref A in O -> B] throwing X2 from F2 in O)
+    -> ref (>>=)[ref A, B, X1, X2, F1, F2] in O where {A, B, X1, X2, F1, F2, owner O} {
+    return make (>>=)[ref A, B, X1, X2, F1, F2] in O {
         first = p
         next = k
     }
@@ -19,14 +35,28 @@ proc const (>>=)[A, B, X1, X2, F1, F2].(())() -> B
     return self.next(self.first())
 }
 
-# An independent value already available to the caller, e.g. an issued ReportId.
-export data pure[A] { value:A }
+# Either remember the issued number or keep the report that the desk selected.
+export data pure[(val | ref) A] {}
+data pure[val A] { value:A }
+data pure[ref A] { const ref target:A }
 
-func pure(item:A) -> ref pure[A] in O where {A, owner O} {
+func pure(item:A) -> ref pure[val A] in O where {bits A, owner O} {
     (value <- item):void
 }
 
-func const pure[A].(())() -> A { return self.value }
+func pure(ref item:A in O) -> ref pure[ref A] in O where {A, owner O} {
+    (target = item):void
+}
+
+func const pure[val A].(())() -> A where {bits A} { return self.value }
+
+func (const pure[ref A] in O).(())() -> ref const A in O where {A, const owner O} {
+    return self.target
+}
+
+func (pure[ref A] in O).(())() -> ref A in O where {A, const owner O} {
+    return self.target
+}
 
 # Run an action that selected a second action in the same owner.
 export data join[A, X1, X2, F1, F2, owner O] {
