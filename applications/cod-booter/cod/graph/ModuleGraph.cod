@@ -1,3 +1,4 @@
+using "./ModuleExportStorage.cod" InterfacePayload { CheckedSelectorProjection };
 using "./../CompilerSettings.cod" { CompilerSettings, resolve_compiler_settings };
 using "reuse/vector" vector;
 using "./../object/NativeCommands.cod" { dbmr_shape, dbmr_definition, dbmr_field, dbmr_member, concrete_type_word, word_constant };
@@ -57,7 +58,7 @@ using "./../packages" {
 }
 using "./../NativeDiagnostics.cod" {
     DiagnosticDestination, DiagnosticRuns, set_diagnostic_limit, diagnostic_budget_full, ReportIndices, report_indexed_rejections,
-        report_rejection, report_parse_rejection, report_stored_rejection, report_stored_symbol_rejection, report_graph_rejection, report_dependency_note,
+        report_rejection, report_parse_rejection, report_stored_rejection, report_stored_symbol_rejection, report_graph_rejection, report_dependency_note, report_dependent_call_note,
         report_source_open_error, report_scratch_error, report_symbol_rejection, report_provider_error,
 };
 using "./../SourceStorage.cod" DelimiterLink { OrdinaryToken };
@@ -200,7 +201,7 @@ using "./../semantics/OperandChecking.cod" {
     OperandFact, OperandFacts, complete_operand_owner_views, OwnerEvidence, CallOwners, OperandCheckResult, ReturnRecovery, rejected_return_result, wrong_return_type,
     OmittedVoidNeeds, OmittedVoidNeed, apply_omitted_void_uses, unproved_result_contract, void_result,
         prepare_imported_calls, ScopedTextOutcomes, ScopedTextOutcome, collect_text_outcomes, first_explicit_completion_contract, append_callable_interfaces, append_shallow_spare_interface, arithmetic_interface_capacity, append_arithmetic_interfaces, mark_literal_source_bodies, append_array_slot_interfaces,
-    check_source_value_families, unproved_text_receiver, scalar_kind, local_place,
+    check_source_value_families, uncovered_slice_projection, unproved_text_receiver, scalar_kind, local_place,
     named_value_interface_capacity, append_named_value_interfaces,
     observes_host_argument_count, observes_host_argument_item, omit_unentered_host_callable, never_result, bound_runtime_actor_done,
 };
@@ -1815,7 +1816,7 @@ proc compile_graph_unit(source:const SourceBytes in S, lines:const SourceLines i
         if (text.size != 0:UInt64 || ambient_handles) {
             ref operands = make OperandCheckResult {
                 actor_use <- false; managed_scopes <- false; regional_roles <- false; array_placement <- false; diagnostic <- 0:UInt8; node <- no_node();
-                first_slice_field_call <- no_node()
+                first_slice_field_call <- no_node(); selector_products <- false
             };
             checked <- check_scoped_effect_requirements(nodes, names, work, views, interfaces, facts, demand,
                 sites, exits, routines, progress[0:UInt64].identity, result.frontend.tree.root, used, revision,
@@ -2869,6 +2870,21 @@ proc stage_entry_procedure_defaults(defaults:const EntryProcedureDefaults in T, 
     };
 }
 
+proc report_selector_projection_note(handle diagnostic:DiagnosticDestination in D,
+    rows:const ModuleInterfaces in G, count:UInt64, header:InterfaceRow,
+    visits:const vector[VisitSlot, VisitId] in G, visit_count:UInt64,
+    keys:const SourceBytes in G, key_used:UInt64, finding:UInt64) -> bool where {owner D, const owner G} {
+    val first <- header:UInt64;
+    if (first >= count || count - first < 2:UInt64) return false;
+    ref key = make CanonicalKeyRange { first <- 0:UInt64; past <- 0:UInt64 };
+    if (!checked_module_key(visits, visit_count, key_used, rows[header].defining_module, key)) return false;
+    return case rows[(first + 1:UInt64):InterfaceRow].payload of {
+        CheckedSelectorProjection { val line <-, val column <-, } ->
+            report_dependent_call_note(diagnostic, finding, keys, key.first, key.past, line, column);
+        _ -> false
+    }
+}
+
 proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in S,
                        handle diagnostic:DiagnosticDestination in D, nodes:const ExprNodes in F,
                        selected:SelectedExports in F, progress:ModuleProgressRows in F,
@@ -2910,7 +2926,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             };
             diagnostic_first <- no_node(); diagnostic_past <- no_node();
         };
-        stage <- 0:UInt8; diagnostic <- 0:UInt8; related_first <- no_node(); symbol_binder <- no_node(); first_scoped <- no_node();
+        stage <- 0:UInt8; diagnostic <- 0:UInt8; diagnostic_node <- no_node(); related_first <- no_node(); symbol_binder <- no_node(); first_scoped <- no_node();
         entry <- progress[0:UInt64].entry != 0:UInt8;
         requires_operand_checks <- false; has_host_callables <- false; has_scalar_symbols <- false;
         path_default_site <- no_node();
@@ -3152,7 +3168,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     ref required = make UInt64 { no_node() };
     ref operands = make OperandCheckResult {
         actor_use <- false; managed_scopes <- false; regional_roles <- false; array_placement <- false; diagnostic <- 0:UInt8; node <- no_node();
-        first_slice_field_call <- no_node()
+        first_slice_field_call <- no_node(); selector_products <- false
     };
     if (!prepare_imported_calls(nodes, names, selected, work, published_interfaces, interface_count,
         catalog_exports, callable_uses, views, aggregate_facts, cases, visits, visit_count,
@@ -3311,7 +3327,11 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
                 delivered <- report_graph_rejection(source, lines, diagnostic, result.stage, result.diagnostic,
                     result.frontend.diagnostic_first,
                     result.frontend.diagnostic_past, result.related_first, keys, key_first, key_past, run);
-                if (delivered != Complete) return delivered
+                if (delivered != Complete) return delivered;
+                if (operands.diagnostic == uncovered_slice_projection() &&
+                    !report_selector_projection_note(diagnostic, published_interfaces, interface_count,
+                        work[operands.node].imported_interface, visits, visit_count,
+                        keys, key_used, run[0:UInt64].retained - 1:UInt64)) return ScratchFailed
             };
             delivered <- report_completion_rejections(source, lines, diagnostic, nodes, completion_rows, used,
                 true, keys, key_first, key_past, run);
@@ -3341,7 +3361,13 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             procedure_defaults, procedure_defaults_used, cases, aggregate_facts,
             constructions, fields, staged_interfaces, native_prefix, members, entries, method_count, published_arguments, published_fields,
             generic_bodies, generic_operations, generic_arguments, generic_counts, generic_units, target, result, keys, key_first, key_past, run);
-        if (checked_unit != Complete) return checked_unit;
+        if (checked_unit != Complete) {
+            if (checked_unit == Rejected && result.diagnostic == uncovered_slice_projection() &&
+                !report_selector_projection_note(diagnostic, published_interfaces, interface_count,
+                    work[result.diagnostic_node].imported_interface, visits, visit_count,
+                    keys, key_used, run[0:UInt64].retained - 1:UInt64)) return ScratchFailed;
+            return checked_unit
+        };
         operands.regional_roles <- operands.regional_roles || result.has_regional_roles;
         operands.array_placement <- operands.array_placement || result.has_array_placement;
         if (!locate_generic_units(published_interfaces, interface_count, staged_interfaces, native_prefix,
@@ -3430,7 +3456,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
     val loan_recipe_past <- if (vector_claim != no_node()) { generic_prefix } else { 0:UInt64 };
     if (operands.regional_roles || operands.array_placement || result.has_closed_application || source_cases || object_cases ||
         loan_recipe_past != 0:UInt64) {
-        (loan_prefix <- append_callable_interfaces(nodes, names, work, facts, demand, views, routines, staged, count, cases, used,
+        (loan_prefix <- append_callable_interfaces(source, lines, nodes, names, work, facts, demand, views, routines, staged, count, cases, used,
             revision, publication.module_identity, false, true, object_base, named_prefix, loan_recipe_past, staged_interfaces, operands)):void
     };
     if (loan_prefix != no_node()) {
@@ -3465,7 +3491,7 @@ proc bind_graph_module(source:const SourceBytes in S, lines:const SourceLines in
             staged_interfaces, publication.module_identity, interfaces, used, revision, operands)):void
     };
     if (interfaces != no_node() && (native || declared != no_node() || source_cases)) {
-        (interfaces <- append_callable_interfaces(nodes, names, work, facts, demand, views, routines, staged, count, cases, used,
+        (interfaces <- append_callable_interfaces(source, lines, nodes, names, work, facts, demand, views, routines, staged, count, cases, used,
             revision, publication.module_identity, declared == no_node(), false,
                                                   object_base, interfaces, loan_recipe_past, staged_interfaces,
                                                       operands)):void;

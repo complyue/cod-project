@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-08 — Read imported sheet and archive selectors
+
+<a id="k-imported-sheet-selectors-20261208"></a>
+**K-IMPORTED-SHEET-SELECTORS-20261208.** The shared reader accepts an open builtin slice or a library-defined bits selector through a renamed re-export. It reads 117 and 229 using the original row brands and 71 from the stored selection. A same-layout type with the same name in another module reaches fallback. Step selection preserves its signed width. Zero raises during construction under both bounds settings. An uncovered row type points to the importing call and the dependent call inside the reader. Declaration, object, and provider rejection preserve prior outputs. The booter rebuilds itself on an 8 MiB stack with seed-identical C providers. The linked successor repeats the report, the 127-edge import and the startup tariff. [Linked sheet report](applications/cod-booter/workloads/shared-slice-reader/__main__.cod) · [Compiler profile](applications/cod-booter/docs/CompilerPipeline.md#shared-slice-readers)
+
 ## 2026-12-08 — Use the command’s tariff in imported startup reports
 
 <a id="k-booter-default-tariff-report-20261208"></a>

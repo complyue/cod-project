@@ -109,6 +109,7 @@ export data ModuleBindingResult {
     frontend:FrontendResult,
     stage:UInt8,
     diagnostic:UInt8,
+    diagnostic_node:UInt64,
     related_first:UInt64,
     symbol_binder:UInt64,
     first_scoped:UInt64,
@@ -172,6 +173,7 @@ export func binding_diagnostic(nodes:const ExprNodes in N, result:ModuleBindingR
                                stage:UInt8, diagnostic:UInt8, at:UInt64) -> void where {const owner N, owner R} {
     result.stage <- stage;
     result.diagnostic <- diagnostic;
+    result.diagnostic_node <- at;
     result.frontend.diagnostic_first <- no_node();
     result.frontend.diagnostic_past <- no_node();
     if (at != no_node()) {
@@ -405,6 +407,7 @@ export func check_parsed_module_profile(nodes:const ExprNodes in N, emit_object:
     result:ModuleBindingResult in R) -> bool where {const owner N, owner R} {
     result.stage <- 0:UInt8;
     result.diagnostic <- 0:UInt8;
+    result.diagnostic_node <- no_node();
     result.related_first <- no_node();
     result.requires_operand_checks <- false;
     result.has_host_callables <- false;
@@ -868,7 +871,7 @@ export proc analyze_bound_operands(source:const SourceBytes in S, nodes:const Ex
     } else {};
     ref operands = make OperandCheckResult {
         actor_use <- false; managed_scopes <- false; regional_roles <- false; array_placement <- false; diagnostic <- 0:UInt8; node <- no_node();
-        first_slice_field_call <- no_node()
+        first_slice_field_call <- no_node(); selector_products <- false
     };
     ref recovery = make ReturnRecovery {
         maximum <- 0:UInt64; rejected <- 0:UInt64; operand_past <- no_node(); outstanding <- false; budget_stopped <- false
