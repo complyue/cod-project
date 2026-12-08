@@ -4558,7 +4558,7 @@ export proc read_command(handle opened:SourceRevision in S, handle canonical:Pat
         if (classified != Complete) return classified;
         val read <- read_opened_syntax(opened, diagnostic, token_count, nodes, result, command_entry, settings);
         if (read == ScratchFailed) return read;
-        set_diagnostic_limit(diagnostic, settings.max_diagnostics);
+        settings.max_diagnostics <- set_diagnostic_limit(diagnostic, settings.max_diagnostics);
         return read
     } catch (error:const PathNotReadyException) {
         report_scratch_error(diagnostic, 1:UInt32);

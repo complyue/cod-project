@@ -28,7 +28,7 @@ cod_native_status cod_native_diagnostic_limit_impl(cod_native_DiagnosticDestinat
 }
 
 cod_native_status cod_native_set_diagnostic_limit_impl(cod_native_DiagnosticDestination_borrow destination,
-    uint64_t limit) {
+    uint64_t limit, uint64_t *result) {
     cod_booter_diagnostic_sink *sink = snapshot_destination(destination);
     if (sink) {
         sink->finding_limit = limit;
@@ -36,6 +36,7 @@ cod_native_status cod_native_set_diagnostic_limit_impl(cod_native_DiagnosticDest
                destination.payload != destination.owner) {
         return COD_NATIVE_BOUNDARY_ERROR;
     }
+    *result = limit;
     return COD_NATIVE_OK;
 }
 

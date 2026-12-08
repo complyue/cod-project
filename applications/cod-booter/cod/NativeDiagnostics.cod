@@ -11,7 +11,7 @@ export func "C" diagnostic_limit(handle destination:const DiagnosticDestination 
     -> UInt64 where {const owner D};
 
 export func "C" set_diagnostic_limit(handle destination:DiagnosticDestination in D, limit:UInt64)
-    -> void where {owner D};
+    -> UInt64 where {owner D};
 
 export data DiagnosticRun {
     limit:UInt64,
