@@ -5720,8 +5720,141 @@ class LLVMEmission {
     return propagate(b_.CreateCall(default_entry->getFunctionType(), target, arguments));
   }
 
+  llvm::StructType *value_pack_segment() {
+    return llvm::StructType::get(context_, {b_.getPtrTy(), b_.getInt64Ty()});
+  }
+  llvm::StructType *value_pack_descriptor() {
+    return llvm::StructType::get(context_, {b_.getPtrTy(), b_.getInt64Ty(), b_.getInt64Ty()});
+  }
+  llvm::Value *pack_total(llvm::Value *descriptor) {
+    return b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(value_pack_descriptor(), descriptor, 2));
+  }
+  llvm::Value *pack_segment(llvm::Value *segments, llvm::Value *ordinal) {
+    return b_.CreateGEP(value_pack_segment(), segments, ordinal);
+  }
+  llvm::Value *pack_field(llvm::Value *segment, unsigned field) {
+    return b_.CreateStructGEP(value_pack_segment(), segment, field);
+  }
+  void copy_pack_segment(llvm::Value *target, llvm::Value *source, llvm::Value *count) {
+    auto *copy = block("pack.copy"), *done = block("pack.copy.done");
+    b_.CreateCondBr(b_.CreateIsNull(count), done, copy);
+    b_.SetInsertPoint(copy);
+    b_.CreateMemCpy(target, llvm::Align(8), source, llvm::Align(8), b_.CreateMul(count, integer(8)));
+    b_.CreateBr(done);
+    b_.SetInsertPoint(done);
+  }
+  void copy_forwarded_pack(llvm::Value *destination, llvm::Value *source) {
+    auto *segments = b_.CreateLoad(b_.getPtrTy(), b_.CreateStructGEP(value_pack_descriptor(), source, 0));
+    auto *limit = b_.CreateLoad(b_.getInt64Ty(), b_.CreateStructGEP(value_pack_descriptor(), source, 1));
+    auto *start = b_.GetInsertBlock();
+    auto *loop = block("pack.forward"), *copy = block("pack.forward.segment"), *done = block("pack.forward.done");
+    b_.CreateBr(loop);
+    b_.SetInsertPoint(loop);
+    auto *ordinal = b_.CreatePHI(b_.getInt64Ty(), 2);
+    auto *offset = b_.CreatePHI(b_.getInt64Ty(), 2);
+    ordinal->addIncoming(integer(0), start);
+    offset->addIncoming(integer(0), start);
+    b_.CreateCondBr(b_.CreateICmpEQ(ordinal, limit), done, copy);
+    b_.SetInsertPoint(copy);
+    auto *segment = pack_segment(segments, ordinal);
+    auto *data = b_.CreateLoad(b_.getPtrTy(), pack_field(segment, 0));
+    auto *count = b_.CreateLoad(b_.getInt64Ty(), pack_field(segment, 1));
+    copy_pack_segment(b_.CreateGEP(b_.getInt64Ty(), destination, offset), data, count);
+    ordinal->addIncoming(b_.CreateAdd(ordinal, integer(1)), b_.GetInsertBlock());
+    offset->addIncoming(b_.CreateAdd(offset, count), b_.GetInsertBlock());
+    b_.CreateBr(loop);
+    b_.SetInsertPoint(done);
+  }
+  void check_pack_capacity(llvm::Value *valid, const Location &at) {
+    auto *accepted = block("pack.capacity"), *invalid = block("pack.invalid");
+    b_.CreateCondBr(valid, accepted, invalid);
+    b_.SetInsertPoint(invalid);
+    fail_path(ExceptionCategory::invalid_capacity, at);
+    b_.SetInsertPoint(accepted);
+  }
+  llvm::Value *extend_pack(llvm::Value *total, llvm::Value *count, const Location &at) {
+    auto *next = b_.CreateAdd(total, count);
+    constexpr auto byte_limit = std::uint64_t{std::numeric_limits<std::ptrdiff_t>::max()};
+    // The whole pack must fit in one extent when it is forwarded.
+    check_pack_capacity(b_.CreateAnd(b_.CreateICmpUGE(next, total),
+        b_.CreateICmpULE(next, integer(byte_limit / sizeof(std::uint64_t)))), at);
+    return next;
+  }
+  llvm::Value *snapshot_pack(llvm::Value *source, bool forwarding, llvm::Value *count,
+                             llvm::Value *allocations, const Location &at) {
+    auto *empty = b_.GetInsertBlock();
+    auto *allocate = block("pack.snapshot"), *done = block("pack.snapshot.done");
+    b_.CreateCondBr(b_.CreateIsNull(count), done, allocate);
+    b_.SetInsertPoint(allocate);
+    auto *storage = allocate_lexical_extent(allocations, b_.CreateMul(count, integer(8)), 8, at);
+    if (forwarding) copy_forwarded_pack(storage, source);
+    else copy_pack_segment(storage, array_data(source), count);
+    auto *copied = b_.GetInsertBlock();
+    b_.CreateBr(done);
+    b_.SetInsertPoint(done);
+    auto *address = b_.CreatePHI(b_.getPtrTy(), 2);
+    address->addIncoming(null_pointer(), empty);
+    address->addIncoming(storage, copied);
+    return address;
+  }
+  llvm::Value *emit_value_pack_call(const Expression &expr, const CheckedOperation &call) {
+    using Operand = CheckedOperation::ValuePackCall::TailOperand;
+    const auto &plan = *call.value_pack_call;
+    auto *allocations = slot(b_.getPtrTy(), "pack.extents");
+    auto *descriptor = slot(value_pack_descriptor(), "pack.descriptor");
+    auto *segments = slot(llvm::ArrayType::get(value_pack_segment(), std::max(size_t{1}, plan.tail.size())),
+                          "pack.segments");
+    auto release = runtime("cod_lang_lexical_allocations_release", b_.getVoidTy(), {b_.getPtrTy()});
+    Control preparation{control_, block("pack.abandoned")};
+    control_ = &preparation;
+    b_.CreateStore(null_pointer(), allocations);
+    std::vector<llvm::Value *> arguments;
+    for (size_t i = 0; i < plan.fixed_count && reachable(); ++i)
+      arguments.push_back(prepare_argument(expr, i));
+    llvm::Value *total = integer(0);
+    for (size_t i = 0; i < plan.tail.size() && reachable(); ++i) {
+      const auto &operand = *expr.children[plan.fixed_count + i];
+      const auto mode = plan.tail[i];
+      llvm::Value *address = null_pointer(), *count = integer(0);
+      if (mode == Operand::value) {
+        auto *value = emit_expression(operand);
+        if (!reachable()) break;
+        count = integer(1);
+        total = extend_pack(total, count, operand.at);
+        address = slot(b_.getInt64Ty(), "pack.scalar");
+        b_.CreateStore(convert(value, checked_.at(&operand).type, Type::uint64), address);
+      } else if (mode != Operand::empty) {
+        auto *source = emit_expression(operand, Projection::target);
+        if (!reachable()) break;
+        const bool forwarding = mode == Operand::forwarded;
+        count = forwarding ? pack_total(source) : array_length(source);
+        total = extend_pack(total, count, operand.at);
+        address = snapshot_pack(source, forwarding, count, allocations, operand.at);
+      }
+      auto *segment = pack_segment(segments, integer(i));
+      b_.CreateStore(address, pack_field(segment, 0));
+      b_.CreateStore(count, pack_field(segment, 1));
+    }
+    auto *prepared = reachable() ? b_.GetInsertBlock() : nullptr;
+    b_.SetInsertPoint(preparation.exit);
+    b_.CreateCall(release, {load(allocations)});
+    control_ = preparation.parent;
+    b_.CreateBr(control_->exit);
+    if (!prepared) return nullptr;
+    b_.SetInsertPoint(prepared);
+    b_.CreateStore(segments, b_.CreateStructGEP(value_pack_descriptor(), descriptor, 0));
+    b_.CreateStore(integer(plan.tail.size()), b_.CreateStructGEP(value_pack_descriptor(), descriptor, 1));
+    b_.CreateStore(total, b_.CreateStructGEP(value_pack_descriptor(), descriptor, 2));
+    arguments.push_back(pack_address(descriptor));
+    const auto &callee = program_->instances.at(*call.callee);
+    auto *outcome = b_.CreateCall(methods_.at(callee.method), arguments);
+    b_.CreateCall(release, {load(allocations)});
+    return propagate(outcome);
+  }
+
   llvm::Value *emit_ordinary_call(const Expression &expr, std::vector<llvm::Value *> &owners) {
     const auto &call = checked_.at(&expr);
+    if (call.value_pack_call) return emit_value_pack_call(expr, call);
     if (call.function_value_operand) {
       auto *entry = prepare_function_value(call);
       if (!reachable()) return nullptr;
@@ -6515,8 +6648,37 @@ class LLVMEmission {
     return selection.span ? span_address(selection.span, selection.position, integer(selection.bytes))
                           : selection.position;
   }
+  IndexedSelection select_pack_element(const Expression &expr, const Expression &pack) {
+    auto *descriptor = emit_expression(pack, Projection::target);
+    if (!reachable()) return {};
+    const auto &selector = *expr.children.back();
+    auto *value = emit_expression(selector);
+    if (!reachable()) return {};
+    auto *index = convert(value, checked_.at(&selector).type, Type::uint64);
+    check_index_bounds(index, pack_total(descriptor), false, expr.at);
+    auto *segments = b_.CreateLoad(b_.getPtrTy(), b_.CreateStructGEP(value_pack_descriptor(), descriptor, 0));
+    auto *start = b_.GetInsertBlock();
+    auto *loop = block("pack.index"), *next = block("pack.index.next"), *found = block("pack.index.found");
+    b_.CreateBr(loop);
+    b_.SetInsertPoint(loop);
+    auto *ordinal = b_.CreatePHI(b_.getInt64Ty(), 2);
+    auto *remaining = b_.CreatePHI(b_.getInt64Ty(), 2);
+    ordinal->addIncoming(integer(0), start);
+    remaining->addIncoming(index, start);
+    auto *segment = pack_segment(segments, ordinal);
+    auto *count = b_.CreateLoad(b_.getInt64Ty(), pack_field(segment, 1));
+    b_.CreateCondBr(b_.CreateICmpULT(remaining, count), found, next);
+    b_.SetInsertPoint(next);
+    ordinal->addIncoming(b_.CreateAdd(ordinal, integer(1)), next);
+    remaining->addIncoming(b_.CreateSub(remaining, count), next);
+    b_.CreateBr(loop);
+    b_.SetInsertPoint(found);
+    auto *data = b_.CreateLoad(b_.getPtrTy(), pack_field(segment, 0));
+    return {b_.CreateGEP(b_.getInt64Ty(), data, remaining)};
+  }
   IndexedSelection select_indexed_place(const Expression &expr, llvm::Value **early_reference = nullptr) {
     const auto &array = *expr.children[0];
+    if (checked_.at(&array).type.kind == Type::arguments) return select_pack_element(expr, array);
     auto *header = span_header(array);
     auto *span = header ? span_for_array(array) : nullptr;
     const auto place = header ? ArrayPlace{load(header), nullptr}
@@ -7981,6 +8143,10 @@ class LLVMEmission {
       if (span_headers_.contains(place.binding)) continue;
       const auto &declaration = bindings[place.binding];
       auto &binding = bindings_.at(place.binding);
+      if (declaration.type.kind == Type::arguments) {
+        binding.direct_place = view_address(arguments_[i]);
+        continue;
+      }
       if (declaration.retained_abstract_target) {
         binding.abstract_selection = view_address(arguments_[i]);
         continue;
@@ -8069,7 +8235,8 @@ class LLVMEmission {
       }
       if (span_frame && span_frame->callback_bindings.contains(binding)) continue;
       if (input.binding_slot || input.regional_loan_owner || input.adaptive_address_owner ||
-          input.adaptive_array_owner || bindings[binding].retained_abstract_target) continue;
+          input.adaptive_array_owner || bindings[binding].retained_abstract_target ||
+          bindings[binding].type.kind == Type::arguments) continue;
       if (input.mode == ArgumentMode::owning_exception) {
         auto *layout = exception_input_layout();
         auto *carrier = view_address(arguments_[i]);
