@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07 — Link the checked booter with its own generated C providers
+
+<a id="k-booter-self-provider-build-20261207"></a>
+**K-BOOTER-SELF-PROVIDER-BUILD-20261207.** The declaration checker prepares the source reader’s writable native revision loan with its actual owner and checked failure. A placement-aware signature also carries the defining procedure’s checked loan contract. The launcher uses it when the C catalog lends two readonly arrays with one live owner. The booter generates its full C header and stubs byte for byte with the seed. The full checked object builds on an 8 MiB stack and links with those booter-generated files. The linked compiler checks its full source, regenerates the matching catalog-reader pair, and prints 29 and 17 in hosted execution and shutdown. A foreign catalog owner is rejected with both previous provider files intact. [Standalone build](applications/cod-booter/docs/ModuleGraph.md#standalone-build-cutover)
+
 ## 2026-12-07 — Carry checked compiler calls into provider generation
 
 <a id="k-booter-provider-call-completion-20261207"></a>

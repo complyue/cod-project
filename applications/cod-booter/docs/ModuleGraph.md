@@ -1474,11 +1474,13 @@ A linked client exercises the real path and source providers with two live path 
 
 ### Standalone build cutover
 
-The tracked [booter Makefile](../Makefile) builds the generated `compile_cli`, `check_cli` and `providers_cli` entries. [ModuleGraph.cod](../cod/graph/ModuleGraph.cod) owns visits and typed workspace. [ProviderRenderer.cod](../cod/providers/ProviderRenderer.cod) renders the generated C pair. The application links native path, source, catalog, file publication, target layout, diagnostic and LLVM adapters. The launcher reads the private diagnostic values in [compile_diagnostic.h](../native/compile_diagnostic.h).
+The tracked [booter Makefile](../Makefile) builds the generated `compile_cli`, `check_cli`, `providers_cli` and `hosted_cli` entries. [ModuleGraph.cod](../cod/graph/ModuleGraph.cod) owns visits and typed workspace. [ProviderRenderer.cod](../cod/providers/ProviderRenderer.cod) renders the generated C pair. The application links native path, source, catalog, file publication, target layout, diagnostic and LLVM adapters. The launcher reads the private diagnostic values in [compile_diagnostic.h](../native/compile_diagnostic.h).
 
 The Makefile records the CoD and C source sets in its input stamps and links the objects for the current C sources. When comparing seed modes, use separate output directories with the same prepared inputs. Repeating a build with identical inputs preserves the generated files, compiled objects and executable timestamps.
 
 The declaration and provider commands complete on the unchanged `__main__.cod`. The CoD renderer generates both production provider files byte for byte with the default seed. The generated C entry adapter passes the runtime's validated private text snapshots to the compiled body and releases them after use. The relinked booter uses the CoD-generated stubs and the seed-translated body. Its checked cross-module program prints `0`, `11`, `0`, and its deferred-release program prints `1`, `1`, `1`. A rejected structural dependency preserves the previous object. [Provider publication](#generating-and-publishing-the-provider-pair) · [Current native object coverage](#scalar-native-provider-calls-in-object-output)
+
+The current self-build also compiles the full checked object on an 8 MiB stack and links it with the production pair emitted by the booter. The resulting executable checks the compiler’s complete declaration graph and regenerates the catalog reader’s matching pair. Its hosted startup and shutdown print `29` and `17`. A catalog argument from a different owner fails before either provider file is replaced. [Self-build evidence](../../../CHANGELOG.md#k-booter-self-provider-build-20261207)
 
 ### Prepared library inputs to standalone generation
 
