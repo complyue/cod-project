@@ -61,6 +61,14 @@ export func punct_pair_at(source:const SourceBytes in S, tokens:const Tokens in 
     return tokens[at].past - first == 2:UInt64 && source[first] == left && source[first + 1:UInt64] == right;
 }
 
+export func ellipsis_at(source:const SourceBytes in S, tokens:const Tokens in T, at:UInt64, past:UInt64)
+    -> bool where {const owner S, const owner T} {
+    if (at >= past || tokens[at].kind != punctuation()) return false;
+    val first <- tokens[at].first;
+    return tokens[at].past - first == 3:UInt64 && source[first] == PERIOD &&
+        source[first + 1:UInt64] == PERIOD && source[first + 2:UInt64] == PERIOD
+}
+
 export func range_delimiter(source:const SourceBytes in S, tokens:const Tokens in T, first:UInt64, past:UInt64)
     -> UInt8 where {const owner S, const owner T} {
     if (first >= past || tokens[first].kind != punctuation()) return 0:UInt8;

@@ -765,11 +765,14 @@ export func discover_declaration_demand(
                     }
                 }
             };
-            if (prepared_array_construction(views, site) &&
-                (!local_body(nodes, revision, used, scope, callable) ||
-                 !require_receipt_body(demand, scope, count, receipt_count, used))) {
-                problem <- site;
-                return false
+            if (prepared_array_construction(views, site)) {
+                if (scope == root) {
+                    if (!require_body(demand, scope, count, used, false)) { problem <- site; return false }
+                } else { if (!local_body(nodes, revision, used, scope, callable) ||
+                    !require_receipt_body(demand, scope, count, receipt_count, used)) {
+                    problem <- site;
+                    return false
+                } }
             };
             if (site < views.size &&
                 (case views[site] of { PreparedGenericConstruction -> true; BoundGenericCall -> true; _ -> false }) &&

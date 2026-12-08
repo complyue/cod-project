@@ -11,7 +11,7 @@ using "./ParserInput.cod" {
     exception_binder_width, expected_name, expected_type, parse_binding_name, parse_local_binding_name,
     parse_identifier, parse_named_type, punct_at, punct_pair_at, reset_parse_result, expected_c_linkage, closing_token,
     recover_syntax, recover_syntax_until, recover_block_separator, seed_lexical_reports, starts_postpon,
-    indexed_operator_close, parse_resource_name, range_delimiter,
+    indexed_operator_close, parse_resource_name, range_delimiter, ellipsis_at,
     starts_mirrored_slice_pattern, parse_mirrored_slice_pattern, unsupported_case_pattern,
 };
 using "./CallableSyntax.cod" { parse_callable_signature, parse_scoped_procedure_signature, expected_owner_clause, parse_group_method_head };
@@ -2349,7 +2349,8 @@ func begins_checked_ref_argument(source:const SourceBytes in S, tokens:const Tok
 # Each argument entry links to the previous entry and its ordinary expression.
 # The checked ref bit belongs to preparation at this call site.
 func append_argument(nodes:ExprNodes in A, result:ParseResult in R, first:UInt64, past:UInt64,
-                     preceding:UInt64, operand:UInt64, checked:bool, selection_at:UInt64) -> void where {owner A, owner R} {
+                     preceding:UInt64, operand:UInt64, checked:bool, selection_at:UInt64, expansion_at:UInt64)
+    -> void where {owner A, owner R} {
     ref previous = make NoLink {};
     if (preceding != no_node()) {
         previous = make LinkTo { node <- make NodeId { revision <- result.revision; index <- preceding; }; };
@@ -2360,6 +2361,7 @@ func append_argument(nodes:ExprNodes in A, result:ParseResult in R, first:UInt64
         operand <- make NodeId { revision <- result.revision; index <- operand; };
         checked_ref <- checked;
         selection_at <- selection_at;
+        expansion_at <- expansion_at;
     });
 }
 
@@ -2416,8 +2418,15 @@ func parse_argument(source:const SourceBytes in S, tokens:const Tokens in T,
         if (result.diagnostic != 0:UInt8) return false;
         (argument <- result.root):void;
     } else {};
-    append_argument(nodes, result, if (checked) { operand_first } else { first },
-                    syntax_past(nodes, result.used, argument), previous, argument, checked, operand_first);
+    val expansion <- no_node();
+    val argument_past <- syntax_past(nodes, result.used, argument);
+    if (context == (CallOperands:ArgumentContext) && !checked && ellipsis_at(source, tokens, result.next, past)) {
+        expansion <- tokens[result.next].first;
+        argument_past <- tokens[result.next].past;
+        (result.next <- result.next + 1:UInt64):void
+    };
+    append_argument(nodes, result, if (checked || expansion != no_node()) { operand_first } else { first },
+                    argument_past, previous, argument, checked, operand_first, expansion);
     return result.diagnostic == 0:UInt8;
 }
 
@@ -3147,13 +3156,13 @@ func parse_brackets(source:const SourceBytes in S, tokens:const Tokens in T,
             append_syntax_node(nodes, result, opening, tokens[open].past, make IndexedReadName {});
             if (result.diagnostic != 0:UInt8) return;
             indexed_callee <- result.root;
-            append_argument(nodes, result, first, syntax_past(nodes, result.used, base), no_node(), base, false, first);
+            append_argument(nodes, result, first, syntax_past(nodes, result.used, base), no_node(), base, false, first, no_node());
             if (result.diagnostic != 0:UInt8) return;
             (previous <- result.root):void
         };
         val operand_first <- tokens[start].first;
         append_argument(nodes, result, operand_first, syntax_past(nodes, result.used, operand),
-            previous, operand, false, operand_first);
+            previous, operand, false, operand_first, no_node());
         if (result.diagnostic != 0:UInt8) return;
         operand_entry <- result.root;
         if (indexed_callee != no_node() && punct_at(source, tokens, result.next, past) == RIGHT_BRACKET) {
@@ -3383,7 +3392,7 @@ func append_arithmetic_prefix(nodes:ExprNodes in A, result:ParseResult in R,
     if (result.diagnostic != 0:UInt8) return;
     val callee <- result.root;
     val finish <- syntax_past(nodes, result.used, operand);
-    append_argument(nodes, result, syntax_first(nodes, result.used, operand), finish, no_node(), operand, false, no_node());
+    append_argument(nodes, result, syntax_first(nodes, result.used, operand), finish, no_node(), operand, false, no_node(), no_node());
     if (result.diagnostic != 0:UInt8) return;
     val argument <- result.root;
     append_syntax_node(nodes, result, first, finish, make Call {
@@ -3499,12 +3508,12 @@ func append_transfer(nodes:ExprNodes in A, result:ParseResult in R, operands:con
         val index_first <- syntax_first(nodes, result.used, indexed.index);
         # Bind ordinary arguments in receiver, value, selector order.
         append_argument(nodes, result, target_first, syntax_past(nodes, result.used, indexed.target),
-            no_node(), indexed.target, false, target_first);
+            no_node(), indexed.target, false, target_first, no_node());
         if (result.diagnostic != 0:UInt8) return;
-        append_argument(nodes, result, input_first, past, result.root, operands.input.index, false, input_first);
+        append_argument(nodes, result, input_first, past, result.root, operands.input.index, false, input_first, no_node());
         if (result.diagnostic != 0:UInt8) return;
         append_argument(nodes, result, index_first, syntax_past(nodes, result.used, indexed.index),
-            result.root, indexed.index, false, index_first);
+            result.root, indexed.index, false, index_first, no_node());
         if (result.diagnostic != 0:UInt8) return;
         arguments = make LinkTo { node <- make NodeId { revision <- result.revision; index <- result.root } };
         {}
@@ -3815,11 +3824,11 @@ func append_membership_call(nodes:ExprNodes in A, result:ParseResult in R,
     if (result.diagnostic != 0:UInt8) return;
     val callee <- result.root;
     append_argument(nodes, result, syntax_first(nodes, result.used, collection), end,
-        no_node(), collection, false, no_node());
+        no_node(), collection, false, no_node(), no_node());
     if (result.diagnostic != 0:UInt8) return;
     val first_argument <- result.root;
     append_argument(nodes, result, first, syntax_past(nodes, result.used, key),
-        first_argument, key, false, no_node());
+        first_argument, key, false, no_node(), no_node());
     if (result.diagnostic != 0:UInt8) return;
     val tail <- result.root;
     append_syntax_node(nodes, result, first, end, make Call {

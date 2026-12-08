@@ -312,9 +312,9 @@ static void report(const char *input, uint8_t status, const cod_booter_diagnosti
     else if (diagnostic->stage == 3 && diagnostic->code == 156)
         fputs(": error: generic product name requires type arguments\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 129)
-        fputs(": error: a variadic method must be the only method in its callable family\n", stderr);
+        fputs(": error: two distinct variadic methods in one callable family\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 130)
-        fputs(": error: executing a variadic method body is outside the supported compiler profile\n", stderr);
+        fputs(": error: variadic calls and bodies are outside the supported compiler profile\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 131)
         fputs(": error: checking conformance to a callable promise is outside the supported compiler profile\n", stderr);
     else if (diagnostic->stage == 3 && diagnostic->code == 132)

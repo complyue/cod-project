@@ -301,6 +301,13 @@ struct CheckedOperation {
   BuiltinOperation builtin = BuiltinOperation::none;
   std::string builtin_name; // Selected eager operation, independent of source spelling.
   std::vector<CheckedArgument> arguments;
+  struct ValuePackCall {
+    enum class TailOperand { value, array, forwarded, empty, abrupt };
+    size_t fixed_count;
+    Type element;
+    std::vector<TailOperand> tail;
+  };
+  std::shared_ptr<const ValuePackCall> value_pack_call;
   // Checked operand sources can differ from the children of the source call.
   std::optional<std::vector<const Expression *>> argument_sources;
   // When labels reorder the formals, evaluate these ordinals in written order.

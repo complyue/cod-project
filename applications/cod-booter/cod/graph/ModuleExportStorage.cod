@@ -70,8 +70,8 @@ export data ByteArrayFailures {
 
 export enum ExceptionSchema:UInt8 { OrdinarySchema, CheckedExceptionSchema, UncheckedExceptionSchema, }
 
-# Every membership header already identifies its defining source row. In
-# a variadic singleton it is also the identity of the sole implementation.
+# VariadicMethod records a variadic implementation in the defining family.
+# The family can also contain fixed methods.
 export enum FamilyMembership:UInt8 { UnprovedMembership, PromiseOnly, FixedMethods, VariadicMethod, }
 
 export data CallableObjectView =

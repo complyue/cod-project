@@ -14,7 +14,7 @@ using "ASCII" ASCII {
 };
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./../syntax/ParserStorage.cod" ArithmeticOperation { Addition };
-using "./../graph/ModuleExportStorage.cod" { arithmetic_family_interface, named_value_family_interface };
+using "./../graph/ModuleExportStorage.cod" { arithmetic_family_interface, named_value_family_interface, ordinary_value_family_interface };
 using "./../graph/ModuleExports.cod" { arithmetic_family_shape, named_value_family_shape, source_text_family_shape };
 using "./../graph/ModuleExports.cod" { lookup_failure_export, find_selected_literal_name };
 using "./../syntax/ParserStorage.cod" ExprPayload {
@@ -43,7 +43,7 @@ using "./../syntax/ParserStorage.cod" {
     inspect_case_receiver, direct_case_receiver, inspect_integer_case, IntegerCaseSites,
     CasePatternSyntax { NamedCaseMember, ConstructorCaseTarget, ReferenceCaseTarget, ValueCaseTarget, IntegerCaseTarget }
 };
-using "./../syntax/ParserStorage.cod" { ReadinessAssertionSites, inspect_ref_readiness_assertion, checked_ref_argument };
+using "./../syntax/ParserStorage.cod" { ReadinessAssertionSites, inspect_ref_readiness_assertion, checked_ref_argument, argument_expansion_at };
 using "./../syntax/ParserStorage.cod" DeclarationSyntax {
     OtherDeclaration, InvalidDeclaration, NominalRecord, NativeRecord, HandleTypeDeclaration, ArrayTypeDeclaration,
     EnumTypeDeclaration, AbstractTypeDeclaration, TypeSynonymDeclaration, NumericBrandDeclaration,
@@ -228,6 +228,7 @@ export data NameWorkSlot {
     arithmetic_method:UInt8,
     arithmetic_use:bool,
     selected_arithmetic:bool,
+    selected_value_pack:bool,
     integer_context:IntegerContext,
     numeric_defaults:UInt64,
     static_array_context:UInt64,
@@ -2193,6 +2194,10 @@ func resolve_list_items(source:const SourceBytes in S, nodes:const ExprNodes in 
             return;
         };
         bindings[item].scope <- state.scope_node;
+        if (kind == ArgumentSequence && !call_actuals && argument_expansion_at(nodes, item) != no_node()) {
+            reject_name(state, item, unsupported_variadic_body());
+            return
+        };
         if (defer_numerals) {
             mark_integer_context(nodes, work, entry.item, state.syntax_used, state.syntax_revision,
                 NumericChoiceContext:IntegerContext)
@@ -4830,7 +4835,9 @@ func resolve_expression(source:const SourceBytes in S, nodes:const ExprNodes in 
                                 (bindings[callee.index].kind == ordinary_selection() &&
                                  work[bindings[callee.index].declaration].selected_sum_argument_call != no_node()),
                             selected_arithmetic || numeric_pair,
-                            bindings[callee.index].kind == callable_binding())
+                            bindings[callee.index].kind == callable_binding() ||
+                                (bindings[callee.index].kind == ordinary_selection() && definition < state.syntax_used &&
+                                 work[definition].selected_value_pack))
                     }};
                     return;
                 };
@@ -5333,15 +5340,22 @@ export func readonly_sum_loan_parameter(interfaces:const ModuleInterfaces in I, 
 # Binding records the candidate signature. The argument plan checks each
 # construction against the corresponding formal after lexical binding.
 func selected_sum_argument_header(nodes:const ExprNodes in N, interfaces:const ModuleInterfaces in I,
-    published:UInt64, selected:const SelectedExport in E, used:UInt64, revision:UInt64, source_only:bool) -> UInt64
-    where {const owner N, const owner I, const owner E} {
+    published:UInt64, selected:const SelectedExport in E, used:UInt64, revision:UInt64, source_only:bool,
+    binding:NameWorkSlot in W) -> UInt64
+    where {const owner N, const owner I, const owner E, owner W} {
     val module <- selected.origin_module;
     val generic <- selected.kind == generic_callable_export();
     if ((!generic && (selected.kind != callable_export() || selected.shape != ordinary_callable_shape())) ||
-        selected.checked != 0:UInt8 || module == 0:UInt64 || module != selected.dependency_module)
+        module == 0:UInt64)
         return no_node();
     val head <- (find_interface(interfaces, published, module, selected.identity)):UInt64;
-    if (head == no_node() || !direct_source_using(nodes, selected.selection_site, used, revision)) return no_node();
+    if (head == no_node()) return no_node();
+    if (!generic && interfaces[head:InterfaceRow].interface_kind == ordinary_value_family_interface()) {
+        (binding.selected_value_pack <- interfaces[head:InterfaceRow].membership == (VariadicMethod:FamilyMembership)):void;
+        return no_node()
+    };
+    if (selected.checked != 0:UInt8 || module != selected.dependency_module ||
+        !direct_source_using(nodes, selected.selection_site, used, revision)) return no_node();
     if (generic) {
         return if (interfaces[head:InterfaceRow].interface_kind == generic_callable_interface()) { head } else { no_node() }
     };
@@ -5410,7 +5424,8 @@ func published_family_membership(interfaces:const ModuleInterfaces in I, publish
     val row <- (find_interface(interfaces, published, module, declaration)):UInt64;
     if (row == no_node()) return (UnprovedMembership:FamilyMembership);
     val interface_kind <- interfaces[row:InterfaceRow].interface_kind;
-    if (interface_kind != callable_binding() && interface_kind != array_length_family_interface())
+    if (interface_kind != callable_binding() && interface_kind != array_length_family_interface() &&
+        interface_kind != ordinary_value_family_interface())
         return (UnprovedMembership:FamilyMembership);
     if (interfaces[row:InterfaceRow].membership == (VariadicMethod:FamilyMembership) &&
         interfaces[row:InterfaceRow].native_function != no_node()) return (UnprovedMembership:FamilyMembership);
@@ -5766,18 +5781,15 @@ func register_callables(source:const SourceBytes in S, nodes:const ExprNodes in 
                             checked_selection_membership(selections, selected_used, work[found].module_selection,
                                 state.syntax_revision, interfaces, published)
                         } else { selected_family_membership(selected, family, interfaces, published) };
-                        if (inherited == (VariadicMethod:FamilyMembership) ||
-                            (variadic && inherited == (FixedMethods:FamilyMembership))) {
+                        if (variadic && inherited == (VariadicMethod:FamilyMembership)) {
                             reject_name(state, form, conflicting_variadic_family());
                             return
                         }
                     };
                     if (found != no_node() && bindings[found].kind == callable_binding()) {
                         family <- bindings[found].declaration;
-                        if (variadic_method_formal(nodes, state.syntax_revision, state.syntax_used,
-                            form) != no_node() ||
-                            variadic_method_formal(nodes, state.syntax_revision, state.syntax_used,
-                                family) != no_node()) {
+                        if (variadic && family_variadic_formal(nodes, work, family,
+                            state.syntax_revision, state.syntax_used) != no_node()) {
                             reject_name(state, form, conflicting_variadic_family());
                             return
                         }
@@ -5791,8 +5803,7 @@ func register_callables(source:const SourceBytes in S, nodes:const ExprNodes in 
                         };
                         inherited <- checked_selection_membership(selections, selected_used, candidate,
                             state.syntax_revision, interfaces, published);
-                        if (inherited == (VariadicMethod:FamilyMembership) ||
-                            (variadic && inherited == (FixedMethods:FamilyMembership))) {
+                        if (variadic && inherited == (VariadicMethod:FamilyMembership)) {
                             reject_name(state, form, conflicting_variadic_family());
                             return
                         };
@@ -7496,6 +7507,19 @@ func resolve_module_bodies(source:const SourceBytes in S, nodes:const ExprNodes 
     };
 }
 
+export func family_variadic_formal(nodes:const ExprNodes in N, work:const NameWork in W,
+    head:UInt64, revision:UInt64, used:UInt64) -> UInt64 where {const owner N, const owner W} {
+    val method <- head;
+    val suffix <- no_node();
+    for (unused in 0:UInt64 .. used) {
+        if (method >= used) return no_node();
+        suffix <- variadic_method_formal(nodes, revision, used, method);
+        if (suffix != no_node()) return suffix;
+        method <- work[method].next_method
+    };
+    return no_node()
+}
+
 export func first_module_variadic_formal(nodes:const ExprNodes in N, revision:UInt64, used:UInt64) -> UInt64
     where {const owner N} {
     ref declaration = make CallableSites { signature <- no_node(); body <- no_node(); function_form
@@ -7619,10 +7643,11 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
         work[at].selected_constructor <- selected[at:AstRow].constructor_selection != no_node();
         work[at].selected_arithmetic <- selected[at:AstRow].kind == callable_export() &&
             selected[at:AstRow].shape == arithmetic_family_shape();
+        work[at].selected_value_pack <- false;
         work[at].selected_sum_argument_call <- no_node();
         if (selected[at:AstRow].kind == callable_export() || selected[at:AstRow].kind == generic_callable_export()) {
             (work[at].selected_sum_argument_call <- selected_sum_argument_header(nodes, interfaces,
-                published, selected[at:AstRow], tree.used, tree.revision, declarations_only)):void
+                published, selected[at:AstRow], tree.used, tree.revision, declarations_only, work[at])):void
         } else {
             if ((work[at].module_kind == callable_export() || work[at].module_kind == generic_callable_export()) &&
                 project_checked_resource(selections, selected_used, work[at].module_selection,
@@ -7630,7 +7655,7 @@ export func resolve_module_names_recovering(source:const SourceBytes in S, nodes
                 work[at].selected_arithmetic <- candidate.kind == callable_export() &&
                     candidate.shape == arithmetic_family_shape();
                 (work[at].selected_sum_argument_call <- selected_sum_argument_header(nodes, interfaces,
-                    published, candidate, tree.used, tree.revision, declarations_only)):void
+                    published, candidate, tree.used, tree.revision, declarations_only, work[at])):void
             }
         };
         work[at].type_selection <- (NoTypeSelection:TypeAssertionSelection);

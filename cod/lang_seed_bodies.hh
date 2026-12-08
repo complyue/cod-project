@@ -493,7 +493,7 @@ class BodyExtraction {
   using BoundOperand = std::variant<const CheckedOperation *, size_t>;
   enum class OperandUse {
     expression, ordinary_argument, native_target, case_subject, bits_initializer,
-    array_view, raw_slot, reference_binding, discarded
+    array_view, pack_spread, raw_slot, reference_binding, discarded
   };
   struct ScalarOperands {
     std::array<BoundOperand, 2> inputs;
@@ -2651,6 +2651,15 @@ class BodyExtraction {
     }
 
     void bind_input(const Parameter &parameter, const Type &type) {
+      if (parameter.variadic) {
+        expect(method_ && supports_value_pack(*method_), parameter.at, "seed needs an independent UInt64 or Slice pack");
+        require_local_name(method_->input_owners(), parameter.at, parameter.name);
+        Type pack{Type::arguments};
+        pack.target = std::make_shared<Type>(type);
+        const auto input = add_input(declarations(), body_, parameter, pack, ArgumentMode::value, 0);
+        publish_local(parameter.at, parameter.name, input);
+        return;
+      }
       const auto declared_mode = argument_mode(parameter);
       const auto mode = readonly_selector_input(declarations(), parameter, declared_mode, type)
           ? ArgumentMode::value : declared_mode;
@@ -3936,6 +3945,132 @@ class BodyExtraction {
       return std::ranges::find(method.type_parameters, type.name) - method.type_parameters.begin();
     }
 
+    static bool variadic_method(const CheckedMethod &method) {
+      const auto parameters = method.input_parameters();
+      return !parameters.empty() && parameters.back().variadic;
+    }
+
+    bool supports_value_pack(const CheckedMethod &method) const {
+      if (!variadic_method(method) || method.parameters.empty()) return false;
+      const auto &element = method.parameters.back();
+      const bool slice = element.kind == Type::abstract_type && element.identity == declarations().selector_abstractions.slice;
+      return (element == Type::uint64 || slice) &&
+          !method.source->c_linkage && !method.scope_inputs && method.here.empty() &&
+          method.input_owners().empty() && method.type_parameters.empty() &&
+          method.result.type && method.result.mode == ResultMode::value &&
+          (*method.result.type == Type::void_type || scalar_type(*method.result.type)) &&
+          std::ranges::all_of(std::span(method.parameters).first(method.parameters.size() - 1), scalar_type) &&
+          std::ranges::all_of(method.input_parameters(), [](const auto &formal) {
+            return argument_mode(formal) == ArgumentMode::value && !formal.automatic_conversion &&
+                !formal.selects_caller_place() && !formal.not_init_ref;
+          });
+    }
+
+    CheckedOperation bind_value_pack_call(const Expression &expr, size_t method, bool deferred,
+                                          std::span<const CheckedOperation *const> prepared = {}) {
+      const auto &target = extraction_.method(method);
+      if (deferred || expr.has_here_body() || !supports_value_pack(target))
+        implementation_gap(expr.at, "this variadic call profile");
+      if (form_.kind == Form::Kind::function && target.source->kind != Form::Kind::function)
+        fail(expr.at, "a function cannot invoke a procedure");
+      using Operand = CheckedOperation::ValuePackCall::TailOperand;
+      CheckedOperation op;
+      auto plan = std::make_shared<CheckedOperation::ValuePackCall>();
+      plan->fixed_count = target.parameters.size() - 1;
+      plan->element = target.parameters.back();
+      op.value_pack_call = plan;
+      if (expr.children.size() < plan->fixed_count)
+        fail(expr.at, "variadic call is missing a fixed argument");
+      bool dynamic_count = false;
+      for (size_t i = 0; i < expr.children.size(); ++i) {
+        const auto &source = *expr.children[i];
+        if (source.kind == Kind::named_argument || source.checked_ref_argument)
+          implementation_gap(source.at, "a non-positional value-pack operand");
+        if (i < plan->fixed_count && source.spread)
+          fail(source.at, "a spread cannot supply a fixed argument");
+        const auto &type = target.parameters[std::min(i, plan->fixed_count)];
+        if (source.kind == Kind::empty_pack) {
+          op.arguments.push_back({ArgumentMode::value, Type::void_type});
+          plan->tail.push_back(Operand::empty);
+          continue;
+        }
+        if (source.spread) {
+          const auto &actual = extract(source, false, false, OperandUse::pack_spread);
+          op.arguments.push_back({ArgumentMode::value, actual.type});
+          if (actual.type == Type::never) {
+            plan->tail.push_back(Operand::abrupt);
+            return abrupt_place(std::move(op));
+          }
+          if (actual.type.kind == Type::arguments) {
+            expect(*actual.type.target == type, source.at, "a forwarded pack needs the selected element type");
+            plan->tail.push_back(Operand::forwarded);
+          } else {
+            expect(type == Type::uint64, source.at, "seed needs a forwarded pack for this expanded Slice operand");
+            expect(actual.type.kind == Type::array && actual.view && !actual.mixed_view && !actual.nullable_view,
+                   source.at, "an expanded value-pack operand needs a readable UInt64 array or pack");
+            const auto &shape = declarations().arrays.at(actual.type.identity);
+            expect(shape.element == type && shape.storage == PlaceKind::value, source.at,
+                   "an expanded value-pack operand needs readable UInt64 elements");
+            plan->tail.push_back(Operand::array);
+          }
+          record_exception_departure(ExceptionCategory::invalid_capacity);
+          record_exception_departure(ExceptionCategory::out_of_memory);
+          dynamic_count = true;
+          continue;
+        }
+        const auto &actual = prepared.empty() ? ordinary_operand(source, OperandUse::ordinary_argument, &type)
+                                              : *prepared[i];
+        op.arguments.push_back({ArgumentMode::value, actual.type == Type::never ? actual.type : type});
+        if (i >= plan->fixed_count) plan->tail.push_back(Operand::value);
+        if (actual.type == Type::never) return abrupt_place(std::move(op));
+        if (declarations().selector_abstraction(type)) {
+          expect(actual.type == type || declarations().slice_value(actual.type), source.at,
+                 "the selected Slice pack needs a builtin slice or an ordinary Slice value");
+        } else takes_value(actual, type, source.at);
+        if (i >= plan->fixed_count && dynamic_count)
+          record_exception_departure(ExceptionCategory::invalid_capacity);
+      }
+      extraction_.require_callable_body(method, expr.at, false);
+      const auto callee = extraction_.demand_direct_body(method, expr.at, {});
+      BoundCall edge{&expr, callee, {}};
+      edge.replay = replay_inputs(expr.at);
+      body_.calls.push_back(std::move(edge));
+      op.callee = callee;
+      op.type = *target.result.type;
+      return op;
+    }
+
+    std::optional<size_t> value_pack_method(const CheckedFamily &family) const {
+      const auto selected = std::ranges::find_if(family.methods, [&](size_t id) {
+        return variadic_method(extraction_.method(id));
+      });
+      return selected == family.methods.end() ? std::nullopt : std::optional{*selected};
+    }
+
+    std::optional<size_t> direct_value_pack_method(const Expression &expr, const CheckedFamily &family) const {
+      const auto selected = value_pack_method(family);
+      const bool expanded = std::ranges::any_of(expr.children, [](const auto &operand) {
+        return written_argument(*operand).spread;
+      });
+      if (expanded && !selected)
+        fail(expr.at, "runtime argument expansion requires a variadic method");
+      if (!selected) return {};
+      const bool fixed_arity = std::ranges::any_of(family.methods, [&](size_t id) {
+        const auto &method = extraction_.method(id);
+        return !variadic_method(method) && method.parameters.size() == expr.children.size();
+      });
+      return expanded || !fixed_arity ? selected : std::nullopt;
+    }
+
+    static bool has_variadic_tail(const Declarations &declarations, const CheckedFamily &family, size_t written) {
+      return std::ranges::any_of(family.methods, [&](size_t id) {
+        const auto &method = declarations.method(id);
+        const auto inputs = method.input_parameters();
+        return method.here.empty() && !inputs.empty() && inputs.back().variadic &&
+            written >= inputs.size() - 1;
+      });
+    }
+
     static std::vector<size_t> overload_candidates(const Declarations &declarations, const Expression &expr,
                                                    const CheckedFamily &family, bool admits_mode_patterns = false) {
       for (const auto &operand : expr.children) {
@@ -3943,19 +4078,24 @@ class BodyExtraction {
         if (actual.kind == Kind::here_body)
           fail(actual.at, "seed needs a single selected declaration for this here literal");
       }
+      if (std::ranges::any_of(expr.children, [](const auto &operand) {
+            return written_argument(*operand).spread;
+          })) implementation_gap(expr.at, "runtime argument expansion in an ordinary call");
       expect(!expr.has_here_body() && std::ranges::none_of(expr.children, [](const auto &operand) {
-        return operand->spread || operand->kind == Kind::named_argument;
+        return operand->kind == Kind::named_argument;
       }), expr.at, "seed needs positional operands for an ordinary overload");
       const auto definition = [&](size_t id) -> const CheckedMethod & { return declarations.method(id); };
       std::vector<size_t> candidates;
       for (const auto id : family.methods) {
         const auto &method = definition(id);
-        expect(std::ranges::none_of(method.input_parameters(), &Parameter::variadic),
-               expr.at, "seed needs fixed ordinary overload inputs");
+        if (std::ranges::any_of(method.input_parameters(), &Parameter::variadic)) continue;
         if (method.here.empty() && method.parameters.size() == expr.children.size()) candidates.push_back(id);
       }
-      if (candidates.empty())
+      if (candidates.empty()) {
+        if (has_variadic_tail(declarations, family, expr.children.size()))
+          implementation_gap(expr.at, "binding an ordinary variadic call");
         fail(expr.at, "no method with the written arity for " + overload_name(expr, definition(family.methods.front())));
+      }
       if (!(admits_mode_patterns &&
             (uses_mode_receiver_matching(declarations, candidates) ||
              std::ranges::all_of(candidates, [&](size_t id) { return scalar_generic_overload(definition(id)); }))))
@@ -4306,7 +4446,9 @@ class BodyExtraction {
         runtime_mirrored |= runtime;
         return false;
       });
-      if (candidates.empty())
+      const auto variadic_fallback = has_variadic_tail(extraction_.declarations_, family, expr.children.size())
+          ? value_pack_method(family) : std::nullopt;
+      if (candidates.empty() && !variadic_fallback)
         fail(expr.at, "no applicable method for " + overload_name(expr, extraction_.method(family.methods.front())));
       if (runtime_mirrored) {
         if (!numerals.empty() || !literal_arrays.empty())
@@ -4328,7 +4470,7 @@ class BodyExtraction {
       const auto rank = [&] {
         return rank_overload(extraction_.declarations_, expr, family.methods.front(), candidates, types,
                              numerals.empty() ? nullptr : &numerals,
-                             literal_arrays.empty() ? nullptr : &literal_arrays);
+                             literal_arrays.empty() ? nullptr : &literal_arrays, variadic_fallback);
       };
       if (axis) types[*axis] = {Type::abstract_type, "Range", selectors.range};
       const auto selected = rank();
@@ -4338,6 +4480,8 @@ class BodyExtraction {
         const auto slice = rank();
         if (slice != selected) {
           const auto &alternative = extraction_.method(slice);
+          if (variadic_method(method) || variadic_method(alternative))
+            implementation_gap(expr.at, "dispatch between fixed and variadic methods from a forwarded selector");
           const auto independent = [&](const CheckedMethod &target) {
             return !target.source->c_linkage && target.here.empty() && target.input_owners().empty() &&
                 target.type_parameters.empty() && target.result.type && target.result.mode == ResultMode::value &&
@@ -4355,8 +4499,13 @@ class BodyExtraction {
           dispatch = SelectorOverload{*axis, slice};
         }
       }
-      for (const auto &[i, numeral] : numerals)
-        operands[i] = &remember(*expr.children[i], prepared_numeral(*expr.children[i], numeral, method.parameters[i]));
+      const bool packs = variadic_method(method);
+      if (packs && !literal_arrays.empty())
+        fail(expr.children[literal_arrays.begin()->first]->at, "an unexpanded array cannot supply a scalar pack operand");
+      for (const auto &[i, numeral] : numerals) {
+        const auto ordinal = packs ? std::min(i, method.parameters.size() - 1) : i;
+        operands[i] = &remember(*expr.children[i], prepared_numeral(*expr.children[i], numeral, method.parameters[ordinal]));
+      }
       for (const auto &[i, input] : literal_arrays)
         operands[i] = &remember_static_array(*expr.children[i], input, method.parameters[i]);
       return selected;
@@ -4365,7 +4514,8 @@ class BodyExtraction {
     static size_t rank_overload(const Declarations &declarations, const Expression &expr, size_t first_in_family,
                                 std::vector<size_t> candidates, std::span<const Type> types,
                                 const CallNumerals *numerals = nullptr,
-                                const std::map<size_t, StaticArrayInputs> *arrays = nullptr) {
+                                const std::map<size_t, StaticArrayInputs> *arrays = nullptr,
+                                std::optional<size_t> variadic_fallback = {}) {
       const auto definition = [&](size_t id) -> const CheckedMethod & { return declarations.method(id); };
       const auto call_name = [&] { return overload_name(expr, definition(first_in_family)); };
       const auto &program = declarations.declarations_;
@@ -4382,7 +4532,10 @@ class BodyExtraction {
       std::erase_if(candidates, [&](size_t id) {
         return !matches_fixed_inputs(program, definition(id), types, true, &expr, numerals, arrays);
       });
-      if (candidates.empty()) fail(expr.at, "no applicable method for " + call_name());
+      if (candidates.empty()) {
+        if (variadic_fallback) return *variadic_fallback;
+        fail(expr.at, "no applicable method for " + call_name());
+      }
       const auto &first = definition(candidates.front());
       // A scalar sum constructor's owner comes from the make destination,
       // independently of the explicit operands used to select the overload.
@@ -4470,6 +4623,11 @@ class BodyExtraction {
 
     static std::vector<const Expression *> bind_ordinary_actuals(const Expression &expr, const CheckedMethod &method,
                                                                   CheckedOperation &operation) {
+      if (std::ranges::any_of(expr.children, [](const auto &actual) {
+            return written_argument(*actual).spread;
+          })) implementation_gap(expr.at, "runtime argument expansion in an ordinary call");
+      if (!method.input_parameters().empty() && method.input_parameters().back().variadic)
+        implementation_gap(expr.at, "binding an ordinary variadic call");
       if (!method.here.empty() || std::ranges::any_of(expr.children, [](const auto &actual) {
             return actual->kind == Kind::named_argument;
           })) return bind_named_actuals(expr, method, operation);
@@ -5212,6 +5370,10 @@ class BodyExtraction {
           return bind_selector_field_call(expr, *selected, *place);
         }
       }
+      if (!operator_method && !prepared_first) {
+        if (const auto pack = direct_value_pack_method(expr, *selected))
+          return bind_value_pack_call(expr, *pack, deferred || region_receiver);
+      }
       std::optional<SelectorOverload> selector_overload;
       std::vector<size_t> mirrored_entries;
       bool selected_nominal_receiver = false;
@@ -5224,6 +5386,8 @@ class BodyExtraction {
           selected->methods.size() == 1 && !has_mirrored_inputs ? selected->methods.front() :
           expr.has_here_body() ? select_supplied_overload(expr, *selected, operands) :
           select_overload(expr, *selected, operands, prepared_first, op, selector_overload, selected_nominal_receiver, mirrored_entries);
+      if (variadic_method(extraction_.method(method_id)) && !operands.empty())
+        return bind_value_pack_call(expr, method_id, deferred || region_receiver || prepared_first, operands);
       if (selector_overload && (deferred || region_receiver || expr.has_here_body()))
         implementation_gap(expr.at, "a non-immediate selector dispatch");
       const auto &definition = extraction_.method(method_id);
@@ -7430,6 +7594,9 @@ class BodyExtraction {
     }
 
     static void require_readiness(const CheckedOperation &operation, OperandUse use, const Location &at) {
+      if (operation.type.kind == Type::arguments)
+        expect(use == OperandUse::array_view || use == OperandUse::pack_spread,
+               at, "use a pack through indexing or written expansion");
       if (operation.type == Type::never || use == OperandUse::reference_binding || use == OperandUse::discarded) return;
       if (operation.readiness == PayloadReadiness::raw_elements)
         expect(use == OperandUse::array_view, at, "seed needs a local view of an array with raw elements");
@@ -7440,7 +7607,9 @@ class BodyExtraction {
     static CheckedOperation finish_index_operand(const CheckedProgram &program, const Expression &expr,
                                                  CheckedOperation place, const CheckedOperation &value) {
       if (value.type == Type::never) return abrupt_place(std::move(place));
-      takes_value(value, program.arrays.at(place.operand_type.identity).index, expr.children[1]->at);
+      const auto index = place.operand_type.kind == Type::arguments ? Type{Type::uint64}
+          : program.arrays.at(place.operand_type.identity).index;
+      takes_value(value, index, expr.children.back()->at);
       return place;
     }
 
@@ -7464,7 +7633,8 @@ class BodyExtraction {
     }
 
     static bool selects_free_indexed_operation(const CheckedOperation *receiver) {
-      return receiver && receiver->type != Type::never && receiver->type.kind != Type::array;
+      return receiver && receiver->type != Type::never && receiver->type.kind != Type::array &&
+          receiver->type.kind != Type::arguments;
     }
 
     IndexedPlace bind_indexed_place(const Expression &expr, std::vector<OperandRecipe> *recipes = nullptr,
@@ -7481,11 +7651,19 @@ class BodyExtraction {
       const bool rebind = writing && expr.text == "[]=";
       if (writing) op.builtin = rebind ? BuiltinOperation::array_rebind : BuiltinOperation::array_transfer;
       if (array.type == Type::never) return {abrupt_place(std::move(op)), {}};
-      expect(array.view && array.type.kind == Type::array, expr.at, "indexing requires an array view");
-      const auto &shape = declarations().arrays.at(array.type.identity);
+      const bool pack = array.type.kind == Type::arguments;
+      expect(array.view && (array.type.kind == Type::array || pack), expr.at, "indexing requires an array or pack");
+      if (pack) {
+        expect(!rebind, expr.at, "a value-pack element has no reference slot");
+        if (writing && *array.type.target != Type::uint64)
+          implementation_gap(expr.at, "indexed replacement in a Slice pack");
+      }
+      const CheckedArray pack_layout{nullptr, Type::uint64, pack ? *array.type.target : Type{Type::void_type}};
+      const auto &shape = pack ? pack_layout : declarations().arrays.at(array.type.identity);
       op.type = shape.element;
       op.operand_type = array.type;
-      op.view = op.indexed_target = true;
+      op.view = !pack;
+      op.indexed_target = true;
       op.discarded_view = !scalar_type(op.type) && op.type != Type::exception;
       op.owners = array.owners;
       op.regional_storage = array.owners.size() == 1 &&
@@ -13213,7 +13391,7 @@ class BodyExtraction {
     }
 
     static void require_executable_expression(const Expression &expr, OperandUse use = OperandUse::expression) {
-      expect((!expr.checked_ref_argument || use == OperandUse::ordinary_argument) && !expr.spread &&
+      expect((!expr.checked_ref_argument || use == OperandUse::ordinary_argument) && (!expr.spread || use == OperandUse::pack_spread) &&
              (expr.definition ? expr.kind == Kind::callable || expr.kind == Kind::effect ||
                                  expr.kind == Kind::procedure_effect : expr.kind != Kind::callable) &&
              (!expr.receiving || expr.kind == Kind::block),

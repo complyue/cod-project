@@ -135,11 +135,11 @@ class ModuleBinder {
 
   void check_variadic_family_member(std::span<const size_t> members, const CheckedMethod &addition,
                                     const Location &at) const {
+    if (!variadic(addition)) return;
     for (const auto member : members) {
       const auto &existing = program_.methods[member];
-      if (existing.definition == addition.definition) continue;
-      if (variadic(existing) || variadic(addition))
-        fail(at, "a variadic method must be the only method in its callable family; conflicts with " +
+      if (existing.definition != addition.definition && variadic(existing))
+        fail(at, "two distinct variadic methods in one callable family; conflicts with " +
             location_text(existing.source->at));
     }
   }
@@ -630,7 +630,7 @@ class ModuleBinder {
   }
 
   bool same_declared_signature(const CheckedMethod &a, const CheckedMethod &b) const {
-    return implies(a, b) && implies(b, a) && same_here_signature(a, b) &&
+    return variadic(a) == variadic(b) && implies(a, b) && implies(b, a) && same_here_signature(a, b) &&
         same_access(a, b) && implies_owners(a, b) && implies_owners(b, a) &&
         std::ranges::equal(a.input_parameters(), b.input_parameters(), [](const auto &left, const auto &right) {
           return left.owner.empty() == right.owner.empty();
@@ -2568,7 +2568,8 @@ class ModuleBinder {
         const auto &definition = program_.methods[other];
         if (!prepared.type_bounds.empty() || !definition.type_bounds.empty())
           implementation_gap(form->at, "overload selection with bounded type parameters");
-        if (implies(prepared, definition) && implies(definition, prepared) && same_here_signature(prepared, definition)) {
+        if (variadic(prepared) == variadic(definition) &&
+            implies(prepared, definition) && implies(definition, prepared) && same_here_signature(prepared, definition)) {
           const auto inputs = prepared.input_parameters();
           for (size_t p = 0; p < inputs.size(); ++p) {
             if (inputs[p].owner.empty() != definition.input_parameters()[p].owner.empty())

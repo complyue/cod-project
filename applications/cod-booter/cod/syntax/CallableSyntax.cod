@@ -1,16 +1,16 @@
 using "ASCII" ASCII {
-    LEFT_PAREN, RIGHT_PAREN, COMMA, MINUS, PERIOD, COLON, SEMICOLON, GREATER_THAN, LEFT_BRACE,
+    LEFT_PAREN, RIGHT_PAREN, COMMA, MINUS, COLON, SEMICOLON, GREATER_THAN, LEFT_BRACE,
     RIGHT_BRACE, LESS_THAN, UNDERSCORE
 };
 using "./Lexer.cod" {
     const_word, exception_word, func_word, handle_word, here_word, identifier, init_word, in_word, not_word, own_word, owner_word,
     ptr_word, raw_word, ref_word, region_word, reserved_lexical_binder, reserved_module_name, throws_word, val_word, var_word,
-    where_word, within_word, punctuation, bottom_token,
+    where_word, within_word, bottom_token,
 };
 using "./ParserInput.cod" {
     ParseResult, append_syntax_node, append_qualified_type, exception_binder_width, parse_symbol,
     expected_name, expected_type, parse_binding_name,
-    parse_identifier, parse_named_type, parse_module_name, parse_resource_name, punct_at, punct_pair_at,
+    parse_identifier, parse_named_type, parse_module_name, parse_resource_name, ellipsis_at, punct_at, punct_pair_at,
     parse_structural_owner_constraint, read_element_modes, closing_token,
     starts_mirrored_slice_pattern, parse_mirrored_slice_pattern, unsupported_case_pattern,
 };
@@ -50,14 +50,6 @@ func direct_place_head(source:const SourceBytes in S, tokens:const Tokens in T, 
     where {const owner S, const owner T} {
     return at + 2:UInt64 < past && val_word(source, tokens[at]) && var_word(source, tokens[at + 1:UInt64]) &&
         punct_at(source, tokens, at + 2:UInt64, past) != COLON;
-}
-
-func ellipsis_at(source:const SourceBytes in S, tokens:const Tokens in T, at:UInt64, past:UInt64)
-    -> bool where {const owner S, const owner T} {
-    if (at >= past || tokens[at].kind != punctuation()) return false;
-    val first <- tokens[at].first;
-    return tokens[at].past - first == 3:UInt64 && source[first] == PERIOD &&
-        source[first + 1:UInt64] == PERIOD && source[first + 2:UInt64] == PERIOD
 }
 
 # Formal parameters link to their preceding parameter and retain the typed name.

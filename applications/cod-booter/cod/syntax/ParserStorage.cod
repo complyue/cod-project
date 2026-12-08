@@ -197,7 +197,7 @@ export data ExprPayload =
     | GroupedModuleMethods { tail:NodeId, }
     | CProviderDeclaration { header:NodeId, function_form:bool, }
     | CEntryDefinition { header:NodeId, body:NodeId, function_form:bool, }
-    | ArgumentItem { previous:NodeLink, operand:NodeId, checked_ref:bool, selection_at:UInt64, }
+    | ArgumentItem { previous:NodeLink, operand:NodeId, checked_ref:bool, selection_at:UInt64, expansion_at:UInt64, }
     | NamedArgument { operand:NodeLink, label:NodeId, arrow:UInt64, }
     | SymbolReference {}
     | SymbolicInvocation { callee:NodeId, arguments:NodeLink, replay:bool, }
@@ -915,6 +915,17 @@ export func checked_ref_argument(nodes:const ExprNodes in N, argument:UInt64) ->
         };
     };
 }
+export func argument_expansion_at(nodes:const ExprNodes in N, argument:UInt64) -> UInt64 where {const owner N} {
+    if (argument >= nodes.size) return no_node();
+    return case nodes[argument:AstRow] of {
+        Occupied { val syntax <- node, } -> case syntax.payload of {
+            ArgumentItem { val expansion <- expansion_at, } -> expansion;
+            _ -> no_node()
+        };
+        Vacant -> no_node()
+    }
+}
+
 export func throw_node() -> UInt8 { return 19:UInt8; }
 export func return_node() -> UInt8 { return 25:UInt8; }
 export func result_clause_node() -> UInt8 { return 37:UInt8; }
