@@ -53,3 +53,5 @@ export proc "C" archive_count(request:UInt64) -> UInt64 {
 }
 
 default (32 -> ptr_bits)
+default (67108864 -> graph_capacity)
+default (4096 -> string_table_cap)
