@@ -1043,6 +1043,10 @@ An ordinary fixed call with a completed aggregate-loan signature can use the sam
 
 The parser can pass a writable inline state field to an imported method and name resolution can forward a readonly case binding. Both calls check the selected place against the defining formal. A local native call with an ordered checked signature can also defer a computed scalar to ordinary operand checking. The diagnostic writer uses this for column arithmetic. The staged native call supplies the expected scalar type and retains checks on the other arguments.
 
+The same source route can pass a readonly inline record field and can prepare a computed scalar for an imported C function whose checked signature takes only independent values. The integer literal checker uses that route to pass a computed UInt8 width to its native conversion. Ordinary case preparation reads the defining sum or enum identity from the selected independent result. It checks the actual operands before admitting the call.
+
+When a defining body has established its exits, publish those facts with the checked source interface. The C type-name writer uses the bounds exit from its selected module lookup, while the named-array helpers carry the memory and capacity failures their operations can raise. A closed named member formal retains the defining type term so its caller can check the actual member and owner.
+
 ### Checking a constructing throw in the path wrapper
 
 The production provider input imports `NativeSource.cod`. Its ordinary `path_key` procedure declares `throws PathNotReadyException`. An unready path executes `throw PathNotReadyException { status <- 1u64; };` before the native loan or its callback. Check this ordinary body even when the command only requests provider declarations. [Constructing throw](../../../design/ExceptionControl.md#exception-construction-throw-and-rethrow) · [Owning catch bindings](../../../design/ExceptionControl.md#exception-declarations-and-catch-bindings)

@@ -81,7 +81,7 @@ using "./../syntax/ParserStorage.cod" ExprPayload { HereSupply, NamedArgument };
 using "./../syntax/ParserStorage.cod" AstSlot { Vacant, Occupied };
 using "./../syntax/ParserStorage.cod" ExprPayload {
     IntegerLiteral, BooleanLiteral, BindSymbolEffect, InstallSymbolEffect, ScopedProcedureDefinition, ArrayDefinition, NameReference,
-    ComparisonExpression, Conjunction, Disjunction, Negation, Conditional, ArithmeticExpression
+    ComparisonExpression, Conjunction, Disjunction, Negation, Conditional, ArithmeticExpression, CaseExpression
 };
 using "./../syntax/ParserStorage.cod" NameSyntax { OrdinaryName, SymbolicName };
 using "./../syntax/ParserStorage.cod" ModuleSelectionMode { UseResource, ImportResource, ReexportResource };
@@ -3536,6 +3536,7 @@ func scalar_return_body(nodes:const ExprNodes in N, body:UInt64, used:UInt64, re
             Occupied { val syntax <- node, } -> case syntax.payload of {
                 Conditional -> true;
                 ArithmeticExpression -> true;
+                CaseExpression -> true;
                 _ -> false
             };
             Vacant -> false
