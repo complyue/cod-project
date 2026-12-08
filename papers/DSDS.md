@@ -2,11 +2,15 @@
 
 *Working paper, draft 5. The proposed server interface and DML service are research directions. The [application guide](../docs/BuildingADatabaseServiceInCoD.md) works through the reservation. [Design authority and scope](../design/DesignAuthorityRegistry.md#d-dbmr-service-research).*
 
+## Abstract
+
+Can one typed representation support direct access to persistent data and a data manipulation language (DML) composed in CoD? A disk-backed memory region (DBMR) preserves a graph and its access paths across mappings. A client can also represent a DML request as a typed program over a vocabulary the server implements. We examine which guarantees follow from the representation and which require an execution contract. Relative references preserve graph structure within an opened revision. Transaction boundaries, retry behavior and the consistency of later observations each need an explicit service rule. The proposed interface gives a basis for comparing implementation and maintenance costs at equal consistency and recovery guarantees.
+
+## Publish the access paths with the data
+
 Two orders arrive for an edition that requires plates A and B and a foldout F. The warehouse has one F left. Both clerks should be able to consult the same large catalog. At most one can receive a confirmed reservation. Tomorrow a bibliographer might correct the catalog. The warehouse must still explain what yesterday's customer reserved.
 
 Can a domain team meet these requirements with one set of CoD types, direct access to indexed data and a data manipulation language (DML) composed in CoD? The hypothesis is that this combination can lower the cost of building **and owning** domain-specific database solutions. The team gets to choose what travels together, what commits together and which observations may lag. Its choices still need a database contract and evidence.
-
-## Publish the access paths with the data
 
 A disk-backed memory region (DBMR) keeps structured data accessible in memory when reopened. Different database products can use this storage technique. In this service, the catalog is one DBMR image containing a typed directed graph admitting cycles (DCG). Give the catalog a B+ tree keyed by edition. A leaf points to E42, whose ordered constituent occurrences point to canonical sheet records. If a plate occurs twice, two occurrences point to the same plate. Deduplicating those pointers would give a wrong picking list. A reverse index from a sheet to its occurrences answers a different question for editors reviewing a correction. Check each index against the underlying facts, including order and multiplicity. A well-typed pointer can still lead to the wrong sheet. [Shared facsimile catalog](AlgebraicEffectsIsAllYouNeed.md#shared-ontology-packages-and-dbmr-databases)
 
@@ -45,3 +49,9 @@ The domain contract gives each supplier the same acceptance case. Two processes 
 ObjectStore studied direct programmatic access to persistent objects. GRainDB studied predefined join paths, including when sequential scans outperform traversal. Compare equivalent answers against an indexed relational implementation using the same transaction and recovery promises. Measure cold validation and opening, first and repeated lookups, commit latency, bytes written and recovery time. Count schema migrations, adapters, server changes and operational work when adding a second ontology or a DML projection. Compare in-house and externally maintained components at the same promised service level. For one deployment, count its own engineering, package or support fees, integration, upgrades, acceptance tests and incident handling. For a study across deployments, account for shared provider engineering once and report how many adopters reuse it. Apply the same accounting boundary to the relational baseline. [ObjectStore](https://cs.stanford.edu/people/chrismre/cs345/rl/lamb91.pdf) · [GRainDB](https://www.vldb.org/pvldb/vol15/p1011-jin.pdf)
 
 Acceptance starts with two competing processes, a lost reply after commit, a lagging display that catches up, and a historical receipt still interpretable after a catalog correction. If the catalog gains a missing sheet K tomorrow, opening yesterday’s pinned revision must still explain the original A/F/B receipt. The advanced interface, crash-recovery algorithms and comparative measurements of technical debt and operating cost remain future work.
+
+## Conclusion
+
+A shared type vocabulary can connect persistent traversal, construction of a DML program and interpretation of its result. An owner identifies the lifetime of a borrowed record, and the interpreter can check that it supports the request before its first write. Once execution begins, a different contract determines which effects become durable together. In particular, repeating a well-typed request after a lost reply can apply the operation twice unless the service identifies the earlier commit.
+
+A database library can expose direct reads and programmable updates while specifying isolation, recovery and observation guarantees for each operation. Whether this reduces the cost of owning a database requires a comparison under those same guarantees.

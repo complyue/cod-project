@@ -1,12 +1,12 @@
 # CoD working papers
 
-These papers accompany the long-term design of CoD. Each begins with a programming decision
-someone has to make: how a domain team builds a language its users can program visually, which allocations should retire together,
-how to stop an inventory search, which state belongs to a completed fuel sale, or which tile flags to publish. The worked examples let a
-reader compare possible language and library designs on paper. The [design registry](../design/DesignAuthorityRegistry.md)
-records settled language contracts; the [design topics](../docs/DesignTopics.md) track decisions
-still open.
-For paper terminology such as DCG, DBMR and HLVM, see the [shared CoD glossary](../docs/CoDGlossary.md#regions-and-graphs).
+These working papers investigate the design of CoD. The table pairs each language question with a case that distinguishes alternative answers. The [design registry](../design/DesignAuthorityRegistry.md) records settled language contracts, and the [design topics](../docs/DesignTopics.md) track open decisions. Terms such as DCG, DBMR and HLVM appear in the [CoD glossary](../docs/CoDGlossary.md#regions-and-graphs).
+
+## Writing abstracts and conclusions
+
+Every paper’s abstract and conclusion must address its programming-language question. In the abstract, state the question, the proposed answer and what the paper shows. In the conclusion, say which language guarantee or design choice follows from the argument, under what conditions it holds, and what remains open. Use a business example in either section only when a particular observation supplies evidence for that claim. Develop the business problem and its worked examples in the body.
+
+## Papers
 
 | Paper | Design question | Case that separates the alternatives |
 | --- | --- | --- |

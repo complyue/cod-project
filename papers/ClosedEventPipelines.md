@@ -4,16 +4,7 @@
 
 ## Abstract
 
-A booking service reaches the first affordable seat while its route and seat cursors are open. A normal reply of `false` ends this route's seat traversal and lets the next route open. A nonlocal `return` from the receiving body exits the booking procedure through both cursor cleanups.
-What should a higher-kinded transformer signature tell a library author who wants to reuse that
-search with a different inventory source? We compare two choices. One abstracts over the family
-that carries the offered items. The other makes the source's normal feedback visible in that
-family. Both can type the composition of route expansion and price filtering. Only the second
-exposes the difference between a route that expects void feedback and a seat source that expects a
-Boolean. Even a correctly typed filter can answer the seat source incorrectly or open a cursor it
-never needs. We derive the missing behavioral obligations from explicit CoD loops and trace which
-ones a future type language could check at an adapter boundary. An open fare policy then lets
-the application change both the route source and the terminal without rewriting either stage. Building on the [retention paper](ComposingAcrossLifetimes.md#what-agreement-during-a-drive-means), we use a delayed audit to locate the boundary of a closed event pipeline. This is the closed-pipeline contribution to [Event Processing Systems](../design/EventProcessingSystems.md).
+Which parts of a synchronous traversal belong in the type of a pipeline stage? We compare two higher-kinded signatures. One abstracts over the family that carries the items. The other also exposes the reply expected by the producer for each offer. The latter lets a checker distinguish a traversal that requires Boolean feedback from one that expects none. Both signatures leave behavioral choices to the stage implementation, including what reply to give for a filtered item. We compare factored stages with explicit loops, observing each offer, its reply, nonlocal return and cleanup. The comparison identifies the guarantees a caller needs to substitute one implementation for another, and the point at which asynchronous delivery ends the synchronous protocol.
 
 ## Two ways to type a transformer
 
@@ -417,3 +408,9 @@ family admitted as `F`. Candidate B moves the normal reply obligation into the t
 connection and leaves the stage's interpretation of that reply to the library. A proposal for
 more expressive types can be judged by which pair of filters, caps or merges it can distinguish
 and what the caller can consequently rely on.
+
+## Conclusion
+
+A reply type belongs in the stage interface when a producer uses the reply to decide whether to offer another item. Making that type explicit lets an adapter reject an incompatible connection. Two well-typed filters can still send different Boolean replies for a rejected item. Equivalence therefore requires agreement on the reply reaching each active offer, the destination of any outward exit and the order of cleanup. Equal output sequences alone do not establish it.
+
+The synchronous interface has a precise endpoint. Once an offer is admitted for later processing and its supplier returns, the later consumer needs a new delivery protocol. A higher-kinded signature can describe both endpoints while keeping their distinct control obligations visible.

@@ -7,26 +7,7 @@
 
 ## Abstract
 
-CoD’s first production HLVM workload is its own parser. A grammar builder writes an external `cod.grammar` image for the installed `pcl.cod` parsing library. This provides an independent writer and reader before we ask two domain teams to build different languages. A fulfillment team wants its planners to write routing policies. A publishing team wants
-its editors to write release policies. Each application author should be able to build a
-domain-specific High Level Virtual Machine (HLVM) in CoD, choose its instructions and
-effects, and offer business users a **Domain Specific Graphical Programming Language**
-for that machine. A planner can draw a warehouse fallback, ask an AI assistant to change
-one route, and inspect the resulting reservations. An editor can put an approval step
-before publication and preview which edition would be released. The editor’s published
-workflow can change which approvals an already installed release service requests.
-
-The programs are typed directed graphs admitting cycles (DCGs), stored in relocatable
-regions. An instruction is a functor in the C++ sense: a data object with a call
-operation. Its operands and regional edges travel with the program. Its domain-defined
-method executes in a compatible machine and can request effects supplied by the current
-environment. This separation lets many teams define Software Defined HLVMs on shared CoD
-infrastructure. Their authors can publish common ontology types in a CoD package, consult
-one large, rarely revised ontology through shared read-only DBMR opens, and retain types
-and operational databases specific to each domain. The
-research question is what each new DSL costs its *language author* to
-build, what it costs a *domain user* to author and safely revise one business program, and
-how that program performs. We derive example traces and give separate tests for all three.
+Can a library define a programming language whose programs can be edited as graphs and run by an independently built interpreter? We propose software-defined high-level virtual machines in CoD. A program is a typed, relocatable graph. Each instruction has operands, a call operation and a contract for the effects it can request from the execution environment. The language author defines the instruction vocabulary and the meaning of its connections. A compatible reader can then execute new combinations of those instructions. Recursive parsing provides a bounded demonstration of this deployment model. Editing adds an observable requirement even when two programs agree on the output of a run. A later edit must still reach the intended shared instruction. The paper separates these semantic conditions from the empirical questions of authoring cost and execution performance.
 
 ## The CoD parser as an application of the parsing HLVM
 
@@ -545,8 +526,6 @@ CoD's confirmed DBMR publication contract installs a complete new image only whe
 
 <a id="8-related-work-and-the-scope-of-the-claim"></a>
 <a id="where-the-proposal-can-fail"></a>
-<a id="conclusion"></a>
-
 ### How an editor could pass the wrong test
 
 A candidate that redirects the urgent edge as well can appear correct in a retail-only
@@ -559,3 +538,9 @@ Hyper-code previously explored explicit links across persistent program source, 
 execution. The authoring question here is whether ordinary CoD graph transformations
 and bounded visual review retain that precision as new domain vocabularies are added.
 [Zirintsis, Kirby and Morrison, *Hyper-code revisited*](https://research-portal.st-andrews.ac.uk/en/publications/hyper-code-revisited-unifying-program-source-executable-and-data/)
+
+## Conclusion
+
+A domain language can ship a new program as data when its interpreter already gives meaning to the instructions and their typed connections. Compatibility therefore includes the interpretation of each required operation. An image-local type index can direct the reader to that interpretation. The reader must also accept previously unseen combinations of supported instructions. The recursive grammar experiment exercises this distinction for a small vocabulary.
+
+Preserving a program across edits requires a second observation. Two graphs can generate the same effect trace today yet differ when an editor changes a node shared by two entries. A program representation intended for editing must preserve that sharing as well as execution behavior. These results identify what a software-defined virtual machine owes its authors. The cost of creating a new language, maintaining its editor and executing its programs still needs comparative measurement.

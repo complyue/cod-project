@@ -145,6 +145,7 @@ Use **function value** for `func …` and **functor value** for receiver-bound `
 
 ## Documentation and repository hygiene
 
+- For working papers, apply the [rule for abstracts and conclusions](papers/README.md#writing-abstracts-and-conclusions). Both sections must address the programming-language question.
 - Keep the primary worktree checked out on `main` at all times. Use named linked worktrees for other branches and Git revision queries for read-only inspection. Check the primary branch during worktree hygiene and handoff.
 - Keep generated binary outputs out of Git, including executables, libraries, object files, bitcode, binary images and packaged builds. Write them to ignored build or scratch locations and use the release distribution channel for release binaries. Review staged files before committing.
 - Close out external worklogs once their required evidence is recorded in `CHANGELOG.md` on `main`. Verify that active consumers and unique work are accounted for, then promptly remove the completed logs and disposable outputs. Check overdue closeouts during hygiene. Keep build tools with a continuing consumer in a dedicated root outside the repository and worklogs, with only a brief source repo and full commit hash for provenance.

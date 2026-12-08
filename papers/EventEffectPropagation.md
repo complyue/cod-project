@@ -6,7 +6,7 @@
 
 ## Abstract
 
-A monitoring team can specify when a pump alarm takes effect. A maintenance team can specify what an alarm means for its work. How can the teams compose those rules when the monitor was written before the maintenance application existed? We study a vocabulary in which a domain rule can offer a named event to a typed, open sink. The application connecting the rules supplies the interpretation of that offer. A pump monitor and a fuel-sale controller expose the obligations behind this vocabulary. Routing determines which site can raise an alarm. Progress determines when the rule can decide. The grouping of events into a local frame determines which price goes on a receipt. We use the [composition paper](ComposingAcrossLifetimes.md#two-tests-beyond-fare-search) to distinguish a reusable rule from the live callback, state and delivery evidence required for a particular interpretation. This is the open-network study for [Event Processing Systems](../design/EventProcessingSystems.md).
+How can separately authored event rules compose when a producer cannot know what its consumer will do? We study typed event sinks whose interpretation is installed by the application. Within a synchronous invocation, a lexical operation identity and a dynamic binding determine which handler receives an offer. A queue crossing separates that invocation from delivery. Using paired histories, we derive conditions for an explicit destination and a dynamically selected destination to produce equivalent observations. They must preserve the destination selected at admission and agree on which inputs have arrived before a result becomes final. A reactive network adds a further choice of which values belong to the same logical frame. These conditions locate the boundary between effect typing and the temporal semantics of an event library.
 
 ## From a pump alarm to an inspection request
 
@@ -642,3 +642,8 @@ questions.
 [Tucker et al., *Exploiting Punctuation Semantics in Continuous Data Streams*, TKDE 2003](https://dsf.berkeley.edu/cs286/papers/punctuations-tkde2003.pdf)
 · [Akidau et al., *Watermarks in Stream Processing Systems*, PVLDB 2021](https://www.vldb.org/pvldb/vol14/p3135-begoli.pdf)
 
+## Conclusion
+
+A typed event offer lets an independent consumer give a new meaning to an existing producer operation. Across a queue, that meaning survives only if the handoff preserves the selected destination and the receiving turn establishes the context it needs. The histories in this paper show that identical values and effect requirements can lead to different outputs when routing or progress differs.
+
+An event interface should therefore say what completion acknowledges, when a receiver may finalize a result, and which state a simultaneous update observes. With those rules fixed, explicit arguments and scoped dynamic selection can agree at every transition of the studied protocol. A change in any of them is observable even when every call remains well typed.

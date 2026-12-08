@@ -7,7 +7,7 @@
 
 ## Abstract
 
-A production inspection line already works. What must its application author change, and whose code must they understand, to run a candidate detector beside it? We study the *marginal cost* of adding an independently developed feature to a functioning composition. We count changes to domain rules, scopes and integration code, and identify the facts an author needs to predict an observation. CoD offers shared vocabulary modules, lexically identified operations, dynamically scoped interpretations and statically checked requirements. For bounded definitions of $M$ operations and $N$ transparent scopes, the routing argument gives an $O(M+N)$ bound on authored source. $K$ independent, bounded interaction rules add $O(K)$. A separate Store argument establishes when a detector can reuse or recompute a sampled field without changing its values. Neither calculation measures developer effort. A shadow rollout below gives both arguments a common job and specifies what an author study would have to measure.
+How much new source does an effect system require when operations and enclosing scopes can be extended independently? CoD gives effects lexical identities, selects their interpretations dynamically, and checks the incoming requirements at a call. Under bounded-size definitions, we derive an $O(M+N)$ bound on authored routing code for $M$ operations and $N$ transparent scopes. An additional $K$ independent, bounded interaction rules contribute $O(K)$. A separate derivation using the Store comonad shows when memoizing or recomputing a context-dependent function preserves sampled values. The routing bound counts source obligations, and the Store result concerns value equality. Developer effort and observable effects during evaluation require separate evidence.
 
 ## The change request
 
@@ -814,6 +814,12 @@ the two numerical implementations.
 The first application study should freeze the detector interface, then give one author the neighbourhood rule and another the shadow deployment. Combine their changes in both orders. For each role, record initial setup, incremental edits, provider installations, policy decisions, generated inputs and the old modules opened to understand the change. Run the same release sequence with explicit capabilities and a labeled-effect implementation; for the audit boundary also compare typed join point interfaces. An ordinary detector may cost the same in each. Give a reader the public interfaces and wiring, ask for the three expected counts, and time a correct diagnosis of a deliberately misrouted request. Report prediction errors and rework separately from source counts.
 
 The shadow observations in this draft are derived for the stated fixture. Comparable implementations, participant measurements and a full evaluation of aspect coverage belong to the next revision. The conditional routing bound and the pure Store derivation below establish narrower properties that those experiments can use as controls.
+
+## Conclusion
+
+Transparent scopes can be crossed by a common lookup and restoration rule. Under the stated size assumptions, each operation and each scope then contributes a bounded amount of source. If each operation–scope pair has an independent policy, every one of those choices requires a representation. A library-defined sequencing operator removes the need for each compatible author to implement sequencing, while leaving the author’s explicit routing decisions observable.
+
+The Store derivation gives a similar criterion for exchanging evaluation schedules. A stable input and a total, observation-free kernel permit equal results under recomputation and reuse. If individual evaluations emit events, the two schedules can produce different histories. Any claim of lower composition cost must specify both what authors supply and which observations an implementation owes its caller.
 
 <a id="appendix-a"></a>
 
